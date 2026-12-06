@@ -1,0 +1,19 @@
+{
+  "quotaGroups": {
+    "words": [
+      {
+        "nodeId": "laptop",
+        "kind": "claude-code",
+        "account": "acct-0123456789abcdef",
+        "group": "team-max",
+        "signedAtMs": "1796480000002"
+      },
+      {
+        "nodeId": "mini",
+        "kind": "claude-code",
+        "account": "acct-1111111111111111",
+        "signedAtMs": "1796480000003"
+      }
+    ]
+  }
+}

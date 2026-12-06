@@ -753,6 +753,9 @@ impl Scope {
             C::TaskAnchorConversationRead(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::TaskRead(c) => self.has_shared_project(&c.project_id),
             C::TaskReviewRead(c) => self.has_shared_project(&c.project_id),
+            // ADR-0156 slice 2: a project's quota view and its route advice, for a person who holds the project on some machine.
+            C::ProjectQuotaViewGet(c) => self.has_shared_project(&c.project_id),
+            C::TaskRouteAdviceGet(c) => self.has_shared_project(&c.project_id),
             C::LocalTaskReviewRead(c) => self.projects.contains(&pq(node, &c.project_id)),
             C::LocalTaskReviewDecide(_) => false,
             C::TerminalInput(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),

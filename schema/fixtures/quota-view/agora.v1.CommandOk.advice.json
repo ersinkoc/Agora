@@ -1,0 +1,89 @@
+{
+  "taskRouteAdvice": {
+    "projectId": "github.com/acme/app#a1b2",
+    "boardNodeId": "laptop",
+    "taskId": "t-1",
+    "share": true,
+    "nowMs": "1796500000000",
+    "ranked": [
+      {
+        "nodeId": "vps",
+        "kind": "claude-code",
+        "route": "solo",
+        "place": "other_machine",
+        "kindMatches": true,
+        "roleMatches": true,
+        "give": "owner_start",
+        "plan": {
+          "route": "solo",
+          "kind": "claude-code",
+          "grouped": true,
+          "state": "fresh",
+          "level": "ok",
+          "nodeId": "vps",
+          "window": "five_hour",
+          "observedAtMs": "1796499700000",
+          "resetsAtMs": "1796510000000",
+          "attribution": "run",
+          "source": "statusline",
+          "ready": true
+        }
+      }
+    ],
+    "listed": [
+      {
+        "agentId": "mini/agent-3",
+        "nodeId": "mini",
+        "kind": "claude-code",
+        "role": "TEAM_ROLE_REVIEWER",
+        "route": "team-max",
+        "place": "other_machine",
+        "kindMatches": true,
+        "give": "ok",
+        "plan": {
+          "route": "team-max",
+          "kind": "claude-code",
+          "grouped": true,
+          "state": "exhausted",
+          "nodeId": "laptop",
+          "window": "seven_day",
+          "observedAtMs": "1796499000000",
+          "resetsAtMs": "1796700000000",
+          "attribution": "run",
+          "source": "statusline"
+        },
+        "reason": "same_group_exhausted"
+      }
+    ],
+    "excluded": [
+      {
+        "agentId": "desk/agent-4",
+        "nodeId": "desk",
+        "kind": "codex",
+        "route": "desk/codex",
+        "place": "other_machine",
+        "give": "ok",
+        "reason": "route_not_allowed"
+      }
+    ],
+    "holderLeases": [
+      {
+        "path": "src/a.rs",
+        "expiresAtMs": "1796500300000"
+      }
+    ],
+    "holderAgentId": "laptop/agent-1",
+    "holderPlan": {
+      "route": "team-max",
+      "kind": "claude-code",
+      "grouped": true,
+      "state": "exhausted",
+      "nodeId": "laptop",
+      "window": "seven_day",
+      "observedAtMs": "1796499000000",
+      "resetsAtMs": "1796700000000",
+      "attribution": "run",
+      "source": "statusline"
+    }
+  }
+}

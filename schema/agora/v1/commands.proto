@@ -235,6 +235,10 @@ message CommandRequest {
     QuotaGroupClear quota_group_clear = 193;
     ProjectQuotaSettingsSet project_quota_settings_set = 194;
     ProjectQuotaSettingsGet project_quota_settings_get = 195;
+    // ADR-0156 slice 2 (quota.proto): answered by the hub itself under `usage.quota_view.v1`.
+    ProjectQuotaViewGet project_quota_view_get = 196;
+    TaskRouteAdviceGet task_route_advice_get = 197;
+    QuotaGroupsGet quota_groups_get = 198;
   }
 }
 
@@ -352,6 +356,9 @@ message CommandOk {
     AgentSessionsResult agent_sessions = 85; // ADR-0154.
     ProjectTeam team = 86; // ADR-0155 slice 1.
     ProjectQuotaSettings project_quota_settings = 87; // ADR-0156 slice 1.
+    ProjectQuotaView project_quota_view = 88; // ADR-0156 slice 2.
+    TaskRouteAdvice task_route_advice = 89; // ADR-0156 slice 2.
+    QuotaGroups quota_groups = 90; // ADR-0156 slice 2.
   }
 }
 

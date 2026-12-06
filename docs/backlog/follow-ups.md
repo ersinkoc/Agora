@@ -379,6 +379,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   agent on macOS can no longer open an app, a file or a URL (`lsopen`) or use the pasteboard; a tool that prints the address and copying
   from its terminal in the window (OSC 52 included) still work. A policy line that gives both back to the owner's confined agents is not
   built; build it only if the maintainer wants it.
+- **The node's local control socket takes a `MeshPost` with any `origin`** (agora-ac, 2026-12-06, t-2155 review, threat model T13):
+  `control/execute.rs` runs `Cmd::MeshPost` from the local socket and trusts `p.origin` as given, so a process of the node's user (an
+  agent without confinement) can post as `hub/board`, `hub/quota` (a `quota_changed` notice) or `n2/x`. The hub link writes `origin`
+  from the certificate, and confined agents cannot reach the socket (ADR-0082). Unlike `DeliverTaskHandoff` (T62: "the local socket
+  refuses it"). Fix: refuse it locally, or take it only from the uplink; `hold_node.rs`'s case (c) sends a `MeshPost` "as the hub hands
+  it" and has to move to the hub path.
 
 ## Windows (**win**)
 

@@ -137,7 +137,7 @@ pub struct Message {
     pub refs: Vec<String>,
     pub at_ms: u64,
     pub reply_to: Option<String>,
-    /// `message`, `ask`, `reply`, `handoff`, `delivery_failed` or `presence`.
+    /// `message`, `ask`, `reply`, `handoff`, `delivery_failed`, `presence`, or `quota_changed` (the hub's plan-limit notice).
     pub kind: &'static str,
     pub task_acceptance: Option<Box<TaskAcceptance>>,
     /// ADR-0074: for a message from another node, that node and its id for the message (`MeshPost.message_id`), so a reply can name
@@ -692,7 +692,14 @@ impl Mesh {
             refs: refs.iter().map(|r| format!("{origin}:{r}")).collect(),
             at_ms: now_ms,
             reply_to: self.remote_reply_to(origin, link, here),
-            kind: "message",
+            // ADR-0156 decision 8 (t-2155): the hub's plan-limit notice. Over the hub link only the hub names `hub` as origin (it writes
+            // `origin` for every post a node sends, and no machine is named so); a local control client is the node's own user, as for
+            // any `MeshPost` (agora-ac's N1; follow-ups.md). Information only: it grants nothing.
+            kind: if origin == "hub" && from_agent == "quota" {
+                "quota_changed"
+            } else {
+                "message"
+            },
             task_acceptance: None,
             remote: plain_id(link.message_id).then(|| {
                 Box::new(RemoteId {
@@ -4589,6 +4596,28 @@ mod tests {
                 m.send_message(&a1, "n2/b", "x", &[], None, 5),
                 Err(MeshError::RateLimited)
             ));
+        }
+
+        #[test]
+        fn only_the_hubs_quota_post_is_a_quota_changed_notice() {
+            let mut m = mesh();
+            m.deliver_remote("hub", "quota", &AgentId::new("a1"), "{}", &[], 9)
+                .unwrap();
+            m.deliver_remote("hub", "board", &AgentId::new("a1"), "{}", &[], 10)
+                .unwrap();
+            m.deliver_remote("n2", "quota", &AgentId::new("a1"), "{}", &[], 11)
+                .unwrap();
+            let got = m.inbox(&AgentId::new("a1"), None, 10).unwrap();
+            assert_eq!(
+                got.iter()
+                    .map(|g| (g.provenance.from.as_str(), g.kind))
+                    .collect::<Vec<_>>(),
+                [
+                    ("hub/quota", "quota_changed"),
+                    ("hub/board", "message"),
+                    ("n2/quota", "message")
+                ]
+            );
         }
 
         #[test]

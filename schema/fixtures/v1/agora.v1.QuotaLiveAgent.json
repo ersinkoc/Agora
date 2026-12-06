@@ -1,0 +1,10 @@
+{
+  "agentId": "x",
+  "nodeId": "x",
+  "kind": "x",
+  "role": "TEAM_ROLE_LEADER",
+  "worktreeId": "x",
+  "state": "AGENT_STATE_WORKING",
+  "route": "x",
+  "give": "x"
+}

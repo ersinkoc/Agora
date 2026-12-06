@@ -2,6 +2,9 @@ syntax = "proto3";
 
 package agora.v1;
 
+import "agora/v1/common.proto";
+import "agora/v1/team.proto";
+
 // ADR-0156 slice 1 (t-2154): plan limits a project may see, on routes its owner names. Carriage: `QuotaGroupSet` (192), `QuotaGroupClear`
 // (193), `ProjectQuotaSettingsSet` (194) and `ProjectQuotaSettingsGet` (195) are `CommandRequest` arms; `ProjectQuotaSettings` is the
 // `CommandOk` arm 87 (the two group commands answer `empty`); `QuotaRouteObserved` is the `Event` arm 126. Inert in this version: the hub
@@ -97,4 +100,149 @@ message QuotaRouteObserved {
   string attribution = 8;
   // Where the machine took it from: `statusline` or `file`.
   string source = 9;
+}
+
+// ADR-0156 slice 2 (t-2155): what one project may see of its plan limits, and where one task could go. Carriage: `ProjectQuotaViewGet`
+// (196), `TaskRouteAdviceGet` (197) and `QuotaGroupsGet` (198) are `CommandRequest` arms answered by the hub itself; `ProjectQuotaView`
+// (88), `TaskRouteAdvice` (89) and `QuotaGroups` (90) are their `CommandOk` arms. The hub offers them under `usage.quota_view.v1`, which
+// also names the `BoardCall` tools `quota_status` and `task_route_advice` (their `result_json` is the same view as JSON, as
+// `fleet_status`'s is). The `quota_changed` notice is a hub `MeshPost` (origin `hub`, `from_agent` `quota`), as the board's notices are.
+// No message here carries an account id or label, an email, a plan name or a percent, except `QuotaGroups`, the unscoped owner's own.
+
+// client -> hub: what one project may see of its plan limits (decision 7's three lists), recomputed from the hub's memory at each call.
+// The owner, or a member of the project. With `quota.share` off the answer has `share` false and nothing else.
+message ProjectQuotaViewGet {
+  string project_id = 1;
+}
+
+// One route's state for one kind as the project sees it: a group's members combined (decision 3: per window the newest reading across
+// members, then the worst window), or one machine's own entry.
+message QuotaRouteState {
+  // The owner's group, or a machine's own entry `<node_id>/<kind>`.
+  string route = 1;
+  string kind = 2;
+  // Whether `route` is an owner's group; a machine's own entry is coupling unknown (decision 3).
+  bool grouped = 3;
+  // `fresh`, `exhausted`, `reset` or `unknown`.
+  string state = 4;
+  // For `fresh`: `ok`, `low` or `critical`; empty otherwise.
+  string level = 5;
+  // For `unknown`: `aged`, `invalid` or `never_observed`; empty otherwise.
+  string reason = 6;
+  // The reading the state came from: its machine, window and times; empty with `never_observed`.
+  string node_id = 7;
+  string window = 8;
+  uint64 observed_at_ms = 9;
+  uint64 resets_at_ms = 10;
+  // `run`, `default_login` or `mixed`; `statusline` or `file`.
+  string attribution = 11;
+  string source = 12;
+  // A ready candidate's route (decision 4): fresh, not exhausted, not `mixed`.
+  bool ready = 13;
+}
+
+// A route the project may use (decision 6), and the project's sharing machines where the owner could start its kind on it.
+message QuotaRouteAllowed {
+  string route = 1;
+  string kind = 2;
+  repeated string would_start_on = 3;
+}
+
+// A running agent of the project that work could go to.
+message QuotaLiveAgent {
+  // The hub-wide key `<node>/<agent>`.
+  string agent_id = 1;
+  string node_id = 2;
+  string kind = 3;
+  TeamRole role = 4;
+  string worktree_id = 5;
+  AgentState state = 6;
+  // The route its account maps to on a sharing machine; empty when none is known.
+  string route = 7;
+  // Whether the asking side may give it a task today: `ok`, or why not (`no_grant`, `not_running`, `other_project`).
+  string give = 8;
+}
+
+message ProjectQuotaView {
+  string project_id = 1;
+  bool share = 2;
+  // The hub's clock, so a reader judges ages without trusting its own.
+  uint64 now_ms = 3;
+  repeated QuotaRouteState routes = 4;
+  // The project's machines whose own `quota.share_to_projects` is off now (`unknown`, `not_shared`).
+  repeated string not_shared = 5;
+  repeated QuotaRouteAllowed allowed = 6;
+  repeated QuotaLiveAgent agents = 7;
+}
+
+// client -> hub: where one task could go (decision 7). Read only; it moves, starts, prompts and grants nothing.
+message TaskRouteAdviceGet {
+  string project_id = 1;
+  // The board the task is on: its writer for a node-local board, empty for the shared board (as `ProjectTeam.local_board_node_id`).
+  string board_node_id = 2;
+  string task_id = 3;
+  // Optional: the kind and the ADR-0155 role asked for.
+  string kind = 4;
+  TeamRole role = 5;
+}
+
+message RouteCandidate {
+  // A live agent (`agent_id` set), or an allowed route marked `would start` on `node_id` for `kind`.
+  string agent_id = 1;
+  string node_id = 2;
+  string kind = 3;
+  TeamRole role = 4;
+  string route = 5;
+  // `same_checkout`, `same_machine` or `other_machine`, from the task's holder; empty when nobody holds the task.
+  string place = 6;
+  bool kind_matches = 7;
+  bool role_matches = 8;
+  string give = 9;
+  QuotaRouteState plan = 10;
+  // Listed: why (`reset`, `unknown`, `exhausted`, `same_group_exhausted`). Excluded: why (`not_shared`, `route_not_allowed`,
+  // `no_machine`, `no_access`). Empty when ranked.
+  string reason = 11;
+}
+
+message HeldLease {
+  string path = 1;
+  uint64 expires_at_ms = 2;
+}
+
+message TaskRouteAdvice {
+  string project_id = 1;
+  string board_node_id = 2;
+  string task_id = 3;
+  bool share = 4;
+  uint64 now_ms = 5;
+  // Ready candidates, best first: same checkout, a known group by level (ok, low, critical), fresher, then coupling unknown.
+  repeated RouteCandidate ranked = 6;
+  // Not ranked, each with its reason: reset, unknown and exhausted routes, the holder's exhausted group.
+  repeated RouteCandidate listed = 7;
+  // Excluded, each with its reason (a route not allowed names its route only, without its state).
+  repeated RouteCandidate excluded = 8;
+  // The paths the task's holder still leases.
+  repeated HeldLease holder_leases = 9;
+  // Who holds the task (`<node>/<agent>`) and its route's plan state, which `place` and `same_group_exhausted` are judged from; both
+  // empty when nobody holds it (agora-ac's S1).
+  string holder_agent_id = 10;
+  QuotaRouteState holder_plan = 11;
+}
+
+// client -> hub: the owner's group words as the machines took them (the hub's record, t-2870). The unscoped owner only: it names
+// accounts. For the Usage panel's group label and the window's group commands.
+message QuotaGroupsGet {}
+
+message QuotaGroupWord {
+  string node_id = 1;
+  string kind = 2;
+  // The machine's account id; empty is its default login.
+  string account = 3;
+  // Empty: cleared.
+  string group = 4;
+  uint64 signed_at_ms = 5;
+}
+
+message QuotaGroups {
+  repeated QuotaGroupWord words = 1;
 }

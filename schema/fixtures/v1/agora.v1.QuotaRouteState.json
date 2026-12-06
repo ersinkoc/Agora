@@ -1,0 +1,15 @@
+{
+  "route": "x",
+  "kind": "x",
+  "grouped": true,
+  "state": "x",
+  "level": "x",
+  "reason": "x",
+  "nodeId": "x",
+  "window": "x",
+  "observedAtMs": "1",
+  "resetsAtMs": "1",
+  "attribution": "x",
+  "source": "x",
+  "ready": true
+}

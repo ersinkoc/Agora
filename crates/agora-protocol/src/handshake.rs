@@ -92,6 +92,11 @@ pub const QUOTA_SHARE_V1: &str = "quota.share.v1";
 /// ADR-0156 slice 1 (t-2154): the node applies owner-signed quota groups and sends `QuotaRouteObserved`. A node offers it only while its
 /// own `quota.share_to_projects` is on. Named in the schema step; no node offers it until the build steps.
 pub const QUOTA_ROUTES_V1: &str = "usage.quota_routes.v1";
+/// ADR-0156 slice 2 (t-2155): the hub answers what one project may see of its plan limits (`ProjectQuotaViewGet`), where one task could go
+/// (`TaskRouteAdviceGet`) and the owner's group words (`QuotaGroupsGet`), and the `BoardCall` tools `quota_status` and
+/// `task_route_advice`; a node that offers it lists those tools and takes the hub's `quota_changed` notice. Named in the schema step; no
+/// side offers it until the build steps.
+pub const QUOTA_VIEW_V1: &str = "usage.quota_view.v1";
 
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
@@ -129,6 +134,7 @@ pub const NAMED: &[&str] = &[
     TEAM_V1,
     QUOTA_SHARE_V1,
     QUOTA_ROUTES_V1,
+    QUOTA_VIEW_V1,
 ];
 
 /// What one side supports.

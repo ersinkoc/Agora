@@ -1,0 +1,62 @@
+{
+  "projectQuotaView": {
+    "projectId": "github.com/acme/app#a1b2",
+    "share": true,
+    "nowMs": "1796500000000",
+    "routes": [
+      {
+        "route": "team-max",
+        "kind": "claude-code",
+        "grouped": true,
+        "state": "fresh",
+        "level": "critical",
+        "nodeId": "laptop",
+        "window": "five_hour",
+        "observedAtMs": "1796499280000",
+        "resetsAtMs": "1796507200000",
+        "attribution": "run",
+        "source": "statusline",
+        "ready": true
+      },
+      {
+        "route": "solo",
+        "kind": "claude-code",
+        "grouped": true,
+        "state": "unknown",
+        "reason": "never_observed"
+      }
+    ],
+    "notShared": [
+      "desk"
+    ],
+    "allowed": [
+      {
+        "route": "solo",
+        "kind": "claude-code",
+        "wouldStartOn": [
+          "vps"
+        ]
+      },
+      {
+        "route": "team-max",
+        "kind": "claude-code",
+        "wouldStartOn": [
+          "laptop",
+          "mini"
+        ]
+      }
+    ],
+    "agents": [
+      {
+        "agentId": "laptop/agent-1",
+        "nodeId": "laptop",
+        "kind": "claude-code",
+        "role": "TEAM_ROLE_LEADER",
+        "worktreeId": "laptop/wt-1",
+        "state": "AGENT_STATE_WORKING",
+        "route": "team-max",
+        "give": "ok"
+      }
+    ]
+  }
+}

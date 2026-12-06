@@ -24,8 +24,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     // A plan result carries the whole install action (ADR-0142, 18 fields): boxed, so it does not make every `CommandOk` (and every
     // value holding one) several hundred bytes bigger. Rust only; the wire is the same.
+    // ADR-0156 slice 2 (t-2155): so are a project's quota view and a task's route advice (lists of routes and candidates, the holder's
+    // plan inline).
     prost_build::Config::new()
         .boxed(".agora.v1.AgentInstallPlanResult.action")
+        .boxed(".agora.v1.CommandOk.result.project_quota_view")
+        .boxed(".agora.v1.CommandOk.result.task_route_advice")
         .compile_fds(fds)?;
     Ok(())
 }

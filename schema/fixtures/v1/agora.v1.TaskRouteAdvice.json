@@ -1,0 +1,116 @@
+{
+  "projectId": "x",
+  "boardNodeId": "x",
+  "taskId": "x",
+  "share": true,
+  "nowMs": "1",
+  "ranked": [
+    {
+      "agentId": "x",
+      "nodeId": "x",
+      "kind": "x",
+      "role": "TEAM_ROLE_LEADER",
+      "route": "x",
+      "place": "x",
+      "kindMatches": true,
+      "roleMatches": true,
+      "give": "x",
+      "plan": {
+        "route": "x",
+        "kind": "x",
+        "grouped": true,
+        "state": "x",
+        "level": "x",
+        "reason": "x",
+        "nodeId": "x",
+        "window": "x",
+        "observedAtMs": "1",
+        "resetsAtMs": "1",
+        "attribution": "x",
+        "source": "x",
+        "ready": true
+      },
+      "reason": "x"
+    }
+  ],
+  "listed": [
+    {
+      "agentId": "x",
+      "nodeId": "x",
+      "kind": "x",
+      "role": "TEAM_ROLE_LEADER",
+      "route": "x",
+      "place": "x",
+      "kindMatches": true,
+      "roleMatches": true,
+      "give": "x",
+      "plan": {
+        "route": "x",
+        "kind": "x",
+        "grouped": true,
+        "state": "x",
+        "level": "x",
+        "reason": "x",
+        "nodeId": "x",
+        "window": "x",
+        "observedAtMs": "1",
+        "resetsAtMs": "1",
+        "attribution": "x",
+        "source": "x",
+        "ready": true
+      },
+      "reason": "x"
+    }
+  ],
+  "excluded": [
+    {
+      "agentId": "x",
+      "nodeId": "x",
+      "kind": "x",
+      "role": "TEAM_ROLE_LEADER",
+      "route": "x",
+      "place": "x",
+      "kindMatches": true,
+      "roleMatches": true,
+      "give": "x",
+      "plan": {
+        "route": "x",
+        "kind": "x",
+        "grouped": true,
+        "state": "x",
+        "level": "x",
+        "reason": "x",
+        "nodeId": "x",
+        "window": "x",
+        "observedAtMs": "1",
+        "resetsAtMs": "1",
+        "attribution": "x",
+        "source": "x",
+        "ready": true
+      },
+      "reason": "x"
+    }
+  ],
+  "holderLeases": [
+    {
+      "path": "x",
+      "expiresAtMs": "1"
+    }
+  ],
+  "holderAgentId": "x",
+  "holderPlan": {
+    "route": "x",
+    "kind": "x",
+    "grouped": true,
+    "state": "x",
+    "level": "x",
+    "reason": "x",
+    "nodeId": "x",
+    "window": "x",
+    "observedAtMs": "1",
+    "resetsAtMs": "1",
+    "attribution": "x",
+    "source": "x",
+    "ready": true
+  }
+}

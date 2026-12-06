@@ -47,6 +47,8 @@ fn kind(word: &str) -> Option<&'static str> {
         "handoff",
         "delivery_failed",
         "presence",
+        // ADR-0156 decision 8 (t-2155): the hub's plan-limit notice.
+        "quota_changed",
     ]
     .into_iter()
     .find(|k| *k == word)
@@ -468,6 +470,24 @@ mod tests {
             vec![message(5, "first"), message(6, "second")]
         );
         assert_eq!(read_records(&bytes).1, whole);
+        // Every kind the broker gives an item reads back as itself (t-2155: the hub's plan-limit notice too).
+        for k in [
+            "message",
+            "ask",
+            "reply",
+            "handoff",
+            "delivery_failed",
+            "presence",
+            "quota_changed",
+        ] {
+            let m = Message {
+                kind: k,
+                ..message(9, "kind")
+            };
+            let mut one = MAGIC.to_vec();
+            one.extend(encode(&m));
+            assert_eq!(read_records(&one).0, vec![m], "{k}");
+        }
         // A short tail (a kill in the middle of an append).
         let mut short = bytes.clone();
         short.extend(&encode(&message(7, "third"))[..9]);

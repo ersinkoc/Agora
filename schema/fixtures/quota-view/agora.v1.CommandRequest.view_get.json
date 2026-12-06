@@ -1,0 +1,6 @@
+{
+  "requestId": "r-7",
+  "projectQuotaViewGet": {
+    "projectId": "github.com/acme/app#a1b2"
+  }
+}

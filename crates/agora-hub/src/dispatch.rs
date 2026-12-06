@@ -112,7 +112,14 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
                     | C::QuotaGroupClear(_)
                     | C::ProjectQuotaSettingsSet(_)
                     | C::ProjectQuotaSettingsGet(_)
+                    // ADR-0156 slice 2: the owner's group words name the machines' accounts.
+                    | C::QuotaGroupsGet(_)
             ) || unscoped_owner)
+            // ADR-0156 slice 2: what a project may see of its plan limits, and where a task could go: the owner, or a person who holds
+            // the project (`Scope::command_allowed`; open question 3, member windows see the same view).
+            && (!matches!(c, C::ProjectQuotaViewGet(_) | C::TaskRouteAdviceGet(_))
+                || unscoped_owner
+                || scoped_reader)
             && (!matches!(c, C::TaskReviewDecide(_)) || unscoped_owner)
             && (!matches!(c, C::LocalTaskReviewDecide(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
@@ -175,6 +182,10 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         }
         Some(C::ProjectQuotaSettingsSet(c)) => Route::ProjectQuotaSettingsSet(c.clone()),
         Some(C::ProjectQuotaSettingsGet(c)) => Route::ProjectQuotaSettingsGet(c.clone()),
+        // ADR-0156 slice 2 (t-2155 schema step): the schema ships before the hub answers them.
+        Some(C::ProjectQuotaViewGet(_) | C::TaskRouteAdviceGet(_) | C::QuotaGroupsGet(_)) => {
+            Route::CapabilityMissing(agora_protocol::handshake::QUOTA_VIEW_V1)
+        }
         Some(
             C::LocalTaskReviewRead(_)
             | C::LocalTaskReviewDecide(_)
@@ -620,6 +631,50 @@ mod tests {
                     ));
                 }
             }
+        }
+    }
+
+    /// ADR-0156 slice 2 (t-2155 schema step): the project's quota view and route advice are the owner's or a person's who holds the
+    /// project, the group words the unscoped owner's; none is answered yet.
+    #[test]
+    fn quota_view_commands_are_for_the_project_and_unavailable_until_the_hub_answers_them() {
+        let project = "github.com/acme/app#a1b2";
+        let view = C::ProjectQuotaViewGet(v1::ProjectQuotaViewGet {
+            project_id: project.into(),
+        });
+        let advice = C::TaskRouteAdviceGet(v1::TaskRouteAdviceGet {
+            project_id: project.into(),
+            task_id: "t-1".into(),
+            ..Default::default()
+        });
+        let groups = C::QuotaGroupsGet(v1::QuotaGroupsGet {});
+        let req = |c: &C| CommandRequest {
+            command: Some(c.clone()),
+            ..Default::default()
+        };
+        let missing = Route::CapabilityMissing(agora_protocol::handshake::QUOTA_VIEW_V1);
+        for c in [&view, &advice, &groups] {
+            assert_eq!(route(&who(Role::Owner), None, &req(c)), missing);
+        }
+        let grant = "n/github.com/acme/app#a1b2";
+        let holds = Scope::from_view([grant.to_string()].into(), &Default::default());
+        let other = Scope::from_view(["n/other".into()].into(), &Default::default());
+        for role in [Role::Member, Role::Viewer] {
+            let access = Access {
+                projects: Some([grant.to_string()].into()),
+                ..who(role)
+            };
+            for c in [&view, &advice] {
+                assert_eq!(route(&access, Some(&holds), &req(c)), missing, "{role:?}");
+                assert!(matches!(
+                    route(&access, Some(&other), &req(c)),
+                    Route::Forbidden { .. }
+                ));
+            }
+            assert!(matches!(
+                route(&access, Some(&holds), &req(&groups)),
+                Route::Forbidden { .. }
+            ));
         }
     }
 

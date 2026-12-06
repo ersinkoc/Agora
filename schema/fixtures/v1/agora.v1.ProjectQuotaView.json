@@ -1,0 +1,46 @@
+{
+  "projectId": "x",
+  "share": true,
+  "nowMs": "1",
+  "routes": [
+    {
+      "route": "x",
+      "kind": "x",
+      "grouped": true,
+      "state": "x",
+      "level": "x",
+      "reason": "x",
+      "nodeId": "x",
+      "window": "x",
+      "observedAtMs": "1",
+      "resetsAtMs": "1",
+      "attribution": "x",
+      "source": "x",
+      "ready": true
+    }
+  ],
+  "notShared": [
+    "x"
+  ],
+  "allowed": [
+    {
+      "route": "x",
+      "kind": "x",
+      "wouldStartOn": [
+        "x"
+      ]
+    }
+  ],
+  "agents": [
+    {
+      "agentId": "x",
+      "nodeId": "x",
+      "kind": "x",
+      "role": "TEAM_ROLE_LEADER",
+      "worktreeId": "x",
+      "state": "AGENT_STATE_WORKING",
+      "route": "x",
+      "give": "x"
+    }
+  ]
+}

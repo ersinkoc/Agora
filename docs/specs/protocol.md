@@ -1998,7 +1998,9 @@ ADR-0091's `AgentQuotaObserved` and its rules above are unchanged.
     nothing; the owner's window sends the same word again and its ok is recorded then.
   - **What one project sees** (t-2870, `quota_view.rs`, read by slice 2's view and advice): nothing while its `quota.share` is off.
     Its machines are those with a folder of it or one of its running agents. A machine whose current link did not agree
-    `usage.quota_routes.v1` is listed as not shared, with none of its rows; an offline machine keeps its rows until they age. A
+    `usage.quota_routes.v1` is listed as not shared, with none of its rows, and the words the hub recorded for it decide nothing (a
+    route, an agent's route, the routes allowed: the machine cannot take a recorded word back); an offline machine keeps its rows until
+    they age. Routes with readings that `quota.routes` does not list are named only, never with their state. A
     reading with no route is the machine's own entry `<node>/<kind>`. Only routes in `quota.routes` are kept (empty: the groups the
     project's running agents' accounts map to under the recorded words). A group reading counts only while a recorded word on that
     machine and kind names its group, and only if it was observed at or after the newest word recorded for that machine and kind,
@@ -2016,6 +2018,37 @@ ADR-0091's `AgentQuotaObserved` and its rules above are unchanged.
   `schema/fixtures/signing/quota-share-v1.json` (written by a separate implementation); one place in Rust: `agora_protocol::quota_share`.
 - Golden fixtures: `schema/fixtures/v1/agora.v1.{QuotaGroupSet,QuotaGroupClear,ProjectQuotaSettingsSet,ProjectQuotaSettingsGet,
   ProjectQuotaSettings,QuotaRouteObserved}.*` and `schema/fixtures/quota-routes/`.
+
+### Plan limits a project sees, and where a task could go (ADR-0156 slice 2)
+
+- **Messages** (`quota.proto`, t-2155): `ProjectQuotaViewGet` (`CommandRequest` 196) answered by `ProjectQuotaView` (`CommandOk` 88),
+  `TaskRouteAdviceGet` (197) by `TaskRouteAdvice` (89), `QuotaGroupsGet` (198) by `QuotaGroups` (90). All three are the hub's own (no
+  `target_node`). Capability `usage.quota_view.v1`, which also names the `BoardCall` tools `quota_status` and `task_route_advice` (their
+  `result_json` is the same view as JSON, as `fleet_status`'s is) and a node's taking of the `quota_changed` notice.
+- **Who may ask:** `ProjectQuotaViewGet` and `TaskRouteAdviceGet`, the owner or a person (member or viewer) who holds the project on
+  some machine (open question 3: member windows see the same view); `QuotaGroupsGet`, the unscoped owner only, since it names the
+  machines' accounts. Every other person is refused `auth.forbidden` at the hub.
+- **The view** (decision 7): `share` false with nothing else while the project's `quota.share` is off; otherwise the hub's `now_ms`,
+  the routes per kind as `QuotaRouteState` (a group's members combined: per window the newest reading across them, the worse one on a
+  tie, then the worst window; the deciding reading named by its machine, window and times; `ready` only when fresh, not exhausted and
+  not `mixed`), the machines whose key is off (`not_shared`), the routes allowed with the sharing machines where the owner could start
+  their kind, and the running agents with their route and whether the asking side may give them a task (`give`: `ok` or why not). No
+  account and no percent.
+- **The advice** (decision 7, `route_advice.rs`): the task named on its board (`board_node_id`: the writer of a node-local board, empty
+  for the shared board). Ranked, only the ready ones: the same checkout as the holder first, then grouped routes before coupling unknown,
+  then `ok`, `low`, `critical`, then the fresher reading. Listed apart: `exhausted`, `same_group_exhausted` (the holder's exhausted
+  group), `reset`, `unknown` (a `mixed` reading is never ready). Excluded: `not_shared`, `route_not_allowed` (the route named, never its
+  state), `no_access`, `no_machine` (an allowed group no sharing machine of the project can start). The holder (`holder_agent_id`),
+  its route's plan (`holder_plan`) and its leases with their expiry; all empty, and every `place` too, when nobody holds the task.
+  `kind` and `role` asked for are matches, never filters. It moves, starts, prompts and grants nothing.
+- **The notice** (decision 8): a hub `MeshPost` with `origin` `hub` and `from_agent` `quota`, which the node's broker files with the
+  kind `quota_changed`. Over the hub link only the hub names `hub` as origin (it writes `origin` on every post a node sends, and no
+  machine is named `hub`); the node's local control socket takes a `MeshPost` with any origin from the node's own user, as it does
+  for every post (`docs/backlog/follow-ups.md`). Like any message it is information and grants nothing.
+- **Schema step:** the hub answers all three `protocol.capability_missing` (`usage.quota_view.v1`) to whoever may ask; no side offers
+  the capability. Golden fixtures: `schema/fixtures/v1/agora.v1.{ProjectQuotaViewGet,ProjectQuotaView,QuotaRouteState,
+  QuotaRouteAllowed,QuotaLiveAgent,TaskRouteAdviceGet,TaskRouteAdvice,RouteCandidate,HeldLease,QuotaGroupsGet,QuotaGroups,
+  QuotaGroupWord}.*` and `schema/fixtures/quota-view/`.
 
 ### Giving a task to an agent (ADR-0095)
 Schema step approved by the maintainer on 2026-11-21. Handled by every node of this build, which advertises `task.dispatch`; the hub

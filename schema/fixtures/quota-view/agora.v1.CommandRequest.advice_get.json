@@ -1,0 +1,10 @@
+{
+  "requestId": "r-8",
+  "taskRouteAdviceGet": {
+    "projectId": "github.com/acme/app#a1b2",
+    "boardNodeId": "laptop",
+    "taskId": "t-1",
+    "kind": "claude-code",
+    "role": "TEAM_ROLE_DEVELOPER"
+  }
+}
