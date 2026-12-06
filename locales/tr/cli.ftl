@@ -67,6 +67,7 @@ cli-usage =
       agora task advice TASK_ID --project PROJECT_ID [--board MACHINE] [--kind KIND] [--role ROLE] [--hub-dir DIR]
       agora task checkpoint TASK_ID --project PROJECT_ID [--board MACHINE] [--hub-dir DIR]
       agora task transfer TASK_ID --project PROJECT_ID --to MACHINE/AGENT_ID [--board MACHINE] [--id HEX --claim N] [--hub-dir DIR]
+      agora task take-back TASK_ID --project PROJECT_ID [--board MACHINE] [--claim N] [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace]
       agora panel
@@ -1498,6 +1499,17 @@ cli-task-transfer-shared-not-yet = Ortak pano henüz devir kabul etmiyor; yalnı
 cli-task-transfer-machine-not-yet = { $machine } henüz devir kabul etmiyor (güncelleme gerekebilir). Hiçbir şey değişmedi.
 cli-task-transfer-stale = { $task } görevi bu komut onu okuduktan sonra değişti (başka bir üstlenme ya da devir). agora task checkpoint ile yeniden bakın. Hiçbir şey değişmedi.
 cli-task-transfer-target-gone = { $agent }, bu komutun gördüğü haliyle artık çalışmıyor. Hiçbir şey değişmedi.
+
+# t-3205 S6: `agora task take-back`, sahip üstlenilmiş bir görevi geri alır ve görev yeniden açık olur.
+cli-task-take-back-not-supported = Bu hub bir makinenin kendi panosundaki görevleri henüz geri almıyor.
+cli-task-take-back-done-task = { $task } görevi bitti; geri alınacak bir şey yok.
+cli-task-take-back-open = { $task } görevini hiçbir ajan üstlenmedi, geri alınacak bir şey yok.
+cli-task-take-back-no-claim = { $task } görevinde geri almak için bir üstlenme görünmüyor (ara kayıt da, üstlenen ajana yapılmış bir devir de yok). Üstlenmeyi --claim N ile verin.
+cli-task-take-back-plan = { $task } görevi { $holder } ajanından { $claim }. üstlenmede geri alınıyor.
+cli-task-take-back-done = { $task } görevi yeniden açık: artık { $holder } üzerinde değil.
+cli-task-take-back-machine-not-yet = { $machine } henüz görev geri almıyor (güncelleme gerekebilir). Hiçbir şey değişmedi.
+cli-task-take-back-stale = { $task } görevi bu komut onu okuduktan sonra değişti (başka bir üstlenme ya da devir). agora task checkpoint ile yeniden bakın. Hiçbir şey değişmedi.
+cli-task-take-back-not-held = { $task } görevini şu an hiçbir ajan üstlenmiyor (açık, incelemede ya da bitti). Hiçbir şey değişmedi.
 
 # ADR-0155 slice 2 (t-2128 S5b): `agora team grant`, the owner's grant to a project's leader. Needs a native read.
 cli-team-grant-done = { $agent }, { $project } projesinde { $hours } saat boyunca görev verebilir (takım sürümü { $version }).

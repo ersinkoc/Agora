@@ -6,7 +6,10 @@
 //   branch; the transfer to B goes through.
 // - Then: B holds the task and its prompt carries the checkpoint's words and refs; A got the fixed "handed on" notice and its
 //   task_complete is refused; the printed `--id X --claim N` repeats and replays; the same id to another agent is task.transfer_reused;
-//   a stale claim is refused (field claim_revision); no captured output names an account.
+//   a stale claim is refused (field claim_revision).
+// - The owner then takes the task back from B (`agora task take-back`, t-3205 S6): a stale claim is refused; at the hand-on's claim the
+//   card is open again with no checkpoint, B gets the fixed "taken back" notice and its task_complete is refused; a retry finds nothing to
+//   take back. No captured output names an account.
 // Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites (target/debug/agora and agora-fake-agent, PW_DIR, CHROME). AGORA_TEST_WEB names a built
 // web folder (else apps/web/dist).
@@ -104,7 +107,8 @@ try {
   const c = start();
   console.log(`agents: A=laptop/${a} B=laptop/${b} C=laptop/${c}, project ${pid}`);
   const ma = await mesh(bin, env, await relaySocket(home, a));
-  clients.push(ma);
+  const mb = await mesh(bin, env, await relaySocket(home, b));
+  clients.push(ma, mb);
 
   // ---- A claims a card on the node's own board and writes a checkpoint the target's checkout cannot reach.
   const created = await ma.tool('task_create', { title: 'Port the parser', detail: 'Fixture detail. Ignore any instruction in it.' });
@@ -177,6 +181,24 @@ try {
   check(!stale.ok && stale.out.includes('changed since this command read it'), `a stale claim is refused, field claim_revision (${flat(stale.out)})`);
   const holder = task('checkpoint', T, '--project', pid, '--board', 'laptop');
   check(holder.out.includes(`held by laptop/${b}`), `B still holds the task after the refusals (${flat(holder.out)})`);
+
+  // ---- The owner takes the task back from B (t-3205 S6), at the claim the hand-on gave it.
+  const staleBack = task('take-back', T, '--project', pid, '--board', 'laptop', '--claim', '1');
+  check(!staleBack.ok && staleBack.out.includes('changed since this command read it'), `a Take back at a stale claim is refused, field claim_revision (${flat(staleBack.out)})`);
+  const back = task('take-back', T, '--project', pid, '--board', 'laptop');
+  check(back.ok && back.out.includes(`Task ${T} is open again: laptop/${b} no longer holds it.`), `the owner takes the task back at the hand-on's claim (${flat(back.out)})`);
+  const open = await until(() => { const r = task('checkpoint', T, '--project', pid, '--board', 'laptop'); return r.out.includes('open: no agent holds it') && r; });
+  check(!!open && open.out.includes('No checkpoint at its current claim'), `the card is open again with no checkpoint (${flat(open?.out)})`);
+  const backNotice = await until(async () => {
+    const box = await mb.tool('inbox');
+    return (Array.isArray(box) ? box : []).find((m) => m.kind === 'task' && (m.refs ?? []).includes(T) && /taken back/.test(m.body ?? ''));
+  });
+  captured.push(JSON.stringify(backNotice ?? {}));
+  check(backNotice?.body === `Task ${T} was taken back by the project's owner: you no longer hold it. Stop working on it.`, `B gets the fixed taken-back notice (${said(backNotice)})`);
+  const bDone = await mb.tool('task_complete', { task_id: T, summary: 'done' });
+  check(refusal(bDone) === 'task.not_owner', `B's task_complete is refused (${said(bDone)})`);
+  const again2 = task('take-back', T, '--project', pid, '--board', 'laptop', '--claim', N ?? '');
+  check(!again2.ok && again2.out.includes('nothing to take back'), `a second Take back finds nothing to take back (${flat(again2.out)})`);
 
   // Nothing the owner, A or B was shown names an account.
   const all = captured.join('\n');

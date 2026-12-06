@@ -76,7 +76,10 @@ pick another running agent of the project on that machine, and confirm. The agen
 changes the holder did not commit stay where it works. A card that moved on while the confirmation was open is not
 handed on. A retry after a lost answer repeats the same request, so the task moves at most once. Tasks on the shared
 board cannot be handed on this way yet. On the command line, `agora task checkpoint` and `agora task transfer` do the
-same (ADR-0156).
+same (ADR-0156). `agora task take-back TASK_ID --project PROJECT_ID --board MACHINE` takes a held task on a machine's
+own board back from its holder at its current claim (from the checkpoint or the last hand-on, else `--claim N`): the
+task is open again with no checkpoint, the holder is told it no longer holds it, and a task message not yet typed
+into it is dropped. If the task changed since the command read it, nothing moves.
 
 A lease coordinates edits to a file or folder. Call `lease_acquire` with paths relative to the project root, a
 duration in seconds, and a reason. A folder covers its descendants. When another agent holds a conflicting path,

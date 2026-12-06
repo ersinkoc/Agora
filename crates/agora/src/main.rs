@@ -742,6 +742,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         // ADR-0156 slice 3 (t-3205 S9): a task's checkpoint, read, and the owner's hand-on at it.
         ["task", "checkpoint"] => Box::new(taskcmd::checkpoint),
         ["task", "transfer"] => Box::new(taskcmd::transfer),
+        ["task", "take-back"] => Box::new(taskcmd::take_back),
         ["update"] => Box::new(update::update),
         // G10: how to drive and customize Agora, written for coding agents.
         ["manual"] => Box::new(|say, o| manualcmd::manual(say, o, None)),

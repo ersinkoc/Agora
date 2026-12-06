@@ -9,6 +9,9 @@
 //!   from the current run). The id is printed before it is sent, so a lost answer is retried with `--id` and replays. Nothing is sent
 //!   without a checkpoint at the current claim. Which board takes hand-ons is the board's to say: the shared board's refusal reads as
 //!   "not yet", never as a broken hub (agora-ac N1).
+//! - `agora task take-back TASK_ID --project PROJECT [--board MACHINE] [--claim N]` (t-3205 S6): one `TaskTakeBack` of a held task at
+//!   its claim revision, so the card is open again and its holder is told to stop. Until the card carries its claim revision (S6b) the
+//!   revision is `--claim`'s, else the card's checkpoint's, else its last hand-on's when that went to the holder now.
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -204,6 +207,66 @@ fn request(
         target_run_id: target.run_id.clone(),
         local_board_node_id: board.to_string(),
     })
+}
+
+/// The claim revision a Take back names: `--claim`, else the card's checkpoint's, else its last hand-on's when that went to the agent
+/// holding it now (until the card carries its own claim revision, S6b). `None` when nothing shows it.
+fn take_back_claim(task: &v1::TaskSnapshot, given: Option<u64>) -> Option<u64> {
+    if given.is_some() {
+        return given;
+    }
+    if let Some(c) = &task.checkpoint {
+        return Some(c.claim_revision);
+    }
+    let holder = task.claimed_by_agent_id.as_str();
+    task.last_transfer
+        .as_ref()
+        .filter(|t| {
+            t.to_agent_id == holder
+                || holder.rsplit_once('/').map(|(_, a)| a) == Some(t.to_agent_id.as_str())
+        })
+        .map(|t| t.claim_revision)
+}
+
+/// The `TaskTakeBack` of `task_id`, held now, at its claim revision; a refusal when the card is not held or shows no claim revision.
+/// Pure: the board's writer checks the revision and the claim again.
+fn take_back_request(
+    snapshot: &v1::Snapshot,
+    project: &str,
+    board: &str,
+    task_id: &str,
+    claim: Option<u64>,
+) -> Result<(v1::TaskTakeBack, String), Refusal> {
+    let task = find_task(snapshot, project, board, task_id)
+        .ok_or_else(|| not_found(project, board, task_id))?;
+    if task.done {
+        return Err((
+            key!("cli-task-take-back-done-task"),
+            vec![("task", task_id.into())],
+        ));
+    }
+    if task.claimed_by_agent_id.is_empty() {
+        return Err((
+            key!("cli-task-take-back-open"),
+            vec![("task", task_id.into())],
+        ));
+    }
+    let Some(claim_revision) = take_back_claim(task, claim) else {
+        return Err((
+            key!("cli-task-take-back-no-claim"),
+            vec![("task", task_id.into())],
+        ));
+    };
+    Ok((
+        v1::TaskTakeBack {
+            // The project as the board names it: its writer matches it exactly.
+            project_id: task.project_id.clone(),
+            task_id: task_id.to_string(),
+            claim_revision,
+            local_board_node_id: board.to_string(),
+        },
+        task.claimed_by_agent_id.clone(),
+    ))
 }
 
 /// A session with the hub this machine runs, as its owner (its token and CA in the hub's folder).
@@ -546,6 +609,95 @@ pub(crate) fn transfer(say: &Say, o: &Opts) -> ExitCode {
     }
 }
 
+/// What a refusal of a Take back means for this command, when it says more than the code's own sentence.
+fn take_back_refusal(e: &v1::ErrorInfo, board: &str, task_id: &str) -> Option<Refusal> {
+    let field = match e.params.get("field").and_then(|p| p.value.as_ref()) {
+        Some(Value::Str(s)) => Some(s.as_str()),
+        _ => None,
+    };
+    match (e.code.as_str(), field) {
+        ("protocol.capability_missing", _) if !board.is_empty() => Some((
+            key!("cli-task-take-back-machine-not-yet"),
+            vec![("machine", board.into())],
+        )),
+        ("protocol.invalid_message", Some("claim_revision")) => Some((
+            key!("cli-task-take-back-stale"),
+            vec![("task", task_id.into())],
+        )),
+        ("protocol.invalid_message", Some("task_state")) => Some((
+            key!("cli-task-take-back-not-held"),
+            vec![("task", task_id.into())],
+        )),
+        _ => None,
+    }
+}
+
+/// `agora task take-back TASK_ID --project PROJECT [--board MACHINE] [--claim N]`.
+pub(crate) fn take_back(say: &Say, o: &Opts) -> ExitCode {
+    let ([task_id], Some(project), None, None) =
+        (o.positional.as_slice(), &o.project, &o.to, &o.id)
+    else {
+        return refuse(say, (key!("cli-bad-arguments"), Vec::new()));
+    };
+    let board = o.board.as_deref().unwrap_or_default();
+    let mut session = match connect(say, o) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let Some(snapshot) = whole_snapshot(&mut session) else {
+        say.err(
+            key!("cli-task-hub-unreachable"),
+            &[("reason", "no_snapshot".into())],
+        );
+        return ExitCode::from(1);
+    };
+    // The shared board's Take back is the hub's own; a machine's own board takes it under the hand-on capability.
+    if !board.is_empty() && !session.supports(agora_protocol::handshake::TASK_TRANSFER_V1) {
+        say.err(key!("cli-task-take-back-not-supported"), &[]);
+        return ExitCode::from(1);
+    }
+    let (take, holder) = match take_back_request(&snapshot, project, board, task_id, o.claim) {
+        Ok(t) => t,
+        Err(refusal) => return refuse(say, refusal),
+    };
+    say.out(
+        key!("cli-task-take-back-plan"),
+        &[
+            ("task", task_id.as_str().into()),
+            ("holder", holder.as_str().into()),
+            ("claim", num(take.claim_revision)),
+        ],
+    );
+    match session.command_info("", Cmd::TaskTakeBack(take), WAIT) {
+        Ok(v1::CommandOk {
+            result: Some(command_ok::Result::Empty(_)),
+        }) => {
+            say.out(
+                key!("cli-task-take-back-done"),
+                &[
+                    ("task", task_id.as_str().into()),
+                    ("holder", holder.as_str().into()),
+                ],
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(_) => {
+            say.err(
+                key!("cli-hub-failed"),
+                &[("reason", "unexpected answer".into())],
+            );
+            ExitCode::from(1)
+        }
+        Err(e) => {
+            match take_back_refusal(&e, board, task_id) {
+                Some((id, args)) => say.err(id, &args),
+                None => say.remote_error(&e),
+            }
+            ExitCode::from(1)
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -812,5 +964,127 @@ mod tests {
             say(error("protocol.invalid_message", Some("project_id")), "lap"),
             None
         );
+    }
+
+    #[test]
+    fn a_take_back_names_the_held_cards_claim_and_its_board() {
+        let (t, holder) = take_back_request(&snapshot(), "p", "lap", "t-1", None).unwrap();
+        assert_eq!(
+            (
+                t.project_id.as_str(),
+                t.task_id.as_str(),
+                t.claim_revision,
+                t.local_board_node_id.as_str(),
+                holder.as_str()
+            ),
+            ("p", "t-1", 4, "lap", "lap/a")
+        );
+        // `--claim` wins: the owner read it elsewhere (until the card carries it, S6b).
+        assert_eq!(
+            take_back_request(&snapshot(), "p", "lap", "t-1", Some(9))
+                .unwrap()
+                .0
+                .claim_revision,
+            9
+        );
+        // The shared board's card has no checkpoint: only `--claim` names its claim.
+        assert_eq!(
+            take_back_request(&snapshot(), "p", "", "t-1", None)
+                .unwrap_err()
+                .0,
+            "cli-task-take-back-no-claim"
+        );
+        assert_eq!(
+            take_back_request(&snapshot(), "p", "", "t-1", Some(2))
+                .unwrap()
+                .0
+                .local_board_node_id,
+            ""
+        );
+        assert_eq!(
+            take_back_request(&snapshot(), "p", "lap", "t-2", Some(1))
+                .unwrap_err()
+                .0,
+            "cli-task-take-back-open"
+        );
+        assert_eq!(
+            take_back_request(&snapshot(), "p", "lap", "t-9", None)
+                .unwrap_err()
+                .0,
+            "cli-task-not-found-board"
+        );
+        let mut done = snapshot();
+        done.tasks[0].done = true;
+        assert_eq!(
+            take_back_request(&done, "p", "lap", "t-1", None)
+                .unwrap_err()
+                .0,
+            "cli-task-take-back-done-task"
+        );
+    }
+
+    #[test]
+    fn a_handed_on_card_is_taken_back_at_its_hand_ons_claim_and_no_other() {
+        let mut s = snapshot();
+        s.tasks[0].checkpoint = None;
+        s.tasks[0].claimed_by_agent_id = "lap/b".into();
+        s.tasks[0].last_transfer = Some(v1::TaskTransferRecord {
+            from_agent_id: "lap/a".into(),
+            to_agent_id: "lap/b".into(),
+            claim_revision: 6,
+            ..Default::default()
+        });
+        assert_eq!(
+            take_back_request(&s, "p", "lap", "t-1", None)
+                .unwrap()
+                .0
+                .claim_revision,
+            6
+        );
+        // A hand-on to another agent says nothing of the claim the holder has now.
+        s.tasks[0].claimed_by_agent_id = "lap/c".into();
+        assert_eq!(
+            take_back_request(&s, "p", "lap", "t-1", None)
+                .unwrap_err()
+                .0,
+            "cli-task-take-back-no-claim"
+        );
+    }
+
+    #[test]
+    fn a_take_backs_refusals_say_what_moved() {
+        let error = |code: &str, field: Option<&str>| v1::ErrorInfo {
+            code: code.into(),
+            params: field
+                .map(|f| {
+                    [(
+                        "field".to_string(),
+                        v1::ParamValue {
+                            value: Some(Value::Str(f.into())),
+                        },
+                    )]
+                    .into()
+                })
+                .unwrap_or_default(),
+        };
+        let say = |e: v1::ErrorInfo, board: &str| take_back_refusal(&e, board, "t-1").map(|r| r.0);
+        assert_eq!(
+            say(
+                error("protocol.invalid_message", Some("claim_revision")),
+                "lap"
+            ),
+            Some("cli-task-take-back-stale")
+        );
+        assert_eq!(
+            say(error("protocol.invalid_message", Some("task_state")), ""),
+            Some("cli-task-take-back-not-held")
+        );
+        assert_eq!(
+            say(error("protocol.capability_missing", None), "lap"),
+            Some("cli-task-take-back-machine-not-yet")
+        );
+        // The shared board's Take back is the hub's own: its refusals keep their own sentences.
+        assert_eq!(say(error("protocol.capability_missing", None), ""), None);
+        assert_eq!(say(error("auth.forbidden", None), "lap"), None);
     }
 }

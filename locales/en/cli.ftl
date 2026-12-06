@@ -67,6 +67,7 @@ cli-usage =
       agora task advice TASK_ID --project PROJECT_ID [--board MACHINE] [--kind KIND] [--role ROLE] [--hub-dir DIR]
       agora task checkpoint TASK_ID --project PROJECT_ID [--board MACHINE] [--hub-dir DIR]
       agora task transfer TASK_ID --project PROJECT_ID --to MACHINE/AGENT_ID [--board MACHINE] [--id HEX --claim N] [--hub-dir DIR]
+      agora task take-back TASK_ID --project PROJECT_ID [--board MACHINE] [--claim N] [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint FP]... [--include-others] [--replace]
       agora panel
@@ -1520,6 +1521,17 @@ cli-task-transfer-shared-not-yet = The shared board does not take hand-ons yet; 
 cli-task-transfer-machine-not-yet = { $machine } does not take hand-ons yet (it may need an update). Nothing was changed.
 cli-task-transfer-stale = Task { $task } changed since this command read it (another claim or hand-on). Look at it again with agora task checkpoint. Nothing was changed.
 cli-task-transfer-target-gone = { $agent } is no longer running as this command saw it. Nothing was changed.
+
+# t-3205 S6: `agora task take-back`, the owner takes a held task back so it is open again.
+cli-task-take-back-not-supported = This hub does not take tasks back from a machine's own board yet.
+cli-task-take-back-done-task = Task { $task } is done; there is nothing to take back.
+cli-task-take-back-open = No agent holds task { $task }, so there is nothing to take back.
+cli-task-take-back-no-claim = Task { $task } shows no claim to take back at (no checkpoint and no hand-on to its holder). Give the claim with --claim N.
+cli-task-take-back-plan = Taking task { $task } back from { $holder } at claim { $claim }.
+cli-task-take-back-done = Task { $task } is open again: { $holder } no longer holds it.
+cli-task-take-back-machine-not-yet = { $machine } does not take tasks back yet (it may need an update). Nothing was changed.
+cli-task-take-back-stale = Task { $task } changed since this command read it (another claim or hand-on). Look at it again with agora task checkpoint. Nothing was changed.
+cli-task-take-back-not-held = No agent holds task { $task } now (it is open, in review or done). Nothing was changed.
 
 # ADR-0155 slice 2 (t-2128 S5b): `agora team grant`, the owner's grant to a project's leader.
 cli-team-grant-done = { $agent } may give tasks in { $project } for { $hours } hours (team version { $version }).

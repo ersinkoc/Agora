@@ -1,6 +1,6 @@
-//! `agora task checkpoint` and `agora task transfer` (ADR-0156 slice 3, t-3205 S9) with real `agora` processes: the command line is
-//! checked before any hub is reached, and a hub whose boards do not hold the task says so, with nothing sent. A hand-on between live
-//! agents is the one-machine acceptance run's (S10).
+//! `agora task checkpoint`, `agora task transfer` (ADR-0156 slice 3, t-3205 S9) and `agora task take-back` (S6) with real `agora`
+//! processes: the command line is checked before any hub is reached, and a hub whose boards do not hold the task says so, with nothing
+//! sent. A hand-on and a Take back between live agents are the one-machine acceptance run's (S10, scripts/e2e-task-handon.mjs).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::{BufRead, BufReader};
@@ -106,6 +106,18 @@ fn a_wrong_command_line_is_refused_before_any_hub_is_reached() {
             "--claim",
             "3",
         ],
+        // A Take back names no target and no hand-on id.
+        &["take-back", "t-1"],
+        &["take-back", "--project", "demo"],
+        &[
+            "take-back",
+            "t-1",
+            "--project",
+            "demo",
+            "--to",
+            "lap/agent-2",
+        ],
+        &["take-back", "t-1", "--project", "demo", "--id", &ok_id],
     ] {
         let o = task(&root, &nowhere, args);
         assert_eq!(o.status.code(), Some(2), "{args:?}: {}", err(&o));
@@ -203,6 +215,31 @@ fn a_hub_without_the_task_says_so_and_nothing_is_handed_on() {
         err(&o)
     );
     // Nothing was planned, so nothing was sent.
+    assert!(
+        o.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let o = task(
+        &root,
+        &dir,
+        &[
+            "take-back",
+            "t-1",
+            "--project",
+            "demo",
+            "--board",
+            "lap",
+            "--claim",
+            "3",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(
+        err(&o).contains("Task t-1 is not on lap's own board of project demo"),
+        "{}",
+        err(&o)
+    );
     assert!(
         o.stdout.is_empty(),
         "{}",
