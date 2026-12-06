@@ -1,1 +1,0 @@
-- An idle Codex or WrongStack agent can receive inbox notices that wrap inside its terminal composer (ADR-0147).

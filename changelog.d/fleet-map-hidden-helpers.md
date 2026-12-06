@@ -1,1 +1,0 @@
-- Fleet map: a machine's `+N` counts every agent the map does not draw, helpers included, not only top-level agents (ADR-0129).

@@ -6,6 +6,272 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.57
+
+- 3D Office: Campus's "Just now" leaves out the agents listed under "Needs you" right above it, so it has room for what else
+  happened; they come back there once they leave "Needs you", and Traffic keeps the whole list (Office round 5).
+- 3D Office: each "Needs you" row on Campus says what the agent asks (`wants to run a command`) above where it is, so the requests
+  read apart before you open one (Office round 5).
+- A project's Team tab shows **What the leader may do**. The owner can **Allow the leader…** to create tasks, give open tasks to agents
+  or take back tasks nobody works on, for 1 to 24 hours (4 by default), then **Renew** or **Remove** it. The permission is signed with the
+  owner's device key and holds for the leader's current run only; a role alone still allows nothing. It appears where the machine that
+  keeps the board supports it (ADR-0155 slice 2, t-2128).
+- 3D Office: a building's floor list also says how many files that floor's workspaces have changed (`In progress 2 · 1 file`)
+  (Office round 5).
+- 3D Office: a message row on Campus that is too long for one line shortens each agent's kind and keeps its colour word
+  (`acp-c… · mint → acp-c… · amber`), so two agents of one kind stay told apart (Office round 5).
+- `agora task checkpoint TASK --project P [--board MACHINE]` shows a task's checkpoint (the holder's words, commits, branch, files, the
+  other copy's check) and its last hand-on; `agora task transfer TASK --project P --to MACHINE/AGENT --board MACHINE` hands a task on a
+  machine's own board to another agent there at that checkpoint, with `--id` and `--claim` to repeat a request safely (ADR-0156, t-3205).
+- The Office keeps how long each agent has been in its state and how long each request has waited when the window opens or reloads:
+  "Waiting 3 min", the desk tags' time and the dated rows of what changed no longer start blank until the agent's state changes again
+  (Office audit round 3, R3.2 and R3.4).
+- 3D Office: a floor lists its project's locked files and the agent holding each, and an agent's close-up lists the files it holds,
+  so no other agent edits them meanwhile. (t-3339)
+- Linux: an agent's terminal is no longer kept open by a program the machine started at the same moment (a `git` the node ran while
+  an agent started could hold the new terminal until it ended) (t-3337).
+- **3D Office:** an agent with Team chat messages it has not read yet says "3 unread" on its desk tag and in Places, and its close-up
+  says so with **Show them in Team chat**. On the campus, a building's tag counts its agents with unread mail. On a phone, a close-up's
+  **Answer** stays in a bar at the bottom of the screen while the agent asks. A floor's board tag names its columns in words
+  ("5 in backlog · 2 in progress") where there is room (t-3326).
+- A project's role instructions now come in Turkish too: an agent asks `team_role` for `language: "tr"`, and an agent started from a role preset in a Turkish window is told to do so (ADR-0155).
+- 3D Office: an agent that is idle while it holds a task in progress reads `Stalled` on its desk tag and in Places, with the task and
+  how long it has been idle; its close-up says so, and Campus lists such agents under "Stalled", after Needs you. (t-3325)
+- The desktop app zooms with **Ctrl+=**, **Ctrl+-** and **Ctrl+0** (and the keypad's +, - and 0) on Windows and Linux while no
+  terminal has the keyboard, so Ctrl+- stays undo in terminal programs; on macOS **⌘+Shift+=** zooms in too, next to ⌘=, ⌘- and ⌘0
+  (t-967).
+- 3D Office: an agent's desk tag and its row in Places end with the files changed in its workspace (`· 3 files`), and its close-up
+  says `3 files changed in its workspace` with Open changes, which shows them beside the agent as its pane's chip does. (t-3325)
+- The 3D Office on a phone: Tools → 3D Office shows where agents work, who needs you and what they wrote to each other. Its Answer
+  opens that agent's own screen, where the request is answered as anywhere else on the phone.
+- Dragging the line between two panes keeps it under the pointer: in the macOS desktop app (and other WebKit browsers) a quick drag
+  could carry it past the pointer and leave it moving on after the button was let go. (t-3287)
+- In the Windows desktop app, a file dropped from Explorer on a terminal of this machine pastes its path at the cursor, as on macOS
+  and Linux; panes are still moved by dragging their names (t-3078).
+- A first message taller than Claude Code's input box is now sent: Agora reads the whole box, and a box scrolled to its last rows
+  (`↑ N more`) counts as holding the message only when those rows are exactly its end and the count the rest. Before, the message
+  stayed typed in the box (t-3275).
+- The "things need you" banner no longer covers the 3D Office's Needs you list: it steps aside while that list is in view and shows
+  everything the banner counts, and stays when something else waits (t-3145).
+- In a narrow pane the 3D Office labels a floor's two busiest agents and keeps every tag above the camera controls, so a full
+  floor's names no longer run under them (t-3145).
+- Agora on a machine whose project folder was moved, deleted or is not a git checkout with a commit no longer refuses to start: it
+  runs without that project, starts no agent in it, and `agora node run` and `agora doctor` name the folder and what to do (t-3228).
+- An agent kept running through a restart of Agora on its machine, with no record of what its start was given, no longer keeps an
+  older version of a shared MCP server without a secret until it is launched again: its restart drops any server that is no longer
+  the version in use (t-576).
+- A Claude Code agent in manual mode with no shell running gets its first message again: the empty input box with
+  `? for shortcuts` under it counts as ready, and the typed text is confirmed with `⏸ manual mode on` under it, where the first
+  message used to be refused as not ready (t-3259).
+- A ready agent's first message longer than 800 characters now reaches a starting Claude Code agent: Agora recognises the
+  `[Pasted text #N]` that Claude Code shows in place of the text, instead of leaving it typed but unsent (t-3219).
+- Agents get `task_checkpoint` on a project kept on their machine's own board: the agent holding a task records the commits, branch,
+  paths and a short summary of where its work stands, so the task can later be handed on from there; the record is kept with the task
+  through restarts and dropped when the task changes hands (ADR-0156, t-3205).
+- The first `agora` in a folder from `git init` with no commit yet no longer saves it as the machine's project, which stopped Agora on
+  that machine at every start; it now starts and the folder is not offered (t-3228).
+- The Usage panel's plan limit rows name the group you put each machine's plan in (for example "Group team-max"), read from the hub for
+  the owner of the whole hub (ADR-0156 slice 2, t-2155).
+- A task's details have **Where it could go** while its project shares plan limits: asked when you choose Show, it lists the agents and
+  machines that are ready best first, the ones that are not ready now and the ones left out, each with its reason, and the paths the
+  current holder still holds. It is advice only: nothing is moved or started (ADR-0156 slice 2, t-2155).
+- A project's **Plan limits…** now shows what its agents see while it shares plan limits: each route's state and how fresh its reading
+  is, the routes the project may use and where an agent could start on them, and its running agents. The owner sees it under the
+  settings; a member opens it read only from the same menu (ADR-0156 slice 2, t-2155).
+- A GitHub comment or review whose result was lost can now be checked on GitHub, like a close or reopen. When exactly one entry
+  this installation wrote since the attempt carries the same text (and, for a review, the same verdict and commit), the action is
+  shown as done and the item takes new actions again; anything less certain stays unconfirmed (t-3217).
+- In a narrow pane the 3D Office keeps its title and breadcrumb clear of the buildings' tags, puts the camera buttons in one View
+  menu, and gives the floor's breadcrumb its own row under the title (t-3145).
+- `agora node trust`, `untrust` and `enroll` given a `--data` folder that does not exist refuse and write nothing, instead of making
+  the folder, since a mistyped path looked just like a new data folder; make the folder first to prepare one, or leave `--data` out.
+  This Agora home's own data folder is still made when it is missing (t-3206).
+- `agora quota show --project PROJECT` shows what a project that shares plan limits sees: each route's state and how fresh it is, the
+  machines that don't share, the routes it may use and where a kind could start on them, and its running agents; `agora quota show`
+  lists the plan limit groups your machines took; `agora task advice TASK_ID --project PROJECT` says where a task could go and why,
+  without moving anything (ADR-0156 slice 2, t-2155).
+- Team: a project kept on one machine with Review off has its Team tab on that machine's board, with its leader, and changes made
+  there reach that machine at the version shown. The project's other board no longer offers an empty Team tab whose changes were
+  refused as "Someone changed the team first" (ADR-0155, t-2981).
+- On a project several machines share, an agent whose role changes, or whose role is given to or taken from its run, now gets the
+  same short notice to read its role that it gets on one machine; and a run that ended while the hub only stored the project's board
+  loses its role once the board is used again (ADR-0155, t-3156).
+- An agent kept running through a machine's restart still says which shared skills it was not given and why, so its shared chip and
+  the Team tab's guide section keep naming it until it starts again (t-3174).
+- The 3D Office in a narrow pane draws its campus tags compact (a building's name and counts, "need you" as its mark and count) and
+  keeps room above the buildings for them, so the tags no longer pile up over each other (t-3145).
+- `agora team grant PROJECT_ID [--hours N] [--actions …] [--include-skip-permissions]` lets a project's leader give its open tasks to
+  the project's agents (`task_give`) for a few hours, signed by the owner's terminal key; `agora team grant PROJECT_ID end` takes it
+  back. A machine's `team.leader_give` policy decides whether it takes a leader's gives (ADR-0155 slice 2, t-2128).
+- In the 3D Office's narrow side panel (a tablet's), an agent that needs you keeps its name on one line, with Answer under it, and
+  the panel scrolls its last rows clear of the "things need you" notice (t-3145).
+- The 3D Office on a touch screen: its hint says tap and pinch, and the legend, the Labels choice and the "+N" tag are big enough
+  for a finger. Campus's "Just now" list no longer runs past a narrow side panel (a tablet's) (t-3145).
+- An agent on a shared project is told why the hub refused a board call (a handoff to an agent that is not running, a receiver's
+  machine that is away, too many requests waiting, a bad argument) instead of "board unavailable"; an internal error still reads as
+  the board being unavailable (t-3146).
+- A program on a machine can no longer hand Agora a message made to look as if it came from the hub or from another machine (a
+  board or quota notice, say): Agora on the machine takes such a message only from the hub, which names its sender (threat model
+  T13, t-3086).
+- A narrow pane showing a plugin in development keeps the plugin's name readable: the word "development" beside its Plugin marker now gives way first (it stays in the marker's tooltip).
+- Office: on a floor, each agent in Places says what it is doing under its name, as its desk label does, and the number on the Traffic tab counts only what arrived since Traffic was last open (t-3115).
+- The 3D Office's campus of four buildings or fewer writes "2 working" and "2 idle" after a tag's marks instead of bare numbers (t-3116).
+- The 3D Office's Campus pane leads with who needs you and what just changed, with its counts on one line and GitHub at the end; an agent's close-up says how long its request has waited, then its task and last message, before its folder and branch; and a long message in "Just now" ends with "…" after a whole word (t-3114).
+- Office: Traffic heads each message with where it went ("In laptop", "laptop → Studio") instead of the scene's paper plane or capsule, its Visit sender and Visit recipient are buttons, and the Places chip that counts agents in the garden is called "On a break" (t-3115).
+- A project's team set on one machine goes with its board when the project becomes shared: the hub keeps the roles at their
+  version, and later role changes are made on the shared board (ADR-0155). A second machine's team cannot join a board that already
+  has one yet: clear that machine's roles, let it join, and set them again.
+- Agents of a project shared between machines are offered `team_status`, `team_role` and `task_create`'s review link too: the hub,
+  which writes that project's team, answers them (t-3069).
+- A folder choice, Browse, start or resume that a machine refuses because the browser's clock is far off now says that a clock is wrong,
+  instead of telling an already trusted browser to be trusted again (t-2937).
+- Team's Agora guide section names the project's agents whose kind cannot load shared skills, and gives the line to add to the
+  project's instruction file so they read `agora manual mesh` and `agora manual board` instead. Their shared chip says why they did
+  not get a skill (t-2983).
+- On Windows, a confined agent is no longer refused because a folder it is given lets your logon session write: no confined agent's
+  sandbox includes that session any more, so the grant opens nothing to it (t-3040).
+- `agora team` says why a change was refused in the same words as the window's Team tab (someone changed the team first, the agent is
+  not in this project, the team already is so, the board is moving to be shared), instead of "The request was not valid" (t-2982).
+- The safe-mode key (Ctrl+Alt+Shift+S, ⌘⌥⇧S on a Mac) now works while a plugin's panel has the keyboard, also when a plugin keeps
+  taking it; a plugin cannot trigger safe mode by itself (t-2922).
+- An agent in a project with a team now gets `team_status` and `team_role`, and `task_create` takes `reviews`, so its role notice can
+  be followed and review tasks can be made; before, they were never offered (ADR-0155, t-2979).
+- 3D Office: a building fills the view when you open it, and its list shows each floor's agents that need you, work and rest, its
+  tasks in progress and its last change, with the floors that need you first. A machine with one floor opens straight on that floor
+  (t-2952).
+- The 3D Office shows every pending request of an agent, each as its own card, and a dismissed request the window cannot read no longer leaves an empty Answer behind (t-3012).
+- When an agent's program is installed in a common folder that Agora's service does not look in (such as `~/.local/bin` or
+  `~/.bun/bin`), the start window and Settings → Agents now name that folder and say how to fix it, and `agora agent kinds` and
+  `agora doctor` show it (ADR-0069 Amendment B, t-2572).
+- Team: an agent started after the window opened can be chosen as leader or given a role at once, an agent started for a role
+  reaches "Give it the role", and a resumed leader offers "Give the role to its current run", all without reloading the window
+  (ADR-0155, t-2980).
+- On a phone browser, the Start agent and Add project windows now fit the visible screen, so their Start and Add buttons are no
+  longer hidden below the browser's toolbar (#1267).
+- **3D Office:** a resting agent's name, which stays at its desk, is joined by a line to the agent in the garden; the "+N" for names a
+  busy floor leaves out sits under them and opens Places; an offline machine's tag says "Offline · last seen …" on its own line; an
+  agent who needs you is counted once on a tag; and in the light theme an offline building is darker than the ground (t-2951).
+- The hub keeps a shared board's team with the board (ADR-0155). A hub of an older version keeps the shared board but loses its team:
+  after going back, the owner sets the roles again.
+- On Windows, `agora confinement prepare-folder <folder>` fits a folder on a data drive (such as `D:`) for sandboxed agents, which were
+  refused there: it limits the folder to you, SYSTEM and Administrators and prints what changed, and `--undo` puts the old permissions
+  back. Agora never changes a folder's permissions by itself. The refusal and `agora doctor` now say why and name the command (t-2858).
+- A project's ⋯ menu offers **Plan limits…** to the owner: **Share plan limits with this project's agents** (off by default) says who
+  will see what before it is turned on, and lists the routes its work may use; the change is signed with this browser's device key
+  (ADR-0156 slice 1, t-2286).
+- `agora quota project PROJECT [--share on|off] [--route ROUTE]... [--no-routes]` shows or sets whether a project's agents see the plan
+  limits of its machines and which routes its work may use, and `agora quota group set|clear MACHINE KIND [GROUP] [--account ID]` names
+  a machine's plan limit group; both run on the hub's machine and are signed by its terminal key (ADR-0156 slice 1, t-2286).
+- **3D Office:** a request is answered in the Office: an agent's close-up and each "Needs you" row on Campus (**Answer**) show the
+  window's own request card, with the whole ask, the same wait before Allow and the same signed answer as the side panel (t-2950).
+- On Windows, a confined agent's git can fetch and clone over HTTPS: the git settings Agora writes for it use Git's own OpenSSL (and
+  Git's certificate list) instead of Windows' TLS, which refuses sandboxed programs. Other programs that use Windows' TLS, such as
+  `curl.exe`, still cannot reach HTTPS sites from a sandbox (t-2847).
+- An agent pane's header chips no longer run over the agent's state in a narrow window: those that do not fit leave the row, least
+  needed first, into one **+N** chip whose menu names them (t-2935).
+- An idle Codex or WrongStack agent can receive inbox notices that wrap inside its terminal composer (ADR-0147).
+- **3D Office:** "Just now" and a building's "Last change" tell the true time: a request that was already waiting is dated by when its
+  agent began to need you, never "0 sec", and under a minute reads "just now". Campus also lists the recent messages, so a reload keeps
+  them, and an agent that flips between states shows once, with its newest state (t-2949).
+- Themes: a theme you copy, import, install or add is no longer lost at the next reload once your themes have used every number the
+  window gives them: it takes a free one instead (ADR-0113).
+- An idle Claude Code agent can receive inbox notices while a shell runs in the background in its default permission mode (ADR-0147).
+- CLI: `agora hub token list` says where the scripts' token is and when it was written, without showing its value (t-2913).
+- The hub uses about a third less CPU sending a busy task board to many windows, and windows from older versions keep up with it again
+  at 5,000 changes a second (t-2887).
+- A project's Team tab now works on a project whose board lives on one machine: the owner gives agents roles (a leader, developers,
+  reviewers…), gives a role to an agent's running session, and every window that sees the board shows the team. The machine keeps the
+  team on its board and tells the hub; a role whose session ended is taken back by itself. A machine on this release writes its board in
+  a newer format: going back to an older release sets the board aside until you return (ADR-0155).
+- An agent's pane says which shared skills its machine did not give it and why (for example, the agent's version did not pass the
+  check that it loads shared skills): the chip counts them apart ("1 not given") and its tooltip uses the same words as Settings → Shared
+  with agents (ADR-0122, t-2316).
+- Codex: the first sign-in menu is read as Needs you instead of Idle, so the person sees that it waits for them (t-2848).
+- A first message given again to an agent that is still starting now waits its own full time, instead of being dropped when the
+  earlier one's wait ran out (ADR-0096).
+- Project list: folder paths with invisible or direction-changing characters are refused instead of being kept and shown as a different folder (ADR-0157).
+- Plugins: a plugin whose name, or other text the window shows for it, holds hidden Unicode characters is refused (ADR-0114).
+- Fleet map: a machine's `+N` counts every agent the map does not draw, helpers included, not only top-level agents (ADR-0129).
+- Windows: a dragged path ending in repeated backslashes is quoted without letting its last backslash escape the closing quote (F2424).
+- The hub now sends its certificate authority along with its certificate, so a browser's certificate viewer shows the authority's
+  fingerprint, the one `agora hub fingerprint` prints, and you can compare them before accepting the warning. (t-2810)
+- Desktop app: a second press of **Open Agora in the browser** within two seconds no longer says the app could not open the browser,
+  which had just opened (t-2886).
+- In the Windows desktop app, a pane can be moved by dragging its tab again (t-2849).
+- WrongStack agents now get the servers you share in Settings → Shared with agents. They come in one MCP file the machine keeps
+  outside the project folder, beside the server that connects the agent to the others. A shared server named `agora-mesh` is now
+  refused on every machine and for every agent kind, with the reason shown, instead of being skipped silently (ADR-0122 Amendment C).
+- **The Office says what changed just now.** A **Just now** list on the Campus rail and in Traffic shows the last few state
+  changes, task claims and moves, and requests waiting on you, each with its time and a click to the agent. A machine that
+  changed recently gets a short ring and a **Last change** line on its tag (t-2535).
+- Codex agents now get the skills shared under **Shared with agents**, as Claude Code and opencode agents do. Each Codex agent gets
+  them as a plugin of its own in Codex's folder, which Agora removes when the agent ends, and Agora checks each Codex version once
+  before its agents get any (ADR-0122 Amendment B).
+- Structured agents (adapter and ACP agents) are checked too: only the agent's own adapter process, or a program below it, can talk
+  to Agora as that agent; any other program is refused (`mesh.outside_agent`). (ADR-0158 step 2, t-2797)
+- Settings → Shared with agents and a project's Team tab offer **Share the Agora guide**: one click shares the guide this release ships,
+  so every agent learns how to work with the others at its next start; after an update they offer **Update the Agora guide** (t-2126).
+- On Windows, the list of a kind's earlier conversations finds a conversation whose folder was recorded in another case (`d:\work`
+  for `D:\Work`), as Windows compares folder names (t-2808).
+- A project's Team tab can start an agent for a role: choose the role, start the agent as usual, and once it is there give it the role
+  with one click. Its first message tells it which role it was started for (t-2126).
+- On Windows, the command on Home's first screen names a Windows folder (`C:\path\to\project`) when every machine online is Windows,
+  so it can be pasted into that machine's terminal as shown (t-2808).
+- On Windows, git works again for agents started in a sandbox: the git settings Agora writes for them named their ignore file in a
+  form Git for Windows refuses, so every `git` command stopped with "cannot use ... as an exclude file" (t-799).
+- The 3D Office's close-up says what the agent is doing in the side panel (what it asks you, the task it took, what it last said, or
+  that it is on a break) and lists its last two messages; an idle agent's close-up frames its desk instead of a garden bench. An
+  offline machine's building and floor labels say when it was last seen, its agents say the state they were last known in, and from
+  the campus the board wall shows only its column counts. (t-2536)
+- The 3D Office in the light theme is no longer washed out: the ground sits a step below the buildings, the sun shades faces apart,
+  labels have a firmer edge and shadow, and a desk's state colour shows on its mat. (t-2536)
+- A task on a board kept on one machine (local Review) can now be given to an agent of that machine, from the web window and the
+  terminal client, once that machine runs this version (t-2315).
+- `agora hub user add|role|remove|grant|revoke` and `agora hub devices forget` now ask the running hub to pass the change to a standby
+  copy at once and wait up to 2 seconds, then say whether the standby holds it; the change is saved and the exit code unchanged
+  either way (ADR-0086 Amendment C, t-2320).
+- Only an agent's own program, or a program it started, can talk to Agora as that agent: a session started some other way that
+  reuses an agent's settings for talking to Agora is now refused (`mesh.outside_agent`), and its connection stops instead of
+  retrying. (ADR-0158, t-2445)
+- A standby continues its copy only when the hub proves the copy's last event is its own, so a hub restored from an older export
+  sends a fresh copy instead of mixing two histories; and each batch of events carries the hub's head, so `agora hub takeover`
+  knows how far behind the copy was and `--max-behind-positions` is a real bound again (ADR-0086 Amendment D, t-2320).
+- Codex agents on Windows now report when they are working, waiting for you or done through Codex's own hooks, as they already did
+  on Linux and macOS. Codex asks once per machine to review the hooks. Agents started in a sandbox on Windows still read their state
+  from the screen (t-2569).
+- A click on the unread chip in an agent's pane header opens Team chat at the messages written to that agent, with **All messages** to show every row again (ADR-0147 Amendment A, t-2314).
+- A shared board whose saved copy Agora cannot read no longer needs a restore of the whole hub. Its owner sees a notice in the
+  Board panel, downloads the saved copy (checked against Agora's), and can then start that project's board again, empty. Agora keeps
+  the old copy too (the last three). (ADR-0039 Amendment E, t-2319)
+- **A busy Office floor stays readable.** Labels now follow what matters — Needs you first, then working — and a floor
+  shows at most four plus "+N". A label moved to fit draws a hairline back to its desk, and the new **Labels** control
+  (Busiest 4, the default; All, which draws every desk's label; Needs you; None) is remembered on the device (t-2534).
+- A plugin you trust can show a short status line or notice in your window. Each needs its own permission, and you can mute notices
+  per plugin (ADR-0114 Amendment C).
+- An agent's card and pane header now show how many Team chat messages wait unread for it, live: the count comes from the agent's machine (both the machine and the hub need this version), drops when the agent reads them, and is hidden for an agent that is not running. A count only, never who sent them or what they say (ADR-0147 Amendment A, t-2314).
+- **The Office's buildings say which projects they hold.** A machine's tag now lists up to two project chips with the
+  agents working there (`+N` beyond that), and each **Project work** row links straight to the machines and floors that
+  hold the project, so you can go from the work to its place in one click (t-2533).
+- `agora status` and `agora doctor` name an agent whose input box still holds a message notice that an older Agora typed and never
+  sent. Agora never sends a notice of that old wording for you, and until the box is empty no new notice reaches the agent, so press
+  Enter in its terminal or clear the box (t-2555).
+- An idle agent's notice of waiting messages now reads `[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool.`, with no count. When a notice an earlier try typed is still in the agent's input box without its Enter (a Codex box could stay stuck that way), Agora now sends only the Enter, after checking the box holds exactly that line; it never presses Enter on other text. A box stuck with a notice of the old wording still needs one Enter from you (t-2542).
+- Activity shows a readable label for task board recovery actions (t-2570).
+- **The Office makes "Needs you" impossible to miss.** A machine or floor whose agents need you shows an amber
+  "N agents need you" chip above its tag; each of those agents gets an amber halo at its desk, and clicking the chip
+  flies to the first one. Pause motion and reduced motion keep the halo still (t-2532).
+- Preview feedback that ran out of time while its agent's terminal was busy is let go at once, even after it stopped waiting for its
+  turn: it no longer holds the terminal's typing or counts against the agent's and machine's limits for feedback being sent (t-2427).
+- A machine that refused the hub's address record because your browser was not trusted there yet now takes it as soon as you trust
+  that browser (`agora node trust --from-hub`), without a restart. `agora status` and `agora doctor` stop advising the same command
+  again (t-2416).
+- The left list starts an agent in a project with one click: + on a project's row starts the kind you last started there, on the
+  machine you used for it, asking before it acts, and shows it starting under the project; the first time, or when something is
+  unclear, it opens the start window filled in. The project's ⋯ lists its machine's agents and its other machines, `A` on a focused
+  project row does what + does, and the command palette has "Start an agent in <project>" for each project (t-2307).
+- `agora hub task-review enable` no longer says Review is on for a board kept on one machine (a `folder:` project identity), where
+  it changed nothing: it refuses and gives the machine's policy line that turns Review on there, `board.local_review = …` (t-2417).
+
 ## 0.3.56
 
 - A card moved from a machine's own board to the shared board no longer shows up a second time beside its shared copy after that

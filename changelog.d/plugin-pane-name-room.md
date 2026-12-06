@@ -1,1 +1,0 @@
-- A narrow pane showing a plugin in development keeps the plugin's name readable: the word "development" beside its Plugin marker now gives way first (it stays in the marker's tooltip).
