@@ -334,7 +334,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     // Audit round 4 Gap 17: a stalled agent's line is its task and for how long it has been idle with it. Office round 5: on its desk tag
     // an agent that asks says for how long it has waited, as its Campus row does (not in Places, whose narrow line would cut what it asks).
     const what = stalled(entry, true) ? [doingNow(entry), sinceLine(entry)].filter(Boolean).join(' · ') || undefined
-      : waited && entry.state === 'needs-you' && asking.has(entry.id) ? [doingNow(entry), needsWaited(askedSince(entry.id), now)].filter(Boolean).join(' · ')
+      : waited && entry.state === 'needs-you' ? [doingNow(entry), needsWaited(askedSince(entry.id), now)].filter(Boolean).join(' · ') || undefined
       : doingNow(entry) ?? sinceLine(entry);
     // Audit round 4 Gap 16: what the work changed, after the line: the files with changes in the agent's workspace.
     return withChanges(what, tiles.get(entry.id)?.filesChanged);
@@ -681,9 +681,10 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
             route={route} changes={campusFeed} names={names} locations={changeLocations} now={now} sinceOf={(id) => tiles.get(id)?.since}
             ask={(agentId) => { const list = asking.get(agentId); return list ? <>{list.map(askCard)}</> : undefined; }}
             asks={(agentId) => {
+              // What it asks, when it has a request the window holds, and how long it has waited, as its close-up says (an agent that waits
+              // in its terminal with no request has the wait alone).
               const first = asking.get(agentId)?.[0];
-              // How long it has waited, as its close-up says.
-              return first && { words: t(`office-asks-${askKind(first)}`), waited: needsWaited(askedSince(agentId), now) };
+              return { words: first && t(`office-asks-${askKind(first)}`), waited: needsWaited(askedSince(agentId), now) };
             }}
             requestIds={(agentId) => asking.get(agentId)?.map((approval) => approval.id) ?? []}
             answering={answering} onAnswering={setAnswering} onHandOff={onHandOff} notice={askNotice} canAnswer={!!onResolve} footer={githubRow} onProject={(id) => {

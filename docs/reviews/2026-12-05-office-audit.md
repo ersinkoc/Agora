@@ -680,3 +680,6 @@ Round 4's leftovers and what its runs showed, each built and pushed on its own.
 - **A desk tag says how long its agent has waited too** (`Needs you · wants to run a command · 3 min`), the same time as its Campus row,
   so a floor shows who has waited longest. The floor's Places rows leave the time out: their one line beside the state would cut what
   the agent asks first (`2026-12-06-r5-desk-wait-dark.png`).
+- **An agent that waits in its terminal with no request** the window holds (the second group of the window's order) has its wait too, on
+  its Campus row's place line and on its desk tag; its row has no words of a request and no Answer. A long place on that line is cut with
+  its whole text in the hover title.

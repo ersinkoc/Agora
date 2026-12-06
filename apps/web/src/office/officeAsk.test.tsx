@@ -181,13 +181,14 @@ describe('Campus "Needs you" rows', () => {
   });
 
   // Office round 5: a row says what its agent asks before where it is, so the person can tell the requests apart before opening one.
-  it('say what each agent asks on its row, and only where it is when nothing is said', () => {
+  it('say what each agent asks on its row, and only where it is and how long it has waited when it holds no request', () => {
     const one = ask();
     act(() => root.render(<CampusOverview overview={overview([row('n1/a1', 'codex · mint'), row('n1/a2', 'claude · plum')])} projects={[]}
       changes={[]} names={new Map()} locations={new Map()} now={0} ask={(id) => (id === one.agentId ? <OfficeAsk approval={one} agent={agent} /> : undefined)}
-      asks={(id) => (id === one.agentId ? { words: 'wants to run a command', waited: '3 min' } : undefined)} onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />));
+      asks={(id) => (id === one.agentId ? { words: 'wants to run a command', waited: '3 min' } : { waited: '5 min' })} onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />));
     const rows = [...host.querySelectorAll('.office-needs-row')].map((item) => [...item.querySelectorAll('small')].map((small) => small.textContent));
-    expect(rows).toEqual([['wants to run a command', 'laptop · proj· 3 min'], ['laptop · proj']]);
+    // An agent that waits in its terminal with no request the window holds says how long, without words.
+    expect(rows).toEqual([['wants to run a command', 'laptop · proj· 3 min'], ['laptop · proj· 5 min']]);
     // The place shortens first; the wait is its own part that does not.
     expect(host.querySelector('.office-needs-place .office-needs-waited')?.textContent).toBe('· 3 min');
   });
