@@ -180,6 +180,16 @@ describe('Campus "Needs you" rows', () => {
     expect(resolved).toBe(0);
   });
 
+  // Office round 5: a row says what its agent asks before where it is, so the person can tell the requests apart before opening one.
+  it('say what each agent asks on its row, and only where it is when nothing is said', () => {
+    const one = ask();
+    act(() => root.render(<CampusOverview overview={overview([row('n1/a1', 'codex · mint'), row('n1/a2', 'claude · plum')])} projects={[]}
+      changes={[]} names={new Map()} locations={new Map()} now={0} ask={(id) => (id === one.agentId ? <OfficeAsk approval={one} agent={agent} /> : undefined)}
+      asks={(id) => (id === one.agentId ? 'wants to run a command' : undefined)} onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />));
+    const rows = [...host.querySelectorAll('.office-needs-row')].map((item) => [...item.querySelectorAll('small')].map((small) => small.textContent));
+    expect(rows).toEqual([['wants to run a command', 'laptop · proj'], ['laptop · proj']]);
+  });
+
   it('offer no Answer for a row whose agent has no pending request the window holds', () => {
     draw([row('n1/a1', 'codex · mint')], new Map());
     expect(host.querySelector('[data-office-answer]')).toBeNull();

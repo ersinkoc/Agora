@@ -12,7 +12,7 @@ import type { campusOverview, campusProjects } from './overview';
 type Overview = ReturnType<typeof campusOverview>;
 type Projects = ReturnType<typeof campusProjects>;
 
-export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, sinceOf, ask, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, onProject, onVisit, onRoute, onBoard }: {
+export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, sinceOf, ask, asks, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, onProject, onVisit, onRoute, onBoard }: {
   overview: Overview;
   projects: Projects;
   project?: Projects[number];
@@ -25,6 +25,9 @@ export function CampusOverview({ overview, projects, project, route, changes, na
   sinceOf?: (agentId: string) => number | undefined;
   /** t-2950: the window's own card for an agent's pending request, if it has one; a "Needs you" row opens it in place. */
   ask?: (agentId: string) => ReactNode | undefined;
+  /** Office round 5: what an agent's first pending request asks, in a few words (`wants to run a command`), for its "Needs you" row. It
+   *  changes only with the requests, which the answer guard's key already holds (T44). */
+  asks?: (agentId: string) => string | undefined;
   /** t-3145: the ids of the requests `ask` draws for an agent, so the window knows which of its "Needs you" this list shows. */
   requestIds?: (agentId: string) => readonly string[];
   /** The agent whose request is open under its row (the Office keeps it: its answer guard follows it). */
@@ -99,11 +102,12 @@ export function CampusOverview({ overview, projects, project, route, changes, na
         const id = location.agent ?? '';
         const card = id ? ask?.(id) : undefined;
         const open = !!card && answering === id;
+        const what = id ? asks?.(id) : undefined;
         return <li key={location.agent} className="office-needs-row">
           <div className="office-needs-head">
             <button type="button" className="office-row" onClick={() => onVisit(location)}>
               <span className="office-dot" aria-hidden="true" data-state="needs-you" />
-              <span>{visible(name)}<small>{visible(machine)} · {visible(floor)}</small></span><Icon name="chevron" />
+              <span>{visible(name)}{what && <small className="office-needs-ask">{what}</small>}<small>{visible(machine)} · {visible(floor)}</small></span><Icon name="chevron" />
             </button>
             {card && (onHandOff ? <button type="button" className="kit-btn kit-btn--sm office-button" data-office-answer=""
               aria-label={t('office-answer-for', { name: visible(name) })} onClick={() => onHandOff(id)}>{t('office-answer')}</button>

@@ -669,6 +669,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
           : pane === 'campus' ? <CampusOverview overview={overview} projects={projects} project={project}
             route={route} changes={campusFeed} names={names} locations={changeLocations} now={now} sinceOf={(id) => tiles.get(id)?.since}
             ask={(agentId) => { const list = asking.get(agentId); return list ? <>{list.map(askCard)}</> : undefined; }}
+            asks={(agentId) => { const first = asking.get(agentId)?.[0]; return first && t(`office-asks-${askKind(first)}`); }}
             requestIds={(agentId) => asking.get(agentId)?.map((approval) => approval.id) ?? []}
             answering={answering} onAnswering={setAnswering} onHandOff={onHandOff} notice={askNotice} canAnswer={!!onResolve} footer={githubRow} onProject={(id) => {
               setProjectId(id);

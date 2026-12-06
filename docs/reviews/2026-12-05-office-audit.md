@@ -581,6 +581,9 @@ unread messages is work waiting, and the person cannot see it to wake the agent.
 Places row, in the window's amber and words, and a line in the close-up (`3 messages not read yet`) with the window's own way to prompt
 the agent to read its inbox where the window offers it. On Campus, the building tag counts agents with unread mail only when there are
 any.
+**Built (t-3326):** `3 unread` on the tag and the Places row, and in the close-up `3 Team chat messages it has not read yet` with
+Show them in Team chat; a campus tag counts its agents with unread mail (`2026-12-06-t3326-floor-dark.png`,
+`2026-12-06-t3326-closeup-light.png`).
 
 ### Gap 19 — On a phone, a close-up's Answer is under the fold
 
@@ -589,6 +592,8 @@ at 360×780 a close-up's Answer sits below the scene and the agent's lines; a pe
 it, while Campus's rows show Answer at once. **Cost.** The phone Office's one action is the one a person must look for. **Change.**
 On the phone, put the close-up's Answer (and the agent's `Waiting 3 min`) in a bar at the bottom of the screen above the dock, as the
 agent screen's own Allow and Deny bar is, while the agent asks; nothing moves on the desktop.
+**Built (t-3326):** on a phone the close-up's Answer and its wait sit in a bar at the foot of the screen while the agent asks
+(`2026-12-06-t3326-phone-closeup-dark.png`, `-light.png`).
 
 ### Gap 20 — The floor's board tag is bare marks
 
@@ -598,6 +603,7 @@ screen only the colour says which is which, and the Places "Project board" colum
 words; this tag was left out. **Cost.** The board is where the floor's work is, and its tag needs the legend to read. **Change.** The
 same rule as Gap 15: write `3 to do · 2 in progress · 1 done` while the tag has room (leaving out a column at 0), the marks alone
 when it does not.
+**Built (t-3326):** the tag reads `3 in backlog · 2 in progress · 1 done` while the stage has room.
 
 ## R4.4 Smaller things
 
@@ -656,3 +662,8 @@ Round 4's leftovers and what its runs showed, each built and pushed on its own.
 - **The building rail counts what each floor changed** (Gap 16's rail, left over in round 4): a floor's row ends in its workspaces'
   changed files, each workspace counted once (`In progress 2 · 1 file`, `model.ts` `floorChangedFiles`)
   (`2026-12-06-r5-rail-files-light.png`).
+- **A Needs you row says what the agent asks.** Campus's rows named the agent and where it is (`codex · mint`, `laptop · proj`); four
+  rows read alike until one was opened. Each row now says what its agent's first request asks, in full ink above where it is:
+  `wants to run a command` (`CampusOverview.tsx`, the same words as the desk tag). The words change only with the requests, which the
+  answer guard's key already holds, so no card moves without its dwell starting again (T44) (`2026-12-06-r5-needs-ask-dark.png`,
+  `2026-12-06-r5-needs-ask-light.png`).
