@@ -8,7 +8,30 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-fn tmp() -> PathBuf {
+/// A test's folder, removed when the test ends (before, every run left one `agora-confined-*` folder per test). Each test binds it
+/// before the handles it opens there, so on Windows none holds the folder by then.
+struct Tmp(PathBuf);
+
+impl std::ops::Deref for Tmp {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Tmp {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tmp() -> Tmp {
     static N: AtomicU32 = AtomicU32::new(0);
     let d = std::env::temp_dir().join(format!(
         "agora-confined-{}-{}",
@@ -17,14 +40,14 @@ fn tmp() -> PathBuf {
     ));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
-    fs::canonicalize(&d).unwrap()
+    Tmp(fs::canonicalize(&d).unwrap())
 }
 
 #[test]
 fn creates_folders_and_a_file_then_renames_it_over_another() {
     let d = tmp();
     let root = ConfinedDir::open_root(&d).unwrap();
-    assert_eq!(root.real_path().unwrap(), d);
+    assert_eq!(root.real_path().unwrap(), *d);
     let sub = root.subdir(OsStr::new("a"), true).unwrap();
     assert!(root.subdir(OsStr::new("missing"), false).is_err());
     assert_eq!(sub.entry(OsStr::new("f")).unwrap(), None);
@@ -84,7 +107,8 @@ fn a_folder_link_is_refused_never_followed() {
 #[test]
 fn a_file_link_is_not_followed_by_create_or_rename() {
     let d = tmp();
-    let outside = tmp().join("target.txt");
+    let outside_dir = tmp();
+    let outside = outside_dir.join("target.txt");
     fs::write(&outside, "keep").unwrap();
     std::os::unix::fs::symlink(&outside, d.join("l")).unwrap();
     let root = ConfinedDir::open_root(&d).unwrap();
@@ -177,7 +201,8 @@ fn a_file_is_read_through_the_handle_and_anything_else_is_refused() {
 #[test]
 fn a_file_link_or_a_fifo_is_not_read() {
     let d = tmp();
-    let outside = tmp().join("target.txt");
+    let outside_dir = tmp();
+    let outside = outside_dir.join("target.txt");
     fs::write(&outside, "secret").unwrap();
     std::os::unix::fs::symlink(&outside, d.join("l")).unwrap();
     std::os::unix::fs::symlink(d.join("nothing"), d.join("dangling")).unwrap();
@@ -236,7 +261,8 @@ fn the_lock_is_opened_in_the_held_folder_not_one_put_at_its_path() {
 #[test]
 fn a_link_at_the_lock_name_is_refused() {
     let d = tmp();
-    let outside = tmp().join("target");
+    let outside_dir = tmp();
+    let outside = outside_dir.join("target");
     fs::write(&outside, "keep").unwrap();
     std::os::unix::fs::symlink(&outside, d.join(".lock")).unwrap();
     let root = ConfinedDir::open_root(&d).unwrap();
