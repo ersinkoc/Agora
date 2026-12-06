@@ -131,7 +131,7 @@ import { sidebarProjects } from './net/sidebarProjects';
 import { visible } from './net/hidden';
 import { useProjectList } from './net/projectList';
 import { TEAM_CAPABILITY } from './net/team';
-import { grantOffered, signGrant as signTeamGrant, type GrantRequest } from './net/teamGrant';
+import { grantOffered, moveOnQuotaOffered, signGrant as signTeamGrant, type GrantRequest } from './net/teamGrant';
 
 // ADR-0059: why the machine refused the chosen launch option, as a message id (its `policy` parameter, a stable value).
 function optionForbidden(e: unknown): string {
@@ -846,6 +846,7 @@ export function App() {
       // ADR-0155 slice 2: the owner signs the leader's permission with this device's key, for a writer that keeps it.
       ...(api && role === 'owner' && device ? { grants: {
         offered: (board: { writer?: { id: string } }) => grantOffered(board, hubCapabilities, list),
+        movesOnQuota: (board: { writer?: { id: string } }) => moveOnQuotaOffered(board, hubCapabilities, list),
         sign: (request: GrantRequest) => signTeamGrant(device, request),
       } } : {}),
     };

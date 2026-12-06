@@ -39,6 +39,8 @@ export interface TeamSource {
    */
   grants?: {
     offered: (board: { writer?: { id: string } }) => boolean;
+    /** ADR-0156 decision 10 (t-2156): whether the board's writer acts on `move_on_quota` (`team.move_on_quota.v1`). */
+    movesOnQuota?: (board: { writer?: { id: string } }) => boolean;
     sign: (request: GrantRequest) => Promise<agora.v1.TeamGrantSet.$Properties | undefined>;
   };
 }
@@ -338,6 +340,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const grants = act ? source?.grants : undefined;
   const offered = !!grants && !!send && !team?.stale && grants.offered(target);
   const allowable = offered && leader?.state === 'live' && !!leader.member.boundRun;
+  const onQuota = offered && !!grants?.movesOnQuota?.(target);
   const grant = team?.grant;
   const now = useRenderAt(grant?.expiresAtMs);
   const permission = permissionState(grant, leader?.member, now);
@@ -419,7 +422,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
       endsPermission={ask === 'leader' && permission === 'in-force'}
       onClose={() => { setAsk(undefined); setError(undefined); }}
       onPick={(c, role) => { void act({ kind: 'role', role, identity: c.identity, run: c.run }); }} />}
-    {allowable && allowing && leaderName && <PermissionDialog leader={leaderName} busy={busy} error={error}
+    {allowable && allowing && leaderName && <PermissionDialog leader={leaderName} busy={busy} error={error} moveOnQuota={onQuota}
       initial={renewing && grant ? { actions: grant.actions, includeSkipPermissions: grant.includeSkipPermissions } : undefined}
       onClose={() => { setAllowing(false); setError(undefined); }} onConfirm={(c) => { void allow(c); }} />}
     {canStart && starting === 'choose' && <StartRoleDialog onClose={() => setStarting(undefined)} onPick={setStarting} />}

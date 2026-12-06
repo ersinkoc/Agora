@@ -5,11 +5,11 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useId, useState } from 'react';
 import { t } from '../i18n';
-import { DEFAULT_GRANT_ACTIONS, DEFAULT_GRANT_HOURS, type GrantAction } from '../net/teamGrant';
+import { DEFAULT_GRANT_ACTIONS, DEFAULT_GRANT_HOURS, GRANT_ACTIONS, type GrantAction } from '../net/teamGrant';
 import { Icon } from './Icon';
 import { Button } from './kit';
 
-/** The actions the dialog offers. `move_on_quota` waits for its own step (t-3205) and is only shown when a permission carries it. */
+/** The actions the dialog offers. `move_on_quota` only where the board's writer acts on it (`moveOnQuota`), on a row of its own. */
 export const OFFERED_ACTIONS: readonly GrantAction[] = ['create', 'give', 'take_back_stale'];
 /** The lengths the dialog offers, in hours (the writer keeps at most 24). */
 export const PERMISSION_HOURS: readonly number[] = [1, 2, 4, 8, 12, 24];
@@ -17,16 +17,20 @@ export const PERMISSION_HOURS: readonly number[] = [1, 2, 4, 8, 12, 24];
 export interface PermissionChoice { actions: GrantAction[]; hours: number; includeSkipPermissions: boolean }
 
 /** The dialog that gives (or renews) the leader's permission. `initial` is the permission in force when renewing. */
-export function PermissionDialog({ leader, initial, busy, error, onConfirm, onClose }: {
+export function PermissionDialog({ leader, initial, moveOnQuota, busy, error, onConfirm, onClose }: {
   leader: string; initial?: { actions: readonly string[]; includeSkipPermissions: boolean }; busy: boolean; error?: string;
+  /** ADR-0156 decision 10 (t-2156): the board's writer acts on `move_on_quota`, so the dialog offers it (never ticked by default). */
+  moveOnQuota?: boolean;
   onConfirm: (choice: PermissionChoice) => void; onClose: () => void;
 }) {
+  // The grant's byte order, whatever order they were ticked in.
+  const offered: readonly GrantAction[] = GRANT_ACTIONS.filter((a) => OFFERED_ACTIONS.includes(a) || (moveOnQuota && a === 'move_on_quota'));
   const [actions, setActions] = useState<readonly GrantAction[]>(() =>
-    initial ? OFFERED_ACTIONS.filter((a) => initial.actions.includes(a)) : DEFAULT_GRANT_ACTIONS);
+    initial ? offered.filter((a) => initial.actions.includes(a)) : DEFAULT_GRANT_ACTIONS);
   const [hours, setHours] = useState(DEFAULT_GRANT_HOURS);
   const [skip, setSkip] = useState(initial?.includeSkipPermissions ?? false);
   const hoursId = useId();
-  const toggle = (a: GrantAction) => setActions((now) => now.includes(a) ? now.filter((x) => x !== a) : OFFERED_ACTIONS.filter((x) => x === a || now.includes(x)));
+  const toggle = (a: GrantAction) => setActions((now) => now.includes(a) ? now.filter((x) => x !== a) : offered.filter((x) => x === a || now.includes(x)));
   return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-50 bg-surface-0/70 backdrop-blur-sm" />
@@ -45,6 +49,11 @@ export function PermissionDialog({ leader, initial, busy, error, onConfirm, onCl
               <input type="checkbox" checked={actions.includes(a)} disabled={busy} data-team-permission-action={a} onChange={() => toggle(a)} />
               {t(`team-permission-action-${a}`)}
             </label>)}
+            {moveOnQuota && <label className="flex min-h-9 items-start gap-2 text-sm pointer-coarse:min-h-11">
+              <input type="checkbox" className="mt-1" checked={actions.includes('move_on_quota')} disabled={busy} data-team-permission-action="move_on_quota"
+                onChange={() => toggle('move_on_quota')} />
+              <span className="grid gap-0.5">{t('team-permission-action-move_on_quota')}<span className="text-xs text-muted">{t('team-permission-action-move_on_quota-line')}</span></span>
+            </label>}
           </fieldset>
           <label className="grid gap-1 text-sm" htmlFor={hoursId}>
             <span className="text-xs font-medium text-muted">{t('team-permission-hours')}</span>

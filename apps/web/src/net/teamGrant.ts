@@ -34,9 +34,28 @@ export const LEADER_GIVE_CAPABILITY = 'team.leader_give.v1';
  */
 export function grantOffered(board: { writer?: { id: string } }, hubCapabilities: readonly string[],
   nodes: readonly { id: string; capabilities?: readonly string[] }[]): boolean {
-  if (!board.writer) return hubCapabilities.includes(LEADER_GIVE_CAPABILITY);
+  return writerOffers(LEADER_GIVE_CAPABILITY, board, hubCapabilities, nodes);
+}
+
+/** ADR-0156 decision 10 (t-2156): the capability of a board's writer that lets a leader whose permission holds `move_on_quota` hand a
+ *  held task on at its checkpoint. */
+export const MOVE_ON_QUOTA_CAPABILITY = 'team.move_on_quota.v1';
+
+/**
+ * Whether the leader's permission may carry `move_on_quota` for a board: its writer keeps the permission and acts on that action, so no
+ * owner signs a permission that no machine honours. Never offered by default (`DEFAULT_GRANT_ACTIONS`).
+ */
+export function moveOnQuotaOffered(board: { writer?: { id: string } }, hubCapabilities: readonly string[],
+  nodes: readonly { id: string; capabilities?: readonly string[] }[]): boolean {
+  return grantOffered(board, hubCapabilities, nodes) && writerOffers(MOVE_ON_QUOTA_CAPABILITY, board, hubCapabilities, nodes);
+}
+
+/** Whether a board's writer lists `capability`: the node's own for a machine's board (`writer`), the hub's for the shared one. */
+function writerOffers(capability: string, board: { writer?: { id: string } }, hubCapabilities: readonly string[],
+  nodes: readonly { id: string; capabilities?: readonly string[] }[]): boolean {
+  if (!board.writer) return hubCapabilities.includes(capability);
   const id = board.writer.id;
-  return !!nodes.find((n) => n.id === id)?.capabilities?.includes(LEADER_GIVE_CAPABILITY);
+  return !!nodes.find((n) => n.id === id)?.capabilities?.includes(capability);
 }
 
 /** The actions as the grant carries them: known ones only, sorted by their bytes, without repeats, at least one; `undefined` otherwise. */

@@ -427,6 +427,7 @@ team-permission-action-create = Create tasks
 team-permission-action-give = Give open tasks to agents
 team-permission-action-take_back_stale = Take back tasks nobody works on any more
 team-permission-action-move_on_quota = Move a task when an agent's plan runs out
+team-permission-action-move_on_quota-line = The leader may hand such a task to another agent of the project at its checkpoint, once its commits are checked and its files are released. Never without a checkpoint.
 team-permission-hours = For
 team-permission-hours-value = { $hours ->
     [one] 1 hour

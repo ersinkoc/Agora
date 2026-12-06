@@ -5,7 +5,8 @@
 // Screenshots: docs/ux/screens/team-{dark,light}{,-narrow}.png, team-leader-{dark,light}{,-narrow}.png,
 // team-board-{dark,light}{,-narrow}.png, team-board-filter-{dark,light}.png, and (t-2126) team-start-{dark,light}{,-narrow}.png and
 // team-start-dialog-{dark,light}{,-narrow}.png: Start an agent with a role, and the agents started for a role waiting to be given it;
-// (t-2128) team-permission-{dark,light}{,-narrow}.png: Renew what the leader may do, over the Team box that shows it in force.
+// (t-2128) team-permission-{dark,light}{,-narrow}.png: Renew what the leader may do, over the Team box that shows it in force, with
+// (t-2156) the row for moving a task when an agent's plan runs out, offered unticked where the board's writer acts on it.
 //   cd apps/web && npm run build
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-team.mjs [dist] [outdir]
 import { createServer } from 'node:http';
@@ -80,6 +81,7 @@ try {
       await renew.waitFor({ timeout: 5000 });
       const ticked = await renew.locator('[data-team-permission-action]').evaluateAll((b) => b.filter((x) => x.checked).map((x) => x.getAttribute('data-team-permission-action')));
       check(JSON.stringify(ticked) === JSON.stringify(['create', 'give']), `${theme}${suffix}: Renew starts from what the leader may do (${ticked})`);
+      check(await renew.locator('[data-team-permission-action="move_on_quota"]').count() === 1, `${theme}${suffix}: moving a task when a plan runs out is offered`);
       check(!/\b(grant|binding|mesh|node|hub|run id)\b/i.test((await renew.textContent()) ?? ''), `${theme}${suffix}: no internal words in the permission dialog`);
       check(await renew.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${theme}${suffix}: the permission dialog does not scroll sideways`);
       const renewShot = join(out, `team-permission-${theme}${suffix}.png`);

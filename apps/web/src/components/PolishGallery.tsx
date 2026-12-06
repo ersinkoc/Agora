@@ -164,7 +164,8 @@ const teamSource: TeamSource = {
   online: new Set(['laptop']),
   speaks: () => true,
   send: async () => {},
-  grants: { offered: () => true, sign: async () => undefined },
+  // ADR-0156 decision 10 (t-2156): this demo's writer acts on move_on_quota, so the permission dialog offers it (unticked).
+  grants: { offered: () => true, movesOnQuota: () => true, sign: async () => undefined },
 };
 const teamBoard: BoardModel = { projectId: 'auth', project: 'auth-service', folders: [], tasks: [], leases: [] };
 // ADR-0155 point 11 (t-2983): Team's guide section with the guide shared, and an agent whose kind cannot load shared skills, named with

@@ -9,7 +9,7 @@ import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { CommandBody } from '../net/live';
 import { runHex, teamKey, type TeamV } from '../net/team';
-import { grantOffered, LEADER_GIVE_CAPABILITY, type GrantRequest } from '../net/teamGrant';
+import { grantOffered, LEADER_GIVE_CAPABILITY, MOVE_ON_QUOTA_CAPABILITY, moveOnQuotaOffered, type GrantRequest } from '../net/teamGrant';
 import type { BoardModel } from '../net/view';
 import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
 
@@ -121,6 +121,15 @@ describe('the permission in force', () => {
     expect([sent[1]!.node, end.projectId, end.end, end.expectedTeamVersion.toString(), end.grant]).toEqual(['', 'p#folded', true, '9007199254740993', null]);
   });
 
+  it('offers move_on_quota where the board\'s writer acts on it, and signs it when ticked', async () => {
+    show({ grants: { offered: () => true, movesOnQuota: (b) => !b.writer, sign: async (r) => { signed.push(r); return SET; } } }, undefined, { ...team, grant });
+    await click(open());
+    const box = document.querySelector<HTMLInputElement>('[data-team-permission-action="move_on_quota"]');
+    expect(box?.checked).toBe(true);
+    await click(document.querySelector('[data-team-permission-confirm]'));
+    expect(signed[0]).toMatchObject({ actions: ['create', 'give', 'move_on_quota'] });
+  });
+
   it('asks for a renewal once it expired, and for a new one when it names an earlier run', () => {
     show({}, undefined, { ...team, grant: { ...grant, expiresAtMs: now - 1 } });
     expect(state()).toBe('expired');
@@ -154,5 +163,16 @@ describe('where the window offers it', () => {
     expect(grantOffered({ writer: { id: 'm2' } }, [LEADER_GIVE_CAPABILITY], nodes)).toBe(false);
     expect(grantOffered({ writer: { id: 'm3' } }, [LEADER_GIVE_CAPABILITY], nodes)).toBe(false);
     expect(grantOffered({ writer: { id: 'm9' } }, [LEADER_GIVE_CAPABILITY], nodes)).toBe(false);
+  });
+
+  it('offers move_on_quota only where the same writer keeps the permission and acts on that action', () => {
+    const both = [LEADER_GIVE_CAPABILITY, MOVE_ON_QUOTA_CAPABILITY];
+    const quota = [{ id: 'm1', capabilities: both }, { id: 'm2', capabilities: [MOVE_ON_QUOTA_CAPABILITY] }, { id: 'm3', capabilities: [LEADER_GIVE_CAPABILITY] }];
+    expect(moveOnQuotaOffered({ writer: { id: 'm1' } }, [], quota)).toBe(true);
+    expect(moveOnQuotaOffered({ writer: { id: 'm2' } }, both, quota)).toBe(false);
+    expect(moveOnQuotaOffered({ writer: { id: 'm3' } }, both, quota)).toBe(false);
+    // The shared board: the hub's word, which it gives only once its board acts on it (S8).
+    expect(moveOnQuotaOffered({}, both, quota)).toBe(true);
+    expect(moveOnQuotaOffered({}, [LEADER_GIVE_CAPABILITY], quota)).toBe(false);
   });
 });

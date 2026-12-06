@@ -412,6 +412,7 @@ team-permission-action-create = Görev oluşturmak
 team-permission-action-give = Açık görevleri ajanlara vermek
 team-permission-action-take_back_stale = Artık kimsenin üzerinde çalışmadığı görevleri geri almak
 team-permission-action-move_on_quota = Bir ajanın planı bitince görevi başka ajana taşımak
+team-permission-action-move_on_quota-line = Lider böyle bir görevi, commit'leri denetlenip dosyaları bırakıldığında, ara kayıttan projenin başka bir ajanına devredebilir. Ara kayıt olmadan asla.
 team-permission-hours = Süre
 team-permission-hours-value = { $hours ->
     [one] 1 saat
