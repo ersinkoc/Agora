@@ -14,7 +14,12 @@
 # Environment: PW_DIR names a folder with node_modules/playwright-core (browser steps); CHROME a Chromium (default: Playwright's);
 # CARGO_TARGET_DIR as usual. Logs go to .temp_files/local-ci/<step>.log (ignored by git).
 # For the WebKit steps on Linux, use the same Playwright version as ci.yml and run
-# `"$PW_DIR/node_modules/.bin/playwright-core" install --with-deps webkit` before local-ci. Installing missing OS packages may need sudo.
+# `"$PW_DIR/node_modules/.bin/playwright-core" install webkit` before local-ci. If WebKit then misses system libraries (`ldd` on
+# minibrowser-wpe/bin/MiniBrowser with LD_LIBRARY_PATH=its lib:sys/lib says "not found"), no sudo is needed: `apt-get download` their
+# packages (on Ubuntu 26.04 for webkit-2388: libevent-2.1-7t64 libavif16 libmanette-0.2-0 libgav1-2 libhidapi-hidraw0 libyuv0),
+# `dpkg -x` each into one folder of your own, and set WEBKIT to a wrapper that does what the bundle's minibrowser-*/MiniBrowser script
+# does with that folder's usr/lib/x86_64-linux-gnu added to LD_LIBRARY_PATH (that script sets LD_LIBRARY_PATH itself, so an outer one is
+# lost). The browser scripts and the probe below launch WEBKIT when it is set.
 set -u
 root=$(git rev-parse --show-toplevel) || exit 2
 cd "$root" || exit 2
@@ -99,7 +104,7 @@ else
   mkdir -p "$e2e_tmp"
   trap 'rm -rf "${e2e_tmp:?}"' EXIT
   webkit=yes
-  if ! TMPDIR="$e2e_tmp" node -e "require(process.env.PW_DIR + '/node_modules/playwright-core').webkit.launch().then((b) => b.close(), () => process.exit(3))" >"$logs/webkit-probe.log" 2>&1; then
+  if ! TMPDIR="$e2e_tmp" node -e "require(process.env.PW_DIR + '/node_modules/playwright-core').webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {}).then((b) => b.close(), () => process.exit(3))" >"$logs/webkit-probe.log" 2>&1; then
     webkit=no
   fi
   grep -oE 'node scripts/[a-z0-9-]+\.mjs( --engine [a-z]+)?' .github/workflows/ci.yml | sed 's/^node //' >"$logs/browser-list"

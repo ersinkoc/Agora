@@ -79,6 +79,9 @@ try {
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2 + 160, box.y + box.height / 2, { steps: 8 });
   await page.mouse.up();
+  // Read once the window has drawn what the last moves asked for (two frames): WebKit can still be drawing them when the release comes.
+  const drawn = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await drawn();
   const after = Number(await vertical.getAttribute('aria-valuenow'));
   const widths = await Promise.all([0, 1].map(async (i) => (await panes.nth(i).boundingBox()).width));
   check(after > before + 5 && Math.abs(Math.max(...widths) - widthBefore - 160) < 40, `dragging a divider resizes its panes (${before}% → ${after}%)`);
@@ -86,6 +89,7 @@ try {
   await vertical.focus();
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('ArrowLeft');
+  await drawn();
   const keyed = Number(await vertical.getAttribute('aria-valuenow'));
   check(keyed === after - 4 && (await page.evaluate(() => document.activeElement?.getAttribute('role'))) === 'separator', `a focused divider moves with the arrow keys and keeps focus (${after}% → ${keyed}%)`);
 

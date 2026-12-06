@@ -8,7 +8,7 @@ import { shownState, StateMark } from '../components/StateBadge';
 import { NoAskBadge } from '../components/NoAskBadge';
 import { FinishedMark } from '../components/FinishedMark';
 import { type Action, type Place, type Workspace as WorkspaceState, displayRoot, visiblePanes } from './engine';
-import { type Divider, type Frame, type Rect, arrange, dragDelta } from './geometry';
+import { type Divider, type Frame, type Rect, arrange, dragStep } from './geometry';
 import { frameAt, movesPanes, pastThreshold, placeIn } from './paneDrag';
 import { Menu, type MenuItem } from './Menu';
 import { TabStrip } from './TabStrip';
@@ -467,6 +467,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
 // The line between two panes: drag it, or focus it and use the arrows (Shift for bigger steps, Home/End for the limits).
 function DividerLine({ d, host, dispatch }: { d: Divider; host: { current: HTMLDivElement | null }; dispatch: (a: Action) => void }) {
   const dragging = useRef(false);
+  // The share this drag last asked for (geometry.ts `dragStep`): moves can come faster than the window draws.
+  const asked = useRef(d.ratio);
   const row = d.direction === 'row';
   const at = d.start + d.ratio; // the line's place inside the split
   const min = Math.min(MIN_RATIO, (d.ratio + d.next) / 2);
@@ -483,13 +485,15 @@ function DividerLine({ d, host, dispatch }: { d: Divider; host: { current: HTMLD
     const x = rtl ? 1 - fx : fx;
     const y = (clientY - r.top) / Math.max(1, r.height);
     const along = row ? (x - d.split.x) / Math.max(1e-6, d.split.w) : (y - d.split.y) / Math.max(1e-6, d.split.h);
-    resize(dragDelta(d, along));
+    const step = dragStep(d, asked.current, along);
+    asked.current = step.asked;
+    if (step.delta) resize(step.delta);
   };
   return (
     <div role="separator" tabIndex={0} aria-orientation={row ? 'vertical' : 'horizontal'} aria-label={t('layout-divider')}
       aria-valuenow={Math.round(at * 100)} aria-valuemin={Math.round((d.start + min) * 100)} aria-valuemax={Math.round((d.start + d.ratio + d.next - min) * 100)}
       style={style} className={`group z-10 touch-none outline-none ${row ? 'cursor-col-resize' : 'cursor-row-resize'}`}
-      onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); dragging.current = true; }}
+      onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); dragging.current = true; asked.current = d.ratio; }}
       onPointerMove={(e) => { if (dragging.current) fromPointer(e.clientX, e.clientY); }}
       onPointerUp={() => { dragging.current = false; }} onPointerCancel={() => { dragging.current = false; }} onLostPointerCapture={() => { dragging.current = false; }}
       onKeyDown={(e) => {

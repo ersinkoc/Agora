@@ -1,7 +1,7 @@
 // Where each part of the tree is drawn, as fractions of the workspace. Panes are drawn flat (one list keyed by pane id, not
 // nested in their splits), so a resize, a swap or a move changes only positions and never re-creates a terminal.
 import { displayRoot, type Workspace } from './engine';
-import { bindOf, type LayoutNode, type Pane } from './tree';
+import { MIN_RATIO, bindOf, type LayoutNode, type Pane } from './tree';
 
 export interface Rect { x: number; y: number; w: number; h: number }
 // One tab group, or one pane on its own: a bar on top and the pane in front below it.
@@ -30,8 +30,15 @@ export function arrange(node: LayoutNode, rect: Rect = { x: 0, y: 0, w: 1, h: 1 
   return { frames, dividers };
 }
 
-// The share child `index` should get for a pointer at `pos` (a fraction along the split), as a change to its current share.
-export const dragDelta = (d: Divider, pos: number) => pos - d.start - d.ratio;
+// One move of a divider's drag: the share child `index` should get for a pointer at `pos` (a fraction along the split), clamped as a
+// resize clamps it, and the step to ask for from `asked`, the share the drag last asked for (`d.ratio` at the press). Each step is taken
+// from what was asked, never from the ratio of the last drawing: a browser can deliver several moves before the window draws again
+// (WebKit does), and steps each taken from that one drawing would add up past the pointer (t-3287).
+export function dragStep(d: Divider, asked: number, pos: number): { delta: number; asked: number } {
+  const min = Math.min(MIN_RATIO, (d.ratio + d.next) / 2);
+  const want = Math.min(d.ratio + d.next - min, Math.max(min, pos - d.start));
+  return { delta: want - asked, asked: want };
+}
 
 // Where a drop lands on a frame: near an edge (a quarter of its size) beside it, in the middle as a tab. `x` and `y` are
 // fractions of the frame; `x` already follows the reading direction (0 is the start edge).
