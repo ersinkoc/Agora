@@ -640,6 +640,22 @@ pub(crate) fn open_held_dir(path: &std::path::Path) -> io::Result<std::fs::File>
 }
 
 impl Ruleset {
+    /// ADR-0160: a ruleset made in the node, as the start step receives it: its descriptor and the rights it handles. The generated
+    /// Git file travels in the agent's environment, not here.
+    pub(crate) fn from_parts(fd: std::os::fd::OwnedFd, handled: u64) -> Self {
+        Self {
+            fd,
+            git_config: None,
+            handled,
+        }
+    }
+
+    /// The descriptor and the handled rights, as [`Self::from_parts`] takes them back.
+    pub(crate) fn parts(&self) -> (std::os::fd::BorrowedFd<'_>, u64) {
+        use std::os::fd::AsFd;
+        (self.fd.as_fd(), self.handled)
+    }
+
     /// G014: lets the confined process read and write one terminal, `fd` (its own, the program side of the PTY it starts on), by that
     /// terminal itself and not a path: it can open it again by name (`/dev/stdout`, `/dev/stderr`, `/proc/self/fd/1`) and no other
     /// terminal of the user.
@@ -5188,6 +5204,26 @@ impl NamespacePlan {
     /// Whether the agent gets a terminal space of its own (it may make terminals: a grant reaching `/dev/pts`).
     pub(crate) fn terminals(&self) -> bool {
         self.terminals
+    }
+
+    /// ADR-0160: the plan's bytes, for the start step, which makes none of its own.
+    pub(crate) fn parts(&self) -> crate::linuxstep::NamespaceParts {
+        crate::linuxstep::NamespaceParts {
+            uid_map: self.uid_map.clone(),
+            gid_map: self.gid_map.clone(),
+            shm_options: self.shm_options.as_bytes().to_vec(),
+            terminals: self.terminals,
+        }
+    }
+
+    /// The plan the node made, back from [`Self::parts`]. `None` for options with a NUL (a decoded plan has none).
+    pub(crate) fn from_parts(parts: crate::linuxstep::NamespaceParts) -> Option<Self> {
+        Some(Self {
+            uid_map: parts.uid_map,
+            gid_map: parts.gid_map,
+            shm_options: std::ffi::CString::new(parts.shm_options).ok()?,
+            terminals: parts.terminals,
+        })
     }
 
     pub(crate) fn new(terminals: bool) -> Self {

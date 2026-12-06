@@ -1,0 +1,316 @@
+//! ADR-0160 option (c): a terminal agent started through `agora start-step` (the real binary) gets what the fork path gives it, and a
+//! step that cannot apply its plan in full runs nothing. Where there is no start step (every OS but Linux), the step refuses at once.
+//! Namespaces (ADR-0151) are not checked here: where this runs they may be refused by the machine (an AppArmor restriction), and then
+//! both paths start without them; `confined_namespaces` in agora-platform covers them where the machine allows.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use agora_platform::{
+    prepare_agent_namespaces, sandbox_supported, spawn, spawn_in, spawn_through_step, HeldFolder,
+    NamespaceSupport, ProcessLimits, PtyConfig, Sandbox, START_STEP_SUPPORTED,
+    START_STEP_UNSUPPORTED,
+};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+fn agora() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_agora"))
+}
+
+fn scratch(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("agora-step-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::canonicalize(&d).unwrap()
+}
+
+/// Everything the started program printed, until it ended (10 s at most).
+fn output(pty: Box<dyn agora_platform::Pty>) -> String {
+    let mut out = Vec::new();
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        match pty.output().recv_timeout(Duration::from_millis(100)) {
+            Ok(b) => out.extend(b),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(_) => {}
+        }
+    }
+    String::from_utf8_lossy(&out).replace('\r', "")
+}
+
+fn sh(script: &str) -> PtyConfig {
+    PtyConfig::new(vec!["/bin/sh".into(), "-c".into(), script.into()])
+}
+
+/// What a started shell says of itself, the same whichever process it is: its session and process group are its own, the terminal
+/// is its controlling one and it is in the foreground; its signals, privileges, descriptors, folder, mask, limits and environment.
+/// Its status is read by the shell itself (`read`, no child): a shell blocks every signal while it forks a child, so a `grep` of the
+/// shell's status could catch that moment, not the mask the shell was started with.
+const FACTS: &str = r#"set -- $(sed 's/^.*) //' /proc/$$/stat)
+[ "$3" = $$ ] && echo own-group
+[ "$4" = $$ ] && echo own-session
+[ "$5" != 0 ] && echo has-terminal
+[ "$6" = $$ ] && echo foreground
+[ "$(readlink /proc/$$/ns/user)" != "$AGORA_STEP_PARENT_USERNS" ] && echo own-user-namespace
+while read -r l; do case $l in SigIgn:*|SigBlk:*|NoNewPrivs:*|Seccomp:*|CapEff:*|CapBnd:*|CapAmb:*) echo "$l";; esac; done < /proc/$$/status
+ls /proc/$$/fd | sort -n | tr '\n' ' ' | sed 's/^/fds /'; echo
+echo cwd $(pwd -P)
+echo umask $(umask)
+echo cpu $(ulimit -t) as $(ulimit -v)
+env | grep -v '^_=' | sort | sed 's/^/env /'
+echo end-of-facts"#;
+
+fn facts(out: &str) -> Vec<String> {
+    assert!(
+        out.contains("end-of-facts"),
+        "the shell did not finish: {out}"
+    );
+    out.lines()
+        .map(str::to_owned)
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+fn base(dir: &Path) -> PtyConfig {
+    let mut cfg = sh(FACTS);
+    cfg.cwd = Some(dir.to_path_buf());
+    cfg.env = vec![
+        ("AGORA_STEP_MARK".into(), "x y".into()),
+        (
+            "AGORA_STEP_PARENT_USERNS".into(),
+            std::fs::read_link("/proc/self/ns/user")
+                .unwrap()
+                .display()
+                .to_string(),
+        ),
+    ];
+    cfg.env_remove = vec!["CARGO_PKG_*".into()];
+    cfg.limits = ProcessLimits {
+        cpu_seconds: Some(500),
+        memory_bytes: Some(64 << 30),
+    };
+    cfg
+}
+
+/// Parity: the same start through the step and through a fork of this process gives the agent the same process, unconfined and
+/// confined, in a folder by its path and in a held one.
+#[test]
+fn the_step_gives_the_agent_what_the_fork_gives_it() {
+    if !START_STEP_SUPPORTED {
+        return;
+    }
+    let dir = scratch("parity");
+    // As a node does at its start: where the machine allows it, a confined agent gets a user namespace of its own (ADR-0151), and the
+    // step must give it one as the fork does. CI's namespace job runs this where the probe says yes; it may not skip there.
+    let namespaces = prepare_agent_namespaces() == NamespaceSupport::Yes;
+    if !namespaces {
+        eprintln!("skipped: the namespace fact (this machine gives confined agents no namespaces of their own)");
+    }
+    let mut cases = vec![("unconfined", base(&dir))];
+    if sandbox_supported() {
+        let mut confined = base(&dir);
+        confined.sandbox = Some(Sandbox {
+            read: ["/usr", "/lib", "/lib64", "/bin", "/etc", "/proc"]
+                .map(PathBuf::from)
+                .to_vec(),
+            write: vec![dir.clone(), "/dev".into()],
+            ..Default::default()
+        });
+        cases.push(("confined", confined));
+    } else {
+        eprintln!("this machine cannot confine: the confined case is skipped");
+    }
+    for (name, cfg) in cases {
+        let forked = facts(&output(spawn(&cfg).unwrap()));
+        let stepped = facts(&output(spawn_through_step(&cfg, None, agora()).unwrap()));
+        assert_eq!(stepped, forked, "{name}");
+        for want in ["own-group", "own-session", "has-terminal", "foreground"] {
+            assert!(
+                stepped.iter().any(|l| l == want),
+                "{name}: {want}: {stepped:?}"
+            );
+        }
+        assert!(
+            stepped.iter().any(|l| l.trim_end() == "fds 0 1 2"),
+            "{name}: {stepped:?}"
+        );
+        assert!(
+            stepped.iter().any(|l| l == "cpu 500 as 67108864"),
+            "{name}: {stepped:?}"
+        );
+        assert!(
+            stepped.iter().any(|l| l == "env AGORA_STEP_MARK=x y"),
+            "{name}: {stepped:?}"
+        );
+        assert!(
+            !stepped.iter().any(|l| l.starts_with("env CARGO_PKG_")),
+            "{name}"
+        );
+        assert_eq!(
+            stepped.iter().any(|l| l == "own-user-namespace"),
+            name == "confined" && namespaces,
+            "{name}: {stepped:?}"
+        );
+        let no_new_privs = if name == "confined" {
+            "NoNewPrivs:\t1"
+        } else {
+            "NoNewPrivs:\t0"
+        };
+        assert!(
+            stepped.iter().any(|l| l == no_new_privs),
+            "{name}: {stepped:?}"
+        );
+
+        let held = HeldFolder::open(&dir).unwrap();
+        let forked = facts(&output(spawn_in(&cfg, &held).unwrap()));
+        let stepped = facts(&output(
+            spawn_through_step(&cfg, Some(&held), agora()).unwrap(),
+        ));
+        assert_eq!(stepped, forked, "{name}, held");
+        assert!(
+            stepped
+                .iter()
+                .any(|l| *l == format!("cwd {}", dir.display())),
+            "{name}: {stepped:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Landlock through the step: the agent writes where it was allowed and nowhere else.
+#[test]
+fn a_confined_agent_started_by_the_step_writes_only_where_it_was_allowed() {
+    if !START_STEP_SUPPORTED || !sandbox_supported() {
+        return;
+    }
+    let dir = scratch("landlock");
+    let (allowed, denied) = (dir.join("work"), dir.join("elsewhere"));
+    std::fs::create_dir_all(&allowed).unwrap();
+    std::fs::create_dir_all(&denied).unwrap();
+    let mut cfg = sh(&format!(
+        "echo in > {a}/ok && echo wrote-allowed; echo out > {d}/no 2>/dev/null || echo refused-write",
+        a = allowed.display(),
+        d = denied.display()
+    ));
+    cfg.sandbox = Some(Sandbox {
+        read: ["/usr", "/lib", "/lib64", "/bin", "/etc", "/proc"]
+            .map(PathBuf::from)
+            .to_vec(),
+        write: vec![allowed.clone(), "/dev".into()],
+        ..Default::default()
+    });
+    let out = output(spawn_through_step(&cfg, None, agora()).unwrap());
+    assert!(
+        out.contains("wrote-allowed") && out.contains("refused-write"),
+        "{out}"
+    );
+    assert!(allowed.join("ok").exists() && !denied.join("no").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A start that cannot happen fails as the fork path's does, and runs nothing.
+#[test]
+fn a_program_that_is_not_there_fails_the_start_as_a_fork_would() {
+    if !START_STEP_SUPPORTED {
+        return;
+    }
+    let cfg = PtyConfig::new(vec!["/nonexistent/agora-step-program".into()]);
+    let forked = spawn(&cfg).err().unwrap();
+    let stepped = spawn_through_step(&cfg, None, agora()).err().unwrap();
+    assert_eq!(stepped.kind(), forked.kind());
+    assert_eq!(stepped.raw_os_error(), forked.raw_os_error());
+    // A folder that is gone: refused before the agent's `exec`.
+    let mut cfg = sh("echo ran");
+    cfg.cwd = Some("/nonexistent/agora-step-folder".into());
+    let forked = spawn(&cfg).err().unwrap();
+    let stepped = spawn_through_step(&cfg, None, agora()).err().unwrap();
+    assert_eq!(stepped.raw_os_error(), forked.raw_os_error());
+}
+
+/// A step not started by a node (standard input is no socket) refuses at once and says nothing; where there is no start step at
+/// all it refuses with its own code.
+#[test]
+fn a_step_run_by_hand_refuses_and_prints_nothing() {
+    let out = std::process::Command::new(agora())
+        .arg(agora_platform::START_STEP_ARG)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let want = if START_STEP_SUPPORTED {
+        124
+    } else {
+        i32::from(START_STEP_UNSUPPORTED)
+    };
+    assert_eq!(out.status.code(), Some(want));
+    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+}
+
+/// A plan of another version, or one without the descriptors it names, is refused with its own code and a report, never run.
+#[cfg(unix)]
+#[test]
+fn a_plan_the_step_does_not_take_is_refused_with_a_report() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    if !START_STEP_SUPPORTED {
+        return;
+    }
+    let good = include_bytes!("../../agora-platform/fixtures/start-step-plan-v1.bin").to_vec();
+    let mut other = good.clone();
+    other[4] = 2;
+    // The fixture names three descriptors; none is sent.
+    for (plan, code) in [(other, 120u8), (good, 123u8)] {
+        let (mut node, step) = UnixStream::pair().unwrap();
+        let mut child = std::process::Command::new(agora())
+            .arg(agora_platform::START_STEP_ARG)
+            .env_clear()
+            .stdin(std::process::Stdio::from(std::os::fd::OwnedFd::from(step)))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut message = (plan.len() as u32).to_le_bytes().to_vec();
+        message.extend_from_slice(&plan);
+        node.write_all(&message).unwrap();
+        let mut report = Vec::new();
+        node.read_to_end(&mut report).unwrap();
+        assert_eq!(report, [code, 0, 0, 0, 0]);
+        assert_eq!(child.wait().unwrap().code(), Some(i32::from(code)));
+    }
+}
+
+/// The step is started with no environment: the agent's own (here an `LD_PRELOAD`) reaches only the agent, never the unconfined
+/// step. A stand-in step writes what it was given and ends without a word: that is a refused start, never a started agent (an older
+/// agora on disk, which has no start step, ends the same way).
+#[cfg(unix)]
+#[test]
+fn the_step_itself_gets_none_of_the_agents_environment() {
+    if !START_STEP_SUPPORTED {
+        return;
+    }
+    let dir = scratch("env");
+    let seen = dir.join("seen");
+    let step = dir.join("step");
+    std::fs::write(
+        &step,
+        format!(
+            "#!/bin/sh\necho \"$@\" > {s}\nenv >> {s}\n",
+            s = seen.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&step, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut cfg = sh("echo ran");
+    cfg.env = vec![(
+        "LD_PRELOAD".into(),
+        "/nonexistent/agora-step-mark.so".into(),
+    )];
+    // It never said it took the plan: not a start.
+    assert!(spawn_through_step(&cfg, None, &step).is_err());
+    let seen = std::fs::read_to_string(&seen).unwrap();
+    assert!(
+        seen.starts_with(&format!("{}\n", agora_platform::START_STEP_ARG)),
+        "{seen}"
+    );
+    assert!(!seen.contains("agora-step-mark"), "{seen}");
+    assert!(!seen.contains("LD_PRELOAD"), "{seen}");
+    let _ = std::fs::remove_dir_all(dir);
+}

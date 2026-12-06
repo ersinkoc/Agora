@@ -158,3 +158,15 @@ Built under card t-3343 in steps of an hour or less, each reviewed; for 0.3.58.
 - **Step 1, the child half in one function.** `start_child`'s `pre_exec` steps are `TerminalSteps::apply` in `unix.rs` (not `linux.rs`
   as the Consequences say: macOS's fork path applies the same steps, less the Linux-only ones), called by the `pre_exec` in the same
   order as before; the start step calls the same function, so the two paths cannot drift. No behaviour changes.
+- **Step 2, the step and its plan** (`linuxstep.rs`; nothing starts through it yet). The plan is a private encoding with a version
+  byte, pinned by `crates/agora-platform/fixtures/start-step-plan-v1.bin`; the step refuses another version, a cut-off or over-long
+  plan, an impossible field (a folder both held and by its path), descriptors other than the ones it names (their number, a terminal
+  first, a folder when one is held) and a standard input that is no socket, each with an exit code of its own (120–124) and a report
+  on the socket, and runs nothing then. The plan carries the agent's whole environment and the step is started with none, so no
+  variable of the agent's reaches the unconfined step. The step answers one byte once it has taken the plan, and a socket that closes
+  without it is a refused start (an older agora on disk ends at its unknown command). It becomes the agent through std's own `exec`,
+  which runs the same sequence as the fork path's child (the terminal on 0–2, the folder, `SIGPIPE` back to its default, the steps,
+  `execvp` on the agent's `PATH`), so the two cannot differ in order, lookup or errors; `crates/agora/tests/start_step.rs` checks that
+  through the real binary, unconfined and with Landlock, by path and held. `agora start-step` is dispatched first in `main`, before
+  anything reads or changes the environment; on macOS and Windows it refuses at once (exit 125), as they confine without it.
+  Namespaces are not checked on a machine that refuses them (blackview's AppArmor restriction).

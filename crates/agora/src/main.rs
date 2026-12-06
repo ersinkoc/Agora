@@ -594,6 +594,13 @@ fn acp_bridge(args: &[String]) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    // ADR-0160: a node's start step becomes a terminal agent with exactly the environment and descriptors the node gave it, so before
+    // anything here reads or changes either; it prints nothing.
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(agora_platform::START_STEP_ARG))
+    {
+        return agora_platform::start_step();
+    }
     // A role started by its supervisor ends with it (ADR-0062 item 8); first, before any thread exists, as it changes the environment.
     agora_platform::end_with_supervisor();
     if std::env::args().nth(1).as_deref() == Some("acp-bridge") {

@@ -41,6 +41,8 @@ use winproc as procinfo;
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linuxstep;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -4569,7 +4571,55 @@ pub fn spawn_in(config: &PtyConfig, folder: &HeldFolder) -> io::Result<Box<dyn P
     spawn_checked(config, Some(folder))
 }
 
-fn spawn_checked(config: &PtyConfig, folder: Option<&HeldFolder>) -> io::Result<Box<dyn Pty>> {
+/// ADR-0160: the agora binary's first argument that makes it the start step (`agora start-step`), never typed by a person.
+pub const START_STEP_ARG: &str = "start-step";
+
+/// True where a terminal start can go through the start step instead of a fork of the starting process (Linux).
+pub const START_STEP_SUPPORTED: bool = cfg!(target_os = "linux");
+
+/// The exit code of [`start_step`] where there is no start step (every OS but Linux): nothing is read and nothing runs.
+pub const START_STEP_UNSUPPORTED: u8 = 125;
+
+/// ADR-0160: `agora start-step`. The agora binary calls it first thing in `main`, before anything reads or changes its environment,
+/// when its first argument is [`START_STEP_ARG`]. On Linux it reads a node's plan and descriptors from its standard input, applies
+/// the terminal agent's steps (held folder, namespaces, session and controlling terminal, limits, Landlock) and becomes the agent;
+/// it returns only when it refused the plan or a step failed (after telling the node), with an exit code of its own. Elsewhere it
+/// refuses at once ([`START_STEP_UNSUPPORTED`]): macOS and Windows confine without it. It prints nothing.
+pub fn start_step() -> std::process::ExitCode {
+    #[cfg(target_os = "linux")]
+    {
+        std::process::ExitCode::from(linuxstep::run())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        std::process::ExitCode::from(START_STEP_UNSUPPORTED)
+    }
+}
+
+/// [`spawn`] / [`spawn_in`] through the start step `step` (the agora binary), for the tests of the agora crate: what a node's own
+/// terminal starts do once it uses the step (ADR-0160). `Unsupported` where [`START_STEP_SUPPORTED`] is false.
+#[doc(hidden)]
+pub fn spawn_through_step(
+    config: &PtyConfig,
+    folder: Option<&HeldFolder>,
+    step: &std::path::Path,
+) -> io::Result<Box<dyn Pty>> {
+    if !START_STEP_SUPPORTED {
+        return Err(io::Error::from(io::ErrorKind::Unsupported));
+    }
+    check_start(config)?;
+    #[cfg(unix)]
+    {
+        unix::spawn_via(config, folder, Some(step))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (folder, step);
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+fn check_start(config: &PtyConfig) -> io::Result<()> {
     if config.argv.is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "argv is empty"));
     }
@@ -4579,6 +4629,11 @@ fn spawn_checked(config: &PtyConfig, folder: Option<&HeldFolder>) -> io::Result<
             "this machine cannot confine a process",
         ));
     }
+    Ok(())
+}
+
+fn spawn_checked(config: &PtyConfig, folder: Option<&HeldFolder>) -> io::Result<Box<dyn Pty>> {
+    check_start(config)?;
     #[cfg(unix)]
     {
         unix::spawn_in(config, folder)

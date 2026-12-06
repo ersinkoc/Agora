@@ -118,7 +118,7 @@ impl HeldTerminal {
     /// with no node attached): call this from a thread that lives as long as the holder, for the kernel ties the signal to the
     /// thread that forked.
     pub fn start(config: &PtyConfig) -> io::Result<Self> {
-        let (child, master) = crate::unix::start_child(config, None, true, true)?;
+        let (child, master) = crate::unix::start_child(config, None, true, true, None)?;
         Ok(Self {
             master,
             child,
