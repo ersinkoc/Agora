@@ -578,7 +578,30 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    fn dir() -> PathBuf {
+    /// A test's folder, removed when the test ends (before, every run left one `agora-evbuf-*` folder per test). Each test binds it
+    /// before the log it opens there, so the log has dropped by then.
+    struct Tmp(PathBuf);
+
+    impl std::ops::Deref for Tmp {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for Tmp {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn dir() -> Tmp {
         static N: AtomicU32 = AtomicU32::new(0);
         let d = std::env::temp_dir().join(format!(
             "agora-evbuf-{}-{}",
@@ -586,7 +609,7 @@ mod tests {
             N.fetch_add(1, Ordering::SeqCst)
         ));
         let _ = fs::remove_dir_all(&d);
-        d
+        Tmp(d)
     }
 
     fn ev(i: u32) -> Vec<u8> {
@@ -599,7 +622,8 @@ mod tests {
 
     #[test]
     fn numbers_events_from_one_and_replays_in_order() {
-        let mut log = DiskEventLog::open(&dir(), 1 << 20).unwrap();
+        let d = dir();
+        let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
         assert_eq!(log.next_seq(), 1);
         for i in 1..=5 {
             assert_eq!(
@@ -691,7 +715,8 @@ mod tests {
 
     #[test]
     fn a_bounded_replay_reads_at_most_max_events_with_the_same_rules() {
-        let mut log = DiskEventLog::open(&dir(), 1 << 20).unwrap();
+        let d = dir();
+        let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
         for i in 1..=5 {
             log.append(&ev(i)).unwrap();
         }
@@ -728,7 +753,8 @@ mod tests {
 
     #[test]
     fn acks_never_move_backwards_and_are_clamped() {
-        let mut log = DiskEventLog::open(&dir(), 1 << 20).unwrap();
+        let d = dir();
+        let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
         for i in 1..=3 {
             log.append(&ev(i)).unwrap();
         }
@@ -741,7 +767,8 @@ mod tests {
 
     #[test]
     fn find_retained_sees_acknowledged_events_too() {
-        let mut log = DiskEventLog::open(&dir(), 1 << 20).unwrap();
+        let d = dir();
+        let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
         assert!(log.is_pristine());
         assert_eq!(log.find_retained(|_| true).unwrap(), None);
         for i in 1..=4 {
@@ -934,7 +961,8 @@ mod tests {
 
     #[test]
     fn each_unacknowledged_event_the_size_cap_drops_is_counted_once() {
-        let mut log = DiskEventLog::open(&dir(), HEADER_LEN + 108 * 10).unwrap();
+        let d = dir();
+        let mut log = DiskEventLog::open(&d, HEADER_LEN + 108 * 10).unwrap();
         let mut reported = 0;
         for _ in 0..40 {
             reported += log.append(&[1u8; 100]).unwrap().evicted_unacked;
@@ -1013,7 +1041,8 @@ mod tests {
             read_header(&mut &b"AGORAEV1\x07\0\0\0\0\0\0\0"[..]).unwrap(),
             7
         );
-        let mut log = DiskEventLog::open(&dir(), 1 << 20).unwrap();
+        let d = dir();
+        let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
         let huge = vec![0u8; MAX_PAYLOAD as usize + 1];
         assert!(log.append(&huge).is_err());
         assert_eq!(log.next_seq(), 1);
@@ -1021,8 +1050,8 @@ mod tests {
 
     #[test]
     fn advancing_past_a_consumer_that_is_ahead_drops_the_old_events_and_numbers_on_from_there() {
-        let dir = std::env::temp_dir().join(format!("agora-evbuf-adv-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = Tmp(std::env::temp_dir().join(format!("agora-evbuf-adv-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&*dir);
         let mut log = DiskEventLog::open(&dir, 1 << 20).unwrap();
         log.append(b"a").unwrap();
         log.append(b"b").unwrap();
@@ -1049,7 +1078,8 @@ mod tests {
 
     #[test]
     fn replay_after_u64_max_does_not_overflow() {
-        let mut log = DiskEventLog::open(&dir(), 1 << 20).unwrap();
+        let d = dir();
+        let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
         log.append(b"a").unwrap();
         assert_eq!(log.replay_after(0).unwrap(), vec![b"a".to_vec()]);
         assert!(log.replay_after(u64::MAX).unwrap().is_empty());
