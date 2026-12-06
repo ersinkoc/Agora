@@ -50,6 +50,11 @@ impl Drop for Rig {
             let _ = n.wait();
         }
         let _ = std::fs::remove_dir_all(&self.home);
+        // A confined rig's folder holds the project and the agent's program beside the home: it goes too (before, every run left
+        // `srep-*` folders in the target's temp folder). When it is the test's own folder, the SocketDir leaves it to the test.
+        if let Some(d) = &self._dir {
+            let _ = std::fs::remove_dir_all(d.path());
+        }
     }
 }
 
