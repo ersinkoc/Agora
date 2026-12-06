@@ -42,7 +42,8 @@ try {
   await named.fill('input', run(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1]);
   await named.click('button[type=submit]');
   await named.waitForSelector('text=Start an agent', { timeout: 20_000 });
-  await named.getByText('laptop', { exact: true }).first().waitFor({ timeout: 30_000 });
+  // The machine by its id: its label is the host's name, which Windows always reports (`WHITE`, not `laptop`).
+  await named.locator('aside section[data-machine-id="laptop"]').first().waitFor({ timeout: 30_000 });
   check(true, 'the page signs in and shows the live fleet over its own WebSocket origin');
 
   // Any other host is refused by the policy (the browser reports a violation and never connects).
