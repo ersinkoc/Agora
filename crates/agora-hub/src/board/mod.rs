@@ -1608,11 +1608,12 @@ impl Boards {
             .or_insert_with(|| Mesh::new(Limits::default()));
         let _ = mesh.retain_claims(retained);
         mesh.import_tasks(next, &tasks);
-        if let Some((version, members)) = team {
-            // Checked by `team_of` as `import_team` checks it; a refusal would leave the board without its team, said so.
-            if let Err(e) = mesh.import_team(project, version, members) {
-                crate::log_line!("board.load: the team of {project} was not restored: {e:?}");
+        if let Some(team) = team {
+            // Checked by `team_of` as `import_team` checks it, its grant included (t-2128 S7a); a grant left out is said so.
+            if v["team"].get("grant").is_some() && team.grant().is_none() {
+                crate::log_line!("board.load: the leader's grant of {project} was not restored");
             }
+            mesh.install_team(project, team);
         }
         if v["durable_writer"].as_bool() == Some(true) {
             mesh.pin_shared_board();

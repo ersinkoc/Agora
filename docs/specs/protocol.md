@@ -3184,21 +3184,37 @@ make it the only thing that gives a leader anything.
 - **Built on a node's board** (t-2128 S2b, S5a): a node whose board writes teams offers `team.leader_give.v1`, and the hub forwards the
   owner's `TeamGrantSet` to the one machine whose node-local board writes the project's team (a grant's leader must be that machine's
   agent, otherwise `protocol.invalid_message` `field` `grant`); a project without such a writer (shared: the hub writes its team) or a
-  machine that did not agree takes none (`protocol.capability_missing` `team.leader_give.v1`) until the hub's own grants (t-2128 S7). It takes a grant only for that project's folded id, made at the
+  machine that did not agree takes none (`protocol.capability_missing` `team.leader_give.v1`). It takes a grant only for that project's folded id, made at the
   next version, naming the leader as its ledger shows it (this node, the recorded first run, an agent of the project) bound to the run
   the supervisor runs it under now, with an owner device's signature (`protocol.invalid_message` `field` `grant` or `team_version`,
   `approval.signature_invalid` `approval_id` `team_grant`, `auth.forbidden` for a device that is not the owner's, `team.grant_expired`).
   `end` = false is `field` `change`, and so is an end with no grant in force. The grant is kept with the team in
   `local-task-boards.json`, which is then written at version 3 (an older node sets it aside), and any change that moves or unbinds the
   leader ends it in that version.
+- **Built on a shared board** (t-2128 S7a): the hub answers the owner's `TeamGrantSet` for a project its shared board writes itself, as it
+  answers `TeamRoleSet` there, and forwards nothing. It takes a grant by the node's rules (the folded id, the exact next version, the
+  shape in `agora_protocol::team_grant::shape`, which the node uses too), naming the leader as its machine announced it (its first run,
+  an agent of the project) bound to its live run (`protocol.invalid_message` `field` `grant`, `team.grant_expired`), signed by a device
+  the session's person registered on this hub and did not revoke (`approval.signature_invalid` `approval_id` `team_grant` otherwise,
+  naming no device). The hub's check is its own: every machine checks the grant again against the owner devices it trusts before it acts
+  on it (S8). The grant is kept with the stored board as the owner's signed bytes (`team.grant`, hex; an older hub ignores the key and
+  the grant is lost on a downgrade) and read back from those bytes alone; a damaged one is left out, the team kept. The hub's statement
+  carries it (`TeamChanged.grant`), the hub's copy keeps it, and the snapshot's `ProjectTeam.grant` holds it for the owner's full
+  window only. Every 5 s the serving hub ends a grant whose expiry it reached, at the next version (`grant_ended`); a renewal states only
+  its new grant, never `grant_ended`. A grant a machine handed over with its board (`BoardJoinV2Result.team`) is not taken: the owner
+  grants again on the shared board. Nothing reaches a machine yet (S7b), and the leader gives nothing on a shared board yet (S7c, S8), so
+  the hub does not offer `team.leader_give.v1` to windows yet and the window offers no grant for the shared board (`agora team grant`
+  can send one).
 - Golden fixtures: `schema/fixtures/team-grant/` (`TeamGrant`, `TeamGrantSet` grant and end, `CommandRequest.team_grant_set`).
 - **Schema supplement** (t-2128, the maintainer's approval 2026-12-06, `docs/reviews/2026-12-06-t2128-schema-supplement.md`), inert
-  until t-2128 S7/S8. Nothing fills these yet, and every side answers `team_statement` with `protocol.capability_missing`
+  until t-2128 S7/S8. The hub fills `ProjectTeam.grant` and `TeamChanged.grant`/`grant_ended` for a shared board from S7a on; every side
+  still answers `team_statement` with `protocol.capability_missing`
   `team.leader_give.v1`:
   - `ProjectTeam.grant` (5): the grant in force, absent when there is none. Scoped like `AgentSnapshot.first_run_id`: its signature,
     nonce and signer device id go only to the owner's windows, and it is never in an agent's `team_status` or `team_role` answer.
     From this step on, the hub clears `TeamChanged.grant` in the events it sends any window but the owner's full one. The snapshot's
-    `ProjectTeam.grant` stays empty until the hub keeps grants (S7), which scopes it the same way.
+    `ProjectTeam.grant` holds the grant the hub's copy keeps (S7a), scoped the same way: a viewer's snapshot and a scoped window's cut
+    never hold it.
   - `TeamChanged.grant` (9), the grant issued or renewed at this version (with `full`, the grant in force), and `TeamChanged.grant_ended`
     (10): the grant ended at this version (Remove, a leader change or unbind, or an expiry the writer saw). This is the writer's audit.
   - `TaskDispatch.leader_give` (8), `TeamLeaderGive { team_version, from_run_id, grant }`: a give the leader made under the grant, absent

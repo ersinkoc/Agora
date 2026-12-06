@@ -3,9 +3,11 @@
 //! The stored board is free-form JSON that a hub reads key by key (`Boards::load_retaining`), so a `team` key is ignored by an older
 //! hub: on a downgrade the board is kept and its team is lost. A team is stored only at a positive version (a team keeps its
 //! version after every role is cleared, so a statement made against an older version stays refused), and a damaged one is left out
-//! without the board.
+//! without the board. ADR-0155 slice 2 (t-2128 S7a): the leader's grant in force is kept beside it as the owner's signed statement
+//! (`grant`, hex), and read back from those bytes only, so what the hub keeps cannot say other than what the owner signed; a damaged one
+//! is left out without the team. An expired grant is kept: the hub's sweep states its end (`Hub::end_expired_grants`).
 
-use agora_core::team::{AgentIdentity, Role, TeamMember, TeamState};
+use agora_core::team::{AgentIdentity, GrantAction, LeaderGrant, Role, TeamMember, TeamState};
 use agora_core::{AgentId, NodeId, RunId};
 use serde_json::{json, Value};
 
@@ -14,6 +16,56 @@ const MAX_MEMBERS: usize = 256;
 
 fn hex(bytes: &[u8; 16]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || text.len() > 2 * MAX_STATEMENT {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// The most bytes one stored grant statement holds (a `TeamGrant` is far smaller: ids, two runs, four actions, a signature).
+const MAX_STATEMENT: usize = 16 * 1024;
+
+/// The owner's signed grant as the protocol carries it, read from the statement the team keeps (`None` if it does not decode).
+pub(crate) fn wire_grant(grant: &LeaderGrant) -> Option<agora_protocol::v1::TeamGrant> {
+    prost::Message::decode(grant.statement.as_slice()).ok()
+}
+
+/// ADR-0155 slice 2 (t-2128 S7a): what a signed `TeamGrant` says, for the team, read from `statement` alone (the node's `grant_of`):
+/// `None` for one the hub does not take (an unknown action, a run or first run not of 16 bytes, no leader, an id the hub would not
+/// keep). The statement is kept as received.
+pub(crate) fn grant_from_statement(statement: &[u8]) -> Option<LeaderGrant> {
+    if statement.len() > MAX_STATEMENT {
+        return None;
+    }
+    let g: agora_protocol::v1::TeamGrant = prost::Message::decode(statement).ok()?;
+    let leader = g.leader.as_ref()?;
+    if leader.node_id.is_empty() || !crate::projection::plain_agent_id(&leader.agent_id) {
+        return None;
+    }
+    let actions = g
+        .actions
+        .iter()
+        .map(|a| GrantAction::parse(a))
+        .collect::<Option<std::collections::BTreeSet<_>>>()?;
+    Some(LeaderGrant {
+        leader: AgentIdentity {
+            node: NodeId::new(leader.node_id.as_str()),
+            agent: AgentId::new(leader.agent_id.as_str()),
+            first_run: RunId::new(leader.first_run_id.as_slice().try_into().ok()?),
+        },
+        bound_run: RunId::new(g.bound_run_id.as_slice().try_into().ok()?),
+        version: g.team_version,
+        actions,
+        include_skip_permissions: g.include_skip_permissions,
+        expires_at_ms: g.expires_at_ms,
+        statement: statement.to_vec(),
+    })
 }
 
 fn run(text: &str) -> Option<RunId> {
@@ -30,7 +82,7 @@ fn run(text: &str) -> Option<RunId> {
 /// `team` as the stored board keeps it, or `None` for a team at version 0.
 pub(crate) fn team_json(team: &TeamState) -> Option<Value> {
     (team.version() > 0).then(|| {
-        json!({
+        let mut stored = json!({
             "version": team.version(),
             "members": team
                 .members()
@@ -42,12 +94,21 @@ pub(crate) fn team_json(team: &TeamState) -> Option<Value> {
                     "binding": member.binding.map(|r| hex(r.as_bytes())),
                 }))
                 .collect::<Vec<_>>(),
-        })
+        });
+        if let Some(grant) = team.grant() {
+            stored["grant"] = json!(grant
+                .statement
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>());
+        }
+        stored
     })
 }
 
-/// The team a stored board holds (`team`), or `None` when it holds none or a damaged one.
-pub(crate) fn team_of(stored: &Value) -> Option<(u64, Vec<(AgentIdentity, TeamMember)>)> {
+/// The team a stored board holds (`team`), with its grant when that is whole and still holds in it, or `None` when it holds no team
+/// or a damaged one.
+pub(crate) fn team_of(stored: &Value) -> Option<TeamState> {
     let team = stored.get("team")?;
     let version = team["version"].as_u64().filter(|v| *v > 0)?;
     let rows = team["members"].as_array()?;
@@ -81,8 +142,17 @@ pub(crate) fn team_of(stored: &Value) -> Option<(u64, Vec<(AgentIdentity, TeamMe
         })
         .collect::<Option<Vec<_>>>()?;
     // What a writer could not have written (two leaders, one identity twice) is refused here too.
-    TeamState::restore(version, members.clone()).ok()?;
-    Some((version, members))
+    let bare = TeamState::restore(version, members.clone()).ok()?;
+    let grant = team
+        .get("grant")
+        .and_then(Value::as_str)
+        .and_then(unhex)
+        .and_then(|bytes| grant_from_statement(&bytes));
+    // A grant that does not hold in this team (another leader, run or a later version) is left out, the team kept.
+    Some(match grant {
+        Some(grant) => TeamState::restore_with_grant(version, members, Some(grant)).unwrap_or(bare),
+        None => bare,
+    })
 }
 
 /// ADR-0115: of several stored boards of one project, the team at the highest version (a damaged one is left out), and the versions
@@ -92,7 +162,7 @@ pub(crate) fn team_of(stored: &Value) -> Option<(u64, Vec<(AgentIdentity, TeamMe
 pub(crate) fn merged_team(boards: &[Value]) -> (Option<Value>, Vec<u64>) {
     let mut teams: Vec<(u64, Value)> = boards
         .iter()
-        .filter_map(|b| team_of(b).map(|(version, _)| (version, b["team"].clone())))
+        .filter_map(|b| team_of(b).map(|team| (team.version(), b["team"].clone())))
         .collect();
     // A stable sort: at one version the order of `boards` decides.
     teams.sort_by_key(|(version, _)| std::cmp::Reverse(*version));
@@ -134,8 +204,8 @@ fn wire_member(identity: &AgentIdentity, member: &TeamMember) -> agora_protocol:
 /// ADR-0155 (t-2931 slice 3b): a shared board's team as the protocol carries it (`CommandOk.team`, `Snapshot.team`): no writer.
 pub(crate) fn project_team(project: &str, team: &TeamState) -> agora_protocol::v1::ProjectTeam {
     agora_protocol::v1::ProjectTeam {
-        // ADR-0155 slice 2 supplement (t-2128): filled by the grant's build steps (S7, S8).
-        grant: None,
+        // ADR-0155 slice 2 (t-2128 S7a): the grant in force (the owner's alone: `Scope`, the snapshot's `owner`).
+        grant: team.grant().and_then(wire_grant).map(Box::new),
         project_id: project.to_string(),
         local_board_node_id: String::new(),
         team_version: team.version(),
@@ -144,7 +214,9 @@ pub(crate) fn project_team(project: &str, team: &TeamState) -> agora_protocol::v
 }
 
 /// ADR-0155 (t-2931 slice 3b): the hub's statement of a change to a shared board's team: the delta from `before` to `after` at
-/// `after`'s version (members new or changed, identities gone), no writer.
+/// `after`'s version (members new or changed, identities gone), no writer. ADR-0155 slice 2 (t-2128 S7a): with the grant issued or
+/// renewed at this version (`grant`), or `grant_ended` when the grant in force before is gone with none in its place (Remove, a leader
+/// change or unbind, an expiry); a renewal states only its new grant.
 pub(crate) fn delta(
     project: &str,
     before: &TeamState,
@@ -164,6 +236,12 @@ pub(crate) fn delta(
             .filter(|(i, _)| after.member(i).is_none())
             .map(|(i, _)| wire_identity(i))
             .collect(),
+        grant: after
+            .grant()
+            .filter(|g| before.grant() != Some(*g))
+            .and_then(wire_grant)
+            .map(Box::new),
+        grant_ended: before.grant().is_some() && after.grant().is_none(),
         ..Default::default()
     }
 }
@@ -282,12 +360,172 @@ mod tests {
         .unwrap()
     }
 
+    /// A signed grant for leader `a` of [`team`] (n1/a, bound to run 0xab), made at `version`, as the owner's window sends it.
+    fn grant(version: u64, bound: u8, actions: &[&str]) -> LeaderGrant {
+        let wire = agora_protocol::v1::TeamGrant {
+            project_id: "p".into(),
+            leader: Some(wire_identity(&identity("n1", "a", 1))),
+            bound_run_id: vec![bound; 16],
+            team_version: version,
+            actions: actions.iter().map(|a| a.to_string()).collect(),
+            include_skip_permissions: false,
+            issued_at_ms: 1_000,
+            expires_at_ms: 2_000,
+            nonce: "0123456789abcdef0123456789abcdef".into(),
+            signer_device_id: "d1".into(),
+            signature: vec![7; 64],
+        };
+        grant_from_statement(&prost::Message::encode_to_vec(&wire)).unwrap()
+    }
+
+    fn granted(version: u64, actions: &[&str]) -> TeamState {
+        let members: Vec<_> = team()
+            .members()
+            .map(|(i, m)| (i.clone(), m.clone()))
+            .collect();
+        TeamState::restore_with_grant(3, members, Some(grant(version, 0xab, actions))).unwrap()
+    }
+
+    /// t-2128 S7a: the grant in force is stored with the team as the owner's statement and read back from those bytes alone; an expired
+    /// one is kept (the hub's sweep states its end).
+    #[test]
+    fn a_grant_comes_back_from_the_stored_board_as_it_was_signed() {
+        let team = granted(3, &["create", "give"]);
+        let stored = json!({"team": team_json(&team).unwrap()});
+        let back = team_of(&stored).unwrap();
+        assert_eq!(back, team);
+        assert_eq!(
+            back.grant().unwrap().statement,
+            team.grant().unwrap().statement
+        );
+        assert_eq!(
+            wire_grant(back.grant().unwrap()).unwrap().signature,
+            vec![7; 64]
+        );
+        // Long past its expiry (2 000 ms): still restored.
+        assert_eq!(back.grant().unwrap().expires_at_ms, 2_000);
+    }
+
+    /// t-2128 S7a: a damaged grant, or one that does not hold in the stored team (another run, a later version, an unknown action), is
+    /// left out and the team kept.
+    #[test]
+    fn a_damaged_or_stale_grant_is_left_out_the_team_kept() {
+        let good = team_json(&granted(3, &["give"])).unwrap();
+        let other_run = {
+            let mut members: Vec<_> = team()
+                .members()
+                .map(|(i, m)| (i.clone(), m.clone()))
+                .collect();
+            members[0].1.binding = Some(RunId::new([0xcd; 16]));
+            let t =
+                TeamState::restore_with_grant(3, members, Some(grant(3, 0xcd, &["give"]))).unwrap();
+            team_json(&t).unwrap()["grant"].clone()
+        };
+        let later = {
+            let mut t = team_json(&granted(3, &["give"])).unwrap();
+            let mut g = granted(3, &["give"]).grant().unwrap().clone();
+            let mut wire = wire_grant(&g).unwrap();
+            wire.team_version = 4;
+            g.statement = prost::Message::encode_to_vec(&wire);
+            t["grant"] = json!(g
+                .statement
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>());
+            t["grant"].clone()
+        };
+        let unknown = {
+            let mut wire = wire_grant(granted(3, &["give"]).grant().unwrap()).unwrap();
+            wire.actions = vec!["sudo".into()];
+            json!(prost::Message::encode_to_vec(&wire)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>())
+        };
+        for bad in [
+            json!("zz"),
+            json!("abc"),
+            json!(7),
+            other_run,
+            later,
+            unknown,
+        ] {
+            let mut t = good.clone();
+            t["grant"] = bad.clone();
+            let back = team_of(&json!({ "team": t })).unwrap_or_else(|| panic!("{bad}"));
+            assert_eq!(back, team(), "{bad}");
+            assert!(back.grant().is_none(), "{bad}");
+        }
+    }
+
+    /// t-2128 S7a: the hub's statement carries the grant issued or renewed at its version, and `grant_ended` only when the grant in force
+    /// is gone with none in its place (a renewal states only its new grant, so a window keeps it).
+    #[test]
+    fn the_statement_says_a_grant_its_renewal_and_its_end() {
+        let bare = team();
+        let mut issued = bare.clone();
+        issued
+            .apply(
+                3,
+                &TeamChange::GrantSet {
+                    grant: grant(4, 0xab, &["give"]),
+                },
+            )
+            .unwrap();
+        let mut renewed = issued.clone();
+        renewed
+            .apply(
+                4,
+                &TeamChange::GrantSet {
+                    grant: grant(5, 0xab, &["create", "give"]),
+                },
+            )
+            .unwrap();
+        let mut ended = renewed.clone();
+        ended.apply(5, &TeamChange::GrantEnd).unwrap();
+        let mut moved = renewed.clone();
+        moved
+            .apply(
+                5,
+                &TeamChange::SetRole {
+                    identity: identity("n1", "a", 1),
+                    role: None,
+                    run: None,
+                },
+            )
+            .unwrap();
+        let mut elsewhere = renewed.clone();
+        elsewhere
+            .apply(
+                5,
+                &TeamChange::SetRole {
+                    identity: identity("n2", "b", 2),
+                    role: Some(Role::Developer),
+                    run: None,
+                },
+            )
+            .unwrap();
+        let said = |before: &TeamState, after: &TeamState| {
+            let d = delta("p", before, after);
+            (d.grant.map(|g| g.team_version), d.grant_ended)
+        };
+        assert_eq!(said(&bare, &issued), (Some(4), false));
+        assert_eq!(said(&issued, &renewed), (Some(5), false));
+        assert_eq!(said(&renewed, &ended), (None, true));
+        assert_eq!(said(&renewed, &moved), (None, true));
+        assert_eq!(said(&renewed, &elsewhere), (None, false));
+        assert_eq!(
+            project_team("p", &renewed).grant.map(|g| g.team_version),
+            Some(5)
+        );
+        assert_eq!(project_team("p", &ended).grant, None);
+    }
+
     /// A team goes into the stored board and comes back as it was; a team at version 0 is not stored.
     #[test]
     fn a_team_comes_back_from_the_stored_board_as_it_was() {
         let stored = json!({"team": team_json(&team()).unwrap()});
-        let (version, members) = team_of(&stored).unwrap();
-        assert_eq!(TeamState::restore(version, members).unwrap(), team());
+        assert_eq!(team_of(&stored).unwrap(), team());
         assert!(team_json(&TeamState::default()).is_none());
         // A team whose every role was cleared keeps its version.
         let mut cleared = team();
@@ -305,7 +543,10 @@ mod tests {
                 .unwrap();
         }
         let stored = json!({"team": team_json(&cleared).unwrap()});
-        assert_eq!(team_of(&stored).map(|(v, m)| (v, m.len())), Some((5, 0)));
+        assert_eq!(
+            team_of(&stored).map(|t| (t.version(), t.members().count())),
+            Some((5, 0))
+        );
     }
 
     /// A damaged team is left out: a wrong run, an unknown role, two leaders, a qualified agent id, version 0.

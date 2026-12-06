@@ -644,9 +644,10 @@ where
             })
         }
     };
-    // ADR-0155 (t-2931 slice 3b): a team command for a project the hub's shared board writes is the hub's to answer.
+    // ADR-0155 (t-2931 slice 3b): a team command for a project the hub's shared board writes is the hub's to answer; the leader's grant
+    // too (t-2128 S7a), checked with the session's person's registered devices.
     let resp = resp.or_else(|| {
-        let result = hub.shared_team_command(&req, now_ms())?;
+        let result = hub.shared_team_command(&req, &who.user, now_ms())?;
         let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok");
         audit_command(hub, who, &req, &audit_action(&req), outcome);
         Some(match result {

@@ -5,11 +5,18 @@
 //! the copy at its version (the version held too; a lower one is dropped), a delta applies only at the held version + 1 (any other is
 //! dropped, and the writer's next full statement repairs the copy). A statement that breaks a rule of the team (a member of another
 //! machine, a malformed identity, two leaders, more members than a team holds) is dropped whole.
+//!
+//! ADR-0155 slice 2 (t-2128 S7a): the copy keeps the grant in force as its writer stated it (`TeamChanged.grant`, `grant_ended`): a
+//! full statement says the grant in force, a delta the grant issued or renewed at its version or the end of the one held. A grant that
+//! does not name the copy's leader bound to its run, at or before the copy's version, is not kept. It is the owner's alone: the
+//! snapshot shows it to the owner's full window only (`server::client`), and a scoped cut never holds it (`Scope::filter_view`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use agora_protocol::v1::{ProjectTeam, TeamAgentIdentity, TeamChanged, TeamMember, TeamRole};
+use agora_protocol::v1::{
+    ProjectTeam, TeamAgentIdentity, TeamChanged, TeamGrant, TeamMember, TeamRole,
+};
 
 use super::View;
 
@@ -28,6 +35,8 @@ pub(crate) struct TeamView {
     pub version: u64,
     /// Each member's role (a `TeamRole` other than unspecified) and the run bound to it, if any.
     pub members: BTreeMap<Identity, Row>,
+    /// t-2128 S7a: the leader's grant in force as the writer stated it, if any (the owner's alone).
+    pub grant: Option<Box<TeamGrant>>,
 }
 
 impl TeamView {
@@ -57,8 +66,8 @@ impl TeamView {
     /// The team as the protocol carries it (`Snapshot.team`).
     pub(crate) fn wire(&self, writer: &str, project: &str) -> ProjectTeam {
         ProjectTeam {
-            // ADR-0155 slice 2 supplement (t-2128): filled by the grant's build steps (S7, S8).
-            grant: None,
+            // t-2128 S7a: the grant in force; the caller clears it for any window but the owner's full one.
+            grant: self.grant.clone(),
             project_id: project.to_string(),
             local_board_node_id: writer.to_string(),
             team_version: self.version,
@@ -158,7 +167,40 @@ fn next(writer: &str, held: Option<&TeamView>, change: &TeamChanged) -> Option<T
         return None;
     }
     team.version = change.team_version;
+    if change.full {
+        team.grant = change.grant.clone();
+    } else {
+        if change.grant_ended {
+            team.grant = None;
+        }
+        if change.grant.is_some() {
+            team.grant = change.grant.clone();
+        }
+    }
+    // A grant holds only while its leader leads, bound to its run (`TeamState::holds`), made at or before this version; one that does
+    // not is not kept, the statement taken.
+    if team.grant.as_ref().is_some_and(|g| !grant_holds(&team, g)) {
+        team.grant = None;
+    }
     Some(team)
+}
+
+fn grant_holds(team: &TeamView, grant: &TeamGrant) -> bool {
+    let Some(leader) = grant.leader.as_ref() else {
+        return false;
+    };
+    let Ok(first) = <[u8; 16]>::try_from(leader.first_run_id.as_slice()) else {
+        return false;
+    };
+    let bound = <[u8; 16]>::try_from(grant.bound_run_id.as_slice()).ok();
+    grant.team_version > 0
+        && grant.team_version <= team.version
+        && !grant.actions.is_empty()
+        && bound.is_some()
+        && team
+            .members
+            .get(&(leader.node_id.clone(), leader.agent_id.clone(), first))
+            .is_some_and(|(role, run)| *role == TeamRole::Leader as i32 && *run == bound)
 }
 
 /// Takes `change` from `producer` into the view's teams: a node's statement of its own board's team (the session checked that it
@@ -243,6 +285,111 @@ mod tests {
                         .collect(),
                 )
             })
+    }
+
+    /// A grant for n1/a (first run 1) bound to `bound`, made at `version`.
+    fn signed(version: u64, bound: u8) -> TeamGrant {
+        TeamGrant {
+            project_id: "p".into(),
+            leader: Some(who("n1", "a", 1)),
+            bound_run_id: vec![bound; 16],
+            team_version: version,
+            actions: vec!["give".into()],
+            signature: vec![9; 64],
+            ..Default::default()
+        }
+    }
+
+    fn grant_version(v: &View) -> Option<u64> {
+        v.teams
+            .get(&("n1".to_string(), "p".to_string()))
+            .and_then(|t| t.grant.as_ref())
+            .map(|g| g.team_version)
+    }
+
+    /// t-2128 S7a: the copy keeps the grant its writer stated: issued or renewed by a delta, ended by `grant_ended`, said whole by a full
+    /// statement; one that does not name the copy's leader bound to its run, or names a later version, is not kept. The wire carries it.
+    #[test]
+    fn the_copy_keeps_the_grant_its_writer_stated() {
+        let mut v = View::default();
+        let lead = row("n1", "a", 1, TeamRole::Leader, &[7; 16]);
+        let dev = row("n1", "b", 2, TeamRole::Developer, &[]);
+        apply(&mut v, "n1", &change(1, false, vec![lead.clone()], vec![]));
+        let with = |mut c: TeamChanged, g: Option<TeamGrant>, ended: bool| {
+            c.grant = g.map(Box::new);
+            c.grant_ended = ended;
+            c
+        };
+        apply(
+            &mut v,
+            "n1",
+            &with(change(2, false, vec![], vec![]), Some(signed(2, 7)), false),
+        );
+        assert_eq!(grant_version(&v), Some(2));
+        // A change elsewhere keeps it; a renewal replaces it.
+        apply(&mut v, "n1", &change(3, false, vec![dev.clone()], vec![]));
+        assert_eq!(grant_version(&v), Some(2));
+        apply(
+            &mut v,
+            "n1",
+            &with(change(4, false, vec![], vec![]), Some(signed(4, 7)), false),
+        );
+        assert_eq!(grant_version(&v), Some(4));
+        let t = v.teams.get(&("n1".to_string(), "p".to_string())).unwrap();
+        assert_eq!(t.wire("n1", "p").grant.as_deref(), Some(&signed(4, 7)));
+        apply(
+            &mut v,
+            "n1",
+            &with(change(5, false, vec![], vec![]), None, true),
+        );
+        assert_eq!(grant_version(&v), None);
+        // A grant for another run, or made after its statement's version, is not kept; the statement is.
+        apply(
+            &mut v,
+            "n1",
+            &with(change(6, false, vec![], vec![]), Some(signed(6, 8)), false),
+        );
+        assert_eq!((team(&v).unwrap().0, grant_version(&v)), (6, None));
+        apply(
+            &mut v,
+            "n1",
+            &with(change(7, false, vec![], vec![]), Some(signed(8, 7)), false),
+        );
+        assert_eq!((team(&v).unwrap().0, grant_version(&v)), (7, None));
+        // A full statement says the grant in force, or none.
+        apply(
+            &mut v,
+            "n1",
+            &with(
+                change(8, true, vec![lead.clone(), dev.clone()], vec![]),
+                Some(signed(6, 7)),
+                false,
+            ),
+        );
+        assert_eq!(grant_version(&v), Some(6));
+        apply(
+            &mut v,
+            "n1",
+            &with(
+                change(8, true, vec![lead.clone(), dev.clone()], vec![]),
+                None,
+                false,
+            ),
+        );
+        assert_eq!(grant_version(&v), None);
+        // A delta that moves the leader without saying the end does not keep the grant.
+        apply(
+            &mut v,
+            "n1",
+            &with(change(9, false, vec![], vec![]), Some(signed(9, 7)), false),
+        );
+        assert_eq!(grant_version(&v), Some(9));
+        apply(
+            &mut v,
+            "n1",
+            &change(10, false, vec![], vec![who("n1", "a", 1)]),
+        );
+        assert_eq!(grant_version(&v), None);
     }
 
     /// Deltas apply only at the next version; a full statement replaces the copy at its version or a later one, never an earlier.

@@ -6,8 +6,16 @@
 //! authenticated connection only) and works in the project, and a bound run is the agent's live run. The change follows the same
 //! rules (`agora_mesh::broker::team`), is stored with the board and the hub's statement of it in one transaction, and only then
 //! answered.
+//!
+//! ADR-0155 slice 2 (t-2128 S7a): so is the owner's `TeamGrantSet` for such a project. The hub takes a grant as a node's writer does
+//! (`agora_protocol::team_grant::shape`, the exact next version, the leader as its machine announced it bound to its live run) and checks
+//! the owner's signature with a device the owner registered on this hub and did not revoke. That check is the hub's own: every machine
+//! still checks the grant with the owner devices it trusts before it acts on it (S8), and never leans on this one. The hub ends a grant
+//! past its expiry by itself (`end_expired_grants`), as a statement with `grant_ended`.
 
-use agora_core::team::{AgentIdentity, Role, TeamError};
+use agora_core::team::{
+    AgentIdentity, LeaderGrant, Role, TeamApplied, TeamChange, TeamError, TeamState,
+};
 use agora_core::{AgentId, NodeId, RunId};
 use agora_mesh::broker::team::{self as writer, ProvenRun, TeamRefusal};
 use agora_protocol::v1::{self, command_request::Command as C, CommandRequest};
@@ -64,19 +72,83 @@ enum Ask {
     Unbind {
         bound: RunId,
     },
+    /// t-2128 S7a: issue or renew the leader's grant, checked for its shape and the owner's signature.
+    Grant {
+        grant: LeaderGrant,
+    },
+    /// t-2128 S7a: end the grant in force.
+    GrantEnd,
+}
+
+/// t-2128 S7a: the owner's grant as the hub takes it before it looks at the team: the folded project, the exact next version, the shape
+/// both writers hold it to, and the signature of a device `user` registered on this hub and did not revoke. A device the hub does not
+/// know as `user`'s is refused as a bad signature, so the answer names no device.
+fn grant_checked(
+    store: &crate::store::SqliteStore,
+    user: &str,
+    project: &str,
+    expected: u64,
+    g: &v1::TeamGrant,
+    now_ms: u64,
+) -> Result<LeaderGrant, Error> {
+    use agora_protocol::team_grant::{message_of, shape, GrantShape};
+    let bad = || Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "team_grant");
+    if g.project_id != project || expected.checked_add(1) != Some(g.team_version) {
+        return Err(invalid("grant"));
+    }
+    match shape(g, now_ms) {
+        Ok(()) => {}
+        Err(GrantShape::Invalid) => return Err(invalid("grant")),
+        Err(GrantShape::Expired) => {
+            return Err(Error::new(ErrorCode::TeamGrantExpired).with("project_id", project))
+        }
+        Err(GrantShape::Signature) => return Err(bad()),
+    }
+    let grant = crate::board::teams::grant_from_statement(&prost::Message::encode_to_vec(g))
+        .ok_or_else(|| invalid("grant"))?;
+    let key = crate::devices::Devices::new(store)
+        .trusted_key_of(user, &g.signer_device_id)
+        .map_err(|_| bad())?;
+    if !crate::devices::verifies(&key, &message_of(g), &g.signature) {
+        return Err(bad());
+    }
+    Ok(grant)
+}
+
+/// t-2128 S7a: the grant in force on `team` ended at the next version once `now_ms` reached its expiry (the comparison
+/// `TeamState::grant_for` makes), as `run_ended` does without an expected version: `None` when no grant is in force or it has not
+/// expired (no version is spent).
+fn grant_expired(team: &mut TeamState, now_ms: u64) -> Option<TeamApplied> {
+    if now_ms < team.grant()?.expires_at_ms {
+        return None;
+    }
+    let expected = team.version();
+    team.apply(expected, &TeamChange::GrantEnd).ok()
 }
 
 impl Hub {
     /// `req`'s answer when it is a team command for a project this hub's shared board writes (one loaded, or stored), `None`
     /// otherwise (it goes to the agent's machine, `dispatch::team_target`).
+    /// `user`: the session's person, whose registered devices may sign a grant (t-2128 S7a; dispatch let only the unscoped owner
+    /// send a team command).
     pub(crate) fn shared_team_command(
         &self,
         req: &CommandRequest,
+        user: &str,
         now_ms: u64,
     ) -> Option<Result<v1::ProjectTeam, Error>> {
+        use v1::team_grant_set::Change as GrantChange;
         let (project_id, expected, agent) = match req.command.as_ref()? {
             C::TeamRoleSet(c) => (&c.project_id, c.expected_team_version, c.agent.as_ref()),
             C::TeamUnbind(c) => (&c.project_id, c.expected_team_version, c.agent.as_ref()),
+            C::TeamGrantSet(c) => (
+                &c.project_id,
+                c.expected_team_version,
+                match &c.change {
+                    Some(GrantChange::Grant(g)) => g.leader.as_ref(),
+                    _ => None,
+                },
+            ),
             _ => return None,
         };
         let project = agora_core::fold_project_id(project_id).into_owned();
@@ -123,6 +195,16 @@ impl Hub {
                 Some(bound) => Ask::Unbind { bound },
                 None => return Some(Err(invalid("expected_bound_run_id"))),
             },
+            C::TeamGrantSet(c) => match &c.change {
+                Some(GrantChange::Grant(g)) => {
+                    match grant_checked(&self.store, user, &project, expected, g, now_ms) {
+                        Ok(grant) => Ask::Grant { grant },
+                        Err(e) => return Some(Err(e)),
+                    }
+                }
+                Some(GrantChange::End(true)) => Ask::GrantEnd,
+                _ => return Some(Err(invalid("change"))),
+            },
             _ => return None,
         };
         Some(self.shared_team_locked(&mut g, &project, project_id, expected, agent, ask, now_ms))
@@ -143,44 +225,59 @@ impl Hub {
         if self.superseded().is_some() {
             return Err(unavailable());
         }
-        let wire = agent.ok_or_else(|| invalid("agent"))?;
-        if wire.node_id.is_empty()
-            || wire.agent_id.is_empty()
-            || !crate::projection::plain_agent_id(&wire.agent_id)
-        {
-            return Err(invalid("agent"));
-        }
-        let first = run_of(&wire.first_run_id).ok_or_else(|| invalid("first_run_id"))?;
-        // The agent as its own machine announced it: the view's key names the machine, never the command's word alone.
-        let key = crate::projection::qualified(&wire.node_id, &wire.agent_id);
-        let (first_run, running, live_run) = g
-            .view
-            .agents
-            .get(&key)
-            .filter(|a| {
-                a.node_id == wire.node_id && agora_core::same_project(&a.project_id, project)
-            })
-            .map(|a| (a.first_run, a.running, a.run_id))
-            .ok_or_else(|| invalid("agent"))?;
-        if first_run != Some(*first.as_bytes()) {
-            return Err(invalid("first_run_id"));
-        }
-        let identity = AgentIdentity {
-            node: NodeId::new(wire.node_id.as_str()),
-            agent: AgentId::new(wire.agent_id.as_str()),
-            first_run: first,
-        };
-        // A run binds only as the agent's live run.
-        let live = |run: RunId| running && live_run == Some(*run.as_bytes());
-        let proven = match &ask {
-            Ask::Set { run: Some(run), .. } if !live(*run) => {
-                return Err(invalid("expected_run_id"))
+        // t-2128 S7a: an end names no agent (it ends the grant in force, whoever it names); a grant's leader is proven as a role's agent
+        // is, every failure said as `grant` (the node's words).
+        let granting = matches!(ask, Ask::Grant { .. });
+        let field = |name: &str| invalid(if granting { "grant" } else { name });
+        let mut proven = None;
+        let identity = match (&ask, agent) {
+            (Ask::GrantEnd, _) => None,
+            (_, None) => return Err(field("agent")),
+            (_, Some(wire)) => {
+                if wire.node_id.is_empty()
+                    || wire.agent_id.is_empty()
+                    || !crate::projection::plain_agent_id(&wire.agent_id)
+                {
+                    return Err(field("agent"));
+                }
+                let first = run_of(&wire.first_run_id).ok_or_else(|| field("first_run_id"))?;
+                // The agent as its own machine announced it: the view's key names the machine, never the command's word alone.
+                let key = crate::projection::qualified(&wire.node_id, &wire.agent_id);
+                let (first_run, running, live_run) = g
+                    .view
+                    .agents
+                    .get(&key)
+                    .filter(|a| {
+                        a.node_id == wire.node_id
+                            && agora_core::same_project(&a.project_id, project)
+                    })
+                    .map(|a| (a.first_run, a.running, a.run_id))
+                    .ok_or_else(|| field("agent"))?;
+                if first_run != Some(*first.as_bytes()) {
+                    return Err(field("first_run_id"));
+                }
+                let identity = AgentIdentity {
+                    node: NodeId::new(wire.node_id.as_str()),
+                    agent: AgentId::new(wire.agent_id.as_str()),
+                    first_run: first,
+                };
+                // A run binds only as the agent's live run; a grant is only for the leader's live run.
+                let live = |run: RunId| running && live_run == Some(*run.as_bytes());
+                match &ask {
+                    Ask::Set { run: Some(run), .. } if !live(*run) => {
+                        return Err(invalid("expected_run_id"))
+                    }
+                    Ask::Set { run: Some(run), .. } => {
+                        proven = Some(ProvenRun {
+                            identity: identity.clone(),
+                            run: *run,
+                        });
+                    }
+                    Ask::Grant { grant } if !live(grant.bound_run) => return Err(invalid("grant")),
+                    _ => {}
+                }
+                Some(identity)
             }
-            Ask::Set { run: Some(run), .. } => Some(ProvenRun {
-                identity: identity.clone(),
-                run: *run,
-            }),
-            _ => None,
         };
         let (key, notices) = self.restore_board(g, project, now_ms)?;
         for notice in &notices {
@@ -193,11 +290,23 @@ impl Hub {
         let checkpoint = self.boards.checkpoint(project);
         let (before, after, applied) = self
             .boards
-            .change_team(project, |team| match &ask {
-                Ask::Set { role, .. } => {
-                    writer::set_role(team, expected, &identity, *role, proven.as_ref())
+            .change_team(project, |team| match (&ask, &identity) {
+                (Ask::Set { role, .. }, Some(identity)) => {
+                    writer::set_role(team, expected, identity, *role, proven.as_ref())
                 }
-                Ask::Unbind { bound } => writer::unbind(team, expected, &identity, bound),
+                (Ask::Unbind { bound }, Some(identity)) => {
+                    writer::unbind(team, expected, identity, bound)
+                }
+                // The core holds the grant to the team: it names the leader bound to its run, at this very version.
+                (Ask::Grant { grant }, _) => Ok(team.apply(
+                    expected,
+                    &TeamChange::GrantSet {
+                        grant: grant.clone(),
+                    },
+                )?),
+                (Ask::GrantEnd, _) => Ok(team.apply(expected, &TeamChange::GrantEnd)?),
+                // Not reached: a role change and an unbind proved their identity above.
+                (Ask::Set { .. } | Ask::Unbind { .. }, None) => Err(TeamRefusal::RunUnproven),
             })
             .map_err(|e| refusal(unbind, e))?;
         let statement = crate::board::teams::delta(project, &before, &after);
@@ -268,6 +377,60 @@ impl Hub {
     /// to a run the view does not show live is unbound, as after any live fact. Not under a join: that join decides the team.
     pub(super) fn sweep_restored_team(&self, g: &mut Inner, project: &str, now_ms: u64) {
         self.sweep_teams(g, vec![project.to_string()], |_| true, true, now_ms);
+    }
+
+    /// ADR-0155 slice 2 (t-2128 S7a, agora-ac's answer 2): each loaded shared board whose leader grant reached its expiry at `now_ms`
+    /// ends it at the next version, stored with the hub's statement (`grant_ended`), and the leader is told as for any team change.
+    /// Time-driven, so only a hub that serves writes it: one that stepped down writes nothing, and a board being joined is left to its
+    /// join (a skipped grant is ended at a later sweep; the hub refuses a leader action under it anyway, S7c). The boards are looked at
+    /// before the hub's lock is taken.
+    pub(crate) fn end_expired_grants(&self, now_ms: u64) {
+        let due: Vec<String> = self
+            .boards
+            .loaded_projects()
+            .into_iter()
+            .filter(|p| {
+                self.boards
+                    .team(p)
+                    .grant()
+                    .is_some_and(|g| now_ms >= g.expires_at_ms)
+            })
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        let mut g = self.lock();
+        if self.superseded().is_some() {
+            return;
+        }
+        for project in due {
+            if self.boards.joining(&project, now_ms) {
+                continue;
+            }
+            let checkpoint = self.boards.checkpoint(&project);
+            let Ok((before, after, applied)) = self
+                .boards
+                .change_team(&project, |team| grant_expired(team, now_ms).ok_or(()))
+            else {
+                continue;
+            };
+            let statement = crate::board::teams::delta(&project, &before, &after);
+            if let Err(e) = self.store_board(
+                &mut g,
+                &project,
+                &format!("board.{project}"),
+                vec![Body::TeamChanged(statement)],
+                (&[], None),
+                now_ms,
+            ) {
+                self.boards.restore(&project, checkpoint);
+                crate::log_line!(
+                    "team: shared board {project} not stored after its grant expired: {e:?}"
+                );
+                continue;
+            }
+            self.tell_team_changed(&g, &applied.changed);
+        }
     }
 
     /// t-2931 slice 3d-2: whether machine `writer` handed its board of `project` to this hub; its own team statements of that

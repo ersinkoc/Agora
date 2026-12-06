@@ -284,11 +284,18 @@ fn fitted_window_snapshot(
     let mut snapshot = v1::Snapshot {
         local_review_boards: Vec::new(),
         // ADR-0155 (t-2125 slice 2b-2b): each node-local board's team the window may see (a scoped window's view holds only its
-        // projects' teams: `Scope::filter_view`).
+        // projects' teams: `Scope::filter_view`). t-2128 S7a: the grant in force goes to the owner's full window only, as
+        // `AgentSnapshot.first_run_id` and `TeamChanged.grant` do (its signature, nonce and signer device are the owner's alone).
         team: view
             .teams
             .iter()
-            .map(|((writer, project), team)| team.wire(writer, project))
+            .map(|((writer, project), team)| {
+                let mut wire = team.wire(writer, project);
+                if !owner {
+                    wire.grant = None;
+                }
+                wire
+            })
             .collect(),
         // ADR-0086 step 2: the owner's only (a member's or scoped window's cut never holds it: `Scope::filter_view`).
         hub_record: if owner { view.hub_record.clone() } else { None },

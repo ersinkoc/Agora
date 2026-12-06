@@ -617,25 +617,29 @@ mod hub_tests {
                 }
             };
             assert!(
-                hub.shared_team_command(&set("q", 1, 2), now).is_none(),
+                hub.shared_team_command(&set("q", 1, 2), "owner", now)
+                    .is_none(),
                 "not the hub's board"
             );
             assert_eq!(
-                field(hub.shared_team_command(&set("p", 9, 2), now)),
+                field(hub.shared_team_command(&set("p", 9, 2), "owner", now)),
                 "first_run_id"
             );
             assert_eq!(
-                field(hub.shared_team_command(&set("p", 1, 3), now)),
+                field(hub.shared_team_command(&set("p", 1, 3), "owner", now)),
                 "expected_run_id"
             );
             let mut stranger = set("p", 1, 2);
             if let Some(v::command_request::Command::TeamRoleSet(c)) = &mut stranger.command {
                 c.agent.as_mut().unwrap().node_id = "n1".into();
             }
-            assert_eq!(field(hub.shared_team_command(&stranger, now)), "agent");
+            assert_eq!(
+                field(hub.shared_team_command(&stranger, "owner", now)),
+                "agent"
+            );
             assert_eq!(team_changes(&hub), 0, "a refusal states nothing");
             let team = hub
-                .shared_team_command(&set("p", 1, 2), now)
+                .shared_team_command(&set("p", 1, 2), "owner", now)
                 .unwrap()
                 .unwrap();
             assert_eq!(
@@ -699,6 +703,256 @@ mod hub_tests {
             2
         );
         assert_eq!(team_changes(&hub), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0155 slice 2 (t-2128 S7a): the hub takes the owner's grant for a project its shared board writes. Only at the exact next
+    /// version, in shape, signed by a device the session's person registered on this hub (another person's or no signature is refused
+    /// without naming a device), naming the leader as its machine announced it bound to its live run. It is stored with the board and
+    /// stated (the owner's copy and snapshot hold it), comes back when the hub opens the store again, and the hub ends it by itself at
+    /// its expiry with `grant_ended`, once. An end with no grant in force is refused; a project the hub's board does not write is left to
+    /// its machine.
+    #[test]
+    fn the_hub_takes_a_shared_projects_grant_signed_by_an_owner_device_and_ends_it_at_its_expiry() {
+        use agora_protocol::v1 as v;
+        use agora_protocol::ErrorCode;
+        let dir = std::env::temp_dir().join(format!("hub-shared-grant-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hub.db");
+        let support = support();
+        let real = crate::server::now_ms();
+        let now = real + crate::board::JOIN_WAIT_MS + 100;
+        let event = |node: &str, seq, body| {
+            Event {
+                producer_id: node.into(),
+                seq,
+                at_ms: seq,
+                body: Some(body),
+            }
+            .encode_to_vec()
+        };
+        let statements = |hub: &Hub| -> Vec<v::TeamChanged> {
+            hub.store()
+                .events_after(0, 1000)
+                .unwrap()
+                .iter()
+                .filter_map(
+                    |row| match Event::decode(row.payload.as_slice()).unwrap().body {
+                        Some(Body::TeamChanged(c)) => Some(c),
+                        _ => None,
+                    },
+                )
+                .collect()
+        };
+        let key = crate::devices::tests::Key::new();
+        let lead = v::TeamAgentIdentity {
+            node_id: "n2".into(),
+            agent_id: "lead".into(),
+            first_run_id: vec![1; 16],
+        };
+        let signed = |version: u64, bound: u8, issued: u64, expires: u64| {
+            let mut g = v::TeamGrant {
+                project_id: "p".into(),
+                leader: Some(lead.clone()),
+                bound_run_id: vec![bound; 16],
+                team_version: version,
+                actions: vec!["create".into(), "give".into()],
+                include_skip_permissions: false,
+                issued_at_ms: issued,
+                expires_at_ms: expires,
+                nonce: "0123456789abcdef0123456789abcdef".into(),
+                signer_device_id: "d1".into(),
+                signature: Vec::new(),
+            };
+            g.signature = key.sign(&agora_protocol::team_grant::message_of(&g));
+            g
+        };
+        let grant_set = |project: &str, expected: u64, change| v::CommandRequest {
+            command: Some(v::command_request::Command::TeamGrantSet(v::TeamGrantSet {
+                project_id: project.into(),
+                expected_team_version: expected,
+                change: Some(change),
+            })),
+            ..Default::default()
+        };
+        let give = |g: v::TeamGrant| v::team_grant_set::Change::Grant(g);
+        let refused = |r: Option<Result<v::ProjectTeam, agora_protocol::Error>>| {
+            let e = r.expect("the hub answers").expect_err("refused");
+            let field = match e.params.get("field") {
+                Some(agora_protocol::ParamValue::Str(f)) => f.clone(),
+                _ => String::new(),
+            };
+            (e.code, field)
+        };
+        let expires = real + agora_protocol::team_grant::DEFAULT_GRANT_MS;
+        {
+            let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+            crate::devices::Devices::new(hub.store())
+                .register("owner", &key.register("d1", "phone", real), real)
+                .unwrap();
+            let (mut n1, mut n2) = (
+                open_session(&hub, &support, "n1"),
+                open_session(&hub, &support, "n2"),
+            );
+            hub.ingest(&mut n1, &online("n1", 1)).unwrap();
+            hub.ingest(
+                &mut n1,
+                &event(
+                    "n1",
+                    2,
+                    Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                        checkout_id: "c".into(),
+                        node_id: "n1".into(),
+                        project_id: "p".into(),
+                        path: "/project".into(),
+                    }),
+                ),
+            )
+            .unwrap();
+            hub.ingest(&mut n2, &online("n2", 1)).unwrap();
+            hub.ingest(
+                &mut n2,
+                &event(
+                    "n2",
+                    2,
+                    Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                        checkout_id: "c".into(),
+                        node_id: "n2".into(),
+                        project_id: "p".into(),
+                        path: "/project".into(),
+                    }),
+                ),
+            )
+            .unwrap();
+            let mut started = Event::decode(agent("n2", 3, "lead").as_slice()).unwrap();
+            if let Some(Body::AgentStarted(a)) = &mut started.body {
+                a.first_run_id = vec![1; 16];
+                a.run_id = vec![2; 16];
+            }
+            hub.ingest(&mut n2, &started.encode_to_vec()).unwrap();
+            let list = v::BoardCall {
+                from_agent: "lead".into(),
+                project_id: "p".into(),
+                tool: "task_list".into(),
+                arguments_json: "{}".into(),
+                ..Default::default()
+            };
+            let _ = hub.board_call("n2", &list, now);
+            assert!(hub.boards.has("p"), "the shared board");
+            let role = v::CommandRequest {
+                command: Some(v::command_request::Command::TeamRoleSet(v::TeamRoleSet {
+                    project_id: "p".into(),
+                    expected_team_version: 0,
+                    agent: Some(lead.clone()),
+                    expected_run_id: vec![2; 16],
+                    change: Some(v::team_role_set::Change::Role(v::TeamRole::Leader as i32)),
+                })),
+                ..Default::default()
+            };
+            hub.shared_team_command(&role, "owner", now)
+                .unwrap()
+                .unwrap();
+            let end = v::team_grant_set::Change::End(true);
+            assert_eq!(
+                refused(hub.shared_team_command(&grant_set("p", 1, end), "owner", now)),
+                (ErrorCode::ProtocolInvalidMessage, "change".into()),
+                "no grant in force"
+            );
+            let good = signed(2, 2, real, expires);
+            assert!(
+                hub.shared_team_command(&grant_set("q", 1, give(good.clone())), "owner", now)
+                    .is_none(),
+                "not the hub's board"
+            );
+            let bad_signature = ErrorCode::ApprovalSignatureInvalid;
+            let mut forged = good.clone();
+            forged.include_skip_permissions = true;
+            for (request, user, expected) in [
+                (
+                    grant_set("p", 1, give(forged)),
+                    "owner",
+                    (bad_signature.clone(), String::new()),
+                ),
+                (
+                    grant_set("p", 1, give(good.clone())),
+                    "member-1",
+                    (bad_signature.clone(), String::new()),
+                ),
+                (
+                    grant_set("p", 2, give(good.clone())),
+                    "owner",
+                    (ErrorCode::ProtocolInvalidMessage, "grant".into()),
+                ),
+                (
+                    grant_set("p", 1, give(signed(2, 3, real, expires))),
+                    "owner",
+                    (ErrorCode::ProtocolInvalidMessage, "grant".into()),
+                ),
+                (
+                    grant_set("p", 1, give(signed(2, 2, real - 60_000, real - 1))),
+                    "owner",
+                    (ErrorCode::TeamGrantExpired, String::new()),
+                ),
+            ] {
+                assert_eq!(
+                    refused(hub.shared_team_command(&request, user, now)),
+                    expected
+                );
+            }
+            assert_eq!(statements(&hub).len(), 1, "a refusal states nothing");
+            let team = hub
+                .shared_team_command(&grant_set("p", 1, give(good.clone())), "owner", now)
+                .unwrap()
+                .unwrap();
+            assert_eq!((team.team_version, team.grant.as_deref()), (2, Some(&good)));
+            let said = statements(&hub);
+            assert_eq!(
+                (
+                    said[1].team_version,
+                    said[1].grant.as_deref(),
+                    said[1].grant_ended
+                ),
+                (2, Some(&good), false)
+            );
+            let (view, pos) = hub.view();
+            let snapshot = crate::server::snapshot_of(&view, pos);
+            assert_eq!(snapshot.team[0].grant.as_deref(), Some(&good));
+        }
+        // Opened again on the same store: the grant comes back with the board, and the hub ends it at its expiry, once.
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        let list = v::BoardCall {
+            from_agent: "lead".into(),
+            project_id: "p".into(),
+            tool: "task_list".into(),
+            arguments_json: "{}".into(),
+            ..Default::default()
+        };
+        let _ = hub.board_call("n2", &list, now);
+        assert_eq!(
+            hub.boards.team("p").grant().map(|g| g.version),
+            Some(2),
+            "restored with the board"
+        );
+        hub.end_expired_grants(expires - 1);
+        assert_eq!(statements(&hub).len(), 2, "not yet");
+        hub.end_expired_grants(expires);
+        let team = hub.boards.team("p");
+        assert_eq!((team.version(), team.grant()), (3, None));
+        let said = statements(&hub);
+        assert_eq!(
+            (
+                said[2].team_version,
+                said[2].grant.is_none(),
+                said[2].grant_ended
+            ),
+            (3, true, true)
+        );
+        hub.end_expired_grants(expires + 1);
+        assert_eq!(statements(&hub).len(), 3, "once");
+        assert!(hub.view().0.teams[&(String::new(), "p".to_string())]
+            .grant
+            .is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -813,23 +1067,35 @@ mod hub_tests {
             assert!(hub.boards.has("p"), "the shared board");
             posts(&mut rx);
             // The running leader, bound to its live run, is told once, with the fixed notice and nothing else.
-            hub.shared_team_command(&set("lead", 1, 0, v::TeamRole::Leader, Some(2)), now)
-                .unwrap()
-                .unwrap();
+            hub.shared_team_command(
+                &set("lead", 1, 0, v::TeamRole::Leader, Some(2)),
+                "owner",
+                now,
+            )
+            .unwrap()
+            .unwrap();
             assert_eq!(posts(&mut rx), [notice("lead")]);
             // An agent whose run ended may get a role, but nobody is there to tell.
-            hub.shared_team_command(&set("dev", 3, 1, v::TeamRole::Developer, None), now)
-                .unwrap()
-                .unwrap();
+            hub.shared_team_command(
+                &set("dev", 3, 1, v::TeamRole::Developer, None),
+                "owner",
+                now,
+            )
+            .unwrap()
+            .unwrap();
             assert_eq!(posts(&mut rx), []);
             assert_eq!(hub.boards.team("p").version(), 2);
             // The leader comes back under the same identity with a new run: its old binding goes, and it is told.
             hub.ingest(&mut n2, &started(6, "lead", 1, 5)).unwrap();
             assert_eq!(hub.boards.team("p").version(), 3);
             assert_eq!(posts(&mut rx), [notice("lead")]);
-            hub.shared_team_command(&set("lead", 1, 3, v::TeamRole::Leader, Some(5)), now)
-                .unwrap()
-                .unwrap();
+            hub.shared_team_command(
+                &set("lead", 1, 3, v::TeamRole::Leader, Some(5)),
+                "owner",
+                now,
+            )
+            .unwrap()
+            .unwrap();
             assert_eq!(posts(&mut rx), [notice("lead")]);
         }
         // The leader's run ends while this hub is down: opened again, the board is only stored, and a live fact sweeps loaded boards.

@@ -520,6 +520,7 @@ pub(super) async fn run_with(
         () = promote_local_boards(&state.hub) => {}
         () = flush_audit_rollups(Arc::clone(&state.hub)) => {}
         () = send_quota_notices(Arc::clone(&state.hub)) => {}
+        () = end_expired_grants(Arc::clone(&state.hub)) => {}
         () = accept_connections(listener, Arc::clone(&state), tls) => {}
     }
 }
@@ -542,6 +543,18 @@ pub(super) async fn send_quota_notices(hub: Arc<Hub>) {
         .await
         .ok()
         .or_else(|| Some(crate::quota_notices::Tracker::default()));
+    }
+}
+
+/// ADR-0155 slice 2 (t-2128 S7a): every 5 s, a shared board's leader grant past its expiry is ended and stated
+/// (`Hub::end_expired_grants`), off the runtime's threads (it writes the store). Only a serving hub runs this loop; a standby runs none.
+pub(super) async fn end_expired_grants(hub: Arc<Hub>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(5));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let hub = Arc::clone(&hub);
+        let _ = tokio::task::spawn_blocking(move || hub.end_expired_grants(now_ms())).await;
     }
 }
 

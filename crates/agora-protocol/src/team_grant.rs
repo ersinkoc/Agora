@@ -106,9 +106,113 @@ pub fn lifetime_ok(issued_at_ms: u64, expires_at_ms: u64) -> bool {
     expires_at_ms > issued_at_ms && expires_at_ms - issued_at_ms <= MAX_GRANT_MS
 }
 
+/// How far a grant's signing time may be from the checking machine's clock, either way (the window of the owner's other signed actions,
+/// a quota group's).
+pub const ISSUE_WINDOW_MS: u64 = 15 * 60 * 1000;
+
+/// Why a grant's shape refuses it before any signature is checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantShape {
+    /// Unknown, unsorted or repeated actions, or a lifetime past [`MAX_GRANT_MS`] (`protocol.invalid_message` `field` `grant`).
+    Invalid,
+    /// Past its expiry at `now_ms` (`team.grant_expired`).
+    Expired,
+    /// No signer, a nonce that is not 32 lowercase hex characters, a signature not of 64 bytes, or signed outside
+    /// [`ISSUE_WINDOW_MS`] of `now_ms` (`approval.signature_invalid` `approval_id` `team_grant`).
+    Signature,
+}
+
+/// t-2128 S7a: the rules a team writer (the node for its own board, the hub for a shared one) holds a grant to as it takes it, before it
+/// checks the owner's signature: one place, so the two writers cannot drift.
+pub fn shape(g: &crate::v1::TeamGrant, now_ms: u64) -> Result<(), GrantShape> {
+    if !actions_ok(&g.actions) || !lifetime_ok(g.issued_at_ms, g.expires_at_ms) {
+        return Err(GrantShape::Invalid);
+    }
+    if g.expires_at_ms <= now_ms {
+        return Err(GrantShape::Expired);
+    }
+    let device = g.signer_device_id.as_str();
+    if device.is_empty()
+        || device.len() > 4096
+        || device.contains('\0')
+        || g.nonce.len() != 32
+        || !g
+            .nonce
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || g.signature.len() != 64
+        || g.issued_at_ms.abs_diff(now_ms) > ISSUE_WINDOW_MS
+    {
+        return Err(GrantShape::Signature);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// t-2128 S7a: the shape both writers hold a grant to, each rule on its own.
+    #[test]
+    fn a_grants_shape_is_checked_before_its_signature() {
+        let now = 10 * ISSUE_WINDOW_MS;
+        let good = crate::v1::TeamGrant {
+            actions: words(&DEFAULT_ACTIONS),
+            issued_at_ms: now,
+            expires_at_ms: now + DEFAULT_GRANT_MS,
+            nonce: "0123456789abcdef0123456789abcdef".into(),
+            signer_device_id: "d1".into(),
+            signature: vec![1; 64],
+            ..Default::default()
+        };
+        assert_eq!(shape(&good, now), Ok(()));
+        let with = |f: &dyn Fn(&mut crate::v1::TeamGrant)| {
+            let mut g = good.clone();
+            f(&mut g);
+            shape(&g, now)
+        };
+        assert_eq!(
+            with(&|g| g.actions = words(&["give", "create"])),
+            Err(GrantShape::Invalid)
+        );
+        assert_eq!(
+            with(&|g| g.expires_at_ms = now + MAX_GRANT_MS + 1),
+            Err(GrantShape::Invalid)
+        );
+        assert_eq!(
+            shape(&good, now + DEFAULT_GRANT_MS),
+            Err(GrantShape::Expired)
+        );
+        assert_eq!(
+            with(&|g| g.signer_device_id.clear()),
+            Err(GrantShape::Signature)
+        );
+        assert_eq!(
+            with(&|g| g.signer_device_id = "d\u{0}1".into()),
+            Err(GrantShape::Signature)
+        );
+        assert_eq!(
+            with(&|g| g.nonce = "0123456789ABCDEF0123456789abcdef".into()),
+            Err(GrantShape::Signature)
+        );
+        assert_eq!(
+            with(&|g| {
+                g.nonce.pop();
+            }),
+            Err(GrantShape::Signature)
+        );
+        assert_eq!(
+            with(&|g| {
+                g.signature.pop();
+            }),
+            Err(GrantShape::Signature)
+        );
+        assert_eq!(
+            with(&|g| g.issued_at_ms = now - ISSUE_WINDOW_MS - 1),
+            Err(GrantShape::Signature)
+        );
+        assert_eq!(with(&|g| g.issued_at_ms = now + ISSUE_WINDOW_MS), Ok(()));
+    }
 
     fn words(w: &[&str]) -> Vec<String> {
         w.iter().map(|s| (*s).to_string()).collect()

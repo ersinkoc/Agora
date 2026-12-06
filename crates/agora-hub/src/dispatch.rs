@@ -404,8 +404,9 @@ impl DispatchRates {
 /// team command now bound to its machine.
 /// ADR-0155 slice 2 (t-2128 S5a): a `TeamGrantSet` goes to the one machine whose node-local board writes the project's team: the grant's
 /// leader is that machine's agent (its node signs nothing, but the writer checks the leader against its own ledger); an end names no
-/// agent and goes to that machine. A project with no node-local writer (shared: the hub writes its team) takes no grant in this version
-/// (`protocol.capability_missing` `team.leader_give.v1`); a machine that did not agree on the capability takes none either.
+/// agent and goes to that machine. A project the hub's shared board writes never reaches here: the hub answers its grant itself
+/// (`Hub::shared_team_command`, t-2128 S7a). A project with no writer at all (`protocol.capability_missing` `team.leader_give.v1`) or a
+/// machine that did not agree on the capability takes none.
 fn grant_target(
     c: &v1::TeamGrantSet,
     offers: impl Fn(&str, &str) -> bool,

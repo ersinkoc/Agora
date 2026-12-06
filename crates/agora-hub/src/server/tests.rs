@@ -1102,6 +1102,58 @@ mod snapshot_budget_tests {
             .is_empty());
     }
 
+    /// t-2128 S7a: the team's grant in force is in the owner's full window's snapshot only: never a viewer's, nor a scoped window's
+    /// (whose snapshot is made as an owner's, from its cut).
+    #[test]
+    fn a_teams_grant_is_in_the_owners_full_snapshot_only() {
+        let mut view = View::default();
+        let leader = v1::TeamAgentIdentity {
+            node_id: "n1".into(),
+            agent_id: "a".into(),
+            first_run_id: vec![1; 16],
+        };
+        record(
+            &mut view,
+            1,
+            "n1",
+            Body::TeamChanged(v1::TeamChanged {
+                project_id: "p".into(),
+                local_board_node_id: "n1".into(),
+                team_version: 2,
+                upserted: vec![v1::TeamMember {
+                    agent: Some(leader.clone()),
+                    role: v1::TeamRole::Leader as i32,
+                    bound_run_id: vec![7; 16],
+                }],
+                full: true,
+                grant: Some(Box::new(v1::TeamGrant {
+                    project_id: "p".into(),
+                    leader: Some(leader),
+                    bound_run_id: vec![7; 16],
+                    team_version: 2,
+                    actions: vec!["give".into()],
+                    signature: vec![9; 64],
+                    ..Default::default()
+                })),
+                ..Default::default()
+            }),
+        );
+        let grant = |snap: &v1::Snapshot| {
+            assert_eq!(snap.team.len(), 1);
+            snap.team[0].grant.as_ref().map(|g| g.signature.clone())
+        };
+        assert_eq!(grant(&snapshot_of(&view, SNAPSHOT_POS)), Some(vec![9; 64]));
+        assert_eq!(
+            grant(&snapshot_for_client(&view, SNAPSHOT_POS, false)),
+            None
+        );
+        let scope = Scope::from_view(["n1/p".into()].into(), &view);
+        let cut = scope.filter_view(&view);
+        assert_eq!(grant(&snapshot_of(&cut, SNAPSHOT_POS)), None);
+        // The view itself keeps it: the cut is a copy.
+        assert!(view.teams.values().all(|t| t.grant.is_some()));
+    }
+
     #[test]
     fn ledger_identity_reaches_only_the_owners_full_window() {
         let started = v1::Event {

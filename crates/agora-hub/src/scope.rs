@@ -506,7 +506,17 @@ impl Scope {
                         self.projects.contains(&pq(writer, project))
                     }
                 })
-                .map(|(key, team)| (key.clone(), team.clone())),
+                // t-2128 S7a: a cut never holds the leader's grant (the owner's full window alone sees it).
+                .map(|(key, team)| {
+                    let team = match team.grant {
+                        Some(_) => std::sync::Arc::new(crate::projection::teams::TeamView {
+                            grant: None,
+                            ..team.as_ref().clone()
+                        }),
+                        None => team.clone(),
+                    };
+                    (key.clone(), team)
+                }),
         );
         // ADR-0103: the messages a member would have got live (`admit`): placed by their sender, in a granted project. A recipient's
         // copy and the messages placed in no project stay the owner's.

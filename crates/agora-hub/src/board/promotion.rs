@@ -364,6 +364,7 @@ impl Boards {
                 team_version: whole.team_version,
                 upserted: whole.members,
                 full: true,
+                grant: whole.grant,
                 ..Default::default()
             }));
         }

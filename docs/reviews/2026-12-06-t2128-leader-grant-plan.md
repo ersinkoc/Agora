@@ -97,7 +97,18 @@ grant ended at that version). For a one-machine project, the node is the writer 
 - **S6 acceptance on one machine** (fake agents, e2e-team.mjs section): grant, give, refusals, expiry, replacement drop.
 - **S7 hub writer and carriage (needs the supplement).** The hub takes `team_grant_set` for a shared project, keeps the grant with its
   team, sends statements to nodes that agreed `team.leader_give.v1`, and turns a leader's `BoardCall` `task_give` (stamped
-  `from_run_id`) into a `TaskDispatch` with `leader_give`.
+  `from_run_id`) into a `TaskDispatch` with `leader_give`. Split for review (agent-193, agora-ac's OK m-1796568450379461):
+  - **S7a, built:** the hub answers a shared project's `TeamGrantSet` (shape shared with the node in
+    `agora_protocol::team_grant::shape`; the owner's signature by a device registered on the hub, the hub's own check, never leaned
+    on by a node; the leader proven from the view); stored with the board as the signed bytes; stated with `grant`/`grant_ended`; the
+    hub's copy and the owner's snapshot hold it; the serving hub's 5 s sweep ends an expired grant (agora-ac's answer 2: expiry both
+    at the hub's tick and at use, and by the receiving node's clock).
+  - **S7b:** `team_statement` to nodes that agreed `team.leader_give.v1` and have an agent or checkout in the project, at Welcome and on
+    each change; the node applies C1, and C2 per project on its disk across restarts (agora-ac's addition c).
+  - **S7c:** the leader's `task_give` on a shared project as a `BoardCall` stamped `from_run_id`; the hub refuses an expired or ended
+    grant at use and gives with `leader_give`.
+  - S8 adds the receiving node's rates per grant (agora-ac's addition a); the threat model gains the residual that a shared project's
+    `BoardCall` is not leader-signed (addition b).
 - **S8 receiving node across machines.** The table's receiving-node rows, policy `other_machines`. Red first: a give with a forged
   grant, an older version, an expired grant, a skip-permissions target and `same_machine` policy, each refused with its code.
 - **S9 the two-machine acceptance flow** (ADR-0155 acceptance steps 2, 3 and 5), docs (`mesh-tools.md` `task_give`, the skill's role

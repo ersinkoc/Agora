@@ -144,6 +144,8 @@ impl Hub {
                                 team_version: team.team_version,
                                 upserted: team.members,
                                 full: true,
+                                // t-2128 S7a: with the grant in force (the owner's window alone sees it: `redact_account`).
+                                grant: team.grant,
                                 ..Default::default()
                             });
                             if let Err(e) = self.emit(g, restated, at_ms) {
