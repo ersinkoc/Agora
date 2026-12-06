@@ -273,6 +273,9 @@ impl Scope {
         }
         task.pickup_eligible = false;
         task.picked_up = None;
+        // ADR-0156 slice 3 (t-3205 S8): the holder's checkpoint stays the owner's, as its event does (agora-ac's redaction rule, at its
+        // strictest: a scoped window never gets the holder's words or its id through it).
+        task.checkpoint = None;
     }
 
     /// The give-back's agent and its reason, when that agent is out of sight. `created_by` is a person (the hub's user id), kept.

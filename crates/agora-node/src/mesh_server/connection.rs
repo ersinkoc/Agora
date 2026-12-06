@@ -720,8 +720,25 @@ pub(super) fn route(
     let checkpoint_project = project
         .as_deref()
         .filter(|p| local_durable && !shared(p) && on_board(p));
-    s.conn.set_checkpoint(checkpoint_project.is_some());
-    // On a shared project the call is answered as not taken yet; on any other it is not a tool here.
+    // S8: on a shared project the hub's board takes it, from the holder's run as it runs now (this connection's).
+    let shared_checkpoint = project.as_deref().filter(|p| {
+        checkpoint_project.is_none() && shared(p) && links.fleet.checkpoint.load(Ordering::Acquire)
+    });
+    s.conn
+        .set_checkpoint(checkpoint_project.is_some() || shared_checkpoint.is_some());
+    if let Some(p) = shared_checkpoint {
+        if let Some(msg) = shared_checkpoint_reply(
+            &s.conn,
+            text,
+            remote,
+            links.take_next,
+            s.github_reporting_run,
+            p,
+        ) {
+            return Step::Reply(msg);
+        }
+    }
+    // On a shared project whose hub does not take it, the call is answered as not taken; on any other it is not a tool here.
     if checkpoint_project.is_some() || project.as_deref().is_some_and(shared) {
         if let Some(msg) = checkpoint_reply(&s.conn, text, mesh, links, checkpoint_project) {
             return Step::Reply(msg);

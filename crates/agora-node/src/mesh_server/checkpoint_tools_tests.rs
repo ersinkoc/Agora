@@ -123,3 +123,96 @@ fn the_holder_writes_a_checkpoint_on_this_nodes_board_and_a_shared_project_waits
     drop((a, b, c, server));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// t-3205 S8 (red first): on a shared project the hub's board takes the checkpoint once the hub agreed on `task.checkpoint.shared.v1`.
+/// The node lists the tool, forwards the call as it was made, stamped with the connection's run, and only while that run is the agent's
+/// run now; the hub's answer reaches the agent as the hub wrote it.
+#[test]
+fn a_shared_projects_checkpoint_goes_to_the_hub_stamped_with_the_run() {
+    struct Run(Mutex<[u8; 16]>);
+    impl TakeNextGate for Run {
+        fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+            Ok(*self.0.lock().unwrap())
+        }
+    }
+    /// Who asked, for which project, with what, from which run.
+    type Forwarded = (String, String, Value, [u8; 16]);
+    #[derive(Default)]
+    struct Hub(Mutex<Vec<Forwarded>>);
+    impl RemoteLink for Hub {
+        fn post(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[String],
+            done: Box<dyn FnOnce(Result<(), String>) + Send>,
+        ) {
+            done(Ok(()));
+        }
+        fn checkpoint(
+            &self,
+            from: &str,
+            project: &str,
+            arguments: &str,
+            run: [u8; 16],
+            done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+        ) {
+            let args: Value = serde_json::from_str(arguments).unwrap();
+            let task = args["task_id"].clone();
+            self.0
+                .lock()
+                .unwrap()
+                .push((from.to_owned(), project.to_owned(), args, run));
+            done(Ok(BoardReply {
+                shared: true,
+                result_json: agora_mesh::mcp::ok_tool_result(
+                    &json!({"task_id": task, "claim_revision": 41}),
+                )
+                .to_string(),
+            }));
+        }
+    }
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("ckpt-shared-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    let hub = Arc::new(Hub::default());
+    let run = Arc::new(Run(Mutex::new([7; 16])));
+    server.set_take_next_gate(Arc::clone(&run) as Arc<dyn TakeNextGate>);
+    server.set_remote(Arc::clone(&hub) as Arc<dyn RemoteLink>);
+    server.open_local_boards(&dir, "n", &["p".to_owned()].into());
+    server.mark_shared_for_test("p");
+    let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
+    let args = json!({"task_id": "t-9", "summary": "half", "commits": ["ab".repeat(20)]});
+
+    // A hub that did not agree: not listed, and not taken.
+    server.hub_welcomed(&[]);
+    assert!(!a.listed());
+    assert_eq!(
+        a.tool("task_checkpoint", args.clone()).unwrap_err(),
+        "protocol.capability_missing"
+    );
+    assert!(hub.0.lock().unwrap().is_empty());
+
+    server.hub_welcomed(&[agora_protocol::handshake::TASK_CHECKPOINT_SHARED_V1.to_owned()]);
+    assert!(a.listed());
+    let answer = a.tool("task_checkpoint", args.clone()).unwrap();
+    assert_eq!(answer, json!({"task_id": "t-9", "claim_revision": 41}));
+    assert_eq!(
+        hub.0.lock().unwrap().as_slice(),
+        &[("a".to_owned(), "p".to_owned(), args.clone(), [7; 16])]
+    );
+
+    // Another run of the agent now: this connection's run speaks for no claim, and the hub is not asked.
+    *run.0.lock().unwrap() = [8; 16];
+    assert_eq!(
+        a.tool("task_checkpoint", args).unwrap_err(),
+        "task.not_owner"
+    );
+    assert_eq!(hub.0.lock().unwrap().len(), 1);
+    drop((a, server));
+    let _ = std::fs::remove_dir_all(dir);
+}

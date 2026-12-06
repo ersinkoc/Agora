@@ -668,6 +668,31 @@ impl crate::mesh_server::RemoteLink for MeshOut {
         );
     }
 
+    fn checkpoint(
+        &self,
+        from_agent: &str,
+        project: &str,
+        arguments_json: &str,
+        run: [u8; 16],
+        done: Box<
+            dyn FnOnce(Result<crate::mesh_server::BoardReply, crate::mesh_server::BoardError>)
+                + Send,
+        >,
+    ) {
+        // ADR-0156 slice 3 (t-3205 S8): the calling run goes with the checkpoint, and the hub takes it only from the holder's run.
+        self.board_request(
+            agora_protocol::v1::BoardCall {
+                project_id: project.to_string(),
+                from_agent: from_agent.to_string(),
+                tool: agora_mesh::mcp::TASK_CHECKPOINT_TOOL.to_string(),
+                arguments_json: arguments_json.to_string(),
+                from_run_id: run.to_vec(),
+                ..Default::default()
+            },
+            done,
+        );
+    }
+
     fn claim_dispatched(
         &self,
         from_agent: &str,
@@ -1581,6 +1606,18 @@ where
                         let mut reason = args["reason"].as_str().unwrap_or_default().to_owned();
                         sink.redact_task_text(&mut reason, agora_mesh::mcp::TASK_RELEASE_REASON_BYTES);
                         call.arguments_json = serde_json::json!({"task_id": task_id, "reason": reason}).to_string();
+                    }
+                    // ADR-0156 slice 3 (t-3205 S8): the holder's checkpoint summary is task text that leaves the node: redacted as a report.
+                    if call.tool == agora_mesh::mcp::TASK_CHECKPOINT_TOOL {
+                        if let Ok(mut args) = serde_json::from_str::<serde_json::Value>(&call.arguments_json) {
+                            // One past the bound is left as it is, for the hub to refuse as the node's own board does: never cut to fit.
+                            if let Some(serde_json::Value::String(text)) = args.get_mut("summary") {
+                                if text.len() <= agora_core::task_transfer::MAX_SUMMARY_BYTES {
+                                    sink.redact_task_text(text, agora_core::task_transfer::MAX_SUMMARY_BYTES);
+                                }
+                            }
+                            call.arguments_json = args.to_string();
+                        }
                     }
                     if matches!(call.tool.as_str(), "task_create" | agora_mesh::mcp::SUBTASK_TOOL) {
                         if let Ok(mut args) = serde_json::from_str::<serde_json::Value>(&call.arguments_json) {

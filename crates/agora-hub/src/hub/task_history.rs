@@ -126,6 +126,11 @@ impl Hub {
             .collect();
         if let Some(scope) = scope {
             for entry in &mut rows {
+                // ADR-0156 slice 3 (t-3205 S8): the holder's checkpoint stays the owner's, as the card's does (scope.rs): a scoped
+                // window sees that one was recorded, and when, never its words.
+                if entry.kind() == Kind::Checkpoint {
+                    entry.text.clear();
+                }
                 for agent in [&mut entry.actor_agent_id, &mut entry.assignee_agent_id] {
                     if !agent.is_empty() && !scope.shared_agent_visible(agent, &project) {
                         agent.clear();

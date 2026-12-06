@@ -574,6 +574,12 @@ impl Hub {
             answer.notices = notices;
             return answer;
         }
+        // ADR-0156 slice 3 (t-3205 S8): the holder's checkpoint, kept by the hub as its own event (the board record is not rewritten).
+        if call.tool == super::task_checkpoint::TOOL {
+            let mut answer = self.checkpoint_call(&mut g, node, call, project, now_ms);
+            answer.notices.extend(notices);
+            return answer;
+        }
         if call.tool == "task_dispatch_release" {
             let mut answer =
                 self.release_failed_dispatch(&mut g, node, call, project, &key, now_ms);

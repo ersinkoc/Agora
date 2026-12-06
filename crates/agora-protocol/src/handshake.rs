@@ -113,6 +113,11 @@ pub const TASK_TRANSFER_V1: &str = "task.transfer.v1";
 /// offers it without the leader's transfer. The hub's board offers it once the hub keeps grants (S11).
 pub const TEAM_MOVE_ON_QUOTA_V1: &str = "team.move_on_quota.v1";
 
+/// ADR-0156 slice 3 (t-3205 S8): the hub's board takes the holder's `task_checkpoint` on a shared project (a `BoardCall` stamped with
+/// the calling run, kept as `TaskCheckpointChanged`). Offered by the hub; a node lists the tool on a shared project only where the hub
+/// agreed on it. `task.transfer.v1` cannot tell: a hub agrees on it from S5, when only a node's own board took checkpoints.
+pub const TASK_CHECKPOINT_SHARED_V1: &str = "task.checkpoint.shared.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -153,6 +158,7 @@ pub const NAMED: &[&str] = &[
     TEAM_LEADER_GIVE_V1,
     TASK_TRANSFER_V1,
     TEAM_MOVE_ON_QUOTA_V1,
+    TASK_CHECKPOINT_SHARED_V1,
 ];
 
 /// What one side supports.

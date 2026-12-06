@@ -3289,6 +3289,22 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   words in the machine's capabilities (`NodeSnapshot.capabilities`), and the window offers `move_on_quota` in the leader's permission
   only where the board's writer offers both. Before S7b the hub published neither, so the window never offered the leader's
   permission on a machine's own board.
+- **The shared board's checkpoint** (S8a, capability `task.checkpoint.shared.v1`, the lead's call like S7b; no new message). The
+  hub offers the word from this build; a node lists `task_checkpoint` on a shared project only while its hub agreed on it, and before
+  that answers it `protocol.capability_missing` as before. The node forwards the call as the `BoardCall` tool `task_checkpoint`, its
+  arguments as the agent wrote them (the summary redacted as other task text that leaves the node, never cut to fit), with
+  `BoardCall.from_run_id` (6) naming the calling connection's run, and only while that run is the agent's run now (else
+  `task.not_owner`, and the hub is not asked). The hub reads the arguments as a node's own board does, then takes the checkpoint only
+  from the task's holder as it stands: a claimed task (not done) whose owner is that node's agent (`task.not_found`, `task.not_owner`),
+  run by the run `from_run_id` names in the hub's view (`task.not_owner`), at most once a second per task (`mesh.rate_limited`). It
+  pins it to the row's claim revision, the hub sequence of the task's last `TaskChanged`, stamps the holder, the time and
+  `leases_released` (the holder keeps no live lease in the project), and keeps it as its own `TaskCheckpointChanged` (127) with a
+  `CHECKPOINT` history line whose text is the summary; the answer is `{ task_id, claim_revision }`. It survives the hub's restart
+  (the event store). Any later `TaskChanged` of the task moves the revision and drops it. A window limited to projects never gets it
+  in a card, and its `TaskRead` shows the `CHECKPOINT` line with no text. The hub writes no `check`;
+  the target's node writes it at a hand-on (S8b). `BoardCall.from_run_id`'s schema comment
+  still names only `task_take_next` and the dispatched claim; it gains `task_checkpoint` in the next schema step the maintainer
+  approves.
 - **What never moves**: the conversation or session file, the source's history, tokens, the account or its login, the source's
   uncommitted files. The target starts in its own checkout from the refs.
 - Golden fixtures: `schema/fixtures/v1/` for the new messages.

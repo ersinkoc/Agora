@@ -2039,6 +2039,19 @@ impl Boards {
         true
     }
 
+    /// ADR-0156 slice 3 (t-3205 S8): whether `agent` (`<node>/<agent>`) holds a live lease on the shared board of `project`.
+    pub(crate) fn holds_live_lease(&self, project: &str, agent: &str, now_ms: u64) -> bool {
+        self.by_project
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .is_some_and(|mesh| {
+                mesh.live_leases(project, now_ms)
+                    .iter()
+                    .any(|(_, holder, _)| holder.as_str() == agent)
+            })
+    }
+
     pub(crate) fn release_legacy_join(&self, project: &str) {
         let mut joins = self.joins.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(slots) = joins.legacy_slots.get_mut(project) {

@@ -32,6 +32,7 @@ mod ingest;
 mod project_quota;
 mod quota_view;
 mod stream;
+mod task_checkpoint;
 mod task_history;
 mod tasks;
 mod teams;

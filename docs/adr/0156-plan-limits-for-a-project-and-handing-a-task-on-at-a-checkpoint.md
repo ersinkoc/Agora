@@ -379,3 +379,11 @@ These narrow how the accepted decisions are built; none widens what an agent may
    `team.leader_give.v1`, both published in the machine's capabilities; `task.transfer.v1` cannot tell, a node of 0.3.57 offering it
    without the leader's transfer. On a node's own board the transfer record names the leader with an empty `for_owner`. The shared
    board's leader move waits for the hub's grants (S11).
+17. **The shared board's checkpoint as built** (t-3205 S8a, 2026-12-06). The holder's `task_checkpoint` on a shared project goes to the
+   hub as a `BoardCall` carrying the calling run in `from_run_id`; the node forwards it only while that run is the agent's run now.
+   The hub takes it only from the task's holder and its running run, pins it to the row's claim revision (the hub sequence of the
+   task's last `TaskChanged`), and keeps it as its own `TaskCheckpointChanged` event with a `CHECKPOINT` history line, so the board's
+   record is not rewritten and any later write of the task drops it. A window limited to projects never sees it. The lead's call
+   (agent-191): the hub offers `task.checkpoint.shared.v1`, and a node lists the tool on a shared project only once its hub agreed;
+   the `from_run_id` schema comment follows in the next schema step the maintainer approves. The owner's hand-on of a shared task
+   (the hub's `TaskTransfer`, with its probe to the target's node) is S8b.

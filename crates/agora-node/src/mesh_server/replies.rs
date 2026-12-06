@@ -1245,6 +1245,85 @@ fn transfer_id_of(hex: &str) -> Option<[u8; 16]> {
     (id != [0; 16]).then_some(id)
 }
 
+/// ADR-0156 slice 3 (t-3205 S8): the holder's `task_checkpoint` on a task of a shared project, whose board is the hub's. The call goes to
+/// the hub as it was made, stamped with this connection's run, and only while that run is the agent's run now (the hub checks it against
+/// the run its view holds for the task's holder). Without the hub's answer (no link, no answer in time) `board.unavailable`; the hub's
+/// own refusals reach the agent as it wrote them. `None` when the line is not a `task_checkpoint`.
+pub(super) fn shared_checkpoint_reply(
+    conn: &McpConnection,
+    line: &str,
+    remote: &RemoteSlot,
+    runs: &TakeNext,
+    connection_run: Option<[u8; 16]>,
+    project: &str,
+) -> Option<Message> {
+    if !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    if method != "tools/call"
+        || params.get("name").and_then(Value::as_str) != Some(agora_mesh::mcp::TASK_CHECKPOINT_TOOL)
+    {
+        return None;
+    }
+    let unavailable = || {
+        tool_reply(
+            &id,
+            agora_mesh::mcp::protocol_error_result(
+                &agora_protocol::Error::new(agora_protocol::ErrorCode::BoardUnavailable)
+                    .with("project_id", project),
+            ),
+        )
+    };
+    let args = match params.get("arguments") {
+        Some(a) if a.is_object() => a.to_string(),
+        _ => {
+            return Some(tool_reply(
+                &id,
+                agora_mesh::mcp::protocol_error_result(
+                    &agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolInvalidMessage)
+                        .with("field", "arguments"),
+                ),
+            ))
+        }
+    };
+    let remote = remote.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (Some(run), Some(link)) = (connection_run, remote) else {
+        return Some(unavailable());
+    };
+    // A run that ended (or another that started since this connection opened) speaks for no claim.
+    if runs.github_reporting_run(conn.agent()) != Ok(run) {
+        return Some(tool_reply(
+            &id,
+            agora_mesh::mcp::protocol_error_result(
+                &agora_protocol::Error::new(agora_protocol::ErrorCode::TaskNotOwner).with(
+                    "task_id",
+                    params["arguments"]["task_id"].as_str().unwrap_or_default(),
+                ),
+            ),
+        ));
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    link.checkpoint(
+        conn.agent().as_str(),
+        project,
+        &args,
+        run,
+        Box::new(move |result| {
+            let _ = tx.send(result);
+        }),
+    );
+    Some(match rx.recv_timeout(BOARD_WAIT) {
+        Ok(Ok(reply)) if reply.shared => serde_json::from_str(&reply.result_json)
+            .map(|result| tool_reply(&id, result))
+            .unwrap_or_else(|_| unavailable()),
+        _ => unavailable(),
+    })
+}
+
 /// ADR-0156 slice 3 (t-3205 S3): the holder's `task_checkpoint` on a task of a board this node writes (`project`: the caller's, `None`
 /// when this node does not write its board). The node stamps the holder (the connection's agent) and the claim revision; the board
 /// writes it durably before it answers. `None` when the line is not a `task_checkpoint`.

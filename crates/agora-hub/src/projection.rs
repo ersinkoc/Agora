@@ -373,6 +373,9 @@ pub struct TaskView {
     /// ADR-0049 Amendment B addendum (t-945): set only in a scoped window's cut (`Scope::cut_shared_boards`), when the task's owner
     /// runs where the person does not hold the project; `owner` is then empty. Never set in the hub's own view.
     pub(crate) owner_hidden: bool,
+    /// ADR-0156 slice 3 (t-3205 S8): the holder's checkpoint, kept only while it is pinned to the task's claim as it stands (its claim
+    /// revision is `board_revision`): any later write of the task drops it.
+    pub(crate) checkpoint: Option<agora_protocol::v1::TaskCheckpoint>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1918,7 +1921,16 @@ impl View {
             }
             Body::TaskAnchorChanged(_) => {}
             Body::TaskHistoryRecorded(_) => {}
-            // ADR-0156 slice 3 (t-3205 schema step): kept with the task from the hub board's build step (S8).
+            // ADR-0156 slice 3 (t-3205 S8): the hub's record of the holder's checkpoint, kept with the task only while it is pinned to
+            // the claim as it stands; one written under an earlier claim is not kept.
+            Body::TaskCheckpointChanged(e) if producer == RESERVED_HUB_ID => {
+                if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
+                    task.checkpoint = e
+                        .checkpoint
+                        .clone()
+                        .filter(|c| task.board_revision == Some(c.claim_revision) && !task.owner.is_empty() && !task.done);
+                }
+            }
             Body::TaskCheckpointChanged(_) => {}
             Body::TaskFieldsChanged(e) if producer == RESERVED_HUB_ID => {
                 let key = format!("{}/{}", e.project_id, e.task_id);
@@ -2045,6 +2057,8 @@ impl View {
                         pickup_eligible: before.is_some_and(|task| task.pickup_eligible),
                         picked_up: before.and_then(|task| task.picked_up.clone()),
                         owner_hidden: false,
+                        // A checkpoint is pinned to the claim revision it was written at; this write moves the revision.
+                        checkpoint: None,
                     },
                 );
             }
