@@ -26,9 +26,10 @@ program may run on another machine, where that path names nothing or something e
   real drag of a pane tab gave the page `dragstart` and `dragend` and nothing between. Panes therefore move by pointer events (t-3078,
   `apps/web/src/layout/paneDrag.ts`), which the handler does not stop, and **the handler is on everywhere**, Windows too (`main.rs`
   sets nothing). Measured on WHITE (2026-12-06), real mouse in the test build: a pane dragged to another's edge and into its middle
-  moved as asked. **A file-path drop on Windows is not yet seen working:** in that build, run from an agent's tool, neither a scripted
-  drag from Explorer nor a person's own reached the page (no `__agoraDrop` call, no drag event), cause not found (follow-up "Windows
-  file-path drop not yet seen").
+  moved as asked, and a file a person dropped from Explorer on a Shell of this machine had its path pasted at the prompt (no Enter).
+  Testing it: the app must run in the person's own context. Started through WMI (`Win32_Process.Create`), as an agent's tool does to
+  outlive its call, the app got no drop at all, scripted or by hand (no `__agoraDrop` call, no drag event); the same build started as a
+  plain child process got the person's drop.
 - **The page is the hub's.** The app shows the hub's page through its loopback tunnel, and the shell already calls into it (`eval`,
   as Settings… does). Whatever the shell hands the page, the hub's code can read (threat model T55).
 - **Typing is already gated.** A paste into a terminal goes out as `terminal.input`, through the paste guard
@@ -61,8 +62,8 @@ pastes through the existing paste guard.
   names, never contents) only at a drop on it.
 - Cost: small. A drop listener in the shell and one call into the page; a local-node query in the shell (a new dependency of the
   desktop crate on the control client); pane hit-testing and quoting in the web, with unit tests. Web words in en and tr. No schema.
-- Windows: the handler is on there too since t-3078 (panes move by pointer events); a pasted path is not yet seen there (follow-up
-  "Windows file-path drop not yet seen").
+- Windows: the handler is on there too since t-3078 (panes move by pointer events), and a dropped file's path is pasted there as well
+  (seen on WHITE, 2026-12-06).
 
 **(b) Upload to the node, then paste its path.** The page reads the dropped file's bytes (in a browser too) and sends them to the
 pane's node, which writes them and answers the path, and the page pastes that path. It works across machines and in browsers.
@@ -97,8 +98,9 @@ more.
   in CI broke it twice. fish reads `\'` inside them as an escape, so `a\';cmd #` ran `cmd` (F2424, run 47424308369). pwsh closes them
   at U+2018 to U+201B and reads `'\''` as more words, so `a’; echo PWNED; ’b` and `a'; echo PWNED #` ran `echo` (F2425, run
   47428475394).
-- **Windows** (cmd, PowerShell 5.1, pwsh): double quotes. A name with `"`, `%`, `!`, `$`, a backtick or a typographic quote (U+2018 to
-  U+201E, which PowerShell reads as quotes, so `”` closed ours) is not pasted.
+- **Windows** (cmd, PowerShell 5.1, pwsh): a name of letters, digits and `_ . : \ / -` as it is; anything else in double quotes. A
+  name with `"`, `%`, `!`, `$`, a backtick or a typographic quote (U+2018 to U+201E, which PowerShell reads as quotes, so `”` closed
+  ours) is not pasted.
 - **Not built:** quoting for the pane's actual shell, which would paste names with `$` or `!` too. The window does not know a pane's
   shell (the node starts `$SHELL` or `%ComSpec%`, and reads the foreground program, but reports only agent kinds), so it needs a schema
   field: a maintainer decision (docs/backlog/decisions.md).
@@ -106,4 +108,5 @@ more.
 ## Not measured
 
 A real drop needs an unlocked screen (the review runs behind a locked one), so what the native handler reports on a Mac with
-Finder, at 120% zoom and on a second display, is still to be seen by a person. The Windows and Linux handlers are not checked here.
+Finder, at 120% zoom and on a second display, is still to be seen by a person. Windows: seen on WHITE (2026-12-06, a person's drop from Explorer on a Shell, at 100 %); other zooms
+and a second display are not. The Linux handler is not checked here.
