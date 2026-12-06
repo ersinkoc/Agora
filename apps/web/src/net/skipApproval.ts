@@ -107,8 +107,13 @@ const dismissedUnknown = new Set<string>();
 export function dismissUnknown(id: string): void { dismissedUnknown.add(id); changed(); }
 export const isDismissedUnknown = (id: string): boolean => dismissedUnknown.has(id);
 
+const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 /** Re-renders on any change of what is remembered here; the value is whether the machine was heard to offer it. */
 export function useSkipCapable(node: string): boolean {
-  useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => version, () => version);
+  useSyncExternalStore(subscribe, () => version, () => version);
   return capable.has(node);
+}
+/** Re-renders on any change of what is remembered here (a card dismissed, an answer given, a machine heard); the value changes with it. */
+export function useSkipMemory(): number {
+  return useSyncExternalStore(subscribe, () => version, () => version);
 }

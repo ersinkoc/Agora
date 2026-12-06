@@ -24,8 +24,20 @@ export function OfficeAsk({ approval, agent, guard, onResolve, onOpen }: {
   </div>;
 }
 
+/** Every request the Office shows, by the agent that asks, in the order the window holds them (t-3012: an agent with two pending requests
+ *  shows both). An unknown-shape switch card dismissed here (`isDismissedUnknown`) draws nothing, so it is not counted: no empty Answer. */
+export function requestsByAgent(approvals: readonly ApprovalModel[], dismissed: (id: string) => boolean): Map<string, ApprovalModel[]> {
+  const out = new Map<string, ApprovalModel[]>();
+  for (const approval of approvals) {
+    if (approval.skipUnknown && dismissed(approval.id)) continue;
+    const list = out.get(approval.agentId);
+    if (list) list.push(approval); else out.set(approval.agentId, [approval]);
+  }
+  return out;
+}
+
 /** T44: what moves or changes the Office's request cards, as its answer guard's layout key: the Office covering the window, the rail's
- *  tab, the close-up's request, the request open on Campus and the rows of "Needs you", the notice under a card, the rows drawn above
+ *  tab, the close-up's requests, the request open on Campus and the rows of "Needs you", the notice under a card, the rows drawn above
  *  Campus's list (agents walking back, with their phase and task, which can add a line; shown while no route is and the scene is drawn), and every request as its card draws it with its
  *  status. Any change starts the dwell again. */
 export function officeAskLayout(x: {

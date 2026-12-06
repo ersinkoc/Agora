@@ -7,7 +7,8 @@ import { useAnswerGuard } from '../components/useAnswerGuard';
 import { ATTENTION_DWELL_MS, attentionPrefs } from '../net/attention';
 import type { ApprovalModel } from '../net/view';
 import { CampusOverview } from './CampusOverview';
-import { OfficeAsk, officeAskLayout } from './OfficeAsk';
+import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
+import { OfficeAsk, officeAskLayout, requestsByAgent } from './OfficeAsk';
 import type { campusOverview } from './overview';
 
 // t-2950 (Office round 2, gap 6): a request is answered in the Office with the window's own card, through the panels' own resolve.
@@ -164,6 +165,110 @@ describe('Campus "Needs you" rows', () => {
   it('offer no Answer for a row whose agent has no pending request the window holds', () => {
     draw([row('n1/a1', 'codex · mint')], new Map());
     expect(host.querySelector('[data-office-answer]')).toBeNull();
+  });
+});
+
+// t-3012: every request an agent waits on is its own card, and an unknown-shape switch dismissed here leaves nothing behind.
+describe('the requests the Office shows', () => {
+  it('keeps every request of an agent, in the order the window holds them, and drops only an unknown switch dismissed here', () => {
+    const one = ask();
+    const two = ask({ id: 'n1/p2', localId: 'p2' });
+    const other = ask({ id: 'n1/p3', localId: 'p3', agentId: 'n1/a2' });
+    const unknown = ask({ id: 'n1/p4', localId: 'p4', agentId: 'n1/a2', skipUnknown: true });
+    const gone = ask({ id: 'n1/p5', localId: 'p5', agentId: 'n1/a3', skipUnknown: true });
+    const dismissed = (id: string) => id === 'n1/p5' || id === 'n1/p1';
+    const by = requestsByAgent([one, other, two, unknown, gone], dismissed);
+    // n1/p1 is no unknown switch: a dismissal of its id means nothing.
+    expect([...by.entries()].map(([id, list]) => [id, list.map((x) => x.id)])).toEqual([
+      ['n1/a1', ['n1/p1', 'n1/p2']], ['n1/a2', ['n1/p3', 'n1/p4']],
+    ]);
+  });
+
+  // The Office as it keeps its requests: grouped, less the dismissed unknown ones, redrawn when one is dismissed.
+  function Live({ approvals }: { approvals: ApprovalModel[] }) {
+    useSkipMemory();
+    const asking = requestsByAgent(approvals, isDismissedUnknown);
+    const [answering, setAnswering] = useState<string>();
+    const rows = [...new Set(approvals.map((x) => x.agentId))].map((id) => row(id, id));
+    return <CampusOverview overview={overview(rows)} projects={[]} changes={[]} names={new Map()} locations={new Map()} now={0}
+      ask={(id) => { const list = asking.get(id); return list ? <>{list.map((x) => <OfficeAsk key={x.id} approval={x} agent={agent} onResolve={() => true} />)}</> : undefined; }}
+      answering={answering} onAnswering={setAnswering} onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />;
+  }
+
+  // T44 with two cards of one agent: under the Office's one guard (keyed as Office.tsx keys it), the card that moves up when the one above
+  // it was answered or dismissed takes no answer before a fresh dwell.
+  function Shared({ approvals, onResolve }: { approvals: ApprovalModel[]; onResolve: () => boolean }) {
+    useSkipMemory();
+    const asking = requestsByAgent(approvals, isDismissedUnknown);
+    const list = asking.get('n9/a1') ?? [];
+    const guard = useAnswerGuard(approvals.map((x) => x.id), (status) => officeAskLayout({
+      whole: false, pane: 'agent', closeUp: list.map((x) => x.id).join(' '), rows: [], recalls: [], route: false, unavailable: false,
+      requests: [...asking.values()].flat().map((x) => [x.id, status(x.id)]),
+    }), false);
+    return <>{list.map((x) => <OfficeAsk key={x.id} approval={x} agent={agent} guard={guard} onResolve={onResolve} />)}</>;
+  }
+  const allows = () => buttons().filter((b) => b.textContent === 'Allow');
+
+  it('wait a fresh dwell on the card that moved up after the one above it was answered', async () => {
+    vi.useFakeTimers();
+    const one = ask({ id: 'n9/p1', node: 'n9', agentId: 'n9/a1' });
+    const two = ask({ id: 'n9/p2', node: 'n9', localId: 'p2', agentId: 'n9/a1', detail: 'cargo build' });
+    const onResolve = vi.fn(() => true);
+    act(() => root.render(<Shared approvals={[one, two]} onResolve={onResolve} />));
+    expect(host.querySelectorAll('[data-office-ask]')).toHaveLength(2);
+    await wait(ATTENTION_DWELL_MS + 10);
+    act(() => allows()[0]!.click());
+    expect(onResolve).toHaveBeenCalledTimes(1);
+    // Answered: its card goes, the second takes its place under the pointer.
+    act(() => root.render(<Shared approvals={[two]} onResolve={onResolve} />));
+    expect([...host.querySelectorAll('[data-office-ask]')].map((x) => x.getAttribute('data-office-ask'))).toEqual(['n9/p2']);
+    act(() => allows()[0]!.click());
+    expect(onResolve).toHaveBeenCalledTimes(1);
+    await wait(ATTENTION_DWELL_MS + 10);
+    act(() => allows()[0]!.click());
+    expect(onResolve).toHaveBeenCalledTimes(2);
+  });
+
+  it('wait a fresh dwell on the card that moved up after an unknown switch above it was dismissed', async () => {
+    vi.useFakeTimers();
+    const unknown = ask({ id: 'n9/p3', node: 'n9', localId: 'p3', agentId: 'n9/a1', action: 'agent.skip_permissions', skipUnknown: true });
+    const plain = ask({ id: 'n9/p4', node: 'n9', localId: 'p4', agentId: 'n9/a1' });
+    const onResolve = vi.fn(() => true);
+    act(() => root.render(<Shared approvals={[unknown, plain]} onResolve={onResolve} />));
+    await wait(ATTENTION_DWELL_MS + 10);
+    act(() => button('Dismiss')!.click());
+    expect([...host.querySelectorAll('[data-office-ask]')].map((x) => x.getAttribute('data-office-ask'))).toEqual(['n9/p4']);
+    act(() => allows()[0]!.click());
+    expect(onResolve).not.toHaveBeenCalled();
+    await wait(ATTENTION_DWELL_MS + 10);
+    act(() => allows()[0]!.click());
+    expect(onResolve).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens both cards of an agent with two pending requests', () => {
+    const one = ask({ id: 'n7/p1', node: 'n7', agentId: 'n7/a1' });
+    const two = ask({ id: 'n7/p2', node: 'n7', localId: 'p2', agentId: 'n7/a1', detail: 'cargo build' });
+    act(() => root.render(<Live approvals={[one, two]} />));
+    expect(host.querySelectorAll('[data-office-answer]')).toHaveLength(1);
+    act(() => host.querySelector<HTMLButtonElement>('[data-office-answer]')!.click());
+    expect([...host.querySelectorAll('[data-office-ask]')].map((x) => x.getAttribute('data-office-ask'))).toEqual(['n7/p1', 'n7/p2']);
+    expect(host.textContent).toContain('cargo test -p agora-hub');
+    expect(host.textContent).toContain('cargo build');
+  });
+
+  it('leaves no Answer behind once an unknown switch is dismissed, and keeps the agent\'s other request', () => {
+    const unknown = ask({ id: 'n8/p1', node: 'n8', agentId: 'n8/a1', action: 'skip_permissions', skipUnknown: true });
+    act(() => root.render(<Live approvals={[unknown]} />));
+    act(() => host.querySelector<HTMLButtonElement>('[data-office-answer]')!.click());
+    expect(host.textContent).toContain('A request this window does not understand');
+    act(() => button('Dismiss')!.click());
+    expect(host.querySelector('[data-office-answer]')).toBeNull();
+    expect(host.querySelector('[data-office-ask]')).toBeNull();
+    // An agent with a dismissed unknown switch and a plain request keeps its Answer, for the plain one.
+    const plain = ask({ id: 'n8/p2', node: 'n8', localId: 'p2', agentId: 'n8/a1' });
+    act(() => root.render(<Live approvals={[unknown, plain]} />));
+    act(() => host.querySelector<HTMLButtonElement>('[data-office-answer]')!.click());
+    expect([...host.querySelectorAll('[data-office-ask]')].map((x) => x.getAttribute('data-office-ask'))).toEqual(['n8/p2']);
   });
 });
 

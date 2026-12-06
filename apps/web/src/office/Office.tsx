@@ -9,11 +9,12 @@ import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
 import { boardKey as projectBoardKey, messageFor, type ApprovalModel } from '../net/view';
 import { agoShort } from '../net/time';
+import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
 import { agentDoing, buildingCounts, buildingProjects, needsYouTarget, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { CHANGE_WINDOW_MS, campusChanges, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
-import { OfficeAsk, officeAskLayout, type OfficeResolve } from './OfficeAsk';
+import { OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
 import { Traffic } from './Traffic';
@@ -224,12 +225,14 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
   const spoken = agent && recent.find((message) => message.fromId === agent.id && !message.via)?.body.split('\n')[0];
   // The close-up's last two messages to or from the agent, a channel post that reached it included.
   const lastMessages = agent ? messages.filter((message) => message.fromId === agent.id || messageFor(message, agent.id)).slice(0, 2) : [];
-  const asking = useMemo(() => new Map(approvals.map((approval) => [approval.agentId, approval])), [approvals]);
+  // Every request an agent waits on (t-3012), less an unknown-shape switch dismissed here: redrawn when one is.
+  const skipMemory = useSkipMemory();
+  const asking = useMemo(() => requestsByAgent(approvals, isDismissedUnknown), [approvals, skipMemory]);
   const tiles = useMemo(() => new Map(fleet.map((entry) => [entry.id, entry])), [fleet]);
   // The line under an agent's name at its desk: what it asks you, else what it does, else how long it has been in its state (from a
   // minute on, so the line changes at most once a minute).
   const doingNow = (entry: OfficeAgent, max?: number) => {
-    const ask = entry.state === 'needs-you' ? asking.get(entry.id) : undefined;
+    const ask = entry.state === 'needs-you' ? asking.get(entry.id)?.[0] : undefined;
     if (ask) return t(`office-asks-${askKind(ask)}`);
     const what = floor ? agentDoing(entry, floor.tasks, tiles.get(entry.id), max) : undefined;
     if (what) return what;
@@ -244,24 +247,25 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
     return since && now - since >= 60_000 ? agoShort(since, now) : undefined;
   };
   // The close-up says what the agent does now in full: what it asks, the task it took, what it last said, or its break. A request is
-  // the window's own card, answerable here (t-2950).
-  const agentAsk = agent && building?.online && agent.state === 'needs-you' ? asking.get(agent.id) : undefined;
-  const agentNow = agent && building?.online && !agentAsk ? doingNow(agent, 160) : undefined;
+  // the window's own card, answerable here (t-2950); every request it waits on, each its own card (t-3012).
+  const agentAsks = agent && building?.online && agent.state === 'needs-you' ? asking.get(agent.id) : undefined;
+  const agentNow = agent && building?.online && !agentAsks ? doingNow(agent, 160) : undefined;
   // The request open under its Campus row (t-2950).
   const [answering, setAnswering] = useState<string>();
   const requestAgent = (id: string) => { const who = tiles.get(id); return who && { accent: who.accent, kind: who.kind, name: who.name }; };
   // T44 (`useAnswerGuard`, as the side panel's): one guard for every card the Office draws. Their answers do nothing for a short dwell
   // after anything that moves them changed: the Campus rows above them (the recall cues too) and the one open, the agent in its close-up, the rail's tab,
-  // the Office covering the window or not, the notice above them, a card's request or status; and nothing answers while the link is down.
+  // the Office covering the window or not, the notice above them, a card's request or status, a card gone (answered, or an unknown switch
+  // dismissed); and nothing answers while the link is down.
   const guard = useAnswerGuard(approvals.map((approval) => approval.id), (status) => officeAskLayout({
-    whole: whole ?? false, pane, closeUp: agentAsk?.id, answering, rows: overview.needsYou.map((entry) => entry.location.agent ?? ''),
+    whole: whole ?? false, pane, closeUp: agentAsks?.map((approval) => approval.id).join(' '), answering, rows: overview.needsYou.map((entry) => entry.location.agent ?? ''),
     notice, recalls: recalling.map((cue) => [cue.id, cue.phase, cue.task ?? '']), route: !!route, unavailable,
-    requests: approvals.map((approval) => [requestShown(approval, requestAgent(approval.agentId)), status(approval.id)]),
+    requests: [...asking.values()].flat().map((approval) => [requestShown(approval, requestAgent(approval.agentId)), status(approval.id)]),
   }), link !== 'live');
   const askCard = (approval: ApprovalModel) =>
     <OfficeAsk key={approval.id} approval={approval} agent={requestAgent(approval.agentId)} guard={guard} onResolve={onResolve} />;
   // A refused answer says why where it was given: the window's notice is under the side panel, which the whole-window Office covers.
-  const askNotice = notice && (agentAsk || (pane === 'campus' && answering)) ? <p role="alert" className="office-ask-notice">{notice}</p> : null;
+  const askNotice = notice && (agentAsks || (pane === 'campus' && answering)) ? <p role="alert" className="office-ask-notice">{notice}</p> : null;
   // An offline machine's agents keep the state they were last reported in, said as such: it may have changed since.
   const lastKnown = (entry: OfficeAgent) => t('office-last-known', { state: t(`state-${entry.state}`) });
   // An offline machine's picture is as old as the last time the hub heard from it.
@@ -555,7 +559,7 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
             onProject={(id) => { setRepository(undefined); setInvestigation(undefined); setProjectId(id); }} />
           : pane === 'campus' ? <CampusOverview overview={overview} projects={projects} project={project}
             route={route} changes={campusFeed} names={names} locations={changeLocations} now={now}
-            ask={(agentId) => { const approval = asking.get(agentId); return approval ? askCard(approval) : undefined; }}
+            ask={(agentId) => { const list = asking.get(agentId); return list ? <>{list.map(askCard)}</> : undefined; }}
             answering={answering} onAnswering={setAnswering} notice={askNotice} canAnswer={!!onResolve} onProject={(id) => {
               setProjectId(id);
               setRouteKey(undefined);
@@ -607,8 +611,8 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
                 {agent && <>
                   <div className="office-agent-meta"><StateBadge state={building.online ? agent.state : 'unknown'} />
                     <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => onOpen(agent.id)}>{t('office-open-agent')}</button></div>
-                  {agentAsk && askCard(agentAsk)}
-                  {agentAsk && askNotice}
+                  {agentAsks?.map(askCard)}
+                  {agentAsks && askNotice}
                   {building.online ? agentNow && <p className="office-agent-doing" dir="auto">{visible(agentNow)}</p>
                     : <p className="office-muted">{t('machine-offline')}{lastSeen(building) && <> · {lastSeen(building)}</>} · {lastKnown(agent)}</p>}
                   <button type="button" className="office-link" onClick={() => selectFloor(floor.id)}>{t('office-back-floor', { name: visible(floor.name || t('office-workspace')) })}</button>

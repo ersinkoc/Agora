@@ -1,0 +1,1 @@
+- The 3D Office shows every pending request of an agent, each as its own card, and a dismissed request the window cannot read no longer leaves an empty Answer behind (t-3012).
