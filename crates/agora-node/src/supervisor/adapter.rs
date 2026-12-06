@@ -703,6 +703,14 @@ impl Supervisor {
         self.call_of(id, CallOp::Cancel)
     }
 
+    /// ADR-0155 slice 2 (t-2128 S4): takes a prompt that waits behind `id`'s turn out of its queue (a leader's give whose grant ended).
+    /// `false` when it no longer waits (it was sent, or became the turn): then it reached the agent and stays.
+    pub fn adapter_unqueue(&mut self, id: &AgentId, tag: u64) -> bool {
+        self.adapters
+            .get_mut(id)
+            .is_some_and(|e| e.rich.unqueue(tag))
+    }
+
     /// ADR-0090: the adapter took the cancel. With `drop_queue` the prompts waiting behind the turn are thrown away and their tags
     /// returned; otherwise they are kept and sent in order as the turns end. The turn is read as over after [`CANCEL_GRACE`] if the
     /// adapter does not say so.

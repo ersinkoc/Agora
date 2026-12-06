@@ -2264,6 +2264,7 @@ mod server_tests {
         let agent = AgentId::new("a");
         let claim = server.dispatch_claim("p", &agent, task, None).unwrap();
         let given = crate::task_dispatch::Given {
+            leader: None,
             agent: agent.clone(),
             task_id: task.into(),
             shared: false,
@@ -3049,6 +3050,7 @@ mod server_tests {
         let dir = std::env::temp_dir().join(format!("dispatch-release-{}", std::process::id()));
         let server = MeshServer::new(&dir, Limits::default()).unwrap();
         let given = crate::task_dispatch::Given {
+            leader: None,
             agent: AgentId::new("a"),
             task_id: "t-1".into(),
             shared: true,

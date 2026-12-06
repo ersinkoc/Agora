@@ -1951,6 +1951,23 @@ mod adapter_option_tests {
         assert!(r.forget().is_empty());
     }
 
+    /// ADR-0155 slice 2 (t-2128 S4): a prompt still waiting behind the turn is taken out by its tag; one not there (sent, or never queued)
+    /// is not, and the others keep their order.
+    #[test]
+    fn a_waiting_prompt_is_taken_out_by_its_tag() {
+        let mut r = AdapterRich::default();
+        for (text, tag) in [("a", 7), ("b", 8), ("c", 9)] {
+            r.queue.push_back(Queued {
+                text: text.into(),
+                tag,
+            });
+        }
+        assert!(r.unqueue(8));
+        assert!(!r.unqueue(8));
+        assert!(!r.unqueue(42));
+        assert_eq!(r.queue.iter().map(|q| q.tag).collect::<Vec<_>>(), [7, 9]);
+    }
+
     #[test]
     fn reported_commands_are_bounded() {
         let c = |n: &str| AdapterCommand {

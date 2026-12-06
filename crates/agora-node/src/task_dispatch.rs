@@ -39,6 +39,17 @@ pub struct Given {
     /// The task is on the hub's shared board.
     pub shared: bool,
     pub(crate) anchor: Option<DispatchAnchor>,
+    /// ADR-0155 slice 2: the leader's grant this give was made under (`None` for a person's dispatch).
+    pub(crate) leader: Option<LeaderTag>,
+}
+
+/// ADR-0155 slice 2 (t-2128 S4): the grant a leader's give was made under. A give not yet typed into its agent when that grant ends (a
+/// leader change, unbind, Remove, a renewal) or expires is dropped, and its task returns to open ("leader changed", ADR-0155 point 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LeaderTag {
+    pub(crate) project: String,
+    pub(crate) grant_version: u64,
+    pub(crate) expires_at_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,6 +257,39 @@ impl Dispatches {
         self.st().queued.insert((given.agent.clone(), tag), given);
     }
 
+    /// ADR-0155 slice 2: the leader gives `ended` says no longer stand, that have not reached their agents: a terminal agent's held prompt
+    /// is taken (the slot is freed); a structured agent's queued prompt is only named, with its queue tag, and stays here: the caller takes
+    /// it out of the agent's queue first and then forgets it here ([`Self::dropped`]); one the queue is sending meanwhile is left to the
+    /// queue's own report (agora-ac's F1). A slot still claiming its task is left: its give checks the grant again after the claim.
+    pub(crate) fn take_leader_gives(
+        &self,
+        ended: impl Fn(&LeaderTag) -> bool,
+    ) -> (Vec<Given>, Vec<(u64, Given)>) {
+        let mut st = self.st();
+        let held: Vec<AgentId> = st
+            .held
+            .iter()
+            .filter(|(_, s)| {
+                s.held
+                    .as_ref()
+                    .and_then(|h| h.given.leader.as_ref())
+                    .is_some_and(&ended)
+            })
+            .map(|(a, _)| a.clone())
+            .collect();
+        let held = held
+            .into_iter()
+            .filter_map(|a| st.held.remove(&a).and_then(|s| s.held).map(|h| h.given))
+            .collect();
+        let queued = st
+            .queued
+            .iter()
+            .filter(|(_, g)| g.leader.as_ref().is_some_and(&ended))
+            .map(|(k, g)| (k.1, g.clone()))
+            .collect();
+        (held, queued)
+    }
+
     /// A queued prompt left the queue: sent (forgotten) or not (its task, to give back).
     pub fn dequeued(&self, agent: &AgentId, tag: u64, sent: bool) -> Option<Given> {
         let g = self.st().queued.remove(&(agent.clone(), tag));
@@ -360,6 +404,7 @@ mod tests {
 
     fn given(agent: &str, task: &str) -> Given {
         Given {
+            leader: None,
             agent: AgentId::new(agent),
             task_id: task.into(),
             shared: false,
@@ -723,5 +768,58 @@ mod tests {
             prompt_sha256("test"),
             "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
         );
+    }
+
+    /// ADR-0155 slice 2 (t-2128 S4): a grant's gives that have not reached their agents are taken (a held prompt frees its slot, a queued
+    /// one comes with its queue tag); a person's dispatch, another grant's give, and a slot still claiming its task are left.
+    #[test]
+    fn a_grants_untyped_gives_are_taken_and_nothing_else() {
+        let d = Dispatches::default();
+        let now = Instant::now();
+        let tag = |version: u64| LeaderTag {
+            project: "p".into(),
+            grant_version: version,
+            expires_at_ms: 1_000,
+        };
+        let led = |agent: &str, task: &str, version: u64| Given {
+            leader: Some(tag(version)),
+            ..given(agent, task)
+        };
+        let hold = |agent: &str, g: Given| {
+            let t = d.reserve(&AgentId::new(agent), now).unwrap();
+            assert!(d.fill(
+                t,
+                Held {
+                    prompt: "p".into(),
+                    given: g
+                }
+            ));
+        };
+        hold("a", led("a", "t-1", 3));
+        hold("b", led("b", "t-2", 2));
+        hold("c", given("c", "t-3"));
+        let _claiming = d.reserve(&AgentId::new("e"), now).unwrap();
+        d.queued(7, led("q", "t-4", 3));
+        d.queued(8, given("q", "t-5"));
+        let (held, queued) = d.take_leader_gives(|t| t.project == "p" && t.grant_version == 3);
+        assert_eq!(held, vec![led("a", "t-1", 3)]);
+        assert_eq!(queued, vec![(7, led("q", "t-4", 3))]);
+        // A queued one is only named: it stays until the caller forgets it (once out of the agent's queue) or the queue reports it.
+        assert_eq!(
+            d.dropped(&AgentId::new("q"), &[7]),
+            vec![led("q", "t-4", 3)]
+        );
+        // a's slot is free again; the others stay.
+        assert!(d.reserve(&AgentId::new("a"), now).is_ok());
+        assert!(d.reserve(&AgentId::new("b"), now).is_err());
+        assert!(d.reserve(&AgentId::new("c"), now).is_err());
+        assert!(d.reserve(&AgentId::new("e"), now).is_err());
+        assert_eq!(
+            d.dequeued(&AgentId::new("q"), 8, false),
+            Some(given("q", "t-5"))
+        );
+        // Expired by its time: b's give.
+        let (held, _) = d.take_leader_gives(|t| t.expires_at_ms <= 1_000);
+        assert_eq!(held, vec![led("b", "t-2", 2)]);
     }
 }

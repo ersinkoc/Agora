@@ -81,6 +81,30 @@ impl MeshServer {
                 })
     }
 
+    /// ADR-0155 slice 2 (t-2128 S4): tells who carries out leader gives that the grant of `project` made at `version` ended.
+    fn leader_grant_ended(&self, project: &str, version: u64) {
+        let gives = self
+            .leader_gives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(gives) = gives {
+            gives.grant_ended(project, version);
+        }
+    }
+
+    /// ADR-0155 slice 2: the supervision round at `now_ms`: leader gives whose grant expired and that are not typed yet are dropped.
+    pub(crate) fn expire_leader_gives(&self, now_ms: u64) {
+        let gives = self
+            .leader_gives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(gives) = gives {
+            gives.expire(now_ms);
+        }
+    }
+
     /// The hub said the project is shared.
     #[cfg(test)]
     pub(crate) fn mark_shared_for_test(&self, project: &str) {
@@ -157,6 +181,10 @@ impl MeshServer {
                 })?;
             (applied, board.team(project), board.node().to_string())
         };
+        // ADR-0155 slice 2 (t-2128 S4): a change that ended the leader's grant drops that grant's gives not typed yet.
+        if let Some(version) = applied.grant_ended {
+            self.leader_grant_ended(project, version);
+        }
         // Asked before the broker lock is taken: `is_current` reads the ledger.
         let told: Vec<_> = applied
             .changed
@@ -202,22 +230,30 @@ impl MeshServer {
         if ended.is_empty() {
             return;
         }
-        let (changed, node) = {
+        let (changed, node, ended_grants) = {
             let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
             let Some(board) = boards.as_mut() else {
                 return;
             };
             let mut changed = Vec::new();
+            let mut ended_grants = Vec::new();
             for (project, identity, run) in &ended {
                 // Refused when it was bound to another run meanwhile or lost its role: nothing to clear.
                 if let Ok(applied) = board.change_team(&self.mesh, project, |team| {
                     writer::run_ended(team, identity, run).ok_or(())
                 }) {
                     changed.extend(applied.changed);
+                    if let Some(version) = applied.grant_ended {
+                        ended_grants.push((project.clone(), version));
+                    }
                 }
             }
-            (changed, board.node().to_string())
+            (changed, board.node().to_string(), ended_grants)
         };
+        // ADR-0155 slice 2: the leader's run ended, so did its grant: its gives not typed yet are dropped (outside the board's lock).
+        for (project, version) in &ended_grants {
+            self.leader_grant_ended(project, *version);
+        }
         // Asked before the broker lock is taken: `is_current` reads the ledger.
         let told: Vec<_> = changed
             .iter()

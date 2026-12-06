@@ -474,6 +474,100 @@ struct Gives(
     Mutex<Vec<(String, String, String, String)>>,
     Option<agora_protocol::Error>,
 );
+/// Records each grant end it hears of.
+#[derive(Default)]
+struct Ends(Mutex<Vec<(String, u64)>>);
+impl LeaderGives for Ends {
+    fn give(&self, _: &LeaderGive<'_>) -> Result<Value, agora_protocol::Error> {
+        Ok(Value::Null)
+    }
+    fn grant_ended(&self, project: &str, version: u64) {
+        self.0.lock().unwrap().push((project.to_string(), version));
+    }
+}
+
+/// ADR-0155 slice 2 (t-2128 S4): every change that ends the leader's grant (another leader, Remove, a renewal) tells who carries out
+/// leader gives, once, with the ended grant's version; a change that keeps it says nothing.
+#[test]
+fn whoever_carries_out_gives_hears_each_end_of_a_grant() {
+    use crate::mesh_server::team_writer::{TeamCommand, TeamRequest};
+    use agora_core::team::{GrantAction, LeaderGrant, Role};
+    let dir = std::env::temp_dir().join(format!("team-grant-ends-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    server.open_local_boards(&dir, "n", &std::collections::BTreeSet::new());
+    server.set_team_writer(true);
+    let ends = Arc::new(Ends::default());
+    server.set_leader_gives(Arc::clone(&ends) as Arc<dyn LeaderGives>);
+    let who = |name: &str, first: u8| agora_core::team::AgentIdentity {
+        node: agora_core::NodeId::new("n"),
+        agent: AgentId::new(name),
+        first_run: agora_core::RunId::new([first; 16]),
+    };
+    let role = |expected: u64, name: &str, first: u8, run: u8, role: Role| TeamRequest {
+        project: "p".into(),
+        expected,
+        identity: who(name, first),
+        command: TeamCommand::SetRole {
+            role: Some(role),
+            run: Some(agora_mesh::broker::team::ProvenRun {
+                identity: who(name, first),
+                run: agora_core::RunId::new([run; 16]),
+            }),
+        },
+    };
+    let grant = |version: u64| TeamRequest {
+        project: "p".into(),
+        expected: version - 1,
+        identity: who("a", 1),
+        command: TeamCommand::GrantSet {
+            grant: LeaderGrant {
+                leader: who("a", 1),
+                bound_run: agora_core::RunId::new([0xa1; 16]),
+                version,
+                actions: [GrantAction::Give].into_iter().collect(),
+                include_skip_permissions: false,
+                expires_at_ms: u64::MAX,
+                statement: Vec::new(),
+            },
+        },
+    };
+    server
+        .change_team(&role(0, "a", 1, 0xa1, Role::Leader), |_| true)
+        .unwrap();
+    server.change_team(&grant(2), |_| true).unwrap();
+    server
+        .change_team(&role(2, "c", 3, 0xc1, Role::Reviewer), |_| true)
+        .unwrap();
+    assert!(
+        ends.0.lock().unwrap().is_empty(),
+        "a change elsewhere keeps the grant"
+    );
+    server.change_team(&grant(4), |_| true).unwrap();
+    let end = TeamRequest {
+        project: "p".into(),
+        expected: 4,
+        identity: who("a", 1),
+        command: TeamCommand::GrantEnd,
+    };
+    server.change_team(&end, |_| true).unwrap();
+    server.change_team(&grant(6), |_| true).unwrap();
+    server
+        .change_team(&role(6, "b", 2, 0xb1, Role::Leader), |_| true)
+        .unwrap();
+    assert_eq!(
+        ends.0.lock().unwrap().as_slice(),
+        &[
+            ("p".to_string(), 2),
+            ("p".to_string(), 4),
+            ("p".to_string(), 6)
+        ],
+        "a renewal, Remove and another leader each ended a grant"
+    );
+    drop(server);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 impl LeaderGives for Gives {
     fn give(&self, g: &LeaderGive<'_>) -> Result<Value, agora_protocol::Error> {
         self.0.lock().unwrap().push((

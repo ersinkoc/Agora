@@ -1198,6 +1198,13 @@ struct AdapterRich {
 }
 
 impl AdapterRich {
+    /// ADR-0155 slice 2: takes the waiting prompt with `tag` out of the queue, if it still waits there (one that became the turn is not).
+    fn unqueue(&mut self, tag: u64) -> bool {
+        let before = self.queue.len();
+        self.queue.retain(|q| q.tag != tag);
+        self.queue.len() != before
+    }
+
     fn busy(&mut self, now: Instant, seen_working: bool) {
         self.generation += 1;
         self.turn = Turn::Busy {

@@ -727,6 +727,13 @@ pub struct LeaderGive<'a> {
 /// Give does. `Ok` is the tool's result.
 pub trait LeaderGives: Send + Sync {
     fn give(&self, give: &LeaderGive<'_>) -> Result<Value, agora_protocol::Error>;
+
+    /// ADR-0155 slice 2 (t-2128 S4): the grant of `project` made at `grant_version` ended (a leader change, unbind, Remove, a renewal): its
+    /// gives not yet typed into their agents are dropped and their tasks given back.
+    fn grant_ended(&self, _project: &str, _grant_version: u64) {}
+
+    /// ADR-0155 slice 2: the supervision round at `now_ms`: the gives of grants that expired by then and are not typed yet are dropped.
+    fn expire(&self, _now_ms: u64) {}
 }
 
 type LeaderGivesSlot = Mutex<Option<Arc<dyn LeaderGives>>>;

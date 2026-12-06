@@ -91,6 +91,16 @@ pub(super) fn task_dispatch(
     ctx: &ControlContext,
     d: &v1::TaskDispatch,
 ) -> Result<v1::CommandOk, Error> {
+    task_dispatch_as(ctx, d, None)
+}
+
+/// [`task_dispatch`], for a leader's give when `leader` names the grant it was made under (ADR-0155 slice 2): a give not yet typed when
+/// that grant ends or expires is dropped ([`crate::task_dispatch::Dispatches::take_leader_gives`]).
+pub(super) fn task_dispatch_as(
+    ctx: &ControlContext,
+    d: &v1::TaskDispatch,
+    leader: Option<crate::task_dispatch::LeaderTag>,
+) -> Result<v1::CommandOk, Error> {
     use crate::task_dispatch::{Given, Held, Slot};
     // ADR-0095 Amendment A (t-2315): a dispatch bound to a node-local board's writer gives only that board's card: the writer must be
     // this node, and the claim is made on its own writable board or not at all (never resolved against the project's current board,
@@ -172,6 +182,7 @@ pub(super) fn task_dispatch(
         task_id: d.task_id.clone(),
         shared: claim.shared,
         anchor: claim.anchor,
+        leader,
     };
     let (delivered, sent) = if let Some(token) = token {
         // Decided now, after the claim (which may have waited for the hub), from its live screen read now (never the paced

@@ -990,6 +990,8 @@ impl Node {
                         // is pasted on a thread of its own (the paste pauses). A paste that cannot start, or that fails, gives the task
                         // back too (the shared board has no release).
                         if !mesh.dispatches().is_empty() {
+                            // ADR-0155 slice 2 (t-2128 S4): a leader's give not typed yet whose grant expired is dropped first.
+                            mesh.expire_leader_gives(now_ms());
                             let seen: Vec<crate::task_dispatch::Seen> = views
                                 .iter()
                                 .map(|v| crate::task_dispatch::Seen {

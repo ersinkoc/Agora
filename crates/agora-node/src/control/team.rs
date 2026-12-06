@@ -210,7 +210,7 @@ pub(crate) fn leader_task_dispatch(
     {
         return Err(Error::new(ErrorCode::TeamJoining).with("project_id", give.project));
     }
-    let ok = super::actions::task_dispatch(
+    let ok = super::actions::task_dispatch_as(
         ctx,
         &v1::TaskDispatch {
             project_id: give.project.to_string(),
@@ -220,7 +220,23 @@ pub(crate) fn leader_task_dispatch(
             local_board_node_id: ctx.node_id.clone(),
             ..Default::default()
         },
+        Some(crate::task_dispatch::LeaderTag {
+            project: give.project.to_string(),
+            grant_version: give.grant.version,
+            expires_at_ms: give.grant.expires_at_ms,
+        }),
     )?;
+    // The grant may have ended while the task was claimed (agora-ac's F2): a give held or queued under it is dropped now. One already
+    // typed into the agent stays, as ADR-0155 point 4 says.
+    if drop_if_grant_gone(
+        ctx,
+        give.project,
+        give.grant.version,
+        crate::grants::now_ms(),
+    ) > 0
+    {
+        return Err(Error::new(ErrorCode::TeamNotLeader).with("project_id", give.project));
+    }
     let r = match ok.result {
         Some(Ok_::TaskDispatch(r)) => r,
         _ => v1::TaskDispatchResult::default(),
@@ -231,6 +247,51 @@ pub(crate) fn leader_task_dispatch(
         "queued": r.queued,
         "queue_len": r.queue_len,
     }))
+}
+
+/// ADR-0155 slice 2 (t-2128 S4, agora-ac's F2): after a leader's give, the grant it was made under is checked again: if it is no longer the
+/// one in force on this node's board, or it expired, the gives under it that are not typed yet are dropped. Returns how many.
+fn drop_if_grant_gone(ctx: &ControlContext, project: &str, version: u64, now: u64) -> usize {
+    let stands = ctx.mesh.as_ref().is_some_and(|m| {
+        m.local_team(project)
+            .grant()
+            .is_some_and(|g| g.version == version && now < g.expires_at_ms)
+    });
+    if stands {
+        return 0;
+    }
+    withdraw_leader_gives(ctx, |t| t.project == project && t.grant_version == version)
+}
+
+/// ADR-0155 slice 2 (t-2128 S4): drops every leader give `ended` says no longer stands that has not reached its agent: a terminal agent's
+/// held prompt, and a structured agent's prompt that still waits in its queue (taken out, with its chat entry); each one's task is given
+/// back, open again ("leader changed"). A queued prompt already sent reached the agent and stays. Returns how many were dropped.
+pub(crate) fn withdraw_leader_gives(
+    ctx: &ControlContext,
+    ended: impl Fn(&crate::task_dispatch::LeaderTag) -> bool,
+) -> usize {
+    let Some(mesh) = ctx.mesh.as_ref() else {
+        return 0;
+    };
+    let (held, queued) = mesh.dispatches().take_leader_gives(ended);
+    let now = crate::grants::now_ms();
+    let mut back: Vec<crate::task_dispatch::Given> = held;
+    for (tag, given) in queued {
+        // Out of the agent's queue first; only then forgotten here. One the queue is sending stays with the queue's own report.
+        if ctx.sup().adapter_unqueue(&given.agent, tag) {
+            ctx.chat.drop_queued(&given.agent, &[tag], now);
+            back.extend(mesh.dispatches().dropped(&given.agent, &[tag]));
+        }
+    }
+    for given in &back {
+        crate::log_line!(
+            "team: leader changed: task {} given back from {}",
+            given.task_id,
+            given.agent.as_str()
+        );
+        mesh.give_back(given);
+    }
+    back.len()
 }
 
 fn named(
@@ -1248,5 +1309,96 @@ mod tests {
                 Some(&agora_protocol::ParamValue::Str(P.into()))
             )
         );
+    }
+
+    /// ADR-0155 slice 2 (t-2128 S4): a leader's give held for its agent, whose grant ended, is dropped and its slot freed; a give of
+    /// another grant is not.
+    #[test]
+    fn a_held_give_whose_grant_ended_is_dropped() {
+        let n = node("withdraw");
+        let dispatches = n.mesh.dispatches();
+        let now = std::time::Instant::now();
+        let hold = |agent: &str, version: u64| {
+            let t = dispatches.reserve(&AgentId::new(agent), now).unwrap();
+            assert!(dispatches.fill(
+                t,
+                crate::task_dispatch::Held {
+                    prompt: "t".into(),
+                    given: crate::task_dispatch::Given {
+                        agent: AgentId::new(agent),
+                        task_id: format!("t-{agent}"),
+                        shared: false,
+                        anchor: None,
+                        leader: Some(crate::task_dispatch::LeaderTag {
+                            project: P.into(),
+                            grant_version: version,
+                            expires_at_ms: u64::MAX,
+                        }),
+                    },
+                }
+            ));
+        };
+        hold("a", 3);
+        hold("b", 4);
+        assert_eq!(withdraw_leader_gives(&n.ctx, |t| t.grant_version == 3), 1);
+        assert!(
+            dispatches.reserve(&AgentId::new("a"), now).is_ok(),
+            "a's slot is free"
+        );
+        assert!(
+            dispatches.reserve(&AgentId::new("b"), now).is_err(),
+            "b's give stays"
+        );
+        assert_eq!(withdraw_leader_gives(&n.ctx, |t| t.grant_version == 3), 0);
+    }
+
+    /// agora-ac's F2: a give held under a grant that ended while its task was being claimed is dropped by the re-check after the give;
+    /// one under the grant still in force stays.
+    #[test]
+    fn a_give_held_after_its_grant_ended_is_dropped_by_the_check_after_the_give() {
+        let n = node("recheck");
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        let now = crate::grants::now_ms();
+        n.run(grant_with(
+            &n.owner,
+            "dev-1",
+            P,
+            1,
+            who("a", 1),
+            &RUN_A,
+            NONCE,
+            now,
+        ))
+        .unwrap();
+        let dispatches = n.mesh.dispatches();
+        let instant = std::time::Instant::now();
+        let hold = |agent: &str, version: u64| {
+            let t = dispatches.reserve(&AgentId::new(agent), instant).unwrap();
+            assert!(dispatches.fill(
+                t,
+                crate::task_dispatch::Held {
+                    prompt: "t".into(),
+                    given: crate::task_dispatch::Given {
+                        agent: AgentId::new(agent),
+                        task_id: format!("t-{agent}"),
+                        shared: false,
+                        anchor: None,
+                        leader: Some(crate::task_dispatch::LeaderTag {
+                            project: P.into(),
+                            grant_version: version,
+                            expires_at_ms: u64::MAX,
+                        }),
+                    },
+                }
+            ));
+        };
+        // Under the grant in force (version 2): it stands, nothing is dropped.
+        hold("b", 2);
+        assert_eq!(drop_if_grant_gone(&n.ctx, P, 2, now), 0);
+        // The grant ends (Remove), as if while the task was claimed: the held give goes.
+        n.run(end(2, true)).unwrap();
+        assert_eq!(drop_if_grant_gone(&n.ctx, P, 2, now), 1);
+        assert!(dispatches.reserve(&AgentId::new("b"), instant).is_ok());
     }
 }

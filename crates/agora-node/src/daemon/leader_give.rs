@@ -83,6 +83,20 @@ impl LeaderGives for ControlGives {
         }
         crate::control::leader_task_dispatch(&ctx, give)
     }
+
+    fn grant_ended(&self, project: &str, grant_version: u64) {
+        if let Some(ctx) = self.ctx.upgrade() {
+            crate::control::withdraw_leader_gives(&ctx, |t| {
+                t.project == project && t.grant_version == grant_version
+            });
+        }
+    }
+
+    fn expire(&self, now_ms: u64) {
+        if let Some(ctx) = self.ctx.upgrade() {
+            crate::control::withdraw_leader_gives(&ctx, |t| t.expires_at_ms <= now_ms);
+        }
+    }
 }
 
 #[cfg(test)]
