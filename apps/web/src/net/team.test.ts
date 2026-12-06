@@ -77,6 +77,29 @@ describe('ADR-0155 team in the window view', () => {
     expect(late.get(teamKey(P, ''))?.stale).toBe(true);
   });
 
+  it('marks the team stale instead of showing two leaders after a change', () => {
+    const teams = new Map<string, TeamV>();
+    const leader = { identity: { node: 'n', agent: 'a', firstRun: hex(1) }, role: 'leader' as const };
+    keepTeam(teams, { projectId: P, writer: '', version: '3', members: [leader] });
+    // A second leader without the first one's removal is refused as a whole, its other rows too.
+    expect(applyTeamChanged(teams, 'hub', { projectId: P, teamVersion: 4, upserted: [
+      { agent: identity('n', 'c', 3), role: agora.v1.TeamRole.TEAM_ROLE_REVIEWER },
+      { agent: identity('n', 'b', 2), role: agora.v1.TeamRole.TEAM_ROLE_LEADER },
+    ] })).toBe(true);
+    expect(teams.get(teamKey(P, ''))).toEqual({ projectId: P, writer: '', version: '4', members: [], stale: true });
+    expect(leaderOf(teams.get(teamKey(P, '')))).toBeUndefined();
+    // Moving the leader in one change (removal, then the new row) applies: removals come first.
+    keepTeam(teams, { projectId: P, writer: '', version: '4', members: [leader] });
+    expect(applyTeamChanged(teams, 'hub', { projectId: P, teamVersion: 5, removed: [identity('n', 'a', 1)],
+      upserted: [{ agent: identity('n', 'b', 2), role: agora.v1.TeamRole.TEAM_ROLE_LEADER }] })).toBe(true);
+    expect(teams.get(teamKey(P, ''))?.stale).toBeUndefined();
+    expect(leaderOf(teams.get(teamKey(P, '')))?.identity.agent).toBe('b');
+    // So does an update of the same member's row to leader again.
+    expect(applyTeamChanged(teams, 'hub', { projectId: P, teamVersion: 6,
+      upserted: [{ agent: identity('n', 'b', 2), role: agora.v1.TeamRole.TEAM_ROLE_LEADER, boundRunId: run(7) }] })).toBe(true);
+    expect(teams.get(teamKey(P, ''))?.members).toHaveLength(1);
+  });
+
   it('keeps a local board apart from the shared one, and a node speaks only for its own board', () => {
     const teams = new Map<string, TeamV>();
     const local = { projectId: P, localBoardNodeId: 'alpha', teamVersion: 1, upserted: [{ agent: identity('alpha', 'agent-1', 1), role: agora.v1.TeamRole.TEAM_ROLE_LEADER }] };

@@ -116,8 +116,9 @@ export function keepTeam(teams: Map<string, TeamV>, next: TeamV): boolean {
 /**
  * Applies one `TeamChanged` from `producer`: all its updates and removals together, at its version. A change at or below the version
  * held is old and changes nothing. The writer moves the version by exactly one per change, so a change past the next version means this
- * window missed one: it keeps the version and marks the team stale instead of guessing its members. A node speaks only for its own local
- * board; the hub for any board it relays.
+ * window missed one: it keeps the version and marks the team stale instead of guessing its members. A change that would leave two
+ * leaders is treated the same way (the hub drops it from its own copy). A node speaks only for its own local board; the hub for any
+ * board it relays.
  */
 export function applyTeamChanged(teams: Map<string, TeamV>, producer: string, w: agora.v1.TeamChanged.$Properties): boolean {
   const writer = w.localBoardNodeId ?? '';
@@ -137,6 +138,11 @@ export function applyTeamChanged(teams: Map<string, TeamV>, producer: string, w:
   for (const row of w.upserted ?? []) {
     const m = memberOf(row);
     if (m) addMember(members, m);
+  }
+  // The writer keeps the leader single; a change that would leave two is not applied piecemeal: the team waits, stale, for a whole one.
+  if (members.filter((m) => m.role === 'leader').length > 1) {
+    teams.set(key, { projectId: w.projectId, writer, version: version.toString(), members: [], stale: true });
+    return true;
   }
   teams.set(key, { projectId: w.projectId, writer, version: version.toString(), members });
   return true;
