@@ -215,6 +215,9 @@ jobs:
       - name: Team chat still shows a message after a reload (ADR-0103)
         run: node scripts/e2e-team-chat-reload.mjs
         timeout-minutes: 5
+      - name: The owner hands a task on at its holder's checkpoint on a machine's own board (ADR-0156 slice 3, t-3205 S10a)
+        run: node scripts/e2e-task-handon.mjs
+        timeout-minutes: 5
       - name: Panes move by pointer events, so the desktop app's native file drop can stay on (t-3078)
         run: node scripts/e2e-pane-move.mjs
         timeout-minutes: 5
