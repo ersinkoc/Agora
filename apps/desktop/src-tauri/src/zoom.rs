@@ -1,4 +1,5 @@
-//! The native View menu's page zoom. Only a native menu event changes it; the hub page gets no zoom command.
+//! The page zoom: the native View menu's items, and the hub page's `page_zoom` command (ADR-0048 Amendment C), which takes the same
+//! steps on the same level.
 
 const IN: &str = "page-zoom-in";
 const OUT: &str = "page-zoom-out";
@@ -9,6 +10,16 @@ pub const ITEMS: [(&str, &str); 3] = [
     (OUT, "desktop-menu-zoom-out"),
     (RESET, "desktop-menu-actual-size"),
 ];
+
+/// The menu item a `page_zoom` step stands for: `in`, `out` or `reset`; nothing else.
+pub fn for_step(step: &str) -> Option<&'static str> {
+    match step {
+        "in" => Some(IN),
+        "out" => Some(OUT),
+        "reset" => Some(RESET),
+        _ => None,
+    }
+}
 
 /// Command does not belong to terminal programs. Control does, so other systems get menu items without native accelerators.
 pub fn accelerator(id: &str, command: bool) -> Option<&'static str> {
@@ -57,6 +68,16 @@ mod tests {
         for (id, _) in ITEMS {
             assert_eq!(accelerator(id, false), None);
             assert!(accelerator(id, true).unwrap().starts_with("Cmd+"));
+        }
+    }
+
+    #[test]
+    fn the_page_names_a_step_never_a_level() {
+        assert_eq!(for_step("in"), Some(IN));
+        assert_eq!(for_step("out"), Some(OUT));
+        assert_eq!(for_step("reset"), Some(RESET));
+        for other in ["", "IN", "200", "page-zoom-in", "in "] {
+            assert_eq!(for_step(other), None, "{other:?}");
         }
     }
 

@@ -84,11 +84,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   one machine, the hub across a WAN, `scripts/browser-harness.mjs`'s remote mode with `scripts/perf-relay.mjs` or `perf-panes.mjs`)
   when a second machine far enough away is free; the estimate `2 × RTT + ~1 ms` passes the 16 ms budget beyond about 7 ms of round
   trip, and the direct path is built if the measured echo does.
-- **Desktop zoom shortcuts** (t-967, 2026-12-04, **decision**). Windows/Linux need a shortcut that leaves terminal keys alone;
-  the page would have to tell the shell whether a terminal has focus, under [ADR-0048](../adr/0048-desktop-app-is-a-thin-tauri-shell.md)
-  (the remote page currently has one command). The macOS `Cmd+Shift+=` alias is also deferred: the native menu API gives each item
-  one accelerator. macOS has `Cmd+=`, `Cmd+-` and `Cmd+0`; Windows/Linux have the View menu items. Options and a recommendation:
-  [desktop decisions](../reviews/2026-12-06-desktop-decisions.md).
 - **Real clicks on the desktop app's links** (t-832 desktop audit, 2026-12-03, **human**, release checklist). The links, the plugin
   frame, the preview and **Open Agora in the browser** were run in the built app on every system, with the page's own clicks
   (t-2886: macOS 1de54f3c7, Windows b54af6bec, Linux 7fc579ec9; reviews
@@ -97,6 +92,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   [Linux](../reviews/2026-12-05-desktop-linux.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-06-t-2886)): every
   row ok. Left for a person at the machine: on Linux, L1 to L4 of the [checklist](../reviews/2026-12-04-desktop-links-checklist.md)
   and B1/B2 with real clicks; on Windows, B2 with the fixed page and B1 in the dark theme.
+- **⌘+Shift+= in the built macOS app** (t-967, 2026-12-06, mac/agent-40). [ADR-0048 Amendment C](../adr/0048-desktop-app-is-a-thin-tauri-shell.md)
+  is checked by unit tests only. In a built app on a Mac, press ⌘+Shift+= in a terminal and outside one: the window zooms one step
+  each time, and ⌘=, ⌘- and ⌘0 still work. The driver's page evals timed out in every app built after fbdfc971c on the Mac
+  (a rebuild without the change too), so this was not done by the driver; the cause of that timeout is not known.
 - **Pane moves and a file drop with a real mouse on macOS** (t-3078, mac/agent-40). In the desktop app at an unlocked Mac: a pane's
   name to another's edge and into its middle, a tab's × click, and a Finder file on a Shell pasting its quoted path. The page part
   passes there in Chrome and WebKit (`scripts/e2e-pane-move.mjs`); Windows is seen working (`docs/design/file-drop.md`).

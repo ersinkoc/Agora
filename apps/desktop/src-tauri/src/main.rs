@@ -1,8 +1,9 @@
 //! The desktop shell (ADR-0048): a window that remembers one hub, carries its connections through a loopback tunnel that trusts only
 //! the CA the user confirmed, and shows the hub's own page. The shell's commands are for its own local screen (`capabilities/default.json`);
-//! the hub's page, loaded from `http://127.0.0.1:<port>/`, is a remote origin and may call two only: `notify_agents`, which asks for a
-//! notification the shell words itself (`capabilities/hub-page.json`, ADR-0048 Amendment A, `notify.rs`), and `open_hub_in_browser`,
-//! which opens the remembered hub's own address in the person's browser, where previews open (ADR-0048 Amendment B).
+//! the hub's page, loaded from `http://127.0.0.1:<port>/`, is a remote origin and may call three only: `notify_agents`, which asks for a
+//! notification the shell words itself (`capabilities/hub-page.json`, ADR-0048 Amendment A, `notify.rs`), `open_hub_in_browser`,
+//! which opens the remembered hub's own address in the person's browser, where previews open (ADR-0048 Amendment B), and `page_zoom`,
+//! one of the View menu's zoom steps for the keys a native accelerator cannot carry (ADR-0048 Amendment C, `zoom.rs`).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod drop;
@@ -336,19 +337,25 @@ fn reopened(event: &impl std::fmt::Debug) -> bool {
     seen == NAME || (seen.starts_with(NAME) && matches!(seen.get(NAME.len()), Some(b' ' | b'(')))
 }
 
-fn change_zoom(app: &tauri::AppHandle, id: &str) {
+/// One zoom step (`zoom::ITEMS`' ids) on the main window, from the menu or the page's `page_zoom`; whether the window took it.
+fn change_zoom<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) -> bool {
     let Some(window) = app.get_webview_window("main") else {
-        return;
+        return false;
     };
-    let state = app.state::<PageZoom>();
+    let Some(state) = app.try_state::<PageZoom>() else {
+        return false;
+    };
     let Ok(mut level) = state.0.lock() else {
-        return;
+        return false;
     };
-    if let Some(next) = level.for_menu(id) {
-        if window.set_zoom(next.factor()).is_ok() {
-            *level = next;
-        }
+    let Some(next) = level.for_menu(id) else {
+        return false;
+    };
+    if window.set_zoom(next.factor()).is_err() {
+        return false;
     }
+    *level = next;
+    true
 }
 
 /// The number of waiting approvals the hub's page shows in its title (`(N) …`, `apps/web/src/net/alert.ts`); 0 without one.
@@ -592,19 +599,32 @@ fn browser_address(hub: &str) -> Option<Url> {
     exact.then_some(url)
 }
 
-/// How often the page may have the browser opened: once every [`BROWSER_GAP`].
+/// How often the page may have the browser opened: once every 2 s.
 const BROWSER_GAP: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// When the browser was last opened for the page.
-struct Spaced(Mutex<Option<Instant>>);
+/// How often the page may take a zoom step: once every 50 ms, which a held key's repeat stays near (ADR-0048 Amendment C).
+const ZOOM_GAP: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// When the page's request was last taken, and the least time between two.
+struct Spaced {
+    gap: std::time::Duration,
+    last: Mutex<Option<Instant>>,
+}
 
 impl Spaced {
-    /// Whether an open at `now` comes at least [`BROWSER_GAP`] after the last one taken; taken if so.
+    const fn new(gap: std::time::Duration) -> Self {
+        Self {
+            gap,
+            last: Mutex::new(None),
+        }
+    }
+
+    /// Whether a request at `now` comes at least the gap after the last one taken; taken if so.
     fn allow(&self, now: Instant) -> bool {
-        let Ok(mut last) = self.0.lock() else {
+        let Ok(mut last) = self.last.lock() else {
             return false;
         };
-        if last.is_some_and(|t| now.saturating_duration_since(t) < BROWSER_GAP) {
+        if last.is_some_and(|t| now.saturating_duration_since(t) < self.gap) {
             return false;
         }
         *last = Some(now);
@@ -612,7 +632,8 @@ impl Spaced {
     }
 }
 
-static BROWSER_OPENS: Spaced = Spaced(Mutex::new(None));
+static BROWSER_OPENS: Spaced = Spaced::new(BROWSER_GAP);
+static ZOOM_STEPS: Spaced = Spaced::new(ZOOM_GAP);
 
 /// ADR-0048 Amendment B (t-2321): the hub's page asks the shell to open the hub's own address in the person's browser, where a preview
 /// can open (the app's tunnel cannot carry one). The page passes nothing: the address is the remembered hub's (`hub.json`), so the page
@@ -644,6 +665,33 @@ fn open_hub_in_browser<R: Runtime>(
         let _ = agora_platform::open_url(address.as_str());
     });
     Ok(())
+}
+
+/// ADR-0048 Amendment C: the hub's page asks for one of the View menu's zoom steps (`in`, `out` or `reset`) for the keys a native
+/// accelerator cannot carry (Ctrl+=, Ctrl+- and Ctrl+0 outside a terminal on Windows and Linux, ⌘+Shift+= on macOS). The page names a
+/// step, never a level: the menu's own steps within 50–300 %, on the level the menu uses. Taken only from the main window's page while it
+/// is the current tunnel's; it works in safe mode too (zoom is no plugin). At most one step every 50 ms. The answer is nothing, or a
+/// stable code: `refused` (not the hub's page, not a step, or the window did not zoom), `busy` within 50 ms of the last step.
+#[tauri::command]
+fn page_zoom<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    webview: tauri::Webview<R>,
+    step: String,
+) -> Result<(), String> {
+    let refused = || "refused".to_string();
+    let url = webview.url().map_err(|_| refused())?;
+    if webview.label() != "main" || !on_hub_page(&app, &url) {
+        return Err(refused());
+    }
+    let id = zoom::for_step(&step).ok_or_else(refused)?;
+    if !ZOOM_STEPS.allow(Instant::now()) {
+        return Err("busy".to_string());
+    }
+    if change_zoom(&app, id) {
+        Ok(())
+    } else {
+        Err(refused())
+    }
 }
 
 /// The shell's own screen reports the system language once (`navigator.language`). A menu in another language is built again rather
@@ -866,7 +914,7 @@ fn main() {
             } else if event.id() == SETTINGS_ITEM {
                 open_settings(app);
             } else {
-                change_zoom(app, event.id().as_ref());
+                let _ = change_zoom(app, event.id().as_ref());
             }
         })
         // The window is made here rather than from the config alone so its title follows the page's: the hub's page puts the number
@@ -975,7 +1023,8 @@ fn main() {
             forget,
             use_locale,
             notify_agents,
-            open_hub_in_browser
+            open_hub_in_browser,
+            page_zoom
         ])
         .build(tauri::generate_context!())
         .expect("the desktop shell could not start")
@@ -996,7 +1045,7 @@ mod tests {
     #[test]
     fn the_browser_is_opened_at_most_once_every_two_seconds() {
         use std::time::{Duration, Instant};
-        let spaced = super::Spaced(std::sync::Mutex::new(None));
+        let spaced = super::Spaced::new(super::BROWSER_GAP);
         let t0 = Instant::now();
         assert!(spaced.allow(t0));
         assert!(!spaced.allow(t0 + Duration::from_millis(1999)));
@@ -1270,16 +1319,20 @@ mod tests {
         }
     }
 
-    /// The page's one grant, read from the capability file the build embeds: one command, the main window, the loopback tunnel's
-    /// address only (the command checks the tunnel's own port too, `on_hub_page`), never local.
+    /// The page's grants, read from the capability file the build embeds: its three commands, the main window, the loopback tunnel's
+    /// address only (each command checks the tunnel's own port too, `on_hub_page`), never local.
     #[test]
-    fn the_hub_page_may_call_its_two_commands_from_the_loopback_tunnel_only() {
+    fn the_hub_page_may_call_its_three_commands_from_the_loopback_tunnel_only() {
         use std::str::FromStr;
         let cap: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/hub-page.json")).unwrap();
         assert_eq!(
             cap["permissions"],
-            serde_json::json!(["allow-notify-agents", "allow-open-hub-in-browser"])
+            serde_json::json!([
+                "allow-notify-agents",
+                "allow-open-hub-in-browser",
+                "allow-page-zoom"
+            ])
         );
         assert_eq!(cap["windows"], serde_json::json!(["main"]));
         assert_eq!(cap["local"], serde_json::json!(false));
@@ -1314,14 +1367,16 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .any(|p| p == "allow-notify-agents" || p == "allow-open-hub-in-browser"));
+            .any(|p| p == "allow-notify-agents"
+                || p == "allow-open-hub-in-browser"
+                || p == "allow-page-zoom"));
     }
 
     /// The grants as Tauri applies them, from the capability files this build embeds: a page at the tunnel's address reaches
     /// `notify_agents` and `open_hub_in_browser` and none of the shell's other commands; the shell's own screen reaches its commands; no
     /// other origin reaches any.
     #[test]
-    fn only_the_notification_and_browser_commands_are_open_to_the_hub_page() {
+    fn only_the_notification_browser_and_zoom_commands_are_open_to_the_hub_page() {
         use std::sync::atomic::AtomicBool;
         use tauri::ipc::{CallbackFn, InvokeBody};
         use tauri::webview::InvokeRequest;
@@ -1332,7 +1387,8 @@ mod tests {
             .invoke_handler(tauri::generate_handler![
                 super::ca_fingerprint,
                 super::notify_agents,
-                super::open_hub_in_browser
+                super::open_hub_in_browser,
+                super::page_zoom
             ])
             .build(tauri::generate_context!(test = true))
             .unwrap();
@@ -1381,6 +1437,17 @@ mod tests {
             events.clone()
         )
         .is_ok());
+        // Reached, and answered by the command itself: with no tunnel open the page is not the hub's, so no zoom step is taken.
+        assert_eq!(
+            call(
+                &main,
+                "page_zoom",
+                "http://127.0.0.1:4100/",
+                serde_json::json!({ "step": "in" })
+            )
+            .err(),
+            Some(serde_json::json!("refused"))
+        );
         // Reached, and answered by the command itself: with no tunnel open and no hub remembered there is nothing to open.
         assert_eq!(
             call(
@@ -1426,6 +1493,15 @@ mod tests {
                     )),
                     "{from} reached the browser command"
                 );
+                assert!(
+                    refused(call(
+                        &main,
+                        "page_zoom",
+                        u.as_str(),
+                        serde_json::json!({ "step": "in" })
+                    )),
+                    "{from} reached the zoom command"
+                );
             }
         }
         assert!(refused(call(
@@ -1439,6 +1515,12 @@ mod tests {
             "open_hub_in_browser",
             "http://127.0.0.1:4100/",
             serde_json::json!({})
+        )));
+        assert!(refused(call(
+            &other,
+            "page_zoom",
+            "http://127.0.0.1:4100/",
+            serde_json::json!({ "step": "in" })
         )));
         // The shell's own screen keeps its commands (the answer is the command's own error, not a refusal) and cannot ask for a
         // notification as the page does.
@@ -1459,6 +1541,25 @@ mod tests {
             local.as_str(),
             serde_json::json!({})
         )));
+        assert!(refused(call(
+            &main,
+            "page_zoom",
+            local.as_str(),
+            serde_json::json!({ "step": "in" })
+        )));
+    }
+
+    /// ADR-0048 Amendment C: a held key's repeat is spaced, not queued; the browser's gap is its own.
+    #[test]
+    fn zoom_steps_are_spaced_by_their_own_gap() {
+        let steps = super::Spaced::new(super::ZOOM_GAP);
+        let t = std::time::Instant::now();
+        assert!(steps.allow(t));
+        assert!(!steps.allow(t + std::time::Duration::from_millis(20)));
+        assert!(steps.allow(t + super::ZOOM_GAP));
+        let opens = super::Spaced::new(super::BROWSER_GAP);
+        assert!(opens.allow(t));
+        assert!(!opens.allow(t + super::ZOOM_GAP));
     }
 
     /// The window's places as the app keeps them (`place`): before the window reported its origin, only Tauri's own forms of the

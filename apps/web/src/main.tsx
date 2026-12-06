@@ -11,6 +11,8 @@ import { installSafeKey } from './plugins/safe';
 import { pluginStore } from './plugins/store';
 import { publishPluginCommands } from './plugins/commands';
 import { installDesktopDrop } from './net/desktopDrop';
+import { installDesktopZoom } from './net/desktopZoom';
+import { IS_MAC } from './keys/strokes';
 
 // The safe-mode key is heard before anything else on the page (ADR-0114); then the theme, then the plugins this browser loaded (none in
 // safe mode).
@@ -25,6 +27,8 @@ void pluginStore.start();
 publishPluginCommands();
 // Inside the desktop app: a file dropped on a terminal or a chat of an agent on this machine (docs/design/file-drop.md).
 installDesktopDrop();
+// Inside the desktop app: the zoom keys a native accelerator cannot carry (ADR-0048 Amendment C).
+installDesktopZoom(IS_MAC);
 
 const root = document.getElementById('root');
 if (root) createRoot(root).render(<StrictMode><App /></StrictMode>);

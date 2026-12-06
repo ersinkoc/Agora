@@ -157,3 +157,35 @@ call to open the address").
   never waits for it.
 - An app built before this one has no such command. Its button says the app could not open the browser, and the person opens Agora in
   the browser by hand.
+
+## Amendment C (Accepted 2026-12-06, t-967): the hub's page may ask the app to zoom
+
+**Why.** On Windows and Linux the app has zoom only in its View menu. A native Ctrl accelerator would win over the page, so Ctrl+- would
+never reach a terminal program again; it is undo in shells and editors. On macOS ⌘=, ⌘- and ⌘0 are native accelerators, but ⌘+Shift+=
+(the ⌘+ that other apps show) does nothing, because a native menu item takes one accelerator. The page knows what has the keyboard, and
+the shell does not ([options](../reviews/2026-12-06-desktop-decisions.md), item 1).
+
+**Accepted** by the maintainer on 2026-12-06, to agent-191: "önerileri onaylıyorum". This approved option (c) of the desktop decisions
+and is recorded in `docs/backlog/decisions.md` (5e4663ed5).
+
+1. **A third command for the hub's page, `page_zoom { step }`.**
+   - `step` is `in`, `out` or `reset`. Any other word is refused, and the page can name no level.
+   - The shell applies the View menu's own steps: 10 % at a time, from 50 % to 300 %; reset is 100 %. The menu and the command share one
+     level.
+   - The answer is nothing, or a stable code: `refused` (not the main window's page at the current tunnel's port, or not a step), or
+     `busy` (within 50 ms of the last step taken, which still lets a held key repeat).
+   - It works in safe mode, because zoom is not a plugin.
+   - `capabilities/hub-page.json` grants it beside the two others. The shell's own screen does not get it.
+2. **The page's keys.** In the app only (the shell's IPC is present), the page listens on the window.
+   - **Windows and Linux:** while no terminal has the keyboard, Ctrl+= (with or without Shift, and the keypad's +) zooms in, Ctrl+-
+     (and the keypad's -) zooms out, and Ctrl+0 (and the keypad's 0) resets. Inside a terminal these keys stay the program's, and the
+     View menu stays the way to zoom there.
+   - **macOS:** ⌘+Shift+= zooms in anywhere, a terminal included, because no ⌘ key reaches a terminal program (`reachesPastTerminal`).
+     ⌘=, ⌘- and ⌘0 stay the menu's native accelerators.
+   - A key the page handles is not passed on (`preventDefault`). A browser never sees any of this.
+3. **What it costs.**
+   - A remote page can call a third shell command. The worst a compromised hub could do with it (T55 already gives such a hub the
+     page) is zoom the window in or out within 50–300 %, at most 20 steps a second. The person resets it with the menu or ⌘0.
+   - An app built before this one has no such command. Its page's zoom keys do nothing there, as before.
+   - The keys and the command are checked by unit tests (`apps/web/src/net/desktopZoom.test.ts`, the shell's `main.rs` and `zoom.rs`).
+     Whether ⌘+Shift+= reaches the page next to the native ⌘= item in the built app is a follow-up for a person at a Mac.

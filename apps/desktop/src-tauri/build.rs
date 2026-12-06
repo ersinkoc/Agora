@@ -1,5 +1,6 @@
 // The shell's commands, each with its own permission (`allow-<command>`), so a capability names exactly the ones a page may call:
-// the shell's own screen all of them but the hub page's two, the hub's page those two only (`capabilities/`, ADR-0048 Amendments A and B).
+// the shell's own screen all of them but the hub page's three, the hub's page those three only (`capabilities/`, ADR-0048 Amendments A,
+// B and C).
 const COMMANDS: &[&str] = &[
     "ca_fingerprint",
     "saved",
@@ -8,6 +9,7 @@ const COMMANDS: &[&str] = &[
     "use_locale",
     "notify_agents",
     "open_hub_in_browser",
+    "page_zoom",
 ];
 
 fn main() {
