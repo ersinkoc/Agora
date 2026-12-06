@@ -67,7 +67,8 @@ message TakeoverVote {
   string candidate_node_id = 2;
   // The machine that answers, by its node id; its certificate is `voter_cert_der`.
   string voter_node_id = 3;
-  // true: this machine votes for the candidate at this epoch (once per epoch; the same candidate is answered the same again).
+  // true: this machine votes for the candidate at this epoch (once per epoch; the same candidate is answered the same again, but
+  // only while this machine still has not heard the hub).
   bool granted = 4;
   // Empty when granted. Otherwise one of: `hub_heard` (this machine heard the hub within 90 s), `other_candidate` (it voted for
   // another one at this epoch), `not_listed` (the candidate is not a candidate of its record), `not_in_force` (its record's takeover

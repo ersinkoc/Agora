@@ -586,7 +586,9 @@ built.
     - this machine's own standby has not heard the hub for 90 s;
     - this machine has not voted for another candidate at that epoch.
   - The vote is kept on disk before the answer is sent, so a restart cannot vote twice. A machine answers the same candidate again
-    with the same vote.
+    with the same vote, but only while it still has not heard the hub. A member that hears the hub again counts toward the hub's
+    lease, so it must never count toward a candidate at the same time.
+  - A candidate counts only the answers to its current round of requests, never a vote from an earlier round.
   - The answer is signed with the machine's node certificate key. The candidate checks it against the certificate it carries and the
     serial and key hash its copy holds for that machine (`devices`). No new keys are needed.
   - A member that is not a candidate (voter only, or Windows) still votes.

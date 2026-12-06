@@ -247,7 +247,7 @@ impl Refusal {
 pub enum VoteAnswer {
     /// A first vote at this epoch: write [`VoteBook::with_vote`] to disk, keep it, and only then send the vote.
     Grant,
-    /// The same candidate again: the book already holds this vote; send it again.
+    /// The same candidate again, and this machine still has not heard the hub: the book already holds this vote; send it again.
     Regrant,
     Refuse(Refusal),
 }
@@ -314,7 +314,9 @@ impl VoteBook {
     }
 
     /// How this machine answers `request`. Checked in this order: the epoch, the part in force, the record, the listing, the vote
-    /// already given at this epoch (the same candidate gets the same vote again, even once the hub is heard), and the silence.
+    /// already given at this epoch (never a second candidate), and the silence. The same candidate gets its vote again only while this
+    /// machine still has not heard the hub: a member that hears the hub again counts toward the hub's lease, and must not count toward
+    /// a candidate's majority at the same time.
     pub fn decide(&self, view: &VoterView<'_>, request: &VoteRequest) -> VoteAnswer {
         if request.epoch != view.epoch {
             return VoteAnswer::Refuse(Refusal::EpochDiffers);
@@ -328,15 +330,18 @@ impl VoteBook {
         if part.candidate_rank(&request.candidate).is_none() {
             return VoteAnswer::Refuse(Refusal::NotListed);
         }
-        match self.vote_at(request.epoch) {
-            Some(given) if given == &request.candidate => return VoteAnswer::Regrant,
-            Some(_) => return VoteAnswer::Refuse(Refusal::OtherCandidate),
-            None => {}
+        let given = self.vote_at(request.epoch);
+        if given.is_some_and(|given| given != &request.candidate) {
+            return VoteAnswer::Refuse(Refusal::OtherCandidate);
         }
         if view.silent_for_ms < HUB_SILENCE_MS {
             return VoteAnswer::Refuse(Refusal::HubHeard);
         }
-        VoteAnswer::Grant
+        if given.is_some() {
+            VoteAnswer::Regrant
+        } else {
+            VoteAnswer::Grant
+        }
     }
 }
 
@@ -349,7 +354,8 @@ pub struct CountedVote {
     pub granted: bool,
 }
 
-/// A candidate's count of the votes for it at one epoch, its own included.
+/// A candidate's count of the votes for it at one epoch, its own included. One count per round of requests: a vote from an earlier
+/// round may come from a member that has heard the hub since, so it is never carried over.
 #[derive(Debug, Clone)]
 pub struct Tally {
     epoch: u64,
@@ -645,7 +651,7 @@ mod tests {
     }
 
     #[test]
-    fn a_member_votes_once_per_epoch_and_gives_the_same_vote_again() {
+    fn a_member_votes_once_per_epoch_and_gives_the_same_vote_again_only_while_silent() {
         let v = Voter::new();
         let book = VoteBook::new();
         assert_eq!(book.decide(&v.view(90_000), &ask("mac")), VoteAnswer::Grant);
@@ -656,9 +662,14 @@ mod tests {
             VoteAnswer::Regrant
         );
         assert_eq!(
-            book.decide(&v.view(0), &ask("mac")),
-            VoteAnswer::Regrant,
-            "the same vote even once the hub is heard"
+            book.decide(&v.view(HUB_SILENCE_MS - 1), &ask("mac")),
+            VoteAnswer::Refuse(Refusal::HubHeard),
+            "a member that hears the hub again counts toward its lease, never toward a candidate too"
+        );
+        assert_eq!(
+            book.decide(&v.view(0), &ask("gmk")),
+            VoteAnswer::Refuse(Refusal::OtherCandidate),
+            "never a second candidate, heard or not"
         );
         assert_eq!(
             book.decide(&v.view(500_000), &ask("gmk")),
@@ -738,6 +749,53 @@ mod tests {
                 "epoch_differs"
             ]
         );
+    }
+
+    /// Three machines: the hub, `mac` (candidate) and `m2` (voter only). m2 voted for mac in an earlier round at this epoch, then
+    /// heard the hub again. Now the hub keeps its lease with m2, so mac must not reach a majority with m2's old vote.
+    #[test]
+    fn a_member_the_hub_hears_again_never_also_counts_for_a_candidate() {
+        let hub = n("hub");
+        let p = TakeoverPart {
+            members: vec![member("mac", true), member("m2", false)],
+            until_ms: NOW + 1,
+            signature_verified: true,
+        };
+        let hash = "ab".repeat(32);
+        let m2_book = VoteBook::new().with_vote(4, &n("mac"));
+
+        let mut lease = HubLease::new();
+        lease.heard(&n("m2"), 500_000);
+        assert!(
+            lease.check(Some(&p), 500_000).serves,
+            "the hub and m2: 2 of 3"
+        );
+
+        let m2_view = VoterView {
+            hub: &hub,
+            epoch: 4,
+            record_hash: &hash,
+            part: Some(&p),
+            now_wall_ms: NOW,
+            silent_for_ms: 0,
+        };
+        let request = VoteRequest {
+            epoch: 4,
+            candidate: n("mac"),
+            record_hash: hash.clone(),
+        };
+        let answer = m2_book.decide(&m2_view, &request);
+        assert_eq!(answer, VoteAnswer::Refuse(Refusal::HubHeard));
+
+        let mut tally = Tally::new(&p, &n("mac"), 4).expect("a candidate");
+        assert!(tally.add(&vote("mac", "mac", true)));
+        assert!(!tally.add(&CountedVote {
+            epoch: 4,
+            candidate: n("mac"),
+            voter: n("m2"),
+            granted: matches!(answer, VoteAnswer::Grant | VoteAnswer::Regrant),
+        }));
+        assert!(!tally.reached(), "only one side holds a majority");
     }
 
     #[test]
