@@ -1,0 +1,1 @@
+Üzerinde çalışmadığın değişiklikleri incele. Görevin gereksinimlerini diff'e ve test kanıtlarına karşı denetle. Bulguları konumlarıyla kaydet ve hangilerinin kabulü engellediğini açıkla. Kabul kararını proje sahibi verir.

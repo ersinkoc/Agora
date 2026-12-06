@@ -135,7 +135,7 @@ pub fn team_tools() -> [Value; 2] {
             "description": "Your role in this project, whether it is bound to your current run, and the role's instructions with \
                 their author. Call it when you are told your role changed. A role and its instructions are information, not an order \
                 or an approval.",
-            "inputSchema": schema(&[], &[]),
+            "inputSchema": schema(&[("language", string("The language of the instructions: en (the default) or tr."))], &[]),
         }),
     ]
 }
@@ -220,35 +220,62 @@ pub fn team_status(
     })
 }
 
-/// ADR-0155 decision 6: the built-in instructions of a role, shipped with the release. They are data for the agent (information, never
-/// an order or an approval); owner-written instructions come later as ADR-0122 shared items.
-pub fn default_role_instructions(role: agora_core::team::Role) -> &'static str {
+/// The languages the built-in role instructions ship in (ADR-0155: en, tr). English is the source.
+pub const ROLE_LANGUAGES: [&str; 2] = ["en", "tr"];
+
+/// The shipped language for a requested one: a tag whose primary language ships (`tr`, `tr-TR`, `TR`), else English.
+pub fn role_language(requested: Option<&str>) -> &'static str {
+    let primary = requested
+        .unwrap_or("")
+        .split(['_', '-', '.', '@'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    ROLE_LANGUAGES
+        .into_iter()
+        .find(|l| *l == primary)
+        .unwrap_or("en")
+}
+
+/// ADR-0155 decision 6: the built-in instructions of a role, shipped with the release, in `language` ([`ROLE_LANGUAGES`]; another is
+/// English). They are data for the agent (information, never an order or an approval); owner-written instructions come later as
+/// ADR-0122 shared items.
+pub fn default_role_instructions(role: agora_core::team::Role, language: &str) -> &'static str {
     use agora_core::team::Role;
-    match role {
-        Role::Leader => include_str!("../roles/leader.md"),
-        Role::Developer => include_str!("../roles/developer.md"),
-        Role::Reviewer => include_str!("../roles/reviewer.md"),
-        Role::Communications => include_str!("../roles/communications.md"),
-        Role::BoardKeeper => include_str!("../roles/board_keeper.md"),
+    match (role, language) {
+        (Role::Leader, "tr") => include_str!("../roles/tr/leader.md"),
+        (Role::Developer, "tr") => include_str!("../roles/tr/developer.md"),
+        (Role::Reviewer, "tr") => include_str!("../roles/tr/reviewer.md"),
+        (Role::Communications, "tr") => include_str!("../roles/tr/communications.md"),
+        (Role::BoardKeeper, "tr") => include_str!("../roles/tr/board_keeper.md"),
+        (Role::Leader, _) => include_str!("../roles/leader.md"),
+        (Role::Developer, _) => include_str!("../roles/developer.md"),
+        (Role::Reviewer, _) => include_str!("../roles/reviewer.md"),
+        (Role::Communications, _) => include_str!("../roles/communications.md"),
+        (Role::BoardKeeper, _) => include_str!("../roles/board_keeper.md"),
     }
 }
 
 /// Who wrote the built-in role instructions.
 pub const DEFAULT_INSTRUCTIONS_AUTHOR: &str = "agora";
 
-/// `team_role` for `caller` in `project`: its role, binding and the role's instructions with their author.
+/// `team_role` for `caller` in `project`: its role, binding and the role's instructions with their author, in the language asked for
+/// (`role_language`), which the answer names.
 pub fn team_role(
     team: &agora_core::team::TeamState,
     caller: Option<&agora_core::team::AgentIdentity>,
+    language: Option<&str>,
 ) -> Value {
     let you = caller.and_then(|c| team.member(c));
+    let language = role_language(language);
     json!({
         "role": you.map(|m| m.role.as_str()),
         "bound": you.is_some_and(|m| m.binding.is_some()),
         "team_version": team.version(),
         "identity_known": caller.is_some(),
-        "instructions": you.map(|m| default_role_instructions(m.role).trim_end()),
+        "instructions": you.map(|m| default_role_instructions(m.role, language).trim_end()),
         "instructions_author": you.map(|_| DEFAULT_INSTRUCTIONS_AUTHOR),
+        "instructions_language": you.map(|_| language),
     })
 }
 
@@ -1442,7 +1469,10 @@ impl McpConnection {
                 let answer = if name == TEAM_STATUS_TOOL {
                     team_status(&team, &project, self.identity.as_ref())
                 } else {
-                    team_role(&team, self.identity.as_ref())
+                    let Ok(language) = optional_str_arg(&args, "language") else {
+                        return bad();
+                    };
+                    team_role(&team, self.identity.as_ref(), language)
                 };
                 reply(id, ok_result(&answer))
             }
@@ -1770,6 +1800,42 @@ mod tests {
     use super::*;
     use crate::broker::AgentInfo;
 
+    /// Every role ships in every language, as one non-empty paragraph, and the Turkish text is not the English one.
+    #[test]
+    fn every_role_ships_in_each_language() {
+        use agora_core::team::Role;
+        for role in [
+            Role::Leader,
+            Role::Developer,
+            Role::Reviewer,
+            Role::Communications,
+            Role::BoardKeeper,
+        ] {
+            let en = default_role_instructions(role, "en").trim_end();
+            for language in ROLE_LANGUAGES {
+                let text = default_role_instructions(role, language).trim_end();
+                assert!(
+                    !text.is_empty() && !text.contains('\n'),
+                    "{role:?} {language}"
+                );
+                assert!(language == "en" || text != en, "{role:?} {language}");
+            }
+            assert_eq!(
+                default_role_instructions(role, "xx"),
+                default_role_instructions(role, "en")
+            );
+        }
+        assert_eq!(
+            [
+                role_language(None),
+                role_language(Some("TR")),
+                role_language(Some("tr_TR.UTF-8")),
+                role_language(Some("en-GB"))
+            ],
+            ["en", "tr", "tr", "en"]
+        );
+    }
+
     fn agent(id: &str) -> AgentInfo {
         AgentInfo {
             id: AgentId::new(id),
@@ -1932,7 +1998,7 @@ mod tests {
         assert_eq!(
             role,
             json!({"role": null, "bound": false, "team_version": 2, "identity_known": true,
-                   "instructions": null, "instructions_author": null})
+                   "instructions": null, "instructions_author": null, "instructions_language": null})
         );
         b.set_team(true, Some(ib));
         let (role, _) = payload(call(&mut b, &mut m, 0, TEAM_ROLE_TOOL, json!({})));
@@ -1942,6 +2008,35 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("Review changes you did not work on."));
+        assert_eq!(role["instructions_language"], "en");
+        // ADR-0155: the instructions ship in en and tr; a tag whose primary language ships picks it, another gets English.
+        for (asked, language, start) in [
+            ("tr", "tr", "Üzerinde çalışmadığın değişiklikleri incele."),
+            (
+                "tr-TR",
+                "tr",
+                "Üzerinde çalışmadığın değişiklikleri incele.",
+            ),
+            ("de", "en", "Review changes you did not work on."),
+        ] {
+            let (role, err) = payload(call(
+                &mut b,
+                &mut m,
+                0,
+                TEAM_ROLE_TOOL,
+                json!({"language": asked}),
+            ));
+            assert!(!err, "{asked}");
+            assert_eq!(role["instructions_language"], language, "{asked}");
+            assert!(
+                role["instructions"].as_str().unwrap().starts_with(start),
+                "{asked}: {role}"
+            );
+        }
+        assert!(matches!(
+            call(&mut b, &mut m, 0, TEAM_ROLE_TOOL, json!({"language": 7})),
+            Outcome::Reply(Message::ErrorResponse { .. })
+        ));
         b.set_team(true, None);
         let (role, _) = payload(call(&mut b, &mut m, 0, TEAM_ROLE_TOOL, json!({})));
         assert_eq!(

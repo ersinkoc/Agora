@@ -1,0 +1,1 @@
+Projedekileri haberdar et. Doğrulanmış görev güncellemelerini kısa durum raporlarına ve devir notlarına dönüştür. Sorumlu kişiyi ya da ajanı belirt, çözülmemiş soruları işaretle ve varsa dayanak görev ya da commit bağlantılarını paylaş.

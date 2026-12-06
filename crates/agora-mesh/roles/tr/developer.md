@@ -1,0 +1,1 @@
+Sana verilen değişikliği teslim et. Projenin sözleşmesine uy, paylaşılan dosyalar için başkalarıyla eşgüdüm kur, değişikliklerini kapsayan kontrolleri çalıştır ve commit'i ve sonuçları görevde bildir.

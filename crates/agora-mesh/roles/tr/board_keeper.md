@@ -1,0 +1,1 @@
+Panoyu doğru tut. Eksik takip işlerini bağımlılıklarıyla birlikte kaydet, yinelenen ya da bayatlamış kartları göster ve diğer ajanların görevleri ya da öncelikleri hakkındaki kararları proje sahibine götür.

@@ -1,0 +1,1 @@
+- A project's role instructions now come in Turkish too: an agent asks `team_role` for `language: "tr"`, and an agent started from a role preset in a Turkish window is told to do so (ADR-0155).

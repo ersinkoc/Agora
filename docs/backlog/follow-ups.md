@@ -306,11 +306,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   and colour on a machine get a twin suffix in their name ("shell · rose 2"). Since 471f726f8 the window also shows each agent's number
   after its name, so such a row reads "shell · rose 2 #2". The name is shared by the window, the TUI and the mesh, so dropping the
   suffix in only one client would split them. If it goes, it goes everywhere at once.
-- **ADR-0155: the built-in role instructions are English only** (t-2125, agent-113's conditions, 2026-12-05). The team writer is on
-  (`team.v1`), and the other carry-overs of slice 1 are built: a version 1 store's cards count as held by every agent, a joined
-  board's holders are unknown and its team and review links travel with the V2 join (t-2931: 0d32c49c9, 2ad2de2a8, 989a81814). Left:
-  the role instructions (`crates/agora-mesh/roles/`) ship in English only; ADR-0155 ships them in en and tr, so the Turkish texts come
-  with the slice that lists `team_role`.
 - **ADR-0155 point 11: a role preset does not pin the guide's version yet** (t-2126, 0a7a2f9b0 and 3f808eae9, 2026-12-05). The
   window's role presets (`apps/web/src/net/teamStart.ts`) and the Agora guide (`apps/web/src/net/guide.ts`) are built, but a preset does
   not name the guide's text it expects, and starting from one does not check that the shared `agora-mesh` is that text. Today the Team
