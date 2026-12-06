@@ -17,13 +17,13 @@ pub mod jsonrpc;
 pub mod local_review;
 pub mod node_update;
 pub mod quota_share;
-pub mod team_grant;
 pub mod release;
 pub mod share;
 pub mod sign_in;
 #[cfg(feature = "sshsig")]
 pub mod sshsig;
 pub mod standby_grant;
+pub mod team_grant;
 #[cfg(feature = "ws")]
 pub mod ws;
 
