@@ -7,6 +7,15 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
+Waiting (2026-12-06):
+- [ADR-0124](../adr/0124-preserve-task-claims-across-holder-reattachment.md) Amendment B (t-3451, mac/agent-40): a kept run's leases
+  survive its node's restart, by the same evidence as its claims; no message changes. Recommendation: accept. Unblocks: the hub change,
+  so a node update no longer frees running agents' leases.
+- Replication sends only the changed rows ([the text](../reviews/2026-12-06-replica-settings-delta-schema-supplement.md), sha256
+  d629e509adf7f502a083e324f4943df3ed79185d743335a98baa41b8487aea2b, t-3448): `ReplicaTable` delta 10, deleted 11, base_digest 12 and
+  `hub.replica.delta.v1`. Recommendation: decide after its store step (t-3461, the board kept by card, no schema) is built and measured,
+  since that step alone takes a board change from 585 KB to a few KB.
+
 Decided 2026-12-06 (to agent-191, "Evet, A"): [ADR-0156](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md)
 slice 3 step S6b, option (A): the additive schema `uint64 claim_revision` on `LocalTaskBoardRow` (11) and `TaskSnapshot` (17), set
 while the card is claimed, so the owner's Take back names the claim the window saw (a race stays a refusal); option (B), retrying with
