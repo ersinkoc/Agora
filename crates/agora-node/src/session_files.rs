@@ -763,13 +763,36 @@ mod tests {
         agora_platform::link_dir(&native(target), &native(link))
     }
 
-    fn tmp(name: &str) -> PathBuf {
+    /// A test's folder, removed when the test ends (before, every run left one `agora-sessions-*` folder per test). Each test binds
+    /// it first, so what it starts and opens there has dropped by then.
+    struct Tmp(PathBuf);
+
+    impl std::ops::Deref for Tmp {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for Tmp {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tmp(name: &str) -> Tmp {
         let p = std::env::temp_dir().join(format!("agora-sessions-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(p.join("home/.tool/s")).unwrap();
         std::fs::create_dir_all(p.join("work/a")).unwrap();
         std::fs::create_dir_all(p.join("work/b")).unwrap();
-        p
+        Tmp(p)
     }
 
     fn spec() -> SessionFile {
