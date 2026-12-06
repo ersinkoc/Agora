@@ -2446,6 +2446,10 @@ palette-open-files = Dosyaları yanında aç
 palette-open-manager = Dosya yöneticisini yanında aç
 palette-new-terminal = Yeni terminal başlat
 pane-new-terminal = Yeni terminal
+# t-2935: an agent pane's header chips that have no room leave the row; one chip names how many and opens a menu of them.
+# t-2935: needs a native read.
+pane-more-chips = Bu ajan hakkında { $count } ayrıntı daha
+pane-more-chips-short = +{ $count }
 pane-open-beside = Yanında aç
 pane-open-beside-named = { $name } değişikliklerini yanında aç
 pane-open-changes = Değişiklikleri bir bölmede aç

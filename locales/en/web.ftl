@@ -2551,6 +2551,12 @@ palette-open-files = Open Files beside
 palette-open-manager = Open the File manager beside
 palette-new-terminal = Start a new terminal
 pane-new-terminal = New terminal
+# t-2935: an agent pane's header chips that have no room leave the row; one chip names how many and opens a menu of them.
+pane-more-chips = { $count ->
+    [one] 1 more detail about this agent
+   *[other] { $count } more details about this agent
+}
+pane-more-chips-short = +{ $count }
 pane-open-beside = Open beside
 pane-open-beside-named = Open the changes of { $name } beside
 pane-open-changes = Open the changes in a pane

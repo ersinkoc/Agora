@@ -35,12 +35,16 @@ import { MAX_SIZE, MIN_SIZE, setTerminalSize, terminalSize } from '../terminal/p
 import { TerminalSettings } from '../terminal/TerminalSettings';
 import { ThemeEditor } from '../themes/ThemeEditor';
 import { Menu, type MenuItem } from './Menu';
+import { ChipStrip } from './ChipStrip';
 import { Note } from './Note';
 import { PreviewPane } from '../components/PreviewPane';
 import { FleetMap } from '../components/FleetMap';
 import { BUILTIN_PANELS, PANEL_INFO, TOOL_PANELS, type BuiltinPanel, type PanelActions, type PanelContext, type PanelDef, type PanelRender, type PanelState, type PanelSources, type ToolPanel, panelRegistry } from './panels';
 
 const Office = lazy(() => import('../office/Office'));
+/** t-2935: which header chips leave first when the row has no room: the account, the shared items, the model, then the rest; the
+ *  "does not ask" mark and the unread count leave last. */
+const HEADER_CHIPS_CUT_FIRST = ['account', 'shared', 'model', 'runs-inside', 'confined', 'asks-less', 'unread', 'no-ask'] as const;
 const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 /** The window's actions before they are given to one pane (which adds its own `rebind`). */
@@ -97,14 +101,18 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
           <Icon name="chevron" className="size-3 flex-none rtl:rotate-180" /></span><CrumbFolder fleet={fleet} projectId={a.projectId} /><span className="min-w-[4ch] truncate">{visible(a.project || a.workspace)}</span>
           {a.branch && <span className="flex min-w-0 items-center gap-1.5" data-crumb="branch"><Icon name="branch" className="ms-1 size-3.5 flex-none" /><span className="truncate font-mono">{visible(a.branch)}</span></span>}
           {a.shared && <span role="img" className="ms-1 inline-flex flex-none text-muted" title={t('workspace-shared')} aria-label={t('workspace-shared')} data-shared-mark><Icon name="shared" className="size-3.5" /></span>}
-          <RunsInsideChip agent={a} />
-          <ModelChip agent={a} />
-          <SharedChip agent={a} />
-          <NoAskBadge agent={a} />
-          <AsksLessChip agent={a} />
-          <ConfinedChip agent={a} />
-          <UnreadChip agent={a} onOpen={showMessages ? () => showMessages(a.id) : undefined} />
-          <AccountChip agent={a} />
+          {/* t-2935: the chips take the room the row leaves; those that do not fit leave it, least needed first, into one "+N" menu, so
+              they never run over the agent's state. What it may do without asking, and messages waiting for it, leave last. */}
+          <ChipStrip cutFirst={HEADER_CHIPS_CUT_FIRST} slots={[
+            { key: 'runs-inside', node: <RunsInsideChip agent={a} /> },
+            { key: 'model', node: <ModelChip agent={a} /> },
+            { key: 'shared', node: <SharedChip agent={a} /> },
+            { key: 'no-ask', node: <NoAskBadge agent={a} /> },
+            { key: 'asks-less', node: <AsksLessChip agent={a} /> },
+            { key: 'confined', node: <ConfinedChip agent={a} /> },
+            { key: 'unread', node: <UnreadChip agent={a} onOpen={showMessages ? () => showMessages(a.id) : undefined} /> },
+            { key: 'account', node: <AccountChip agent={a} /> },
+          ]} />
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-1">
           {(a.filesChanged ?? 0) > 0 && (loadDiff

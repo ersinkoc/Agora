@@ -1,7 +1,7 @@
 // Screenshots of an agent's shared chip when its machine did not give it a shared item (ADR-0122 Amendment B decision 7, t-2316) in
 // both themes, from the demo window: "codex · teal" started with one shared server and without the skill "review", and its pane
-// header with the chip ("1 shared · 1 not given"). The window is 1600 wide: at 1280 this header's chips already overflow into its state
-// (docs/backlog/follow-ups.md). Needs the dev server or a built app, and playwright-core with a Chromium:
+// header with the chip ("1 shared · 1 not given"). The window is 1600 wide: at 1280 this header has no room for the shared chip, which then
+// leaves the row into its "+N" menu (t-2935). Needs the dev server or a built app, and playwright-core with a Chromium:
 //   cd apps/web && npx vite --port 5199 &
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chrome> node scripts/screenshots-shared-not-given.mjs http://localhost:5199/ [outdir]
 import { createRequire } from 'node:module';
