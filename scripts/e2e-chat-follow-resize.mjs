@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch } from './e2e-engine.mjs';
+import { engine, launch } from './e2e-engine.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'apps/web/dist');
@@ -59,8 +59,15 @@ try {
     check((await jumps()) === 0, `${what}: no "Jump to latest"`);
   };
 
-  // A full-page screenshot resizes the window under the page (900 -> 1 -> 900, #1059); found under load (`taskset -c 0`).
-  await page.screenshot({ fullPage: true });
+  // A full-page screenshot resizes the window under the page (900 -> 1 -> 900, #1059); found under load (`taskset -c 0`). WebKit takes
+  // no screenshot taller than 32767 px, which the gallery is, so there the same resize is made by hand.
+  if (engine === 'webkit') {
+    await page.setViewportSize({ width, height: 1 });
+    await settle();
+    await page.setViewportSize({ width, height: 900 });
+  } else {
+    await page.screenshot({ fullPage: true });
+  }
   await settle();
   await atBottomEverywhere('after a full-page screenshot');
 
