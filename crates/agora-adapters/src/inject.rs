@@ -844,7 +844,10 @@ mod tests {
         // The plan still writes the worktree file, for a person who runs the tool by hand there.
         let p = plan(&s, Path::new("/w/a"), &ep()).unwrap();
         assert_eq!(p.files.len(), 1);
-        assert_eq!(p.argv_extra[1], "/w/a/.agora-mcp.json");
+        assert_eq!(
+            p.argv_extra[1],
+            Path::new("/w/a").join(".agora-mcp.json").to_string_lossy()
+        );
     }
 
     #[test]
