@@ -419,3 +419,29 @@ fn a_node_home_inside_a_folder_agents_may_write_refuses_to_start_a_confined_agen
     let open = Env::in_base(Path::new("/tmp"), "reach-off", None);
     assert!(open.start_probe().is_ok());
 }
+
+/// t-3447: the refusal comes before the start writes anything, so a node home it cannot write (a full /tmp, as seen once on
+/// blackview) still gets `control_token_reachable`, not the failure of the agent's worktree.
+#[test]
+fn a_reachable_token_is_refused_before_the_start_writes_anything() {
+    if !confining() {
+        return;
+    }
+    let e = Env::in_base(
+        Path::new("/tmp"),
+        "reach-full",
+        Some("sandbox = worktree\n"),
+    );
+    // The worktrees folder cannot be made: a file stands where it would be, as a full disk would refuse it.
+    let _ = std::fs::remove_dir_all(e.root.join("worktrees"));
+    std::fs::write(e.root.join("worktrees"), "").unwrap();
+    let err = e.start_probe().expect_err("refused");
+    assert_eq!(err.code, "agent.sandbox_unavailable", "{err:?}");
+    assert!(
+        err.params
+            .iter()
+            .any(|(k, v)| k == "reason" && format!("{v:?}").contains("control_token_reachable")),
+        "{err:?}"
+    );
+    assert_eq!(e.agents(), 0);
+}

@@ -182,6 +182,7 @@ impl Supervisor {
         let checkout = checkout?;
         let worktree = req.worktree_root.join(&req.name);
         let branch = format!("agent/{}", req.name);
+        self.refuse_reachable_before_writing(&pid, &req.kind, &worktree, &argv)?;
         let created =
             self.make_worktree(&checkout.root, &worktree, &branch, req.base.as_deref())?;
 
@@ -317,6 +318,18 @@ impl Supervisor {
         let folder = held(checked, &req.checkout)?;
         if !folder.in_place() {
             return Err(SupervisorError::FolderMoved);
+        }
+        // t-3447: a terminal agent's refusals before its worktree is made (an adapter's are checked before it is launched).
+        if let Some(k) = self.kinds.get(&req.kind) {
+            if driver_of(&k.manifest, &self.sandbox.node_paths()).is_none() {
+                let argv = k.manifest.process.launch.clone();
+                self.refuse_reachable_before_writing(
+                    &pid,
+                    &req.kind,
+                    &target.join(relative),
+                    &argv,
+                )?;
+            }
         }
         let created = self.make_worktree(git_root, &target, &branch, None)?;
         let mut direct = req.clone();
@@ -498,6 +511,13 @@ impl Supervisor {
             if argv.is_empty() {
                 return Err(SupervisorError::UnknownKind(req.kind.clone()));
             }
+            let planned = picked.as_ref().map_or(&argv, |(resume, _)| resume);
+            self.refuse_reachable_before_writing(
+                &project.to_string(),
+                &req.kind,
+                &worktree,
+                planned,
+            )?;
             let private_config =
                 private.then(|| req.worktree_root.join(".sessions").join(&req.name));
             // ADR-0154 (`[sessions] launch_args`): a continued conversation keeps the chosen options and settings only where its kind

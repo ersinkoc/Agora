@@ -3,6 +3,40 @@
 use super::*;
 
 impl Supervisor {
+    /// The program a terminal agent of `kind` is started with. ADR-0087 item 3: a program `agora agent install` made is found first,
+    /// then the user's PATH (the node's own, as before), then (#1262) the kind's own install folders.
+    fn launch_program(&self, kind: &str, program: &str) -> String {
+        let dirs = self
+            .kinds
+            .get(kind)
+            .map(|k| crate::manifests::install_dirs(&k.manifest, &self.sandbox.node_paths()))
+            .unwrap_or_default();
+        crate::doctor::start_program_with(&agora_adapters::package::agora_home(), program, &dirs)
+    }
+
+    /// t-3447: the refusals of [`Self::refuse_reachable`] for the profile a terminal agent of `kind` will get in `worktree` (which
+    /// need not exist yet), checked before the start writes anything (its worktree, its injected files). A node home the start cannot
+    /// write (a full /tmp) then still gets its refusal, not a write's failure. The launch adds grants (its account, its files, its
+    /// socket) and never takes one away, so whatever this refuses, the check of the final profile in [`Self::spawn_terminal`]
+    /// (which still runs) would refuse too. This profile is smaller still where the worktree is not made yet: with no `.git` there it
+    /// has none of the git folders' grants. A launch that came to remove a grant would break this assumption.
+    pub(super) fn refuse_reachable_before_writing(
+        &self,
+        project: &str,
+        kind: &str,
+        worktree: &std::path::Path,
+        argv: &[String],
+    ) -> Result<(), SupervisorError> {
+        let Some(first) = argv.first() else {
+            return Ok(());
+        };
+        let program = self.launch_program(kind, first);
+        match self.sandbox_for(project, kind, worktree, &program) {
+            Some(mut profile) => self.refuse_reachable(project, kind, &mut profile),
+            None => Ok(()),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)] // each is one part of the launch
     pub(super) fn spawn_terminal(
         &self,
@@ -21,19 +55,8 @@ impl Supervisor {
         // ADR-0134: the account chosen for the kind, checked again at every launch (a restart after a crash included).
         let account = self.launch_account(id, project, kind)?;
         let mut argv = argv.to_vec();
-        // ADR-0087 item 3: a program `agora agent install` made is found first, then the user's PATH (the node's own, as before), then
-        // (#1262) the kind's own install folders.
-        let dirs = self
-            .kinds
-            .get(kind)
-            .map(|k| crate::manifests::install_dirs(&k.manifest, &self.sandbox.node_paths()))
-            .unwrap_or_default();
         if let Some(first) = argv.first_mut() {
-            *first = crate::doctor::start_program_with(
-                &agora_adapters::package::agora_home(),
-                first,
-                &dirs,
-            );
+            *first = self.launch_program(kind, first);
         }
         argv.extend(extras.options.iter().cloned());
         argv.extend(extras.argv.iter().cloned());
