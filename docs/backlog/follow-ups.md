@@ -121,7 +121,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   synchronously activating and focusing the frame reached 0 of 60 losses in two Chrome runs and one run at 6× CPU slowdown. A fresh
   Chrome build lost 3 of 60 and also missed a click in the action flow without retries. The same candidate reached 0 of 60 losses
   in macOS WebKit 27.2 with the real `PluginFrame` and loader under the hub's headers in a standalone fixture. The full demo fixture
-  timed out before it could click there.
+  timed out before it could click there. t-2754 (2026-12-06, `scripts/e2e-plugin-second-click.mjs`: one try per trial, each trial
+  checked to test the second click) found no window-side fix that meets the bar (0 of 60 at 150 ms on three fresh builds). Main on
+  the Mac's Chrome 158.0.8127.89 lost 18 of 180, 3 and 6 of 60 in later controls, none at 500 ms; blackview's Chromium 156 loses none
+  at 150 ms and most at 10–20 ms. Every lost click lands on the iframe element in the window while the frame is already in use, and
+  never reaches the plugin. The window's running CSS animations (a working agent's mark) are the lever: with animations off for the
+  whole run, 0 of 60 on the Mac (transitions off alone, 1 of 60) and 0 of 600 at 10–20 ms on blackview. Holding them only from the
+  activating click on did not help on the Mac: paused for 500 ms, 5, 6 and 10 of 60; off (`animation: none`) for 500 ms, 7, 7 and 3
+  of 60, with a probe showing no animation running from that click on. So what counts there is the animations running before the
+  first click, which the window cannot stop without giving up its motion (or honouring a reduced-motion setting); a frame reachable
+  before the click would give up the inert rule (ADR-0114 decision 4), and passing the window's copy of the click into the frame would
+  hand the plugin a click it never received. Left as a Chromium limit; candidates on the comms branch,
+  `review/2026-12-06-t2754-agent197-hold/` and `review/2026-12-06-macos-t2754-agent66-candidate/`.
 - **Windows file-path drops** (t-2849, 2026-12-05, **decision**). The Windows desktop app turns Tauri's native drag-and-drop handler
   off, because it stopped every pane move there (measured on WHITE); so a file dropped on the Windows app pastes no path
   (`docs/design/file-drop.md`). If paths are wanted there, move panes by pointer events (`apps/web/src/layout/Workspace.tsx`, the same
