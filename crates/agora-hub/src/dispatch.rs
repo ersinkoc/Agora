@@ -179,10 +179,9 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         // ADR-0155 (t-2125 slice 2b-1): a team command goes to the machine of the agent it names, which writes that project's
         // node-local board; [`team_target`] names it and refuses a machine that did not agree on `team.v1`.
         Some(C::TeamRoleSet(_) | C::TeamUnbind(_)) => Route::Forward,
-        // ADR-0155 slice 2 (t-2128 schema step): the schema ships before any writer takes the leader's grant.
-        Some(C::TeamGrantSet(_)) => {
-            Route::CapabilityMissing(agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
-        }
+        // ADR-0155 slice 2 (t-2128 S5a): the leader's grant goes to the machine whose board writes the project's team
+        // ([`team_target`]), only one that agreed on `team.leader_give.v1`.
+        Some(C::TeamGrantSet(_)) => Route::Forward,
         // ADR-0156 slice 1 (t-2809): a project's quota settings are the hub's own; a quota group goes to the machine it names (which
         // checks the signature), and only to one that agreed on `usage.quota_routes.v1` (checked where it is forwarded).
         Some(C::ProjectQuotaSettingsSet(_) | C::ProjectQuotaSettingsGet(_)) if names_a_node => {
@@ -378,11 +377,50 @@ impl DispatchRates {
 /// not the writer of the project's node-local board when the hub has seen one (`writers`: an agent that moved to another machine). A
 /// machine that did not agree on `team.v1` (`offers`) gets nothing (`protocol.capability_missing`). `None`: any other command, or a
 /// team command now bound to its machine.
+/// ADR-0155 slice 2 (t-2128 S5a): a `TeamGrantSet` goes to the one machine whose node-local board writes the project's team: the grant's
+/// leader is that machine's agent (its node signs nothing, but the writer checks the leader against its own ledger); an end names no
+/// agent and goes to that machine. A project with no node-local writer (shared: the hub writes its team) takes no grant in this version
+/// (`protocol.capability_missing` `team.leader_give.v1`); a machine that did not agree on the capability takes none either.
+fn grant_target(
+    c: &v1::TeamGrantSet,
+    offers: impl Fn(&str, &str) -> bool,
+    writers: impl Fn(&str) -> Vec<String>,
+    req: &mut CommandRequest,
+) -> Option<Error> {
+    let missing = || {
+        Error::new(ErrorCode::ProtocolCapabilityMissing)
+            .with("capability", agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
+    };
+    let writers = writers(&c.project_id);
+    let [writer] = writers.as_slice() else {
+        return Some(missing());
+    };
+    let named = match &c.change {
+        Some(v1::team_grant_set::Change::Grant(g)) => g
+            .leader
+            .as_ref()
+            .map(|l| l.node_id.as_str())
+            .unwrap_or_default(),
+        _ => writer.as_str(),
+    };
+    if named != writer || (!req.target_node.is_empty() && req.target_node != *writer) {
+        return Some(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "grant"));
+    }
+    if !offers(writer, agora_protocol::handshake::TEAM_LEADER_GIVE_V1) {
+        return Some(missing());
+    }
+    req.target_node = writer.clone();
+    None
+}
+
 pub fn team_target(
     req: &mut CommandRequest,
     offers: impl Fn(&str, &str) -> bool,
     writers: impl Fn(&str) -> Vec<String>,
 ) -> Option<Error> {
+    if let Some(C::TeamGrantSet(c)) = req.command.clone() {
+        return grant_target(&c, offers, writers, req);
+    }
     let (agent, project) = match req.command.as_ref() {
         Some(C::TeamRoleSet(c)) => (c.agent.as_ref(), c.project_id.as_str()),
         Some(C::TeamUnbind(c)) => (c.agent.as_ref(), c.project_id.as_str()),
@@ -605,6 +643,72 @@ mod tests {
         assert_eq!(other_command.target_node, "n9");
     }
 
+    /// ADR-0155 slice 2 (t-2128 S5a): a grant goes to the one machine whose node-local board writes the project's team, when its leader
+    /// is that machine's agent and the machine agreed on `team.leader_give.v1`; an end goes to that machine; a project with no such
+    /// writer (shared) or two, and a machine that did not agree, take none.
+    #[test]
+    fn the_leaders_grant_goes_to_the_machine_that_writes_the_team() {
+        let grant = |leader: &str, target: &str| CommandRequest {
+            target_node: target.into(),
+            command: Some(C::TeamGrantSet(v1::TeamGrantSet {
+                project_id: "p".into(),
+                expected_team_version: 1,
+                change: Some(v1::team_grant_set::Change::Grant(v1::TeamGrant {
+                    leader: Some(v1::TeamAgentIdentity {
+                        node_id: leader.into(),
+                        agent_id: "a".into(),
+                        first_run_id: vec![1; 16],
+                    }),
+                    ..Default::default()
+                })),
+            })),
+            ..Default::default()
+        };
+        let end = || CommandRequest {
+            command: Some(C::TeamGrantSet(v1::TeamGrantSet {
+                project_id: "p".into(),
+                expected_team_version: 2,
+                change: Some(v1::team_grant_set::Change::End(true)),
+            })),
+            ..Default::default()
+        };
+        let offers = |node: &str, capability: &str| {
+            node == "n1" && capability == agora_protocol::handshake::TEAM_LEADER_GIVE_V1
+        };
+        let n1 = |_: &str| vec!["n1".to_string()];
+        let code = |e: Option<Error>| e.map(|e| e.code.as_str().to_string());
+        for target in ["", "n1"] {
+            let mut req = grant("n1", target);
+            assert_eq!(code(team_target(&mut req, offers, n1)), None);
+            assert_eq!(req.target_node, "n1");
+        }
+        let mut req = end();
+        assert_eq!(code(team_target(&mut req, offers, n1)), None);
+        assert_eq!(req.target_node, "n1");
+        // A leader on another machine, or a target that is not the writer.
+        for mut req in [grant("n2", ""), grant("n1", "n2")] {
+            assert_eq!(
+                code(team_target(&mut req, offers, n1)).as_deref(),
+                Some("protocol.invalid_message")
+            );
+        }
+        // No node-local writer (a shared project: the hub writes its team), two of them, or a writer that did not agree.
+        let missing = Some("protocol.capability_missing".to_string());
+        let none = |_: &str| Vec::new();
+        let two = |_: &str| vec!["n1".to_string(), "n2".to_string()];
+        let n2 = |_: &str| vec!["n2".to_string()];
+        assert_eq!(
+            code(team_target(&mut grant("n1", ""), offers, none)),
+            missing
+        );
+        assert_eq!(
+            code(team_target(&mut grant("n1", ""), offers, two)),
+            missing
+        );
+        assert_eq!(code(team_target(&mut grant("n2", ""), offers, n2)), missing);
+        assert_eq!(code(team_target(&mut end(), offers, n2)), missing);
+    }
+
     /// ADR-0156 slice 1 (t-2809): the quota commands are the unscoped owner's. A project's settings are the hub's own (refused with a
     /// target), and a quota group goes on to the machine it names.
     #[test]
@@ -707,10 +811,10 @@ mod tests {
         }
     }
 
-    /// ADR-0155 slice 2 (t-2128 schema step): the leader's grant is the unscoped owner's, and no writer takes it yet, with or without a
-    /// machine named.
+    /// ADR-0155 slice 2 (t-2128 S5a): the leader's grant is the unscoped owner's, forwarded to the machine that writes the project's team
+    /// ([`team_target`] picks it), with or without a machine named.
     #[test]
-    fn the_leaders_grant_is_the_owners_and_unavailable_until_a_writer_takes_it() {
+    fn the_leaders_grant_is_the_owners_and_goes_on_to_its_writer() {
         for change in [
             v1::team_grant_set::Change::Grant(v1::TeamGrant::default()),
             v1::team_grant_set::Change::End(true),
@@ -725,10 +829,7 @@ mod tests {
                     })),
                     ..Default::default()
                 };
-                assert_eq!(
-                    route(&who(Role::Owner), None, &req),
-                    Route::CapabilityMissing(agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
-                );
+                assert_eq!(route(&who(Role::Owner), None, &req), Route::Forward);
                 for role in [Role::Member, Role::Viewer] {
                     assert!(matches!(
                         route(&who(role), None, &req),

@@ -3122,8 +3122,10 @@ make it the only thing that gives a leader anything.
   version it saw per project, so an ended grant cannot come back (t-2128 review, C2).
 - **Error codes**: `team.not_leader`, `team.grant_expired`, `team.grant_refused` (`reason`: `policy`, `skip_permissions`, `version`,
   `signature`); `docs/specs/error-codes.md`.
-- **Built on a node's board** (t-2128 S2b): a node whose board writes the project takes `TeamGrantSet` on its own control socket (the
-  hub still refuses it, and nothing offers `team.leader_give.v1` yet). It takes a grant only for that project's folded id, made at the
+- **Built on a node's board** (t-2128 S2b, S5a): a node whose board writes teams offers `team.leader_give.v1`, and the hub forwards the
+  owner's `TeamGrantSet` to the one machine whose node-local board writes the project's team (a grant's leader must be that machine's
+  agent, otherwise `protocol.invalid_message` `field` `grant`); a project without such a writer (shared: the hub writes its team) or a
+  machine that did not agree takes none (`protocol.capability_missing` `team.leader_give.v1`) until the hub's own grants (t-2128 S7). It takes a grant only for that project's folded id, made at the
   next version, naming the leader as its ledger shows it (this node, the recorded first run, an agent of the project) bound to the run
   the supervisor runs it under now, with an owner device's signature (`protocol.invalid_message` `field` `grant` or `team_version`,
   `approval.signature_invalid` `approval_id` `team_grant`, `auth.forbidden` for a device that is not the owner's, `team.grant_expired`).
