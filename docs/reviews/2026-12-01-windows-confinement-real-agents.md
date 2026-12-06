@@ -219,3 +219,23 @@ The generated file read `[core]` with the two copies, then `[http] sslBackend = 
 Left, Windows only: other schannel programs (`System32` `curl`; by the same rule, not run here: PowerShell 7 and other .NET programs, and cargo where it uses schannel) cannot use HTTPS
 confined. Making them work needs a token without restricting SIDs, a change to ADR-0050's decision 1 that is not made here. Confined git
 trusts Git's CA bundle, not the Windows certificate store (`docs/security/threat-model.md`, T8).
+
+## 2026-12-06 `agora confinement prepare-folder` on `D:` (t-2858)
+
+Run by white/agent-73 with a debug build of `main` plus the change. The node was a scratch one: its home on `C:` under `%TEMP%`,
+`sandbox = worktree`, and the Windows switch on for that run only. The project was a scratch folder on `D:`, created there, so it had
+the drive's default ACL (`Authenticated Users` Modify) and the explicit sandbox entries another tool adds on this machine. A Shell agent
+was started each time.
+
+| Step | Result |
+| --- | --- |
+| A confined start before | Refused, `label_failed`, with the new words naming the command. `agora doctor` run in the folder listed `confined-folder-unlabelable` with the folder. |
+| `agora confinement prepare-folder <folder>` | It printed the old and the new DACL and where the old one was kept; the new one was `D:PAI` with the user, SYSTEM and Administrators. A second run said the folder already fits and changed nothing. |
+| A confined start after | It started. It wrote a file in the folder, and the folder carried the agent's own entry and the Low label while the agent ran. |
+| The agent stopped | The label and the agent's entry were gone. |
+| `--undo` | The folder got its own entries back exactly; the record was removed. A second `--undo` found no record. A confined start was refused again with `label_failed`. |
+
+What `--undo` gives back here is the same access in another layout. This folder's DACL had been rewritten by the other tool: its
+parent's entries were copied as its own, and inheritance was still on. With inheritance turned back on, its parent's inherited entries
+come back beside its own, so `icacls` lists those twice. A folder that took its parent's entries the usual way comes back exactly
+(`a_fitted_folder_takes_the_label_and_its_old_permissions_come_back_exactly`).

@@ -7,7 +7,7 @@ cli-usage =
       agora status
       agora down [--agents]
       agora service install|remove|status
-      agora confinement enable-namespaces [PROGRAM] | disable-namespaces
+      agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo]
       agora node run [--socket PATH] [--manifests DIR] [--project PATH]... [--data DIR] [--worktrees DIR] [--resume auto]
       agora node trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
       agora agent start KIND [--cwd PATH] [--worktree] [--project NAME] [--name NAME] [--setting ID=VALUE]... [--accept-project-id-change] [--socket PATH]
@@ -199,6 +199,7 @@ doctor-protected-path-reachable = Agents here could read this node's own files (
 doctor-sockets-profile = The sandbox profile on this machine refuses unix sockets agents were not given (the ssh-agent, the session bus, docker, tmux). A macOS developer measured this on a real Mac on 2026-11-17: the agent's own socket works, another socket is refused, and the name resolver works. Other system sockets (DNS in every tool, git over https, cargo, npm, Claude Code, Codex) have not been measured with real agents yet, so one that needs a socket the list does not name may fail; add it with `sandbox.sockets`.
 doctor-sockets-token = Agents confined on this machine reach only the pipes and unix sockets they were given (their own, and sockets in their worktree or in what `sandbox.sockets` lists): the confinement's restricted token refuses the rest, such as your own named pipes, Docker's pipe and an ssh-agent. Measured on a Windows machine on 2026-12-01. Not restricted: a pipe or socket another program opened to every user of this machine, and TCP to this machine (localhost).
 doctor-confined-powershell = A confined agent on this machine cannot start Windows PowerShell 5.1: it reads your user registry (HKCU), which a confined agent is not given. A confined Shell runs { $detail } instead. Measured on a Windows machine on 2026-12-03; PowerShell 7 (pwsh) is not measured.
+doctor-confined-folder-unlabelable = A confined agent cannot start in { $detail }: you may not change its label there (a data drive's default permissions, as on D:, leave that out), and Agora never gives itself that right. Run `agora confinement prepare-folder "{ $detail }"` once: it cuts the folder's permissions to you, SYSTEM and Administrators, and `--undo` puts them back.
 doctor-confined-shared-shm = Confined agents on this machine share /dev/shm (POSIX shared memory), which Chromium and Python's multiprocessing need: one confined agent can read or replace another's shared-memory objects there. Run agents that must not see each other as different users.
 doctor-confined-namespaces = Each confined agent gets a /dev/shm of its own here, and a terminal space of its own when it may make terminals.
 # K19: Linux without logind: no shutdown notice reaches the node.
@@ -1345,6 +1346,32 @@ doctor-trusted-alternates-unreadable = The node's trusted Git alternates registr
 cli-confinement-enabled = Wrote and loaded { $file }: it lets { $program } give each confined agent a user and mount namespace of its own, and changes nothing else. Confined agents get a /dev/shm of their own from the node's next start (restart it). After an update moves { $program }, run this again; `agora doctor` says when.
 cli-confinement-disabled = Removed Agora's AppArmor profile. Confined agents start as before from the node's next start.
 cli-confinement-none = There is no AppArmor profile of Agora's to remove.
+cli-confinement-folder-fits = { $path } already fits confined agents: nothing was changed.
+cli-confinement-folder-fitted = Changed the permissions of { $path } and of everything in it that takes them from it: only you, SYSTEM and Administrators may use it now (other accounts, such as Authenticated Users or Users, lose the access they had), and it no longer takes permissions from the folder above.
+    Before: { $before }
+    After: { $after }
+    What it had is kept in { $record }. `agora confinement prepare-folder "{ $path }" --undo` puts it back.
+cli-confinement-folder-restored = Gave { $path } (and everything in it that takes its permissions from it) back the permissions it had before `prepare-folder`. Now: { $after }
+cli-confinement-folder-still-refused = A confined start would still be refused at { $path }: { $reason ->
+        [label_failed] you may not change its label there.
+        [broad_write_grant] it lets every user write.
+       *[other] its permissions do not allow one.
+    } It has permissions of its own, which this command does not change: change them by hand, or run `agora confinement prepare-folder` for it too.
+cli-confinement-folder-record-unsaved = The record in { $record } could not be updated: look at that file before running --undo.
+cli-confinement-folder-refused = { $reason ->
+    [not_needed] Confined agents need no such step on this system: nothing was changed.
+    [not_folder] There is no folder at { $path }.
+    [is_link] { $path } is a link or a junction: name the folder itself. Nothing was changed.
+    [drive_root] { $path } is a drive's root, which every folder on the drive takes its permissions from: this command changes only a folder below it, such as a project's. Nothing was changed.
+    [profile_root] { $path } is your user profile or a folder holding it: those already fit confined agents, and their permissions stay as Windows set them. Nothing was changed.
+    [system_folder] { $path } is the Windows folder, Program Files or ProgramData, or a folder in them: Windows and the programs installed there need the permissions it has. Nothing was changed.
+    [other_profile] { $path } is in another user's profile (or Public): it is not yours to change. Nothing was changed.
+    [unreadable] The permissions of { $path }, or the record of what it had, could not be read. Nothing was changed.
+    [denied] The permissions of { $path } could not be changed: you may not change them (it is not yours), or a folder in it could not be reached. If it changed in part, `agora confinement prepare-folder "{ $path }" --undo` puts back what it had.
+    [no_record] `prepare-folder` has no record of changing { $path }, so there is nothing to put back.
+    [changed_since] The permissions of { $path } changed after `prepare-folder` fitted it, so they were left as they are, and its record is kept.
+   *[other] { $path } could not be changed.
+}
 cli-confinement-refused = { $reason ->
     [not_root] This step changes the system's AppArmor profiles, so it runs only as root: run it again with sudo.
     [not_linux] This step is for Linux only.

@@ -7,7 +7,7 @@ cli-usage =
       agora status
       agora down [--agents]
       agora service install|remove|status
-      agora confinement enable-namespaces [PROGRAM] | disable-namespaces
+      agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo]
       agora node run [--socket YOL] [--manifests DİZİN] [--project YOL]... [--data DİZİN] [--worktrees DİZİN] [--resume auto]
       agora node trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
       agora agent start TÜR [--cwd YOL] [--worktree] [--project AD] [--name AD] [--setting KİMLİK=DEĞER]... [--accept-project-id-change] [--socket YOL]
@@ -195,6 +195,7 @@ doctor-protected-path-reachable = Buradaki ajanlar bu düğümün kendi dosyalar
 doctor-sockets-profile = Bu makinedeki korumalı alan profili, ajanlara verilmemiş unix soketlerini (ssh-agent, oturum veri yolu, docker, tmux) reddedecek şekilde ayarlıdır. Bir macOS geliştiricisi bunu 17.11.2026'da gerçek bir Mac'te ölçtü: ajanın kendi soketi çalışır, başka bir soket reddedilir ve ad çözücü çalışır. Diğer sistem soketleri (her araçta DNS, https üzerinden git, cargo, npm, Claude Code, Codex) gerçek ajanlarla henüz ölçülmedi; listede adı geçmeyen bir sokete ihtiyaç duyan araç çalışmayabilir, onu `sandbox.sockets` ile ekleyin.
 doctor-sockets-token = Bu makinede korumalı çalışan ajanlar yalnızca kendilerine verilen kanallara ve unix soketlerine ulaşır (kendi kanalları, çalışma ağaçlarındaki soketler ve `sandbox.sockets` ile verilenler): korumanın kısıtlı belirteci geri kalanı, örneğin sizin adlandırılmış kanallarınızı, Docker'ın kanalını ve bir ssh-agent'ı reddeder. 01.12.2026'da bir Windows makinesinde ölçüldü. Kısıtlanmayanlar: başka bir programın bu makinenin tüm kullanıcılarına açtığı bir kanal veya soket ve bu makineye TCP (localhost).
 doctor-confined-powershell = Bu makinede korumalı çalışan bir ajan Windows PowerShell 5.1'i başlatamaz: PowerShell kullanıcı kayıt defterinizi (HKCU) okur ve korumalı bir ajana bu izin verilmez. Korumalı bir Kabuk bunun yerine { $detail } çalıştırır. 03.12.2026'da bir Windows makinesinde ölçüldü; PowerShell 7 (pwsh) ölçülmedi.
+doctor-confined-folder-unlabelable = Kısıtlı bir ajan { $detail } içinde başlayamaz: orada etiketini değiştiremezsiniz (D: gibi bir veri sürücüsünün varsayılan izinleri bunu vermez) ve Agora bu hakkı kendine hiçbir zaman vermez. Bir kez `agora confinement prepare-folder "{ $detail }"` çalıştırın: klasörün izinlerini size, SYSTEM ve Administrators'a indirir; `--undo` onları geri getirir.
 doctor-confined-shared-shm = Bu makinedeki kısıtlı ajanlar /dev/shm'yi (POSIX paylaşımlı bellek) paylaşıyor; Chromium ve Python'un multiprocessing modülü buna ihtiyaç duyar. Bir kısıtlı ajan, başka birinin oradaki paylaşımlı bellek nesnelerini okuyabilir ya da değiştirebilir. Birbirini görmemesi gereken ajanları farklı kullanıcılar olarak çalıştırın.
 doctor-confined-namespaces = Burada her kısıtlı ajan kendine ait bir /dev/shm alıyor; terminal açabiliyorsa kendine ait bir terminal alanı da.
 # K19: needs a native read.
@@ -1323,6 +1324,32 @@ doctor-trusted-alternates-unreadable = Düğümün güvenilen Git nesne depolar�
 cli-confinement-enabled = { $file } yazıldı ve yüklendi: { $program } programının her kısıtlı ajana kendine ait bir kullanıcı ve bağlama ad alanı vermesine izin veriyor, başka hiçbir şeyi değiştirmiyor. Kısıtlı ajanlar düğümün bir sonraki başlangıcından itibaren kendilerine ait bir /dev/shm alır (düğümü yeniden başlatın). Bir güncelleme { $program } programını taşırsa bunu yeniden çalıştırın; `agora doctor` ne zaman gerektiğini söyler.
 cli-confinement-disabled = Agora'nın AppArmor profili kaldırıldı. Kısıtlı ajanlar düğümün bir sonraki başlangıcından itibaren eskisi gibi başlar.
 cli-confinement-none = Kaldırılacak bir Agora AppArmor profili yok.
+cli-confinement-folder-fits = { $path } kısıtlı ajanlara zaten uygun: hiçbir şey değiştirilmedi.
+cli-confinement-folder-fitted = { $path } klasörünün ve içinde izinlerini ondan alan her şeyin izinleri değiştirildi: artık yalnızca siz, SYSTEM ve Administrators kullanabilir (Authenticated Users ya da Users gibi diğer hesaplar sahip oldukları erişimi kaybeder) ve klasör izinlerini üstündeki klasörden almıyor.
+    Önce: { $before }
+    Sonra: { $after }
+    Önceki hali { $record } dosyasında tutuluyor. `agora confinement prepare-folder "{ $path }" --undo` onu geri getirir.
+cli-confinement-folder-restored = { $path } klasörüne (ve içinde izinlerini ondan alan her şeye) `prepare-folder` öncesindeki izinleri geri verildi. Şimdi: { $after }
+cli-confinement-folder-still-refused = Kısıtlı bir başlangıç { $path } yolunda yine reddedilir: { $reason ->
+        [label_failed] orada etiketini değiştiremezsiniz.
+        [broad_write_grant] her kullanıcının yazmasına izin veriyor.
+       *[other] izinleri buna izin vermiyor.
+    } Bu yolun kendine ait izinleri var ve bu komut onları değiştirmez: onları elle değiştirin ya da onun için de `agora confinement prepare-folder` çalıştırın.
+cli-confinement-folder-record-unsaved = { $record } dosyasındaki kayıt güncellenemedi: --undo çalıştırmadan önce bu dosyaya bakın.
+cli-confinement-folder-refused = { $reason ->
+    [not_needed] Bu sistemde kısıtlı ajanlar böyle bir adıma ihtiyaç duymaz: hiçbir şey değiştirilmedi.
+    [not_folder] { $path } yolunda bir klasör yok.
+    [is_link] { $path } bir bağlantı ya da bağlantı noktası (junction): klasörün kendisini verin. Hiçbir şey değiştirilmedi.
+    [drive_root] { $path } bir sürücünün kökü ve sürücüdeki her klasör izinlerini ondan alır: bu komut yalnızca altındaki bir klasörü, örneğin bir projeninkini değiştirir. Hiçbir şey değiştirilmedi.
+    [profile_root] { $path } kullanıcı profiliniz ya da onu içeren bir klasör: bunlar kısıtlı ajanlara zaten uygun ve izinleri Windows'un verdiği gibi kalır. Hiçbir şey değiştirilmedi.
+    [system_folder] { $path } Windows klasörü, Program Files ya da ProgramData veya bunların içindeki bir klasör: Windows ve oraya kurulan programlar sahip olduğu izinlere ihtiyaç duyar. Hiçbir şey değiştirilmedi.
+    [other_profile] { $path } başka bir kullanıcının profilinde (ya da Public içinde): değiştirmek size düşmez. Hiçbir şey değiştirilmedi.
+    [unreadable] { $path } klasörünün izinleri ya da önceki halinin kaydı okunamadı. Hiçbir şey değiştirilmedi.
+    [denied] { $path } klasörünün izinleri değiştirilemedi: onları değiştiremezsiniz (klasör sizin değil) ya da içindeki bir klasöre ulaşılamadı. Bir kısmı değiştiyse `agora confinement prepare-folder "{ $path }" --undo` önceki halini geri getirir.
+    [no_record] `prepare-folder` komutunun { $path } klasörünü değiştirdiğine dair bir kaydı yok, bu yüzden geri getirilecek bir şey yok.
+    [changed_since] { $path } klasörünün izinleri `prepare-folder` onu uygun hale getirdikten sonra değişti, bu yüzden oldukları gibi bırakıldı ve kaydı tutuluyor.
+   *[other] { $path } değiştirilemedi.
+}
 cli-confinement-refused = { $reason ->
     [not_root] Bu adım sistemin AppArmor profillerini değiştirir, bu yüzden yalnızca root olarak çalışır: sudo ile yeniden çalıştırın.
     [not_linux] Bu adım yalnızca Linux içindir.

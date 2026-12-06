@@ -142,6 +142,34 @@ without restricting SIDs would, which this ADR's decision 1 rules out. What is d
 (ADR-0078's 2026-12-06 note). Tools with their own TLS (Bun's, Node's, Python's, rustls) are not affected. Other schannel tools cannot
 use HTTPS confined; changing that is a decision on the token, not made here.
 
+**Note, 2026-12-06 (t-2858, white/agent-73): `agora confinement prepare-folder`.** Amendment B's decision 2 stays: Agora never changes
+a folder's ACL by itself (`SELF_GRANT_WRITE_OWNER = false`). The maintainer, 2026-12-05 ("evet aynen öyle kanka", recorded in
+`docs/backlog/decisions.md`): the `label_failed` refusal and `agora doctor` name the fix, and an explicit command fits one folder when
+the person runs it.
+- `agora confinement prepare-folder <path>` (`crates/agora-platform/src/prepfolder.rs`, Windows code in `winconfine.rs`) gives the
+  folder a protected DACL: full control for the user, SYSTEM and Administrators, inherited below. That is the layout t-799 measured to
+  work. The system propagates it to everything that inherits.
+  - It refuses a drive's root, the user's profile or a folder holding it, another user's profile (anything in the profiles folder
+    outside one's own, `Public` too), the Windows folder, Program Files (both) and ProgramData or a folder in them, a link or junction,
+    and anything not a folder. The profile is the one the process's token names (`GetUserProfileDirectoryW`), never `%USERPROFILE%`.
+  - A folder the confined start's own walk (`broad_writer_below`) already accepts is left unchanged. After the change the same walk runs
+    again, and a folder below with entries of its own that is still refused is named, not passed over.
+  - Before anything changes, the folder's DACL (SDDL) is written to `<node home>/confinement/prepared-folders`. Confined agents are not
+    given that folder.
+- `--undo` sets the recorded DACL back.
+  - It refuses a folder whose DACL changed since the fit (`changed_since`).
+  - A folder that took its parent's entries the usual way comes back exactly.
+  - A folder another tool had rewritten (on WHITE's `D:`, its parent's entries copied as its own, inheritance on) gets back its own
+    entries and its protection. Turning inheritance back on adds its parent's entries again: the same access in another layout.
+    `SetFileSecurityW` could not write the old layout back, since it drops the auto-inherited flag or marks the DACL protected
+    (measured).
+- **Measured on WHITE** with a scratch node (`sandbox = worktree`, the switch for that run only) and a scratch project on `D:`:
+  1. A confined Shell was refused with `label_failed`, and `agora doctor` in the folder said `confined-folder-unlabelable`.
+  2. After the command, a confined Shell started there, wrote a file, and the folder carried the agent's entry and the Low label.
+  3. After the agent stopped, the label was gone.
+  4. `--undo` gave back the folder's own entries, and the refusal returned.
+- No new protocol message or parameter: the refusal's words changed, and `confined-folder-unlabelable` is a new doctor check.
+
 ## Revised decision
 
 The review is right: a Low integrity level only protects objects labelled higher, so it is not a path allowlist. This revision

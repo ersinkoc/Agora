@@ -1220,6 +1220,245 @@ pub(crate) fn preflight(sandbox: &Sandbox) -> Result<(), (PathBuf, SandboxRefusa
     Ok(())
 }
 
+/// t-2858: what a confined start would refuse at or below the folder `path`, by the same walk [`preflight`] runs for a write grant
+/// (without the hard-link check, which only an agent's worktree gets). `None`: it fits. A tree whose permissions cannot be read is
+/// refused as `preflight` refuses it.
+pub(crate) fn folder_refusal(path: &Path) -> Option<(PathBuf, SandboxRefusal)> {
+    broad_writer_below(path, false)
+        .unwrap_or_else(|_| Some((path.to_path_buf(), SandboxRefusal::BroadWriteGrant)))
+}
+
+/// t-2858, for `agora doctor`: whether a confined start would refuse the folder `path` itself for its label (`label_failed`): this
+/// user may not change its owner and label there, and Agora gives itself no such right ([`SELF_GRANT_WRITE_OWNER`]).
+pub(crate) fn label_refused_here(path: &Path) -> bool {
+    !self_grant_enabled() && plain_folder(path) && !may_write_owner(path)
+}
+
+/// t-2858: the folders `agora confinement prepare-folder` never changes, as this system names them. This user's profile comes from the
+/// process's own token (`GetUserProfileDirectoryW`), never from `%USERPROFILE%`, which a caller can point anywhere. Each is resolved and
+/// spelled plainly when it exists. One the system does not name is left out (the check still refuses the others).
+pub(crate) fn kept_places() -> crate::KeptPlaces {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::UI::Shell::{
+        GetProfilesDirectoryW, GetUserProfileDirectoryW, SHGetFolderPathW, CSIDL_COMMON_APPDATA,
+        CSIDL_PROGRAM_FILES, CSIDL_PROGRAM_FILESX86, CSIDL_WINDOWS,
+    };
+    fn plain(buf: &[u16]) -> Option<PathBuf> {
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        (n > 0).then(|| {
+            let p = PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
+            crate::canonicalize_plain(&p).unwrap_or(p)
+        })
+    }
+    // A buffer filled by a call that says how long it must be (`len`, in characters with the NUL).
+    fn sized(call: impl Fn(*mut u16, &mut u32) -> bool) -> Option<PathBuf> {
+        let mut len = 0u32;
+        call(null_mut(), &mut len);
+        if len == 0 || len > 32_768 {
+            return None;
+        }
+        let mut buf = vec![0u16; len as usize];
+        call(buf.as_mut_ptr(), &mut len)
+            .then(|| plain(&buf))
+            .flatten()
+    }
+    let profile = (|| {
+        let mut token: HANDLE = null_mut();
+        // SAFETY: this process's own token, queried only and closed by `Token`.
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+            return None;
+        }
+        let token = Token(token);
+        // SAFETY: a valid token; the buffer is `len` characters long, or null to ask for the length.
+        sized(|buf, len| unsafe { GetUserProfileDirectoryW(token.0, buf, len) } != 0)
+    })();
+    // SAFETY: the buffer is `len` characters long, or null to ask for the length.
+    let profiles = sized(|buf, len| unsafe { GetProfilesDirectoryW(buf, len) } != 0);
+    let system = [
+        CSIDL_WINDOWS,
+        CSIDL_PROGRAM_FILES,
+        CSIDL_PROGRAM_FILESX86,
+        CSIDL_COMMON_APPDATA,
+    ]
+    .into_iter()
+    .filter_map(|csidl| {
+        let mut buf = [0u16; 260];
+        // SAFETY: a MAX_PATH buffer, as the call requires; no window, the folder as it is now (`SHGFP_TYPE_CURRENT`, 0).
+        let hr =
+            unsafe { SHGetFolderPathW(null_mut(), csidl as i32, null_mut(), 0, buf.as_mut_ptr()) };
+        (hr == 0).then(|| plain(&buf)).flatten()
+    })
+    .collect();
+    crate::KeptPlaces {
+        profile,
+        profiles,
+        system,
+    }
+}
+
+/// t-2858: whether `path` is a folder of its own: not a link, a junction or any other reparse point (never followed: the ACL that
+/// `agora confinement prepare-folder` changes is the named folder's, not a link target's).
+pub(crate) fn plain_folder(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !is_reparse(&m))
+}
+
+/// t-2858: the DACL `agora confinement prepare-folder` gives a folder, as SDDL: full control for the user `user` (a SID string),
+/// SYSTEM and Administrators, inherited by everything below, nothing inherited from above. The layout measured on WHITE (t-799):
+/// a folder cut to these three can be labelled for confined agents, where a data volume's default ACL cannot (`label_failed`).
+pub(crate) fn fitted_dacl(user: &str) -> String {
+    format!("D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+}
+
+/// t-2858: `path`'s DACL as SDDL (`D:` and its flags: `P` when nothing is inherited from above).
+pub(crate) fn folder_dacl(path: &Path) -> io::Result<String> {
+    use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
+    let name = wide(path.as_os_str());
+    let mut descriptor = null_mut();
+    // SAFETY: a NUL-terminated path; `descriptor` receives memory freed below.
+    let err = unsafe {
+        GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut descriptor,
+        )
+    };
+    if err != 0 {
+        return Err(io::Error::from_raw_os_error(err as i32));
+    }
+    let mut text: windows_sys::core::PWSTR = null_mut();
+    // SAFETY: a descriptor from the call above; `text` receives a LocalAlloc'd NUL-terminated string.
+    let ok = unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut text,
+            null_mut(),
+        )
+    };
+    let result = if ok == 0 {
+        Err(last_error())
+    } else {
+        // SAFETY: a NUL-terminated string the call allocated.
+        let len = (0..).take_while(|&i| unsafe { *text.add(i) } != 0).count();
+        // SAFETY: `len` characters were just counted at `text`.
+        let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) });
+        Ok(s)
+    };
+    // SAFETY: both were allocated by the calls above and are freed once.
+    unsafe {
+        if !text.is_null() {
+            LocalFree(text.cast());
+        }
+        LocalFree(descriptor);
+    }
+    result
+}
+
+/// t-2858: gives the folder `path` the DACL `sddl` describes, as `agora confinement prepare-folder` asks (and its `--undo`). A
+/// protected DACL (`D:P`) is set as it is. Otherwise its inherited entries are dropped and inheritance is turned back on, so the folder
+/// gets again what its parent gives it, with its own entries as they were. A folder that took its parent's entries the usual way comes
+/// back exactly; one whose DACL another tool rewrote (its parent's entries copied as its own, seen on WHITE's `D:`) comes back with its
+/// own entries and its parent's inherited ones both, the same access in another layout. Either way the change reaches everything below
+/// that inherits (the system propagates it). A link or junction at `path` is refused, never followed.
+pub(crate) fn set_folder_dacl(path: &Path, sddl: &str) -> io::Result<()> {
+    use windows_sys::Win32::Security::{
+        DeleteAce, GetSecurityDescriptorDacl, INHERITED_ACE, PROTECTED_DACL_SECURITY_INFORMATION,
+        SE_DACL_PROTECTED, UNPROTECTED_DACL_SECURITY_INFORMATION,
+    };
+    // Checked again right before the change. `SetNamedSecurityInfoW` opens the folder by name, so a junction swapped in between would be
+    // followed for the top folder only (it never follows one below, measured). The person runs this on a folder of their own, whose parent
+    // no confined agent is given.
+    if !plain_folder(path) {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    let text = wide(std::ffi::OsStr::new(sddl));
+    let mut descriptor = null_mut();
+    // SAFETY: a NUL-terminated string; `descriptor` receives a LocalAlloc'd descriptor, freed below.
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            text.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            null_mut(),
+        )
+    } == 0
+    {
+        return Err(last_error());
+    }
+    let set = || -> io::Result<()> {
+        let (mut present, mut defaulted) = (0, 0);
+        let mut dacl: *mut ACL = null_mut();
+        // SAFETY: a valid descriptor; the DACL pointer points into it.
+        if unsafe { GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted) }
+            == 0
+        {
+            return Err(last_error());
+        }
+        if present == 0 {
+            return Err(io::Error::from(io::ErrorKind::InvalidData));
+        }
+        let (mut control, mut revision) = (0u16, 0u32);
+        // SAFETY: a valid descriptor and two out values.
+        if unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) } == 0 {
+            return Err(last_error());
+        }
+        let protected = control & SE_DACL_PROTECTED != 0;
+        if !protected && !dacl.is_null() {
+            // Windows 11 drops them itself when inheritance is turned back on (measured on WHITE); they are dropped here too, so the
+            // folder's own entries are only the ones it had, whatever a system version does with inherited ones passed in.
+            // SAFETY: a valid ACL inside the descriptor this function owns; entries are read, then removed from the last.
+            let count = u32::from(unsafe { (*dacl).AceCount });
+            for i in (0..count).rev() {
+                let mut ace = null_mut();
+                // SAFETY: `i` is below the entry count.
+                if unsafe { GetAce(dacl, i, &mut ace) } == 0 {
+                    return Err(last_error());
+                }
+                // SAFETY: every entry starts with an ACE_HEADER.
+                let flags = u32::from(unsafe { (*(ace as *const ACE_HEADER)).AceFlags });
+                // SAFETY: `i` is below the entry count; removing it shifts only the entries after it, already read.
+                if flags & INHERITED_ACE != 0 && unsafe { DeleteAce(dacl, i) } == 0 {
+                    return Err(last_error());
+                }
+            }
+        }
+        let info = DACL_SECURITY_INFORMATION
+            | if protected {
+                PROTECTED_DACL_SECURITY_INFORMATION
+            } else {
+                UNPROTECTED_DACL_SECURITY_INFORMATION
+            };
+        let name = wide(path.as_os_str());
+        // SAFETY: a NUL-terminated path and an ACL (or none: a null DACL, as recorded) that outlives the call.
+        let err = unsafe {
+            SetNamedSecurityInfoW(
+                name.as_ptr().cast_mut(),
+                SE_FILE_OBJECT,
+                info,
+                null_mut(),
+                null_mut(),
+                dacl,
+                null(),
+            )
+        };
+        if err == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::from_raw_os_error(err as i32))
+        }
+    };
+    let result = set();
+    // SAFETY: allocated by ConvertStringSecurityDescriptorToSecurityDescriptorW and freed once.
+    unsafe { LocalFree(descriptor) };
+    result
+}
+
 /// Serializes every decision about a shared folder's label (planning and labelling at start, removal at stop and in recovery) across
 /// all nodes of this user: otherwise an agent ending while another starts in the same folder can remove a label the starting agent
 /// has just counted on.
@@ -2957,6 +3196,138 @@ mod tests {
         assert!(ledger_files.is_empty(), "ledgers left: {ledger_files:?}");
         assert!(nothing_to_undo);
         assert!(removing_fails, "this folder should not be labelable");
+    }
+
+    /// t-2858: `agora confinement prepare-folder`'s change. A folder that inherits a data volume's kind of ACL (Modify, no
+    /// `WRITE_OWNER`) is refused (`label_failed`); cut to the user, SYSTEM and Administrators it fits and takes the Low label; and the
+    /// recorded DACL puts back exactly what it and the folder below it had, inherited entries as inherited ones.
+    #[test]
+    fn a_fitted_folder_takes_the_label_and_its_old_permissions_come_back_exactly() {
+        let root = scratch("prepare-folder");
+        let parent = root.join("volume");
+        let work = parent.join("work");
+        let sub = work.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("f.txt"), "x").unwrap();
+        unlabelable(&parent);
+        if may_write_owner(&work) {
+            eprintln!("skipped: this account may set labels on every folder");
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        let file = sub.join("f.txt");
+        let before = [&work, &sub, &file].map(|p| folder_dacl(p).unwrap());
+        let refused_before = folder_refusal(&work).map(|(_, why)| why);
+        let here_before = label_refused_here(&work);
+
+        let user = current_user_sid_text().unwrap();
+        set_folder_dacl(&work, &fitted_dacl(&user)).unwrap();
+        let fitted = folder_dacl(&work).unwrap();
+        let fitted_sub = folder_dacl(&sub).unwrap();
+        let refused_fitted = folder_refusal(&work);
+        let here_fitted = label_refused_here(&work);
+        let labelled = set_low_label(&work, true).is_ok() && set_low_label(&work, false).is_ok();
+
+        set_folder_dacl(&work, &before[0]).unwrap();
+        let after = [&work, &sub, &file].map(|p| folder_dacl(p).unwrap());
+        let refused_after = folder_refusal(&work).map(|(_, why)| why);
+        // A link at the folder's place is never followed.
+        let link = root.join("link");
+        let linked = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&work)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        let through_link = set_folder_dacl(&link, &fitted_dacl(&user)).is_err();
+        let work_after_link = folder_dacl(&work).unwrap();
+        let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(before[0].starts_with("D:AI("), "inherits: {}", before[0]);
+        assert_eq!(refused_before, Some(SandboxRefusal::LabelFailed));
+        assert!(here_before);
+        assert!(fitted.starts_with("D:P"), "{fitted}");
+        assert!(
+            !fitted.contains("ID;"),
+            "nothing inherited from above: {fitted}"
+        );
+        assert!(fitted_sub.contains(&user), "{fitted_sub}");
+        assert_eq!(refused_fitted, None);
+        assert!(!here_fitted);
+        assert!(labelled, "a fitted folder takes the Low label");
+        assert_eq!(
+            after, before,
+            "the folder, the one below it and a file: as they were"
+        );
+        assert_eq!(refused_after, Some(SandboxRefusal::LabelFailed));
+        assert!(linked, "mklink /J");
+        assert!(through_link, "a junction is refused, not followed");
+        assert_eq!(work_after_link, before[0]);
+    }
+
+    /// t-2858 review F1: the system names its own folders, and each is refused (read only: no folder is changed, and the user's profile
+    /// is not looked at here).
+    #[test]
+    fn the_system_s_own_folders_are_named_and_refused() {
+        let kept = kept_places();
+        assert!(kept.system.len() >= 3, "{:?}", kept.system);
+        for s in &kept.system {
+            assert!(s.is_dir(), "{s:?}");
+            assert!(!s.to_string_lossy().starts_with(r"\\?\"), "{s:?}");
+            assert_eq!(
+                crate::prepare_refused_place(&s.join("x"), &kept),
+                Some(crate::PrepareRefusal::SystemFolder),
+                "{s:?}"
+            );
+        }
+        let windows = std::env::var_os("SystemRoot").map(PathBuf::from);
+        assert!(windows.is_some_and(|w| kept.system.iter().any(|s| crate::same_path_text(s, &w))));
+        let profiles = kept.profiles.clone().unwrap();
+        assert!(profiles.is_dir());
+        assert_eq!(
+            crate::prepare_refused_place(&profiles.join("someone-else"), &kept),
+            Some(crate::PrepareRefusal::OtherProfile)
+        );
+    }
+
+    /// t-2858: a folder whose DACL another tool rewrote (seen on WHITE's `D:`: its own entries only, inheritance on) gets its own
+    /// entries back as they were and stays open to its parent; what is below it comes back exactly.
+    #[test]
+    fn a_rewritten_folder_gets_its_own_entries_back() {
+        fn own(sddl: &str) -> Vec<String> {
+            sddl.split('(')
+                .skip(1)
+                .map(|a| a.trim_end_matches(')').to_string())
+                .filter(|a| !a.split(';').nth(1).is_some_and(|f| f.contains("ID")))
+                .collect()
+        }
+        let root = scratch("prepare-rewritten");
+        let parent = root.join("volume");
+        let work = parent.join("work");
+        let sub = work.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        unlabelable(&parent);
+        let user = current_user_sid_text().unwrap();
+        // Its parent's entries copied as its own, inheritance still on: `/inheritance:d` makes such a folder.
+        icacls(&[&work.to_string_lossy(), "/inheritance:d"]);
+        icacls(&[&work.to_string_lossy(), "/inheritance:e"]);
+        let before = folder_dacl(&work).unwrap();
+        let before_sub = folder_dacl(&sub).unwrap();
+        set_folder_dacl(&work, &fitted_dacl(&user)).unwrap();
+        set_folder_dacl(&work, &before).unwrap();
+        let after = folder_dacl(&work).unwrap();
+        let after_sub = folder_dacl(&sub).unwrap();
+        let refused = folder_refusal(&work).map(|(_, why)| why);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(!own(&before).is_empty(), "{before}");
+        assert_eq!(own(&after), own(&before), "{before} -> {after}");
+        assert!(
+            !after.starts_with("D:P"),
+            "still open to its parent: {after}"
+        );
+        assert_eq!(after_sub, before_sub);
+        assert_eq!(refused, Some(SandboxRefusal::LabelFailed));
     }
 
     /// Re-review of #273, 4: a change that went through and still failed the start (the label is on, then an error) is taken back,

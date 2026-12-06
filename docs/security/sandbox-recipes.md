@@ -314,8 +314,14 @@ What differs from macOS and Linux:
 - **On a data volume** (`D:` with the default ACL) the user may change a folder's permissions but not its label, so the start is refused
   with `reason = label_failed`. The node checks every file and folder of the allowed folders for this (and for broad write entries) before it
   changes anything, so a refusal found there changes nothing. Should labelling still fail later, the entries already added are taken back
-  before the error is returned, which takes as long as adding them did. Give your own account Full control of the checkout
-  (`icacls <folder> /grant "%USERNAME%:(OI)(CI)F"`), or keep the checkout under your profile.
+  before the error is returned, which takes as long as adding them did. Agora never changes the folder's permissions by itself (ADR-0050
+  Amendment B, decision 2): run `agora confinement prepare-folder <folder>` once for the checkout (t-2858). It cuts the folder's
+  permissions to you, SYSTEM and Administrators, inherited by everything below, prints what it had and what it has now, and keeps what
+  it had in the node's home; `agora confinement prepare-folder <folder> --undo` puts that back. It refuses a drive's root, your profile
+  and the folders holding it, another user's profile, the Windows folder, Program Files and ProgramData, and a link, and changes
+  nothing on a folder that already fits. Folders made before by some tools keep entries of their own (seen on a `D:` where another
+  tool's sandbox writes them), so one below may still be refused: the command names it, and running it for that folder too fits it.
+  `agora doctor`, run in the folder, says when this is needed. Or keep the checkout under your profile.
 - **Every listed folder costs time at every agent start and stop**: the node adds an inheritable entry (and, for writable folders, a label) that
   Windows writes to every file below, then removes. Measured: a clone of this repository (about 1,200 files) starts in about 5 s; `~\.rustup`
   (about 100,000 files) in `sandbox.read` adds 20–30 s. List the narrowest folder that works, never a whole cache.

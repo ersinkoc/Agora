@@ -49,6 +49,9 @@ windows-sys = { version = "0.61", features = [
   # t-817 (b): a confined agent's entries on its window station and desktop (`winconfine::WindowObject`).
   "Win32_System_StationsAndDesktops",
   "Win32_System_Threading",
+  # t-2858: the folders `agora confinement prepare-folder` never changes (the Windows folder, Program Files, ProgramData, the
+  # profiles folder, this user's profile from its token): `SHGetFolderPathW` and `GetProfilesDirectoryW`.
+  "Win32_UI_Shell",
   # The session-end window and its message loop (shutdown safety: WM_QUERYENDSESSION / WM_ENDSESSION reach only a process with a window).
   "Win32_UI_WindowsAndMessaging",
 ] }

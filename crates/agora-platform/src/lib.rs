@@ -14,6 +14,11 @@ pub mod firewall;
 pub use confined::{
     not_confined, portable_component, valid_component, ConfinedDir, Entry, EntryKind, NotConfined,
 };
+mod prepfolder;
+pub use prepfolder::{
+    confined_folder_state, fit_confined_folder, folder_label_refused, kept_places,
+    prepare_refused_place, restore_confined_folder, FolderState, KeptPlaces, PrepareRefusal,
+};
 mod held;
 #[cfg(not(unix))]
 mod nohold;

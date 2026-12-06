@@ -383,6 +383,8 @@ pub(crate) struct Opts {
     old: bool,
     /// `agora down --agents`: also stops the agents the terminal holder keeps running (ADR-0079).
     agents: bool,
+    /// t-2858: `agora confinement prepare-folder PATH --undo` puts back what the folder had.
+    undo: bool,
     refuse_return: bool,
     /// `agora hub run --metrics`: the hub answers `GET /api/metrics` (owner only).
     metrics: bool,
@@ -485,6 +487,7 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--expires" => o.expires = Some(parse_uint(it.next()?)?),
             "--old" => o.old = true,
             "--agents" => o.agents = true,
+            "--undo" => o.undo = true,
             "--refuse-return" => o.refuse_return = true,
             "--unsigned" => o.unsigned = true,
             "--allow-unlinked" => o.allow_unlinked = true,
@@ -653,6 +656,10 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
                 confinementcmd::confinement(say, op, o.positional.first().map(String::as_str))
             })
         }
+        // t-2858 (ADR-0050 Amendment B, decision 2): the person fits one folder for confined agents on purpose (Windows).
+        ["confinement", "prepare-folder"] => Box::new(|say, o| {
+            confinementcmd::prepare_folder(say, o.positional.first().map(String::as_str), o.undo)
+        }),
         ["node", "run"] => Box::new(node_run),
         // ADR-0065: the owner's switch for new machines, and a new machine asking to join.
         ["pair", op @ ("open" | "close" | "status")] => {
@@ -885,6 +892,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("sockets-profile", _) => key!("doctor-sockets-profile"),
         ("sockets-token", _) => key!("doctor-sockets-token"),
         ("confined-powershell", _) => key!("doctor-confined-powershell"),
+        ("confined-folder-unlabelable", _) => key!("doctor-confined-folder-unlabelable"),
         ("confined-shared-shm", _) => key!("doctor-confined-shared-shm"),
         ("shutdown-notice-missing", _) => key!("doctor-shutdown-notice-missing"),
         ("show-secret", _) => key!("doctor-show-secret"),

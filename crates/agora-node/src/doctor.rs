@@ -25,6 +25,20 @@ pub struct Check {
     pub args: Vec<(&'static str, String)>,
 }
 
+/// t-2858: `confined-folder-unlabelable` (detail: the folder) when a confined start in `folder` would be refused for its label
+/// (`label_failed`): this user may not change its owner and label (a data volume's default ACL, such as `D:`'s), and Agora never
+/// gives itself that right. Checked on the folder itself, not its whole tree; nothing off Windows.
+fn unlabelable_folder_check(folder: Option<&Path>) -> Option<Check> {
+    let folder = folder?;
+    agora_platform::folder_label_refused(folder).then(|| {
+        check(
+            "confined-folder-unlabelable",
+            Status::Warn,
+            folder.display().to_string(),
+        )
+    })
+}
+
 fn check(id: &'static str, status: Status, detail: impl Into<String>) -> Check {
     Check {
         id,
@@ -281,6 +295,11 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         out.extend(socket_checks(&sandbox));
         out.extend(namespaces_check(std::env::consts::OS, namespaces));
         out.extend(shm_check(namespaces));
+        // t-2858: the folder the doctor runs in (normally the project's), when a confined start there would be refused for its label
+        // (`label_failed`, a data volume's default ACL): the one command that fits it, `agora confinement prepare-folder`.
+        out.extend(unlabelable_folder_check(
+            std::env::current_dir().ok().as_deref(),
+        ));
         // t-817: Windows PowerShell 5.1 does not start confined (it reads the user's registry hive, which a confined agent is not
         // given), so the doctor says which shell a confined Shell runs instead (`%ComSpec%`, normally `cmd`).
         if std::env::consts::OS == "windows" {
