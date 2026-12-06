@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import type { ApprovalModel, BoardModel, MessageModel } from '../net/view';
-import { CHANGE_WINDOW_MS, campusChanges, diffChanges, mergeChanges, messageChanges, officeSnapshot, seedChanges } from './changes';
+import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, messageChanges, officeSnapshot, seedChanges } from './changes';
 
 const agent = (id: string, state: AgentTileModel['state'], since: number): AgentTileModel =>
   ({ id, name: id, machine: 'm', workspace: '/w', state, accent: '', preview: '', since });
@@ -85,5 +85,26 @@ describe('the Office change feed', () => {
       from: 'alpha', to: 'beta', text: 'first line' }]);
     const state = { key: 'state:m/c:idle:5', kind: 'state' as const, atMs: now - 60_000, agentId: 'm/c', state: 'idle' as const };
     expect(campusChanges([state], [message(now - 120_000, 'hi')], now).map((change) => change.kind)).toEqual(['state', 'message']);
+  });
+});
+
+// Audit round 3: a message in "Just now" is cut after a word, with an ellipsis, never inside a character.
+describe('clipText', () => {
+  it('keeps a short text whole', () => {
+    expect(clipText('Good catch.', 80)).toBe('Good catch.');
+    expect(clipText('x'.repeat(80), 80)).toBe('x'.repeat(80));
+  });
+  it('cuts after the last word that fits, with an ellipsis, within the bound', () => {
+    const text = 'Yes - I will read it after the install guide update. The quota numbers differ from the spec.';
+    const cut = clipText(text, 80);
+    expect(cut).toBe('Yes - I will read it after the install guide update. The quota numbers differ…');
+    expect([...cut].length).toBeLessThanOrEqual(80);
+  });
+  it('cuts a long word where the bound falls when no word ends late enough', () => {
+    expect(clipText(`a ${'b'.repeat(100)}`, 10)).toBe(`a ${'b'.repeat(7)}…`);
+  });
+  it('never splits a surrogate pair', () => {
+    const cut = clipText('🙂'.repeat(20), 10);
+    expect(cut).toBe(`${'🙂'.repeat(9)}…`);
   });
 });

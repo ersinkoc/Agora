@@ -3,7 +3,7 @@ import { Mark } from '../components/StateBadge';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { agoShort } from '../net/time';
-import type { OfficeChange } from './changes';
+import { clipText, type OfficeChange } from './changes';
 import type { OfficeSelection } from './model';
 
 /** How long ago a change was: "just now" under a minute (t-2949: never "0 sec"). */
@@ -36,10 +36,10 @@ export function ChangeList({ changes, names, locations, now, onVisit, limit = 4 
         const main = change.kind === 'task'
           ? <span dir="auto">{visible(change.title || t('board-task-untitled'))}</span>
           : change.kind === 'message'
-            ? <span dir="auto">{t('office-message-route', { from: visible(change.from ?? ''), to: visible(change.to ?? '') })}</span>
+            ? <span dir="auto" className="office-change-route">{t('office-message-route', { from: visible(change.from ?? ''), to: visible(change.to ?? '') })}</span>
             : <span dir="auto">{visible(name || t('state-unknown'))}</span>;
         const what = change.kind === 'task' ? [name, t(`office-task-${change.status ?? 'open'}`)]
-          : change.kind === 'message' ? [visible(change.text ?? '').slice(0, 80)]
+          : change.kind === 'message' ? [clipText(visible(change.text ?? ''), 80)]
             : [t(change.kind === 'approval' ? 'state-needs-you' : `state-${state}`)];
         const note = [...what, when].filter(Boolean).join(' · ');
         const body = <>{icon}<span>{main}<small>{note}</small></span>{location && <Icon name="chevron" />}</>;

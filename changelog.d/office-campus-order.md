@@ -1,0 +1,1 @@
+- The 3D Office's Campus pane leads with who needs you and what just changed, with its counts on one line and GitHub at the end; an agent's close-up says how long its request has waited, then its task and last message, before its folder and branch; and a long message in "Just now" ends with "…" after a whole word (t-3114).

@@ -394,34 +394,25 @@
 .office-project-filter { display: block; padding: 0; border: 0; }
 .office-campus-scope { display: block; max-width: 13rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-13); }
 
-.office-campus-metrics, .office-work-counts {
+.office-work-counts {
   display: grid;
   gap: var(--space-1);
   margin: var(--space-2) 0 0;
 }
 
-.office-campus-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.office-campus-metrics > div {
-  padding: var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-s);
-  background: var(--surface-0);
-}
-.office-campus-metrics dt {
+/* Audit round 3 Gap 11: Campus's counts in one line under the project picker. */
+.office-campus-summary {
   display: flex;
-  align-items: center;
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0 0;
   color: var(--text-muted);
   font-size: var(--text-12);
-}
-.office-campus-metrics svg { width: 0.9rem; height: 0.9rem; flex: none; }
-.office-campus-metrics dd {
-  margin: var(--space-1) 0 0;
-  color: var(--text);
-  font-size: var(--text-20);
-  font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
+.office-campus-summary span { display: inline-flex; align-items: center; gap: var(--space-1); }
+.office-campus-summary svg { width: 0.85rem; height: 0.85rem; flex: none; }
+.office-open-machine { align-self: flex-start; width: fit-content; text-decoration: none; }
 
 .office-campus-alert {
   display: inline-flex;
@@ -564,7 +555,6 @@
 .office-legend-states { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: var(--space-2) 0 0; padding: 0; list-style: none; }
 .office-legend-states .state--idle { color: var(--text-muted); }
 .office-legend-offline { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--text-muted); }
-.office-campus-of { margin-inline-start: var(--space-1); color: var(--text-muted); font-size: var(--text-12); font-weight: 500; }
 
 /* The floor's board wall: its name and each column's count, in the column's colour. */
 .office-board-counts { display: inline-flex; flex: none; gap: var(--space-1); font-size: var(--text-12); font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -583,3 +573,8 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) .office-labels { --office-tag-line: color-mix(in srgb, var(--border), var(--text-muted) 30%); --office-tag-shadow: var(--shadow-pop); }
 }
+
+/* Audit round 3: a message row's route stays on one line; the close-up's wait under its request card; the way back is a button. */
+.office-change-route { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.office-agent-waiting { margin: 0; color: var(--state-needs-you); font-size: var(--text-12); font-weight: 600; }
+.office-back { align-self: flex-start; width: fit-content; }

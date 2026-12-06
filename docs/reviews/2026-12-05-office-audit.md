@@ -412,7 +412,9 @@ load (round 2's profile, t-2952, found 0 to 2 long tasks for the 40-agent pane o
 
 - **Answer in the Office:** each Campus "Needs you" row has Answer, which opens the window's own request card in place; the close-up
   shows the card with Deny and Allow (`2026-12-06-r3-agent-closeup-dark.png`). After an answer the focus moves to the next row.
-- **True times:** rows say `just now` or a real age, and a reload keeps a request's age (from the agent's state time).
+- **True times:** rows say `just now` or a real age. A request the window saw arrive keeps that age; after a reload its row has no age,
+  because the snapshot carries no time for an agent's state (`view.ts` starts every snapshot agent at `sinceMs: 0`; only a live
+  `agentStateChanged` sets it), so `seedChanges` marks it undated (t-3114 found this; see R3.4).
 - **Messages in "Just now":** the three Traffic messages are rows on Campus, sender → recipient with their first line
   (`2026-12-06-r3-campus-messages-light.png`).
 - **Tags:** an offline machine reads `Offline · last seen 12 sec` on its own line under the name; a tag with a needs-you chip no
@@ -486,6 +488,9 @@ the marks while the tag has room (`2 working · 2 idle`), keeping the marks alon
 - **Links among buttons, again.** `Open machine` (building rail) and `Back to proj` (close-up) are still underlined links (R2.4).
 - **Message rows wrap the names.** On Campus, `acp-chat · mint → acp-chat · amber` takes two lines before the text; put the route on
   one line and let the names ellipsize.
+- **A reload forgets how long every state has lasted.** The window's snapshot of an agent has no state time, so after a reload the
+  close-up's `Waiting 3 min` (Gap 12, t-3114), the "Just now" request rows and the desk tags' `for 12 min` are blank until the agent's
+  state changes again. Filling it needs the time on the snapshot's agent (a schema field, so an ADR and the maintainer's OK).
 - **Two agents with one name.** The fixture has `wrongstack · rose` on Render and `claude-code · rose` on Studio, and the Needs you
   rows tell them apart only by the line under the name. The colour word is the window's; worth a look by whoever owns agent names.
 

@@ -10,7 +10,7 @@ import type { campusOverview, campusProjects } from './overview';
 type Overview = ReturnType<typeof campusOverview>;
 type Projects = ReturnType<typeof campusProjects>;
 
-export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, ask, answering, onAnswering, notice, canAnswer = true, onProject, onVisit, onRoute, onBoard }: {
+export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, ask, answering, onAnswering, notice, canAnswer = true, footer, onProject, onVisit, onRoute, onBoard }: {
   overview: Overview;
   projects: Projects;
   project?: Projects[number];
@@ -28,6 +28,8 @@ export function CampusOverview({ overview, projects, project, route, changes, na
   notice?: ReactNode;
   /** False in a window that cannot answer (a viewer): the row's button says Review, the card is read-only. */
   canAnswer?: boolean;
+  /** Drawn after everything else (the way into the GitHub pane). */
+  footer?: ReactNode;
   onProject: (id: string) => void;
   onVisit: (location: OfficeSelection) => void;
   onRoute?: (route?: OfficeActivity) => void;
@@ -59,12 +61,12 @@ export function CampusOverview({ overview, projects, project, route, changes, na
           </select>
         </label>
       </div>
-      <dl className="office-campus-metrics">
-        <div><dt><Icon name="machine" />{t('office-campus-online')}</dt><dd>{online}{online < machines && <small className="office-campus-of">{t('office-campus-of', { count: machines })}</small>}</dd></div>
-        <div><dt><Icon name="play" />{t('state-working')}</dt><dd>{working}</dd></div>
-        <div><dt><Icon name="sun" />{t('state-idle')}</dt><dd>{idle}</dd></div>
-        <div><dt><Icon name="bell" />{t('state-needs-you')}</dt><dd>{needsYou.length}</dd></div>
-      </dl>
+      {/* Audit round 3 Gap 11: the counts in one line (the scene draws the buildings, the list below counts who needs you). */}
+      <p className="office-campus-summary">
+        <span><Icon name="machine" />{online < machines ? t('office-campus-buildings-some', { online, count: machines }) : t('office-campus-buildings', { count: machines })}</span>
+        <span><Icon name="play" />{t('office-campus-working', { count: working })}</span>
+        <span><Icon name="sun" />{t('office-campus-idle', { count: idle })}</span>
+      </p>
     </section>
 
     {needsYou.length > 0 && <section className="office-section" ref={needsList}>
@@ -88,6 +90,9 @@ export function CampusOverview({ overview, projects, project, route, changes, na
         </li>;
       }} />
     </section>}
+
+    {/* What changed comes right after who needs you (Gap 11); the work and the routes after it. */}
+    <ChangeList changes={changes} names={names} locations={locations} now={now} onVisit={onVisit} limit={4} />
 
     <section className="office-section">
       <div className="office-section-heading">
@@ -144,8 +149,6 @@ export function CampusOverview({ overview, projects, project, route, changes, na
       )} /> : <p className="office-muted">{t('office-campus-no-locations')}</p>}
     </section>}
 
-    <ChangeList changes={changes} names={names} locations={locations} now={now} onVisit={onVisit} limit={4} />
-
     <section className="office-section">
       <h3>{t('office-campus-routes')}</h3>
       {connections.length ? <OverviewRows rows={connections} item={({ key, from, to, count, latest }) => {
@@ -159,6 +162,7 @@ export function CampusOverview({ overview, projects, project, route, changes, na
         </li>;
       }} /> : <p className="office-muted">{t('office-campus-no-routes')}</p>}
     </section>
+    {footer}
   </div>;
 }
 

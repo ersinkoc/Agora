@@ -1,6 +1,8 @@
 import { ApprovalCard, type RequestAgent } from '../components/ApprovalCard';
 import type { StartChoice } from '../components/StartApproval';
 import type { AnswerGuard, AnswerResult } from '../components/useAnswerGuard';
+import { t } from '../i18n';
+import { agoShort } from '../net/time';
 import type { ApprovalModel } from '../net/view';
 
 /** How the window answers a request: the panels' own `resolve` (it signs and sends; nothing in the Office does). */
@@ -45,4 +47,12 @@ export function officeAskLayout(x: {
   recalls: readonly unknown[]; route: boolean; unavailable: boolean; requests: readonly unknown[];
 }): string {
   return JSON.stringify([x.whole, x.pane, x.closeUp ?? '', x.answering ?? '', x.rows, x.notice ?? '', x.recalls, x.route, x.unavailable, x.requests]);
+}
+
+/** How long an agent's requests have waited, said under its close-up card (audit round 3 Gap 12): "Asked just now" for the first minute,
+ *  then "Waiting 3 min". `since` is when its needs-you state began (the first request); none when the window does not know it. */
+export function askWaited(since: number | undefined, now: number): string | undefined {
+  if (!since) return undefined;
+  const at = Math.min(since, now);
+  return now - at < 60_000 ? t('office-asked-now') : t('office-waiting-for', { time: agoShort(at, now) });
 }

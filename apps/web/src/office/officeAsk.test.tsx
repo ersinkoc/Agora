@@ -8,7 +8,7 @@ import { ATTENTION_DWELL_MS, attentionPrefs } from '../net/attention';
 import type { ApprovalModel } from '../net/view';
 import { CampusOverview } from './CampusOverview';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
-import { OfficeAsk, officeAskLayout, requestsByAgent } from './OfficeAsk';
+import { askWaited, OfficeAsk, officeAskLayout, requestsByAgent } from './OfficeAsk';
 import type { campusOverview } from './overview';
 
 // t-2950 (Office round 2, gap 6): a request is answered in the Office with the window's own card, through the panels' own resolve.
@@ -269,6 +269,34 @@ describe('the requests the Office shows', () => {
     act(() => root.render(<Live approvals={[unknown, plain]} />));
     act(() => host.querySelector<HTMLButtonElement>('[data-office-answer]')!.click());
     expect([...host.querySelectorAll('[data-office-ask]')].map((x) => x.getAttribute('data-office-ask'))).toEqual(['n8/p2']);
+  });
+});
+
+// Audit round 3 Gap 11: Campus leads with who needs you and what changed; its counts are one line; the GitHub row comes last.
+describe('the Campus pane', () => {
+  it('reads Needs you, Just now, Project work, then the routes and the footer, under one line of counts', () => {
+    const counts = { ...overview([row('n1/a1', 'codex · mint')]), online: 3, machines: 4, working: 2, idle: 1 } as Overview;
+    const change = { key: 'state:n1/a2:idle:1', kind: 'state' as const, atMs: 1, agentId: 'n1/a2', state: 'idle' as const };
+    act(() => root.render(<CampusOverview overview={counts} projects={[]} changes={[change]} names={new Map([['n1/a2', 'claude · plum']])}
+      locations={new Map()} now={1} footer={<p data-footer="">GitHub</p>} onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />));
+    expect([...host.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Needs you', 'Just now', 'Project work', 'Between buildings']);
+    expect(host.querySelector('.office-campus-summary')?.textContent).toBe('3 of 4 buildings online2 working1 idle');
+    expect(host.querySelector('.office-overview')?.lastElementChild?.hasAttribute('data-footer')).toBe(true);
+    // All online: the count alone.
+    act(() => root.render(<CampusOverview overview={{ ...counts, online: 4 } as Overview} projects={[]} changes={[]} names={new Map()}
+      locations={new Map()} now={1} onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />));
+    expect(host.querySelector('.office-campus-summary')?.textContent).toBe('4 buildings online2 working1 idle');
+  });
+});
+
+describe('the close-up says how long a request has waited', () => {
+  it('says "Asked just now" for the first minute, then the wait, and nothing when it is not known', () => {
+    const now = 10 * 60_000;
+    expect(askWaited(now - 5_000, now)).toBe('Asked just now');
+    expect(askWaited(now + 5_000, now)).toBe('Asked just now');
+    expect(askWaited(now - 3 * 60_000, now)).toBe('Waiting 3 min');
+    expect(askWaited(undefined, now)).toBeUndefined();
+    expect(askWaited(0, now)).toBeUndefined();
   });
 });
 

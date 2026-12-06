@@ -145,3 +145,14 @@ export function mergeChanges(feed: readonly OfficeChange[], fresh: readonly Offi
   for (const change of fresh) byKey.set(change.key, change);
   return newest([...byKey.values()], limit);
 }
+
+/** At most `max` characters of `text`, counted in code points (a pair is never split), cut after a word when one ends in the last third,
+ *  with "…" when anything was left out (audit round 3: "Just now" cut a message mid-word). */
+export function clipText(text: string, max: number): string {
+  const chars = [...text];
+  if (chars.length <= max) return text;
+  const head = chars.slice(0, Math.max(0, max - 1)).join('');
+  const space = head.search(/\s\S*$/);
+  const cut = space >= Math.floor((head.length * 2) / 3) ? head.slice(0, space) : head;
+  return `${cut.trimEnd()}…`;
+}

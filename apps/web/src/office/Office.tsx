@@ -12,9 +12,9 @@ import { agoShort } from '../net/time';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
 import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
-import { CHANGE_WINDOW_MS, campusChanges, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
+import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
-import { OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
+import { askWaited, OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
 import { Traffic } from './Traffic';
@@ -156,6 +156,12 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
     setWalkKey(undefined);
     setPane('github');
   }, []);
+  // The way into the GitHub pane: on top of that pane, at the end of Campus (audit round 3 Gap 11: Campus leads with what is live).
+  const githubRow = <div className="office-section office-provider">
+    <button type="button" className="office-row" aria-pressed={pane === 'github'} onClick={showRepository}>
+      <Icon name="branch" /><span>GitHub<small>{t('github-pull-requests')} · {t('github-issues')}</small></span><Icon name="chevron" />
+    </button>
+  </div>;
   const reportRepository = useCallback((projectId: string, node?: string, deliveries?: RepositoryDelivery[]) => {
     setRepository((old) => old?.projectId === projectId && old.node === node ? old : { projectId, node });
     if (node && deliveries?.length) engine.current?.deliverRepository(node, deliveries.length);
@@ -258,6 +264,8 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
   // the window's own card, answerable here (t-2950); every request it waits on, each its own card (t-3012).
   const agentAsks = agent && building?.online && agent.state === 'needs-you' ? asking.get(agent.id) : undefined;
   const agentNow = agent && building?.online && !agentAsks ? doingNow(agent, 160) : undefined;
+  // Since when its requests have waited: the agent's needs-you state began with the first of them.
+  const waited = agentAsks && tile?.state === 'needs-you' ? askWaited(tile.since, now) : undefined;
   // The request open under its Campus row (t-2950).
   const [answering, setAnswering] = useState<string>();
   const requestAgent = (id: string) => { const who = tiles.get(id); return who && { accent: who.accent, kind: who.kind, name: who.name }; };
@@ -540,11 +548,7 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
               <Icon name="chat" />{t('office-activity')}{messages.length + changes.length > 0 && <span className="office-numeric">{messages.length + changes.length}</span>}
             </button>
           </div>
-          {(pane === 'campus' || pane === 'github') && <div className="office-section office-provider">
-            <button type="button" className="office-row" aria-pressed={pane === 'github'} onClick={showRepository}>
-              <Icon name="branch" /><span>GitHub<small>{t('github-pull-requests')} · {t('github-issues')}</small></span><Icon name="chevron" />
-            </button>
-          </div>}
+          {pane === 'github' && githubRow}
           {!unavailable && pane !== 'traffic' && pane !== 'github' && !route && <div aria-live="polite">
             {recalling.length > 0 && <section className="office-section office-recalls">
               <h3>{t('office-recalls')}</h3>
@@ -572,7 +576,7 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
           : pane === 'campus' ? <CampusOverview overview={overview} projects={projects} project={project}
             route={route} changes={campusFeed} names={names} locations={changeLocations} now={now}
             ask={(agentId) => { const list = asking.get(agentId); return list ? <>{list.map(askCard)}</> : undefined; }}
-            answering={answering} onAnswering={setAnswering} notice={askNotice} canAnswer={!!onResolve} onProject={(id) => {
+            answering={answering} onAnswering={setAnswering} notice={askNotice} canAnswer={!!onResolve} footer={githubRow} onProject={(id) => {
               setProjectId(id);
               setRouteKey(undefined);
             }} onVisit={visit} onRoute={unavailable ? undefined : showRoute} onBoard={openProjectBoard} />
@@ -610,7 +614,7 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
                 </ul>
               ) : !floor ? <>
                 {!building.online && <p className="office-muted">{t('machine-offline')}{lastSeen(building) && <> · {lastSeen(building)}</>}</p>}
-                <a className="office-link" href={`#/machines/${encodeURIComponent(building.id)}`}>{t('office-open-machine')}</a>
+                <a className="kit-btn kit-btn--sm office-button office-open-machine" href={`#/machines/${encodeURIComponent(building.id)}`}>{t('office-open-machine')}</a>
                 {building.floors.length === 0 && <p className="office-muted">{t('office-empty-building')}</p>}
                 {/* Audit Round 2 Gap 10: each floor says what its campus tag says and more, so the rail answers "which floor needs
                     me" without opening one: its tally (needs you first), its board's tasks in progress and its last change. */}
@@ -641,15 +645,11 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
                     <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => onOpen(agent.id)}>{t('office-open-agent')}</button></div>
                   {agentAsks?.map(askCard)}
                   {agentAsks && askNotice}
+                  {/* Audit round 3 Gap 12: what the decision needs, under the card (nothing a person clicks moves): how long it has waited,
+                      the task the agent holds and what it last said; its place and branch after. */}
+                  {waited && <p className="office-agent-waiting">{waited}</p>}
                   {building.online ? agentNow && <p className="office-agent-doing" dir="auto">{visible(agentNow)}</p>
                     : <p className="office-muted">{t('machine-offline')}{lastSeen(building) && <> · {lastSeen(building)}</>} · {lastKnown(agent)}</p>}
-                  <button type="button" className="office-link" onClick={() => selectFloor(floor.id)}>{t('office-back-floor', { name: visible(floor.name || t('office-workspace')) })}</button>
-                  {tile && <dl className="office-agent-details">
-                    {tile.workspace && <div><dt>{t('office-agent-workspace')}</dt><dd dir="auto">{visible(tile.workspace)}</dd></div>}
-                    {tile.branch && <div><dt>{t('office-agent-branch')}</dt><dd dir="auto">{visible(tile.branch)}</dd></div>}
-                    {tile.model && <div><dt>{t('office-agent-model')}</dt><dd dir="auto">{visible(tile.model)}</dd></div>}
-                    {tile.parentName && <div><dt>{t('office-agent-parent')}</dt><dd dir="auto">{visible(tile.parentName)}</dd></div>}
-                  </dl>}
                   {assigned.length > 0 && <div className="office-assigned">
                     <h4>{t('office-agent-tasks')}</h4>
                     <ul>{assigned.map((task) => <li key={task.id} dir="auto">{visible(task.title || t('board-task-untitled'))}</li>)}</ul>
@@ -662,11 +662,18 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
                         <Icon name="chat" />
                         <span>
                           <span dir="auto">{t('office-message-route', { from: visible(message.from), to: visible(message.to) })}</span>
-                          <small dir="auto">{visible(message.body.split('\n').find((line) => line.trim()) ?? '').slice(0, 120)}</small>
+                          <small dir="auto">{clipText(visible(message.body.split('\n').find((line) => line.trim()) ?? ''), 120)}</small>
                         </span>
                       </button>
                     </li>)}</ul>
                   </div>}
+                  <button type="button" className="kit-btn kit-btn--sm office-button office-back" onClick={() => selectFloor(floor.id)}>{t('office-back-floor', { name: visible(floor.name || t('office-workspace')) })}</button>
+                  {tile && <dl className="office-agent-details">
+                    {tile.workspace && <div><dt>{t('office-agent-workspace')}</dt><dd dir="auto">{visible(tile.workspace)}</dd></div>}
+                    {tile.branch && <div><dt>{t('office-agent-branch')}</dt><dd dir="auto">{visible(tile.branch)}</dd></div>}
+                    {tile.model && <div><dt>{t('office-agent-model')}</dt><dd dir="auto">{visible(tile.model)}</dd></div>}
+                    {tile.parentName && <div><dt>{t('office-agent-parent')}</dt><dd dir="auto">{visible(tile.parentName)}</dd></div>}
+                  </dl>}
                 </>}
                 {floor.agents.length === 0 && <p className="office-muted">{t('office-empty-floor')}</p>}
                 <ul className="office-list">

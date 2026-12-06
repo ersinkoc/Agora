@@ -3111,7 +3111,6 @@ office-title = Canlı Ofis
 office-campus = Kampüs
 office-campus-project = Makineler arası proje görünümü
 office-campus-all-projects = Tüm projeler
-office-campus-online = Çevrimiçi binalar
 office-campus-work = Proje işleri
 office-campus-no-work = Etkin görev yok
 office-campus-locations = Projenin bulunduğu binalar
@@ -3216,6 +3215,15 @@ office-offline-agents = { $count ->
 # t-2536: an offline machine's agent, with the state it was last reported in (it may have changed since).
 office-last-known = Son bilinen: { $state }
 office-on-break = bahçede mola veriyor
+office-campus-buildings = { $count ->
+    [one] Bir bina çevrimiçi
+   *[other] { $count } bina çevrimiçi
+}
+office-campus-buildings-some = { $count } binadan { $online } tanesi çevrimiçi
+office-campus-working = { $count } çalışıyor
+office-campus-idle = { $count } boşta
+office-asked-now = Az önce sordu
+office-waiting-for = { $time } bekliyor
 # t-2951: the floor's Labels control, and the "+N" for the names it leaves out (it opens Places).
 office-labels = Etiketler
 office-labels-all = Tümü
@@ -3243,7 +3251,6 @@ office-legend-lights = Kat ışıkları
 office-legend-lights-means = O katta seni bekleyen bir ajan varsa amber, çalışan varsa çalışma rengi
 office-legend-hub-means = Makinelerinin buluştuğu yer: makineler arası mesajlar oradan geçer
 office-legend-github-means = Projelerinin pull request ve issue'ları
-office-campus-of = / { $count }
 office-legend-garden = Bahçe
 office-legend-garden-means = İşi olmayan ajanlar burada mola verir
 office-legend-board = Pano duvarı

@@ -3207,7 +3207,6 @@ office-title = Live Office
 office-campus = Campus
 office-campus-project = Project across machines
 office-campus-all-projects = All projects
-office-campus-online = Online buildings
 office-campus-work = Project work
 office-campus-no-work = No active tasks
 office-campus-locations = Project locations
@@ -3330,6 +3329,15 @@ office-offline-agents = { $count ->
 # t-2536: an offline machine's agent, with the state it was last reported in (it may have changed since).
 office-last-known = Last known: { $state }
 office-on-break = on a break in the garden
+office-campus-buildings = { $count ->
+    [one] One building online
+   *[other] { $count } buildings online
+}
+office-campus-buildings-some = { $online } of { $count } buildings online
+office-campus-working = { $count } working
+office-campus-idle = { $count } idle
+office-asked-now = Asked just now
+office-waiting-for = Waiting { $time }
 # t-2951: the floor's Labels control, and the "+N" for the names it leaves out (it opens Places).
 office-labels = Labels
 office-labels-all = All
@@ -3357,7 +3365,6 @@ office-legend-lights = Floor lights
 office-legend-lights-means = Amber when an agent on that floor needs you, the working colour while one works
 office-legend-hub-means = Where your machines meet: messages between machines go through it
 office-legend-github-means = Your projects' pull requests and issues
-office-campus-of = of { $count }
 office-legend-garden = The garden
 office-legend-garden-means = Agents with nothing to do take a break here
 office-legend-board = The board wall
