@@ -128,7 +128,7 @@ export function keepTeam(teams: Map<string, TeamV>, next: TeamV): boolean {
  * held is old and changes nothing. The writer moves the version by exactly one per change, so a change past the next version means this
  * window missed one: it keeps the version and marks the team stale instead of guessing its members. A change that would leave two
  * leaders is treated the same way (the hub drops it from its own copy). A node speaks only for its own local board; the hub for any
- * board it relays.
+ * board it relays, and only the hub restates a whole team (`full`).
  */
 export function applyTeamChanged(teams: Map<string, TeamV>, producer: string, w: agora.v1.TeamChanged.$Properties): boolean {
   const writer = w.localBoardNodeId ?? '';
@@ -138,6 +138,19 @@ export function applyTeamChanged(teams: Map<string, TeamV>, producer: string, w:
   const key = teamKey(w.projectId, writer);
   const held = teams.get(key);
   const heldVersion = held ? BigInt(held.version) : 0n;
+  // The hub's restatement (`full`, only to a window that set `Subscribe.team_restatements`): the whole team at its version replaces the
+  // one held, even a stale one at that version. A node's own full statement is the hub's alone and never reaches a window.
+  if (w.full) {
+    if (producer !== 'hub' || version < heldVersion) return false;
+    const members: TeamMemberV[] = [];
+    for (const row of w.upserted ?? []) {
+      const m = memberOf(row);
+      if (m) addMember(members, m);
+    }
+    const single = members.filter((m) => m.role === 'leader').length <= 1;
+    teams.set(key, { projectId: w.projectId, writer, version: version.toString(), members: single ? members : [], ...(single ? {} : { stale: true }) });
+    return true;
+  }
   if (heldVersion >= version) return false;
   if (version !== heldVersion + 1n || held?.stale) {
     teams.set(key, { projectId: w.projectId, writer, version: version.toString(), members: [], stale: true });

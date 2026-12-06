@@ -100,6 +100,44 @@ describe('ADR-0155 team in the window view', () => {
     expect(teams.get(teamKey(P, ''))?.members).toHaveLength(1);
   });
 
+  it('takes the hub\'s restatement as the whole team at its version, even over a stale one; never a node\'s', () => {
+    const ev = agora.v1.Event.decode(fixture('team-restatements/agora.v1.Event.hub-restatement.bin'));
+    const restated = ev.teamChanged!;
+    expect(restated.full).toBe(true);
+    const at = (teams: Map<string, TeamV>) => teams.get(teamKey(P, 'node-a'));
+    const leader = { identity: { node: 'node-a', agent: 'agent-1', firstRun: hex(2) }, role: 'leader' as const };
+    // A stale team at version 9 (it missed a change) is made whole again; a member the restatement leaves out is gone.
+    const stale = new Map<string, TeamV>();
+    keepTeam(stale, { projectId: P, writer: 'node-a', version: '9', members: [], stale: true });
+    expect(applyTeamChanged(stale, ev.producerId, restated)).toBe(true);
+    expect(at(stale)).toEqual({ projectId: P, writer: 'node-a', version: '9', members: [leader] });
+    const held = new Map<string, TeamV>();
+    keepTeam(held, { projectId: P, writer: 'node-a', version: '8', members: [{ identity: { node: 'node-a', agent: 'agent-2', firstRun: hex(4) }, role: 'developer' }] });
+    expect(applyTeamChanged(held, 'hub', restated)).toBe(true);
+    expect(at(held)?.members).toEqual([leader]);
+    // An older restatement changes nothing; a node's own full statement never reaches a window's team.
+    keepTeam(held, { projectId: P, writer: 'node-a', version: '10', members: [] });
+    expect(applyTeamChanged(held, 'hub', restated)).toBe(false);
+    const fromNode = new Map<string, TeamV>();
+    expect(applyTeamChanged(fromNode, 'node-a', restated)).toBe(false);
+    expect(fromNode.size).toBe(0);
+    // A restatement naming two leaders shows none: the team waits, stale.
+    const two = new Map<string, TeamV>();
+    expect(applyTeamChanged(two, 'hub', { ...restated, upserted: [...restated.upserted!, { agent: identity('node-a', 'agent-3', 5), role: agora.v1.TeamRole.TEAM_ROLE_LEADER }] })).toBe(true);
+    expect(at(two)).toMatchObject({ version: '9', members: [], stale: true });
+    // After it, the writer's next delta applies on top as usual.
+    expect(applyTeamChanged(stale, 'hub', { projectId: P, localBoardNodeId: 'node-a', teamVersion: 10,
+      upserted: [{ agent: identity('node-a', 'agent-2', 4), role: agora.v1.TeamRole.TEAM_ROLE_REVIEWER }] })).toBe(true);
+    expect(at(stale)?.members.map((m) => m.role)).toEqual(['leader', 'reviewer']);
+  });
+
+  it('asks the hub for its restatements', () => {
+    const sub = agora.v1.Subscribe.decode(fixture('team-restatements/agora.v1.Subscribe.team-restatements.bin'));
+    expect(sub.teamRestatements).toBe(true);
+    const line = readFileSync('src/net/live.ts', 'utf8').split('\n').find((l) => l.includes('agora.v1.Subscribe.encode('));
+    expect(line).toContain('teamRestatements: true');
+  });
+
   it('keeps a local board apart from the shared one, and a node speaks only for its own board', () => {
     const teams = new Map<string, TeamV>();
     const local = { projectId: P, localBoardNodeId: 'alpha', teamVersion: 1, upserted: [{ agent: identity('alpha', 'agent-1', 1), role: agora.v1.TeamRole.TEAM_ROLE_LEADER }] };
