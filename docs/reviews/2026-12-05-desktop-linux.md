@@ -77,7 +77,57 @@ app build (a new test identifier, `dev.agora.desktop.t2295`) on a scratch hub bu
 | P1 | The served page's `<meta>` named `https://127.0.0.1:<tunnel port> http://127.0.0.1:<tunnel port>` beside `'self'`. The frame (`/plugin-frame.html`, `sandbox=allow-scripts`) loaded its loader and listed both agents from the hub ([10](../screenshots/desktop-linux-2026-12/10-plugin-frame-fixed-light.png)). | ok |
 | P2 | A reload with the plugin's pane open, in the dark theme: the frame loaded again and listed both agents, the window stayed on the hub's page, and nothing reached the opener ([11](../screenshots/desktop-linux-2026-12/11-plugin-frame-fixed-dark.png)). | ok |
 
+## Links, the plugin frame and opening Agora in the browser (2026-12-06, t-2886)
+
+t-2886's Linux half: the [links checklist](2026-12-04-desktop-links-checklist.md) again, in the app built at main (`e163cf57b`, 0.3.56
+sources, with ADR-0048 Amendment B's **Open Agora in the browser** and the page's fix `1de54f3c7`), plus the plugin frame's own links
+(P3) and the browser button (B1, B2) as the [macOS](2026-12-03-desktop-macos.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-05-twelfth-run)
+and [Windows](2026-12-04-desktop-windows.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-06-third-run) runs did. An
+agent session (Claude Code, agent-199) on blackview (Ubuntu 26.04.1, GNOME Shell 50.1 on Wayland, WebKitGTK 2.52.6).
+
+How it was run:
+
+- **The build.** A debug build of the desktop app from a clean export of `e163cf57b`, with a test identifier
+  (`dev.agora.desktop.t2886`, through `TAURI_CONFIG`), on the person's Wayland session. Its saved hub (`hub.json`, written by hand
+  with the scratch hub's address and CA, so the app connected at start), window place and webview data were deleted afterwards.
+- **The scratch setup.** `agora`, `agora-fake-agent` and the page (`apps/web/dist`) from the same export, in a scratch home: a hub on
+  `127.0.0.1`, one Shell agent (`bash --norc`) and one fake structured agent (`agora-fake-agent --acp`). No real agent, account or
+  token, and never the machine's own Agora. The page signed in with `agora hub login` and was trusted with `agora node trust`.
+- **The opener.** A stand-in `xdg-open` first in the app's `PATH` logged each address it was given; nothing reached a browser.
+- **Clicks.** The page's own, as in the first run: `element.click()`, and mouse events with Ctrl on the terminal's screen, through
+  WebKitGTK's remote inspector (`WEBKIT_INSPECTOR_HTTP_SERVER`) with `emulateUserGesture`. P3 ran in the frame's own context: WebKitGTK
+  2.52 lists a target per frame, but they answer as the page, so the frame's `<body>` was reached through the inspector's DOM domain
+  (`DOM.resolveNode`, then `Runtime.callFunctionOn` with the gesture); it reported `origin` `null`, the opaque frame.
+- **Screenshots.** WebKit's own snapshots of the page (`Page.snapshotRect`), in both themes.
+
+**Result:** every row ok, B2 included with the fixed page.
+
+| # | What happened | Result |
+|---|---|---|
+| L1, L2 | The fake agent echoed `https://example.org/t2886-chat` as a link ([12](../screenshots/desktop-linux-2026-12/12-t2886-chat-link-light.png), [13](../screenshots/desktop-linux-2026-12/13-t2886-chat-link-dark.png)). Two clicks: two `open` lines with that address; the window stayed on the hub's page. A click without a user gesture opened nothing, as in the first run. | ok |
+| L3, L4 | `echo https://example.org/t2886-term` in the Shell agent, then two Ctrl+clicks on the link (mouse move, then press and release with Ctrl on the terminal's screen) ([14](../screenshots/desktop-linux-2026-12/14-t2886-terminal-link-light.png)): two `open` lines; the window stayed. The same click without Ctrl opened nothing. | ok |
+| L5 | Settings → Agents, a card's repository link: one `open` with the project's page. | ok |
+| L6 | `location` set to `https://example.org/`, `file:///etc/hosts`, `http://localhost:<tunnel port>/` and the hub's own `https://127.0.0.1:<hub port>/` and `https://localhost:<hub port>/`, each without and with a user gesture: the window stayed on the hub's page every time, and nothing reached the opener. | ok |
+| L7 | `window.open` with `javascript:alert(1)`, a `javascript:` address that would mark its opener, `file:///etc/hosts`, `data:text/html,hi` and `about:blank`, with a user gesture: each returned `null`, the opener was not marked, the inspector listed one page, and nothing reached the opener. | ok |
+| P1 | The sample plugin, packed with `scripts/pack-plugin.mjs`, loaded for development with its grants: its frame (`/plugin-frame.html`, `sandbox=allow-scripts`) listed both agents from the hub ([15](../screenshots/desktop-linux-2026-12/15-t2886-plugin-frame-light.png)). | ok |
+| P2 | A reload with the plugin's pane open, in each theme: the frame loaded again and listed both agents; the window stayed ([16](../screenshots/desktop-linux-2026-12/16-t2886-plugin-frame-dark.png)). | ok |
+| P3 | Links from inside the plugin's frame, with a user gesture. A `target=_blank` link, clicked: nothing opened. `window.open`: `null`. `top.location` set: a `SecurityError`. A plain link to `https://example.org/…`, clicked: the frame stayed on its own page, still drawing the list (the shell refuses a frame's navigation on Linux, so no error page shows, unlike WebView2). Nothing reached the opener for any of them, and the window stayed; the frame has no `allow-popups` or `allow-top-navigation` (ADR-0114). | ok |
+| B1 | The Preview pane says previews open in the browser and offers **Open Agora in the browser** ([17](../screenshots/desktop-linux-2026-12/17-t2886-open-in-browser-light.png), [18](../screenshots/desktop-linux-2026-12/18-t2886-open-in-browser-dark.png)). One press: one `open https://127.0.0.1:<hub port>/`, the hub's own address from the app's saved hub; the window stayed. | ok |
+| B2 | A second press within a second of the first: no second `open` (the shell's 2 s gap), and no "The app could not open your browser" (the page's fix `1de54f3c7`). A press 13 s after the first opened it again, with no words. | ok |
+
+Notes, no change asked:
+
+1. Partway through the run the window lay under the person's other windows: the page reported `visibilityState` `hidden`, and
+   `requestAnimationFrame` stopped, so the terminal drew no rows until it was shown again, while the same terminal drew its history in
+   a separate browser on the same hub. A hidden webview pausing its frames is WebKit's normal behaviour, not the app's. For that
+   reason the terminal's dark screenshot is the first run's ([04](../screenshots/desktop-linux-2026-12/04-terminal-link-dark.png)).
+2. In a pane about 270 px wide, the plugin's title shrinks to "A." beside its "Plugin · development" chip ([17](../screenshots/desktop-linux-2026-12/17-t2886-open-in-browser-light.png)).
+   It is the page's pane header, not Linux's; recorded in the follow-ups.
+3. Each load still logs that `notification.is_permission_granted` is not allowed and that `ipc:` is refused by `connect-src` (note 1
+   of the first run).
+
 ## Still to do
 
 For a person at the screen, with real clicks: L1 to L4 (a conversation's link and a terminal link, twice each, to the real default
-browser), and V2 once.
+browser), and **Open Agora in the browser** (B1, B2) once. V1 to V3 of the first run are gone from the app: its Preview pane now offers
+only that button.
