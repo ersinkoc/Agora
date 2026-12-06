@@ -1860,9 +1860,14 @@ impl MeshServer {
                 link.board(agent.as_str(), project, "task_claim", &claim_args, done)
             }),
         };
-        let (anchor, earlier_note) = match claimed {
+        let (anchor, earlier_note, handed_on) = match claimed {
             BoardRoute::Shared(v) => {
                 let reply: Value = serde_json::from_str(&answer(&v)?).unwrap_or_default();
+                // ADR-0156 slice 3 (t-3205 S8b): the hub hands the task on at its last holder's checkpoint (the owner's transfer); only
+                // a claim under the hub's transfer reference is answered with one.
+                let handed_on = (replace_revision != 0)
+                    .then(|| shared_checkpoint(&reply["checkpoint"]))
+                    .flatten();
                 let anchor = reply["claim_revision"]
                     .as_str()
                     .and_then(|revision| revision.parse().ok())
@@ -1877,14 +1882,26 @@ impl MeshServer {
                         .as_str()
                         .unwrap_or_default()
                         .to_owned(),
+                    handed_on,
                 )
             }
             // The hub said the project is no longer shared between the two calls: the node's broker holds it now.
             BoardRoute::Local => return local(),
             BoardRoute::Unavailable => return Err(board_unavailable(project)),
         };
-        Ok(DispatchClaim {
-            prompt: agora_mesh::dispatch::build_prompt_with_note(
+        // The checkpoint goes into its own untrusted block, as on a node's own board; whether the target works in the last holder's
+        // checkout is not known here, so the prompt never says it does.
+        let prompt = match handed_on {
+            Some(checkpoint) => agora_mesh::dispatch::build_transfer_prompt(
+                project,
+                task_id,
+                &title,
+                &detail,
+                &checkpoint_note(&checkpoint),
+                false,
+                limits.max_body_bytes,
+            ),
+            None => agora_mesh::dispatch::build_prompt_with_note(
                 project,
                 task_id,
                 &title,
@@ -1892,6 +1909,9 @@ impl MeshServer {
                 &earlier_note,
                 limits.max_body_bytes,
             ),
+        };
+        Ok(DispatchClaim {
+            prompt,
             shared: true,
             anchor,
         })
@@ -2438,6 +2458,27 @@ pub(crate) struct TransferDone {
 struct Ready {
     holder: AgentId,
     checkpoint: agora_core::task_transfer::TaskCheckpoint,
+}
+
+/// ADR-0156 slice 3 (t-3205 S8b): the checkpoint in the hub's answer to a transfer's claim, read within a checkpoint's bounds; `None`
+/// when there is none or it does not read (the claim stands, and the prompt is a dispatch's).
+fn shared_checkpoint(v: &Value) -> Option<agora_core::task_transfer::TaskCheckpoint> {
+    let strings = |k: &str| -> Option<Vec<String>> {
+        v[k].as_array()?
+            .iter()
+            .map(|s| s.as_str().map(str::to_owned))
+            .collect()
+    };
+    agora_core::task_transfer::TaskCheckpoint::new(
+        v["summary"].as_str()?,
+        &strings("commits")?,
+        v["branch"].as_str()?,
+        &strings("paths")?,
+        v["claim_revision"].as_str()?.parse().ok()?,
+        v["written_at_ms"].as_u64()?,
+        AgentId::new(v["holder_agent_id"].as_str()?),
+    )
+    .ok()
 }
 
 /// The checkpoint as the target's prompt carries it: all of it the holder's words, put in its own untrusted block.
