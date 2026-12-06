@@ -1479,6 +1479,7 @@ cli-task-checkpoint-check = { $reach ->
     }
 cli-task-last-transfer-owner = En son sizin tarafınızdan { $from } ajanından { $to } ajanına devredildi, { $age } dk önce ({ $claim }. üstlenme).
 cli-task-last-transfer-leader = En son lider { $leader } tarafından { $owner } adına { $from } ajanından { $to } ajanına devredildi, { $age } dk önce ({ $claim }. üstlenme).
+cli-task-last-transfer-leader-node = En son lider { $leader } tarafından { $from } ajanından { $to } ajanına devredildi, { $age } dk önce ({ $claim }. üstlenme).
 cli-task-bad-id = --id, bir devrin yazdığı 32 onaltılık karakteri alır.
 cli-task-transfer-repeat = { $task } görevinin { $agent } ajanına { $id } devri, { $claim }. üstlenmede yineleniyor.
 cli-task-transfer-repeat-stopped = { $agent } o zamandan beri durdu, bu yüzden istek yinelenmedi: ilk yanıt geçerlidir. { $task } görevine agora task checkpoint ile bakın.

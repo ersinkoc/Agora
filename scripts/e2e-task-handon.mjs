@@ -9,12 +9,16 @@
 //   a stale claim is refused (field claim_revision).
 // - The owner then takes the task back from B (`agora task take-back`, t-3205 S6): a stale claim is refused; at the hand-on's claim the
 //   card is open again with no checkpoint, B gets the fixed "taken back" notice and its task_complete is refused; a retry finds nothing to
-//   take back. No captured output names an account.
+//   take back.
+// - The project's leader C hands a task on (`task_transfer`, t-3205 S7) under the owner's grant (`agora team grant`, signed with a scratch
+//   key this node trusts): with `give` alone the tool is not offered and a call is team.not_leader; with `move_on_quota` it moves A's
+//   task to B at A's checkpoint, a repeat with its transfer_id replays, a plain repeat is mesh.recipient_unknown, and A, not the leader,
+//   is refused. No captured output names an account.
 // Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites (target/debug/agora and agora-fake-agent, PW_DIR, CHROME). AGORA_TEST_WEB names a built
 // web folder (else apps/web/dist).
 import { execFileSync, spawn } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -199,6 +203,79 @@ try {
   check(refusal(bDone) === 'task.not_owner', `B's task_complete is refused (${said(bDone)})`);
   const again2 = task('take-back', T, '--project', pid, '--board', 'laptop', '--claim', N ?? '');
   check(!again2.ok && again2.out.includes('nothing to take back'), `a second Take back finds nothing to take back (${flat(again2.out)})`);
+
+  // ---- The project's leader hands a task on under the owner's grant (t-3205 S7): only with `move_on_quota`, and only the leader.
+  const team = (...args) => {
+    let r;
+    try { r = { ok: true, out: execFileSync(bin, ['team', ...args, '--hub-dir', hubDir], { env, stdio: ['ignore', 'pipe', 'pipe'] }).toString() }; } catch (e) {
+      r = { ok: false, out: `${e.stdout}${e.stderr}` };
+    }
+    captured.push(r.out);
+    return r;
+  };
+  const teamVersion = () => Number(team('show', pid).out.split('\n').find((l) => l.startsWith('version\t'))?.split('\t')[1] ?? -1);
+  const mc = await mesh(bin, env, await relaySocket(home, c));
+  clients.push(mc);
+  const led = team('lead', pid, `laptop/${c}`);
+  check(led.ok, `agora team lead makes C the project's leader (${flat(led.out)})`);
+  const bound = await until(() => team('show', pid).out.includes(`leader\tlaptop/${c}\tbound`));
+  check(!!bound, `C leads, bound to its run (${flat(team('show', pid).out)})`);
+  // The owner's grant is signed with this run's scratch terminal key, which this node trusts as an owner device.
+  const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  writeFileSync(join(home, 'tui-device.p8'), pair.privateKey.export({ type: 'pkcs8', format: 'der' }));
+  const jwk = pair.publicKey.export({ format: 'jwk' });
+  const point = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]);
+  run(['node', 'trust', `tui-${point.subarray(1, 4).toString('hex')}`, point.toString('hex')]);
+  // Each grant is read at the team version the hub holds, which it learns from the writer's next statement.
+  const grant = async (...args) => {
+    const g = team('grant', pid, ...args);
+    const v = Number(flat(g.out).match(/team version (\d+)/)?.[1] ?? 0);
+    await until(() => teamVersion() >= v);
+    return g;
+  };
+
+  // A holds a second card, with a checkpoint B's checkout reaches.
+  const T2 = (await ma.tool('task_create', { title: 'Port the lexer' }))?.task_id;
+  const claimed2 = await ma.tool('task_claim', { task_id: T2 });
+  const point2 = await ma.tool('task_checkpoint', { task_id: T2, summary: 'Lexer: identifiers done.', commits: [head], branch: 'main' });
+  check(!!T2 && !refusal(claimed2) && !refusal(point2), `A claims T2 and writes a checkpoint (${said(point2)})`);
+
+  const giveOnly = await grant('--hours', '1', '--actions', 'give');
+  check(giveOnly.ok, `agora team grant gives the leader give alone (${flat(giveOnly.out)})`);
+  const gives = await until(async () => (await mc.tools()).some((x) => x.name === 'task_give'));
+  check(!!gives && !(await mc.tools()).some((x) => x.name === 'task_transfer'), 'with give alone the leader is offered task_give, not task_transfer');
+  const noQuota = await mc.tool('task_transfer', { task_id: T2, to: b });
+  check(refusal(noQuota) === 'team.not_leader', `without move_on_quota the leader's task_transfer is team.not_leader (${said(noQuota)})`);
+
+  const quota = await grant('--hours', '1', '--actions', 'give,move_on_quota');
+  check(quota.ok, `agora team grant gives the leader move_on_quota (${flat(quota.out)})`);
+  const offers = await until(async () => (await mc.tools()).some((x) => x.name === 'task_transfer'));
+  check(!!offers, 'with move_on_quota the leader is offered task_transfer');
+  check(!(await ma.tools()).some((x) => x.name === 'task_transfer'), 'A, not the leader, is not offered task_transfer');
+  const byA = await ma.tool('task_transfer', { task_id: T2, to: b });
+  check(refusal(byA) === 'team.not_leader', `A's task_transfer is team.not_leader (${said(byA)})`);
+  const X2 = randomBytes(16).toString('hex');
+  const led2 = await mc.tool('task_transfer', { task_id: T2, to: b, transfer_id: X2 });
+  check(!refusal(led2) && led2?.transfer_id === X2 && led2?.replayed === false && /^\d+$/.test(led2?.claim_revision ?? ''),
+    `the leader hands T2 on to B at A's checkpoint (${said(led2)})`);
+  const held2 = await until(() => { const r = task('checkpoint', T2, '--project', pid, '--board', 'laptop'); return r.out.includes(`held by laptop/${b}`) && r; });
+  check(!!held2, `B holds T2 (${flat(held2?.out ?? task('checkpoint', T2, '--project', pid, '--board', 'laptop').out)})`);
+  // A node's board keeps no owner's user id: the line names the leader and no owner.
+  check(!!held2 && held2.out.includes(`Last handed on by the leader laptop/${c} from laptop/${a} to laptop/${b}`), `agora task checkpoint names the leader who handed T2 on (${flat(held2?.out)})`);
+  const notice2 = await until(async () => {
+    const box = await ma.tool('inbox');
+    return (Array.isArray(box) ? box : []).find((m) => m.kind === 'task' && (m.refs ?? []).includes(T2));
+  });
+  captured.push(JSON.stringify(notice2 ?? {}));
+  check(notice2?.body === `Task ${T2} was handed on to another agent at your checkpoint: you no longer hold it. Stop working on it.`, `A gets the fixed handed-on notice for T2 (${said(notice2)})`);
+  await sleep(1100); // one leader give or hand-on a second (mesh.rate_limited)
+  const replay2 = await mc.tool('task_transfer', { task_id: T2, to: b, transfer_id: X2, claim_revision: led2?.from_claim_revision });
+  check(replay2?.replayed === true && replay2?.claim_revision === led2?.claim_revision, `a repeat with its transfer_id replays the first answer (${said(replay2)})`);
+  await sleep(1100);
+  const plain2 = await mc.tool('task_transfer', { task_id: T2, to: b });
+  check(refusal(plain2) === 'mesh.recipient_unknown', `a plain repeat after the move is mesh.recipient_unknown (${said(plain2)})`);
+  const ended = team('grant', pid, 'end');
+  check(ended.ok, `agora team grant … end takes the grant back (${flat(ended.out)})`);
 
   // Nothing the owner, A or B was shown names an account.
   const all = captured.join('\n');

@@ -398,6 +398,11 @@ fn show_transfer(say: &Say, t: &v1::TaskTransferRecord, now: u64) {
         args
     };
     match t.by.strip_prefix("leader:") {
+        // A node's own board keeps no owner's user id (it knows the owner's signing device only): the line names none.
+        Some(leader) if t.for_owner.is_empty() => say.out(
+            key!("cli-task-last-transfer-leader-node"),
+            &common(vec![("leader", leader.into())]),
+        ),
         Some(leader) => say.out(
             key!("cli-task-last-transfer-leader"),
             &common(vec![

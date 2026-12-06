@@ -1501,6 +1501,7 @@ cli-task-checkpoint-check = { $reach ->
     }
 cli-task-last-transfer-owner = Last handed on by you from { $from } to { $to }, { $age } min ago (claim { $claim }).
 cli-task-last-transfer-leader = Last handed on by the leader { $leader } for { $owner } from { $from } to { $to }, { $age } min ago (claim { $claim }).
+cli-task-last-transfer-leader-node = Last handed on by the leader { $leader } from { $from } to { $to }, { $age } min ago (claim { $claim }).
 cli-task-bad-id = --id takes the 32 hexadecimal characters a hand-on printed.
 cli-task-transfer-repeat = Repeating hand-on { $id } of task { $task } to { $agent } at claim { $claim }.
 cli-task-transfer-repeat-stopped = { $agent } has stopped since, so the request was not repeated: the first answer stands. Look at task { $task } with agora task checkpoint.
