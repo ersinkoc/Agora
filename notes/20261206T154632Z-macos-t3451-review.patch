@@ -1,0 +1,706 @@
+diff --git a/changelog.d/3451-kept-agent-leases.md b/changelog.d/3451-kept-agent-leases.md
+new file mode 100644
+index 000000000..f71431ffa
+--- /dev/null
++++ b/changelog.d/3451-kept-agent-leases.md
+@@ -0,0 +1,3 @@
++- An agent that keeps running while its machine's Agora restarts (an update, or `agora down` and start again) keeps the files it
++  reserved: another agent can no longer take them in between, and after a hub restart it can still release them (ADR-0124
++  Amendment B, t-3451).
+diff --git a/crates/agora-hub/src/board/mod.rs b/crates/agora-hub/src/board/mod.rs
+index af3888983..9103d2a1c 100644
+--- a/crates/agora-hub/src/board/mod.rs
++++ b/crates/agora-hub/src/board/mod.rs
+@@ -288,6 +288,31 @@ pub struct Boards {
+     loaded: Mutex<BTreeMap<String, Loaded>>,
+ }
+ 
++/// ADR-0124 Amendment B: the runs whose leases the project's board keeps while their agents are off it (their node started again and
++/// the holder kept them): every agent of the project that runs, or waits to be announced again after its node listed that exact run
++/// in `NodeOnline.retained_agent_runs`, and is not forgotten; each with its run (`run_since`, which a new run moves).
++pub(crate) fn kept_lease_runs(view: &View, project: &str) -> BTreeMap<AgentId, u64> {
++    view.agents
++        .iter()
++        .filter(|(_, a)| {
++            a.project_id == project && (a.running || a.awaiting_restart_start) && !a.forgotten
++        })
++        .map(|(id, a)| (AgentId::new(id.as_str()), a.run_since))
++        .collect()
++}
++
++/// Keeps the leases of exactly `runs`. A run kept before and no longer gives its leases back when its agent is off the board, or at
++/// once when the agent's id now names another run; an agent still on the board loses them when it leaves, as any agent does.
++fn keep_lease_runs(mesh: &mut Mesh, runs: BTreeMap<AgentId, u64>, now_ms: u64) {
++    let registered = mesh.agent_ids();
++    let next: BTreeSet<AgentId> = runs.keys().cloned().collect();
++    for (agent, _) in mesh.retain_lease_runs(runs) {
++        if !registered.contains(&agent) || next.contains(&agent) {
++            mesh.release_agent_leases(&agent, now_ms);
++        }
++    }
++}
++
+ pub(crate) fn tool_error(code: ErrorCode, key: &str, value: &str) -> Value {
+     json!({
+         "content": [{"type": "text", "text": json!({"error": {"code": code.as_str(), "params": {key: value}}}).to_string()}],
+@@ -316,6 +341,8 @@ impl Boards {
+             .iter()
+             .filter(|(_, a)| a.project_id == project && a.running)
+             .collect();
++        // ADR-0124 Amendment B: what the view says now about whose leases stand while they are off the board.
++        keep_lease_runs(mesh, kept_lease_runs(view, project), now_ms);
+         let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+         runs.retain(|(p, agent), _| p != project || wanted.contains_key(agent));
+         // The first sync of a restored board: what was registered at its load stands for runs no later than the stored position.
+@@ -333,8 +360,12 @@ impl Boards {
+                     .as_ref()
+                     .is_some_and(|l| a.run_since > l.of(key.as_str())),
+             };
+-            if another_run && mesh.agent_ids().contains(&id) {
+-                mesh.unregister(&id, now_ms);
++            if another_run {
++                // The old run's leases are not the new run's, even when the new one's are kept (ADR-0124 Amendment B).
++                mesh.release_agent_leases(&id, now_ms);
++                if mesh.agent_ids().contains(&id) {
++                    mesh.unregister(&id, now_ms);
++                }
+             }
+             if !mesh.agent_ids().contains(&id) {
+                 mesh.register(AgentInfo {
+@@ -613,6 +644,38 @@ impl Boards {
+             })
+     }
+ 
++    /// Whether keeping only `kept` would stop keeping a run whose leases the project's board keeps now (ADR-0124 Amendment B: its
++    /// leases may then be given back, a change to store).
++    pub(crate) fn lease_retention_would_drop(
++        &self,
++        project: &str,
++        kept: &BTreeMap<AgentId, u64>,
++    ) -> bool {
++        self.by_project
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .get(project)
++            .is_some_and(|mesh| {
++                mesh.retained_lease_runs()
++                    .iter()
++                    .any(|(agent, run)| kept.get(agent) != Some(run))
++            })
++    }
++
++    /// The loaded boards that keep `agent`'s leases while it is off the board (ADR-0124 Amendment B), so that its end gives them back.
++    pub(crate) fn keeping_leases_of(&self, agent: &str) -> Vec<String> {
++        let id = AgentId::new(agent);
++        self.by_project
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .iter()
++            .filter(|(_, mesh)| {
++                mesh.retained_lease_runs().contains_key(&id) && mesh.holds_leases(&id)
++            })
++            .map(|(project, _)| project.clone())
++            .collect()
++    }
++
+     pub(crate) fn defer_events(&self, project: &str, events: Vec<Body>) {
+         let mut g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+         if let Some(mesh) = g.get_mut(project) {
+@@ -625,6 +688,7 @@ impl Boards {
+         &self,
+         project: &str,
+         retained: BTreeMap<TaskId, AgentId>,
++        kept_leases: BTreeMap<AgentId, u64>,
+         lost: &[(String, AgentId)],
+         restarted: impl IntoIterator<Item = impl AsRef<str>>,
+         now_ms: u64,
+@@ -644,6 +708,8 @@ impl Boards {
+         for (task, receiver) in lost {
+             mesh.task_release(receiver, task);
+         }
++        // ADR-0124 Amendment B: a run the holder kept keeps its leases while its node's agents leave the board below.
++        keep_lease_runs(mesh, kept_leases, now_ms);
+         for node in restarted {
+             let prefix = format!("{}/", node.as_ref());
+             let agents: BTreeSet<AgentId> = mesh
+@@ -665,7 +731,14 @@ impl Boards {
+         self.loaded_projects()
+             .into_iter()
+             .filter_map(|project| {
+-                let events = self.reconcile_runs(&project, BTreeMap::new(), &[], [node], now_ms);
++                let events = self.reconcile_runs(
++                    &project,
++                    BTreeMap::new(),
++                    BTreeMap::new(),
++                    &[],
++                    [node],
++                    now_ms,
++                );
+                 (!events.is_empty()).then_some((project, events))
+             })
+             .collect()
+@@ -731,12 +804,12 @@ impl Boards {
+             });
+         let through = loaded.map_or(through, |l| through.min(l.through));
+         let (next, tasks) = mesh.export_tasks();
++        // ADR-0040 decision 3 (t-3451): a lease keeps its id across a hub restart on every shared board, so its holder's release
++        // (and its node's next renewal) still finds it; ids come from the board's own counter, below `next`.
+         let mut lease_ids = BTreeMap::new();
+-        if mesh.pinned_shared_board() {
+-            for grant in mesh.live_lease_batches(project, now_ms) {
+-                if grant.id.starts_with("l-") {
+-                    lease_ids.extend(grant.paths.into_iter().map(|path| (path, grant.id.clone())));
+-                }
++        for grant in mesh.live_lease_batches(project, now_ms) {
++            if grant.id.starts_with("l-") {
++                lease_ids.extend(grant.paths.into_iter().map(|path| (path, grant.id.clone())));
+             }
+         }
+         let leases: Vec<Value> = mesh
+@@ -1107,7 +1180,14 @@ impl Boards {
+ 
+     #[cfg(test)]
+     fn load(&self, project: &str, bytes: &[u8], now_ms: u64) {
+-        self.load_retaining(project, bytes, now_ms, BTreeMap::new(), &BTreeMap::new());
++        self.load_retaining(
++            project,
++            bytes,
++            now_ms,
++            BTreeMap::new(),
++            BTreeMap::new(),
++            &BTreeMap::new(),
++        );
+     }
+ 
+     /// Restores a stored board. A damaged snapshot is ignored.
+@@ -1117,6 +1197,7 @@ impl Boards {
+         bytes: &[u8],
+         now_ms: u64,
+         retained: BTreeMap<TaskId, AgentId>,
++        kept_leases: BTreeMap<AgentId, u64>,
+         node_starts: &BTreeMap<String, u64>,
+     ) -> Vec<Notice> {
+         use agora_mesh::broker::{TaskEntry, TaskStatus};
+@@ -1550,6 +1631,18 @@ impl Boards {
+                     })
+             })
+             .collect();
++        // ADR-0124 Amendment B: the leases of a run the holder kept stand; only a run no later than the stored position can have
++        // taken them (a board from an older hub, with no position, keeps none).
++        let _ = mesh.retain_lease_runs(
++            kept_leases
++                .into_iter()
++                .filter(|(id, run)| {
++                    loaded_now
++                        .as_ref()
++                        .is_some_and(|l| *run <= l.of(id.as_str()))
++                })
++                .collect(),
++        );
+         for id in &dead {
+             mesh.unregister(id, now_ms);
+         }
+diff --git a/crates/agora-hub/src/board/tests.rs b/crates/agora-hub/src/board/tests.rs
+index 3a59373a4..f6ea034f9 100644
+--- a/crates/agora-hub/src/board/tests.rs
++++ b/crates/agora-hub/src/board/tests.rs
+@@ -263,6 +263,7 @@ mod board_tests {
+             stored.to_string().as_bytes(),
+             100,
+             BTreeMap::new(),
++            BTreeMap::new(),
+             &BTreeMap::new(),
+         );
+         assert_eq!(
+diff --git a/crates/agora-hub/src/hub/ingest.rs b/crates/agora-hub/src/hub/ingest.rs
+index d26c60686..5eb9d8f8a 100644
+--- a/crates/agora-hub/src/hub/ingest.rs
++++ b/crates/agora-hub/src/hub/ingest.rs
+@@ -177,8 +177,8 @@ impl Hub {
+                         self.reconcile_after_agent_event(g, &project, at_ms);
+                     }
+                 } else if let Some(agent) = changed_agent {
+-                    // The boards where this agent waits for a handoff or holds a claim: a claim kept across a restart is given back
+-                    // once the agent's events say that run ended (ADR-0124 decision 3, Amendment A).
++                    // The boards where this agent waits for a handoff, holds a claim or has its leases kept: a claim or lease kept across
++                    // a restart is given back once the agent's events say that run ended (ADR-0124 decision 3, Amendments A and B).
+                     let projects: std::collections::BTreeSet<_> = g
+                         .handoffs
+                         .values()
+@@ -202,6 +202,8 @@ impl Hub {
+                                     }
+                                 }),
+                         )
++                        // ADR-0124 Amendment B: and those that keep its leases while it is off them.
++                        .chain(self.boards.keeping_leases_of(&agent))
+                         .collect();
+                     for project in projects {
+                         self.reconcile_after_agent_event(g, &project, at_ms);
+@@ -232,7 +234,10 @@ impl Hub {
+         let may_change = g.board_restarts.contains_key(project)
+             || !runs.lost.is_empty()
+             || self.boards.has_events(project)
+-            || self.boards.retain_would_drop(project, &runs.retained);
++            || self.boards.retain_would_drop(project, &runs.retained)
++            || self
++                .boards
++                .lease_retention_would_drop(project, &runs.kept_leases);
+         let before = may_change.then(|| self.boards.checkpoint(project));
+         let events = self.board_run_changes(g, project, runs, now_ms);
+         if !events.is_empty() {
+@@ -257,6 +262,7 @@ impl Hub {
+         self.boards.reconcile_runs(
+             project,
+             runs.retained,
++            runs.kept_leases,
+             &runs.lost,
+             g.board_restarts.get(project).into_iter().flatten(),
+             now_ms,
+diff --git a/crates/agora-hub/src/hub/mod.rs b/crates/agora-hub/src/hub/mod.rs
+index 14de34330..05cf75d15 100644
+--- a/crates/agora-hub/src/hub/mod.rs
++++ b/crates/agora-hub/src/hub/mod.rs
+@@ -48,12 +48,17 @@ pub const MAX_REPLAY_BYTES: usize = 8 << 20;
+ #[derive(Default)]
+ struct BoardRuns {
+     retained: std::collections::BTreeMap<agora_core::TaskId, agora_core::AgentId>,
++    /// ADR-0124 Amendment B: the runs whose leases the board keeps while their agents are off it.
++    kept_leases: std::collections::BTreeMap<agora_core::AgentId, u64>,
+     lost: Vec<(String, agora_core::AgentId)>,
+ }
+ 
+ impl BoardRuns {
+     fn for_project(g: &Inner, project: &str) -> Self {
+-        let mut runs = Self::default();
++        let mut runs = Self {
++            kept_leases: crate::board::kept_lease_runs(&g.view, project),
++            ..Self::default()
++        };
+         for pending in g.handoffs.values().filter(|p| p.board_project == project) {
+             let id = &pending.delivery.task_id;
+             let Some(task) = g.view.tasks.get(&format!("{project}/{id}")) else {
+diff --git a/crates/agora-hub/src/hub/stream.rs b/crates/agora-hub/src/hub/stream.rs
+index ed9477819..3608a45f3 100644
+--- a/crates/agora-hub/src/hub/stream.rs
++++ b/crates/agora-hub/src/hub/stream.rs
+@@ -170,6 +170,7 @@ impl Hub {
+             merged_board.as_ref().map_or(first, |m| &m.bytes),
+             now_ms,
+             runs.retained.clone(),
++            runs.kept_leases.clone(),
+             &g.view.node_starts,
+         );
+         // F2420: boards that each load alone can still be refused together (two live leases under one id, which the merge
+@@ -186,6 +187,7 @@ impl Hub {
+                     bytes,
+                     now_ms,
+                     runs.retained.clone(),
++                    runs.kept_leases.clone(),
+                     &g.view.node_starts,
+                 );
+             }
+@@ -218,6 +220,7 @@ impl Hub {
+         changes.extend(self.boards.reconcile_runs(
+             project,
+             runs.retained.clone(),
++            runs.kept_leases.clone(),
+             &runs.lost,
+             std::iter::empty::<&str>(),
+             now_ms,
+@@ -267,6 +270,7 @@ impl Hub {
+                         &bytes,
+                         now_ms,
+                         runs.retained,
++                        runs.kept_leases,
+                         &g.view.node_starts,
+                     );
+                     if !retry.is_empty() {
+@@ -573,6 +577,7 @@ pub(super) fn refused_spelling(
+         bytes,
+         now_ms,
+         std::collections::BTreeMap::new(),
++        std::collections::BTreeMap::new(),
+         node_starts,
+     );
+     (!probe.has(project)).then_some("refused")
+diff --git a/crates/agora-hub/src/hub/tests.rs b/crates/agora-hub/src/hub/tests.rs
+index 024125e6f..4a20bff8f 100644
+--- a/crates/agora-hub/src/hub/tests.rs
++++ b/crates/agora-hub/src/hub/tests.rs
+@@ -4850,6 +4850,209 @@ mod hub_tests {
+         }
+     }
+ 
++    /// `lease_acquire` on `path` as `node`'s agent `a`: its lease id, or the error code the board answered.
++    fn lease_try(hub: &Hub, node: &str, path: &str) -> Result<String, String> {
++        let answer = call_task_board(
++            hub,
++            node,
++            "lease_acquire",
++            serde_json::json!({"paths": [path], "ttl_s": 300}),
++        );
++        match answer.verdict {
++            crate::board::Verdict::Done {
++                result,
++                is_error: false,
++            } => Ok(
++                agora_mesh::mcp::tool_result_value(&result).unwrap()["lease_id"]
++                    .as_str()
++                    .unwrap()
++                    .to_string(),
++            ),
++            crate::board::Verdict::Done { result, .. } => {
++                let text = result.to_string();
++                Err(["lease.held", "lease.not_found", "agent.not_found"]
++                    .into_iter()
++                    .find(|code| text.contains(code))
++                    .unwrap_or("other")
++                    .to_string())
++            }
++            other => Err(format!("{other:?}")),
++        }
++    }
++
++    /// ADR-0124 Amendment B (t-3451): a lease of a run its node says the holder kept stays on the board through the node's restart (no
++    /// other agent takes the path meanwhile), keeps its id after the same run is announced again (the agent releases it with the id it
++    /// was given), and goes back when that run ends, at once when it ends before it was announced again, and at the node's start when
++    /// the evidence is missing, ambiguous or names another run, or another run takes the id.
++    #[test]
++    fn a_lease_of_a_kept_run_survives_its_nodes_restart_until_that_run_ends() {
++        use agora_protocol::handshake::TASK_HANDOFF_V1;
++        use agora_protocol::v1::AgentExited;
++        let exited = |hub: &Hub, seq: u64| {
++            emit_node_event(
++                hub,
++                "receiver",
++                seq,
++                Body::AgentExited(AgentExited {
++                    agent_id: "a".into(),
++                    exit_code: 0,
++                }),
++            )
++        };
++        // Kept: refused to the other machine's agent through the restart and the announcement; released by its own id.
++        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
++        let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
++        let lease = lease_try(&hub, "receiver", "src/held.rs").unwrap();
++        restart_receiver(&hub, &[2]);
++        assert_eq!(hub.view().0.leases.len(), 1, "the window still sees it");
++        assert_eq!(
++            lease_try(&hub, "giver", "src/held.rs"),
++            Err("lease.held".into())
++        );
++        restart_receiver_agent(&hub, 2);
++        assert_eq!(
++            lease_try(&hub, "giver", "src/held.rs"),
++            Err("lease.held".into())
++        );
++        board_result(call_task_board(
++            &hub,
++            "receiver",
++            "lease_release",
++            serde_json::json!({"lease_id": lease}),
++        ));
++        assert!(lease_try(&hub, "giver", "src/held.rs").is_ok());
++
++        // Kept, announced again, then that run ends: given back.
++        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
++        let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
++        lease_try(&hub, "receiver", "src/held.rs").unwrap();
++        restart_receiver(&hub, &[2]);
++        restart_receiver_agent(&hub, 2);
++        assert_eq!(
++            lease_try(&hub, "giver", "src/held.rs"),
++            Err("lease.held".into())
++        );
++        exited(&hub, 5);
++        assert!(
++            lease_try(&hub, "giver", "src/held.rs").is_ok(),
++            "the kept run ended"
++        );
++
++        // The kept run ends before it was announced again: given back at once, the window told without a board call.
++        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
++        let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
++        lease_try(&hub, "receiver", "src/held.rs").unwrap();
++        restart_receiver(&hub, &[2]);
++        exited(&hub, 4);
++        assert!(hub.view().0.leases.is_empty(), "given back at once");
++        assert!(lease_try(&hub, "giver", "src/held.rs").is_ok());
++
++        // Missing, ambiguous or other evidence, or another run taking the id: given back, and the new run inherits nothing.
++        for (evidence, new_run) in [(&[][..], 2), (&[2, 9][..], 2), (&[9][..], 2), (&[2][..], 9)] {
++            let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
++            let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
++            lease_try(&hub, "receiver", "src/held.rs").unwrap();
++            restart_receiver(&hub, evidence);
++            restart_receiver_agent(&hub, new_run);
++            assert!(
++                lease_try(&hub, "giver", "src/held.rs").is_ok(),
++                "{evidence:?}/{new_run}"
++            );
++        }
++
++        // Forgotten while it waited: keeps nothing.
++        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
++        let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
++        lease_try(&hub, "receiver", "src/held.rs").unwrap();
++        restart_receiver(&hub, &[2]);
++        hub.forget_agent("receiver/a", crate::server::now_ms())
++            .unwrap();
++        assert!(
++            lease_try(&hub, "giver", "src/held.rs").is_ok(),
++            "a forgotten agent keeps nothing"
++        );
++    }
++
++    /// ADR-0040 decision 3 (t-3451): a lease on an ordinary shared board keeps its id across a hub restart, so its holder releases it
++    /// by the id it was given (before, the restored lease had a new id and the release answered `lease.not_found`).
++    #[test]
++    fn a_lease_keeps_its_id_across_a_hub_restart() {
++        use agora_protocol::handshake::TASK_HANDOFF_V1;
++        let cap = vec![TASK_HANDOFF_V1.into()];
++        let (hub, path) = hub_on_file("lease-id-hub-restart");
++        let (_, _links) = stage_handoff(&hub, cap.clone());
++        let lease = lease_try(&hub, "receiver", "src/held.rs").unwrap();
++        drop(hub);
++        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
++        let _links: Vec<_> = ["giver", "receiver"]
++            .into_iter()
++            .map(|n| {
++                hub.board_join_settled(n, "p");
++                hub.node_link_opened(n, cap.clone(), 10).unwrap()
++            })
++            .collect();
++        assert_eq!(
++            lease_try(&hub, "giver", "src/held.rs"),
++            Err("lease.held".into())
++        );
++        board_result(call_task_board(
++            &hub,
++            "receiver",
++            "lease_release",
++            serde_json::json!({"lease_id": lease}),
++        ));
++        assert!(lease_try(&hub, "giver", "src/held.rs").is_ok());
++        drop(hub);
++        remove_db(&path);
++    }
++
++    /// ADR-0124 Amendment B with ADR-0040 decision 3: a kept run's lease stands on a board loaded after a hub restart that came after
++    /// its node's restart, and goes back for a node restart with no evidence.
++    #[test]
++    fn a_lease_of_a_kept_run_survives_a_lazy_board_restore() {
++        use agora_protocol::handshake::TASK_HANDOFF_V1;
++        let cap = vec![TASK_HANDOFF_V1.into()];
++        for (evidence, kept) in [(&[2][..], true), (&[][..], false)] {
++            let (hub, path) = hub_on_file(&format!("kept-lease-restore-{kept}"));
++            let (_, _links) = stage_handoff(&hub, cap.clone());
++            let lease = lease_try(&hub, "receiver", "src/held.rs").unwrap();
++            restart_receiver(&hub, evidence);
++            drop(hub);
++
++            let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
++            let _links: Vec<_> = ["giver", "receiver"]
++                .into_iter()
++                .map(|n| {
++                    hub.board_join_settled(n, "p");
++                    hub.node_link_opened(n, cap.clone(), 10).unwrap()
++                })
++                .collect();
++            assert!(!hub.boards.has("p"));
++            let tried = lease_try(&hub, "giver", "src/held.rs");
++            if kept {
++                assert_eq!(tried, Err("lease.held".into()));
++                restart_receiver_agent(&hub, 2);
++                assert_eq!(
++                    lease_try(&hub, "giver", "src/held.rs"),
++                    Err("lease.held".into())
++                );
++                // The agent releases it by the id it was given.
++                board_result(call_task_board(
++                    &hub,
++                    "receiver",
++                    "lease_release",
++                    serde_json::json!({"lease_id": lease}),
++                ));
++                assert!(lease_try(&hub, "giver", "src/held.rs").is_ok());
++            } else {
++                let _ = lease;
++                assert!(tried.is_ok(), "{tried:?}");
++            }
++            drop(hub);
++            remove_db(&path);
++        }
++    }
++
+     /// Review of ADR-0124 Amendment A: a kept claim of an agent forgotten while it waited for its restart goes back at the board's
+     /// next look; and a kept claim given back while the store refuses the board stays where the view says (the board is put back),
+     /// then goes back once the store takes it.
+diff --git a/crates/agora-mesh/src/broker.rs b/crates/agora-mesh/src/broker.rs
+index 308cc1f33..bedd65237 100644
+--- a/crates/agora-mesh/src/broker.rs
++++ b/crates/agora-mesh/src/broker.rs
+@@ -507,6 +507,9 @@ pub struct Mesh {
+     tasks: BTreeMap<TaskId, TaskRec>,
+     task_revision: u64,
+     retained_claims: BTreeMap<TaskId, AgentId>,
++    /// ADR-0124 Amendment B: agents whose leases are kept while they are off the board, each with the run (the hub's `run_since`)
++    /// whose leases they are: [`Mesh::unregister`] leaves their leases in place.
++    retained_lease_runs: BTreeMap<AgentId, u64>,
+     review_projects: BTreeSet<String>,
+     /// ADR-0155: projects whose board this broker writes durably without Review (adopted for their team).
+     durable_projects: BTreeSet<String>,
+@@ -547,6 +550,7 @@ impl Mesh {
+             tasks: BTreeMap::new(),
+             task_revision: 0,
+             retained_claims: BTreeMap::new(),
++            retained_lease_runs: BTreeMap::new(),
+             review_projects: BTreeSet::new(),
+             durable_projects: BTreeSet::new(),
+             leases: BTreeMap::new(),
+@@ -1103,7 +1107,31 @@ impl Mesh {
+             .collect()
+     }
+ 
+-    /// The agent leaves the registry, loses its leases and open asks, and gives back claims that were not retained.
++    /// The runs whose leases are kept now while their agents are off the board (ADR-0124 Amendment B).
++    pub fn retained_lease_runs(&self) -> &BTreeMap<AgentId, u64> {
++        &self.retained_lease_runs
++    }
++
++    /// ADR-0124 Amendment B: keep the leases of exactly these runs while their agents are off the board. Returns the agents whose
++    /// run was kept before and is no longer (it ended, was not kept, or another run took the id), with the run that was kept, for
++    /// the caller to give their leases back where they no longer stand.
++    pub fn retain_lease_runs(&mut self, runs: BTreeMap<AgentId, u64>) -> Vec<(AgentId, u64)> {
++        let before = std::mem::replace(&mut self.retained_lease_runs, runs);
++        before
++            .into_iter()
++            .filter(|(agent, run)| self.retained_lease_runs.get(agent) != Some(run))
++            .collect()
++    }
++
++    /// Whether `agent` holds any lease on this board.
++    pub fn holds_leases(&self, agent: &AgentId) -> bool {
++        self.leases
++            .values()
++            .any(|table| table.all().iter().any(|l| &l.holder == agent))
++    }
++
++    /// The agent leaves the registry, loses its leases (unless its run's leases are kept, ADR-0124 Amendment B) and open asks, and
++    /// gives back claims that were not retained.
+     pub fn unregister(&mut self, agent: &AgentId, now_ms: u64) {
+         if let Some(gone) = self.agents.remove(agent) {
+             if !self.agents.values().any(|a| a.worktree == gone.worktree) {
+@@ -1120,6 +1148,14 @@ impl Mesh {
+         // An accepted answer remains the live caller's until it polls or cancels, even after the responder exits.
+         self.asks
+             .retain(|_, a| &a.from != agent && (&a.to != agent || a.answer.is_some()));
++        if !self.retained_lease_runs.contains_key(agent) {
++            self.release_agent_leases(agent, now_ms);
++        }
++        self.release_agent_claims(agent);
++    }
++
++    /// Ends every lease `agent` holds on this board, kept or not (its run ended, or another run took its id).
++    pub fn release_agent_leases(&mut self, agent: &AgentId, now_ms: u64) {
+         let held: Vec<String> = self
+             .batches
+             .iter()
+@@ -1146,7 +1182,6 @@ impl Mesh {
+                 }
+             }
+         }
+-        self.release_agent_claims(agent);
+     }
+ 
+     /// Releases an agent's claims without changing its registration or inbox.
+@@ -4908,6 +4943,36 @@ mod tests {
+                 .any(|e| matches!(e, Body::LeaseReleased(r) if r.path == "src/imp.rs")));
+         }
+ 
++        /// ADR-0124 Amendment B: a kept run's leases stand while its agent is off the board; the run no longer kept leaves them to
++        /// the caller, and `release_agent_leases` ends them, kept or not.
++        #[test]
++        fn unregister_keeps_the_leases_of_a_kept_run() {
++            let mut m = mesh();
++            let a1 = AgentId::new("a1");
++            let a2 = AgentId::new("a2");
++            m.lease_acquire(&a1, &["src/a.rs".into()], 10_000, 100)
++                .unwrap();
++            assert!(m.retain_lease_runs([(a1.clone(), 7)].into()).is_empty());
++            let _ = m.take_events();
++            m.unregister(&a1, 200);
++            assert!(m.holds_leases(&a1));
++            assert!(m.take_events().is_empty(), "nothing released");
++            assert!(m
++                .lease_acquire(&a2, &["src/a.rs".into()], 1000, 200)
++                .is_err());
++            // Another run under the id: the kept one is reported, its leases left to the caller.
++            assert_eq!(
++                m.retain_lease_runs([(a1.clone(), 8)].into()),
++                vec![(a1.clone(), 7)]
++            );
++            assert!(m.holds_leases(&a1));
++            m.release_agent_leases(&a1, 300);
++            assert!(!m.holds_leases(&a1));
++            assert!(m
++                .lease_acquire(&a2, &["src/a.rs".into()], 1000, 300)
++                .is_ok());
++        }
++
+         #[test]
+         fn handoff_accepts_own_node_alias_for_local_agent() {
+             let mut m = mesh();
+diff --git a/docs/adr/0124-preserve-task-claims-across-holder-reattachment.md b/docs/adr/0124-preserve-task-claims-across-holder-reattachment.md
+index f74964ea1..b5b29b8d7 100644
+--- a/docs/adr/0124-preserve-task-claims-across-holder-reattachment.md
++++ b/docs/adr/0124-preserve-task-claims-across-holder-reattachment.md
+@@ -98,3 +98,15 @@ release answers `lease.not_found`. Cause: `crates/agora-hub/src/hub/ingest.rs` t
+ To build after acceptance: `Mesh` keeps a kept run's leases on unregister (as `retain_claims` keeps claims) and releases them when
+ the run is no longer kept; hub tests for a kept run's lease across `NodeOnline` (live and lazily loaded board), a replaced run, an
+ ended run, no evidence and a forgotten agent; the e2e above as the end-to-end check; `mesh-tools.md` says it.
++
++Built (2026-12-06, t-3451): `Mesh` keeps the leases of the runs it is told to keep (`retain_lease_runs`, agent and `run_since`) when
++their agent leaves the board, and `release_agent_leases` ends them; the hub computes the kept runs from its view
++(`board::kept_lease_runs`: running, or awaiting the restart start, not forgotten) at every board sync, at a node's start
++(`reconcile_runs`) and on a lazy load (only runs no later than the stored position), and reconciles a board that keeps an agent's
++leases on that agent's start, end or interruption. A run no longer kept gives its leases back when its agent is off the board, and
++at once when another run took the id. The same change stores every shared board's lease ids (before only a promoted board's), so a
++lease keeps its id across a hub restart too (ADR-0040 decision 3): the holder's release by its own id answered `lease.not_found`
++after a hub restart. Tests: `broker.rs` `unregister_keeps_the_leases_of_a_kept_run`; `hub/tests.rs`
++`a_lease_of_a_kept_run_survives_its_nodes_restart_until_that_run_ends`, `a_lease_of_a_kept_run_survives_a_lazy_board_restore`,
++`a_lease_keeps_its_id_across_a_hub_restart`; end to end `scripts/e2e-lease-restart.mjs` (a supervised node with a held fake agent,
++across a hub restart and the node's `agora down` and start).
+diff --git a/docs/specs/mesh-tools.md b/docs/specs/mesh-tools.md
+index bf1b8b1de..93c3a0df4 100644
+--- a/docs/specs/mesh-tools.md
++++ b/docs/specs/mesh-tools.md
+@@ -374,7 +374,11 @@ tool calls do not change. The node sends each of these tools to the hub as `Boar
+ writes `origin` from the certificate and names agents `<node>/<agent>`) and the hub answers `BoardResult{shared, result_json,
+ is_error}`. `shared = false` means the project is not on two online nodes and its board holds no task that is not done and no live lease (ADR-0039 amendment A: a board in use stays in use when a node drops): nothing happened and the node runs the tool on its own
+ broker, so a project that lives on one machine never needs the hub. The board's agents are the project's running agents in the
+-hub's view; one that ended gives its tasks and leases back, and a lease also ends at its TTL if its node vanishes.
++hub's view; one that ended gives its tasks and leases back, and a lease also ends at its TTL if its node vanishes. A node that starts
++again ends the board role of its agents, except a run its terminal holder kept (`NodeOnline.retained_agent_runs`, ADR-0124): that
++run keeps its claims and its leases, with their ids, while it waits to be announced again, so no other agent takes those paths in
++between; they go back when that run ends or another run takes its id, and at the node's start when the evidence is missing or names
++another run (ADR-0124 Amendments A and B). A hub restart keeps every unexpired lease with its id (ADR-0040 decision 3).
+ 
+ **Lease renewal (ADR-0039).** On a shared project the holder's node renews each lease the board granted its agent while the agent
+ runs, so the lease lasts until the agent releases it or ends; its `ttl_s` bounds only how long it outlives a node that went away.
+diff --git a/scripts/e2e-lease-restart.mjs b/scripts/e2e-lease-restart.mjs
+index bb67bf2dc..f1ee2dd00 100644
+--- a/scripts/e2e-lease-restart.mjs
++++ b/scripts/e2e-lease-restart.mjs
+@@ -1,8 +1,8 @@
+ // t-3451: a lease an agent holds on a shared project survives (a) a hub restart and (b) a restart of the agent's own node while the
+ // agent keeps running under its holder (ADR-0039 lease renewal, ADR-0040 decision 3). The other machine's agent is refused the path
+ // (`lease.held`) after each restart, and the holder's own release still finds the lease.
+-// Until ADR-0124 Amendment B is built this fails after the node restart (the evidence for it): the hub gives the kept run's leases
+-// back at `NodeOnline`. Requires the browser harness and agora-fake-agent. The nodes have separate disposable homes; the holder's
++// ADR-0124 Amendment B keeps the kept run's leases through `NodeOnline`; ADR-0040 decision 3 keeps their ids across the hub restart.
++// Requires the browser harness and agora-fake-agent. The nodes have separate disposable homes; the holder's
+ // node runs under `agora supervise node` so its agents start through the terminal holder.
+ //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm run build) && PW_DIR=<playwright-core> node scripts/e2e-lease-restart.mjs
+ import assert from 'node:assert/strict';
