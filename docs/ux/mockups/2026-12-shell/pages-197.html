@@ -407,8 +407,8 @@ function gauges(m) {
   const diskTone = m.disk[0] / m.disk[1] < 0.1 ? 'meter--warn' : '';
   return `<div class="gauges">
     <div class="gauge"><div class="row">${I('cpu')}CPU<b>${m.cpu[0]} %</b></div>${meter(m.cpu[0], m.cpu[0] > 85 ? 'meter--warn' : '')}<span class="small muted">${m.cpu[1]} cores</span></div>
-    <div class="gauge"><div class="row">${I('memory')}Memory<b>${m.mem[0]} / ${m.mem[1]} GB</b></div>${meter(memPct, memPct > 85 ? 'meter--warn' : '')}<span class="small muted">${m.mem[1] - m.mem[0]} GB free</span></div>
-    <div class="gauge"><div class="row">${I('disk')}Disk<b ${diskTone ? 'style="color:var(--state-needs-you)"' : ''}>${m.disk[0]} GB free</b></div>${meter(diskUsed, diskTone)}<span class="small ${diskTone ? 'warn' : 'muted'}">${diskTone ? `${I('warn')}Low: ${Math.round(m.disk[0] / m.disk[1] * 100)} % left` : `of ${m.disk[1] >= 1000 ? (m.disk[1] / 1000) + ' TB' : m.disk[1] + ' GB'}`}</span></div>
+    <div class="gauge"><div class="row">${I('memory')}Memory<b>${m.mem[0]} / ${m.mem[1]} GB</b></div>${meter(memPct, memPct > 85 ? 'meter--warn' : '')}<span class="small muted">&nbsp;</span></div>
+    <div class="gauge" title="Disk ${m.disk[2]}, the one that runs lowest"><div class="row">${I('disk')}Disk<b ${diskTone ? 'style="color:var(--state-needs-you)"' : ''}>${m.disk[0]} GB free</b></div>${meter(diskUsed, diskTone)}<span class="small ${diskTone ? 'warn' : 'muted'}">${diskTone ? `${I('warn')}Low: ${Math.round(m.disk[0] / m.disk[1] * 100)} % left` : `of ${m.disk[1] >= 1000 ? (m.disk[1] / 1000) + ' TB' : m.disk[1] + ' GB'}`}</span></div>
   </div>`;
 }
 function machineRow(m) {

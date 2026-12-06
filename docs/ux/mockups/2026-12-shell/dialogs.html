@@ -93,6 +93,24 @@
   .term2 { background: var(--surface-0); border: 1px solid var(--border); border-radius: var(--radius-s); font: var(--text-12)/1.7 var(--font-mono); padding: var(--space-2) var(--space-3); color: var(--text-muted); white-space: pre; }
   .term2 b { color: var(--accent); font-weight: 400; }
   .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: start; }
+  .gbar { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-2) var(--space-3); background: var(--tint-accent); border: 1px solid var(--line-accent); border-top: 0; }
+  .gbar .grow { flex: 1; min-width: 220px; }
+  .gbar .held { color: var(--text); font-weight: 600; }
+  .gch { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+  .gch .seg span { padding: 3px 8px; font-size: var(--text-12); background: var(--surface-1); }
+  .gfoot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 4px var(--space-3); background: var(--surface-1); border-inline: 1px solid var(--border); font-size: var(--text-12); }
+  .gfoot svg.i { width: 13px; height: 13px; vertical-align: -2px; margin-inline-end: 4px; }
+  .gfoot a { color: var(--accent); }
+  .gchip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 10px; border-radius: 999px; background: var(--tint-finished); color: var(--state-finished); font-size: var(--text-12); font-weight: 600; margin-inline-end: var(--space-2); }
+  .gchip svg.i { width: 14px; height: 14px; }
+  .gchip .gend { padding: 2px 8px; border-radius: 999px; background: var(--surface-1); color: var(--text); font-weight: 500; }
+  .gchip, .gpane .head b, .gpane .head .small { white-space: nowrap; }
+  .gover { position: relative; }
+  .gover .term2 { display: flex; flex-direction: column; justify-content: flex-end; }
+  .gtop { position: absolute; inset: 0 0 auto 0; box-shadow: var(--shadow-pop); }
+  .gmsg { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-12); color: var(--text-muted); }
+  .gmsg .cbx { width: 14px; height: 14px; border: 1px solid var(--border-strong); border-radius: 3px; background: var(--surface-1); }
+  .gchip--ext { background: var(--tint-needs); color: var(--state-needs-you); padding-inline-end: 2px; }
 </style>
 </head>
 <body data-theme="dark">
@@ -168,11 +186,29 @@
   </section>
 
   <section class="sec" id="grant">
-    <h2>Grant (typing into an agent from this window)</h2>
+    <h2>Grant (typing into agents): a bar in the pane, not a dialog</h2>
     <div class="pair"><div class="today"><h3>Today (<code>GrantDialog.tsx</code>; shots <code>grant-*</code>)</h3><ol>
-      <li>Title "Allow typing into this agent for 1 hour?" without the agent's name or face.</li>
-      <li>Two sentences about the machine asking and the key signing it.</li></ol></div>
+      <li>A modal over the window, "Allow typing into this agent for 1 hour?", with no agent name or face, and two sentences about the machine and the key.</li>
+      <li>One question per agent, each 1 hour; it comes only after a keystroke was refused, and again after each node restart.</li>
+      <li>No "never ask" anywhere.</li></ol></div>
       <div class="frames" data-frame="grant"></div></div>
+    <p class="note"><b>Rules</b> (ADR-0041 Amendment B, C + A2; built in t-3728 and t-3740):
+      <br>- <b>Ask:</b> a bar over the top of the agent's terminal says how many keys are held while it waits. It overlays the
+      terminal and never pushes it, so the terminal keeps its size. The keyboard stays in the terminal: Allow is a click (or Tab to
+      it), so an Enter typed ahead cannot sign. Allow types the held keys in order; Not now or Esc drops them.
+      <br>- <b>Choices:</b> scope chips This agent (the default), this project, this machine (<code>agent:</code>,
+      <code>project:</code>, <code>node</code>) and duration chips 15 min, 1 h (the default), 4 h, 8 h (the node's cap). "Also
+      messages" adds sending messages to chat agents. The line under the bar says exactly the scope and length that will be signed.
+      The last choice on this device is the next default.
+      <br>- <b>Live:</b> a chip in the pane header ("You can type · 52 min", End).
+      <br>- <b>Extend:</b> 5 min before the end, while the person types, the chip turns into an extend offer; it signs a fresh grant
+      at the same scope for the chosen length.
+      <br>- <b>Restart</b> (a later slice): after a node restart, one card for the grants that ended. The window re-offers only the
+      grants it made itself, from its own memory of their scope and length.
+      <br>- <b>Never ask on this machine…</b> (A2, t-3740) shows the machine's state and the command to run there (<code>agora node typing free</code>).
+      The window never changes it, and it is refused on a machine with limited devices.</p>
+    <p class="note"><span class="motion">Motion:</span> the bar slides down 120 ms; the held-keys count ticks as keys arrive; the chip's
+      minutes count down without motion; the extend offer fades in 200 ms, once.</p>
   </section>
 
   <section class="sec" id="pair">
@@ -284,10 +320,31 @@ const FRAMES = {
       `<div class="fr"><label>To</label><div class="pick">${opt(true, av('slate'), nm('slate'), 'build-server · Waiting for a task', badge('idle'))}${opt(false, av('sky'), nm('sky'), 'laptop · Porting the parser to the new API', badge('working'))}${opt(false, av('amber'), nm('amber'), 'laptop · acts without asking', badge('needs'))}
         ${opt(false, `<span class="chip tone-accent" style="width:24px;height:24px">${I('plus')}</span>`, 'A new agent', 'Claude Code, Codex or opencode, on laptop or build-server')}</div></div>`,
       `<span class="grow"></span>${btn('Cancel')}${btn(`Give to ${nm('slate')}`, 'btn--primary', 'send')}`), 520),
-  grant: () => stage(dlg('', 'keyboard', 'tone-accent', `Type into ${nm('amber')} from this window?`, 'laptop asks before it lets this window type',
-      `<div class="row">${av('amber')}<span class="grow"><b>${nm('amber')}</b><div class="small muted">laptop · shop-api</div></span><span class="tag">for 1 hour</span></div>
-      <div class="line line--muted">${I('key')}Signed with this device's key · ends by itself</div>`,
-      `<span class="grow"></span>${btn('Not now')}${btn('Allow for 1 hour', 'btn--primary')}`), 340),
+  grant: () => {
+    const head = (chipHtml, compact) => `<div class="head" style="border-radius:var(--radius-m) var(--radius-m) 0 0">${av('amber')}<div><b>${nm('amber')}</b><div class="muted small">laptop · shop-api</div></div>${badge('working')}
+      <div class="acts">${chipHtml}${compact ? `<span class="btn btn--ghost" aria-current="true" title="Terminal">${I('term')}</span><span class="btn btn--ghost" title="Conversation">${I('chat')}</span>` : `<span class="btn btn--ghost" aria-current="true">${I('term')}Terminal</span><span class="btn btn--ghost">${I('chat')}Conversation</span>`}<span class="btn btn--ghost">${I('more')}</span></div></div>`;
+    const ask = `<div class="gbar">${chip('keyboard', 'tone-accent')}<div class="grow"><b>Typing into ${nm('amber')} needs your OK</b><div class="small muted"><span class="held">3 keys are waiting</span> and will be typed when you allow it</div></div>
+      <div class="gch"><span class="seg"><span aria-checked="true">This agent</span><span>shop-api</span><span>laptop</span></span><span class="seg"><span>15 min</span><span aria-checked="true">1 h</span><span>4 h</span><span>8 h</span></span><label class="gmsg"><span class="cbx"></span>Also messages</label></div>
+      <span class="btn btn--ghost">Not now</span>${btn('Allow', 'btn--primary')}</div>
+      <div class="gfoot"><span class="small muted">${I('key')}Allows typing into ${nm('amber')} for 1 h · signed with this device's key</span><a class="small">Never ask on this machine…</a></div>`;
+    const termx = `<div class="term2" style="border-radius:0 0 var(--radius-m) var(--radius-m);height:230px;border-top:0"><div>  Edited tests/session.rs
+  Running cargo test session
+  41 passed, 1 failed: cookie_expires_at_midnight
+
+${'<b>❯</b> '}fix the session cookie test</div></div>`;
+    const live = `<span class="gchip">${I('keyboard')}You can type · 52 min<span class="gend">End</span></span>`;
+    const ext = `<span class="gchip gchip--ext">${I('clock')}Typing ends in 4 min<span class="btn btn--sm btn--primary">Extend 1 h</span></span>`;
+    const never = `<div class="dlg" style="width:420px"><header>${chip('keyboard')}<b>Never ask on laptop?<span class="sub">Typing on laptop: asks each time</span></b><span class="x">${I('x')}</span></header>
+      <div class="bd"><div class="small muted">Only someone at laptop can turn the question off. Run there:</div><div class="row"><code class="term2 grow" style="padding:6px 10px">agora node typing free</code>${btn('Copy')}</div>
+      <div class="line line--muted">${I('shield')}The window shows the state; it never changes it</div><div class="line line--warn">${I('warn')}Then anything that reaches laptop through the hub can type there</div></div></div>`;
+    const restart = `<div class="gbar" style="border-radius:var(--radius-m)">${chip('restart', 'tone-accent')}<div class="grow"><b>laptop restarted</b><div class="small muted">3 typing grants ended: ${nm('amber')}, ${nm('sky')}, all of docs-site</div></div><span class="btn btn--ghost">Not now</span>${btn('Allow again', 'btn--primary')}</div>`;
+    return `<div class="grid2"><div><p class="flabel">Ask: a bar in the agent's pane</p><div class="gpane">${head('')}<div class="gover">${termx}<div class="gtop">${ask}</div></div></div></div>
+      <div style="display:grid;gap:var(--space-4);align-content:start"><div><p class="flabel">Live: a chip in the pane header</p><div class="gpane">${head(live, true)}</div></div>
+      <div><p class="flabel">5 min before the end, while typing</p><div class="gpane">${head(ext, true)}</div></div>
+      <div><p class="flabel">After a node restart: one card (a later slice)</p>${restart}</div></div></div>
+      <div class="grid2" style="margin-top:var(--space-4)"><div><p class="flabel">Never ask on this machine… (A2, t-3740)</p>${stage(never, 300)}</div>
+      <div><p class="flabel">A machine with limited devices</p>${stage(`<div class="dlg" style="width:420px"><header>${chip('keyboard')}<b>Never ask on build-server?<span class="sub">Typing on build-server: asks each time</span></b><span class="x">${I('x')}</span></header><div class="bd"><div class="line line--muted">${I('shield')}build-server has people with limited projects, so typing always asks there</div></div></div>`, 300)}</div></div>`;
+  },
   pair: () => `<div class="grid2">${stage(dlg('', 'monitor', 'tone-needs', 'A new machine wants to join', '',
       `<div class="row" style="gap:var(--space-4)"><span class="num">482 193</span><span class="grow small muted">Same number on its screen?</span></div>
       <div class="facts"><span><b>render-box</b></span><span>Windows 11</span><span class="mono">192.168.1.50</span><span>${I('clock')} 4 min left</span></div>`,
