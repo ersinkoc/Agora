@@ -215,6 +215,9 @@ jobs:
       - name: Team chat still shows a message after a reload (ADR-0103)
         run: node scripts/e2e-team-chat-reload.mjs
         timeout-minutes: 5
+      - name: Panes move by pointer events, so the desktop app's native file drop can stay on (t-3078)
+        run: node scripts/e2e-pane-move.mjs
+        timeout-minutes: 5
       - name: A plugin's sandboxed frame reaches nothing and cannot stall or cover the window (ADR-0114)
         run: node scripts/e2e-plugin-sandbox.mjs --engine chromium
         timeout-minutes: 10
@@ -224,6 +227,11 @@ jobs:
       - name: The same plugin sandbox checks under WebKit
         run: node scripts/e2e-plugin-sandbox.mjs --engine webkit
         timeout-minutes: 10
+      - name: The same pane moves under WebKit (t-3078)
+        run: node scripts/e2e-pane-move.mjs
+        env:
+          E2E_ENGINE: webkit
+        timeout-minutes: 5
       - name: A click or key in a plugin's frame gives the window activation and a timer gives none (ADR-0114 Amendment B, B3)
         run: |
           node scripts/e2e-plugin-gesture.mjs --engine chromium
