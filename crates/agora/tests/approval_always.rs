@@ -43,10 +43,21 @@ fn hex(b: &[u8]) -> String {
 }
 
 struct Env {
-    dir: PathBuf,
     node: Node,
     key: EcdsaKeyPair,
     rng: SystemRandom,
+    /// The node's folder, last: fields drop after `drop` and in order, so it goes once the node has ended. Removed in `drop`
+    /// itself, the still-running node wrote into it again and `agora-always-secret-label-*` was left on every run.
+    _dir: Gone,
+}
+
+/// Removes a folder when it drops.
+struct Gone(PathBuf);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 impl Drop for Env {
@@ -64,7 +75,6 @@ impl Drop for Env {
         for id in ids {
             let _ = self.node.supervisor.lock().unwrap().stop(&id);
         }
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -123,10 +133,10 @@ fn env_with(tag: &str, policy: Option<&str>, secret: Option<&str>) -> Option<Env
     })
     .expect("start node");
     Some(Env {
-        dir,
         node,
         key,
         rng,
+        _dir: Gone(dir),
     })
 }
 
