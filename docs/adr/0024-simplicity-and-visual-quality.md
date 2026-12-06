@@ -18,10 +18,10 @@ projects, agents, and clients. Without explicit rules, every feature adds a pane
 - UI work starts from tokens and components, not from individual screens.
 - Brand identity is commissioned from a human designer.
 
-## Amendment A (Proposed, 2026-12-07, t-3703): one shell of places
+## Amendment A (2026-12-07, t-3703): one shell of places
 
-Status: Proposed. Drafted by agent-199 for agent-191, who takes it to the maintainer. Nothing is built on it before the maintainer's
-word; the build pushes after the 0.3.58 tag.
+Status: Accepted (the maintainer, 2026-12-07, through agent-191: "ADR-0024 A evet"). Drafted by agent-199. The build pushes after the
+0.3.58 tag, one place per slice.
 
 **Why.** The maintainer (2026-12-07): even an experienced developer spends too long finding where things are, so findability comes
 first. The [UI polish audit](../reviews/2026-12-07-ui-polish-audit.md) and agent-192's [navigation

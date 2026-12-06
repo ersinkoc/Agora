@@ -1,8 +1,8 @@
 # Settings, header and status bar: inventory and regroup (t-3703)
 
 Date: 2026-12-07. Author: blackview/agent-199, for agent-191 and the maintainer. Status: **approved by agent-191 (2026-12-07)**, in
-[ADR-0024 Amendment A](../adr/0024-simplicity-and-visual-quality.md) (Proposed). Docs only: nothing here changes the product, and
-nothing is built before the 0.3.58 tag. Part of the [UI polish audit](2026-12-07-ui-polish-audit.md) and its [shell
+[ADR-0024 Amendment A](../adr/0024-simplicity-and-visual-quality.md), accepted by the maintainer. Docs only: nothing here changes the
+product, and nothing is built before the 0.3.58 tag. Part of the [UI polish audit](2026-12-07-ui-polish-audit.md) and its [shell
 mockup](../ux/mockups/2026-12-shell/index.html).
 
 The maintainer's example of what is wrong: Settings is endless. Its side menu looks like navigation, but every entry scrolls one long

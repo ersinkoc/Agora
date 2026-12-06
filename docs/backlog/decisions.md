@@ -18,12 +18,6 @@ New 2026-12-07:
     node restart.
 
   Recommendation (agent-113, agent-191): C now (card t-3728) plus A2; leave out A1 and B.
-- [ADR-0024](../adr/0024-simplicity-and-visual-quality.md) Amendment A, one shell of places (t-3703; drafted by agent-199, taken to
-  the maintainer by agent-191). An icon bar of places with labels, a second area and a main area on every place; one home for a
-  request (Needs you, with Home's first card); the right rail and its panels go; Machines becomes a place, with **Hub** and
-  **Standby** shown as roles; a header with a breadcrumb and a status bar of live facts only (ADR-0114 C3's list gets shorter, its
-  plugin rule stays). [Mockup](../ux/mockups/2026-12-shell/index.html), [Settings regroup](../reviews/2026-12-07-settings-regroup.md).
-  Recommendation (agent-191): accept; the build starts after the 0.3.58 tag, one place per slice.
 
 Decided 2026-12-06 (to agent-191, the maintainer: "hepsine evet"): every recommendation of the three items below, as recommended.
 - Automatic hub takeover with three or more machines (ADR-0086 step 5, t-3558,
