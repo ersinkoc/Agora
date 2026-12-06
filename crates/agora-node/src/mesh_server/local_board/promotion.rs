@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, io};
 
 const MAX_SNAPSHOT_BYTES: usize = agora_protocol::frame::DEFAULT_MAX_PAYLOAD - 4096;
+/// ADR-0155 (t-2931 slice 3d-3, agora-ac's P2): how long a refused team is not offered again unchanged.
+pub(super) const REFUSED_TEAM_BACKOFF_MS: u64 = 60 * 60 * 1000;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -168,10 +170,13 @@ impl LocalBoards {
         self.account_for_transfers()
     }
 
+    // `hub_teams` is the link's agreement (ADR-0155 3d-3), read by the caller under its own flag, not board state.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::mesh_server) fn prepare_transfer(
         &mut self,
         request: &BoardJoinV2,
         authority: [u8; 32],
+        hub_teams: bool,
         mesh: &std::sync::Mutex<agora_mesh::broker::Mesh>,
         active_run: impl Fn(&AgentId) -> io::Result<Option<[u8; 16]>>,
         redact: impl Fn(&mut String, usize),
@@ -196,17 +201,32 @@ impl LocalBoards {
         if !self.project_writable(project) {
             return Err(invalid());
         }
-        // ADR-0155: a project with a team (a positive version, also with every role cleared), a review link or on this board for its
-        // team hands over its frozen team and links with its cards (field 7, field 15). Until the writer sends them, the join waits
-        // here: its cards never leave without the team, and no review link is dropped.
-        if self.review_off.contains(project)
-            || self.teams.contains_key(project.as_str())
-            || self
-                .committed_rows
-                .values()
-                .any(|row| row.project == *project && row.reviews.is_some())
-        {
+        // ADR-0155: a project on this board for its team only (Review off) is never handed over (the join keeps the Review setting,
+        // and the hub joins only Review projects). One with a team (a positive version, also with every role cleared) or a review
+        // link hands over its frozen team and links with its cards (field 7, field 15), but only to a hub that agreed on `team.v1`
+        // (t-2931 slice 3d-3): to another one the join waits here, so its cards never leave without the team and no link is dropped.
+        let team = self
+            .teams
+            .get(project.as_str())
+            .filter(|team| team.version() > 0)
+            .map(|team| crate::mesh_server::team_writer::project_team(project, &self.node, team));
+        let links = self
+            .committed_rows
+            .values()
+            .any(|row| row.project == *project && row.reviews.is_some());
+        if self.review_off.contains(project) || (!hub_teams && (team.is_some() || links)) {
             return Err(invalid());
+        }
+        // A hub that refused this very team likely refuses it again (no reason comes with a refusal, and the hub's board may already
+        // write a team of the project): the same team is offered again only after a backoff, or at once once it changes, rather than
+        // freezing the board at each revision for nothing. A passing refusal (a lease conflict, the other machine gone) ends with it.
+        if let Some((refused, decided_at_ms)) = self.refused_team(project)? {
+            if team.is_some()
+                && refused == team
+                && now_ms < decided_at_ms.saturating_add(REFUSED_TEAM_BACKOFF_MS)
+            {
+                return Err(invalid());
+            }
         }
         let (next, limits, grants) = {
             let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
@@ -248,7 +268,7 @@ impl LocalBoards {
             board_revision: self.revision.checked_add(1).ok_or_else(invalid)?,
             tasks,
             leases,
-            team: None,
+            team,
         };
         let transfer = Transfer::prepare(authority, id, &snapshot)?;
         self.transfers.push(transfer);
@@ -267,6 +287,26 @@ impl LocalBoards {
         );
         self.dirty_projects.insert(project.clone());
         Ok(snapshot)
+    }
+
+    /// The team handed over in `project`'s last refused transfer (`None` inside when it carried none), with the hub's time of the
+    /// refusal.
+    #[allow(clippy::type_complexity)]
+    fn refused_team(
+        &self,
+        project: &str,
+    ) -> io::Result<Option<(Option<agora_protocol::v1::ProjectTeam>, u64)>> {
+        for transfer in self.transfers.iter().rev() {
+            if transfer.project != project {
+                continue;
+            }
+            if let Some(outcome) = transfer.outcome()? {
+                if outcome.outcome() == BoardJoinOutcome::Refused {
+                    return Ok(Some((transfer.snapshot()?.team, outcome.decided_at_ms)));
+                }
+            }
+        }
+        Ok(None)
     }
 
     // The returned rows are used for notifications and legacy-lease bookkeeping
@@ -297,6 +337,16 @@ impl LocalBoards {
         }
         let snapshot = transfer.snapshot()?;
         let accepted = commit.outcome() == BoardJoinOutcome::Accepted;
+        // ADR-0155 (t-2931 slice 3d-3): the hub installed the frozen team; a team store that no longer holds exactly it (a restored
+        // file) cannot be dropped as handed over. The commit is refused and the board stays frozen: the hub holds the team now.
+        let frozen_team = self
+            .teams
+            .get(project.as_str())
+            .filter(|team| team.version() > 0)
+            .map(|team| crate::mesh_server::team_writer::project_team(project, &self.node, team));
+        if accepted && frozen_team != snapshot.team {
+            return Err(invalid());
+        }
         let (next, mut candidate) = {
             let active = mesh.lock().unwrap_or_else(|e| e.into_inner());
             (
@@ -334,13 +384,31 @@ impl LocalBoards {
             });
         }
         let old_accounting = (self.transfer_bytes, self.transfer_reserve);
+        // The handed-over team leaves this board in the same write as its cards.
+        let old_team = if accepted {
+            self.teams.remove(project.as_str())
+        } else {
+            None
+        };
         if let Err(error) = self
             .account_for_transfers()
             .and_then(|()| self.commit_rows(next, rows))
         {
             self.transfers = before;
             (self.transfer_bytes, self.transfer_reserve) = old_accounting;
+            if let Some(team) = old_team {
+                self.teams.insert(project.clone(), team);
+            }
             return Err(error);
+        }
+        if accepted {
+            // The hub writes it now: the broker forgets it and no change of it queued here is sent.
+            mesh.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .install_team(project, Default::default());
+            self.team_events.retain(|event| {
+                !matches!(event, agora_protocol::v1::event::Body::TeamChanged(change) if change.project_id == *project)
+            });
         }
         if let Some(candidate) = candidate {
             mesh.lock()
@@ -537,7 +605,8 @@ pub(super) fn task(
         .transpose()
         .map_err(|_| invalid())?;
     let mut task = BoardJoinTaskV2 {
-        reviews: None,
+        // ADR-0155 (t-2931 slice 3d-3): the task this one reviews, by its id on this board; the hub maps it as `parent_task_id`.
+        reviews: row.reviews.clone(),
         fields: row.task_fields()?,
         task_id: row.id.clone(),
         title: row.title.clone(),

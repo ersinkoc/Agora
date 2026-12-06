@@ -1015,6 +1015,8 @@ pub struct MeshServer {
     /// ADR-0155: whether this node writes teams (`team.v1`); [`local_board::TEAM_WRITER`] until a test turns it off. Shared with the
     /// agents' connections, which list the team tools only while it is on.
     team_writer: Arc<AtomicBool>,
+    /// ADR-0155 (t-2931 slice 3d-3): whether the connected hub agreed on `team.v1`; only then does a board join carry a team.
+    hub_teams: Arc<AtomicBool>,
     /// Where the local board lives and whose it is, from startup: a team adoption starts the board there if the node has none (ADR-0155).
     local_board_at: Mutex<Option<(PathBuf, String)>>,
     /// Serializes live deltas and restatements. The timestamp is the next full retry after a log error.

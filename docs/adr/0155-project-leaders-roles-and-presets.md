@@ -198,6 +198,10 @@ shape is agent-187's proposal (2026-12-05).
       machine's joined one) takes no joined team with members: that join is refused and the machine keeps its board and team; a joined
       team with every role cleared joins it as no team. A merge rule waits for a decision (`docs/backlog/decisions.md`). A machine's
       own team leaves the hub's copy when its board says `Promoted`; its later `TeamChanged` for that project is ignored.
+    - Implementation note (t-2931 slice 3d-3): the node hands its team over only to a hub that agreed on `team.v1`; a project
+      adopted for its team only (Review off) is not handed over (the hub joins only Review projects and the join keeps the Review
+      setting). After a refusal the same team is not offered again for an hour unless it changes; an accepted commit against a team
+      store that no longer holds the frozen team is refused and the board stays frozen.
   - **Slice 2a-2 supplement** (t-2125, approved by the maintainer on 2026-12-05, "evet onaylıyorum", to agent-191; text
     `.temp_files/t2125/schema-supplement-2a2.md`, written by agent-188 on agora-ac's choice): `TeamChanged` `full` = 8. With it,
     `upserted` is the whole team of a local board's project at `team_version` and `removed` is empty; only the board's writer

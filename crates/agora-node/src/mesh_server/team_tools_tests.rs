@@ -375,3 +375,63 @@ fn a_hub_that_does_not_answer_the_team_tools_never_has_them_listed_and_a_silent_
     drop((a, c, server));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// ADR-0155 (t-2931 slice 3d-3): a Review project with a team is handed over, with its team, only while the connected hub agreed on
+/// `team.v1` (its `Welcome`); before that, and once the link is gone, the join waits.
+#[test]
+fn a_team_goes_with_its_board_only_to_a_hub_that_agreed_on_teams() {
+    use agora_protocol::v1::BoardJoinV2;
+    let dir = std::env::temp_dir().join(format!("team-handover-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    server.open_local_boards(
+        &dir,
+        "n",
+        &["p".to_string(), "q".to_string()].into_iter().collect(),
+    );
+    server.set_team_writer(true);
+    for project in ["p", "q"] {
+        let who = agora_core::team::AgentIdentity {
+            node: agora_core::NodeId::new("n"),
+            agent: AgentId::new("a"),
+            first_run: agora_core::RunId::new([1; 16]),
+        };
+        server
+            .change_team(
+                &TeamRequest {
+                    project: project.into(),
+                    expected: 0,
+                    identity: who,
+                    command: TeamCommand::SetRole {
+                        role: Some(agora_core::team::Role::Developer),
+                        run: None,
+                    },
+                },
+                |_| true,
+            )
+            .unwrap();
+    }
+    let join = |project: &str, id: u8| BoardJoinV2 {
+        project_id: project.into(),
+        transfer_id: vec![id; 16],
+    };
+    let redact = |_: &mut String, _: usize| {};
+    assert!(server
+        .prepare_local_promotion(&join("p", 1), [9; 32], redact)
+        .is_err());
+    server.hub_welcomed(&[agora_protocol::handshake::TEAM_V1.to_string()]);
+    let taken = server
+        .prepare_local_promotion(&join("p", 1), [9; 32], redact)
+        .unwrap();
+    assert_eq!(taken.team.map(|t| t.team_version), Some(1));
+    server.hub_disconnected();
+    assert!(server
+        .prepare_local_promotion(&join("q", 2), [9; 32], redact)
+        .is_err());
+    server.hub_welcomed(&[]);
+    assert!(server
+        .prepare_local_promotion(&join("q", 2), [9; 32], redact)
+        .is_err());
+    drop(server);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -378,6 +378,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a node-local board is handed to the hub, the hub states the shared team with `full`, which only a window with
   `Subscribe.team_restatements` takes; such a window must also drop that machine's team of the project when the machine's board
   turns `Promoted` (apps/web `team.ts`, gmktec/agent-22). A window without the flag keeps the node's stale team until it reconnects.
+- **ADR-0155 slice 3: a refused team's backoff counts from the hub's clock** (t-2931 slice 3d-3, agora-ac's nit, 2026-12-06). The
+  node offers a refused team again one hour after the refusal's `decided_at_ms`, the hub's time, against its own clock: a hub running
+  ahead adds its skew to the wait (a day ahead, a day's wait). Keep the node's own time with the Refused outcome and back off from
+  it. The transfer record is `deny_unknown_fields`, so a new field there is a store format change (an older node would refuse the
+  file): add it with the store's version rules.
+- **ADR-0155 slice 3: no end-to-end test of a hand-over with a team** (t-2931 slice 3d-3, 2026-12-06). The hub's install (3d-2) and
+  the machine's freeze, hand-over and drop (3d-3) are tested on each side (`board::promotion`, `hub::tests`,
+  `local_board::tests::a_team_is_frozen_with_its_board_and_leaves_with_the_accepted_join`, `team_tools_tests`), but no test runs a
+  real `BoardJoinV2` over a link with a team: two machines of a Review project, the hub's promotion worker, the window's role set
+  after it answered by the hub. Build it on `crates/agora/tests/team_loop.rs` with a second node.
 - **ADR-0155 slice 3: a second machine's team cannot join a board that writes a team** (t-2931 slice 3d-2, agora-ac's F1,
   2026-12-06). The hub refuses a `BoardJoinV2` that brings a team when the shared board's team is past version 0 (set on the hub, or
   another machine's joined team), so roles are never lost and the version never moves back; that machine keeps its board and team.

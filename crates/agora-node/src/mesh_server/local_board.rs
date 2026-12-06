@@ -1820,19 +1820,31 @@ mod tests {
         m.task_claim(&c, review.as_str()).unwrap();
     }
 
-    /// ADR-0155 (until the writer sends field 7 and field 15): a project with a team, also one whose roles are all cleared, or with a
-    /// review link is never prepared for the hub: the join waits, and its cards never leave without the team or the link.
+    /// ADR-0155: a project with a team, also one whose roles are all cleared, or with a review link is never prepared for a hub that
+    /// did not agree on `team.v1`: the join waits, and its cards never leave without the team or the link. To one that did, the
+    /// links go with the cards (t-2931 slice 3d-3).
     #[test]
-    fn a_project_with_a_team_or_a_review_link_is_not_handed_over_yet() {
+    fn a_project_with_a_team_or_a_review_link_waits_for_a_hub_that_takes_them() {
         use agora_core::team::Role;
         use agora_mesh::broker::team;
         use agora_protocol::v1::BoardJoinV2;
-        let prepare = |board: &mut LocalBoards, mesh: &Mutex<Mesh>, id: u8| {
+        let prepare_for = |board: &mut LocalBoards, mesh: &Mutex<Mesh>, id: u8, hub_teams: bool| {
             let request = BoardJoinV2 {
                 project_id: "p".into(),
                 transfer_id: vec![id; 16],
             };
-            board.prepare_transfer(&request, [9; 32], mesh, |_| Ok(None), |_, _| {}, 1)
+            board.prepare_transfer(
+                &request,
+                [9; 32],
+                hub_teams,
+                mesh,
+                |_| Ok(None),
+                |_, _| {},
+                1,
+            )
+        };
+        let prepare = |board: &mut LocalBoards, mesh: &Mutex<Mesh>, id: u8| {
+            prepare_for(board, mesh, id, false)
         };
         let a = who("agent-1", 1);
         let dir = fresh_dir("team-join");
@@ -1877,6 +1889,154 @@ mod tests {
         let _ = work;
         assert!(prepare(&mut board, &mesh, 3).is_err());
         assert_eq!(board.board_state("p"), LocalTaskBoardState::Writable);
+        let taken = prepare_for(&mut board, &mesh, 4, true).unwrap();
+        let id_of = |title: &str| {
+            taken
+                .tasks
+                .iter()
+                .find(|t| t.title == title)
+                .unwrap()
+                .task_id
+                .clone()
+        };
+        let review = taken.tasks.iter().find(|t| t.title == "review").unwrap();
+        assert_eq!(
+            review.reviews,
+            Some(id_of("work")),
+            "the link, by its id here"
+        );
+        assert!(taken.team.is_none());
+    }
+
+    /// ADR-0155 (t-2931 slice 3d-3, agora-ac's crash cases): the team is frozen with the board and handed over at its version; a
+    /// retried prepare gets the same snapshot; a refusal unfreezes it, and the same team is not offered again until it changes; an
+    /// accepted commit against a team store that no longer holds the frozen team is refused and the board stays frozen; the accepted
+    /// one drops the team here (on disk, in the broker, and its queued changes) in the same write as the cards.
+    #[test]
+    fn a_team_is_frozen_with_its_board_and_leaves_with_the_accepted_join() {
+        use agora_core::team::Role;
+        use agora_mesh::broker::team;
+        use agora_protocol::v1::{BoardJoinCommit, BoardJoinOutcome, BoardJoinV2};
+        use LocalTaskBoardState::{Frozen, Promoted, Writable};
+        let prepare_at =
+            |board: &mut LocalBoards, mesh: &Mutex<Mesh>, id: u8, hub_teams: bool, now: u64| {
+                let request = BoardJoinV2 {
+                    project_id: "p".into(),
+                    transfer_id: vec![id; 16],
+                };
+                board.prepare_transfer(
+                    &request,
+                    [9; 32],
+                    hub_teams,
+                    mesh,
+                    |_| Ok(None),
+                    |_, _| {},
+                    now,
+                )
+            };
+        let prepare = |board: &mut LocalBoards, mesh: &Mutex<Mesh>, id: u8, hub_teams: bool| {
+            prepare_at(board, mesh, id, hub_teams, 1)
+        };
+        let decide = |id: u8, outcome: BoardJoinOutcome| BoardJoinCommit {
+            project_id: "p".into(),
+            transfer_id: vec![id; 16],
+            outcome: outcome as i32,
+            decided_at_ms: 5,
+            ..Default::default()
+        };
+        let a = who("agent-1", 1);
+        let dir = fresh_dir("team-handover");
+        let (mut board, mesh) = reopen(&dir);
+        board
+            .change_team(&mesh, "p", |t| {
+                team::set_role(t, 0, &a, Some(Role::Developer), None)
+            })
+            .unwrap();
+        assert!(prepare(&mut board, &mesh, 1, false).is_err(), "no team.v1");
+        assert_eq!(board.board_state("p"), Writable);
+        // (a) The change written before the prepare is in the frozen snapshot, and the team cannot change under it.
+        let first = prepare(&mut board, &mesh, 1, true).unwrap();
+        let frozen = first.team.clone().unwrap();
+        assert_eq!(
+            (
+                frozen.team_version,
+                frozen.members.len(),
+                frozen.local_board_node_id.as_str()
+            ),
+            (1, 1, "n")
+        );
+        assert_eq!(board.board_state("p"), Frozen);
+        assert!(matches!(
+            board.change_team(&mesh, "p", |t| team::set_role(
+                t,
+                1,
+                &a,
+                Some(Role::Reviewer),
+                None
+            )),
+            Err(TeamWrite::Joining)
+        ));
+        // (b) A retried prepare (a lost reply) gets the identical snapshot.
+        assert_eq!(prepare(&mut board, &mesh, 1, true).unwrap(), first);
+        // (d) A refusal unfreezes the team; the same team is not offered again, a changed one is.
+        board
+            .commit_transfer(&decide(1, BoardJoinOutcome::Refused), [9; 32], &mesh)
+            .unwrap();
+        assert_eq!(board.board_state("p"), Writable);
+        assert!(prepare(&mut board, &mesh, 2, true).is_err());
+        assert_eq!(board.board_state("p"), Writable);
+        // agora-ac's P2: a refusal may have passed (a lease conflict, the other machine gone): after the backoff the same team is
+        // offered once more; refused again, it waits again.
+        let backoff = 5 + promotion::REFUSED_TEAM_BACKOFF_MS;
+        assert!(prepare_at(&mut board, &mesh, 2, true, backoff - 1).is_err());
+        prepare_at(&mut board, &mesh, 2, true, backoff).unwrap();
+        board
+            .commit_transfer(&decide(2, BoardJoinOutcome::Refused), [9; 32], &mesh)
+            .unwrap();
+        assert!(prepare(&mut board, &mesh, 3, true).is_err());
+        board
+            .change_team(&mesh, "p", |t| {
+                team::set_role(t, 1, &a, Some(Role::Reviewer), None)
+            })
+            .unwrap();
+        let second = prepare(&mut board, &mesh, 3, true).unwrap();
+        assert_eq!(second.team.as_ref().unwrap().team_version, 2);
+        // (c) A team store that no longer holds the frozen team (a restored file) refuses the accepted commit; the board stays frozen.
+        let kept = board.teams["p"].clone();
+        let older = agora_core::team::TeamState::restore(
+            1,
+            [(
+                a.clone(),
+                agora_core::team::TeamMember {
+                    role: Role::Developer,
+                    binding: None,
+                },
+            )],
+        )
+        .unwrap();
+        board.teams.insert("p".into(), older);
+        assert!(board
+            .commit_transfer(&decide(3, BoardJoinOutcome::Accepted), [9; 32], &mesh)
+            .is_err());
+        assert_eq!(board.board_state("p"), Frozen);
+        board.teams.insert("p".into(), kept);
+        board
+            .commit_transfer(&decide(3, BoardJoinOutcome::Accepted), [9; 32], &mesh)
+            .unwrap();
+        assert_eq!(board.board_state("p"), Promoted);
+        assert_eq!(board.team("p").version(), 0);
+        assert_eq!(mesh.lock().unwrap().team("p").version(), 0);
+        assert!(
+            !board
+                .team_events
+                .iter()
+                .any(|e| matches!(e, Body::TeamChanged(c) if c.project_id == "p")),
+            "no queued change of a handed-over team is sent"
+        );
+        drop(board);
+        let (board, _mesh) = reopen(&dir);
+        assert_eq!(board.board_state("p"), Promoted);
+        assert_eq!(board.team("p").version(), 0, "gone on disk too");
     }
 
     /// ADR-0155: an adoption that cannot be written leaves the project with the broker alone, and the board as it was.

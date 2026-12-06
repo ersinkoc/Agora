@@ -2994,9 +2994,18 @@ writer); right after, a binding to a run the hub does not see live is unbound as
 through the join's task ids as `parent_task_id` does (an unmapped one refuses the join), and every joined task counts its holders as
 unknown, so no agent may review it or, for a review task, the task it reviews (S3 (a)). A board that already writes a team of that
 project (one set on the hub, or another machine's joined one) takes no other: a join that brings a team with members is refused (the
-machine keeps its board and team); one without a team, or with every role cleared, is taken and installs no team. Once the source machine says its board is handed over (`LocalTaskBoardChanged`
-`Promoted`, final), its own team of that project leaves the hub's copy, and its later `TeamChanged` for that project is not taken
-(at any version) nor shown to windows; another machine's own team of the project is not touched.
+machine keeps its board and team); one without a team, or with every role cleared, is taken and installs no team. Once the source
+machine says its board is handed over (`LocalTaskBoardChanged` `Promoted`, final), its own team of that project leaves the hub's
+copy, and its later `TeamChanged` for that project is not taken (at any version) nor shown to windows; another machine's own team of
+the project is not touched.
+
+The machine's side (t-2931 slice 3d-3): a project with a team (a positive version, also with every role cleared) or a review link is
+prepared only for a hub whose `Welcome` agreed on `team.v1`; to another one the join waits. A project on the board for its team only
+(Review off) is never prepared. The prepare freezes the team with the board (team commands answer `team.joining`) and carries it at
+its version, with each card's `reviews` by its id on that machine; a retried prepare gets the same snapshot. A refusal unfreezes
+both, and the same team is not offered again for an hour after the refusal (the hub's time) unless it changes (a refusal says no
+reason, and the hub's board may already write a team). An accepted commit is applied only while the machine's team is still the frozen one, otherwise it is refused and the board
+stays frozen; applied, the team leaves the machine in the same write as its cards, and no change of it still queued is sent.
 
 `CommandOk.team` (86) returns the updated `ProjectTeam`. `Event.team_changed` (125) carries the same project and board scope,
 the new version, and all member updates and removals from the transaction. Clients apply that delta together. It records the

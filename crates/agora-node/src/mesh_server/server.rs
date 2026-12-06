@@ -64,6 +64,7 @@ impl MeshServer {
             local_review_available: AtomicBool::new(false),
             local_board_records: AtomicBool::new(false),
             team_writer: Arc::new(AtomicBool::new(local_board::TEAM_WRITER)),
+            hub_teams: Arc::new(AtomicBool::new(false)),
             local_board_at: Mutex::new(None),
             local_board_events: Mutex::new(None),
             dir: dir.to_path_buf(),
@@ -207,6 +208,7 @@ impl MeshServer {
             .prepare_transfer(
                 command,
                 authority,
+                self.hub_teams.load(Ordering::Acquire),
                 &self.mesh,
                 |agent| match self.take_next.reporting_run(agent) {
                     Ok(run) => Ok(Some(run)),
@@ -446,6 +448,13 @@ impl MeshServer {
             .iter()
             .any(|c| c == agora_protocol::handshake::FLEET_STATUS_V1);
         self.fleet.hub.store(has, Ordering::Release);
+        self.hub_teams.store(
+            self.team_writer()
+                && capabilities
+                    .iter()
+                    .any(|c| c == agora_protocol::handshake::TEAM_V1),
+            Ordering::Release,
+        );
         self.subtasks_agreed.store(
             capabilities
                 .iter()
@@ -486,6 +495,7 @@ impl MeshServer {
     }
 
     pub(crate) fn hub_disconnected(&self) {
+        self.hub_teams.store(false, Ordering::Release);
         self.subtasks_agreed.store(false, Ordering::Release);
         self.team_hub.store(HUB_TEAM_OFF, Ordering::Release);
         self.take_next.agreed.store(false, Ordering::Release);
