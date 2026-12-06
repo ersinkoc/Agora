@@ -113,3 +113,77 @@ The F2240 note in the signed-commands section is replaced by a sentence naming t
 
 **Cost.** One mapping on the node (name to class), used by the gate and by grant matching; the doctor warning becomes unneeded and
 goes; tests for each member against a line and a grant naming each other member.
+
+## Amendment B. "Don't ask again" for typing into agents
+
+Status: Proposed (agent-113 for agent-191, 2026-12-07). The maintainer decides; nothing is built before.
+Date: 2026-12-07
+
+**The request.** The maintainer wants a "never ask again" choice for typing into agents. Today the window asks for a grant ("Allow
+typing into this agent for 1 hour"), a grant lasts at most 8 hours (`grants::MAX_TTL_MS`), it is kept in the node's memory and ends when
+the node restarts, and while it lives every routed command it covers passes. So the question is how long, and by whose hand, a node may
+take typing (the terminal-input class of Amendment A) unsigned without widening what a compromised hub can do.
+
+**Two facts that decide it.**
+- *T55 (not mitigated).* The window's device key, and the desktop app's (its webview loads the hub's page, ADR-0048), lives in a page
+  the hub serves. A compromised hub can make that page sign anything the key can sign, whenever the person has the window open. So a
+  grant or a policy change signed from the window is only as strong as the hub, while that page is open. What bounds the damage today is
+  that a grant expires within 8 hours, lives in memory only and covers one scope.
+- *The node cannot tell who sent an unsigned routed command.* The hub names the actor; the node verifies nothing about it. So any
+  rule that lets typing through unsigned lets it through for every device and for the hub itself, never for "the owner only".
+
+**Option A: "Don't ask on this machine".** The typing class leaves this machine's `signed_commands`, so routed typing needs no grant
+there, until it is turned back on.
+- *A1, signed from the window* (as asked): a new routed command, signed by a trusted device and verified on the node, that changes
+  the policy line; reversible from the window and recorded. The hub cannot forge the signature, but through T55 it can have the page
+  make it. The change is durable (it survives restarts) and unbounded in time, so one signature made by a compromised hub's page turns
+  the gate off on that machine for good, with no window open afterwards. That is a hub widening node policy, which the invariant
+  forbids; today the same page can at most sign an 8-hour grant held in memory. It also needs a schema step (a new command and its
+  signed bytes). **Not recommended** while T55 stands. It becomes reasonable only with a key the hub's code cannot reach (the terminal
+  client's, the CLI's), and the node cannot tell such a key from a page's today (ADR-0097 proposed exactly that record; closed "not now"
+  on 2026-11-22).
+- *A2, on the machine itself:* the owner turns typing back to unsigned on the machine, through the node's own control socket: a CLI
+  command (for example `agora node typing ask|free`) that rewrites the `signed_commands` line without the typing class, or with it again.
+  The window shows the state ("Typing on this machine: asks each time / never asks") and, for "never asks", says what to run there; it
+  never sends the change. This is the same as an owner who never listed the class, a choice ADR-0041 already allows, so nothing widens
+  what the hub can do: the owner's hand at the machine, which T55 does not reach, makes the choice. No schema change.
+- *Team mode (ADR-0049) for both:* on a machine with limited devices (`device.<id>.projects`) the typing class stays gated, because an
+  unsigned command carries no device the node can hold to its projects (the second fact). A2 refuses there and says why.
+- Today the node reads `signed_commands` only when it starts. A2 either asks for a node restart (agents held through it, grants
+  ended) or the node re-reads that line when the control socket changes it; the second is better and small.
+
+**Option B: a longer standing grant per device and agent** (for example "until this device locks" or 7 days).
+- "Until the device locks" is not something the node can see. Ending the grant then rests on the window sending `GrantRevoke` through
+  the hub, which a compromised hub drops, so the enforced length is the cap.
+- With a 7-day cap, a hub compromised up to a week after the person's last grant types into the granted agent with no window open (T1:
+  from 8 hours to 7 days). T55 does not change: the page could sign a fresh grant whenever the window is open, whatever the cap. T2 does
+  not change: a stolen session has no device key and signs nothing. A restart still ends the grant (memory only), so "never ask again"
+  is not what it gives either.
+- It needs no schema change (the same `agora-grant-v1` bytes; only `MAX_TTL_MS` and the window's choices move). **Not recommended**: it
+  widens T1 by the whole cap for every grant, and it is neither "never" nor bound to anything the node can check.
+
+**Option C: keep the 8-hour cap and make asking rarer and quieter** (card t-3728).
+- One question per session, not per agent: the grant the window asks for can cover "typing into agents of this project" or "on this
+  machine" (scope `project:` or `node`, already in the signed bytes) for up to 8 hours, chosen once.
+- Ask ahead, not on refusal: shortly before a live grant ends, while the person is typing, the window offers to extend it with one
+  touch, so a refused keystroke is rare.
+- After a node restart, the window asks once for the grants it held, in one card.
+- No schema change, nothing widens; T1 and T55 stay as they are.
+
+**Recommendation: C now, plus A2.** C removes most of the asking without moving any bound. A2 gives a true "never ask on this
+machine" to an owner who wants it, made where only the owner's hand reaches, and it is exactly the state a machine without the line
+is in today, so it adds no new power to a hub. A1 and B are left out because each lets a compromised hub, through the window's page,
+turn one signature into typing for far longer than 8 hours. If the maintainer wants A1 anyway, it should wait for a key the node knows
+is out of the hub's reach (ADR-0097's record, reopened), and then accept only such a key for it.
+
+**Threat-model diff for the recommendation.**
+- T1, after "the hub cannot forge one": "An owner can turn the typing class off on one machine from that machine (`agora node typing
+  free`, the control socket only; refused on a machine with limited devices); that machine is then in the state of a node without the
+  class in `signed_commands`: a compromised hub can type into its terminal agents. The window shows the state and never changes it."
+- T55: no change (A2 is not signed by any device key; C signs only grants within the 8-hour cap).
+- The signed-commands section gains one sentence for the CLI command and the state the window shows; `agora doctor` lists the machine
+  as "typing: never asks" so the choice stays visible.
+
+**Cost.** C: window work only (t-3728). A2: one CLI command on the control socket, the node re-reading `signed_commands` when it
+changes (or a restart), a doctor line, the window's state row and its text, tests (the command toggles the class; refused with
+limited devices; a routed typing command passes after "free" and needs a grant after "ask"; nothing reaches it through the hub).
