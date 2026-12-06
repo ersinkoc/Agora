@@ -84,8 +84,13 @@ Then fixed (t-3145, three items that had been left open):
 9. **The floor's breadcrumb on touch.** The title card and the breadcrumb are now one bar at the top. Below a 36rem stage the breadcrumb
    is its own row under the card, not over its edge
    ([tablet](../ux/screens/office-audit/2026-12-06-t3145-tablet-floor-light.png),
-   [narrow](../ux/screens/office-audit/2026-12-06-t3145-narrow-floor-dark.png)). On a full floor at 360 the lowest tag can still touch
-   the hint line: about 200 px are left between the two bars for six tags. The tags no longer cover each other.
+   [narrow](../ux/screens/office-audit/2026-12-06-t3145-narrow-floor-dark.png),
+   [light](../ux/screens/office-audit/2026-12-06-t3145-narrow-floor-light.png)).
+10. **A full floor's lowest tags reached over the narrow stage's controls.** At 360 only 222 px are left between the bars, too little
+    for four names, the "+N" and the board's tag. A narrow stage now labels the busiest two (the Labels control says "Busiest 2"), and
+    keeps every tag above the controls. "+N" goes under the lowest name where that is free, else beside it. Tags, overlapping pairs and
+    tags over the controls: 360×451 went from 6/1/3 to 4/0/0 in perspective and from 6/0/2 to 4/0/0 in Top view; 390×490 from 6/0/1
+    to 4/0/0. The tablet (536×971) and the desktop (1136×847) keep six tags, with no overlap, in both themes.
 
 Also seen, older than this round and not changed: on a 360 stage, scrolled so that the first "Answer" in Needs you sits behind the
 window's "N things need you" banner, that Answer is covered until the rail scrolls (item 5 gives the room to do so).

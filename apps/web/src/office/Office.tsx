@@ -12,7 +12,7 @@ import { visible } from '../net/hidden';
 import { boardKey as projectBoardKey, messageFor, type ApprovalModel } from '../net/view';
 import { agoShort } from '../net/time';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
-import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT } from './model';
+import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
@@ -121,6 +121,8 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
   const [walkTarget, setWalkTarget] = useState<WalkTarget>();
   const [plan, setPlan] = useState(false);
   const [paused, setPaused] = useState(false);
+  // t-3145: the stage is narrow (under 28rem): the busiest labels are fewer (NARROW_LABEL_LIMIT). Set where the insets are measured.
+  const [narrowStage, setNarrowStage] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -247,7 +249,8 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
   const trafficNew = pane === 'traffic' ? 0 : unseenCount(trafficItems, trafficSeen);
   // Desk labels: needs you first, then working, then the rest; the Labels control and the cap keep a full floor readable.
   const labelAgents = floor ? floor.agents.slice(0, DESK_LIMIT).filter((entry) => !recalling.some((cue) => cue.id === entry.id)) : [];
-  const labelPlan = floor && !agent ? officeLabels(labelAgents, labelMode) : undefined;
+  const labelLimit = narrowStage ? NARROW_LABEL_LIMIT : LABEL_LIMIT;
+  const labelPlan = floor && !agent ? officeLabels(labelAgents, labelMode, labelLimit) : undefined;
   const currentFloorKey = building && floor ? officeKey(building.id, floor.id) : undefined;
   const walking = !!currentFloorKey && currentFloorKey === walkKey && !route && !unavailable;
   // The camera's own controls: buttons on a wide stage, one View menu on a narrow one (t-3145), the same words and actions.
@@ -396,6 +399,7 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
       const top = narrow && topBar.current ? Math.max(0, topBar.current.getBoundingClientRect().bottom - box.top) : 0;
       const bottom = narrow && hud.current ? Math.max(0, box.bottom - hud.current.getBoundingClientRect().top) : 0;
       engine.current?.setInsets(top, bottom);
+      setNarrowStage(narrow);
     };
     const observer = new ResizeObserver(measure);
     for (const element of [stage, topBar.current, hud.current]) if (element) observer.observe(element);
@@ -566,7 +570,7 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
               {floor && !walking && !route && <label className="office-label-mode">
                 <span>{t('office-labels')}</span>
                 <select aria-label={t('office-labels')} value={labelMode} onChange={(event) => setLabelMode(event.target.value as LabelMode)}>
-                  <option value="busiest">{t('office-labels-busiest', { count: LABEL_LIMIT })}</option>
+                  <option value="busiest">{t('office-labels-busiest', { count: labelLimit })}</option>
                   <option value="every">{t('office-labels-all')}</option>
                   <option value="needs-you">{t('state-needs-you')}</option>
                   <option value="none">{t('office-labels-none')}</option>

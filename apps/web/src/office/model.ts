@@ -223,6 +223,8 @@ export function buildingProjects(building: OfficeBuilding): BuildingProject[] {
  *  everyone). */
 export type LabelMode = 'busiest' | 'every' | 'needs-you' | 'none';
 export const LABEL_LIMIT = 4;
+/** t-3145: a narrow stage (under 28rem) has room between its title bar and its controls for two names, the "+N" and the board's tag. */
+export const NARROW_LABEL_LIMIT = 2;
 
 /** The Labels control's saved choice. Before t-3116 the capped mode was saved as "all", so that word still means the busiest four. */
 export function labelModeFrom(saved: string | null): LabelMode {

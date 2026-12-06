@@ -1251,9 +1251,23 @@ export class OfficeScene {
         const lowest = placed.reduce<(typeof placed)[number] | undefined>((low, o) =>
           (o.w > 0 && o.element.classList.contains('office-agent-tag') && (!low || o.y > low.y) ? o : low), undefined);
         if (!lowest) continue;
-        label.x = label.ax = lowest.x;
-        label.y = label.ay = lowest.y + (lowest.h + label.h) / 2 + 4;
+        // t-3145: where it is free of the tags placed already and above the controls at the bottom (a narrow stage's): under the name,
+        // else beside it (right, then left); under it when none is.
+        const below = lowest.y + (lowest.h + label.h) / 2 + 4;
+        const limit = this.height - this.insets.bottom - label.h / 2 - 4;
+        let free = false;
+        for (let k = 0; k < 3 && !free; k++) {
+          label.x = k === 1 ? lowest.x + (lowest.w + label.w) / 2 + 4 : k === 2 ? lowest.x - (lowest.w + label.w) / 2 - 4 : lowest.x;
+          label.y = k === 0 ? below : lowest.y;
+          if (label.y > limit || label.x - label.w / 2 < 4 || label.x + label.w / 2 > this.width - 4) continue;
+          free = !placed.some((o) => Math.abs(o.x - label.x) * 2 < o.w + label.w && Math.abs(o.y - label.y) * 2 < o.h + label.h);
+        }
+        if (!free) { label.x = lowest.x; label.y = below; }
+        label.ax = label.x;
+        label.ay = label.y;
       }
+      // t-3145: a name whose place is under a narrow stage's controls starts just above them; the steps below keep it off the others.
+      if (label.w > 0 && label.element !== more && this.insets.bottom > 0) label.y = Math.min(label.y, this.height - this.insets.bottom - label.h / 2 - 4);
       for (let step = 0; step < 8 && label.w > 0 && label.element !== more; step++) {
         const hit = placed.find((o) => Math.abs(o.x - label.x) * 2 < o.w + label.w && Math.abs(o.y - label.y) * 2 < o.h + label.h);
         if (!hit) break;
@@ -1265,7 +1279,9 @@ export class OfficeScene {
         // t-3145: and below the stage's top bar where it covers the canvas (a narrow stage; 0 elsewhere).
         const top = this.insets.top + label.h / 2 + 4;
         const clamped = label.y < top;
-        label.y = Math.min(Math.max(label.y, top), Math.max(top, this.height - label.h / 2 - 4));
+        // The controls at the bottom cover the canvas there too (a narrow stage; 0 elsewhere): a tag stays above them.
+        const bottom = Math.max(top, this.height - this.insets.bottom - label.h / 2 - 4);
+        label.y = Math.min(Math.max(label.y, top), bottom);
         // Held down at the top, it may land on a label placed already: then it goes beside that one (right, else left) where it fits,
         // else just under it, and on under the next one it meets (a few steps at most), not over it.
         for (let step = 0; clamped && step < 8; step++) {
@@ -1275,7 +1291,7 @@ export class OfficeScene {
           const left = hit.x - (hit.w + label.w) / 2 - 4;
           if (step === 0 && right + label.w / 2 + 4 <= this.width) label.x = right;
           else if (step === 0 && left - label.w / 2 - 4 >= 0) label.x = left;
-          else label.y = Math.min(hit.y + (hit.h + label.h) / 2 + 2, Math.max(top, this.height - label.h / 2 - 4));
+          else label.y = Math.min(hit.y + (hit.h + label.h) / 2 + 2, bottom);
         }
       }
       placed.push(label);
