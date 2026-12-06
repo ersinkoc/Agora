@@ -1244,6 +1244,10 @@ fn a_task_given_with_the_project_in_another_case_of_its_github_path_is_given() {
         ok.result,
         Some(v1::command_ok::Result::TaskDispatch(_))
     ));
+    // Like the other tests here: the node ends, then its home goes (before, `agora-acp-dispatch-case-*` was left on every run).
+    drop(c);
+    drop(_node);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// ADR-0095 decisions 3 to 5: the node claims an open task for the chosen agent, sends it one prompt in which the task's text sits in
