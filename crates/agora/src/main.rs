@@ -178,6 +178,7 @@ mod followcmd;
 mod frontdoor;
 mod githubcmd;
 mod hold;
+mod hub_token_list;
 mod hubcli;
 mod joincmd;
 mod manualcmd;
@@ -729,7 +730,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         }
         ["hub", "code"] => Box::new(hubcli::hub_code),
         ["hub", "fingerprint"] => Box::new(hubcli::hub_fingerprint),
-        ["hub", "token"] => Box::new(hubcli::hub_token),
+        ["hub", "token"] => Box::new(hub_token_list::hub_token),
         ["hub", "login"] => Box::new(hubcli::hub_login),
         ["hub", "user"] => Box::new(hubcli::hub_user),
         ["hub", "fleet"] => Box::new(hubcli::hub_fleet),

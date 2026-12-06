@@ -5,7 +5,7 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use agora_hub::projection::View;
 use agora_hub::store::SqliteStore;
@@ -1608,6 +1608,37 @@ fn the_scripts_token_is_rotated_by_its_command() {
     let (ok, _) = run(&["hub", "token", "show"]);
     assert!(!ok);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), new);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// K15/t-2913: the scripts' token is listed by where and when it was written, never by its value.
+#[test]
+fn the_scripts_token_is_listed_without_its_value() {
+    let root = tmp("token-list");
+    let run = |args: &[&str]| {
+        let o = agora(&root, args)
+            .arg("--hub-dir")
+            .arg(&root)
+            .output()
+            .unwrap();
+        (
+            o.status.success(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        )
+    };
+    let path = root.join("token");
+    let value = "0123456789abcdef0123456789abcdef";
+    std::fs::write(&path, value).unwrap();
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(UNIX_EPOCH + Duration::from_millis(1_700_000_000_000))
+        .unwrap();
+    drop(file);
+
+    let (ok, out) = run(&["hub", "token", "list"]);
+    assert!(ok, "{out}");
+    assert!(out.contains(&path.display().to_string()), "{out}");
+    assert!(out.contains("2023-11-14 22:13 UTC"), "{out}");
+    assert!(!out.contains(value), "{out}");
     let _ = std::fs::remove_dir_all(root);
 }
 

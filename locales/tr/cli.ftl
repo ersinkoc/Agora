@@ -26,7 +26,7 @@ cli-usage =
       agora hub run [--listen ADDR] [--hub-dir DIR] [--name HOST]... [--web DIR] [--metrics] [--preview-ports FIRST-LAST]
       agora hub code [--hub-dir DIR]
       agora hub fingerprint [--hub-dir DIR]
-      agora hub token rotate [--hub-dir DIR]
+      agora hub token list | rotate [--hub-dir DIR]
       agora hub user add NAME [--role owner|member|viewer] | list | role ID ROLE | remove ID | login ID [--hub-dir DIR]
       agora hub user projects | grant|revoke ID MACHINE/PROJECT | grant|revoke ID MACHINE FOLDER [--hub-dir DIR]
       agora hub fleet on|off|status [--hub-dir DIR]
@@ -348,6 +348,7 @@ cli-hub-names-unlisted = Bu bilgisayar ağ adreslerini listelemedi, bu yüzden h
 cli-hub-notify = Bildirimler { $file } dosyasındaki { $count } hedefe gidiyor.
 cli-hub-notify-skipped = { $file } dosyasının { $count } satırı anlaşılamadı ve yok sayılıyor. Her satır `ntfy URL` ya da `webhook URL` olmalı.
 # needs a native read
+cli-hub-token-listed = Script'ler için token { $file } dosyasında, { $made } yazıldı. Script'ler token'ı bu dosyadan okur; bu komut değerini göstermez.
 cli-hub-token-rotated = Script'ler için yeni token { $file } dosyasında. Eskisini kullanan pencerelerin ve script'lerin bağlantısı bir dakika içinde kesilir. Script'ler yeni token'ı bu dosyadan okur.
     Daha önce eşlenen makinelerin sertifikaları ve cihazlara verilen onaylar geçerli kalır.
     Bilinen makineleri "agora hub machines" ile listeleyin. Çevrimdışı bir makineyi kaldırıp sertifikalarını iptal etmek için "agora hub machines forget AD --refuse-return" komutunu çalıştırın.
