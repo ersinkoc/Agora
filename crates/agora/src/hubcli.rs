@@ -5173,14 +5173,43 @@ mod password_commit_tests {
     use super::*;
     use agora_hub::password::{hash_with, vouch_passkey, ScreenPassword};
 
-    fn tmp(name: &str) -> PathBuf {
+    /// A test's folder, removed when the test ends (before, every run left `agora-store-*` folders in the temp folder). Bind it before what is
+    /// started or opened in it, so that has ended by then.
+    struct Tmp(std::path::PathBuf);
+
+    impl std::ops::Deref for Tmp {
+        type Target = std::path::PathBuf;
+        fn deref(&self) -> &std::path::PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<std::path::Path> for Tmp {
+        fn as_ref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl AsRef<std::ffi::OsStr> for Tmp {
+        fn as_ref(&self) -> &std::ffi::OsStr {
+            self.0.as_os_str()
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tmp(name: &str) -> Tmp {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let d =
             std::env::temp_dir().join(format!("agora-pw-{}-{nanos}-{name}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        d
+        Tmp(d)
     }
 
     /// A hub folder whose store has a password, two sessions, a vouched passkey and an unvouched one. Returns the session tokens.
