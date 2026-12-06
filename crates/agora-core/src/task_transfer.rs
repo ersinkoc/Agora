@@ -127,9 +127,10 @@ pub fn object_name_ok(name: &str) -> bool {
 
 /// A branch name git would accept under `refs/heads/` (`git check-ref-format --branch`, narrowed): printable ASCII with no space, none of
 /// `~ ^ : ? * [ \`, no `..`, `@{` or `//`, no component that starts with `.` or ends with `.lock`, not starting with `-` or `/`, not ending
-/// with `/` or `.`, and not `@` alone. The target passes it after `--end-of-options`; this keeps an option or a revision expression out.
+/// with `/` or `.`, and not `@` or `HEAD` alone. The target passes it after `--end-of-options`; this keeps an option or a revision
+/// expression out.
 pub fn branch_ok(name: &str) -> bool {
-    if name.is_empty() || name.len() > MAX_BRANCH_BYTES || name == "@" {
+    if name.is_empty() || name.len() > MAX_BRANCH_BYTES || matches!(name, "@" | "HEAD") {
         return false;
     }
     if name.starts_with('-') || name.starts_with('/') || name.ends_with('/') || name.ends_with('.')
@@ -269,6 +270,10 @@ mod tests {
             "pinned to the revision it was written at"
         );
         assert!(!made.is_current(7, &agent("agent-2")), "and to its holder");
+        assert!(
+            checkpoint(&[sha1('a')], "feature/HEAD", &[]).is_ok(),
+            "HEAD is reserved only as the whole branch name"
+        );
     }
 
     #[test]
@@ -294,7 +299,7 @@ mod tests {
         );
         for bad in [
             "-x", "/x", "x/", "x.", "a..b", "a@{1}", "a//b", ".hidden", "a/.b", "x.lock", "a b",
-            "a~1", "a^", "a:b", "a?", "a*", "a[", "a\\b", "@", "é",
+            "a~1", "a^", "a:b", "a?", "a*", "a[", "a\\b", "@", "HEAD", "é",
         ] {
             assert_eq!(
                 checkpoint(&[], bad, &[]),
