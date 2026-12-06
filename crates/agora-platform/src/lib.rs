@@ -5366,12 +5366,39 @@ mod accept_timeout_tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    fn listener(name: &str) -> (LocalListener, PathBuf) {
+    /// The socket's path; its `.lock` beside it (which a listener leaves on purpose, see `unix::local_listen`) goes when the test
+    /// ends. Before, every run left `agora-at-*.lock` files in the temp folder.
+    struct Sock(PathBuf);
+
+    impl std::ops::Deref for Sock {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<std::path::Path> for Sock {
+        fn as_ref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Sock {
+        fn drop(&mut self) {
+            let mut lock = self.0.as_os_str().to_owned();
+            lock.push(".lock");
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(lock);
+        }
+    }
+
+    fn listener(name: &str) -> (Sock, LocalListener) {
         // Short: Unix socket paths are limited to about 100 bytes.
-        let path = std::env::temp_dir().join(format!("agora-at-{}-{name}", std::process::id()));
+        let path =
+            Sock(std::env::temp_dir().join(format!("agora-at-{}-{name}", std::process::id())));
         let l = local_listen(&path).expect("listen");
         l.set_nonblocking(true).expect("nonblocking");
-        (l, path)
+        (path, l)
     }
 
     #[test]
@@ -5379,7 +5406,7 @@ mod accept_timeout_tests {
         if !LOCAL_SOCKETS_SUPPORTED {
             return;
         }
-        let (l, _path) = listener("none");
+        let (_path, l) = listener("none");
         let start = Instant::now();
         assert!(l
             .accept_timeout(Duration::from_millis(60))
@@ -5400,7 +5427,7 @@ mod accept_timeout_tests {
         if !LOCAL_SOCKETS_SUPPORTED {
             return;
         }
-        let (l, path) = listener("soon");
+        let (path, l) = listener("soon");
         let (tx, rx) = std::sync::mpsc::channel::<Instant>();
         let server = std::thread::spawn(move || {
             for _ in 0..20 {
