@@ -283,10 +283,41 @@ impl Drop for Client {
     }
 }
 
-fn socket(name: &str) -> PathBuf {
+/// A test socket's path in a folder of its own; the folder goes when the test ends (before, every run left ~12 `agora-mb-*`
+/// folders). Each test binds it before the node end it serves there.
+struct Sock(PathBuf);
+
+impl std::ops::Deref for Sock {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Sock {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for Sock {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.0.as_os_str()
+    }
+}
+
+impl Drop for Sock {
+    fn drop(&mut self) {
+        if let Some(d) = self.0.parent() {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+}
+
+fn socket(name: &str) -> Sock {
     let dir = std::env::temp_dir().join(format!("agora-mb-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    dir.join("a.sock")
+    Sock(dir.join("a.sock"))
 }
 
 fn unavailable(a: &Value) -> bool {
