@@ -481,9 +481,9 @@ impl EventSink {
             .map(|e| (e.parent_node_id.clone(), e.parent_node_agent_id.clone()))
             .unwrap_or_default();
         // ADR-0122 decision 7: a run the holder kept is taken up before this node's shared items are open; it was given what its
-        // start said, which the ledger kept.
+        // start said, and not given what it said it was not (Amendment B decision 7), which the ledger kept.
         let shared_items = match (self.shared.get(), kept) {
-            (None, Some(e)) if same_process => shared_refs(&e.shared_items),
+            (None, Some(e)) if same_process => ledger_started_with(&e),
             _ => self.shared_given(agent),
         };
         // t-577: a run this node launched says its own level; one taken up (the same process, ADR-0104) says what the node before

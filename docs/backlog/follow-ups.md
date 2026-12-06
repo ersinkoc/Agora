@@ -40,10 +40,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   maintainer's decision): agent terminals get the same session walk as pipe agents (killpg, then every process whose session is the
   leader's, while the leader is not collected), and a plain Shell terminal keeps today's behaviour, its jobs left to the person; a job
   that left the session (`setsid`) is never found either way. Not built.
-- **A run taken up after a node restart forgets which skills it was not given** (agent-199, t-2983, 2026-12-06, low). The ledger keeps
-  only what a start was given, so an agent the holder kept through a node restart re-states its start without its `not_given_code`
-  refs (ADR-0122 Amendment B decision 7 says so). Team's guide section then stops naming an agent whose kind takes no shared skills
-  until that agent starts again. Keep the not-given refs in the ledger beside the given ones if this matters in use.
 - **Flaky: `control_token::a_node_home_inside_a_folder_agents_may_write_refuses_to_start_a_confined_agent`** (agent-188, 2026-12-05,
   **observe**): seen once in a full agora-node run while blackview's /tmp tmpfs was nearly full (the user's temp quota hit EDQUOT at the
   same time). It panicked at `crates/agora-node/tests/control_token.rs:410` (the refusal it expected for a node home under /tmp did not

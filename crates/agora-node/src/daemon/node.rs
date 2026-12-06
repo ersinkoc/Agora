@@ -486,12 +486,13 @@ impl Node {
                 .filter_map(|v| Some((v.id.as_str().to_string(), v.run_id?, v.project, v.kind)))
                 .collect();
             shared.recover(&running);
-            // ADR-0122 decision 7: a run the holder kept was given what its start said (the ledger kept it), so the announcements
-            // from now on say it too.
+            // ADR-0122 decision 7: a run the holder kept was given what its start said, and not given what it said it was not
+            // (Amendment B decision 7; the ledger kept both), so the announcements from now on say it too.
             for (id, ..) in &running {
                 if taken_up.iter().any(|(t, _)| t.as_str() == id) {
                     if let Some(e) = ledger.get(id) {
                         shared.restore_given(id, shared_refs(&e.shared_items));
+                        shared.restore_not_given(id, not_given_refs(&e.shared_not_given));
                     }
                 }
             }

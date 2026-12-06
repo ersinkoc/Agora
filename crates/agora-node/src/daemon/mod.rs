@@ -477,6 +477,30 @@ fn shared_refs(items: &[(String, String)]) -> Vec<v1::SharedItemRef> {
         .collect()
 }
 
+/// ADR-0122 Amendment B decision 7: `(name, item hash, why)` items a start was not given, as `AgentStarted` carries them.
+fn not_given_refs(items: &[(String, String, String)]) -> Vec<v1::SharedItemRef> {
+    items
+        .iter()
+        .map(|(name, item_hash, why)| v1::SharedItemRef {
+            name: name.clone(),
+            item_hash: item_hash.clone(),
+            not_given_code: why.clone(),
+        })
+        .collect()
+}
+
+/// What the ledger kept of a run's start, as `AgentStarted.shared_items` says it: what it was given, then what it was not given and
+/// why, an item never both (as [`crate::shared_items::SharedItems::started_with`] says a launch's).
+fn ledger_started_with(e: &crate::ledger::Entry) -> Vec<v1::SharedItemRef> {
+    let mut items = shared_refs(&e.shared_items);
+    let extra: Vec<_> = not_given_refs(&e.shared_not_given)
+        .into_iter()
+        .filter(|n| !items.iter().any(|i| i.name == n.name))
+        .collect();
+    items.extend(extra);
+    items
+}
+
 /// Where a node keeps things and what it serves.
 #[derive(Debug, Clone)]
 pub struct NodeConfig {

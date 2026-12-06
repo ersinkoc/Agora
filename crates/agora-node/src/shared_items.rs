@@ -1211,6 +1211,20 @@ impl SharedItems {
             .or_insert(items);
     }
 
+    /// ADR-0122 Amendment B decision 7: the skills in its scope a run the holder kept through a node restart was not given at its
+    /// launch, each with why (the ledger kept its start's list), taken back for an agent this node has recorded nothing for yet, as
+    /// [`Self::restore_given`] does for what it was given.
+    pub fn restore_not_given(&self, agent: &str, items: Vec<v1::SharedItemRef>) {
+        if items.is_empty() {
+            return;
+        }
+        self.not_given
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(agent.to_string())
+            .or_insert(items);
+    }
+
     /// The folder of the shared skills an agent was given (outside its worktree; the node's own).
     pub fn skills_dir(&self, agent: &str) -> PathBuf {
         self.dir.join("skills").join(agent)

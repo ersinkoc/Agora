@@ -81,6 +81,9 @@ pub struct Entry {
     /// ADR-0122 decision 7: the shared items its run was started with, `(name, item hash)`, from `AgentStarted` (at most
     /// [`MAX_KEPT_SHARED`]), so a node that takes the run up from the holder says them again.
     pub shared_items: Vec<(String, String)>,
+    /// ADR-0122 Amendment B decision 7: the skills in its scope its start said it was not given, `(name, item hash, why)`, from
+    /// `AgentStarted` (at most [`MAX_KEPT_SHARED`]), so a node that takes the run up says them again, never as given.
+    pub shared_not_given: Vec<(String, String, String)>,
     pub started_at_ms: u64,
     pub updated_at_ms: u64,
     /// `working`, `blocked`, `idle`, `done` or `unknown`.
@@ -482,6 +485,16 @@ fn shared_ref_ok(name: &str, hash: &str) -> bool {
         && hash.bytes().all(|b| b.is_ascii_graphic())
 }
 
+/// ADR-0122 Amendment B decision 7: why an item was not given, worth keeping: a reason word of at most 64 lowercase letters, digits,
+/// `_` and `.`, as `share.refused` reasons are (the hub keeps no other).
+fn not_given_code_ok(code: &str) -> bool {
+    !code.is_empty()
+        && code.len() <= 64
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
+}
+
 fn bounded(s: &str) -> String {
     if s.len() <= MAX_FIELD && !s.contains('\0') {
         s.to_string()
@@ -525,6 +538,7 @@ impl Entry {
             "skips_permissions": self.skips_permissions,
             "launch_settings": self.launch_settings,
             "shared_items": self.shared_items,
+            "shared_not_given": self.shared_not_given,
             "started_at_ms": self.started_at_ms,
             "updated_at_ms": self.updated_at_ms,
             "last_state": self.last_state,
@@ -608,6 +622,23 @@ impl Entry {
                                 if shared_ref_ok(name, hash) =>
                             {
                                 Some((name.clone(), hash.clone()))
+                            }
+                            _ => None,
+                        })
+                        .take(MAX_KEPT_SHARED)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            shared_not_given: v
+                .get("shared_not_given")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|p| match p.as_array().map(Vec::as_slice) {
+                            Some(
+                                [Value::String(name), Value::String(hash), Value::String(why)],
+                            ) if shared_ref_ok(name, hash) && not_given_code_ok(why) => {
+                                Some((name.clone(), hash.clone(), why.clone()))
                             }
                             _ => None,
                         })
@@ -1460,13 +1491,28 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                 .map(|s| (s.id.clone(), s.value.clone()))
                 .collect();
             // ADR-0122 decision 7: what this run was given; a take-up says it again from here. An item it was not given (Amendment B
-            // decision 7) is not kept: a take-up must never say it as given.
+            // decision 7) is kept apart with its reason, so a take-up says it again as not given and never as given.
             e.shared_items = a
                 .shared_items
                 .iter()
                 .filter(|i| i.not_given_code.is_empty() && shared_ref_ok(&i.name, &i.item_hash))
                 .take(MAX_KEPT_SHARED)
                 .map(|i| (i.name.clone(), i.item_hash.clone()))
+                .collect();
+            e.shared_not_given = a
+                .shared_items
+                .iter()
+                .filter(|i| {
+                    not_given_code_ok(&i.not_given_code) && shared_ref_ok(&i.name, &i.item_hash)
+                })
+                .take(MAX_KEPT_SHARED)
+                .map(|i| {
+                    (
+                        i.name.clone(),
+                        i.item_hash.clone(),
+                        i.not_given_code.clone(),
+                    )
+                })
                 .collect();
             match workspace {
                 Some(w) => {
@@ -2114,7 +2160,8 @@ mod tests {
     }
 
     /// ADR-0122 decision 7: the shared items a run was started with are kept through a reopen (a take-up says them again), only
-    /// references the shared rules allow and at most [`MAX_KEPT_SHARED`], and the next start of the agent says its own.
+    /// references the shared rules allow and at most [`MAX_KEPT_SHARED`], and the next start of the agent says its own. The items it
+    /// was not given (Amendment B decision 7) are kept apart with their reason word, never among the given.
     #[test]
     fn shared_items_are_kept_across_a_reopen() {
         let dir = temp("shared");
@@ -2130,10 +2177,15 @@ mod tests {
             item("x".repeat(65), "h3"),
             item("empty".into(), ""),
             item("long".into(), &"a".repeat(129)),
-            // ADR-0122 Amendment B decision 7: an item it was not given is never kept, so a take-up cannot say it as given.
+            // ADR-0122 Amendment B decision 7: an item it was not given is never kept as given, so a take-up cannot say it so.
             v1::SharedItemRef {
                 not_given_code: "skills_not_loaded".into(),
                 ..item("review".into(), "h4")
+            },
+            // A reason that is not a plain word is not kept at all.
+            v1::SharedItemRef {
+                not_given_code: "Not Loaded".into(),
+                ..item("style".into(), "h5")
             },
         ];
         items.extend((0..40).map(|i| item(format!("s{i}"), "h")));
@@ -2153,8 +2205,17 @@ mod tests {
         assert_eq!(kept.len(), MAX_KEPT_SHARED);
         assert_eq!(kept[0], ("docs".to_string(), "h1".to_string()));
         assert_eq!(kept[1], ("s0".to_string(), "h".to_string()));
+        assert_eq!(
+            again.get("agent-1").unwrap().shared_not_given,
+            vec![(
+                "review".to_string(),
+                "h4".to_string(),
+                "skills_not_loaded".to_string()
+            )]
+        );
         again.observe(&started("agent-1", "/wt/a", ""), 4);
         assert!(again.get("agent-1").unwrap().shared_items.is_empty());
+        assert!(again.get("agent-1").unwrap().shared_not_given.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -323,7 +323,9 @@ list with and without a reason, removal at each end, cleanup at start and prunin
   to the bytes of before).
 - Decision 7, build step (t-2316): the node offers `share.items.not_given` and the hub agrees on it. An agent's start lists what it
   was given, then each skill of its scope its launch refused, with the reason (`SharedItems::started_with`; each launch says it anew,
-  and a run taken up after a node restart says only what it was given, since the ledger keeps given items only). The node's uplink
+  and a run taken up after a node restart says both again, from what the ledger kept of its start: `Entry::shared_not_given` keeps
+  each item not given with its reason word, apart from the given ones; t-3174, test
+  `a_taken_up_run_says_the_shared_items_it_was_started_with`). The node's uplink
   sends a hub that did not agree the start without them (`gated_events::for_link`). The hub keeps the code in the agent's snapshot
   (`projection.rs`, `server/client.rs`), and leaves out an item whose code is not a plain reason word. Tests: `gated_events.rs`
   `an_agent_start_names_its_items_not_given_only_on_a_link_that_agreed`, `shared_items.rs` (the Codex test's started-with list),

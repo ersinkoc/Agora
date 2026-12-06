@@ -121,7 +121,8 @@ mod announce_tests {
 
     /// ADR-0122 decision 7: a run the holder kept through a node restart is said up again with the shared items its start said (the
     /// ledger kept them), although it is taken up before this node's shared items are open; once they are, they take the list back,
-    /// so a later announcement says it too. A new start says only what its own launch was given.
+    /// so a later announcement says it too. The skills its start said it was not given (Amendment B decision 7) are said again the
+    /// same way, after the given ones and with their reason. A new start says only what its own launch was given.
     #[test]
     fn a_taken_up_run_says_the_shared_items_it_was_started_with() {
         let s = sink("shared-takeup");
@@ -139,6 +140,10 @@ mod announce_tests {
                 shared_items: vec![
                     item("docs", "h1"),
                     item("bad name", "h2"),
+                    v1::SharedItemRef {
+                        not_given_code: "kind_takes_no_skills".into(),
+                        ..item("review", "h4")
+                    },
                     item("lint", "h3"),
                 ],
                 ..Default::default()
@@ -150,11 +155,27 @@ mod announce_tests {
             Body::AgentStarted(a) if a.agent_id == id => Some(
                 a.shared_items
                     .iter()
+                    .filter(|i| i.not_given_code.is_empty())
                     .map(|i| (i.name.clone(), i.item_hash.clone()))
                     .collect::<Vec<_>>(),
             ),
             _ => None,
         };
+        // Everything the start is said with, in order: the given items, then the one it was not given, with its reason.
+        let started_with = |b: &Body, id: &str| match b {
+            Body::AgentStarted(a) if a.agent_id == id => Some(
+                a.shared_items
+                    .iter()
+                    .map(|i| (i.name.clone(), i.not_given_code.clone()))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        };
+        let said_with = vec![
+            ("docs".to_string(), String::new()),
+            ("lint".to_string(), String::new()),
+            ("review".to_string(), "kind_takes_no_skills".to_string()),
+        ];
         let kept = vec![
             ("docs".to_string(), "h1".to_string()),
             ("lint".to_string(), "h3".to_string()),
@@ -167,9 +188,19 @@ mod announce_tests {
             Some(kept.clone())
         );
         assert_eq!(
+            said_now.iter().find_map(|b| started_with(b, "held")),
+            Some(said_with.clone()),
+            "the skill it was not given is said again as not given"
+        );
+        assert_eq!(
             ledger.get("held").unwrap().shared_items,
             kept,
             "the re-statement keeps it"
+        );
+        assert_eq!(
+            ledger.get("held").unwrap().shared_not_given.len(),
+            1,
+            "and what it was not given"
         );
 
         let dir = std::env::temp_dir().join(format!("agora-shared-takeup-{}", std::process::id()));
@@ -185,12 +216,25 @@ mod announce_tests {
             shared_refs(&ledger.get("held").unwrap().shared_items),
         );
         shared.restore_given("held", vec![item("other", "h9")]);
+        shared.restore_not_given(
+            "held",
+            not_given_refs(&ledger.get("held").unwrap().shared_not_given),
+        );
+        shared.restore_not_given(
+            "held",
+            vec![v1::SharedItemRef {
+                not_given_code: "skills_not_loaded".into(),
+                ..item("other", "h9")
+            }],
+        );
         s.set_shared(Arc::clone(&shared));
         let mark = s.next_seq() - 1;
         s.announce_present(&[view("held", true, true)], &[], Announce::Present);
+        let said_later = said(&s, mark);
+        assert_eq!(said_later.iter().find_map(|b| given(b, "held")), Some(kept));
         assert_eq!(
-            said(&s, mark).iter().find_map(|b| given(b, "held")),
-            Some(kept)
+            said_later.iter().find_map(|b| started_with(b, "held")),
+            Some(said_with)
         );
 
         // A new start of an agent the ledger knows (a restart after a crash) says what its own launch was given: nothing here.
