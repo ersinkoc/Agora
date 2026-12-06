@@ -1520,7 +1520,10 @@ and the standby's (slice 4c1, `agora hub standby run`: `crates/agora-hub/src/sta
   it applied. `audit` and `audit_chain` come by their tail (`append`: rows after the standby's `audit_after_id` / `chain_after_seq`,
   read together so a link never comes before its row, 2000 a round each); the standby applies an `outcome` link as the change of that
   row's `outcome` and `signer_verified` from `sent` (nothing when the row already holds them). `schema_version` is the hub store's: a
-  standby in another one stops applying (`hub.standby_schema`).
+  standby in another one stops applying (`hub.standby_schema`). A table holding a row no frame can carry (a record past the frame
+  limit) is not sent: the conversation ends there, the hub audits `standby.table_too_large[table=…]` (outcome `snapshot`, or
+  `snapshot_later` within 10 minutes of the last snapshot so given), and answers that machine's next `ReplicaHello` with `snapshot`,
+  at most once in 10 minutes (t-3446).
 - **Rounds.** Every frame of a feed round carries that round in `feed_seq`; the round's last frame (a table's last part or a tail) also
   carries `round_last`. The standby counts the round as applied, in what it acknowledges and in its next `ReplicaHello`, only once it
   committed that frame, so an acknowledgement never claims a round whose rows are still on their way.
@@ -3275,6 +3278,11 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   with the same `transfer_id` replays its first answer while the target runs the same run (naming `claim_revision` too, once rows show
   it, S6b). A plain repeat after a lost answer is refused once the task has moved (`mesh.recipient_unknown` while the target
   holds it, `field` `claim_revision` once it is open again), so nothing moves twice. The shared board's leader transfer waits for the hub's grants (S11).
+  A node offers `team.move_on_quota.v1` while its mesh writes teams on its own boards, beside `team.leader_give.v1` (S7b, the lead's
+  call): `task.transfer.v1` cannot tell, because a node of 0.3.57 offers it without the leader's transfer. The hub publishes both
+  words in the machine's capabilities (`NodeSnapshot.capabilities`), and the window offers `move_on_quota` in the leader's permission
+  only where the board's writer offers both. Before S7b the hub published neither, so the window never offered the leader's
+  permission on a machine's own board.
 - **What never moves**: the conversation or session file, the source's history, tokens, the account or its login, the source's
   uncommitted files. The target starts in its own checkout from the refs.
 - Golden fixtures: `schema/fixtures/v1/` for the new messages.

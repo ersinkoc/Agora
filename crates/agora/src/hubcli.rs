@@ -87,6 +87,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::TEAM_V1,
     // ADR-0155 slice 2 (t-2128 S5a): the owner's grant to a project's leader, forwarded to the machine whose board writes its team.
     agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
+    // ADR-0156 slice 3 (t-3205 S7b): the node's board acts on a leader's grant holding `move_on_quota`. Offered with the team writer
+    // (so not in `agora_node::uplink_client::CAPABILITIES`); the hub routes nothing for it and publishes it to the windows.
+    agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1,
     // ADR-0156 slice 2 (t-2155): the hub answers a project's quota view, a task's route advice and the owner's group words.
     agora_protocol::handshake::QUOTA_VIEW_V1,
     // ADR-0156 slice 3 (t-3205 S5): the owner's transfer of a node board's card, forwarded to that node (`agora_hub::dispatch::
@@ -4605,6 +4608,16 @@ mod tests {
         let c = agora_protocol::handshake::TEAM_LEADER_GIVE_V1;
         assert!(HUB_CAPABILITIES.contains(&c));
         assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S7b): the hub agrees on the leader's move on a plan limit, which a node offers while its mesh writes
+    /// teams.
+    #[test]
+    fn the_hub_agrees_on_the_leaders_move_on_quota() {
+        let c = agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
     /// ADR-0156 slice 3 (t-3205 S5): the hub agrees on transfers, which a node offers while it has local boards.

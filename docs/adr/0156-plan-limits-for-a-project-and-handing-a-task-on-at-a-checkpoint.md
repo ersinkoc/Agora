@@ -371,3 +371,11 @@ These narrow how the accepted decisions are built; none widens what an agent may
    starts. Residuals: the hub does not know whether a kind is installed on a machine it lists as `would start`; a group name no sharing
    machine maps yet is `never_observed` with an empty kind. The CLI is `agora quota show [--project]` and `agora task advice`; the
    window's panels and the acceptance demonstration with fake agents follow.
+16. **The leader's move on a plan limit as built** (t-3205 S7 and S7b, 2026-12-06). Decision 10's `move_on_quota` is carried out on a
+   node's own board by the mesh tool `task_transfer`, listed only to the grant's bound run while the grant holds `move_on_quota`, with
+   the owner's transfer rules plus the leader's give rules (the machine's `team.leader_give`, the rates, a target acting without asking,
+   the owner's signature again). The lead's call (agent-191): a node offers the capability `team.move_on_quota.v1` while its mesh
+   writes teams on its own boards, and the window offers `move_on_quota` only where the board's writer offers it and
+   `team.leader_give.v1`, both published in the machine's capabilities; `task.transfer.v1` cannot tell, a node of 0.3.57 offering it
+   without the leader's transfer. On a node's own board the transfer record names the leader with an empty `for_owner`. The shared
+   board's leader move waits for the hub's grants (S11).

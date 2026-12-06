@@ -107,6 +107,12 @@ pub const TEAM_LEADER_GIVE_V1: &str = "team.leader_give.v1";
 /// Take back (S6) on a node's own board. A node of 0.3.57 offers it and still refuses a Take back.
 pub const TASK_TRANSFER_V1: &str = "task.transfer.v1";
 
+/// ADR-0156 slice 3 (t-3205 S7b, the lead's call): the board's writer acts on a leader's grant holding `move_on_quota` (the leader's
+/// `task_transfer`). A node offers it while its mesh writes teams on its own boards, beside `team.leader_give.v1`; the window offers
+/// `move_on_quota` in the leader's permission only where the writer offers both. `task.transfer.v1` cannot tell: a node of 0.3.57
+/// offers it without the leader's transfer. The hub's board offers it once the hub keeps grants (S11).
+pub const TEAM_MOVE_ON_QUOTA_V1: &str = "team.move_on_quota.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -146,6 +152,7 @@ pub const NAMED: &[&str] = &[
     QUOTA_VIEW_V1,
     TEAM_LEADER_GIVE_V1,
     TASK_TRANSFER_V1,
+    TEAM_MOVE_ON_QUOTA_V1,
 ];
 
 /// What one side supports.

@@ -86,6 +86,10 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::NODE_UPDATE_V1,
     agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1,
     agora_protocol::handshake::BOARD_TASK_ANCHORS_V1,
+    // ADR-0155 slice 2 (t-2128): the window offers the leader's permission on a machine's own board only where that machine keeps it.
+    agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
+    // ADR-0156 slice 3 (t-3205 S7b): and `move_on_quota` in it only where that machine acts on it.
+    agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1,
 ];
 
 /// t-606: the most pending sign-ins kept per node (as the node keeps them).
@@ -3230,6 +3234,25 @@ mod tests {
                 "task.dispatch",
                 "workspaces.v1"
             ]
+        );
+    }
+
+    /// ADR-0155 slice 2 and ADR-0156 slice 3 (t-3205 S7b): the window learns which machines keep the leader's permission and act on
+    /// `move_on_quota`; the team word itself stays the hub's to offer in the Welcome.
+    #[test]
+    fn the_window_learns_which_machines_keep_the_leaders_permission() {
+        let names: Vec<String> = [
+            agora_protocol::handshake::TEAM_V1,
+            agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
+            agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1,
+            agora_protocol::handshake::TASK_TRANSFER_V1,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            published_capabilities(&names),
+            ["team.leader_give.v1", "team.move_on_quota.v1"]
         );
     }
 
