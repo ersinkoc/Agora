@@ -73,16 +73,18 @@ impl PublicKey {
             return Err(KeyError::Invalid);
         };
         // The key type, then its base64, wherever they stand (after a principal and options on an allowed-signers line): exactly one
-        // such pair on the line, or it is not one key.
+        // such pair on the line, or it is not one key. Count the pairs before decoding: a malformed second pair is still a second
+        // pair, never one key with a stray word.
         let words: Vec<&str> = line.split_whitespace().collect();
-        let mut keys = words
-            .windows(2)
-            .filter(|w| w[0] == KEY_TYPE)
-            .filter_map(|w| base64_decode(w[1]).and_then(|b| Self::from_blob(&b)));
-        match (keys.next(), keys.next()) {
-            (Some(k), None) => Ok(k),
-            _ => Err(KeyError::Invalid),
+        let mut pairs = words.windows(2).filter(|w| w[0] == KEY_TYPE).map(|w| w[1]);
+        let Some(text) = pairs.next() else {
+            return Err(KeyError::Invalid);
+        };
+        if pairs.next().is_some() {
+            return Err(KeyError::Invalid);
         }
+        let blob = base64_decode(text).ok_or(KeyError::Invalid)?;
+        Self::from_blob(&blob).ok_or(KeyError::Invalid)
     }
 
     /// From the SSH wire form: `string "ssh-ed25519" || string key(32)`, nothing after.
@@ -399,6 +401,8 @@ mod tests {
             "ssh-rsa AAAAB3NzaC1yc2E".to_string(),
             format!("{line}\n{line}"),
             "ssh-ed25519 !!!".to_string(),
+            // A malformed second key pair is still a second pair: it cannot be dropped before counting.
+            format!("ssh-ed25519 !!!! {line}"),
             format!("{line} {line}"),
             format!("a {line} {}", public(&pair()).line()),
             format!("ssh-ed25519 {}", base64_encode(b"short")),
