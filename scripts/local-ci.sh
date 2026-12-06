@@ -107,15 +107,25 @@ else
   if ! TMPDIR="$e2e_tmp" node -e "require(process.env.PW_DIR + '/node_modules/playwright-core').webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {}).then((b) => b.close(), () => process.exit(3))" >"$logs/webkit-probe.log" 2>&1; then
     webkit=no
   fi
-  grep -oE 'node scripts/[a-z0-9-]+\.mjs( --engine [a-z]+)?' .github/workflows/ci.yml | sed 's/^node //' >"$logs/browser-list"
-  while read -r script engine_flag engine; do
+  # One line per script run: `SCRIPT [--engine ENGINE]`, or `SCRIPT env webkit` for a step of ci.yml that sets `E2E_ENGINE: webkit`.
+  awk '
+    function flush() { for (i = 0; i < n; i++) print list[i] (env != "" ? " env " env : ""); n = 0; env = "" }
+    /^ *- name:/ { flush() }
+    match($0, /node scripts\/[a-z0-9-]+\.mjs( --engine [a-z]+)?/) { list[n++] = substr($0, RSTART + 5, RLENGTH - 5) }
+    /E2E_ENGINE: *webkit/ { env = "webkit" }
+    END { flush() }
+  ' .github/workflows/ci.yml >"$logs/browser-list"
+  while read -r script how engine; do
     name=$(basename "$script" .mjs)${engine:+-$engine}
     if [ "${engine:-}" = webkit ] && [ "$webkit" = no ]; then
       skip "$name" "WebKit cannot start here (its system libraries are missing; the by-hand CI runs it)"
       continue
     fi
-    # shellcheck disable=SC2086 # the engine flag and its value are two words on purpose
-    step "$name" env TMPDIR="$e2e_tmp" timeout 900 node "$script" ${engine_flag:+$engine_flag $engine}
+    case "${how:-}" in
+      env) step "$name" env TMPDIR="$e2e_tmp" E2E_ENGINE="$engine" timeout 900 node "$script" ;;
+      # shellcheck disable=SC2086 # the engine flag and its value are two words on purpose
+      *) step "$name" env TMPDIR="$e2e_tmp" timeout 900 node "$script" ${how:+$how $engine} ;;
+    esac
   done <"$logs/browser-list"
 fi
 
