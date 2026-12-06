@@ -1454,7 +1454,7 @@ mod tests {
         spawn(&PtyConfig::new(argv)).expect("spawn")
     }
 
-    /// Follow-ups "Store PowerShell leaves the terminal's job", a probe in a terminal of its own (its own job, a scratch folder, never a
+    /// docs/design/resource-limits.md (the Store limit), a probe in a terminal of its own (its own job, a scratch folder, never a
     /// node's): `cmd` starts `pwsh`, which starts `ping`. For each process under the shell it prints whether it is in the terminal's
     /// job and in any job, then ends the terminal's job and prints who outlived it (and ends those). By default `pwsh` is the Store
     /// alias on `PATH`; `PROBE_PWSH_DIR` (the package's folder) starts the real `pwsh.exe` there instead; `PROBE_CONFINED` confines the

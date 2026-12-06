@@ -1304,7 +1304,7 @@ pub fn is_reparse_point(m: &std::fs::Metadata) -> bool {
 
 /// Whether `path` is a Windows App Execution Alias, the file a Microsoft Store app puts on `PATH` (under
 /// `%LOCALAPPDATA%\Microsoft\WindowsApps`). A program started through one runs in its package's own job, outside a terminal's job and
-/// its limits (follow-ups "Store PowerShell leaves the terminal's job"); `agora doctor` says so. Read only; always false elsewhere.
+/// its limits (docs/design/resource-limits.md, the Store limit); `agora doctor` says so. Read only; always false elsewhere.
 pub fn is_app_execution_alias(path: &std::path::Path) -> bool {
     #[cfg(windows)]
     {

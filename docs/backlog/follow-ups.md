@@ -413,34 +413,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   menu is read as Idle (a screen rule). Signed-in agents and the real tool homes remain unmeasured.
 - **Holder link G2:** widen `holder_link_write_bound`'s window if it ever flakes (none seen).
 - **Shutdown-safe state:** a real log-off / `shutdown /r` run of #1231's session-end window (on hold until the maintainer says go).
-- **Store PowerShell leaves the terminal's job** (unconfined terminals only): `pwsh` installed from the Store (WindowsApps, the default
-  install) started in a terminal, and everything it starts, is outside that terminal's job object (WHITE 2026-11-27: `cmd` -> `pwsh` ->
-  `claude`/`codex`, the job lists only `cmd`; Windows PowerShell 5.1 and `cmd` children are inside). So the job's limits (`make_job`:
-  process memory, CPU time) do not reach them. A stop still ends them: closing the pseudoconsole ended `pwsh` + `claude` after 1.3 s and
-  `pwsh` + the `codex` tree after 23 ms.
-  - **Rechecked 2026-12-04** (probe `store_pwsh_job_probe`, conpty.rs, a terminal of its own; PowerShell 7.7.0.0): the same escape, and
-    ending the terminal's job leaves `pwsh` and its `ping` running. Starting the package's real `pwsh.exe` by its path, no alias, escapes
-    alike: any start of a packaged program activates its package, so resolving the alias would not help. Our job never sets
-    `BREAKAWAY_OK`; the escape is Windows' package activation.
-  - **Confinement is unaffected:** in a confined terminal Store `pwsh` does not start at all ("not recognized" through the alias, "Access
-    is denied" through the path), so no confined process lands in the package's job.
-  - **Why** (probe on WHITE 2026-11-27, PowerShell 7.7 from the Store):
-    - `pwsh` on `PATH` is an App Execution Alias (reparse tag `0x8000001B`).
-    - Starting it activates the package: the process runs from `C:\Program Files\WindowsApps\…\pwsh.exe`, shows the shell as its
-      parent, and is in a job of its own, not the terminal's (`IsProcessInJob`: ours false, any true).
-    - What `pwsh` then starts breaks away into **no job at all** (any false). Terminating the terminal's job leaves `pwsh` running.
-  - **What can hold them, after the fact:**
-    - `AssignProcessToJobObject(terminal job, pwsh)` fails with error 5: a process already in a job joins only an empty job or one in its
-      own job tree.
-    - A **fresh empty job** does take `pwsh`, nested under the package's job.
-    - A child in no job joins the terminal's job directly.
-    - Children `pwsh` starts after that are again in no job, so holding them needs a repeated sweep: per terminal, every descendant of
-      the shell found outside its job goes into it, and a process already in another job goes into a fresh empty job with the same limits
-      and kill-on-close.
-    - Anything started and ended between two sweeps, or orphaned by an ended parent, is missed.
-  - **Options left** (no code change for now, agent-113 2026-12-04): build that sweep (with the 1 s process snapshot `foreground_pid`
-    already reads; it misses what starts and ends between two sweeps), or keep the gap documented as a limit of the job on Windows
-    (`design/resource-limits.md` says so, and `agora doctor` notes a Store alias first on `PATH` for `pwsh`: `store-alias`).
 - **Performance budgets missed on Windows 11** (ADR-0022, tracked, not relaxed): the node's first start after a boot, 2 760 ms against
   200 ms (warm it is 65–79 ms since 2026-11-30, `docs/design/performance.md`; the first start after a boot needs a reboot to measure
   again); keystroke → echo p95 18.21 / 17.45 ms against 16 ms: conhost's own paint throttle (measured alone on WHITE 2026-12-04,

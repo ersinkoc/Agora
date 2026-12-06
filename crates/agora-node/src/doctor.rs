@@ -761,7 +761,7 @@ fn namespaces_check(os: &str, namespaces: agora_platform::NamespaceSupport) -> O
 
 /// A note when the `pwsh` a shell would start (the first `PATH` folder holding one) is a Microsoft Store App Execution Alias: it runs
 /// in its package's own job, and what it starts in none, so a terminal's job, its memory and CPU limits and its end do not reach them
-/// (follow-ups "Store PowerShell leaves the terminal's job"; confined terminals do not start it at all). Detail: that path;
+/// (docs/design/resource-limits.md, the Store limit; confined terminals do not start it at all). Detail: that path;
 /// `$program`: `pwsh`. Never on other systems.
 fn store_alias_check() -> Option<Check> {
     store_alias_in(
@@ -1370,7 +1370,7 @@ mod tests {
         assert!(namespaces_check("windows", N::Unavailable).is_none());
     }
 
-    /// Follow-ups "Store PowerShell leaves the terminal's job": the doctor names the `pwsh` a shell would start when that one is a Store
+    /// docs/design/resource-limits.md (the Store limit): the doctor names the `pwsh` a shell would start when that one is a Store
     /// alias, as a note; a later alias behind a plain `pwsh`, or no `pwsh` at all, says nothing.
     #[test]
     fn a_store_alias_first_on_the_path_is_a_note() {
