@@ -3212,6 +3212,11 @@ office-task-open = Yapılacak
 office-task-claimed = Devam ediyor
 office-task-review = İnceleme
 office-task-done = Bitti
+# t-3326 (Ofis 4. tur, eksik 20): katın pano etiketi sözcüklerle, bir sütun ve sayısı ("3 yapılacak · 2 devam ediyor").
+office-board-count-open = { $count } yapılacak
+office-board-count-claimed = { $count } devam ediyor
+office-board-count-review = { $count } incelemede
+office-board-count-done = { $count } bitti
 office-more-buildings = Kampüsün kalanını görmek için bir bina seçin.
 office-more-floors = Binanın kalanını görmek için bir kat seçin.
 office-more-agents = Masasını ziyaret etmek için rehberden bir ajan seçin.

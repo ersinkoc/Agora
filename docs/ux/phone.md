@@ -53,7 +53,9 @@ terminals get the key bar when the screen is a touch screen.
    **3D Office** (`#/office`, the maintainer's option (b), 2026-12-06) opens the Office as a screen of its own with Back, in its narrow
    layout (the stage over Campus, Places and Traffic): where agents work, who needs you, what they wrote to each other. It answers
    nothing itself: its **Answer** (a Needs you row on Campus, or an agent's close-up) opens that agent's own screen, whose cards and bar
-   answer with the phone's guard. The Office is no second place to say yes
+   answer with the phone's guard. A close-up keeps its Answer, with how long the request has waited, in a bar at the bottom of the screen
+   while the agent asks, as the agent screen's own Allow and Deny bar is (t-3326,
+   [close-up](screens/office-audit/2026-12-06-t3326-phone-closeup-dark.png)). The Office is no second place to say yes
    ([phone audit](../reviews/2026-12-06-office-phone-audit.md); screens
    [Office](screens/office-audit/2026-12-06-phone-office-dark.png), [Tools](screens/office-audit/2026-12-06-phone-office-tools-light.png),
    [after Answer](screens/office-audit/2026-12-06-phone-office-answer-light.png)).

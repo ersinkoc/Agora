@@ -605,6 +605,10 @@
 
 /* The floor's board wall: its name and each column's count, in the column's colour. */
 .office-board-counts { display: inline-flex; flex: none; gap: var(--space-1); font-size: var(--text-12); font-weight: 650; font-variant-numeric: tabular-nums; }
+/* t-3326 (gap 20): the board tag's columns in words on a wide stage, its marks on a narrow one (the 28rem rule below). */
+.office-board-words { color: var(--text-muted); font-size: var(--text-12); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.office-board-counts.office-narrow-only { display: none; }
+@container office-stage (max-width: 28rem) { .office-board-counts.office-narrow-only { display: inline-flex; } }
 .office-board-counts > span { display: inline-flex; align-items: center; gap: 0.2rem; color: var(--text-muted); }
 .office-board-counts > span::before { content: ''; width: 0.45rem; height: 0.45rem; border-radius: 0.1rem; background: var(--office-column, var(--text-muted)); }
 .office-board-counts > [data-status='claimed'] { --office-column: var(--state-working); }
@@ -627,4 +631,16 @@
 /* Audit round 4 Gap 16: what the work changed, with the way to the window's Changes. */
 .office-agent-changes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-1) 0 0; font-size: var(--text-12); }
 .office-agent-stalled { margin: 0; color: var(--text); font-size: var(--text-12); font-weight: 600; }
+/* t-3326 (gap 18): unread Team chat mail, the window's neutral chip (ADR-0147 Amendment A: it waits on the agent, not on you). */
+.office-unread { display: inline-block; margin-inline-start: var(--space-1); padding: 0 var(--space-1); border: 1px solid var(--border);
+  border-radius: var(--radius-xs); background: var(--surface-2); color: var(--text-muted); font-size: var(--text-12);
+  font-weight: 600; line-height: 1.4; vertical-align: 0.1em; white-space: nowrap; }
+.office-agent-unread { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-2) 0; color: var(--text-muted);
+  font-size: var(--text-12); }
+/* t-3326 (gap 19): a phone's close-up keeps its Answer at the bottom of the screen while the agent asks: sticky in the rail, which is
+   the scroller (wide) or sits in the Office's scroller under the stage (stacked). */
+.office-answer-bar { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+  gap: var(--space-3); padding: var(--space-2) var(--space-4); border-top: 1px solid var(--border); background: var(--surface-1);
+  box-shadow: 0 -0.25rem 0.75rem color-mix(in srgb, var(--surface-0) 60%, transparent); }
+.office-answer-bar .office-button { min-height: var(--tap); margin-inline-start: auto; padding-inline: var(--space-6); }
 .office-back { align-self: flex-start; width: fit-content; }

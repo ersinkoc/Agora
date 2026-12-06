@@ -26,23 +26,35 @@ import { CampusOverview } from './CampusOverview';
 import { RepositoryOffice } from './RepositoryOffice';
 import type { RepositoryDelivery } from './repository';
 import { campusOverview, campusProjects } from './overview';
+import { boardCounts, boardWords } from './boardTag';
+import { officeUnread } from './unread';
 import type { RecallCue } from './recall';
 import './office.css';
 
 export type OfficeState = Pick<PanelState, 'fleet' | 'machines' | 'approvals' | 'boards' | 'messages' | 'link' | 'locations' | 'notice'>;
 
 // How many agents in a place need you, work, or rest, as the state shapes of the rest of the window (visual-language.md); none of a zero.
-/** The floor's board wall, named, with the count of each column the wall draws (it shows at most four cards a column). */
+/** The floor's board wall, named, with the count of each column the wall draws (it shows at most four cards a column). t-3326 (gap 20):
+    in words while the stage has room ("3 in backlog · 2 in progress", a column at 0 left out), the coloured marks on a narrow one. */
 function BoardTag({ point, tasks, onOpen }: { point: string; tasks: OfficeFloor["tasks"]; onOpen?: (trigger: HTMLElement) => void }) {
-  const counts = taskColumns.map((status) => [status, tasks.filter((task) => task.status === status).length] as const);
+  const counts = boardCounts(tasks);
+  const words = boardWords(counts).map(([status, count]) => t(`office-board-count-${status}`, { count }));
   const label = counts.map(([status, n]) => `${t(`office-task-${status}`)} ${n}`).join(', ');
   return <button type="button" className="office-tag office-board-tag" data-point={point} hidden data-sig={JSON.stringify(counts)}
     disabled={!onOpen} aria-label={`${t('office-board')}: ${label}`} onClick={(event) => onOpen?.(event.currentTarget)}>
     <Icon name="board" /><span className="office-tag-name">{t('office-board')}</span>
-    <span className="office-board-counts" aria-hidden="true">
+    <span className="office-board-words office-wide-only" aria-hidden="true">{words.join(' · ')}</span>
+    <span className="office-board-counts office-narrow-only" aria-hidden="true">
       {counts.map(([status, n]) => <span key={status} data-status={status} title={t(`office-task-${status}`)}>{n}</span>)}
     </span>
   </button>;
+}
+
+// t-3326 (gap 18): "N unread" beside an agent's name, as on its tile: inside a tag or a row (a button), so not a stop of its own; its
+// title says what it counts.
+function UnreadMark({ count }: { count: number }) {
+  if (count === 0) return null;
+  return <span className="office-unread" title={t('agent-unread-explain', { count })}>{t('agent-unread', { count })}</span>;
 }
 
 // `chip`: the place's "N need you" chip says that count, so the tally leaves it out (one count per agent, t-2951).
@@ -98,8 +110,10 @@ function Legend() {
 // `onResolve`: the panels' own answer to a request (t-2950); without it (a viewer's window) a request's card is read-only. `whole`: the
 // Office covers the window (its cards move when that changes).
 // `onHandOff` (a phone, the maintainer's option (b), 2026-12-06): every Answer opens the agent's own screen, whose cards and bar answer
-// with the phone's guard; the Office draws no request card and answers nothing.
-export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChanges, whole, loadHistory, onBoardNavigate }: { state: OfficeState; onOpen: (agentId: string) => void; onResolve?: OfficeResolve; onHandOff?: (agentId: string) => void; onOpenChanges?: (agentId: string) => void; whole?: boolean; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
+// with the phone's guard; the Office draws no request card and answers nothing. A close-up's Answer is then in a bar at the bottom of the
+// screen (t-3326, gap 19), as the agent screen's own Allow and Deny are.
+// `onMessages`: Team chat at the messages written to an agent, as its tile's unread chip opens it (t-3326, gap 18).
+export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChanges, onMessages, whole, loadHistory, onBoardNavigate }: { state: OfficeState; onOpen: (agentId: string) => void; onResolve?: OfficeResolve; onHandOff?: (agentId: string) => void; onMessages?: (agentId: string) => void; onOpenChanges?: (agentId: string) => void; whole?: boolean; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
   const { fleet, machines, approvals, boards, messages, link, locations, notice } = state;
   const buildings = useMemo(() => officePlan(machines, fleet, boards, approvals, locations), [machines, fleet, boards, approvals, locations]);
   const activity = useMemo(() => officeActivity(buildings, messages, boards), [buildings, messages, boards]);
@@ -307,6 +321,8 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const stalledFor = agent && building?.online && stalled(agent, true) ? sinceLine(agent) : undefined;
   // Since when its requests have waited: the agent's needs-you state began with the first of them.
   const waited = agentAsks && tile?.state === 'needs-you' ? askWaited(tile.since, now) : undefined;
+  // t-3326 (gap 18): the Team chat messages it has not read yet.
+  const agentUnread = agent && building ? officeUnread(tile, building.online) : 0;
   // The request open under its Campus row (t-2950).
   const [answering, setAnswering] = useState<string>();
   const requestAgent = (id: string) => { const who = tiles.get(id); return who && { accent: who.accent, kind: who.kind, name: who.name }; };
@@ -526,11 +542,12 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                   const state = building.online ? entry.state : 'unknown';
                   const what = building.online ? doing(entry) : undefined;
                   const stuck = stalled(entry, building.online);
+                  const unread = officeUnread(tiles.get(entry.id), building.online);
                   return <button key={entry.id} type="button" className="office-tag office-agent-tag" data-state={state} data-stalled={stuck || undefined}
-                    data-point={officeKey(building.id, floor.id, entry.id)} data-sig={JSON.stringify([state, what, entry.state, stuck])} hidden
+                    data-point={officeKey(building.id, floor.id, entry.id)} data-sig={JSON.stringify([state, what, entry.state, stuck, unread])} hidden
                     onClick={() => agent ? onOpen(entry.id) : selectAgent(entry.id)}>
                     <Mark state={state} />
-                    <span>{visible(entry.name)}<small>{building.online ? t(stuck ? 'office-stalled' : `state-${state}`) : lastKnown(entry)}{what && <> · <span dir="auto">{visible(what)}</span></>}</small></span>
+                    <span>{visible(entry.name)}<UnreadMark count={unread} /><small>{building.online ? t(stuck ? 'office-stalled' : `state-${state}`) : lastKnown(entry)}{what && <> · <span dir="auto">{visible(what)}</span></>}</small></span>
                   </button>;
                 })}
               {!unavailable && !walking && !route && building && floor && !agent && labelPlan && labelPlan.more > 0 &&
@@ -705,12 +722,11 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                 {agent && <>
                   <div className="office-agent-meta"><StateBadge state={building.online ? agent.state : 'unknown'} />
                     <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => onOpen(agent.id)}>{t('office-open-agent')}</button></div>
-                  {onHandOff ? agentAsks && <button type="button" className="kit-btn kit-btn--sm kit-btn--primary office-button" data-office-answer=""
-                    aria-label={t('office-answer-for', { name: visible(agent.name) })} onClick={() => onHandOff(agent.id)}>{t('office-answer')}</button>
-                    : <>{agentAsks?.map(askCard)}{agentAsks && askNotice}</>}
+                  {/* On a phone the close-up's Answer, and how long it has waited, are the bar at the bottom (below). */}
+                  {!onHandOff && <>{agentAsks?.map(askCard)}{agentAsks && askNotice}</>}
                   {/* Audit round 3 Gap 12: what the decision needs, under the card (nothing a person clicks moves): how long it has waited,
                       the task the agent holds and what it last said; its place and branch after. */}
-                  {waited && <p className="office-agent-waiting">{waited}</p>}
+                  {waited && !onHandOff && <p className="office-agent-waiting">{waited}</p>}
                   {building.online ? agentNow && <p className="office-agent-doing" dir="auto">{visible(agentNow)}</p>
                     : <p className="office-muted">{t('machine-offline')}{lastSeen(building) && <> · {lastSeen(building)}</>} · {lastKnown(agent)}</p>}
                   {/* Audit round 4 Gap 17: idle with a task in progress is work that stopped, and for how long. */}
@@ -721,6 +737,10 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                   {building.online && (tile?.filesChanged ?? 0) > 0 && <p className="office-agent-changes">
                     <span>{t('office-agent-changes', { count: tile?.filesChanged ?? 0 })}</span>
                     {onOpenChanges && <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => onOpenChanges(agent.id)}>{t('office-open-changes')}</button>}
+                  </p>}
+                  {agentUnread > 0 && <p className="office-agent-unread">
+                    <span>{t('agent-unread-explain', { count: agentUnread })}</span>
+                    {onMessages && <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => onMessages(agent.id)}>{t('agent-unread-open')}</button>}
                   </p>}
                   {assigned.length > 0 && <div className="office-assigned">
                     <h4>{t('office-agent-tasks')}</h4>
@@ -757,7 +777,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                     return <li key={entry.id}>
                       <button className="office-row" type="button" aria-pressed={entry.id === agent?.id} onClick={() => selectAgent(entry.id)}>
                         <span className="office-dot" data-state={building.online ? entry.state : 'unknown'} />
-                        <span>{visible(entry.name)}{!building.online ? <small>{lastKnown(entry)}</small>
+                        <span>{visible(entry.name)}<UnreadMark count={officeUnread(tiles.get(entry.id), building.online)} />{!building.online ? <small>{lastKnown(entry)}</small>
                           : what && <small className="truncate" dir="auto" title={visible(what)}>{visible(what)}</small>}</span>
                         <StateBadge state={building.online ? entry.state : 'unknown'} />
                       </button>
@@ -787,6 +807,13 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
             </section>}
           </PlaceSearch>}
           {board && <BoardView key={projectBoardKey(board)} board={board} onClose={() => setOpenedBoard(undefined)} returnFocus={openedBoard?.trigger} onNavigate={onBoardNavigate} />}
+          {/* t-3326 (gap 19): on a phone, a close-up's Answer stays at the bottom of the screen while the agent asks, as the agent
+              screen's own Allow and Deny bar is; it opens that screen. Sticky in whatever scrolls the rail (office.css). */}
+          {onHandOff && agent && agentAsks && pane === 'places' && <div className="office-answer-bar">
+            {waited && <span className="office-agent-waiting">{waited}</span>}
+            <button type="button" className="kit-btn kit-btn--primary office-button" data-office-answer=""
+              aria-label={t('office-answer-for', { name: visible(agent.name) })} onClick={() => onHandOff(agent.id)}>{t('office-answer')}</button>
+          </div>}
         </aside>
       </div>
     </div>

@@ -3326,6 +3326,11 @@ office-task-open = Backlog
 office-task-claimed = In progress
 office-task-review = Review
 office-task-done = Done
+# t-3326 (Office round 4, gap 20): the floor's board tag in words, a column with its count ("3 in backlog · 2 in progress").
+office-board-count-open = { $count } in backlog
+office-board-count-claimed = { $count } in progress
+office-board-count-review = { $count } in review
+office-board-count-done = { $count } done
 office-more-buildings = Choose a building to see the rest of the campus.
 office-more-floors = Choose a floor to see the rest of this building.
 office-more-agents = Choose an agent in the directory to visit their desk.
