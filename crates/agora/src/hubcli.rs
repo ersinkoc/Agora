@@ -94,10 +94,13 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::QUOTA_VIEW_V1,
     // ADR-0156 slice 3 (t-3205 S5): the owner's transfer of a node board's card, forwarded to that node (`agora_hub::dispatch::
     // transfer_target`). A node offers it while it has local boards (so not in `agora_node::uplink_client::CAPABILITIES`). The shared
-    // board's transfer and the hub's probe come later: until then the hub answers them `protocol.capability_missing`.
+    // board's transfer is the hub's own (`task.transfer.shared.v1`, below); a client's probe is refused `protocol.capability_missing`.
     agora_protocol::handshake::TASK_TRANSFER_V1,
     // ADR-0156 slice 3 (t-3205 S8): the hub's board takes the holder's checkpoint on a shared project.
     agora_protocol::handshake::TASK_CHECKPOINT_SHARED_V1,
+    // ADR-0156 slice 3 (t-3205 S8b): the owner's transfer of a shared-board task, answered by the hub itself; offered to the unscoped
+    // owner's window (`agora_hub::server::client::client_welcome`); no node offers it.
+    agora_protocol::handshake::TASK_TRANSFER_SHARED_V1,
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::GITHUB_TRACKING_V1,
     agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1,

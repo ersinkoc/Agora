@@ -3211,8 +3211,10 @@ read-only look in that checkout found, a look that fails being `NOT_REACHABLE` w
 `board.unavailable` when `local_board_node_id` names another node. The node vouches only for its own facts: the target names this node;
 its ledger shows that agent with that first run in that project; and the supervisor runs it under `target_run_id` now, with a checkout
 (`protocol.invalid_message` `field` `target` or `target_run_id`). The hub lists `task.transfer.v1` in the `Welcome` of the unscoped
-owner's windows only (S9); a window offers a hand-on by the card's board, never by that word alone, and reads the shared board's
-`protocol.capability_missing` as "not yet". A node board's card in a window's snapshot carries its `checkpoint` and `last_transfer`
+owner's windows only (S9), and beside it `task.transfer.shared.v1` once the hub hands on a shared-board task itself (S8b). A window
+offers a hand-on by the card's board, never by `task.transfer.v1` alone: it offers the shared board's hand-on only where the hub lists
+`task.transfer.shared.v1`, and reads `protocol.capability_missing` naming a `task.transfer` word as "not yet" and any other as the
+target's machine needing an update. A node board's card in a window's snapshot carries its `checkpoint` and `last_transfer`
 where the row's own events go. `agora task checkpoint` shows them; `agora task transfer` sends one `TaskTransfer` at the checkpoint's
 claim revision, to the target's `first_run_id` and live run, under an id it prints first with that claim; `--id` with `--claim`
 repeats that same request (from the printed values, never from the card, which has moved on once it went through), so the node
@@ -3254,7 +3256,9 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   (`protocol.invalid_message` `field` `claim_revision`) and never replays a move the board no longer holds. A replay is answered
   before the target's run is checked, so it also answers after that run ended. The store keeps `last_transfer` and the receipts with the card through later claims; a store with any of them is
   written at version 4, and one that fails its checks when opened is dropped as a checkpoint is.
-  On the shared board (S8b) the hub is the writer. It checks the request under its lock, as above: a replay is answered at once. The
+  On the shared board (S8b) the hub is the writer, and lists `task.transfer.shared.v1` to the unscoped owner's windows. It publishes
+  `task.transfer.v1`, `task.dispatch_ref.v1` and `board.history.v1` in `NodeSnapshot.capabilities` beside `task.dispatch`, so a window
+  offers as targets only agents on machines whose link negotiated all four. It checks the request under its lock, as above: a replay is answered at once. The
   target's machine must have agreed on `task.transfer.v1`, `task.dispatch`, `task.dispatch_ref.v1` and `board.history.v1`, or the answer
   is `protocol.capability_missing` naming the first it lacks. Then the hub sends that machine a `TaskCheckpointProbe` (5 s at most; its
   refusal is the answer, and a look that is not `REACHABLE` is `task.checkpoint_unreachable`). Then it routes a replacing `TaskDispatch`

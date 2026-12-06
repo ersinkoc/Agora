@@ -64,11 +64,16 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
             .capabilities
             .push(agora_protocol::handshake::QUOTA_SHARE_V1.to_owned());
         // ADR-0156 slice 3 (t-3205 S9): handing a task on at its checkpoint is the unscoped owner's (`dispatch::route`). Which board
-        // takes it is the board's to say: a node's own board from S5, the shared board later (`protocol.capability_missing` until then),
-        // so a window offers it by the card's board, never by this word alone (agora-ac N1).
+        // takes it is the board's to say: a node's own board from S5, the shared board from S8b (`task.transfer.shared.v1`, below), so
+        // a window offers it by the card's board, never by this word alone (agora-ac N1).
         welcome
             .capabilities
             .push(agora_protocol::handshake::TASK_TRANSFER_V1.to_owned());
+        // ADR-0156 slice 3 (t-3205 S8b): the hub hands on a shared-board task itself (`server::task_transfer`); the word a window
+        // offers the shared board's hand-on by.
+        welcome
+            .capabilities
+            .push(agora_protocol::handshake::TASK_TRANSFER_SHARED_V1.to_owned());
     }
     welcome.set_person_role(role);
     welcome
@@ -2750,11 +2755,13 @@ mod board_recover_capability_tests {
             projects: None,
             session: String::new(),
         };
-        // ADR-0156 slice 1 (t-2809): the quota settings and groups too; slice 3 (t-3205 S9): handing a task on.
+        // ADR-0156 slice 1 (t-2809): the quota settings and groups too; slice 3 (t-3205 S9, S8b): handing a task on, and on the
+        // shared board.
         for cap in [
             agora_protocol::handshake::BOARD_RECOVER_V1,
             agora_protocol::handshake::QUOTA_SHARE_V1,
             agora_protocol::handshake::TASK_TRANSFER_V1,
+            agora_protocol::handshake::TASK_TRANSFER_SHARED_V1,
         ] {
             let offered = |access: &Access| {
                 client_welcome(access, 0)

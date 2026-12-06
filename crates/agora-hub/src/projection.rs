@@ -90,7 +90,15 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
     // ADR-0156 slice 3 (t-3205 S7b): and `move_on_quota` in it only where that machine acts on it.
     agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1,
+    // ADR-0156 slice 3 (t-3205 S8b): the window offers a shared-board hand-on target only on a machine the hub's route takes (it
+    // also needs `task.dispatch`, above).
+    agora_protocol::handshake::TASK_TRANSFER_V1,
+    agora_protocol::handshake::TASK_DISPATCH_REF_V1,
+    agora_protocol::handshake::BOARD_HISTORY_V1,
 ];
+// ADR-0132: a node's published list is kept to 16 words (protocol.md). It is full since S8b: the next published word needs the cap in
+// protocol.md raised, or a word dropped (agora-ac).
+const _: () = assert!(PUBLISHED_CAPABILITIES.len() <= 16);
 
 /// t-606: the most pending sign-ins kept per node (as the node keeps them).
 pub const SIGN_INS_PER_NODE: usize = 16;
@@ -3252,7 +3260,8 @@ mod tests {
     }
 
     /// ADR-0155 slice 2 and ADR-0156 slice 3 (t-3205 S7b): the window learns which machines keep the leader's permission and act on
-    /// `move_on_quota`; the team word itself stays the hub's to offer in the Welcome.
+    /// `move_on_quota`; the team word itself stays the hub's to offer in the Welcome. S8b: and which machines the shared board's
+    /// hand-on can reach; the hub's own word for it is never a machine's.
     #[test]
     fn the_window_learns_which_machines_keep_the_leaders_permission() {
         let names: Vec<String> = [
@@ -3260,13 +3269,22 @@ mod tests {
             agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
             agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1,
             agora_protocol::handshake::TASK_TRANSFER_V1,
+            agora_protocol::handshake::TASK_TRANSFER_SHARED_V1,
+            agora_protocol::handshake::TASK_DISPATCH_REF_V1,
+            agora_protocol::handshake::BOARD_HISTORY_V1,
         ]
         .iter()
         .map(|s| s.to_string())
         .collect();
         assert_eq!(
             published_capabilities(&names),
-            ["team.leader_give.v1", "team.move_on_quota.v1"]
+            [
+                "board.history.v1",
+                "task.dispatch_ref.v1",
+                "task.transfer.v1",
+                "team.leader_give.v1",
+                "team.move_on_quota.v1"
+            ]
         );
     }
 

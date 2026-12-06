@@ -441,5 +441,8 @@ These narrow how the accepted decisions are built; none widens what an agent may
    target whose prompt could not be sent gives the task back (`task_dispatch_release`), and the transfer's receipt goes in that same
    commit, as on a node's board. The target's node writes the checkpoint into the prompt in its own untrusted block when a replacing
    claim's answer carries one (step 2c). It never says the target shares the holder's checkout, which only the target's node could tell.
-   Still to build: withdrawing the old holder's untyped dispatch prompts on its own machine, and the window's hand-on on the shared
-   board, which still reads the shared board as not yet.
+   The hub lists `task.transfer.shared.v1` (hub only) in the `Welcome` of the unscoped owner's windows, beside `task.transfer.v1`,
+   which cannot tell: a hub agrees on it from S5. A window offers the shared board's hand-on only where the hub lists it (t-3571), to
+   agents on machines whose `NodeSnapshot.capabilities` hold `task.dispatch`, `task.transfer.v1`, `task.dispatch_ref.v1` and
+   `board.history.v1`, which the hub now publishes. Still to build: withdrawing the old holder's untyped dispatch prompts on its own
+   machine.
