@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<!-- t-3703 mockup, docs only (not product code): agent-197's dialogs of the UI redesign (Start, Stop, Hand on, Give task, Grant,
+     Pair, Sign-in, Theme editor, Plugin grant, History; the Diff dialog becomes the Changes place, pages-197.html), drawn with the kit
+     that index.html (agent-199) shares through kit.css and shell.js. Self-contained: nothing is loaded from outside this folder. The
+     icons this page adds to the shared sprite are Lucide path data (ISC licence). Demo data with generic names, the same fleet as
+     index.html. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Every dialog: Start, Stop, Hand on, Give task, Grant, Pair, Sign-in, Theme editor, Plugin grant, History (UI polish round, 2026-12)</title>
+<link rel="stylesheet" href="kit.css">
+<style>
+  /* ---- dialogs-197: this page's own rules (all values from kit.css's tokens) ---- */
+  .note { font-size: var(--text-12); color: var(--text-muted); margin: 0; max-width: 110ch; }
+  .note b { color: var(--text); font-weight: 600; }
+  .motion { font-size: var(--text-12); color: var(--accent); }
+  .rules { display: grid; gap: 4px; margin: 0; padding-inline-start: 20px; color: var(--text-muted); font-size: var(--text-14); max-width: 110ch; }
+  .rules b { color: var(--text); }
+  /* A dialog on a dimmed stage (the window behind it is drawn in the Start frame only). */
+  .stage { position: relative; border-radius: 10px; border: 1px solid var(--border); padding: 40px 24px; display: grid; place-items: start center; min-height: 420px;
+    background: repeating-linear-gradient(135deg, var(--surface-0) 0 12px, color-mix(in oklab, var(--text) 3%, var(--surface-0)) 12px 24px); }
+  .dlg { width: 480px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-l); box-shadow: var(--shadow-pop); display: grid; }
+  .dlg--m { width: 600px; } .dlg--l { width: 880px; } .dlg--xl { width: 1080px; }
+  .dlg > header { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4) var(--space-5, 20px) var(--space-3); }
+  .dlg > header b { font-size: var(--text-16); flex: 1; min-width: 0; }
+  .dlg > header .sub { display: block; font-size: var(--text-12); color: var(--text-muted); font-weight: 400; margin-top: 1px; }
+  .dlg > .bd { padding: 0 20px var(--space-4); display: grid; gap: var(--space-4); }
+  .dlg > footer { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) 20px; border-top: 1px solid var(--border); }
+  .dlg > footer .grow { flex: 1; }
+  .x { color: var(--text-muted); }
+  .fr { display: grid; gap: 6px; }
+  .fr > label { font-size: var(--text-12); font-weight: 600; color: var(--text-muted); }
+  .seg span.off { opacity: .55; }
+  .seg span .small { font-weight: 400; }
+  .seg span b { font-weight: 600; }
+  .line { display: flex; align-items: center; gap: 8px; font-size: var(--text-13); }
+  .line svg.i { width: 15px; height: 15px; flex: none; }
+  .line--warn { color: var(--state-needs-you); }
+  .line--muted { color: var(--text-muted); }
+  .sumrow { display: flex; align-items: center; gap: var(--space-2); padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1); font-size: var(--text-12); }
+  .sumrow .grow { flex: 1; min-width: 0; color: var(--text-muted); }
+  .sumrow .grow b { color: var(--text); font-weight: 500; }
+  .opts { display: grid; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1); }
+  .select { display: flex; align-items: center; justify-content: space-between; height: 30px; padding: 0 10px; border-radius: var(--radius-s); border: 1px solid var(--border-strong); background: var(--surface-0); font-size: var(--text-13); }
+  .pick { display: grid; gap: 2px; }
+  .opt { display: flex; align-items: center; gap: var(--space-2); padding: 8px 10px; border-radius: var(--radius-s); border: 1px solid transparent; }
+  .opt[aria-checked='true'] { border-color: var(--accent); background: var(--tint-accent); }
+  .opt .radio { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--border-strong); flex: none; }
+  .opt[aria-checked='true'] .radio { border: 5px solid var(--accent); }
+  .opt .two { display: grid; min-width: 0; flex: 1; }
+  .opt .two span { font-size: var(--text-12); color: var(--text-muted); }
+  .opt.off { opacity: .55; }
+  .num { font: 600 34px/1.1 var(--font-mono); letter-spacing: .06em; }
+  .facts { display: flex; flex-wrap: wrap; gap: 4px var(--space-3); font-size: var(--text-12); color: var(--text-muted); }
+  .facts b { color: var(--text); font-weight: 500; }
+  .sw { display: flex; align-items: center; gap: var(--space-2); padding: 6px 0; border-top: 1px solid var(--border); }
+  .sw:first-child { border-top: 0; }
+  .sw .grow { flex: 1; min-width: 0; }
+  .sw .grow span { display: block; font-size: var(--text-12); color: var(--text-muted); }
+  .toggle--off { background: var(--surface-2); }
+  .toggle--off::after { inset-inline-end: auto; inset-inline-start: 2px; background: var(--text-muted); }
+  .kv { display: grid; grid-template-columns: 1fr auto auto; gap: 6px var(--space-2); align-items: center; font-size: var(--text-13); }
+  .swatch { width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--border-strong); }
+  .hex { font: var(--text-12) var(--font-mono); padding: 3px 8px; border-radius: var(--radius-xs); border: 1px solid var(--border); background: var(--surface-0); width: 84px; }
+  .aa { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 999px; color: var(--state-finished); background: var(--tint-finished); }
+  .aa--low { color: var(--state-needs-you); background: var(--tint-needs); }
+  .te { display: grid; grid-template-columns: 200px minmax(0, 1fr) 380px; min-height: 560px; }
+  .te > nav { border-inline-end: 1px solid var(--border); padding: var(--space-2); display: grid; align-content: start; gap: 1px; }
+  .te > nav .li { min-height: 30px; }
+  .te > section { padding: var(--space-3) var(--space-4); display: grid; align-content: start; gap: var(--space-2); }
+  .te > aside { border-inline-start: 1px solid var(--border); padding: var(--space-3); display: grid; align-content: start; gap: var(--space-2); background: var(--surface-0); }
+  .mini { border: 1px solid var(--border); border-radius: var(--radius-m); overflow: hidden; background: var(--surface-0); display: grid; grid-template-columns: 34px 110px 1fr; height: 250px; font-size: 11px; }
+  .mini .a { background: var(--surface-0); border-inline-end: 1px solid var(--border); display: grid; align-content: start; justify-items: center; gap: 8px; padding-top: 8px; }
+  .mini .a i { width: 14px; height: 14px; border-radius: 4px; background: var(--surface-2); }
+  .mini .a i.on { background: var(--tint-accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .mini .s { background: var(--surface-1); border-inline-end: 1px solid var(--border); padding: 6px; display: grid; align-content: start; gap: 4px; }
+  .mini .s div { display: flex; align-items: center; gap: 4px; padding: 3px 4px; border-radius: 4px; }
+  .mini .s div.on { background: var(--tint-accent); }
+  .mini .m { padding: 8px; display: grid; align-content: start; gap: 6px; }
+  .mini .t { font: 10px/1.6 var(--font-mono); background: var(--surface-0); border: 1px solid var(--border); border-radius: 6px; padding: 6px; color: var(--text-muted); white-space: pre; }
+  .commit { display: grid; grid-template-columns: 74px minmax(0, 1fr) auto auto; gap: var(--space-3); align-items: center; padding: 7px 10px; border-radius: var(--radius-s); }
+  .commit[aria-current] { background: var(--tint-accent); }
+  .commit .mono { font-size: var(--text-12); color: var(--text-muted); }
+  .commit b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hist { display: grid; grid-template-columns: 500px minmax(0, 1fr); min-height: 520px; border-top: 1px solid var(--border); }
+  .hist > div:first-child { border-inline-end: 1px solid var(--border); padding: var(--space-2); display: grid; align-content: start; gap: 1px; }
+  .hist > div:last-child { padding: var(--space-3) var(--space-4); display: grid; align-content: start; gap: var(--space-2); }
+  .diffl { font: var(--text-12)/1.7 var(--font-mono); border: 1px solid var(--border); border-radius: var(--radius-m); overflow: hidden; }
+  .diffl div { padding: 0 var(--space-3); white-space: pre; }
+  .diffl .add { background: var(--tint-finished); } .diffl .del { background: var(--tint-danger); }
+  .cp { display: grid; gap: 6px; padding: var(--space-3); border-radius: var(--radius-s); background: var(--surface-1); border: 1px solid var(--border); }
+  .term2 { background: var(--surface-0); border: 1px solid var(--border); border-radius: var(--radius-s); font: var(--text-12)/1.7 var(--font-mono); padding: var(--space-2) var(--space-3); color: var(--text-muted); white-space: pre; }
+  .term2 b { color: var(--accent); font-weight: 400; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: start; }
+</style>
+</head>
+<body data-theme="dark">
+<div class="page">
+  <header>
+    <h1>Every dialog</h1>
+    <p>agent-197's part of the UI redesign (t-3703): each dialog's today, read from the code and the shots, and its redesigned frame in
+      both themes, with the kit of <a href="index.html">index.html</a> (agent-199; <code>kit.css</code>, <code>shell.js</code>). The pages are
+      in <a href="pages-197.html">pages-197.html</a>. Nothing here is built.</p>
+    <div class="switch" role="group" aria-label="Theme"><button type="button" data-theme-set="dark" aria-pressed="true">Dark</button><button type="button" data-theme-set="light" aria-pressed="false">Light</button><button type="button" data-theme-set="both" aria-pressed="false">Both</button></div>
+  </header>
+
+  <section class="sec">
+    <h2>One shape for every dialog</h2>
+    <ul class="rules">
+      <li><b>Head:</b> an icon chip in the dialog's tone, the title as a question or a verb ("Stop codex · teal?", "Hand on …"), the one fact that places it on a second line, a close cross.</li>
+      <li><b>Body:</b> short labels above choices; chips and option rows instead of drop-downs where there are 2–6 choices; defaults chosen; what cannot be chosen is shown dimmed with its reason in the row, not in a paragraph.</li>
+      <li><b>Consequence:</b> one line with an icon (amber for a risk, muted for a fact), never a paragraph. Words that came from a page or an agent are marked as theirs.</li>
+      <li><b>Foot:</b> Cancel, then the one primary action named by its verb (Start, Stop, Hand on, Allow for 1 hour). Danger actions use the danger colour, not the accent.</li>
+      <li><b>Sizes:</b> 480 px for a question, 560 px for a form, 880–1080 px for an editor or a list with a detail. Escape closes; Enter presses the primary only when the focus is not in a text field.</li>
+      <li><span class="motion">Motion:</span> the dialog rises 8 px and fades in 200 ms (emphasis easing), the backdrop fades in 120 ms; a finished action ticks on its button (200 ms) before the dialog closes; all off under reduced motion.</li>
+    </ul>
+  </section>
+
+  <section class="sec" id="start">
+    <h2>Start an agent</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>StartAgent.tsx</code>, <code>StartKinds.tsx</code>; shots <code>adr66-start-*</code>, <code>agent-start-card-*</code>)</h3><ol>
+      <li>Seven upper-case sections in one tall column (Machine, Working folder, Agent, Options, Model, Effort, How it acts): about 700 px for a two-choice decision.</li>
+      <li>The folder is a path with two lines of prose under it ("The agent will work in this folder. Existing files…").</li>
+      <li>An agent that is not installed is a chip plus two lines of instructions.</li>
+      <li>Model is a free text field; Effort six chips, the first "The agent's own default (medium)".</li>
+      <li>The plan an agent would use, and how full it is, is not shown at all.</li></ol></div>
+      <div class="frames" data-frame="start"></div></div>
+    <p class="note"><b>Rules.</b> Project first (a project knows where it is checked out), then machine, then agent: three chip rows. The
+      details are one summary line with <i>Change</i>; most starts never open it. The plan and its fill show under the agent. Don't ask
+      stays a deliberate choice with its amber line (ADR-0059).</p>
+    <h4>Details open</h4>
+    <div class="frames" data-frame="startMore"></div>
+  </section>
+
+  <section class="sec" id="stop">
+    <h2>Stop (today "Close agent")</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>CloseAgent.tsx</code>)</h3><ol>
+      <li>Named "Close agent" in a "…" menu; the word Stop appears nowhere (audit job 14).</li>
+      <li>Body: "Ends this agent. Its conversation stays in the closed list until you remove it." plus "It is working now: the current turn will be lost."</li>
+      <li>"Keep it running" and "Close agent" as the two buttons.</li></ol></div>
+      <div class="frames" data-frame="stop"></div></div>
+  </section>
+
+  <section class="sec" id="handon">
+    <h2>Hand on</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>TaskCheckpoint.tsx</code>, card Details → Checkpoint → "Hand on at checkpoint…")</h3><ol>
+      <li>Six steps from the board; the button sits under the checkpoint's prose, disabled with a sentence when the hub cannot.</li>
+      <li>The target is a drop-down; "Goes with it: the summary, 2 commits…" and "Changes the agent did not commit stay where it works" as sentences.</li>
+      <li>Ten failure sentences, each "Nothing was changed."</li></ol></div>
+      <div class="frames" data-frame="handon"></div></div>
+    <p class="note"><b>Rules.</b> Opened from the card's checkpoint (one press). The checkpoint shows in its compact form (agent-199's
+      fix 3); the targets are option rows (agent, machine, state); what goes with it and what stays are two icon lines. While the other
+      machine checks its copy, the button shows the wait; a refusal is one line in the foot ("studio-mac's copy lacks 3f2a9c1 · nothing
+      changed").</p>
+  </section>
+
+  <section class="sec" id="give">
+    <h2>Give task</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>GiveTask.tsx</code>)</h3><ol>
+      <li>Two screens: a list of agents, then a confirmation, with Back between them.</li>
+      <li>Each row "codex on laptop", helpers as "Started by … · codex on laptop".</li>
+      <li>"Start a new agent for this task" leads to a third screen; when none can, a paragraph explains.</li></ol></div>
+      <div class="frames" data-frame="give"></div></div>
+    <p class="note"><b>Rules.</b> One screen: the task on top, the agents that can take it as option rows (busy ones lower, with
+      their state), <i>A new agent</i> as the last row. The confirmation is the primary button's words ("Give to claude · sky"); the
+      only extra line is the amber one when the chosen agent acts without asking.</p>
+  </section>
+
+  <section class="sec" id="grant">
+    <h2>Grant (typing into an agent from this window)</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>GrantDialog.tsx</code>; shots <code>grant-*</code>)</h3><ol>
+      <li>Title "Allow typing into this agent for 1 hour?" without the agent's name or face.</li>
+      <li>Two sentences about the machine asking and the key signing it.</li></ol></div>
+      <div class="frames" data-frame="grant"></div></div>
+  </section>
+
+  <section class="sec" id="pair">
+    <h2>Pair (a machine or a browser asks to join)</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>PairRequest.tsx</code>, <code>Pairing.tsx</code>; shots <code>adr65-pairing-cards-*</code>)</h3><ol>
+      <li>Name, System and Address on three label rows, then the number, then a sentence, then Deny / Approve; Approve opens a second question "Do the two numbers match exactly?".</li>
+      <li>The same card shows on Home, in the rail's Needs you and on Machines.</li>
+      <li>The time left is a line under the buttons.</li></ol></div>
+      <div class="frames" data-frame="pair"></div></div>
+    <p class="note"><b>Rules.</b> The number is the dialog: large, grouped, beside the question "Same number on its screen?". One
+      fact line (system · address · time left). The primary press is "Numbers match", so there is no second question. A name that is
+      already taken adds one amber line and turns the primary into "Replace laptop". It lives in Needs you (one home for a request);
+      Machines shows a count.</p>
+  </section>
+
+  <section class="sec" id="signin">
+    <h2>Sign-in (an agent needs signing in on a machine)</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>SignInRequest.tsx</code>, <code>SignInWaiting.tsx</code>)</h3><ol>
+      <li>Title "codex · mint needs signing in on studio-mac" over a long paragraph that explains accounts and machines.</li>
+      <li>The ways to sign in and what each does are inside that paragraph.</li></ol></div>
+      <div class="frames" data-frame="signin"></div></div>
+  </section>
+
+  <section class="sec" id="theme">
+    <h2>Theme editor</h2>
+    <div class="pair"><div class="today"><h3>Today (the Theme pane; shots <code>adr113-theme-editor-*</code>, <code>adr68-theme-editor-*</code>)</h3><ol>
+      <li>A narrow pane: the light/dark pickers, "Customize", two sentences, a preview, then one long list of colour rows to scroll.</li>
+      <li>No grouping of the colours and no contrast check beside a colour.</li>
+      <li>The preview is a strip of samples, not the window.</li></ol></div>
+      <div class="frames" data-frame="theme"></div></div>
+    <p class="note"><b>Rules.</b> A large dialog with three columns: groups (Surfaces, Text, Accent, States, Agents, Terminal), the
+      group's colours (swatch, name, hex, a contrast badge against its background), and a live miniature of the window. Base theme
+      and light/dark at the top; <i>Save theme</i> is the primary; a built-in theme opens as "a copy of Dark".</p>
+  </section>
+
+  <section class="sec" id="plugin">
+    <h2>Plugin grant</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>plugins/PluginsDialog.tsx</code>; shots <code>plugin-grant-actions-*</code>)</h3><ol>
+      <li>A paragraph about what a plugin can never do, then two lists of checkboxes under sentence headings ("It asks to see:", "What it can do, only when you have just clicked…").</li>
+      <li>Version, author and licence as loose text beside a chip.</li></ol></div>
+      <div class="frames" data-frame="plugin"></div></div>
+  </section>
+
+  <section class="sec" id="history">
+    <h2>History</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>HistoryDialog.tsx</code>; shots <code>history-*</code>)</h3><ol>
+      <li>A large dialog of cards, one per commit, with full timestamps ("11/9/2026, 12:47:42 AM") and the author's short name; most of it empty space.</li>
+      <li>A commit cannot be opened: the files and the diff are not reachable from here.</li></ol></div>
+      <div class="frames" data-frame="history"></div></div>
+    <p class="note"><b>Rules.</b> A list with a detail: commits on the left (short hash, message, author's avatar, relative time), a filter on top; the chosen commit's files and diff on the right with the Changes view's rows.</p>
+  </section>
+
+  <section class="sec" id="diff">
+    <h2>Diff</h2>
+    <p class="note">No longer a dialog: everything that opened it opens the <b>Changes</b> place with the workspace chosen
+      (<a href="pages-197.html#changes">pages-197.html, Changes</a>).</p>
+  </section>
+</div>
+<script src="shell.js"></script>
+<script>
+'use strict';
+// Icons this page adds to shell.js's sprite (not in it yet): Lucide (ISC licence, https://lucide.dev) path data, 24 px grid.
+const MORE_ICONS = {
+  monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+  commit: '<circle cx="12" cy="12" r="3"/><path d="M3 12h6"/><path d="M15 12h6"/>',
+  login: '<path d="m10 17 5-5-5-5"/><path d="M15 12H3"/><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/>',
+  gitbranch: '<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>',
+};
+document.body.insertAdjacentHTML('afterbegin', `<svg style="display:none" xmlns="http://www.w3.org/2000/svg">${Object.entries(MORE_ICONS).map(([id, d]) => `<symbol id="${id}" viewBox="0 0 24 24">${d}</symbol>`).join('')}</svg>`);
+
+const chip = (icon, tone = 'tone-accent') => `<span class="chip ${tone}">${I(icon)}</span>`;
+const dlg = (size, icon, tone, title, sub, body, foot) => `<div class="dlg ${size}" role="dialog"><header>${chip(icon, tone)}<b>${title}${sub ? `<span class="sub">${sub}</span>` : ''}</b><span class="x">${I('x')}</span></header><div class="bd">${body}</div><footer>${foot}</footer></div>`;
+const stage = (inner, h = '') => `<div class="stage" ${h ? `style="min-height:${h}px"` : ''}>${inner}</div>`;
+const btn = (label, kind = '', icon = '') => `<span class="btn ${kind}">${icon ? I(icon) : ''}${label}</span>`;
+const opt = (on, lead, title, sub, tail = '', off = false) => `<div class="opt ${off ? 'off' : ''}" aria-checked="${on}"><span class="radio"></span>${lead}<span class="two"><b>${title}</b>${sub ? `<span>${sub}</span>` : ''}</span>${tail}</div>`;
+const meter = (pct, warn) => `<div class="meter ${warn ? 'meter--warn' : ''}" style="width:90px"><span style="width:${pct}%"></span></div>`;
+
+const startBody = (more) => `<div class="fr"><label>Project</label><div class="seg"><span aria-checked="true">${I('folder')}shop-api</span><span>${I('folder')}web-app</span><span>${I('folder')}docs-site</span><span>${I('folder')}infra</span></div></div>
+  <div class="fr"><label>Machine</label><div class="seg"><span aria-checked="true">${I('laptop')}laptop <span class="small muted">4 agents</span></span><span>${I('server')}build-server <span class="small muted">2 agents</span></span><span class="off">${I('monitor')}win-desk <span class="small">offline</span></span></div><span class="small muted">shop-api is checked out on laptop and build-server</span></div>
+  <div class="fr"><label>Agent</label><div class="seg"><span aria-checked="true"><b>Claude Code</b></span><span>Codex</span><span>opencode</span><span class="off">Gemini CLI <span class="small">· not on laptop</span></span></div>
+    <div class="row small"><span class="muted">Plan</span><b>team-max</b>${meter(84, true)}<span class="warn">${I('warn')}84 % · resets 12:08</span></div></div>
+  ${more ? `<div class="opts"><div class="grid2" style="gap:var(--space-3)"><div class="fr"><label>Model</label><span class="select">Its default (sonnet) ${I('chev')}</span></div><div class="fr"><label>Folder</label><div class="seg"><span aria-checked="true">Same folder</span><span>Own copy</span></div></div></div>
+    <div class="fr"><label>Effort</label><div class="seg"><span>Low</span><span aria-checked="true">Medium · default</span><span>High</span><span>Extra high</span><span>Max</span></div></div>
+    <div class="fr"><label>Before it acts</label><div class="seg"><span aria-checked="true">${I('hand')}Asks you</span><span>Doesn't ask</span></div></div></div>`
+    : `<div class="sumrow">${I('settings')}<span class="grow"><b>Default model</b> · medium effort · same folder · asks first</span><span class="btn btn--sm btn--ghost">Change</span></div>`}`;
+const startFoot = `<span class="grow small muted">Claude Code on laptop in shop-api</span>${btn('Cancel')}${btn('Start', 'btn--primary', 'plus')}`;
+
+const FRAMES = {
+  start: () => shell('Agents', agentsSide('Projects', 'sky'), `<div class="term" style="opacity:.35;height:760px">${TERM}</div>`, 'scrim').replace(/<\/div>$/, '')
+    + `<div style="position:absolute;inset-block-start:90px;inset-inline-start:50%;transform:translateX(-50%);z-index:2">${dlg('dlg--m', 'plus', 'tone-accent', 'Start an agent', '', startBody(false), startFoot)}</div></div>`,
+  startMore: () => stage(dlg('dlg--m', 'plus', 'tone-accent', 'Start an agent', '', startBody(true), startFoot)),
+  stop: () => `<div class="grid2">${stage(dlg('', 'stop', 'tone-needs', `Stop ${nm('teal')}?`, 'build-server · shop-api · Working',
+      `<div class="line line--warn">${I('warn')}It is working: the turn it is on is lost</div><div class="line line--muted">${I('restart')}Its conversation stays under Stopped, to start again</div>`,
+      `<span class="grow"></span>${btn('Keep running')}<span class="btn" style="background:var(--danger);color:var(--on-danger);border-color:var(--danger)">${I('stop')}Stop</span>`), 320)}
+    ${stage(dlg('', 'stop', 'tone-accent', `Stop ${nm('slate')}?`, 'build-server · infra · Idle',
+      `<div class="line line--muted">${I('restart')}Its conversation stays under Stopped, to start again</div>`,
+      `<span class="grow"></span>${btn('Keep running')}<span class="btn" style="background:var(--danger);color:var(--on-danger);border-color:var(--danger)">${I('stop')}Stop</span>`), 320)}</div>`,
+  handon: () => `<div class="grid2">${stage(dlg('dlg--m', 'hand', 'tone-accent', 'Hand on “Port the parser to the new API”', `shop-api · held by ${nm('sky')} on laptop`,
+      `<div class="cp"><div class="row">${av('sky')}<b class="grow">Checkpoint</b><span class="muted small">9:32 PM</span></div><div>Parser and its tests are done and pushed. Next: the lexer's error positions (see TODO in src/lex.rs).</div><div class="row muted small" style="gap:6px"><span class="mono">3f2a9c1</span><span class="mono">9e8d7c6</span>· <span class="mono">work/parser</span> · 2 files</div></div>
+      <div class="fr"><label>To</label><div class="pick">${opt(true, av('teal'), nm('teal'), 'build-server · Working on “Fix the flaky checkout test”', badge('working'))}${opt(false, av('slate'), nm('slate'), 'build-server · Waiting for a task', badge('idle'))}${opt(false, av('amber'), nm('amber'), 'laptop · same machine as the holder', '', true)}</div></div>
+      <div class="line line--muted">${I('check')}Goes with it: the checkpoint, 2 commits, the branch</div><div class="line line--muted">${I('folder')}Uncommitted changes stay on laptop</div>`,
+      `<span class="grow"></span>${btn('Cancel')}${btn(`Hand on to ${nm('teal')}`, 'btn--primary', 'hand')}`), 640)}
+    ${stage(dlg('dlg--m', 'hand', 'tone-accent', 'Hand on “Port the parser to the new API”', `shop-api · held by ${nm('sky')} on laptop`,
+      `<div class="pick">${opt(true, av('teal'), nm('teal'), 'build-server · Working', badge('working'))}</div>
+      <div class="line">${I('clock')}Checking build-server's copy of the project… up to a minute</div>
+      <div class="meter" style="height:4px"><span style="width:45%"></span></div>`,
+      `<span class="grow small muted">Pressing again sends the same request: the task moves at most once</span>${btn('Close')}<span class="btn btn--primary" style="opacity:.7">${I('restart')}Handing on…</span>`), 640)}</div>`,
+  give: () => stage(dlg('dlg--m', 'flag', 'tone-accent', 'Give “Cache the price list”', 'shop-api · Backlog',
+      `<div class="fr"><label>To</label><div class="pick">${opt(true, av('slate'), nm('slate'), 'build-server · Waiting for a task', badge('idle'))}${opt(false, av('sky'), nm('sky'), 'laptop · Porting the parser to the new API', badge('working'))}${opt(false, av('amber'), nm('amber'), 'laptop · acts without asking', badge('needs'))}
+        ${opt(false, `<span class="chip tone-accent" style="width:24px;height:24px">${I('plus')}</span>`, 'A new agent', 'Claude Code, Codex or opencode, on laptop or build-server')}</div></div>`,
+      `<span class="grow"></span>${btn('Cancel')}${btn(`Give to ${nm('slate')}`, 'btn--primary', 'send')}`), 520),
+  grant: () => stage(dlg('', 'keyboard', 'tone-accent', `Type into ${nm('amber')} from this window?`, 'laptop asks before it lets this window type',
+      `<div class="row">${av('amber')}<span class="grow"><b>${nm('amber')}</b><div class="small muted">laptop · shop-api</div></span><span class="tag">for 1 hour</span></div>
+      <div class="line line--muted">${I('key')}Signed with this device's key · ends by itself</div>`,
+      `<span class="grow"></span>${btn('Not now')}${btn('Allow for 1 hour', 'btn--primary')}`), 340),
+  pair: () => `<div class="grid2">${stage(dlg('', 'monitor', 'tone-needs', 'A new machine wants to join', '',
+      `<div class="row" style="gap:var(--space-4)"><span class="num">482 193</span><span class="grow small muted">Same number on its screen?</span></div>
+      <div class="facts"><span><b>render-box</b></span><span>Windows 11</span><span class="mono">192.168.1.50</span><span>${I('clock')} 4 min left</span></div>`,
+      `<span class="grow"></span>${btn('Deny')}${btn('Numbers match', 'btn--primary', 'check')}`), 340)}
+    ${stage(dlg('', 'monitor', 'tone-needs', 'A new machine wants to join', '',
+      `<div class="row" style="gap:var(--space-4)"><span class="num">731 004</span><span class="grow small muted">Same number on its screen?</span></div>
+      <div class="facts"><span><b>laptop</b></span><span>Ubuntu 24.04</span><span class="mono">192.168.1.57</span><span>${I('clock')} 9 min left</span></div>
+      <div class="line line--warn">${I('warn')}A machine named laptop has joined; the old one loses its access</div>`,
+      `<span class="grow"></span>${btn('Deny')}${btn('Replace laptop', 'btn--primary', 'check')}`), 340)}</div>`,
+  signin: () => `<div class="grid2">${stage(dlg('dlg--m', 'login', 'tone-needs', `${nm('mint')} needs signing in`, 'on studio-mac · it has not started',
+      `<div class="fr"><label>How</label><div class="pick">${opt(true, I('globe'), 'In a browser on studio-mac', 'Your account on that machine; a browser opens there')}${opt(false, I('term'), 'In its terminal here', 'Follow what the sign-in asks; the agent starts when it ends well')}</div></div>
+      <div class="line line--muted">${I('shield')}The sign-in stays on studio-mac; nothing reaches the hub</div>`,
+      `<span class="grow"></span>${btn('Not now')}${btn('Sign in', 'btn--primary', 'login')}`), 470)}
+    ${stage(dlg('dlg--m', 'login', 'tone-accent', `${nm('mint')} is signing in`, 'on studio-mac · in its terminal',
+      `<div class="term2"><b>?</b> Sign in to continue
+  1. Open https://auth.example/device
+  2. Enter the code  <b>QWFD-8KJM</b>
+Waiting for you…</div>`,
+      `<span class="grow small muted">It starts by itself when the sign-in ends</span>${btn('Cancel')}`), 470)}</div>`,
+  theme: () => stage(`<div class="dlg dlg--xl" role="dialog"><header>${chip('palette')}<b>Harbour<span class="sub">your theme · a copy of Dark</span></b><span class="seg"><span aria-checked="true">Dark</span><span>Light</span></span><span class="x">${I('x')}</span></header>
+    <div class="te"><nav>${['Surfaces', 'Text', 'Accent', 'States', 'Agents', 'Terminal'].map((g, i) => `<div class="li" ${i === 0 ? 'aria-current="true"' : ''}><span class="two"><b>${g}</b><span>${[5, 2, 2, 5, 7, 16][i]} colours</span></span>${i === 3 ? '<span class="aa aa--low">1</span>' : ''}</div>`).join('')}</nav>
+      <section><div class="row"><h4 class="grow">Surfaces</h4><span class="small muted">Contrast with the text on it</span></div>
+        <div class="kv">${[['Background', '#0b1220', 'AA 16.8'], ['Panels', '#111a2b', 'AA 15.1'], ['Raised', '#18233a', 'AA 13.2'], ['Lines', '#22304a', ''], ['Strong lines', '#33466a', '']].map(([n, h, c]) => `<span>${n}</span><span class="row" style="gap:6px"><span class="swatch" style="background:${h}"></span><span class="hex">${h}</span></span>${c ? `<span class="aa">${c}</span>` : '<span></span>'}`).join('')}</div>
+        <div class="line line--muted" style="margin-top:8px">${I('warn')}States: “Idle” on Panels is 3.9 : 1, below 4.5 : 1</div></section>
+      <aside><span class="small muted">Live, as the window</span><div class="mini" style="--s0:#0b1220"><div class="a"><i class="on"></i><i></i><i></i><i></i></div><div class="s"><div class="on">${av('sky')}<span>sky</span></div><div>${av('amber')}<span>amber</span></div><div>${av('teal')}<span>teal</span></div></div><div class="m"><div class="row">${badge('working')}${badge('needs')}</div><div class="t">$ cargo test
+ 41 passed, 1 failed</div><span class="btn btn--primary btn--sm" style="justify-self:start">Allow</span></div></div>
+        <span class="small muted">Base: Dark · 2 colours changed</span></aside></div>
+    <footer><span class="btn btn--ghost">Reset to Dark</span><span class="grow"></span>${btn('Cancel')}${btn('Save theme', 'btn--primary')}</footer></div>`, 700),
+  plugin: () => stage(dlg('dlg--m', 'puzzle', 'tone-accent', 'Add “Agents at a glance”?', '1.2.0 · A. Author · MIT · from your development folder',
+      `<div class="fr"><label>It may see</label><div><div class="sw"><span class="grow">Your agents<span>names, kinds, states, machines and projects</span></span><span class="toggle"></span></div><div class="sw"><span class="grow">The agent its panel shows</span><span class="toggle toggle--off"></span></div></div></div>
+      <div class="fr"><label>It may do, right after you press or type in it</label><div><div class="sw"><span class="grow">Open its own panels</span><span class="toggle"></span></div><div class="sw"><span class="grow">Show you an agent</span><span class="toggle toggle--off"></span></div><div class="sw"><span class="grow">Add commands to the palette<span>Refresh the list · Show the busiest agent</span></span><span class="toggle toggle--off"></span></div></div></div>
+      <div class="line line--muted">${I('shield')}Never: the network, your keys, terminals, or answering for you</div>`,
+      `<span class="grow"></span>${btn('Cancel')}${btn('Add plugin', 'btn--primary')}`), 600),
+  history: () => stage(`<div class="dlg dlg--xl" role="dialog"><header>${chip('commit')}<b>History of ${nm('mint')}<span class="sub">laptop · docs-site · <span class="mono">release/2.4</span></span></b><span class="field" style="width:220px;color:var(--text-muted)">${I('search')}Filter commits</span><span class="x">${I('x')}</span></header>
+    <div class="hist"><div>${[['5ae27a9', 'Release notes: the parser section', 'mint', '4 min', 2], ['48f8fcc', 'Release notes: breaking changes first', 'mint', '22 min', 1], ['b60a6ec', 'Add the 2.4 notes skeleton', 'mint', '1 h', 3], ['91c02de', 'Move old notes under releases/', 'violet', 'yesterday', 14], ['0d7aa31', 'Fix links in the install guide', 'violet', 'Mon', 2], ['7f3e112', 'Typo in the upgrade page', 'you', 'Mon', 1]].map(([h, m, k, t, n], i) => `<div class="commit" ${i === 0 ? 'aria-current="true"' : ''}><span class="mono">${h}</span><b>${m}</b>${av(k)}<span class="small muted" style="width:70px;text-align:end;white-space:nowrap">${t}</span></div>`).join('')}</div>
+      <div><div class="row"><b class="grow">Release notes: the parser section</b><span class="small muted">${nm('mint')} · 4 min ago</span></div>
+        <div class="row small" style="gap:6px"><span class="muted">2 files</span><span class="tag mono">docs/releases/2.4.md</span><span class="tag mono">docs/index.md</span></div>
+        <div class="diffl"><div>  ## Parser</div><div class="del">- The parser was rewritten.</div><div class="add">+ The parser now reports errors at the token, not the line.</div><div class="add">+ Spans carry a start and an end; see the migration notes.</div><div> </div><div>  ## Lexer</div></div></div></div></div>`, 640),
+};
+Object.assign(CRUMBS, { start: ['Agents', 'Start an agent'] });
+boot();
+</script>
+</body>
+</html>
