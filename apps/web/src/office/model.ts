@@ -180,6 +180,23 @@ export function buildingCounts(building: OfficeBuilding): StateCounts {
   return stateCounts(building.floors.flatMap((floor) => floor.agents));
 }
 
+/** One floor's row in the building rail (audit Round 2 Gap 10): its tally, its board's claimed tasks and when it last changed. */
+export interface FloorRow { floor: OfficeFloor; counts: StateCounts; claimed: number; changedMs?: number }
+
+/** The building rail's rows, so it answers "which floor needs me" without opening one: a floor with an agent that needs you first,
+ * the rest in the building's order. `changed`: the last change seen on each floor, by floor id. */
+export function floorRows(floors: readonly OfficeFloor[], changed?: ReadonlyMap<string, number>): FloorRow[] {
+  const rows = floors.map((floor) => {
+    const changedMs = changed?.get(floor.id);
+    return {
+      floor, counts: stateCounts(floor.agents), claimed: floor.tasks.filter((task) => task.status === 'claimed').length,
+      ...(changedMs !== undefined ? { changedMs } : {}),
+    };
+  });
+  // Array.prototype.sort is stable: floors that tie keep the building's order.
+  return rows.sort((a, b) => Number(b.counts.needsYou > 0) - Number(a.counts.needsYou > 0));
+}
+
 /** One project a machine holds, with the agents working on it there. A floor without a project is a workspace, not a project. */
 export interface BuildingProject { id: string; name: string; agents: number }
 

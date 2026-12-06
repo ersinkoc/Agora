@@ -583,10 +583,17 @@ export class OfficeScene {
           this.frame.expandByPoint(new Vector3(origin.x + 6.1, tallest + 1.6, origin.z + 5.4));
           continue;
         }
+        if (active) {
+          // One building (audit Round 2 Gap 10): its floors, lift and board wall fill the pane, so each floor's tag reads; the lot
+          // and the street stay at the edges.
+          this.frame.expandByPoint(new Vector3(origin.x - 7.3, 0, origin.z - 5.3 - (tallest / LEVEL_H) * 0.9));
+          this.frame.expandByPoint(new Vector3(origin.x + 6.0, tallest + 2.7, origin.z + 5.4));
+          continue;
+        }
         this.frame.expandByPoint(new Vector3(origin.x - 7.8, 0, origin.z - 5.2 - (tallest / LEVEL_H) * 0.9));
         this.frame.expandByPoint(new Vector3(origin.x + 8.5, tallest + 3.9, origin.z + 9.90));
       }
-      if (!showFloor) {
+      if (!active) {
         this.frame.expandByPoint(new Vector3(-12.2, 0, courtZ + 2.7));
         this.frame.expandByPoint(new Vector3(12.2, 0, courtZ + 2.7));
       }

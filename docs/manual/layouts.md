@@ -56,7 +56,10 @@ A panel this client does not know is kept and shown as a placeholder; it never f
 ## 3D Office
 
 Select the map icon at the top right of the window's title bar to see the office over the whole window (**Back to the window** or Esc returns), or open **Map → 3D Office** in a pane. Machines are buildings, projects are floors, and each
-running agent gets a desk. Choose a building, floor or agent from the scene or the directory.
+running agent gets a desk. Choose a building, floor or agent from the scene or the directory. A building of one floor opens on that
+floor, with the building in the location bar. A building of several floors fills the view, and its list shows each floor's agents
+that need you, work and do neither, its tasks in progress, and its last change while the office was open. Floors with an agent that
+needs you come first.
 **How to read the office** under the title explains the pictures and the state colours.
 
 Each building's label counts its agents that need you, that work, and that do neither, with the state shapes the rest of the window

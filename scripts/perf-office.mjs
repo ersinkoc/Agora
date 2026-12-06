@@ -51,8 +51,12 @@ try {
     await building.filter({ hasText: 'laptop' }).last().waitFor();
     await building.evaluateAll((buttons) =>
       buttons.find((button) => button.dataset.point === '["laptop"]').click());
-    await page.locator('[data-point]').evaluateAll((buttons) =>
-      buttons.find((button) => button.dataset.point.startsWith('["laptop",')).click());
+    // A machine of one floor opens on that floor; a window from before that (a base) shows the building and its floor tags first.
+    await page.locator('.office-breadcrumb').waitFor();
+    if ((await page.locator('.office-breadcrumb button').count()) < 3) {
+      await page.locator('[data-point]').evaluateAll((buttons) =>
+        buttons.find((button) => button.dataset.point.startsWith('["laptop",')).click());
+    }
     await page.getByRole('button', { name: 'Walk inside' }).last().waitFor();
     if (needsYou) await page.locator('.office-agent-tag[data-state="needs-you"]:visible').waitFor();
   }

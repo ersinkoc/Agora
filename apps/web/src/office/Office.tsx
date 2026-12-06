@@ -10,7 +10,7 @@ import { visible } from '../net/hidden';
 import { boardKey as projectBoardKey, messageFor, type ApprovalModel } from '../net/view';
 import { agoShort } from '../net/time';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
-import { agentDoing, buildingCounts, buildingProjects, needsYouTarget, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts } from './model';
+import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { CHANGE_WINDOW_MS, campusChanges, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
@@ -201,14 +201,22 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
     previousSnapshot.current = snapshot;
     if (fresh.length) setChanges((feed) => mergeChanges(feed, fresh));
   }, [snapshot]);
+  // The last change on each machine (its campus tag) and on each floor (`officeKey(machine, floor)`, the building rail's rows).
   const lastChanges = useMemo(() => {
-    const byMachine = new Map<string, number>();
+    const byPlace = new Map<string, number>();
+    const note = (key: string, atMs: number) => byPlace.set(key, Math.max(byPlace.get(key) ?? 0, atMs));
     for (const change of changes) {
-      const machine = change.agentId ? agents.get(change.agentId)?.location.machine : undefined;
-      if (machine) byMachine.set(machine, Math.max(byMachine.get(machine) ?? 0, change.atMs));
+      const location = change.agentId ? agents.get(change.agentId)?.location : undefined;
+      if (!location?.machine) continue;
+      note(location.machine, change.atMs);
+      if (location.floor) note(officeKey(location.machine, location.floor), change.atMs);
     }
-    return byMachine;
+    return byPlace;
   }, [changes, agents]);
+  const floorChanges = useMemo(() => new Map(building && !floor ? building.floors.flatMap((item) => {
+    const at = lastChanges.get(officeKey(building.id, item.id));
+    return at === undefined ? [] : [[item.id, at] as const];
+  }) : []), [building, floor, lastChanges]);
   // Campus also lists the messages, dated by themselves, so a reload keeps them (t-2949).
   const campusFeed = useMemo(() => campusChanges(changes, messages, now), [changes, messages, now]);
   // Desk labels: needs you first, then working, then the rest; the Labels control and the cap keep a full floor readable.
@@ -362,6 +370,10 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
       : floor && floor.agents.length > DESK_LIMIT ? 'office-more-agents' : undefined;
 
   const selectMachine = (id: string) => visit(id ? { machine: id } : undefined);
+  // Audit Round 2 Gap 10: a machine of one floor opens on that floor (its building stays in the breadcrumb); the building step would
+  // only say again what its campus tag said. A project's campus opens each machine on its project's floor.
+  const enterMachine = (entry: OfficeBuilding, onProjectFloor = false) =>
+    visit({ machine: entry.id, floor: onProjectFloor || entry.floors.length === 1 ? entry.floors[0]?.id : undefined });
   const selectFloor = (id: string) => building && visit({ machine: building.id, floor: id || undefined });
   const selectAgent = (id: string) => building && floor && visit({ machine: building.id, floor: floor.id, agent: id });
 
@@ -397,7 +409,7 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
                     <button type="button" className="office-tag office-building-tag" data-point={officeKey(entry.id)} hidden
                       data-online={entry.online} data-changed={changed !== undefined && now - changed < 60_000 ? 'true' : undefined}
                       data-sig={JSON.stringify([entry.online, counts, chips, seen, changed ?? 0])}
-                      onClick={() => visit({ machine: entry.id, floor: scopedCampus ? entry.floors[0]?.id : undefined })}>
+                      onClick={() => enterMachine(entry, scopedCampus)}>
                       <span className="office-dot" data-online={entry.online} aria-hidden="true" />
                       <span className="office-building-body">
                         <span className="office-tag-name">{visible(entry.name)}</span>
@@ -589,7 +601,7 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
               {!building ? (
                 <ul className="office-list">
                   {buildings.map((item) => <li key={item.id}>
-                    <button className="office-row" type="button" onClick={() => selectMachine(item.id)}>
+                    <button className="office-row" type="button" onClick={() => enterMachine(item)}>
                       <Icon name="machine" />
                       <span>{visible(item.name)}<small>{t('office-floors', { count: item.floors.length })}</small></span>
                       <span className="office-dot" data-online={item.online} title={t(item.online ? 'machine-online' : 'machine-offline')} />
@@ -600,12 +612,28 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
                 {!building.online && <p className="office-muted">{t('machine-offline')}{lastSeen(building) && <> · {lastSeen(building)}</>}</p>}
                 <a className="office-link" href={`#/machines/${encodeURIComponent(building.id)}`}>{t('office-open-machine')}</a>
                 {building.floors.length === 0 && <p className="office-muted">{t('office-empty-building')}</p>}
+                {/* Audit Round 2 Gap 10: each floor says what its campus tag says and more, so the rail answers "which floor needs
+                    me" without opening one: its tally (needs you first), its board's tasks in progress and its last change. */}
                 <ul className="office-list">
-                  {building.floors.map((item) => <li key={item.id}>
-                    <button className="office-row" type="button" onClick={() => selectFloor(item.id)}>
-                      <Icon name="folder" /><span>{visible(item.name || t('office-workspace'))}</span><span className="office-numeric" aria-label={t('office-agents', { count: item.agents.length })}>{item.agents.length}</span>
-                    </button>
-                  </li>)}
+                  {floorRows(building.floors, floorChanges).map(({ floor: item, counts, claimed, changedMs }) => {
+                    const fresh = changedMs !== undefined && now - changedMs < CHANGE_WINDOW_MS;
+                    return <li key={item.id}>
+                      <button className="office-row office-floor-row" type="button" onClick={() => selectFloor(item.id)}
+                        data-needs-you={building.online && counts.needsYou > 0 ? 'true' : undefined}>
+                        <Icon name="folder" />
+                        <span>
+                          <span dir="auto">{visible(item.name || t('office-workspace'))}</span>
+                          {(claimed > 0 || fresh) && <small>
+                            {claimed > 0 && <span>{t('office-task-claimed')} {claimed}</span>}
+                            {claimed > 0 && fresh && ' · '}
+                            {fresh && <span>{t('office-last-change')} · {changeAgo(changedMs, now)}</span>}
+                          </small>}
+                        </span>
+                        {building.online && counts.total > 0 ? <Tally counts={counts} />
+                          : <span className="office-numeric" aria-label={t('office-agents', { count: item.agents.length })}>{item.agents.length}</span>}
+                      </button>
+                    </li>;
+                  })}
                 </ul>
               </> : <>
                 {agent && <>

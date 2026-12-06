@@ -1,9 +1,11 @@
 // The 3D Office with agents in every state (the legibility pass of 2026-12-02): a campus of four machines (one offline) whose labels
-// and floor light strips say what their agents do, the legend, one building, a floor whose agents need you, work and rest, and one
+// and floor light strips say what their agents do, the legend, one building of two floors (Studio, whose second project's agent needs
+// you) and its rail, a floor whose agents need you, work and rest (laptop's one floor, opened straight from the campus), and one
 // agent up close, in both themes. Machines and agents are throw-away; every tool kind runs the fake adapter.
 //   PW_DIR=<dir with node_modules/playwright-core> AGORA_PERF_BIN=<agora> [AGORA_PERF_WEB=<web dist>] node scripts/screenshots-office-states.mjs [outdir] [prefix]
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { startStack } from './browser-harness.mjs';
 
@@ -11,7 +13,7 @@ const out = process.argv[2] ?? fileURLToPath(new URL('../docs/ux/screens', impor
 const prefix = process.argv[3] ?? 'office-states';
 mkdirSync(out, { recursive: true });
 const stack = await startStack({ viewport: { width: 1440, height: 900 }, ...(process.env.AGORA_PERF_WEB ? { web: process.env.AGORA_PERF_WEB } : {}) });
-const { addNode, bin, errors, home, page, run, proj, origin } = stack;
+const { addNode, bin, errors, home, page, run, proj, origin, work } = stack;
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 try {
   const agent = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
@@ -25,7 +27,13 @@ try {
     'kind = "board-keeper"', 'display_name = "board-keeper"', 'version = "1"', 'min_engine = 1',
     '[structured]', 'acp = { argv = ' + JSON.stringify([agent, '--acp']) + ' }', '',
   ].join('\n'));
-  const studio = await addNode({ id: 'studio', project: proj, hostname: 'Studio' });
+  // Studio holds a second project, so its building has two floors and its rail a row for each (audit Round 2 Gap 10).
+  const site = join(work, 'site');
+  mkdirSync(site);
+  writeFileSync(join(site, 'README'), 'site\n');
+  const genv = { ...process.env, GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@example.invalid', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@example.invalid' };
+  for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-q', '-m', 'site']]) execFileSync('git', ['-C', site, ...args], { env: genv });
+  const studio = await addNode({ id: 'studio', project: proj, projects: [site], hostname: 'Studio' });
   const render = await addNode({ id: 'render', project: proj, hostname: 'Render' });
   const workshop = await addNode({ id: 'workshop', project: proj, hostname: 'Workshop' });
   const start = (nodeRun, kind) => (nodeRun(['agent', 'start', kind, '--cwd', proj]).match(/agent-\d+/) ?? [])[0];
@@ -51,10 +59,12 @@ try {
   say(run, ids[2], 'hold:Editing src/session.rs');
   say(run, ids[3], 'ask');
   const s = start(studio.run, 'codex');
+  const siteAgent = (studio.run(['agent', 'start', 'claude-code', '--cwd', site]).match(/agent-\d+/) ?? [])[0];
   const r = start(render.run, 'wrongstack');
   start(workshop.run, 'claude-code');
   await sleep(2500);
   say(studio.run, s, 'hold:Reviewing the diff');
+  say(studio.run, siteAgent, 'ask');
   say(render.run, r, 'ask');
   await sleep(1500);
   workshop.stop();
@@ -81,10 +91,13 @@ try {
     await page.waitForTimeout(300);
     await page.screenshot({ path: join(out, `${prefix}-legend-${scheme}.png`), clip: { x: 0, y: 36, width: 560, height: 470 } });
     await page.locator('.office-legend summary').click();
-    await page.locator('[data-point="[\\"laptop\\"]"]').first().click({ force: true });
-    await page.waitForTimeout(1500);
+    await page.locator('[data-point="[\\"studio\\"]"]').first().click({ force: true });
+    await page.waitForTimeout(2500);
     await page.screenshot({ path: join(out, `${prefix}-building-${scheme}.png`) });
-    await page.locator('[data-point^="[\\"laptop\\",\\""]').first().click({ force: true });
+    // A machine of one floor opens on that floor (audit Round 2 Gap 10), its building in the breadcrumb.
+    await page.locator('.office-breadcrumb button').first().click();
+    await page.waitForTimeout(1500);
+    await page.locator('[data-point="[\\"laptop\\"]"]').first().click({ force: true });
     await page.waitForTimeout(2500);
     await page.screenshot({ path: join(out, `${prefix}-floor-${scheme}.png`) });
     await page.locator('.office-agent-tag').first().click({ force: true });

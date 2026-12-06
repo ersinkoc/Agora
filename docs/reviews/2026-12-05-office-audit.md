@@ -346,6 +346,12 @@ least.
 **Check.** From campus, one click on a one-floor machine shows the floor; on a multi-floor machine, the rail answers "which floor
 needs me" without opening one; both themes.
 
+**Done** (t-2952). The building view frames the building's floors, lift and board wall only. Each rail row carries the floor's
+tally, `In progress N` and `Last change`, and needs-you floors sort first (`floorRows`). A machine of one floor opens on its floor
+from its campus tag and from the directory. `screenshots-office-states.mjs` gives Studio a second project, so
+`office-states-building-*` shows a building of two floors. `perf-office.mjs` at 40 agents gives the same frames base and head, on
+the campus and on a floor.
+
 ## R2.4 Smaller things
 
 - **Labels control borrows other screens' words.** `Office.tsx` uses `board-task-field-labels` (`Labels`),
@@ -355,6 +361,9 @@ needs me" without opening one; both themes.
 - **Pane long tasks at 40 agents.** Attribute them before any render-loop change: a Chromium CPU profile of the 40-agent pane
   run (head only) that splits the window's tiles from the office's React work. Gap 7's feed fold and Gap 10's rail add React work
   on each state flip; measure them base vs head.
+  - Profiled (t-2952, 1e0c3a8eb). On an idle machine the 40-agent pane run gives 0-2 long tasks; the audit's 72 came with a load
+    of 9.6. Most of the JS is the window's tab strip reading layout. The one waste was `agoShort` building a new `Intl` formatter on
+    every call, about 170 ms of a 10 s run, now 8 ms with one formatter per language and unit.
 - **The states fixture never claims a task.** `screenshots-office-states.mjs` reads task ids with `/t-\d+/g`, which also matches
   inside `agent-6`, the board keeper's own id in the replies; so every claim and the completion go to `t-6` (the sixth task,
   `Write the release notes`, the one `Done` card in both rounds), and `In progress` is always 0 on the wall and in the rail. Use

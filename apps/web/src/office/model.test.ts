@@ -3,7 +3,7 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
-import { agentDoing, buildingCounts, buildingProjects, needsYouTarget, officeLabels, projectChips, officeActivity, officePlan, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
+import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, officeLabels, projectChips, officeActivity, officePlan, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
   ({ id, name, online, os: 'linux', agentsRunning: 0, lastSeenMs: 1 });
@@ -89,6 +89,23 @@ describe('Office projection', () => {
 // The Office's legibility pass (2026-12-02): every place says what its agents are doing, and every desk what its agent does.
 describe('what a place and a desk say', () => {
   const someone = (state: AgentTileModel['state']) => ({ id: `x/${state}`, name: state, state });
+
+  it('lists a building\'s floors with what each holds, the floors that need you first', () => {
+    const task = (id: string, status: BoardTaskModel['status']): BoardTaskModel => ({ id, title: id, status, owner: '' });
+    const floors: OfficeFloor[] = [
+      { id: 'a', name: 'a', agents: [someone('working')], tasks: [task('t-1', 'claimed'), task('t-2', 'open'), task('t-3', 'claimed')] },
+      { id: 'b', name: 'b', agents: [someone('idle')], tasks: [] },
+      { id: 'c', name: 'c', agents: [someone('needs-you'), someone('working')], tasks: [task('t-4', 'review')] },
+      { id: 'd', name: 'd', agents: [someone('needs-you')], tasks: [task('t-5', 'done')] },
+    ];
+    const rows = floorRows(floors, new Map([['a', 5], ['c', 9]]));
+    expect(rows.map((row) => [row.floor.id, row.counts.needsYou, row.claimed, row.changedMs])).toEqual([
+      ['c', 1, 0, 9], ['d', 1, 0, undefined], ['a', 0, 2, 5], ['b', 0, 0, undefined],
+    ]);
+    expect(rows[2]?.counts).toEqual({ needsYou: 0, working: 1, resting: 0, total: 1 });
+    expect(floorRows([])).toEqual([]);
+    expect('changedMs' in floorRows(floors)[0]!).toBe(false);
+  });
 
   it('counts the agents that need you, that work, and the rest', () => {
     const agents = (['needs-you', 'working', 'working', 'idle', 'finished', 'unknown'] as const).map(someone);
