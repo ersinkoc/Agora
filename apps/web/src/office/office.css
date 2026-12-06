@@ -477,6 +477,7 @@
 .office-tally .state--idle { color: var(--text-muted); }
 .office-tag .office-tally svg, .office-agent-tag > .state__mark { width: 0.75rem; height: 0.75rem; }
 .office-tag-note { color: var(--text-muted); font-weight: 500; }
+.office-building-body .office-tag-note { font-size: var(--text-12); }
 /* A machine's tag says which projects it holds: a second line of small, quiet chips, each count its agents here. */
 .office-building-body { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
 .office-project-chips { display: flex; gap: var(--space-1); min-width: 0; max-width: 13rem; overflow: hidden; }

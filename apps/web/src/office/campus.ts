@@ -11,7 +11,8 @@ export function houseStyle(p: Palette, identity: string, online: boolean) {
   let index = 0;
   for (const glyph of identity) index = (index * 31 + glyph.codePointAt(0)!) >>> 0;
   const profile = index % p.houses.length;
-  return { profile, facade: online ? p.houses[profile]! : p.stone };
+  // t-2951: in daylight an offline house is a step darker than the ground it stands on, so it reads as "off", not as missing.
+  return { profile, facade: online ? p.houses[profile]! : p.daylight ? p.stone.clone().lerp(p.muted, 0.42) : p.stone };
 }
 
 function lantern(b: Blocks, p: Palette, x: number, y: number, z: number, height = 1.65) {

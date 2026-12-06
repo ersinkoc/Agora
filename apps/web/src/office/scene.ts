@@ -142,6 +142,9 @@ export class OfficeScene {
   private leaderPath?: SVGPathElement;
   private leaderD = '';
   private agentLabels = new Map<string, Vector3>();
+  // t-2951: a resting agent's tag stays at its desk while the figure is away (the garden, the board): the tag's point, and where the
+  // figure is (its head), so the leader joins the name to the body. Written in the frame's update, read by placeLabels.
+  private labelFollowers = new Map<Vector3, Vector3>();
   private figures = new Map<string, Figure>();
   // Each drawn floor's light strips: the signal they show now and how to paint them again (a change of state rebuilds nothing, t-635).
   private floorStrips = new Map<string, { signal: FloorSignal; paint: FloorPaint }>();
@@ -354,6 +357,7 @@ export class OfficeScene {
     this.labels.clear();
     this.labelSizes = new WeakMap();
     this.agentLabels.clear();
+    this.labelFollowers.clear();
     this.figures.clear();
     this.crowds.length = 0;
     const previousLifts = this.lifts;
@@ -1127,7 +1131,17 @@ export class OfficeScene {
     const deskLabel = resting && this.selection?.floor && !this.route;
     const labelAt = deskLabel ? home : human.position;
     const labelHeight = this.selection?.agent === id ? 2.0 : figure.labelHeight;
-    this.agentLabels.get(id)?.set(labelAt.x, labelAt.y + labelHeight, labelAt.z + 0.2);
+    const tag = this.agentLabels.get(id);
+    tag?.set(labelAt.x, labelAt.y + labelHeight, labelAt.z + 0.2);
+    if (tag) {
+      // Away from its desk by more than about a desk's width: the leader goes to the figure.
+      const away = deskLabel && (human.position.x - home.x) ** 2 + (human.position.z - home.z) ** 2 > 1.2;
+      if (away) {
+        let head = this.labelFollowers.get(tag);
+        if (!head) { head = new Vector3(); this.labelFollowers.set(tag, head); }
+        head.set(human.position.x, human.position.y + 1.1, human.position.z);
+      } else if (this.labelFollowers.size) this.labelFollowers.delete(tag);
+    }
     if (follow) {
       this.before.subVectors(human.position, this.previousActorPosition);
       this.camera.position.add(this.before);
@@ -1162,10 +1176,13 @@ export class OfficeScene {
 
   private placeLabels() {
     const shown: { element: HTMLElement; x: number; y: number; ax: number; ay: number; w: number; h: number }[] = [];
+    let more: HTMLElement | undefined;
     // Writes and reads apart, so a frame never forces a layout: where each label goes and whether it shows first; sizes are read only
     // for a label not measured since the last rebuild (once, all together), then the transforms are written.
     for (const element of this.overlay.children) {
       if (!(element instanceof HTMLElement)) continue;
+      // t-2951: the "+N" of a capped floor goes under the stack of names it stands for, placed after them.
+      if (element.dataset.more !== undefined) { more = element; continue; }
       const at = this.labels.get(element.dataset.point ?? '');
       if (at) this.point.copy(at).project(this.camera);
       const inside = !!at && Math.abs(this.point.x) < 0.96 && Math.abs(this.point.y) < 0.94 && Math.abs(this.point.z) < 1;
@@ -1173,8 +1190,21 @@ export class OfficeScene {
       if (inside) {
         const x = (this.point.x + 1) * this.width / 2;
         const y = (1 - this.point.y) * this.height / 2;
-        shown.push({ element, x, y, ax: x, ay: y, w: 0, h: 0 });
+        const entry = { element, x, y, ax: x, ay: y, w: 0, h: 0 };
+        // A resting agent away from its desk: its leader starts at the figure, not at the empty desk.
+        const head = at && this.labelFollowers.get(at);
+        if (head) {
+          this.point.copy(head).project(this.camera);
+          if (Math.abs(this.point.z) < 1) { entry.ax = (this.point.x + 1) * this.width / 2; entry.ay = (1 - this.point.y) * this.height / 2; }
+        }
+        shown.push(entry);
       }
+    }
+    if (more) {
+      // Shown (and so measured) whenever a name of the floor is.
+      const any = shown.some((label) => label.element.classList.contains('office-agent-tag'));
+      if (more.hidden === any) more.hidden = !any;
+      if (any) shown.push({ element: more, x: -1, y: -1, ax: -1, ay: -1, w: 0, h: 0 });
     }
     for (const label of shown) {
       const sig = label.element.dataset.sig ?? '';
@@ -1187,7 +1217,15 @@ export class OfficeScene {
     shown.sort((a, b) => b.y - a.y);
     const placed: typeof shown = [];
     for (const label of shown) {
-      for (let step = 0; step < 8 && label.w > 0; step++) {
+      if (label.element === more) {
+        // Under the lowest name, centred on it; hidden when no name shows.
+        const lowest = placed.reduce<(typeof placed)[number] | undefined>((low, o) =>
+          (o.w > 0 && o.element.classList.contains('office-agent-tag') && (!low || o.y > low.y) ? o : low), undefined);
+        if (!lowest) continue;
+        label.x = label.ax = lowest.x;
+        label.y = label.ay = lowest.y + (lowest.h + label.h) / 2 + 4;
+      }
+      for (let step = 0; step < 8 && label.w > 0 && label.element !== more; step++) {
         const hit = placed.find((o) => Math.abs(o.x - label.x) * 2 < o.w + label.w && Math.abs(o.y - label.y) * 2 < o.h + label.h);
         if (!hit) break;
         label.y = hit.y - (hit.h + label.h) / 2 - 2;

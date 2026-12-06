@@ -41,8 +41,9 @@ function BoardTag({ point, tasks, onOpen }: { point: string; tasks: OfficeFloor[
   </button>;
 }
 
-function Tally({ counts }: { counts: StateCounts }) {
-  const parts = [['needs-you', counts.needsYou], ['working', counts.working], ['idle', counts.resting]] as const;
+// `chip`: the place's "N need you" chip says that count, so the tally leaves it out (one count per agent, t-2951).
+function Tally({ counts, chip }: { counts: StateCounts; chip?: boolean }) {
+  const parts = [['needs-you', chip ? 0 : counts.needsYou], ['working', counts.working], ['idle', counts.resting]] as const;
   return <span className="office-tally">
     {parts.filter(([, count]) => count > 0).map(([state, count]) => (
       <span key={state} className={`state state--${state}`} title={t(`office-tally-${state}`, { count })}>
@@ -404,9 +405,11 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
                         </span>}
                         {changed !== undefined && now - changed < CHANGE_WINDOW_MS && <small className="office-tag-note office-change-note"
                           title={t('office-last-change')}>{t('office-last-change')} · {changeAgo(changed, now)}</small>}
+                        {/* t-2951: offline is the tag's own line under the name; the project chips already count its agents. */}
+                        {!entry.online && <small className="office-tag-note office-offline-note">
+                          {chips.shown.length ? t('machine-offline') : t('office-offline-agents', { count: counts.total })}{seen && <> · {seen}</>}</small>}
                       </span>
-                      {entry.online ? <Tally counts={counts} />
-                        : <small className="office-tag-note">{t('office-offline-agents', { count: counts.total })}{seen && <> · {seen}</>}</small>}
+                      {entry.online && <Tally counts={counts} chip={counts.needsYou > 0} />}
                     </button>
                     {entry.online && <NeedsYouChip point={officeKey(entry.id)} count={counts.needsYou} onFocus={() => focusNeedsYou(entry)} />}
                   </Fragment>;
@@ -419,7 +422,7 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
                   <button type="button" className="office-tag" data-point={officeKey(building.id, entry.id)} hidden onClick={() => selectFloor(entry.id)}
                     data-sig={JSON.stringify([counts, seen])}>
                     <Icon name="folder" /><span className="office-tag-name">{visible(entry.name || t('office-workspace'))}</span>
-                    {building.online ? <Tally counts={counts} /> : <small className="office-tag-note">{t('machine-offline')}{seen && <> · {seen}</>}</small>}
+                    {building.online ? <Tally counts={counts} chip={counts.needsYou > 0} /> : <small className="office-tag-note">{t('machine-offline')}{seen && <> · {seen}</>}</small>}
                   </button>
                   {building.online && <NeedsYouChip point={officeKey(building.id, entry.id)} count={counts.needsYou}
                     onFocus={() => focusNeedsYou(building, entry.id)} />}
@@ -444,8 +447,9 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
                   </button>;
                 })}
               {!unavailable && !walking && !route && building && floor && !agent && labelPlan && labelPlan.more > 0 &&
-                <span className="office-tag office-label-more" data-point={officeKey(building.id, floor.id)}
-                  data-sig={`labels:${labelPlan.more}`} hidden title={t('office-agents', { count: labelPlan.more })}>{`+${labelPlan.more}`}</span>}
+                <button type="button" className="office-tag office-label-more" data-more="" data-point={officeKey(building.id, floor.id)}
+                  data-sig={`labels:${labelPlan.more}`} hidden aria-label={t('office-labels-more', { count: labelPlan.more })}
+                  title={t('office-labels-more', { count: labelPlan.more })} onClick={() => setPane('places')}>{`+${labelPlan.more}`}</button>}
               {!unavailable && !walking && !route && building && floor && !agent && floor.hasBoard && floor.tasks.length > 0
                 && <BoardTag point={boardKey(building.id, floor.id)} tasks={floor.tasks}
                   onOpen={taskBoard ? (trigger) => void openBoard(projectBoardKey(taskBoard), trigger) : undefined} />}
@@ -483,11 +487,11 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
             <p>{t(walking ? 'office-walk-help' : hint ?? 'office-controls')}</p>
             <div className="office-actions">
               {floor && !walking && !route && <label className="office-label-mode">
-                <span>{t('board-task-field-labels')}</span>
-                <select aria-label={t('board-task-field-labels')} value={labelMode} onChange={(event) => setLabelMode(event.target.value as LabelMode)}>
-                  <option value="all">{t('board-task-filter-label')}</option>
+                <span>{t('office-labels')}</span>
+                <select aria-label={t('office-labels')} value={labelMode} onChange={(event) => setLabelMode(event.target.value as LabelMode)}>
+                  <option value="all">{t('office-labels-all')}</option>
                   <option value="needs-you">{t('state-needs-you')}</option>
-                  <option value="none">{t('theme-chrome-shadow-none')}</option>
+                  <option value="none">{t('office-labels-none')}</option>
                 </select>
               </label>}
               <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => engine.current?.reset()}>{t(walking ? 'office-walk-reset' : 'office-reset')}</button>

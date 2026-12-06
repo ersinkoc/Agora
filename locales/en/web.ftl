@@ -3316,6 +3316,14 @@ office-offline-agents = { $count ->
 # t-2536: an offline machine's agent, with the state it was last reported in (it may have changed since).
 office-last-known = Last known: { $state }
 office-on-break = on a break in the garden
+# t-2951: the floor's Labels control, and the "+N" for the names it leaves out (it opens Places).
+office-labels = Labels
+office-labels-all = All
+office-labels-none = None
+office-labels-more = { $count ->
+    [one] One more agent: show it in Places
+   *[other] { $count } more agents: show them in Places
+}
 office-asks-run = wants to run a command
 office-asks-edit = wants to change a file
 office-asks-read = wants to read a file
