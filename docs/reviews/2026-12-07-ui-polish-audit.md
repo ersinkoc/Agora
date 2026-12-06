@@ -116,12 +116,13 @@ tab on the phone; the Office is an icon on desktop and a **Tools** entry on the 
 ## C. One navigation model
 
 **The maintainer's layout (2026-12-07):** far left a narrow **icon bar** of places with counts as badges (Home, Needs you, Agents,
-Board, Team chat, Changes, Usage, Office, and Settings at the foot), with a short label under each icon or icons only (the maintainer
-picks); beside it a **second area** whose content depends on the place (Agents with the tabs **Machines | Projects | Agents |
-States**, which replace today's grouping control; Board with its projects and filters; Team chat with its conversations; Usage with
-accounts and projects; Settings with its sections); the **main area** shows what is chosen there. It replaces today's left agent
-list, the right icon rail and the right-side panels. The mockup, every place at a real load in both themes with the journeys beside
-today's path and the three top fixes, is [docs/ux/mockups/2026-12-shell/index.html](../ux/mockups/2026-12-shell/index.html).
+Board, Team chat, Changes, Usage, Office, and Settings at the foot), with a short label under each icon (agent-191's call, 2026-12-07,
+once the maintainer left the design calls to the team; the mockup still shows icons only beside it); beside it a **second area** whose
+content depends on the place (Agents with the tabs **Machines | Projects | Agents | States**, which replace today's grouping control;
+Board with its projects and filters; Team chat with its conversations; Usage with accounts and projects; Settings with its sections);
+the **main area** shows what is chosen there. It replaces today's left agent list, the right icon rail and the right-side panels. The
+mockup, every place at a real load in both themes with the journeys beside today's path and the three top fixes, is
+[docs/ux/mockups/2026-12-shell/index.html](../ux/mockups/2026-12-shell/index.html).
 
 The rest of the model holds within that layout:
 
@@ -163,4 +164,6 @@ ADR-0024 amendment, drafted after the maintainer has seen the mockup.
   (type scale, spacing, the one kit, colour).
 - Part 3: the window-shell mockup (C) and before/after mockups of the top fixes, in both themes, from `tokens.css`: drafted in
   [docs/ux/mockups/2026-12-shell/index.html](../ux/mockups/2026-12-shell/index.html), the maintainer reviews it next.
+- Settings, the header and the status bar: [inventory and regroup](2026-12-07-settings-regroup.md) (every setting today, short
+  sections, what goes because a default works; proposals until agent-191 or the maintainer says yes).
 - Then build slices, one surface each and under an hour, after the 0.3.58 tag.
