@@ -12,6 +12,11 @@ or roadmap line) and its line here is removed in the same commit.
   the owner clears that machine's roles, joins, and sets them again; (b) merge: the union of members at a version past both, refused
   on two leaders or one agent in both. Recommendation: (a) now, (b) when two-machine teams are common. Unblocks: shared teams for
   projects whose machines each had a one-machine team.
+- **The 3D Office on a phone** (t-3145, agent-197, [the audit](../reviews/2026-12-06-office-phone-audit.md)). The phone layout
+  (under 700 px) leaves the Office out by design; the phone answers requests from Home and its dock, and Team chat stands in for
+  Traffic. Options: keep it out; (a) a read-only Office; (b) an Office whose Answer hands off to the phone's agent screen and dock;
+  (c) the full request card in the Office, a second answer surface beside the dock (risky: T44, a review, a threat-model line).
+  Recommendation: (b), or keep it out. Unblocks: the Office's "where" and "who works" on a phone.
 
 
 Decided 2026-12-04: ADR-0154 (pick an earlier session at start) accepted by the maintainer, option (a).

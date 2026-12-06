@@ -1,0 +1,91 @@
+# The Office on a phone and on touch (t-3145)
+
+agent-197, 2026-12-06, at main 82c474cea and later. The card's questions: can a person on a phone (390 and 360 px, touch, both
+themes) see who needs them, answer a request, and read what agents wrote to each other (Traffic)? The fixture is
+`scripts/screenshots-office-states.mjs` (four machines, one offline; four requests; a board) plus two ACP agents that send each
+other three messages. Every tap below is a real tap (Playwright `tap()` in a context with `hasTouch` and `isMobile`, at device scale
+2), with no forced clicks. A target counts as tappable only when the point at its centre hits it.
+
+## Setups
+
+The phone never shows the Office. Below 700 px wide (`PHONE_QUERY`, `apps/web/src/phone/nav.ts`) the window is the phone layout
+of ADR-0067 rung 2 ([phone.md](../ux/phone.md)), one column. `HeaderLinks` hides **Map and 3D Office** there on purpose, and
+`headerLinks.test.tsx` pins it. So three setups were audited, kept apart below:
+
+- **(a) The phone as shipped**, at 390×844 and 360×780.
+- **(b) The Office's narrow layout**, at 390 and 360 px. This is the stacked layout (stage over rail) that the Office uses in any stage
+  under 40rem: a narrow Map pane on a desktop, or the window if the phone layout were off. To reach it at phone widths, `matchMedia`
+  was overridden for the exact `PHONE_QUERY` string only. No shipped phone path shows this; a narrow desktop pane does.
+- **(c) A touch tablet in portrait**, 768×1024. The full window shows here, so the Office is reachable today.
+
+## (a) The phone as shipped
+
+- **Who needs me:** yes. Home leads with the stat tiles and **Needs you 4**, each request whole
+  ([home](../ux/screens/office-audit/2026-12-06-t3145-phone-home-dark.png)). The dock at the bottom keeps one request in reach. There
+  is no horizontal overflow, and no target is under 44 px at either width.
+- **Answer:** yes. After the dwell, a tap on the dock's **Allow** answered the request: the list went from 5 to 4, in about 2.6 s with
+  the dwell, at both widths.
+- **Traffic:** the phone's stand-in is **Tools → Team chat**: what agents wrote to each other, newest first, with sender, recipient,
+  age and text ([team chat](../ux/screens/office-audit/2026-12-06-t3145-phone-teamchat-dark.png)). It has no Office-style "where it
+  went" (machine → machine), and no count of what is new.
+
+Nothing here needed a fix. An Office on the phone is a product decision, so it is on the
+[decisions page](../backlog/decisions.md), not built (see "For the maintainer").
+
+## (c) Touch tablet, 768×1024
+
+Found and fixed:
+
+1. **"Just now" ran past the rail.** In a rail of 231 px, a message row's one-line route set the width of `.office-list`'s implicit
+   grid column (my own t-3114 change). Fixed in cdffc4f9e (`minmax(0, 1fr)`)
+   ([before](../ux/screens/office-audit/2026-12-06-t3145-tablet-campus-before-dark.png)).
+2. **Mouse words on a touch screen.** The hint said "Click to inspect · … Scroll or pinch to zoom". A coarse pointer now reads "Tap to
+   inspect · Drag to orbit · Pinch to zoom", in en and tr (cdffc4f9e).
+3. **Small targets.** These were under 44 px on touch: the legend's summary (18 px tall), the Labels select (32 px; its base rule came
+   later and won), and the "+N" tag (32 px wide). All are 44 px now (cdffc4f9e). No target in the Office is under 44 px on campus,
+   Traffic, a floor or a close-up.
+4. **Names folded over three lines** in Needs you beside Answer. Below 16rem the rail now puts Answer under the row, full width;
+   rows are 46 px (13d2a267b) ([after](../ux/screens/office-audit/2026-12-06-t3145-tablet-campus-after-dark.png),
+   [light](../ux/screens/office-audit/2026-12-06-t3145-tablet-campus-after-light.png)).
+5. **The window's "N things need you" banner covered the rail's last rows.** It is fixed over the rail's corner. While it shows, the
+   rail now has room under its last row; scrolled to the end, that row is tappable (13d2a267b).
+
+Checked and fine: Campus's Answer opens the card, and Allow is in view and tappable. A one-finger drag on the canvas orbits and
+never scrolls the page.
+
+## (b) The narrow layout, 390 and 360 px
+
+Found and fixed:
+
+6. **Campus tags piled up at the top of the stage**, over each other and under the title card; the laptop tag was under its own
+   "2 agents need you" chip and could not be tapped
+   ([before](../ux/screens/office-audit/2026-12-06-t3145-narrow-campus-before-light.png)). Below a 28rem stage, campus tags now draw
+   compact: a building's name and counts; "need you" as its mark and count, with the words kept as its name. The campus fit also keeps
+   96 px above the roofs on a short canvas (5990378eb)
+   ([after](../ux/screens/office-audit/2026-12-06-t3145-narrow-campus-after-dark.png),
+   [light](../ux/screens/office-audit/2026-12-06-t3145-narrow-campus-after-light.png)).
+   Seven tags, pairs that overlap and whether laptop is tappable: 390×490 went from 10/no to 1/yes; 360×451 from 11/no to 1/no.
+   The tablet stage (536×971) and the desktop (1136×847) stayed at 0/yes.
+
+Still open, ranked:
+
+7. **At 360 the furthest building's tag is still under the title card.** The card is pointer-events-free, but it is drawn over the
+   tag, and the label pass does not know the card is there. A fix needs the scene to keep the card's height free at the top: the
+   Office measures the card, and the scene treats it as an inset in `placeLabels` and the fit. That is a render-loop change, so it
+   needs perf-office. A one-line title card was tried and was worse: wider, it covered the tag completely.
+8. **The narrow stage's bottom is all controls.** The hint and four buttons (Reset camera, Top view, Full screen, Pause motion) take
+   about 130 of the 450 px. Icon buttons with their words as names, on one row, would give the scene that room back.
+9. **The floor's breadcrumb on touch** (tablet, narrow): its 44 px buttons sit over the title card's lower edge, and the "›"
+   between them is half hidden. It is legible, but cramped.
+
+## For the maintainer
+
+Should the phone get the Office? The phone layout leaves it out by design today. If it should come, the choices are:
+
+- (a) **read-only**: the campus, the floors and Traffic, with no Answer;
+- (b) **Answer hands off** to the phone's own agent screen and its dock, which already answer with the phone's guard;
+- (c) **the full request card** in the Office.
+
+(c) adds a second answer surface beside the phone dock, so it is a risky change (T44, an independent review, a threat-model line).
+Recommendation: (b). The phone already answers well (above), and the Office would add "where" and "who works", not a second way to say
+yes.
