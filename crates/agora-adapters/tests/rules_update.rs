@@ -388,7 +388,7 @@ impl Drop for Home {
 
 #[test]
 fn a_kept_list_opens_again_and_only_a_newer_one_replaces_it() {
-    use agora_adapters::agent_install::{keep_rules_list, kept_rules_list, rules_list_path};
+    use agora_adapters::agent_install::{keep_rules_list, kept_rules_list};
     let home = Home::new("keep");
     let none = kept_rules_list(&home.0, &release(), NOW).unwrap_err();
     assert_eq!(none.detail, "no_list");
@@ -418,6 +418,7 @@ fn a_kept_list_opens_again_and_only_a_newer_one_replaces_it() {
     // The file is private on Unix, and an expired kept list no longer opens.
     #[cfg(unix)]
     {
+        use agora_adapters::agent_install::rules_list_path;
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(rules_list_path(&home.0))
             .unwrap()
