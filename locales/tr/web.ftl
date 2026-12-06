@@ -3104,6 +3104,9 @@ office-empty-building = Bu makinede proje katı yok
 office-directory = Rehber
 office-open-machine = Makineyi aç
 office-open-agent = Ajanı aç
+# t-2950: a "Needs you" row in the Office opens the request's own card in place.
+office-answer = Yanıtla
+office-answer-for = { $name } isteğini yanıtla
 office-board = Proje panosu
 office-recent = Son mesajlar
 office-just-now = Az önce

@@ -1,0 +1,36 @@
+import { ApprovalCard, type RequestAgent } from '../components/ApprovalCard';
+import type { StartChoice } from '../components/StartApproval';
+import type { AnswerGuard, AnswerResult } from '../components/useAnswerGuard';
+import type { ApprovalModel } from '../net/view';
+
+/** How the window answers a request: the panels' own `resolve` (it signs and sends; nothing in the Office does). */
+export type OfficeResolve = (a: ApprovalModel, approved: boolean, choice?: StartChoice, always?: boolean) => AnswerResult;
+
+// t-2950 (Office round 2, gap 6): a request is answered in the Office with the window's own card, the one the side panel shows: the
+// ask whole, the agent's full text one click away, the dwell before Allow, Review for a start or a switch, "Allow always" only where
+// offered. The answer goes through the same `resolve` as the side panel's, so the same bytes are signed (ADR-0020, ADR-0028 A). Without
+// `onResolve` (a viewer's window, ADR-0106) the card is read-only, as it is in the side panel. `guard` is the Office's (T44: one dwell for
+// every card it draws, restarted when one moves or the link comes back, nothing answered while it is down); a card alone has its own.
+export function OfficeAsk({ approval, agent, guard, onResolve, onOpen }: {
+  approval: ApprovalModel;
+  agent?: RequestAgent;
+  guard?: AnswerGuard;
+  onResolve?: OfficeResolve;
+  onOpen?: () => void;
+}) {
+  return <div className="office-ask" data-office-ask={approval.id}>
+    <ApprovalCard approval={approval} agent={agent} guard={guard} onOpen={onOpen}
+      onResolve={onResolve ? (approved, choice, always) => onResolve(approval, approved, choice, always) : undefined} />
+  </div>;
+}
+
+/** T44: what moves or changes the Office's request cards, as its answer guard's layout key: the Office covering the window, the rail's
+ *  tab, the close-up's request, the request open on Campus and the rows of "Needs you", the notice under a card, the rows drawn above
+ *  Campus's list (agents walking back, with their phase and task, which can add a line; shown while no route is and the scene is drawn), and every request as its card draws it with its
+ *  status. Any change starts the dwell again. */
+export function officeAskLayout(x: {
+  whole: boolean; pane: string; closeUp?: string; answering?: string; rows: readonly string[]; notice?: string;
+  recalls: readonly unknown[]; route: boolean; unavailable: boolean; requests: readonly unknown[];
+}): string {
+  return JSON.stringify([x.whole, x.pane, x.closeUp ?? '', x.answering ?? '', x.rows, x.notice ?? '', x.recalls, x.route, x.unavailable, x.requests]);
+}

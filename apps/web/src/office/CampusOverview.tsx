@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
@@ -10,7 +10,7 @@ import type { campusOverview, campusProjects } from './overview';
 type Overview = ReturnType<typeof campusOverview>;
 type Projects = ReturnType<typeof campusProjects>;
 
-export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, onProject, onVisit, onRoute, onBoard }: {
+export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, ask, answering, onAnswering, notice, canAnswer = true, onProject, onVisit, onRoute, onBoard }: {
   overview: Overview;
   projects: Projects;
   project?: Projects[number];
@@ -19,6 +19,15 @@ export function CampusOverview({ overview, projects, project, route, changes, na
   names: ReadonlyMap<string, string>;
   locations: ReadonlyMap<string, OfficeSelection>;
   now: number;
+  /** t-2950: the window's own card for an agent's pending request, if it has one; a "Needs you" row opens it in place. */
+  ask?: (agentId: string) => ReactNode | undefined;
+  /** The agent whose request is open under its row (the Office keeps it: its answer guard follows it). */
+  answering?: string;
+  onAnswering?: (agentId: string | undefined) => void;
+  /** Why the last answer was refused, under the open card. */
+  notice?: ReactNode;
+  /** False in a window that cannot answer (a viewer): the row's button says Review, the card is read-only. */
+  canAnswer?: boolean;
   onProject: (id: string) => void;
   onVisit: (location: OfficeSelection) => void;
   onRoute?: (route?: OfficeActivity) => void;
@@ -26,7 +35,20 @@ export function CampusOverview({ overview, projects, project, route, changes, na
 }) {
   const { online, machines, working, idle, needsYou, tasks, work, connections } = overview;
   const taskTotal = tasks.open + tasks.claimed + tasks.review;
-  return <div className="office-overview">
+  // The request open under its row. Once its card goes (answered here or anywhere else, or its agent left the list), nothing stays open
+  // (a later request of that agent never opens by itself), and if the focus was in that card or row it goes to the first row's Answer, or
+  // to the overview when none is left (the list goes with its last row); a focus elsewhere (a terminal, the search) is left alone.
+  const needsList = useRef<HTMLElement>(null);
+  const top = useRef<HTMLDivElement>(null);
+  const openCard = !!answering && needsYou.some((entry) => entry.location.agent === answering) && !!ask?.(answering);
+  useEffect(() => {
+    if (!answering || openCard) return;
+    onAnswering?.(undefined);
+    const focused = document.activeElement;
+    if (focused && focused !== document.body && !needsList.current?.contains(focused)) return;
+    (needsList.current?.querySelector<HTMLElement>('[data-office-answer]') ?? top.current)?.focus();
+  }, [answering, openCard, onAnswering]);
+  return <div className="office-overview" ref={top} tabIndex={-1}>
     <section className="office-section">
       <div className="office-nav office-project-filter">
         <label>
@@ -45,16 +67,26 @@ export function CampusOverview({ overview, projects, project, route, changes, na
       </dl>
     </section>
 
-    {needsYou.length > 0 && <section className="office-section">
+    {needsYou.length > 0 && <section className="office-section" ref={needsList}>
       <h3>{t('state-needs-you')}</h3>
-      <OverviewRows rows={needsYou} item={({ name, machine, floor, location }) => (
-        <li key={location.agent}>
-          <button type="button" className="office-row" onClick={() => onVisit(location)}>
-            <span className="office-dot" aria-hidden="true" data-state="needs-you" />
-            <span>{visible(name)}<small>{visible(machine)} · {visible(floor)}</small></span><Icon name="chevron" />
-          </button>
-        </li>
-      )} />
+      <OverviewRows rows={needsYou} item={({ name, machine, floor, location }) => {
+        const id = location.agent ?? '';
+        const card = id ? ask?.(id) : undefined;
+        const open = !!card && answering === id;
+        return <li key={location.agent} className="office-needs-row">
+          <div className="office-needs-head">
+            <button type="button" className="office-row" onClick={() => onVisit(location)}>
+              <span className="office-dot" aria-hidden="true" data-state="needs-you" />
+              <span>{visible(name)}<small>{visible(machine)} · {visible(floor)}</small></span><Icon name="chevron" />
+            </button>
+            {card && <button type="button" className="kit-btn kit-btn--sm office-button" data-office-answer="" aria-expanded={open}
+              aria-label={t(canAnswer ? 'office-answer-for' : 'approval-review-for', { name: visible(name) })}
+              onClick={() => onAnswering?.(open ? undefined : id)}>{t(canAnswer ? 'office-answer' : 'approval-review')}</button>}
+          </div>
+          {open && card}
+          {open && notice}
+        </li>;
+      }} />
     </section>}
 
     <section className="office-section">

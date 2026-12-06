@@ -3214,6 +3214,9 @@ office-empty-building = No project floors on this machine
 office-directory = Directory
 office-open-machine = Open machine
 office-open-agent = Open agent
+# t-2950: a "Needs you" row in the Office opens the request's own card in place.
+office-answer = Answer
+office-answer-for = Answer { $name }'s request
 office-board = Project board
 office-recent = Recent messages
 office-just-now = Just now

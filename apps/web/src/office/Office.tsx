@@ -2,16 +2,18 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { BoardView } from '../components/BoardView';
 import { Icon } from '../components/Icon';
 import { askKind } from '../components/ApprovalRequest';
+import { requestShown, useAnswerGuard } from '../components/useAnswerGuard';
 import { Mark, StateBadge } from '../components/StateBadge';
 import { t } from '../i18n';
 import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
-import { boardKey as projectBoardKey, messageFor } from '../net/view';
+import { boardKey as projectBoardKey, messageFor, type ApprovalModel } from '../net/view';
 import { agoShort } from '../net/time';
 import { agentDoing, buildingCounts, buildingProjects, needsYouTarget, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { CHANGE_WINDOW_MS, campusChanges, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
+import { OfficeAsk, officeAskLayout, type OfficeResolve } from './OfficeAsk';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
 import { Traffic } from './Traffic';
@@ -23,7 +25,7 @@ import { campusOverview, campusProjects } from './overview';
 import type { RecallCue } from './recall';
 import './office.css';
 
-type OfficeState = Pick<PanelState, 'fleet' | 'machines' | 'approvals' | 'boards' | 'messages' | 'link' | 'locations'>;
+type OfficeState = Pick<PanelState, 'fleet' | 'machines' | 'approvals' | 'boards' | 'messages' | 'link' | 'locations' | 'notice'>;
 
 // How many agents in a place need you, work, or rest, as the state shapes of the rest of the window (visual-language.md); none of a zero.
 /** The floor's board wall, named, with the count of each column the wall draws (it shows at most four cards a column). */
@@ -81,8 +83,10 @@ function Legend() {
   </details>;
 }
 
-export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: { state: OfficeState; onOpen: (agentId: string) => void; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
-  const { fleet, machines, approvals, boards, messages, link, locations } = state;
+// `onResolve`: the panels' own answer to a request (t-2950); without it (a viewer's window) a request's card is read-only. `whole`: the
+// Office covers the window (its cards move when that changes).
+export default function Office({ state, onOpen, onResolve, whole, loadHistory, onBoardNavigate }: { state: OfficeState; onOpen: (agentId: string) => void; onResolve?: OfficeResolve; whole?: boolean; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
+  const { fleet, machines, approvals, boards, messages, link, locations, notice } = state;
   const buildings = useMemo(() => officePlan(machines, fleet, boards, approvals, locations), [machines, fleet, boards, approvals, locations]);
   const activity = useMemo(() => officeActivity(buildings, messages, boards), [buildings, messages, boards]);
   const places = useMemo(() => officePlaces(buildings), [buildings]);
@@ -238,8 +242,25 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
     const since = tiles.get(entry.id)?.since;
     return since && now - since >= 60_000 ? agoShort(since, now) : undefined;
   };
-  // The close-up says what the agent does now in full: what it asks, the task it took, what it last said, or its break.
-  const agentNow = agent && building?.online ? doingNow(agent, 160) : undefined;
+  // The close-up says what the agent does now in full: what it asks, the task it took, what it last said, or its break. A request is
+  // the window's own card, answerable here (t-2950).
+  const agentAsk = agent && building?.online && agent.state === 'needs-you' ? asking.get(agent.id) : undefined;
+  const agentNow = agent && building?.online && !agentAsk ? doingNow(agent, 160) : undefined;
+  // The request open under its Campus row (t-2950).
+  const [answering, setAnswering] = useState<string>();
+  const requestAgent = (id: string) => { const who = tiles.get(id); return who && { accent: who.accent, kind: who.kind, name: who.name }; };
+  // T44 (`useAnswerGuard`, as the side panel's): one guard for every card the Office draws. Their answers do nothing for a short dwell
+  // after anything that moves them changed: the Campus rows above them (the recall cues too) and the one open, the agent in its close-up, the rail's tab,
+  // the Office covering the window or not, the notice above them, a card's request or status; and nothing answers while the link is down.
+  const guard = useAnswerGuard(approvals.map((approval) => approval.id), (status) => officeAskLayout({
+    whole: whole ?? false, pane, closeUp: agentAsk?.id, answering, rows: overview.needsYou.map((entry) => entry.location.agent ?? ''),
+    notice, recalls: recalling.map((cue) => [cue.id, cue.phase, cue.task ?? '']), route: !!route, unavailable,
+    requests: approvals.map((approval) => [requestShown(approval, requestAgent(approval.agentId)), status(approval.id)]),
+  }), link !== 'live');
+  const askCard = (approval: ApprovalModel) =>
+    <OfficeAsk key={approval.id} approval={approval} agent={requestAgent(approval.agentId)} guard={guard} onResolve={onResolve} />;
+  // A refused answer says why where it was given: the window's notice is under the side panel, which the whole-window Office covers.
+  const askNotice = notice && (agentAsk || (pane === 'campus' && answering)) ? <p role="alert" className="office-ask-notice">{notice}</p> : null;
   // An offline machine's agents keep the state they were last reported in, said as such: it may have changed since.
   const lastKnown = (entry: OfficeAgent) => t('office-last-known', { state: t(`state-${entry.state}`) });
   // An offline machine's picture is as old as the last time the hub heard from it.
@@ -529,7 +550,9 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
             onInvestigated={followInvestigation} onBoard={openProjectBoard}
             onProject={(id) => { setRepository(undefined); setInvestigation(undefined); setProjectId(id); }} />
           : pane === 'campus' ? <CampusOverview overview={overview} projects={projects} project={project}
-            route={route} changes={campusFeed} names={names} locations={changeLocations} now={now} onProject={(id) => {
+            route={route} changes={campusFeed} names={names} locations={changeLocations} now={now}
+            ask={(agentId) => { const approval = asking.get(agentId); return approval ? askCard(approval) : undefined; }}
+            answering={answering} onAnswering={setAnswering} notice={askNotice} canAnswer={!!onResolve} onProject={(id) => {
               setProjectId(id);
               setRouteKey(undefined);
             }} onVisit={visit} onRoute={unavailable ? undefined : showRoute} onBoard={openProjectBoard} />
@@ -580,6 +603,8 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                 {agent && <>
                   <div className="office-agent-meta"><StateBadge state={building.online ? agent.state : 'unknown'} />
                     <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => onOpen(agent.id)}>{t('office-open-agent')}</button></div>
+                  {agentAsk && askCard(agentAsk)}
+                  {agentAsk && askNotice}
                   {building.online ? agentNow && <p className="office-agent-doing" dir="auto">{visible(agentNow)}</p>
                     : <p className="office-muted">{t('machine-offline')}{lastSeen(building) && <> · {lastSeen(building)}</>} · {lastKnown(agent)}</p>}
                   <button type="button" className="office-link" onClick={() => selectFloor(floor.id)}>{t('office-back-floor', { name: visible(floor.name || t('office-workspace')) })}</button>

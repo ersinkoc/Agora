@@ -186,6 +186,14 @@
 .office-row small { display: block; color: var(--text-muted); font-size: var(--text-12); }
 .office-numeric { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .office-agent-meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+/* t-2950: a request answered in the Office is the window's own card; under a "Needs you" row it opens in place. */
+.office-ask { margin-block: var(--space-2); }
+.office-ask .approval-req { margin: 0; }
+.office-ask-notice { margin: 0 0 var(--space-2); color: var(--danger); font-size: var(--text-12); overflow-wrap: anywhere; }
+.office-needs-row { display: grid; gap: var(--space-1); }
+.office-needs-head { display: flex; align-items: stretch; gap: var(--space-1); }
+.office-needs-head > .office-row { flex: 1; min-width: 0; }
+.office-needs-head > .office-button { flex: none; align-self: center; }
 .office-link { display: inline-block; margin-bottom: var(--space-2); color: var(--accent); text-decoration: underline; font-size: var(--text-12); }
 
 .office-board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
