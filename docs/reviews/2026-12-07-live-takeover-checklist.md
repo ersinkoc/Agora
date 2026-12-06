@@ -26,16 +26,25 @@ other step is mechanical and anyone at the machine can run it.
 - **Owner terminal keys.** The only one is `tui-def032` on blackview (`~/.agora/tui-device.p8`). gmktec has no terminal key yet. The
   takeover on gmktec is signed by an owner key on gmktec, so section 1 makes one.
 - **Machines online.** blackview, gmktec-ubuntu, mac, WHITE.
-- **Not yet read: gmktec's side.** These were asked of gmktec-ubuntu/agent-22 on 2026-12-06. Fill them in here before the run, since
-  sections 2.3 and 4.1 depend on them:
-  - its service unit: user or system unit, `KillMode` (blackview's is `process`, so held agents survive a restart), and `Restart=`;
-  - `~/.agora/machine.toml`: `roles` and `hub_listen`;
-    - the hub must listen on `0.0.0.0:7444`, not `127.0.0.1`;
-    - in the rehearsal, a hub on 127.0.0.1 could not be reached at the address its record named;
-  - where its standby copy lives, and whether `~/.agora/hub` exists;
-  - its Tailscale and LAN addresses;
-  - its firewall;
-  - whether its `trusted-devices.owners` holds `tui-def032`.
+- **gmktec-ubuntu** (read 2026-12-06 by gmktec-ubuntu/agent-25, through agent-191):
+  - **Version and keys.** It runs 0.3.57. There is no `~/.agora/tui-device.p8` yet. `trusted-devices` and
+    `trusted-devices.owners` list the same 12 ids, `tui-def032` among them.
+  - **`machine.toml`:**
+    - `roles = ["node", "standby"]`, `hub_listen = ""`, `hub_names = []`;
+    - `hub_dir = "/home/ersinkoc/.agora/hub"`. That folder does not exist: an older one was moved to `hub.stale-20261204`.
+    - Its link is `wss://blackview:7444`.
+    - A copy is kept as `machine.toml.before-standby-20261206`.
+  - **Processes.**
+    - The node and the standby both run outside their user units, through `agora supervise … --handoff`: `agora node run --resume
+      auto` and `agora hub standby run`.
+    - The `agora-node` unit is `KillMode=process` and `Restart=on-failure`, enabled but inactive.
+    - The `agora-standby` unit is `KillMode=control-group`, enabled at login, also inactive.
+    - Lingering is not enabled, so after a reboot nothing of Agora starts until someone logs in.
+  - **Addresses.**
+    - Tailscale: 100.67.78.89 and fd7a:115c:a1e0::372c:4e34.
+    - LAN: 192.168.2.84 (enp1s0) and 192.168.0.185 (wlp3s0), plus global IPv6 on both.
+    - Docker bridges use 172.17 to 172.27.
+  - **Ports.** Nothing listens on TCP 7444 or UDP 7446. ufw is active, and changing its rules needs root.
 
 ## 1. Before the takeover
 
@@ -54,15 +63,13 @@ other step is mechanical and anyone at the machine can run it.
      must print 1.
      - gmktec's key signs epoch 2.
      - `tui-def032` signs epoch 3 on the way back. A machine without it would refuse epoch 3, mid-return.
-     - Read on 2026-12-06: blackview has `tui-def032`.
+     - Read on 2026-12-06: blackview and gmktec have `tui-def032`. mac and WHITE are still to be checked.
 4. **The standby is running.** On gmktec, `agora status` says "Standby copy: following the hub; position N committed".
-5. **Addresses for the new record.** On gmktec, note:
-   - its Tailscale name `gmktec-ubuntu.dolphin-economy.ts.net`;
-   - its Tailscale IPv4 (`tailscale ip -4`);
-   - its LAN IPv4 (`hostname -I`).
-
-   Give each to `--name` bare: an IPv6 address without brackets. The record adds the brackets and the port itself.
-6. **Ports.** On gmktec, TCP 7444 and UDP 7446 are open.
+5. **Addresses for the new record.**
+   - Check that gmktec's addresses are still the ones in section 0 (`tailscale ip`, `ip -br addr`).
+   - Give each to `--name` bare: an IPv6 address without brackets. The record adds the brackets and the port itself.
+   - The record keeps at most 8 addresses. The `--name` ones come first, so section 2.2 names the ones that matter.
+6. **[M] Ports.** On gmktec, run `sudo ufw allow 7444/tcp` and `sudo ufw allow 7446/udp`.
 7. **Before state** (to compare in section 3). Note:
    - `agora hub machines` (4 online);
    - `agora hub user list`;
@@ -81,7 +88,7 @@ other step is mechanical and anyone at the machine can run it.
 2. **[M] Take over, on gmktec.** Run:
 
    ```
-   agora hub takeover --from-standby --listen 0.0.0.0:7444 --name gmktec-ubuntu.dolphin-economy.ts.net --name <Tailscale IPv4> --name <LAN IPv4>
+   agora hub takeover --from-standby --listen 0.0.0.0:7444 --name gmktec-ubuntu.dolphin-economy.ts.net --name 100.67.78.89 --name 192.168.2.84 --name 192.168.0.185 --name fd7a:115c:a1e0::372c:4e34
    ```
 
    - Without `--name`, the record holds only `gmktec-ubuntu:7444`.
@@ -96,8 +103,14 @@ other step is mechanical and anyone at the machine can run it.
      - It says "Nothing was changed." No record and no epoch were made.
      - Then follow section 8's abort.
      - Decline only to abort. A decline restarts the standby, and with the hub gone, a second try would show the lag as "not known".
-3. **[M] Start the hub on gmktec.** It runs as gmktec's service (section 0).
-   - Add `"hub"` to gmktec's `roles` and run `agora up`, or run `agora hub run --listen 0.0.0.0:7444`.
+3. **[M] Start the hub on gmktec**, as the rehearsal did. Leave gmktec's node alone: it runs outside its unit (section 0).
+   - In a `tmux` (or `screen`) session, so it outlives the terminal: `agora hub run --listen 0.0.0.0:7444`.
+     - The default hub folder is `~/.agora/hub`, the one the takeover wrote.
+     - Check `ss -ltnp | grep 7444` shows `0.0.0.0:7444`.
+   - Set gmktec's `roles = ["node", "hub"]` and `hub_listen = "0.0.0.0:7444"`. Its standby is gone after the takeover ("This machine
+     no longer keeps a standby copy: it is the hub now.").
+   - Run `systemctl --user disable agora-standby`, so a login does not start a standby on the hub's own machine. Section 4.8 enables
+     it again.
    - Then run `agora node follow ~/.agora/hub/hub-record-epoch2.bin` on gmktec too. Its own node still pins the old CA; the takeover's
      success text says so.
 4. **The other machines.**
@@ -126,8 +139,10 @@ On gmktec:
 
 ## 4. Back (gmktec to blackview, epoch 3), as rehearsed
 
-1. **[M] Stop gmktec's hub first.** Remove `"hub"` from its roles, run `agora down` and `agora up`, then check that `ss -ltnp | grep 7444`
-   shows nothing.
+1. **[M] Stop gmktec's hub first.**
+   - Stop `agora hub run` in its `tmux` session (Ctrl-C).
+   - Set gmktec's `roles = ["node"]` and `hub_listen = ""`.
+   - Check that `ss -ltnp | grep 7444` shows nothing. gmktec's node keeps running.
    - Anything written after the export is lost.
    - In the rehearsal the first stop missed the process, so the export came from a running hub. Check the port before exporting.
 2. **Export, on gmktec.** Run `agora hub export ~/hub-epoch2.db`, then copy the file to blackview.
@@ -152,7 +167,8 @@ On gmktec:
    - Move gmktec's `~/.agora/hub` aside; `--from-standby` and `standby enable` refuse a folder in use.
    - On blackview: `agora hub standby list --hub-dir ~/.agora/hub-lan`. If gmktec is not listed as allowed, **[M]** run
      `agora hub standby allow gmktec-ubuntu --hub-dir ~/.agora/hub-lan`.
-   - Then, on gmktec: `agora hub standby enable`.
+   - Then, on gmktec, run `systemctl --user enable agora-standby` (disabled in section 2.3) and `agora hub standby enable`. Set its roles
+     back to `["node", "standby"]`.
    - See the renewal note in section 7.
 
 ## 5. Check after the return
@@ -178,6 +194,8 @@ This loses nothing written after an export, but it was not rehearsed. Use sectio
 ## 7. What is lost, and known gaps
 
 - **Writes after the standby's last frame.** Usually 0; the takeover's question shows the count.
+- **A gmktec reboot while it is the hub.** Nothing restarts the hub until someone logs in and starts it again, because lingering is
+  off and the hub runs in `tmux`. Nodes and agents carry on meanwhile.
 - **Writes after the export**, on the return.
 - **Transient hub state:** sign-in codes, pairing sessions, passkey challenges and enrollment codes. Pending approvals come back as nodes
   announce them again.
