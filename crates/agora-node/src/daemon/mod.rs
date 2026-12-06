@@ -742,15 +742,12 @@ impl crate::mesh_server::TakeNextGate for RunGate {
 #[derive(Debug)]
 pub enum NodeError {
     Io(io::Error),
-    /// A project path is not inside a git checkout.
-    Project(PathBuf),
 }
 
 impl std::fmt::Display for NodeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io(e) => write!(f, "{e}"),
-            Self::Project(p) => write!(f, "not a git checkout: {}", p.display()),
         }
     }
 }
@@ -804,6 +801,8 @@ pub struct Node {
     node_id: String,
     /// Manifests that could not be loaded, as `(path, reason)` for the log.
     pub manifest_problems: Vec<(PathBuf, String)>,
+    /// The `--project` folders that are not a git checkout the node can open, so it runs without them, for the log.
+    pub missing_projects: Vec<PathBuf>,
     /// Policy file lines the node did not understand (see [`Policy::problems`]), for the log: they forbid launch options that skip
     /// permissions until they are fixed.
     pub policy_problems: Vec<String>,

@@ -195,8 +195,19 @@ impl Node {
         }
 
         let mut projects = Vec::new();
+        let mut missing_projects = Vec::new();
         for p in &cfg.projects {
-            let info = git::discover_checkout(p).map_err(|_| NodeError::Project(p.clone()))?;
+            // A project folder that is not a checkout the node can open any more (moved, deleted, its `.git` gone, or no commit yet)
+            // does not stop the node: the others keep working, and the node says which one is missing (t-3228 follow-up, agent-191's
+            // decision). It is left out of the node's projects, so no agent starts in it (`project.not_found`).
+            let Ok(info) = git::discover_checkout(p) else {
+                crate::log_line!(
+                    "project {}: not a git checkout this node can open; the node runs without it",
+                    p.display()
+                );
+                missing_projects.push(p.clone());
+                continue;
+            };
             let name = info.root.file_name().map_or_else(
                 || "project".to_string(),
                 |n| n.to_string_lossy().into_owned(),
@@ -1527,6 +1538,7 @@ impl Node {
             transcript_writer,
             node_id: cfg.node_id.clone(),
             manifest_problems,
+            missing_projects,
             policy_problems: read_policy(&cfg.data_dir.join(POLICY_FILE)).problems,
             events_set_aside,
             ledger,

@@ -1109,6 +1109,23 @@ pub fn holder_checks(home: &Path) -> Vec<Check> {
     }
 }
 
+/// t-3228 follow-up: `node-project-missing` (detail: the folder) for each of the node's own projects that is not a git checkout it can
+/// open (moved, deleted, its `.git` gone, or no commit yet). The node starts without it, and no agent starts there, so a warning, never
+/// a failure. Read only: the same check the node makes at its start.
+pub fn project_checks(projects: &[PathBuf]) -> Vec<Check> {
+    projects
+        .iter()
+        .filter(|p| crate::git::discover_checkout(p).is_err())
+        .map(|p| {
+            check(
+                "node-project-missing",
+                Status::Warn,
+                p.display().to_string(),
+            )
+        })
+        .collect()
+}
+
 /// How many days before the kept first-party agent list runs out `agora doctor` warns (ADR-0142 Amendment B): a release brings a
 /// newer list long before, so a warning means this machine has not been updated for months.
 pub const AGENT_LIST_WARN_DAYS: u64 = 30;

@@ -88,6 +88,7 @@ cli-usage =
 cli-node-listening = Düğüm çalışıyor. Denetim soketi: { $socket }
 cli-node-link-custom-data = Bu düğüm { $dir } klasöründeki hub bağlantısını kullanıyor.
 cli-node-events-set-aside = Bu makine { $node_id } olarak bağlanmadan önce ({ $old_id } adıyla) kaydedilen olaylar bir kenara ayrıldı ve hub'a gönderilmeyecek: { $path }
+cli-node-project-missing = { $path } proje klasörü commit'i olan bir git çalışma kopyası değil; bu yüzden node onsuz çalışıyor ve orada hiçbir ajan başlamıyor. Klasörü geri koy (ya da ilk commit'ini yap) veya onu proje olarak göstermeyi bırak: bu makinenin machine.toml dosyasındaki `node_projects` ya da `--project`. `agora doctor` da aynısını söyler.
 cli-agent-started = { $agent_id } ajanı { $worktree } içinde başlatıldı
 cli-agent-stopped = { $agent_id } ajanı durduruldu
 cli-agent-prompted = İstem { $agent_id } ajanına gönderildi
@@ -314,6 +315,7 @@ doctor-registry-denied = ACP kayıt defterinden { $detail ->
     } bu makinede `agents.registry.deny` politika satırıyla kapalı.
 doctor-manifest-older = Manifestler klasöründe { $detail } için daha eski bir tanım var (sürüm { $from }; bu programda { $shipped } yerleşik) ve yerleşik olanın yerine geçiyor; bu yüzden bu türden ajanlar yeniden başlatmadan sonra geri gelmeyebilir. { $file } dosyasını manifestler klasöründen kaldırın: gönderilen tanımlar zaten yerleşik.
 doctor-manifest-invalid = { $detail } ajan tanımı okunamadı.
+doctor-node-project-missing = Node'un { $detail } proje klasörü commit'i olan bir git çalışma kopyası değil; bu yüzden node onsuz çalışıyor ve orada hiçbir ajan başlamıyor. Klasörü geri koy (ya da ilk commit'ini yap) veya bu makinenin machine.toml dosyasındaki `node_projects` listesinden çıkar.
 doctor-manifest-parse = { $detail } ajan tanımı kullanılmıyor: geçerli bir TOML değil ya da içindeki bir alanın adı veya türü yanlış.
 doctor-manifest-field = { $detail } ajan tanımı kullanılmıyor: { $field } alanı geçerli değil.
 doctor-manifest-engine = { $detail } ajan tanımı daha yeni bir Agora gerektiriyor (motor { $required }; bu sürümde motor { $supported }). Agora'yı güncelleyin ya da bu sürüm için yazılmış bir tanım kullanın.

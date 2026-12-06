@@ -966,6 +966,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("signed-commands-none", _) => key!("doctor-signed-commands-none"),
         ("signed-detail", _) => key!("doctor-signed-detail"),
         ("signed-detail-optional", _) => key!("doctor-signed-detail-optional"),
+        ("node-project-missing", _) => key!("doctor-node-project-missing"),
         ("standby-revoked", _) => key!("doctor-standby-revoked"),
         ("standby-schema", _) => key!("doctor-standby-schema"),
         ("standby-copy-broken", _) => key!("doctor-standby-copy-broken"),
@@ -1043,6 +1044,10 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
     checks.extend(remotecmd::checks(o));
     // ADR-0093: a holder that speaks only link version 1 cannot keep structured agents across a node restart.
     checks.extend(agora_node::doctor::holder_checks(&h));
+    // t-3228 follow-up: a project of this machine's node that it cannot open any more, so the node runs without it.
+    if let Some(m) = frontdoor::load(&h) {
+        checks.extend(agora_node::doctor::project_checks(&m.node_projects));
+    }
     // ADR-0086 step 4: a standby copy kept after the hub said this machine was removed, refused for another schema, or not writable.
     if frontdoor::load(&h).is_some_and(|m| m.has("standby")) {
         checks.extend(standbyrun::doctor_checks(&standbyrun::standby_dir()));
@@ -1274,6 +1279,13 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     agora_node::link_state::LinkState::clear(&cfg.data_dir);
     for (path, reason) in &node.manifest_problems {
         err_line(&format!("{}: {reason}", path.display()));
+    }
+    // t-3228 follow-up: a project folder the node cannot open does not stop it; said here, with what to do.
+    for path in &node.missing_projects {
+        say.err(
+            key!("cli-node-project-missing"),
+            &[("path", path.display().to_string().into())],
+        );
     }
     // ADR-0059: a policy line the node did not understand forbids starting agents that do not ask, until it is fixed.
     for line in &node.policy_problems {

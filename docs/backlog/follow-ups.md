@@ -8,11 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **A node whose own project stops being a checkout does not start** (t-3228, mac, 2026-12-06): `agora node run` opens every
-  `--project` / `machine.toml` project with `git::discover_checkout` and exits with "not a git checkout" (exit 1) when one fails, so a
-  project folder that was moved, deleted or had its `.git` removed stops the whole node, and the supervisor does not restart it. The
-  first run no longer saves a folder the node cannot open (an unborn `git init` folder); a project that goes bad later still stops the
-  node. Skip it with a log line and a `doctor` finding, or keep it as a project that is not available; **decision**.
+- **The window does not say a node's project is missing** (t-3228 follow-up, mac, 2026-12-06): a node whose `--project` /
+  `node_projects` folder is not a checkout it can open (moved, deleted, its `.git` gone, no commit yet) now starts without it, refuses
+  agents there (`project.not_found`), and says so in its log, at `agora node run` and in `agora doctor` (`node-project-missing`). The
+  window still shows nothing: the node only announces the projects it opened (`CheckoutDiscovered`), and no message says one is
+  missing. Needs a schema addition (the maintainer's OK), such as an event naming the node and the folder.
 - **Two boards for a team-only machine board** (t-2981 leftover, agent-193): a one-machine project with Review off, whose team was put
   on its machine's board, shows two boards in the window: the hub's copy ("One machine", now without a Team tab) and the machine's
   board (with the team). The window cannot tell a team-only machine board from a Review board (`LocalTaskBoardChanged` and

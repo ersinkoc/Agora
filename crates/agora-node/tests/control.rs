@@ -201,6 +201,51 @@ fn project_list_and_agent_start_stop_over_the_socket() {
 }
 
 #[test]
+fn a_project_folder_that_is_not_a_checkout_does_not_stop_the_node() {
+    // t-3228 follow-up (agent-191's decision): a project moved or deleted, or one from `git init` with no commit yet, is left out and
+    // said; the node starts, its other project works, and no agent starts in the missing one.
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let e = env("missing");
+    let gone = e.dir.join("gone");
+    let unborn = e.dir.join("unborn");
+    std::fs::create_dir_all(&unborn).unwrap();
+    git(&unborn, &["init", "-q", "-b", "main"]);
+    let n = Node::start(&NodeConfig {
+        resume_all: false,
+        node_id: "node-test".into(),
+        socket: e.dir.join("c.sock"),
+        data_dir: e.dir.join("data"),
+        worktree_root: e.dir.join("worktrees"),
+        manifests_dir: e.dir.join("manifests"),
+        projects: vec![gone.clone(), e.repo.clone(), unborn.clone()],
+        limits: NodeLimits::default(),
+    })
+    .expect("the node starts without its missing projects");
+    assert_eq!(n.missing_projects, [gone, unborn.clone()]);
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let Some(Ok_::ProjectList(list)) = ok(c.call(Cmd::ProjectList(v1::ProjectList {}))).result
+    else {
+        panic!("no project list");
+    };
+    let names: Vec<&str> = list.projects.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["myproject"]);
+    let s = started(ok(c.call(start_cmd("shell"))));
+    assert!(s.agent_id.starts_with("agent-"));
+    let r = c.call(Cmd::AgentStart(v1::AgentStart {
+        kind: "shell".into(),
+        project_id: "unborn".into(),
+        ..Default::default()
+    }));
+    assert_eq!(r.unwrap().unwrap_err().code, "project.not_found");
+    ok(c.call(Cmd::AgentStop(v1::AgentStop {
+        agent_id: s.agent_id,
+        stop_helpers: false,
+    })));
+}
+
+#[test]
 fn errors_travel_as_codes_with_params() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;

@@ -1180,7 +1180,6 @@ fn a_second_node_on_a_home_in_use_resumes_nothing_before_it_fails() {
         Err(agora_node::daemon::NodeError::Io(err)) => {
             assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse, "{err}")
         }
-        Err(other) => panic!("refused for another reason: {other}"),
         Ok(_) => panic!("a second node started on a home in use"),
     }
     assert!(
