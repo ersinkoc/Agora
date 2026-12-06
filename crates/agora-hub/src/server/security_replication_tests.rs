@@ -212,6 +212,7 @@ async fn superseded_certificate_revocation_flushes_the_standby_feed() {
         serial_hex: &old.serial_hex,
         node_id: &old.node_id,
         not_after_secs: old.not_after_secs,
+        from_previous_ca: false,
     };
     let new = enrollment.renew(&ca, &from, &csr(), now).unwrap();
     enrollment

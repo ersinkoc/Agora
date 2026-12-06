@@ -44,6 +44,11 @@ pub struct RenewFrom<'a> {
     pub node_id: &'a str,
     /// When the certificate ends, seconds since 1970.
     pub not_after_secs: i64,
+    /// ADR-0086 step 3: the certificate was issued by the CA before a takeover (`NodeIdentity::from_previous_ca`). Such a certificate,
+    /// when it is the machine's newest, renews without the hour limit: the limit counts certificates the hub before issued, and the
+    /// machine needs one of this hub's CA (a standby is served only on that). It happens once, since the new certificate is then the
+    /// newest and is of this hub's CA.
+    pub from_previous_ca: bool,
 }
 
 /// Why a renewal was refused; the word is the `reason` of `enroll.renew_refused`.
@@ -558,6 +563,11 @@ impl<'a> Enrollment<'a> {
                 cert_pem: pem,
                 serial_hex: newest_serial,
             }));
+        }
+        // The machine's newest certificate is still one of the CA before a takeover: its first certificate of this hub's CA is not
+        // held to the hour of the hub before (follow-ups, t-3616). Its serial and key were checked as a known pair at the connection.
+        if from.from_previous_ca {
+            return Ok(Decision::Issue);
         }
         // One new certificate per machine per hour, counting every certificate the hub issued for it (enrollment included). Only the
         // newest certificate gets here, so a copy of an older one cannot use up the real machine's hour.
@@ -1202,6 +1212,7 @@ mod tests {
             serial_hex: serial,
             node_id: node,
             not_after_secs: end,
+            from_previous_ca: false,
         }
     }
 
@@ -1294,6 +1305,36 @@ mod tests {
         assert!(e
             .renew(&ca, &from(&serial, "a", claimed_end), &csr, now - 1)
             .is_ok());
+    }
+
+    /// ADR-0086 step 3 (follow-ups, t-3616): a machine enrolled at the hub before a takeover, less than an hour before it, renews its
+    /// certificate of that hub's CA at once at the new hub. Only once: the new certificate is then its newest, and is held to the hour.
+    #[test]
+    fn a_certificate_of_the_ca_before_a_takeover_renews_within_the_hour_once() {
+        let (store, ca, _) = setup();
+        let e = Enrollment::new(&store);
+        let (serial, end) = enrolled(&store, &ca, "a", 1_000_000);
+        let now = 1_000_000 + 10 * 60 * 1000;
+        let (_, csr) = new_device_request().unwrap();
+        let before = RenewFrom {
+            from_previous_ca: true,
+            ..from(&serial, "a", end)
+        };
+        let first = e.renew(&ca, &before, &csr, now).unwrap();
+        assert_ne!(first.serial_hex, serial);
+        // The old certificate is no longer the newest: it gets nothing new.
+        let (_, csr2) = new_device_request().unwrap();
+        assert_eq!(refusal(e.renew(&ca, &before, &csr2, now + 1)), "superseded");
+        // The new certificate is of this hub's CA, and held to the hour.
+        assert_eq!(
+            refusal(e.renew(
+                &ca,
+                &from(&first.serial_hex, "a", end),
+                &csr2,
+                now + HOUR - 1
+            )),
+            "too_frequent"
+        );
     }
 
     #[test]

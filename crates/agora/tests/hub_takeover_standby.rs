@@ -895,15 +895,8 @@ fn a_second_standby_follows_the_new_hub_and_cannot_take_over_from_it() {
     assert!(ok, "{out}");
     let new_dir = first.laptop.join("hub");
     let new_db = new_dir.join("hub.db");
-    // The second machine joined two hours before (the hub renews a machine's certificate at most once an hour, counting its
-    // enrolment at the old hub: follow-ups).
-    rusqlite::Connection::open(&new_db)
-        .unwrap()
-        .execute(
-            "UPDATE devices SET enrolled_ms = enrolled_ms - 7200000 WHERE node_id = 'desk'",
-            [],
-        )
-        .unwrap();
+    // The second machine joined minutes before: its first renewal at the new hub, from a certificate of the CA before, is not held
+    // to the hour of the hub before (t-3616).
     let new_hub = hub(&first.laptop, &new_dir, new_port);
     // The second machine has heard nothing yet: its standby still dials the hub that is gone, and its copy is of epoch 1.
     assert!(second.standby_running());

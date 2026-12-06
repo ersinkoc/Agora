@@ -658,6 +658,7 @@ pub(super) fn renew_certificate(
         serial_hex: &id.serial_hex,
         node_id: &id.node_id,
         not_after_secs: id.not_after_secs,
+        from_previous_ca: id.from_previous_ca,
     };
     match Enrollment::new(hub.store()).renew(ca, &from, &r.csr_pem, now) {
         Ok(issued) => {
