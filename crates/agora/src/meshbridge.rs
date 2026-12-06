@@ -719,8 +719,7 @@ mod tests {
     /// must not answer it either. Only the calls still waiting get `mesh.unavailable`.
     #[test]
     fn a_cancelled_call_gets_no_answer_when_the_connection_ends() {
-        let path =
-            std::env::temp_dir().join(format!("agora-bridge-cancel-{}.sock", std::process::id()));
+        let path = Sock::new(format!("agora-bridge-cancel-{}.sock", std::process::id()));
         let listener = agora_platform::local_listen(&path).unwrap();
         let client = agora_platform::local_connect(&path).unwrap();
         let node = listener.accept().unwrap();
@@ -883,9 +882,7 @@ mod tests {
     /// conversation has batches.
     #[test]
     fn a_batch_in_flight_is_answered_when_the_connection_ends() {
-        let path =
-            std::env::temp_dir().join(format!("agora-bridge-batch-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let path = Sock::new(format!("agora-bridge-batch-{}.sock", std::process::id()));
         let listener = agora_platform::local_listen(&path).unwrap();
         let client = agora_platform::local_connect(&path).unwrap();
         let node = listener.accept().unwrap();
@@ -924,11 +921,47 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// A test socket's path. The socket and the `.lock` beside it (which a listener leaves on purpose) go when it drops; before,
+    /// every run left `agora-bridge-*.sock.lock` files in the temp folder.
+    struct Sock(PathBuf);
+
+    impl Sock {
+        fn new(name: String) -> Self {
+            let s = Self(std::env::temp_dir().join(name));
+            s.remove();
+            s
+        }
+
+        fn remove(&self) {
+            let mut lock = self.0.as_os_str().to_owned();
+            lock.push(".lock");
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(lock);
+        }
+    }
+
+    impl std::ops::Deref for Sock {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<std::path::Path> for Sock {
+        fn as_ref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Sock {
+        fn drop(&mut self) {
+            self.remove();
+        }
+    }
+
     /// A bridge connected to a test node socket at `path`; the node's end is returned so it stays open.
-    fn connected(name: &str) -> (Shared, Arc<Mutex<Vec<u8>>>, LocalStream, PathBuf) {
-        let path =
-            std::env::temp_dir().join(format!("agora-bridge-{name}-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+    fn connected(name: &str) -> (Shared, Arc<Mutex<Vec<u8>>>, LocalStream, Sock) {
+        let path = Sock::new(format!("agora-bridge-{name}-{}.sock", std::process::id()));
         let listener = agora_platform::local_listen(&path).unwrap();
         let client = agora_platform::local_connect(&path).unwrap();
         let node = listener.accept().unwrap();
