@@ -1047,6 +1047,43 @@ mod board_tests {
         assert!(saved_task(&snapshot, "t-1").get("fields").is_none());
     }
 
+    /// ADR-0155 (t-2931 slice 3a): a stored board brings its team back at its version; a damaged team is left out and the board kept;
+    /// two stored boards of one project merge to the team at the higher version.
+    #[test]
+    fn a_stored_board_brings_its_team_back() {
+        let leader = serde_json::json!({
+            "version": 4,
+            "members": [{"node": "n1", "agent": "a", "first_run": "01".repeat(16), "role": "leader", "binding": null}],
+        });
+        let stored = |team: Value| {
+            json!({"next": 2, "tasks": [{"id": "t-1", "title": "a task", "detail": "", "depends_on": [], "done": false}],
+                   "leases": [], "team": team})
+        };
+        let board = Boards::new();
+        board.load("p", stored(leader.clone()).to_string().as_bytes(), 0);
+        let again: Value = serde_json::from_slice(&board.snapshot("p", 0).unwrap()).unwrap();
+        assert_eq!(again["team"], leader);
+        let mut broken = leader.clone();
+        broken["members"][0]["role"] = json!("boss");
+        let board = Boards::new();
+        board.load("p", stored(broken).to_string().as_bytes(), 0);
+        assert!(board.has("p"), "the board stays");
+        let again: Value = serde_json::from_slice(&board.snapshot("p", 0).unwrap()).unwrap();
+        assert!(again.get("team").is_none());
+        let mut later = leader.clone();
+        later["version"] = json!(9);
+        let merged = Boards::new().merge_snapshots(
+            &[
+                stored(leader).to_string().into_bytes(),
+                stored(later.clone()).to_string().into_bytes(),
+            ],
+            0,
+            |_| false,
+        );
+        let merged: Value = serde_json::from_slice(&merged.bytes).unwrap();
+        assert_eq!(merged["team"], later);
+    }
+
     #[test]
     fn invalid_stored_task_fields_do_not_partly_restore_the_board() {
         let board = Boards::new();

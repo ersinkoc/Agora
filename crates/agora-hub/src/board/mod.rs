@@ -26,6 +26,7 @@ use crate::projection::View;
 
 mod fleet;
 mod promotion;
+pub(crate) mod teams;
 
 use fleet::*;
 pub use fleet::{
@@ -777,6 +778,10 @@ impl Boards {
         if let Some(positions) = positions {
             stored["positions"] = json!(positions);
         }
+        // ADR-0155 (t-2931 slice 3a): the project's team, which an older hub ignores.
+        if let Some(team) = teams::team_json(&mesh.team(project)) {
+            stored["team"] = team;
+        }
         Some(stored.to_string().into_bytes())
     }
 
@@ -1012,6 +1017,15 @@ impl Boards {
         }
         if !positions.is_empty() {
             stored["positions"] = json!(positions);
+        }
+        // ADR-0155 (t-2931 slice 3a): the team at the highest version of those boards; the others' roles are dropped, and said so.
+        let (team, dropped) = teams::merged_team(&boards);
+        if let Some(team) = team {
+            stored["team"] = team;
+        }
+        if !dropped.is_empty() {
+            // Operational log, not UI text.
+            crate::log_line!("board.merge: kept the team at the highest version, dropped teams at versions {dropped:?}");
         }
         Merged {
             bytes: stored.to_string().into_bytes(),
@@ -1416,6 +1430,8 @@ impl Boards {
                 flat.push((path, holder, expires));
             }
         }
+        // ADR-0155 (t-2931 slice 3a): its team, read before the board is taken; a damaged one is left out, the board kept.
+        let team = teams::team_of(&v);
         let restarted = self
             .restarted
             .lock()
@@ -1427,6 +1443,12 @@ impl Boards {
             .or_insert_with(|| Mesh::new(Limits::default()));
         let _ = mesh.retain_claims(retained);
         mesh.import_tasks(next, &tasks);
+        if let Some((version, members)) = team {
+            // Checked by `team_of` as `import_team` checks it; a refusal would leave the board without its team, said so.
+            if let Err(e) = mesh.import_team(project, version, members) {
+                crate::log_line!("board.load: the team of {project} was not restored: {e:?}");
+            }
+        }
         if v["durable_writer"].as_bool() == Some(true) {
             mesh.pin_shared_board();
         }
