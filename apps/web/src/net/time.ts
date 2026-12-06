@@ -1,10 +1,26 @@
 import { getLanguage, t } from '../i18n';
 
+// Making an Intl formatter costs far more than formatting with it, and the agents list asks for one per row on every render: one
+// formatter per language and kind is kept (t-2952, the window at 40 agents).
+const formatters = new Map<string, Intl.NumberFormat | Intl.RelativeTimeFormat>();
+function relative(lang: string, style: 'long' | 'short'): Intl.RelativeTimeFormat {
+  const key = `r\u0000${lang}\u0000${style}`;
+  let f = formatters.get(key) as Intl.RelativeTimeFormat | undefined;
+  if (!f) formatters.set(key, (f = new Intl.RelativeTimeFormat(lang, { numeric: 'auto', style })));
+  return f;
+}
+function unitFormat(lang: string, unit: string): Intl.NumberFormat {
+  const key = `u\u0000${lang}\u0000${unit}`;
+  let f = formatters.get(key) as Intl.NumberFormat | undefined;
+  if (!f) formatters.set(key, (f = new Intl.NumberFormat(lang, { style: 'unit', unit, unitDisplay: 'short' })));
+  return f;
+}
+
 /** "12 seconds ago", in the window's language; `short` ("12 sec. ago") for a dense row. */
 export function ago(ms: number, now: number, style: 'long' | 'short' = 'long'): string {
   if (!ms) return t('network-never');
   const s = Math.max(0, Math.round((now - ms) / 1000));
-  const rtf = new Intl.RelativeTimeFormat(getLanguage(), { numeric: 'auto', style });
+  const rtf = relative(getLanguage(), style);
   if (s < 60) return rtf.format(-s, 'second');
   if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute');
   if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour');
@@ -46,5 +62,5 @@ export function agoShort(ms: number, now: number): string {
   if (!ms) return t('network-never');
   const s = Math.max(0, Math.round((now - ms) / 1000));
   const [n, unit] = s < 60 ? [s, 'second'] : s < 3600 ? [Math.round(s / 60), 'minute'] : s < 86400 ? [Math.round(s / 3600), 'hour'] : [Math.round(s / 86400), 'day'];
-  return new Intl.NumberFormat(getLanguage(), { style: 'unit', unit, unitDisplay: 'short' }).format(n);
+  return unitFormat(getLanguage(), unit).format(n);
 }
