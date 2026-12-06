@@ -387,3 +387,15 @@ These narrow how the accepted decisions are built; none widens what an agent may
    (agent-191): the hub offers `task.checkpoint.shared.v1`, and a node lists the tool on a shared project only once its hub agreed;
    the `from_run_id` schema comment follows in the next schema step the maintainer approves. The owner's hand-on of a shared task
    (the hub's `TaskTransfer`, with its probe to the target's node) is S8b.
+   Since any `TaskChanged` drops the checkpoint, these are the hub's own writes on a claimed task, the ones no person and no
+   holder makes (agora-ac's ask before S8b, read from `board/mod.rs`, `hub/stream.rs` and the mesh broker):
+   - the holder's run ended or was replaced: at each board call `release_orphans` gives back a claim whose holder no longer runs in
+     the view, unless its claim is kept (ADR-0124); `sync` unregisters an agent whose id another run took, which gives back its
+     claims;
+   - the hub's start or a node's restart: `reconcile_runs` gives back the claims of runs not kept, and the restart merge restates
+     the rows it changed (`task_changes`);
+   - a board join's promotion (ADR-0039 Amendment B) restates the joining node's tasks once;
+   - a handoff or dispatch whose prompt could not be delivered puts the task back with its giver (`revert_handoff`, the delivery
+     failure), a follow-on of a person's or the holder's act.
+   A node's link going down without a restart writes none, and nothing fires while the holder runs on in the same run, so no
+   checkpoint is dropped routinely and none goes to follow-ups.
