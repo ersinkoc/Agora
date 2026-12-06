@@ -640,6 +640,49 @@ impl Hub {
                 &call.from_agent,
             )
         });
+        // ADR-0156 slice 3 (t-3205 S8b): a claim carrying the reference the hub minted for the owner's transfer replaces the holder's
+        // claim only while the transfer can still go on, read again here under the lock (the probe ran outside it): a failed check
+        // moves nothing and records nothing.
+        let mut transferring = None;
+        if let Some((task, (revision, bound))) = task.zip(task.and_then(|task| {
+            self.dispatch_refs
+                .transfer(&call.dispatch_ref, node, project, task, &call.from_agent)
+        })) {
+            let request =
+                super::task_transfer::request(task, revision, node, &call.from_agent, &bound);
+            let ready = if call.from_run_id.as_slice() == bound.run {
+                self.transfer_ready(&g, project, &bound.id, &request, now_ms)
+            } else {
+                Err(
+                    agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolInvalidMessage)
+                        .with("field", "target_run_id"),
+                )
+            };
+            let error = match ready {
+                Ok(super::task_transfer::Ready::Go {
+                    holder,
+                    checkpoint,
+                    receipts,
+                }) => {
+                    transferring = Some((bound.id, request, holder, checkpoint, receipts));
+                    None
+                }
+                // The transfer went through meanwhile (its reference is single-use): nothing more moves.
+                Ok(super::task_transfer::Ready::Replay(_)) => Some(
+                    agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolInvalidMessage)
+                        .with("field", "claim_revision"),
+                ),
+                Err(error) => Some(error),
+            };
+            if let Some(error) = error {
+                let mut answer = crate::board::answer(crate::board::Verdict::Done {
+                    result: agora_mesh::mcp::protocol_error_result(&error),
+                    is_error: true,
+                });
+                answer.notices = notices;
+                return answer;
+            }
+        }
         let replace_argument = dispatch_claim
             .as_ref()
             .and_then(|args| args.get("replace_claim_revision"));
@@ -738,7 +781,18 @@ impl Hub {
                 if change.task_id == task && change.claimed_by_agent_id == agent && !change.done)
                 })
             {
-                if let Some((_, displaced)) = &replaced {
+                if let Some((_, _, holder, _, _)) = &transferring {
+                    events.push(super::task_history::history(
+                        project,
+                        task,
+                        agora_protocol::v1::TaskHistoryKind::Transferred,
+                        now_ms,
+                        &user,
+                        holder,
+                        &agent,
+                        "",
+                    ));
+                } else if let Some((_, displaced)) = &replaced {
                     events.push(super::task_history::history(
                         project,
                         task,
@@ -750,16 +804,18 @@ impl Hub {
                         "",
                     ));
                 }
-                events.push(super::task_history::history(
-                    project,
-                    task,
-                    agora_protocol::v1::TaskHistoryKind::Dispatched,
-                    now_ms,
-                    &user,
-                    "",
-                    &agent,
-                    "",
-                ));
+                if transferring.is_none() {
+                    events.push(super::task_history::history(
+                        project,
+                        task,
+                        agora_protocol::v1::TaskHistoryKind::Dispatched,
+                        now_ms,
+                        &user,
+                        "",
+                        &agent,
+                        "",
+                    ));
+                }
             }
         }
 
@@ -869,6 +925,27 @@ impl Hub {
         let (provenance, forgotten) =
             self.dispatch_provenance(&g, node, call, project, &a, &events);
         settings.extend(provenance);
+        // ADR-0156 slice 3 (t-3205 S8b): the transfer's receipt, with the move it records, in the same transaction.
+        let mut handed_on = None;
+        if let Some((id, request, _, checkpoint, mut receipts)) = transferring {
+            let (Some(revision), Some(task)) = (claim_revision, task) else {
+                if let Some(board) = before {
+                    self.boards.restore(project, board);
+                }
+                let mut r = refused();
+                r.notices = a.notices;
+                return r;
+            };
+            receipts.record(
+                id,
+                request,
+                agora_core::task_transfer::TransferOutcome {
+                    claim_revision: revision,
+                },
+            );
+            settings.push(super::task_transfer::receipts_row(project, task, &receipts));
+            handed_on = Some(super::task_transfer::checkpoint_json(&checkpoint));
+        }
         settings.extend(draft);
         // Only once stored does anyone hear of it: the view, the windows and the nodes.
         match self.store_board(
@@ -899,9 +976,13 @@ impl Hub {
                     },
                 ) = (claim_revision, &mut a.verdict)
                 {
-                    *result = agora_mesh::mcp::ok_tool_result(&serde_json::json!({
+                    let mut answer = serde_json::json!({
                         "ok": true, "claim_revision": revision.to_string(), "earlier_note": earlier_note,
-                    }));
+                    });
+                    if let Some(checkpoint) = handed_on {
+                        answer["checkpoint"] = checkpoint;
+                    }
+                    *result = agora_mesh::mcp::ok_tool_result(&answer);
                 }
                 a
             }

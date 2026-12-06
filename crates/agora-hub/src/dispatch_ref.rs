@@ -30,6 +30,9 @@ pub const REF_LEN: usize = 24;
 /// The most references waiting at once, and how long one waits for its claim and answer.
 const MAX_ISSUED: usize = 1024;
 const ISSUED_FOR: Duration = Duration::from_secs(10 * 60);
+/// ADR-0156 slice 3 (t-3205 S8b): how long a transfer's reference waits for the target's claim; the hub routes it right after its probe.
+#[cfg_attr(not(test), allow(dead_code))]
+const TRANSFER_FOR: Duration = Duration::from_secs(2 * 60);
 const PROVENANCE_PREFIX: &str = "dispatch_provenance.";
 
 struct Issued {
@@ -41,6 +44,18 @@ struct Issued {
     at: Instant,
     consumed: bool,
     replace_claim_revision: u64,
+    ttl: Duration,
+    transfer: Option<Transfer>,
+}
+
+/// ADR-0156 slice 3 (t-3205 S8b, agora-ac): what a transfer's reference is bound to besides its task, node, agent and the claim revision
+/// it replaces. Only the hub mints one, for the owner's transfer on the shared board; a client's dispatch never carries it (a client's
+/// `dispatch_ref` is replaced, and its own dispatches get plain references).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Transfer {
+    pub(crate) id: [u8; 16],
+    pub(crate) first_run: [u8; 16],
+    pub(crate) run: [u8; 16],
 }
 
 /// What the node's answer to a routed dispatch means for its claim's provenance.
@@ -72,7 +87,7 @@ impl DispatchRefs {
         let mut reference = vec![0u8; REF_LEN];
         getrandom::getrandom(&mut reference).ok()?;
         let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        g.retain(|_, i| now.saturating_duration_since(i.at) < ISSUED_FOR);
+        g.retain(|_, i| now.saturating_duration_since(i.at) < i.ttl);
         if g.len() >= MAX_ISSUED {
             // The oldest waiting one gives way: its dispatch goes on as a legacy one.
             if let Some(oldest) = g.iter().min_by_key(|(_, i)| i.at).map(|(k, _)| k.clone()) {
@@ -90,9 +105,57 @@ impl DispatchRefs {
                 at: now,
                 consumed: false,
                 replace_claim_revision: 0,
+                ttl: ISSUED_FOR,
+                transfer: None,
             },
         );
         Some(reference)
+    }
+
+    // The owner's route (S8b step 2b) mints these; until it lands only the tests do.
+    #[cfg_attr(not(test), allow(dead_code))]
+    /// ADR-0156 slice 3 (t-3205 S8b): a new single-use reference for the owner's transfer of `task` of `project`, claimed at `revision`,
+    /// to `agent` of `node` under `transfer`'s runs. It waits [`TRANSFER_FOR`] only.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn issue_transfer(
+        &self,
+        user: &str,
+        project: &str,
+        task: &str,
+        node: &str,
+        agent: &str,
+        revision: u64,
+        transfer: Transfer,
+        now: Instant,
+    ) -> Option<Vec<u8>> {
+        let reference = self.issue(user, project, task, node, agent, now)?;
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let record = g.get_mut(&reference)?;
+        record.replace_claim_revision = revision;
+        record.ttl = TRANSFER_FOR;
+        record.transfer = Some(transfer);
+        Some(reference)
+    }
+
+    /// The transfer `reference` stands for, when it is one, unused, in time and issued for this claim.
+    pub(crate) fn transfer(
+        &self,
+        reference: &[u8],
+        node: &str,
+        project: &str,
+        task: &str,
+        agent: &str,
+    ) -> Option<(u64, Transfer)> {
+        let issued = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let record = issued.get(reference)?;
+        let transfer = record.transfer.clone()?;
+        (!record.consumed
+            && record.node == node
+            && record.project == project
+            && record.task == task
+            && record.agent == agent
+            && record.at.elapsed() < record.ttl)
+            .then_some((record.replace_claim_revision, transfer))
     }
 
     pub(crate) fn set_replacement(&self, reference: &[u8], revision: u64) {
@@ -121,7 +184,7 @@ impl DispatchRefs {
             && record.project == project
             && record.task == task
             && record.agent == agent
-            && record.at.elapsed() < ISSUED_FOR)
+            && record.at.elapsed() < record.ttl)
             .then(|| (record.replace_claim_revision, record.user.clone()))
     }
 
@@ -139,7 +202,7 @@ impl DispatchRefs {
         let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let i = g.get_mut(reference)?;
         let fits = !i.consumed
-            && now.saturating_duration_since(i.at) < ISSUED_FOR
+            && now.saturating_duration_since(i.at) < i.ttl
             && i.node == node
             && i.project == project
             && i.task == task

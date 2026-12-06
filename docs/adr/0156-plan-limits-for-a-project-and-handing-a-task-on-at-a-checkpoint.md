@@ -399,3 +399,26 @@ These narrow how the accepted decisions are built; none widens what an agent may
      failure), a follow-on of a person's or the holder's act.
    A node's link going down without a restart writes none, and nothing fires while the holder runs on in the same run, so no
    checkpoint is dropped routinely and none goes to follow-ups.
+18. **The shared board's transfer, the hub's transaction** (t-3205 S8b step 2a, 2026-12-06; agora-ac's design B). The hub answers the
+   owner's `TaskTransfer` on the shared board itself, and every board decision is its own, in one transaction. Built first, not yet
+   routed (a client's shared `TaskTransfer` still answers `protocol.capability_missing`):
+   - The transfer's dispatch carries a reference only the hub mints for it (`dispatch_ref.rs`, a transfer reference): single-use, bound
+     to the project, the task, the claim revision it replaces, the target node and agent, the target's first run and run, and the
+     transfer id, and waiting two minutes at most. A client's dispatch never carries one: a client's `dispatch_ref` is replaced, and
+     its own dispatches get plain references.
+   - The target's claim under it replaces the holder's claim (ADR-0148's replacement path) only after the transfer's checks hold
+     again under the hub's lock (`Hub::transfer_ready`, as a node's board reads them in S5): the receipts, the claim at the revision
+     asked and held by another agent, the holder's checkpoint at that revision, no live lease of the holder in the project
+     (`task.leases_held`, its paths), and the target running in the project under the first run and the run named, in the hub's view.
+     The probe ran before, outside the lock, so the target's checkout can change between the probe and the claim: the claim proves
+     the claim, not the checkout (T119).
+   - The move, a `TRANSFERRED` history line (the owner, the holder as the actor agent, the target as the assignee; no `TAKEN_BACK` or
+     `DISPATCHED` line) and the transfer's receipt are stored in one append, and the claim's answer carries the checkpoint, for the
+     target's node to write into the prompt as untrusted data.
+   - Receipts are settings rows, one per task (`task-transfer.<project>.<task>`, never under the `board.` prefix), holding at most 16
+     transfer ids with the request each stood for and the claim revision it gave. A retried transfer replays its first result; an id
+     seen with another request is `task.transfer_reused`. A failed check moves nothing and records nothing. The row goes when archive
+     retention purges its task, after the purge is stored.
+   Still to build: the owner's route (the checks, the probe to the target's node, the transfer's dispatch and its
+   `TaskTransferResult`), the old holder's notice with its untyped prompts withdrawn, and the prompt's checkpoint block on the target's
+   node. A node's restart restates the rows it changed (note 17), which drops a retained holder's checkpoint before any transfer.

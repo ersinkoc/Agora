@@ -2052,6 +2052,22 @@ impl Boards {
             })
     }
 
+    /// ADR-0156 slice 3 (t-3205 S8b): the paths `agent` holds live leases on in `project`, as a transfer refuses them.
+    pub(crate) fn live_lease_paths(&self, project: &str, agent: &str, now_ms: u64) -> Vec<String> {
+        self.by_project
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .map(|mesh| {
+                mesh.live_leases(project, now_ms)
+                    .into_iter()
+                    .filter(|(_, holder, _)| holder.as_str() == agent)
+                    .map(|(path, _, _)| path)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub(crate) fn release_legacy_join(&self, project: &str) {
         let mut joins = self.joins.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(slots) = joins.legacy_slots.get_mut(project) {

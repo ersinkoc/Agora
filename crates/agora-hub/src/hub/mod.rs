@@ -34,6 +34,7 @@ mod quota_view;
 mod stream;
 mod task_checkpoint;
 mod task_history;
+mod task_transfer;
 mod tasks;
 mod teams;
 

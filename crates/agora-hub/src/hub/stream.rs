@@ -306,7 +306,22 @@ impl Hub {
             .chain(settings.iter().map(|(k, v)| (k.as_str(), v.as_slice())))
             .collect();
         bodies.extend(self.board_history(&g.view, project, &bodies, now_ms));
-        self.store_hub_events(g, bodies, &all, remove, now_ms)
+        // ADR-0156 slice 3 (t-3205 S8b): a task archive retention purges takes its transfer receipts along, once the purge is stored.
+        let purged: Vec<String> = bodies
+            .iter()
+            .filter_map(|body| match body {
+                Body::TaskFieldsChanged(e) if e.purged => Some(e.task_id.clone()),
+                _ => None,
+            })
+            .collect();
+        self.store_hub_events(g, bodies, &all, remove, now_ms)?;
+        for task in purged {
+            let key = super::task_transfer::receipts_key(project, &task);
+            if let Err(e) = self.store.remove_setting(&key) {
+                crate::log_line!("transfer receipts not removed: {e:?}");
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn store_hub_events(
