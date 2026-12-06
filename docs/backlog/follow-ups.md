@@ -282,10 +282,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   non-append `ReplicaTable` replaces the whole table). The board is kept by card from store version 27 (t-3461); the row delta of
   [the settings delta supplement](../reviews/2026-12-06-replica-settings-delta-schema-supplement.md) is what is left, and waits on the
   maintainer.
-- takeover_drill `stream_and_feed_lag` no longer measures board edits (seen 2026-12-06 in t-3461's gate, on origin/main 1f9cf5a0e too):
-  every `task_create` through the drill's `agora mesh stdio --socket <agent-1.sock>` gets no answer (EOF; the drill nulls its
-  stderr), so it reports "board edits 0 ok / 900 failed" and still passes. Likely t-2445's mesh admission refusing a client that is not
-  the agent's own process; the drill needs a client the node admits, and a check that board edits succeed.
+- **A CLI write during a standby stall sometimes does not wait** (seen 2026-12-06 in takeover_drill `stall_and_detach`, blackview,
+  load under 2): with the standby stopped (SIGSTOP) after it caught up, `agora hub user add` took 2.0 s each until the detach in most
+  runs, as ADR-0086 Amendment C says, but 6 ms in others (70 writes, the CLI process included). Find whether those runs reached the
+  running hub's flush at all, and what the CLI said about the standby holding the change.
 - ADR-0142 Amendment B (t-948, 49f171137): the hub reads a kept release's files (`releases::read_bounded`) only as regular files of
   their own, checked without following a link before the open and again on the opened handle, but with a plain `open`: a link
   swapped in between the two is followed. That needs write access to the hub's private releases folder, so it is accepted for now

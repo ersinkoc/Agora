@@ -312,14 +312,19 @@ up after SIGCONT) and a cold start (B with an empty folder takes the snapshot, t
 Unix only (a fake `systemctl` keeps the real login service out of reach). They run by name, one at a time, under a scratch `TMPDIR`:
 `TMPDIR=$HOME/.cache/agt-tests-drill cargo test --release -p agora --test takeover_drill -- --ignored --test-threads=1 --nocapture`.
 - `stream_and_feed_lag`: 45 s of load against a following standby.
-- `stall_and_detach`: the standby stopped with SIGSTOP and continued with SIGCONT, always through the test's own child.
+- `stall_and_detach`: the standby stopped with SIGSTOP and continued with SIGCONT, always through the test's own child. Until the
+  detach each `agora hub user add` waits its 2 s for a standby (Amendment C), so the drill asks for at least 25 writes in the 70 s,
+  none slower than 3 s.
 - `cold_start`: a hub of blackview's size, synthesized; events are written as the hub stores them and audit rows are linked as late.
 - `full_takeover`: the takeover above, A killed right after the revocation.
 - `lose_nothing_with_semi_sync`: `#[ignore]` until 4d. It asserts that no node-produced event is lost and that the revocation holds.
 
 How part A differs from the plan above:
 - The board's load comes from an agent's mesh endpoint (`task_create`, then `task_claim`, tried every 100 ms) rather than a window
-  client, and the mesh's own rate limit (`mesh.rate_limited`) holds it to about 60 edits per run.
+  client, and the mesh's own rate limit (`mesh.rate_limited`) holds it to about 60 edits per run. The agent is the fake agent holding,
+  and the drill speaks through its relay, which runs the node's `agora mesh stdio` inside the agent's process tree (ADR-0158: the node
+  answers a process outside it `mesh.outside_agent`, which left the drill with no board edits from t-2445 to t-3507).
+  `stream_and_feed_lag` fails when no edit got through or one failed for another reason.
 - The machines follow B by `agora node follow FILE`; discovery is not exercised here.
 - B listens where its host name resolves, since a record never carries a loopback address.
 - The machine forgotten with `--refuse-return` is stopped first, because an online machine cannot be forgotten.

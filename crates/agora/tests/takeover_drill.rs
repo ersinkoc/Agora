@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -30,6 +30,10 @@ use agora_hub::projection::View;
 use agora_hub::store::SqliteStore;
 
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
+
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 /// The address this machine's own name resolves to. A takeover's record names the new hub by its host name (a record never carries a
 /// loopback address), so the new hub listens where that name leads: `127.0.1.1` on a Debian-style `/etc/hosts`, else the machine's
 /// own address (reachable from its network for the drill's minute, as any hub's is).
@@ -314,7 +318,9 @@ impl Drill {
         );
     }
 
-    /// A machine running a node with one project and a shell agent kind, and one agent that stays (its mesh endpoint is the board's).
+    /// A machine running a node with one project, a shell agent kind, and one agent that stays: the fake agent holding, whose relay
+    /// carries the drill's board load to its mesh endpoint from inside its own process tree (ADR-0158), through the `agora mesh stdio`
+    /// the node configured for it (`--relay-config`), as an agent's MCP client runs it.
     fn add_node(&mut self, id: &str) {
         let home = self.root.join(id);
         std::fs::create_dir_all(home.join("manifests")).unwrap();
@@ -329,6 +335,23 @@ impl Drill {
         std::fs::write(
             home.join("manifests/shell.toml"),
             "kind = \"shell\"\ndisplay_name = \"Shell\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("up.toml"),
+            "[[frame]]\ntext = \"up\\n\"\ndelay_ms = 3600000\n",
+        )
+        .unwrap();
+        let launch = serde_json::to_string(&[
+            fake_agent_bin::path(),
+            "--script".into(),
+            home.join("up.toml").to_string_lossy().into_owned(),
+            "--relay-config".into(),
+        ])
+        .unwrap();
+        std::fs::write(
+            home.join("manifests/probe.toml"),
+            format!("kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n[mcp]\nmethod = \"cli_flag\"\npath = \".agora-mcp.json\"\nformat = \"json\"\nflag = [\"--mcp-config\", \"{{config_file}}\"]\n"),
         )
         .unwrap();
         let log = std::fs::OpenOptions::new()
@@ -347,7 +370,7 @@ impl Drill {
         wait(&format!("{id}: the node"), Duration::from_secs(15), || {
             sock.exists()
         });
-        self.run(&home, &["agent", "start", "shell", "--project", &project]);
+        self.run(&home, &["agent", "start", "probe", "--project", &project]);
         self.nodes.push(Node {
             home,
             project,
@@ -491,36 +514,51 @@ impl Drill {
     }
 }
 
-/// A JSON-RPC conversation with an agent's mesh endpoint (`agora mesh stdio`), as the agent's own MCP client would have.
+/// A JSON-RPC conversation with an agent's mesh endpoint, as the agent's own MCP client would have: through the fake agent's relay,
+/// which runs the node's `agora mesh stdio` for it inside the agent's process tree (ADR-0158: the node serves the socket to the agent's
+/// own processes only; a process outside it is answered `mesh.outside_agent` and the connection ends).
 struct Mesh {
-    _proc: Proc,
-    input: ChildStdin,
-    output: BufReader<ChildStdout>,
+    input: agora_platform::LocalStream,
+    output: BufReader<agora_platform::LocalStream>,
     next: u64,
 }
 
 impl Mesh {
-    fn open(d: &Drill, node: &Node) -> Mesh {
+    fn open(node: &Node) -> Mesh {
         let sock = find(&node.home, "agent-1.sock").expect("agent-1's mesh endpoint");
-        let mut child = d
-            .cmd(&node.home, &["mesh", "stdio", "--socket"])
-            .arg(&sock)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let input = child.stdin.take().unwrap();
-        let output = BufReader::new(child.stdout.take().unwrap());
+        // The fake agent's relay: the same file name in `r` beside the socket's folder, as `relay_path` in
+        // crates/agora-fake-agent/src/relay.rs makes it (keep the two the same).
+        let relay = sock
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("r")
+            .join(sock.file_name().unwrap());
+        let end = Instant::now() + Duration::from_secs(20);
+        let input = loop {
+            match agora_platform::local_connect(&relay) {
+                Ok(c) => break c,
+                Err(e) => {
+                    assert!(Instant::now() < end, "{}: {e}", relay.display());
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        };
+        let output = BufReader::new(input.try_clone().unwrap());
         let mut m = Mesh {
-            _proc: Proc(child),
             input,
             output,
             next: 1,
         };
-        m.request(
+        let init = m.request(
             "initialize",
             serde_json::json!({"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "drill", "version": "1"}}),
+        );
+        // A refusal (`mesh.outside_agent`) answers the first request and ends the bridge: every later call would read only its end.
+        assert!(
+            init.as_ref().is_some_and(|v| v.get("result").is_some()),
+            "the mesh endpoint did not take the drill's board load: {init:?}"
         );
         writeln!(
             m.input,
@@ -546,7 +584,9 @@ impl Mesh {
                 return None;
             }
             let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
-            if v["id"] == id {
+            // An error tied to no request (id null, as the node's refusal of a connection is sent) answers this one too, rather than
+            // leaving the drill to read on until the connection's end.
+            if v["id"] == id || (v["id"].is_null() && v.get("error").is_some()) {
                 return Some(v);
             }
         }
@@ -594,17 +634,20 @@ struct Done {
     board_edits: u64,
     board_failed: u64,
     board_error: Option<String>,
+    /// The first failure other than the mesh's own rate limit (`mesh.rate_limited`, about 60 edits a run).
+    board_other: Option<String>,
     users: Vec<(String, Instant)>,
 }
 
 impl Done {
     fn summary(&self) -> String {
         format!(
-            "agents started {}, board edits {} ok / {} failed (first: {:?}), users {}",
+            "agents started {}, board edits {} ok / {} failed (first: {:?}; first not rate limited: {:?}), users {}",
             self.agents_started,
             self.board_edits,
             self.board_failed,
             self.board_error,
+            self.board_other,
             self.users.len()
         )
     }
@@ -685,7 +728,7 @@ impl Load {
             threads.push(std::thread::spawn(move || {
                 let mut mesh = {
                     let g = d.lock().unwrap();
-                    Mesh::open(&g, &g.nodes[0])
+                    Mesh::open(&g.nodes[0])
                 };
                 let mut n = 0u64;
                 while !stop.load(Ordering::Relaxed) {
@@ -712,6 +755,9 @@ impl Load {
                                     g.board_failed += 1;
                                     if g.board_error.is_none() {
                                         g.board_error = Some(e.chars().take(300).collect());
+                                    }
+                                    if g.board_other.is_none() && !e.contains("mesh.rate_limited") {
+                                        g.board_other = Some(e.chars().take(300).collect());
                                     }
                                 }
                             }
@@ -924,6 +970,12 @@ fn stream_and_feed_lag() {
         "too few table changes reached the copy: {}",
         feed.len()
     );
+    // The board's load reached the hub: edits were made, and none failed but for the mesh's own rate limit.
+    assert!(
+        done.board_edits >= 20 && done.board_other.is_none(),
+        "the board's load did not get through: {}",
+        done.summary()
+    );
     assert!(s99 <= 5000.0, "the stream's p99 {s99:.0} ms is above 5 s");
     // A table change waits for the next feed round (every 4 s) and then its transfer: within ADR-0086 Amendment B's 5 s.
     assert!(
@@ -968,6 +1020,8 @@ fn stall_and_detach() {
     let (mut held_most, mut after_detach) = (0u64, None);
     // The hub's writes while the standby says nothing: a user a second, each timed; and an agent started on n1 (its events).
     let mut writes = Vec::new();
+    // Each round's agent start and stop, which share the round's second with the write: slow ones leave fewer rounds.
+    let mut agent_rounds = Vec::new();
     let mut detached_after = None;
     while stopped.elapsed() < Duration::from_secs(70) {
         let t = Instant::now();
@@ -980,6 +1034,7 @@ fn stall_and_detach() {
         }) {
             let _ = d.try_run(&n1.home, &["agent", "stop", agent]);
         }
+        agent_rounds.push(t.elapsed().as_secs_f64() * 1e3);
         if detached_after.is_none() {
             held_most = held_most.max(depth());
         } else if after_detach.is_none()
@@ -1008,9 +1063,17 @@ fn stall_and_detach() {
     }
     let detached_after = detached_after.expect("the hub never detached the stalled standby");
     let users = max(&d.hub_db(), "SELECT COUNT(*) FROM users");
+    let mut slow = agent_rounds.clone();
+    let (a50, a99, amax) = median_p99(&mut slow);
+    // The hub's writes go on while the standby says nothing. Each `agora hub user add` asks the running hub to carry it to a standby
+    // and waits at most 2 s for one (ADR-0086 Amendment C, t-2320), so before the detach a round takes about 2 s, and after it a few
+    // milliseconds: at least 25 in the 70 s, none waiting longer than the bound and a CLI process.
+    let slowest_write = writes.iter().copied().fold(0.0f64, f64::max);
     assert!(
-        users - users_before >= 60,
-        "the hub's writes stopped: {users_before} → {users}"
+        users - users_before >= 25 && slowest_write <= 3000.0,
+        "the hub's writes stopped: {users_before} → {users} in {} rounds, slowest write {slowest_write:.0} ms (each round's agent \
+         start and stop: median {a50:.0} ms, p99 {a99:.0} ms, slowest {amax:.0} ms; writes: {writes:?} ms)",
+        agent_rounds.len()
     );
     d.standby.as_ref().unwrap().signal("CONT");
     let continued = Instant::now();
