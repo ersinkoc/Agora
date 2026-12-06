@@ -204,3 +204,172 @@ Committed screenshots (1100 px wide, from the full-size scratch files):
 
 Full-size or additional screens (`building-*`, `agent-*`, `legend-*`) are in
 `.temp_files/agent-194/screens/` and were not committed.
+
+---
+
+# Round 2: main after the first five gaps were built (t-2869)
+
+Date: 2026-12-06
+Author: blackview/agent-197 (claude-code), for agent-191's card t-2869.
+Scope: the live Office on `main` 673ee0d53, after the round-1 gaps were built (b9d965f0c, 352e219a0, 81f4f98ab, 28b8ba787,
+f1a426e87/00d905edd/b4e267aca). Audit only: no office source was changed.
+
+## R2.1 What was run
+
+- **Web:** `apps/web` at 673ee0d53 (`npm run gen`, `tsc`, `vite build --outDir .temp_files/agent-197/head-dist`).
+  `git status --porcelain apps/web` was empty.
+- **Binaries:** copies of `target/debug/agora` and `agora-fake-agent` (0.3.56) in `.temp_files/agent-197/bin`.
+- **Screens:** `scripts/screenshots-office-states.mjs` (same four-machine, nine-agent fixture as round 1) and the round-1
+  Traffic run (two ACP chat agents, three messages), both themes, 1440×900. Committed screens are 1100 px wide
+  (`docs/ux/screens/office-audit/2026-12-06-*`); full-size files are in `.temp_files/agent-197/screens/`.
+- **Performance:** `scripts/perf-office.mjs` with 6 and 40 flipping agents, whole window and `AGORA_PERF_PANE=1`. The machine
+  was loaded (load average 9.6; other agents were building).
+
+| View | Agents | Canvas | rAF callbacks | p50 | p95 | max | over 8 ms | long tasks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| whole window | 6 | 1136×863 | 75 in 10 s | 0.80 ms | 1.40 ms | 2.00 ms | 0 | 75 (max 159 ms) |
+| in the pane | 6 | 394×473 | 320 in 10 s | 0.50 ms | 1.10 ms | 2.10 ms | 0 | 11 (max 60 ms) |
+| whole window | 40 | 1136×863 | 40 in 10 s | 1.10 ms | 1.60 ms | 2.40 ms | 0 | 66 (max 265 ms) |
+| in the pane | 40 | 394×473 | 133 in 10 s | 0.80 ms | 1.30 ms | 2.10 ms | 0 | 72 (max 80 ms) |
+
+The office's own frame stays far inside ADR-0129's 4 ms, also at 40 agents, so the round-1 builds did not cost frame time. What
+did change with the agent count is outside the frame: in the pane, 6 → 40 agents took the callbacks from 320 to 133 in 10 s and
+the long tasks from 11 to 72. The whole-window run is dominated by software WebGL, as in round 1. Which work fills those pane
+long tasks (the window's 40 tiles, or the office's React rebuild on each state flip: `officePlan`, the change feed, the labels)
+is not attributed by this run; see R2.4.
+
+## R2.2 What round 1 fixed, as seen on screen
+
+- **Needs you at campus:** each machine with a pending ask now carries an amber `N agents need you` chip above its tag
+  (`2026-12-06-campus-dark.png`), and the needs-you desk has a halo and a raised mark in the close-up.
+- **Projects at campus:** building tags carry project chips (`proj 6`), and "Project work" rows list their machines.
+- **Labels on a floor:** a `Labels` control, a cap with a `+N`, and leaders for moved tags (`2026-12-06-floor-light.png`).
+- **What changed:** a "Just now" block (Campus and Traffic), `Last change` on building tags, and task/state rows in Traffic.
+- **Offline machine:** `Offline · one agent · last seen 10 sec` on its tag; the close-up names the ask (`wants to run a command`).
+
+The five questions now get a scene-level answer at campus for *who needs me*, *which project* and *which machine is down*. The
+remaining weak spots are acting on what the Office shows, and whether what it says about time and place is true.
+
+## R2.3 The next five gaps, ranked
+
+### Gap 6 — The Office shows who needs you but you cannot answer them there
+
+**Evidence.** `2026-12-06-agent-closeup-dark.png`: the selected needs-you agent's block says `Needs you`, `wants to run a command`
+and offers only `Open agent`; the command itself, the request's detail and its expiry are not shown, and there is no Approve or
+Deny. In code, `Office.tsx` imports only `askKind` from `components/ApprovalRequest` and turns the request into one line
+(`office-asks-*`). The Campus "Needs you" rows only visit the desk. **Cost.** Round 1 made the needs-you agents the loudest thing
+on the map; the person's next step still leaves the Office (`Open agent`, then find the card), and the line they see is not enough
+to decide on. The Office is a place to notice, not a place to act.
+
+**Concrete change.**
+1. In the agent block, when the agent has a pending request, render the window's own request card (`ApprovalRequest`) for it:
+   the same component, the same signing path (ADR-0020, ADR-0028 Amendment A), no new approval code in `office/`.
+2. A Campus "Needs you" row gets a disclosure that shows the same card inline; answering it removes the row and the chip.
+3. Keyboard: the card's buttons are reachable from the row; focus returns to the next needs-you row after an answer.
+4. Risky path (approvals): independent review before the push, and a test that the Office card signs the same bytes as the window's.
+
+**Check.** With the fixture, answer all three asks from the Office in both themes without `Open agent`; the chips and the
+"Needs you" count drop to 0; the hub's audit shows the same signed decisions as answers from the window.
+
+### Gap 7 — "Just now" and "Last change" say "0 sec" for requests of any age, and forget everything on a reload
+
+**Evidence.** `2026-12-06-campus-dark.png`: right after the page loaded, every "Just now" row reads `Needs you · 0 sec`, and the
+laptop and Render tags read `Last change · 0 sec`, although those asks were minutes old. `2026-12-06-traffic-dark.png`: the
+same agent shows twice, `Idle · 0 sec` and `Working · 0 sec`. The light run of the Traffic fixture (taken after a reload,
+`.temp_files/agent-197/screens/r2-campus-light-wide.png`) has no "Just now" block and says `No recent messages between buildings`,
+while Traffic counts three messages two minutes old. In code, `seedChanges` (`office/changes.ts`) stamps every open request with
+`atMs: now`, and seeds a state only when its `since` is inside the window; messages are never part of the Campus feed. **Cost.**
+The block that answers "what changed just now" reports the moment the window opened, so a stale ask looks fresh and a real
+change after a reload is gone. A person who trusts it acts on the wrong thing first.
+
+**Concrete change.**
+1. Seed a request with its agent's `since` when the agent is in needs-you; with no time known, show the row without a time
+   (`Waiting`), never `0 sec`.
+2. Put messages into the Campus feed (sender → recipient, first line), dated by the message, so a reload keeps them.
+3. Fold consecutive flips of one agent into its latest row (one agent, one row, its newest state and time).
+4. Under a minute, say `just now` (Fluent, en and tr) instead of `0 sec`, on the rows and on `Last change`.
+5. Unit tests in `changes.test.ts` for the seed times, the fold, and the messages.
+
+**Check.** Open the Office five minutes after the fixture finished: the asks read `5 min`, the messages are listed, no row says
+`0 sec`; reload: the same rows come back; both themes.
+
+### Gap 8 — On a floor, a resting agent's tag stays at its empty desk while the figure is in the garden
+
+**Evidence.** `2026-12-06-floor-light.png`: `board-keeper · slate` and `claude-code · amber` read `Idle · on a break in the
+garden`, and both tags float over the desks; their figures stand by the garden bench at the left edge, with no line between tag
+and figure. The `+2` for the capped labels sits alone in the aisle, far from the stack it stands for, and is a plain `span` with
+a title, so it cannot be clicked. In code, `scene.ts` keeps a resting agent's label at `home` (`deskLabel`) on a floor, and
+`placeLabels` draws a leader only when the collision pass moved a tag from its anchor, never from the desk to the figure.
+**Cost.** The tag tells you where the agent is and points somewhere else; at the zoom meant for "who is where", names and bodies
+come apart, and the `+N` gives a count with no way in.
+
+**Concrete change.**
+1. When a resting agent's figure is off its desk, draw the leader from the tag to the figure (same `--line`, same write pass),
+   or anchor the tag to the figure and mark the desk with a small empty-seat glyph; pick one, both themes.
+2. Place `+N` directly under the label stack, as a button that opens Places on that floor with the hidden agents listed.
+3. Keep the cap and the `Labels` control as they are.
+
+**Check.** Fixture floor, both themes, 1440×900 and in the pane: every visible idle tag is joined to its figure; `+2` is next to
+the stack and opens Places with the two agents.
+
+### Gap 9 — Campus tags: an offline tag that falls apart, and needs-you counted twice
+
+**Evidence.** `2026-12-06-campus-dark.png` (Workshop): `Offline · one agent · last seen 10 sec` is set beside the machine name
+instead of under it, in small grey text over the translucent tag, and repeats the count that the `proj 1` chip already gives.
+laptop's tag shows `2 agents need you` in the chip above and `↻2` again in the tally, against round 1's "do not count the same
+agents twice". In light (`2026-12-06-campus-light.png`) the offline building and its tag nearly vanish into the ground.
+**Cost.** The one tag that should make a stale machine obvious is the hardest to read, and the doubled count makes the tally
+look like two different things.
+
+**Concrete change.**
+1. Offline tag: the same two rows as an online tag (name with the hollow dot; then `Offline · last seen 2h` in
+   `--text-12` `--text-muted`, not a third size), and drop `one agent` where a project chip carries the count.
+2. Tally: when the chip is shown, leave needs-you out of the tally (or drop the chip's number), one count per agent.
+3. Light theme: give an offline building a clear outline or a `--surface-sunken` roof so it reads as "off", not as "missing".
+
+**Check.** Campus, both themes: the offline tag reads in one pass at 100% zoom; every agent is counted once on its tag.
+
+### Gap 10 — Building zoom: a small building in a big lot, and a rail with only counts
+
+**Evidence.** `2026-12-06-building-light.png`: the building takes about a third of the canvas; the rest is lawn, benches and the
+hub. The rail says `laptop`, `Open machine` and `proj 6`, with no states, no needs-you and no last change per floor, all of which
+the scene tag carries (`2 agents need you`, `proj ↻2 ○4`). **Cost.** The step between campus and floor adds a click and a camera
+move and answers nothing that the campus tag did not already say; the rail, which is where the eye goes for details, has the
+least.
+
+**Concrete change.**
+1. Frame the building (its floors and board wall) to fill about 70% of the canvas height; the lot stays visible at the edges.
+2. Each floor row in the rail: project name, the state tally with needs-you first, `Last change`, and the floor's claimed tasks
+   count; a needs-you row sorts first.
+3. A machine with one floor may skip the building step and land on the floor, with the building in the breadcrumb.
+
+**Check.** From campus, one click on a one-floor machine shows the floor; on a multi-floor machine, the rail answers "which floor
+needs me" without opening one; both themes.
+
+## R2.4 Smaller things
+
+- **Labels control borrows other screens' words.** `Office.tsx` uses `board-task-field-labels` (`Labels`),
+  `board-task-filter-label` (`All labels`, the task board's label filter) and `theme-chrome-shadow-none` (`None`, a theme
+  setting). A translator who changes those for their own screen changes the Office, and `All labels` reads as a filter on task
+  labels. Give the control its own `office-labels*` keys.
+- **Pane long tasks at 40 agents.** Attribute them before any render-loop change: a Chromium CPU profile of the 40-agent pane
+  run (head only) that splits the window's tiles from the office's React work. Gap 7's feed fold and Gap 10's rail add React work
+  on each state flip; measure them base vs head.
+- **The states fixture never claims a task.** `screenshots-office-states.mjs` reads task ids with `/t-\d+/g`, which also matches
+  inside `agent-6`, the board keeper's own id in the replies; so every claim and the completion go to `t-6` (the sixth task,
+  `Write the release notes`, the one `Done` card in both rounds), and `In progress` is always 0 on the wall and in the rail. Use
+  `/\bt-\d+/g` (or the JSON the tool returns) so the screens show a claimed task.
+- **The needs-you mark reads as "loading".** At 12 px the ring with a notch (`StateBadge`, `visual-language.md`) looks like a
+  refresh arrow next to a word that does not move. It is the window's mark, not the Office's; raise it with the visual language
+  owner rather than change it here.
+- **Links and buttons.** `Back to proj` in the agent block and `Visit sender` / `Visit recipient` in Traffic are underlined text
+  links among kit buttons; use the kit's small button or the breadcrumb.
+
+## R2.5 Files
+
+- `docs/ux/screens/office-audit/2026-12-06-campus-dark.png`
+- `docs/ux/screens/office-audit/2026-12-06-campus-light.png`
+- `docs/ux/screens/office-audit/2026-12-06-floor-light.png`
+- `docs/ux/screens/office-audit/2026-12-06-agent-closeup-dark.png`
+- `docs/ux/screens/office-audit/2026-12-06-traffic-dark.png`
+- `docs/ux/screens/office-audit/2026-12-06-building-light.png`
