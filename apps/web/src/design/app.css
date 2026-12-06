@@ -609,8 +609,9 @@
 @container pane-bar (max-width: 18rem) { .pane-bar [data-pane-tool='maximize'] { display: none; } }
 @container pane-bar (max-width: 13rem) { .pane-bar [data-pane-name] { @apply sr-only; } }
 /* A narrow plugin pane keeps its "Plugin" marker whole (ADR-0114 decision 4): its own space comes first, the name and the pane's buttons
-   give way, then the word "development" (still in the marker's tooltip), and in the narrowest pane the marker's icon. */
-@container pane-bar (max-width: 16rem) { .pane-bar .plugin-mark__dev { display: none; } }
+   give way, then the word "development" (still in the marker's tooltip), and in the narrowest pane the marker's icon. "development"
+   goes below 21rem: kept there, it left a short name one letter in a pane of about 270 px (the Linux desktop review, 2026-12-05). */
+@container pane-bar (max-width: 21rem) { .pane-bar .plugin-mark__dev { display: none; } }
 @container pane-bar (max-width: 13rem) { .pane-bar:has(.plugin-mark) [data-pane-label] { padding-inline: 0.25rem; } .pane-bar:has(.plugin-mark) [data-pane-label] > svg { display: none; } }
 @container pane-bar (max-width: 7rem) { .pane-bar .plugin-mark > svg { display: none; } }
 /* An agent's pane is measured as a whole (not its header row: a size container there would hold the header's own menus under the
