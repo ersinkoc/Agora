@@ -816,15 +816,14 @@ fn a_service_supervisor_exits_0_for_its_own_decisions() {
         return;
     }
     let home = tmp("exit0");
-    // A project folder that does not exist: the node refuses at once.
+    // A data folder that is a file: the node refuses at once. (A project folder that does not exist no longer does: the node runs
+    // without it since c330942d4.)
     std::fs::write(
         home.join("machine.toml"),
-        format!(
-            "roles = [\"node\"]\nui = \"none\"\nnode_projects = [{}]\n",
-            toml_string(&home.join("missing").to_string_lossy()),
-        ),
+        "roles = [\"node\"]\nui = \"none\"\nnode_projects = []\n",
     )
     .unwrap();
+    std::fs::write(home.join("data"), "not a folder").unwrap();
     let _down = Down(home.clone());
     let home_arg = home.to_string_lossy().into_owned();
     // A refusal: 0 under a service, non-zero for the front door's supervisor.
@@ -834,6 +833,7 @@ fn a_service_supervisor_exits_0_for_its_own_decisions() {
     assert!(log.contains("too soon to be a crash"), "{log}");
     let (code, _, err) = run(&home, &["supervise", "node"]);
     assert_ne!(code, 0, "{err}");
+    std::fs::remove_file(home.join("data")).unwrap();
 
     // A lock another live process holds: 0 under a service, 1 otherwise.
     let mut holder = agora(&home, &["supervise", "node", "--home", &home_arg, "--log"]);
