@@ -382,3 +382,118 @@ the campus and on a floor.
 - `docs/ux/screens/office-audit/2026-12-06-agent-closeup-dark.png`
 - `docs/ux/screens/office-audit/2026-12-06-traffic-dark.png`
 - `docs/ux/screens/office-audit/2026-12-06-building-light.png`
+
+# Round 3 (2026-12-06, t-3100)
+
+## R3.1 What was run
+
+- **Web:** `apps/web` at e163cf57b, built from a `git archive` export (`npm run gen`, `tsc`, `vite build`), so no uncommitted work
+  in the shared folder was in it. It has round 2's builds: t-2949 (c494e4865), t-2950 (360a64056), t-2951 (655ca7e6a), t-2952's
+  pieces on main (9a21d4c1e and before) and t-3012 (636da3876).
+- **Binaries:** the same 0.3.56 `agora` and `agora-fake-agent` copies as round 2 (all the round-2 work is in the window).
+- **Screens:** `scripts/screenshots-office-states.mjs` (four machines, one offline, ten agents) and the round-1 Traffic run (two ACP
+  chat agents, three real mesh messages), both themes, 1440×900. The answer-in-Office flow ran in the real window with four agents
+  asking (t-2950's check, rerun for t-3012): Answer from a Campus row, Allow after the dwell, the focus on the next row, then Deny in
+  the close-up. Committed screens are 1100 px wide (`docs/ux/screens/office-audit/2026-12-06-r3-*`).
+- **Performance:** `scripts/perf-office.mjs`, 6 and 40 flipping agents, whole window and in the pane. The machine was loaded (load
+  average 10 to 14, other agents building and testing).
+
+| View | Agents | Canvas | rAF callbacks | p50 | p95 | max | over 8 ms | long tasks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| whole window | 6 | 1136×863 | 95 in 10 s | 0.70 ms | 1.40 ms | 2.10 ms | 0 | 95 (max 140 ms) |
+| in the pane | 6 | 394×473 | 119 in 10 s | 0.80 ms | 3.00 ms | 8.90 ms | 1 | 101 (max 239 ms) |
+| whole window | 40 | 1136×863 | 74 in 10 s | 0.80 ms | 1.20 ms | 1.30 ms | 0 | 75 (max 124 ms) |
+| in the pane | 40 | 394×473 | 61 in 10 s | 1.20 ms | 2.30 ms | 4.00 ms | 0 | 88 (max 174 ms) |
+
+The Office's own frame stays inside ADR-0129's 4 ms at p95 in every run; the one 8.9 ms callback and the long tasks came with the
+load (round 2's profile, t-2952, found 0 to 2 long tasks for the 40-agent pane on an idle machine). Round 2 did not cost frame time.
+
+## R3.2 What round 2 fixed, as seen on screen
+
+- **Answer in the Office:** each Campus "Needs you" row has Answer, which opens the window's own request card in place; the close-up
+  shows the card with Deny and Allow (`2026-12-06-r3-agent-closeup-dark.png`). After an answer the focus moves to the next row.
+- **True times:** rows say `just now` or a real age, and a reload keeps a request's age (from the agent's state time).
+- **Messages in "Just now":** the three Traffic messages are rows on Campus, sender → recipient with their first line
+  (`2026-12-06-r3-campus-messages-light.png`).
+- **Tags:** an offline machine reads `Offline · last seen 12 sec` on its own line under the name; a tag with a needs-you chip no
+  longer counts those agents again; a resting agent's tag stays at its desk with a leader to the figure.
+- **Building zoom:** the rail lists each floor with its counts, the work in progress and the last change (`2026-12-06-r3-building-light.png`).
+
+The Office now answers *who needs me* and lets the person answer there. What it still does badly is put the live picture first, say
+what each agent is doing in its lists, and use the person's words.
+
+## R3.3 The next five gaps, ranked
+
+### Gap 11 — Campus puts a link and four counters above what is happening now
+
+**Evidence.** `2026-12-06-r3-campus-dark.png`, 1440×900: the Campus pane starts with the GitHub row, then the project picker, then
+four tiles (Online buildings, Working, Idle, Needs you), then the "Needs you" rows, then "Project work". "Just now", the one block
+that says what changed, starts at y≈830 and shows one row before the fold. The "Needs you" tile repeats the length of the list right
+under it, and "Online buildings 3 of 4" repeats the scene, where the offline house is drawn grey with its own tag. In code,
+`Office.tsx` draws the GitHub row (`office-provider`) above `CampusOverview`, whose sections are metrics → needs you → project work →
+just now → between buildings. **Cost.** The pane a person keeps open to watch the fleet shows counters and a link; what moved has to
+be scrolled to. **Change.** Order Campus as: "Needs you" (with Answer), "Just now", "Project work", "Between buildings". Fold the
+four tiles into one line under the pane's tabs (`3 of 4 buildings · 3 working · 1 idle`), dropping the needs-you tile that the list
+already counts. Move the GitHub row to the end of Campus (it stays the way into the GitHub pane).
+
+### Gap 12 — The close-up asks for a decision before it says what the agent was doing
+
+**Evidence.** `2026-12-06-r3-agent-closeup-dark.png`: the request card comes first, then `Back to proj`, then Workspace, Branch, model
+and parent; the agent's task (`office-assigned`) and its last messages (`office-agent-messages`) come only after those, above the
+floor's agent list, and the line of what it does now is hidden while it asks (`agentNow` is `undefined` when `agentAsks` is set). Nothing says how
+long the request has waited, though `changes.ts` knows it (`askedAt`, t-2949). **Cost.** Since t-2950 the close-up is where a person
+says Allow; the facts that make a command make sense (the task, what the agent just said, how long it has been stuck) are below the
+fold or absent. **Change.** Under the card, in this order: `Waiting 3 min` (from the request's `askedAt`, the same words as the
+"Just now" row), the task it holds, its last message; then Workspace and Branch. Keep the card's own text and guard as they are
+(T44); the added lines are above nothing a person clicks, so they move no card.
+
+### Gap 13 — Places lists every agent's state but not what it is doing, and its "Idle" chip counts something else
+
+**Evidence.** `2026-12-06-r3-floor-dark.png`: on the floor the tags say `Needs you · wants to run a command` and `Working`, but the
+Places rows say only `Idle`, `Working`, `Needs you`, so the readable list carries less than the scene. Above it, the `Idle 1` chip
+counts agents on a break in the garden (`PlaceSearch`: `place.break`) while the list shows two idle agents on this floor alone. **Cost.**
+The list is where a person reads a busy floor (the scene caps tags at four); it cannot tell them which task each agent is on, and
+the chip contradicts the rows. **Change.** Give each Places agent row the same second line as its desk tag (`doing()`: the request,
+the task, the last thing it said, or its time in the state), truncated with an ellipsis. Name the chip `On a break` (the scene's own
+`office-on-break`), or make it count idle agents if it is meant as the state.
+
+### Gap 14 — Traffic names the scene's props, and its number only grows
+
+**Evidence.** `2026-12-06-r3-traffic-dark.png`: each message is headed `Paper plane` or `Pneumatic capsule`
+(`office-route-paper`, `office-route-capsule`, `Traffic.tsx`), the animation that carries it, not where it went. The tab badge is
+`messages.length + changes.length` (`Office.tsx`), so `Traffic 5` grows with every state flip and never means "new". `Visit sender` and
+`Visit recipient` are still underlined links next to a kit button (R2.4). **Cost.** A person reads the props of the 3D scene as
+jargon, and a badge that never goes down teaches them to ignore it. **Change.** Head each message with where it went: `In laptop` or
+`laptop → Studio` (the legend can still say that a paper plane flies inside a building and a capsule between them). Count in the
+badge only what arrived since the Traffic pane was last open, and drop it at 0. Make Visit sender and Visit recipient kit buttons.
+
+### Gap 15 — "Labels: All" is not all, and a tag's counts need a hover to read
+
+**Evidence.** `2026-12-06-r3-floor-dark.png`: `Labels: All` shows four tags and a `+2`, because `officeLabels` caps every mode at
+`LABEL_LIMIT` (4); the two left out are the idle agents. `2026-12-06-r3-campus-dark.png`: a building tag ends in bare marks, `● 2 ○ 2`.
+Their words (`2 working`) are there for a screen reader and as a hover title (`Tally`, `office-tally-*`), but on screen only the
+legend's last line, closed by default, says which mark is which, and the needs-you ring still reads as a loading spinner at 12 px
+(R2.4). **Cost.** "All" promises every agent and hides some; the campus tag's most useful numbers need a hover or the legend.
+**Change.** Call the capped option what it does (`Busiest four`, the default) and let `All` draw every tag, with the leaders keeping
+them apart (perf-office at 40 agents before and after, since it adds DOM to the label pass). On a campus tag, write the words after
+the marks while the tag has room (`2 working · 2 idle`), keeping the marks alone when it does not.
+
+## R3.4 Smaller things
+
+- **"Just now" cuts a message mid-word.** `ChangeList.tsx` shows `visible(text).slice(0, 80)` with no ellipsis, so a row reads
+  `The quota numbers differ fr · just now` (`2026-12-06-r3-campus-messages-light.png`); `slice` can also split a surrogate pair.
+  Cut on a code point with `…`, or let CSS clamp the line.
+- **Links among buttons, again.** `Open machine` (building rail) and `Back to proj` (close-up) are still underlined links (R2.4).
+- **Message rows wrap the names.** On Campus, `acp-chat · mint → acp-chat · amber` takes two lines before the text; put the route on
+  one line and let the names ellipsize.
+- **Two agents with one name.** The fixture has `wrongstack · rose` on Render and `claude-code · rose` on Studio, and the Needs you
+  rows tell them apart only by the line under the name. The colour word is the window's; worth a look by whoever owns agent names.
+
+## R3.5 Files
+
+- `docs/ux/screens/office-audit/2026-12-06-r3-campus-dark.png`
+- `docs/ux/screens/office-audit/2026-12-06-r3-campus-messages-light.png`
+- `docs/ux/screens/office-audit/2026-12-06-r3-floor-dark.png`
+- `docs/ux/screens/office-audit/2026-12-06-r3-agent-closeup-dark.png`
+- `docs/ux/screens/office-audit/2026-12-06-r3-traffic-dark.png`
+- `docs/ux/screens/office-audit/2026-12-06-r3-building-light.png`
