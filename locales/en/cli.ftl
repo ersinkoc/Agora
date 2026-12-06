@@ -65,6 +65,8 @@ cli-usage =
       agora quota project PROJECT_ID [--share on|off [--route ROUTE]... [--no-routes]] | group set MACHINE KIND GROUP [--account ID] | group clear MACHINE KIND [--account ID] [--hub-dir DIR]
       agora quota show [--project PROJECT_ID] [--hub-dir DIR]
       agora task advice TASK_ID --project PROJECT_ID [--board MACHINE] [--kind KIND] [--role ROLE] [--hub-dir DIR]
+      agora task checkpoint TASK_ID --project PROJECT_ID [--board MACHINE] [--hub-dir DIR]
+      agora task transfer TASK_ID --project PROJECT_ID --to MACHINE/AGENT_ID [--board MACHINE] [--id HEX --claim N] [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint FP]... [--include-others] [--replace]
       agora panel
@@ -1472,6 +1474,52 @@ cli-advice-why = { $reason ->
        *[other] because { $reason }
     }
 cli-advice-none-ready = No place is ready now.
+
+# ADR-0156 slice 3 (t-3205 S9): `agora task checkpoint` (read only) and `agora task transfer` (the owner's hand-on at a checkpoint).
+cli-task-no-hub = No hub is running from { $dir }. `agora task` reads the boards your hub shows, so run it on the machine that runs the hub.
+cli-task-hub-unreachable = The hub did not answer ({ $reason }). Nothing was changed.
+cli-task-not-found-shared = Task { $task } is not on the shared board of project { $project }, or you cannot see it.
+cli-task-not-found-board = Task { $task } is not on { $machine }'s own board of project { $project }, or you cannot see it.
+cli-task-title-held = Task { $task } ({ $title }), held by { $holder }.
+cli-task-title-open = Task { $task } ({ $title }), open: no agent holds it.
+cli-task-title-done = Task { $task } ({ $title }) is done.
+cli-task-no-checkpoint = No checkpoint at its current claim.
+cli-task-checkpoint = Checkpoint by { $holder } at claim { $claim }, written { $age } min ago. Its own words:
+cli-task-checkpoint-line = {"  | "}{ $line }
+cli-task-checkpoint-commits = Commits: { $commits }
+cli-task-checkpoint-branch = Branch: { $branch }
+cli-task-checkpoint-paths = Files: { $paths }
+cli-task-checkpoint-unchecked = Not checked yet: the other agent's copy of the project is checked when the task is handed on.
+cli-task-checkpoint-check = { $reach ->
+        [reachable] { $machine }'s copy of the project holds its commits and branch (checked { $age } min ago){ $released ->
+            [yes] {""}
+           *[other] , but the holder still held files then
+        }.
+        [not_reachable] { $machine }'s copy of the project does not have { $missing } (checked { $age } min ago).
+       *[other] { $machine } did not check it.
+    }
+cli-task-last-transfer-owner = Last handed on by you from { $from } to { $to }, { $age } min ago (claim { $claim }).
+cli-task-last-transfer-leader = Last handed on by the leader { $leader } for { $owner } from { $from } to { $to }, { $age } min ago (claim { $claim }).
+cli-task-bad-id = --id takes the 32 hexadecimal characters a hand-on printed.
+cli-task-transfer-repeat = Repeating hand-on { $id } of task { $task } to { $agent } at claim { $claim }.
+cli-task-transfer-repeat-stopped = { $agent } has stopped since, so the request was not repeated: the first answer stands. Look at task { $task } with agora task checkpoint.
+cli-task-transfer-not-supported = This hub does not hand tasks on yet.
+cli-task-transfer-done-task = Task { $task } is done; there is nothing to hand on.
+cli-task-transfer-open = No agent holds task { $task }, so there is nothing to hand on. Give it to an agent instead.
+cli-task-transfer-same-agent = { $agent } already holds task { $task }.
+cli-task-transfer-no-checkpoint = Task { $task } has no checkpoint at its current claim, so it was not handed on. The agent working on it writes one with task_checkpoint.
+cli-task-transfer-other-machine = { $agent } is not on { $machine }: a task on a machine's own board goes to an agent of that machine.
+cli-task-transfer-target-unknown = { $agent } is not an agent of project { $project } that this hub knows.
+cli-task-transfer-target-unproven = The hub cannot yet tell { $agent } apart from an earlier agent with that id; wait until its machine reports it, then try again.
+cli-task-transfer-target-stopped = { $agent } is not running. Start it first, then hand the task on.
+cli-task-transfer-plan = Handing task { $task } on from { $holder } to { $agent } at the checkpoint's claim { $claim }. If no answer comes, repeat this same request with --id { $id } --claim { $claim }.
+cli-task-transfer-stays = Changes the holder did not commit stay where it works; only what the checkpoint names goes with the task.
+cli-task-transfer-done = Task { $task } was handed on to { $agent } (claim { $claim }).
+cli-task-transfer-replayed = Task { $task } had already been handed on to { $agent } by this request (claim { $claim }); nothing changed now.
+cli-task-transfer-shared-not-yet = The shared board does not take hand-ons yet; only a machine's own board does. Nothing was changed.
+cli-task-transfer-machine-not-yet = { $machine } does not take hand-ons yet (it may need an update). Nothing was changed.
+cli-task-transfer-stale = Task { $task } changed since this command read it (another claim or hand-on). Look at it again with agora task checkpoint. Nothing was changed.
+cli-task-transfer-target-gone = { $agent } is no longer running as this command saw it. Nothing was changed.
 
 # ADR-0155 slice 2 (t-2128 S5b): `agora team grant`, the owner's grant to a project's leader.
 cli-team-grant-done = { $agent } may give tasks in { $project } for { $hours } hours (team version { $version }).

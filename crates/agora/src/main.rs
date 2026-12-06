@@ -204,6 +204,7 @@ mod statuslinecmd;
 mod supervise;
 mod tailscale;
 mod takeovercmd;
+mod taskcmd;
 mod teamcmd;
 mod teamgrant;
 mod themecmd;
@@ -356,6 +357,10 @@ pub(crate) struct Opts {
     /// board holds the task; the shared board otherwise).
     kind: Option<String>,
     board: Option<String>,
+    /// ADR-0156 slice 3 (t-3205 S9): `agora task transfer --to MACHINE/AGENT`.
+    to: Option<String>,
+    /// t-3205 S9: `agora task transfer --id HEX --claim N` repeats the hand-on printed with that id and claim.
+    claim: Option<u64>,
     since: Option<u64>,
     /// ADR-0067 rung 3: `agora remote tailscale --serve` publishes the hub with `tailscale serve` (on `--port`, 8443 unless said).
     serve: bool,
@@ -518,6 +523,8 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--role" => o.role = Some(it.next()?.clone()),
             "--kind" => o.kind = Some(it.next()?.clone()),
             "--board" => o.board = Some(it.next()?.clone()),
+            "--to" => o.to = Some(it.next()?.clone()),
+            "--claim" => o.claim = Some(parse_uint(it.next()?)?),
             "--root-key" => o.root_key = Some(it.next()?.into()),
             "--list" => o.list = Some(it.next()?.into()),
             "--go-back" => o.go_back = true,
@@ -732,6 +739,9 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         // ADR-0156 slice 2 (t-2155): what the hub answers about plan limits, read only.
         ["quota", "show"] => Box::new(quotashow::show),
         ["task", "advice"] => Box::new(quotashow::advice),
+        // ADR-0156 slice 3 (t-3205 S9): a task's checkpoint, read, and the owner's hand-on at it.
+        ["task", "checkpoint"] => Box::new(taskcmd::checkpoint),
+        ["task", "transfer"] => Box::new(taskcmd::transfer),
         ["update"] => Box::new(update::update),
         // G10: how to drive and customize Agora, written for coding agents.
         ["manual"] => Box::new(|say, o| manualcmd::manual(say, o, None)),

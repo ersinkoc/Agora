@@ -65,6 +65,8 @@ cli-usage =
       agora quota project PROJECT_ID [--share on|off [--route ROUTE]... [--no-routes]] | group set MACHINE KIND GROUP [--account ID] | group clear MACHINE KIND [--account ID] [--hub-dir DIR]
       agora quota show [--project PROJECT_ID] [--hub-dir DIR]
       agora task advice TASK_ID --project PROJECT_ID [--board MACHINE] [--kind KIND] [--role ROLE] [--hub-dir DIR]
+      agora task checkpoint TASK_ID --project PROJECT_ID [--board MACHINE] [--hub-dir DIR]
+      agora task transfer TASK_ID --project PROJECT_ID --to MACHINE/AGENT_ID [--board MACHINE] [--id HEX --claim N] [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace]
       agora panel
@@ -1450,6 +1452,52 @@ cli-advice-why = { $reason ->
        *[other] çünkü { $reason }
     }
 cli-advice-none-ready = Şu an hazır bir yer yok.
+
+# ADR-0156 slice 3 (t-3205 S9): `agora task checkpoint` (yalnızca okur) ve `agora task transfer` (sahibin bir ara kayıtta devretmesi).
+cli-task-no-hub = { $dir } klasöründen çalışan bir hub yok. `agora task` hub'ınızın gösterdiği panoları okur; bu yüzden onu hub'ı çalıştıran makinede çalıştırın.
+cli-task-hub-unreachable = Hub yanıt vermedi ({ $reason }). Hiçbir şey değiştirilmedi.
+cli-task-not-found-shared = { $task } görevi { $project } projesinin ortak panosunda yok ya da onu göremiyorsunuz.
+cli-task-not-found-board = { $task } görevi { $project } projesinin { $machine } makinesindeki kendi panosunda yok ya da onu göremiyorsunuz.
+cli-task-title-held = { $task } görevi ({ $title }), { $holder } üzerinde.
+cli-task-title-open = { $task } görevi ({ $title }) açık: hiçbir ajan üstlenmedi.
+cli-task-title-done = { $task } görevi ({ $title }) bitti.
+cli-task-no-checkpoint = Şu anki üstlenmede ara kayıt yok.
+cli-task-checkpoint = { $holder } ajanının { $claim }. üstlenmedeki ara kaydı, { $age } dk önce yazıldı. Kendi sözleri:
+cli-task-checkpoint-line = {"  | "}{ $line }
+cli-task-checkpoint-commits = Commit'ler: { $commits }
+cli-task-checkpoint-branch = Dal: { $branch }
+cli-task-checkpoint-paths = Dosyalar: { $paths }
+cli-task-checkpoint-unchecked = Henüz denetlenmedi: diğer ajanın proje kopyası görev devredilirken denetlenir.
+cli-task-checkpoint-check = { $reach ->
+        [reachable] { $machine } makinesindeki proje kopyasında commit'leri ve dalı var ({ $age } dk önce denetlendi){ $released ->
+            [yes] {""}
+           *[other] , ama görevi tutan ajan o sırada hâlâ dosya tutuyordu
+        }.
+        [not_reachable] { $machine } makinesindeki proje kopyasında { $missing } yok ({ $age } dk önce denetlendi).
+       *[other] { $machine } bunu denetlemedi.
+    }
+cli-task-last-transfer-owner = En son sizin tarafınızdan { $from } ajanından { $to } ajanına devredildi, { $age } dk önce ({ $claim }. üstlenme).
+cli-task-last-transfer-leader = En son lider { $leader } tarafından { $owner } adına { $from } ajanından { $to } ajanına devredildi, { $age } dk önce ({ $claim }. üstlenme).
+cli-task-bad-id = --id, bir devrin yazdığı 32 onaltılık karakteri alır.
+cli-task-transfer-repeat = { $task } görevinin { $agent } ajanına { $id } devri, { $claim }. üstlenmede yineleniyor.
+cli-task-transfer-repeat-stopped = { $agent } o zamandan beri durdu, bu yüzden istek yinelenmedi: ilk yanıt geçerlidir. { $task } görevine agora task checkpoint ile bakın.
+cli-task-transfer-not-supported = Bu hub henüz görev devretmiyor.
+cli-task-transfer-done-task = { $task } görevi bitti; devredilecek bir şey yok.
+cli-task-transfer-open = { $task } görevini hiçbir ajan üstlenmedi, devredilecek bir şey yok. Bunun yerine bir ajana verin.
+cli-task-transfer-same-agent = { $task } görevi zaten { $agent } üzerinde.
+cli-task-transfer-no-checkpoint = { $task } görevinin şu anki üstlenmede ara kayıt yok, bu yüzden devredilmedi. Üzerinde çalışan ajan task_checkpoint ile bir tane yazar.
+cli-task-transfer-other-machine = { $agent }, { $machine } makinesinde değil: bir makinenin kendi panosundaki görev o makinenin bir ajanına gider.
+cli-task-transfer-target-unknown = { $agent }, bu hub'ın bildiği { $project } projesi ajanlarından biri değil.
+cli-task-transfer-target-unproven = Hub, { $agent } ajanını aynı kimlikli daha önceki bir ajandan henüz ayıramıyor; makinesi onu bildirene kadar bekleyip yeniden deneyin.
+cli-task-transfer-target-stopped = { $agent } çalışmıyor. Önce başlatın, sonra görevi devredin.
+cli-task-transfer-plan = { $task } görevi { $holder } ajanından { $agent } ajanına, ara kaydın { $claim }. üstlenmesinde devrediliyor. Yanıt gelmezse aynı isteği --id { $id } --claim { $claim } ile yineleyin.
+cli-task-transfer-stays = Görevi tutan ajanın commit etmediği değişiklikler çalıştığı yerde kalır; görevle yalnızca ara kaydın adlandırdıkları gider.
+cli-task-transfer-done = { $task } görevi { $agent } ajanına devredildi ({ $claim }. üstlenme).
+cli-task-transfer-replayed = { $task } görevi bu istekle zaten { $agent } ajanına devredilmişti ({ $claim }. üstlenme); şimdi hiçbir şey değişmedi.
+cli-task-transfer-shared-not-yet = Ortak pano henüz devir kabul etmiyor; yalnızca bir makinenin kendi panosu kabul ediyor. Hiçbir şey değişmedi.
+cli-task-transfer-machine-not-yet = { $machine } henüz devir kabul etmiyor (güncelleme gerekebilir). Hiçbir şey değişmedi.
+cli-task-transfer-stale = { $task } görevi bu komut onu okuduktan sonra değişti (başka bir üstlenme ya da devir). agora task checkpoint ile yeniden bakın. Hiçbir şey değişmedi.
+cli-task-transfer-target-gone = { $agent }, bu komutun gördüğü haliyle artık çalışmıyor. Hiçbir şey değişmedi.
 
 # ADR-0155 slice 2 (t-2128 S5b): `agora team grant`, the owner's grant to a project's leader. Needs a native read.
 cli-team-grant-done = { $agent }, { $project } projesinde { $hours } saat boyunca görev verebilir (takım sürümü { $version }).

@@ -2396,6 +2396,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
         capabilities.push(agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1);
         capabilities.push(agora_protocol::handshake::BOARD_RECOVER_V1);
         capabilities.push(agora_protocol::handshake::QUOTA_SHARE_V1);
+        // ADR-0156 slice 3 (t-3205 S9): handing a task on at its checkpoint.
+        capabilities.push(agora_protocol::handshake::TASK_TRANSFER_V1);
     }
     assert_eq!(w.capabilities, capabilities);
     assert!(w.server_time_ms > 0);

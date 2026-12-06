@@ -3170,8 +3170,13 @@ node). A node refuses `TaskCheckpointProbe` with `protocol.capability_missing` b
 `TaskTransfer` of the shared board or one sent while it writes no board of its own. Its own board's transfer is refused with
 `board.unavailable` when `local_board_node_id` names another node. The node vouches only for its own facts: the target names this node;
 its ledger shows that agent with that first run in that project; and the supervisor runs it under `target_run_id` now, with a checkout
-(`protocol.invalid_message` `field` `target` or `target_run_id`). The build plan is
-`docs/reviews/2026-12-06-t3205-checkpoint-transfer-plan.md`.
+(`protocol.invalid_message` `field` `target` or `target_run_id`). The hub lists `task.transfer.v1` in the `Welcome` of the unscoped
+owner's windows only (S9); a window offers a hand-on by the card's board, never by that word alone, and reads the shared board's
+`protocol.capability_missing` as "not yet". A node board's card in a window's snapshot carries its `checkpoint` and `last_transfer`
+where the row's own events go. `agora task checkpoint` shows them; `agora task transfer` sends one `TaskTransfer` at the checkpoint's
+claim revision, to the target's `first_run_id` and live run, under an id it prints first with that claim; `--id` with `--claim`
+repeats that same request (from the printed values, never from the card, which has moved on once it went through), so the node
+replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-checkpoint-transfer-plan.md`.
 
 - **`TaskCheckpoint`**, the holder's record on its task at one claim revision: `summary` (its untrusted words, at most 2048 bytes),
   `commits` (full object names, 40 or 64 lowercase hex, at most 16), `branch` (a git branch name, at most 200 bytes), `paths`
