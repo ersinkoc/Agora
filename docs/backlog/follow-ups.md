@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A machine's own route gets no `would start` in the advice** (ADR-0156 slice 2, t-2155 acceptance, 2026-12-06): `task_route_advice`
+  builds its `would start` candidates from the owner's group words only (`agora-hub` `route_advice::advise`), so a project route
+  that is a machine's own entry (`mach-d/fake-cc`) is never offered there, although `quota_status`'s `allowed` names the machine in
+  `would_start_on`. The machine shows only through a running agent of the kind. Either list the own entry as `would start` (listed,
+  never ranked: its reading is `mixed`) or drop it from `would_start_on`; see
+  `docs/reviews/2026-12-06-adr0156-slice2-acceptance.md`.
 - **The window does not say a node's project is missing** (t-3228 follow-up, mac, 2026-12-06): a node whose `--project` /
   `node_projects` folder is not a checkout it can open (moved, deleted, its `.git` gone, no commit yet) now starts without it, refuses
   agents there (`project.not_found`), and says so in its log, at `agora node run` and in `agora doctor` (`node-project-missing`). The
