@@ -1461,6 +1461,11 @@ mod tests {
     /// terminal. Needs PowerShell installed from the Microsoft Store. On WHITE (2026-12-04, PowerShell 7.7.0.0): unconfined, `pwsh` is
     /// in its package's job and `ping` in none, both outlive the terminal's job, by the alias and by the real path alike (package
     /// activation, not a flag of ours); confined, neither starts ("not recognized" by the alias, "Access is denied" by the path).
+    /// t-3460, `PROBE_ADOPT` (WHITE, 2026-12-06, the same PowerShell): the escaped `pwsh` can be put in a job of ours (it nests under
+    /// the package's job), and closing that job ends `pwsh`; but a child it starts afterwards (`ping`) is in no job at all, since the
+    /// package's job lets children break away and that wins over the nested job. A process in no job can be put in the terminal's own
+    /// job, and the terminal's end then ends it. So a node could keep such a tree only by sweeping it now and then (packaged processes
+    /// into a nested job each, job-less ones into the terminal's), and a process that lives and dies between two sweeps stays outside.
     #[test]
     #[ignore = "a probe (Store pwsh job escape): cargo test -p agora-platform --lib -- --ignored store_pwsh_job_probe --nocapture"]
     fn store_pwsh_job_probe() {
@@ -1472,9 +1477,17 @@ mod tests {
         // `PROBE_PWSH_DIR`: the package's folder; `cmd` then starts `.\pwsh.exe` there (the real file, no alias, nothing to quote).
         let dir = std::env::var_os("PROBE_PWSH_DIR").map(std::path::PathBuf::from);
         let program = if dir.is_some() { r".\pwsh.exe" } else { "pwsh" };
+        // t-3460, `PROBE_ADOPT`: the escaped processes are put in a job of the probe's own after 2 s, before `pwsh` starts `ping`
+        // (4 s), so the probe shows whether a child started later lands in that job and whether closing it ends them all.
+        let adopt = std::env::var_os("PROBE_ADOPT").is_some();
         let scratch = std::env::temp_dir().join(format!("agora-pwsh-probe-{}", std::process::id()));
         std::fs::create_dir_all(&scratch).unwrap();
-        let argv = [
+        let script: &[&str] = if adopt {
+            &["Start-Sleep", "4;", "ping", "-n", "60", "127.0.0.1"]
+        } else {
+            &["ping", "-n", "60", "127.0.0.1"]
+        };
+        let argv: Vec<&str> = [
             "cmd.exe",
             "/d",
             "/c",
@@ -1482,11 +1495,11 @@ mod tests {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "ping",
-            "-n",
-            "60",
-            "127.0.0.1",
-        ];
+        ]
+        .iter()
+        .chain(script)
+        .copied()
+        .collect();
         let mut cfg = PtyConfig::new(argv.iter().map(|s| (*s).to_string()).collect());
         cfg.cwd = Some(dir.unwrap_or_else(|| scratch.clone()));
         // `PROBE_CONFINED`: the terminal is confined (ADR-0050), so the escaped processes' tokens say whether they kept it.
@@ -1563,15 +1576,100 @@ mod tests {
                 kept.lock().unwrap().extend_from_slice(&buf[..n as usize]);
             }
         });
-        std::thread::sleep(Duration::from_secs(5));
-        let mut tree = Vec::new();
-        let mut next = vec![inner.pid];
-        while let Some(p) = next.pop() {
-            for c in crate::winproc::children(p).unwrap_or_default() {
-                tree.push(c);
-                next.push(c);
+        let walk = |root: u32| {
+            let mut tree = Vec::new();
+            let mut next = vec![root];
+            while let Some(p) = next.pop() {
+                for c in crate::winproc::children(p).unwrap_or_default() {
+                    tree.push(c);
+                    next.push(c);
+                }
             }
-        }
+            tree
+        };
+        let adopted = if adopt {
+            use windows_sys::Win32::System::Threading::{PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+            std::thread::sleep(Duration::from_secs(2));
+            // SAFETY: plain call; closed by `Handle`.
+            let extra = Handle(unsafe { CreateJobObjectW(null(), null()) });
+            assert!(!extra.0.is_null());
+            // SAFETY: an all-zero limit structure means "no limits".
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            // SAFETY: `info` is the structure the class names, with its size.
+            let set = unsafe {
+                SetInformationJobObject(
+                    extra.0,
+                    JobObjectExtendedLimitInformation,
+                    (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            };
+            assert!(set != 0);
+            for pid in walk(inner.pid) {
+                // SAFETY: plain call; the handle is closed by `Handle`.
+                let h = Handle(unsafe {
+                    OpenProcess(
+                        PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                        0,
+                        pid,
+                    )
+                });
+                let mut ours = 0;
+                // SAFETY: a process handle (or null, which fails) and an out pointer.
+                unsafe { IsProcessInJob(h.0, job, &mut ours) };
+                if ours != 0 {
+                    continue;
+                }
+                // SAFETY: live handles (a null process handle fails).
+                let assigned = unsafe { AssignProcessToJobObject(extra.0, h.0) } != 0;
+                println!(
+                    "PROBE adopt {pid} {}: {}",
+                    crate::winproc::name(pid).unwrap_or_default(),
+                    if assigned {
+                        "put in the probe's job".to_string()
+                    } else {
+                        format!("refused: {}", last_error())
+                    }
+                );
+            }
+            std::thread::sleep(Duration::from_secs(5));
+            // Second pass: a process in no job (the package's job let it break away) is put in the terminal's own job.
+            for pid in walk(inner.pid) {
+                // SAFETY: plain call; the handle is closed by `Handle`.
+                let h = Handle(unsafe {
+                    OpenProcess(
+                        PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                        0,
+                        pid,
+                    )
+                });
+                let mut any = 0;
+                // SAFETY: a process handle (or null, which fails) and an out pointer.
+                if h.0.is_null()
+                    || unsafe { IsProcessInJob(h.0, null_mut(), &mut any) } == 0
+                    || any != 0
+                {
+                    continue;
+                }
+                // SAFETY: live handles.
+                let assigned = unsafe { AssignProcessToJobObject(job, h.0) } != 0;
+                println!(
+                    "PROBE sweep {pid} {} (in no job): {}",
+                    crate::winproc::name(pid).unwrap_or_default(),
+                    if assigned {
+                        "put in the terminal's job".to_string()
+                    } else {
+                        format!("refused: {}", last_error())
+                    }
+                );
+            }
+            Some(extra)
+        } else {
+            std::thread::sleep(Duration::from_secs(5));
+            None
+        };
+        let tree = walk(inner.pid);
         println!(
             "PROBE {} processes under the shell {}",
             tree.len(),
@@ -1588,20 +1686,36 @@ mod tests {
         for &pid in &tree {
             // SAFETY: plain call; the handle is closed by `Handle`.
             let h = Handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
-            let (mut ours, mut any) = (0, 0);
+            let (mut ours, mut any, mut probes) = (0, 0, 0);
             // SAFETY: a process handle (or null, which fails) and out pointers.
             unsafe {
                 IsProcessInJob(h.0, job, &mut ours);
                 IsProcessInJob(h.0, null_mut(), &mut any);
+                if let Some(a) = &adopted {
+                    IsProcessInJob(h.0, a.0, &mut probes);
+                }
             }
             println!(
-                "PROBE {pid} {}: in the terminal's job {}, in any job {}, token (restricted, integrity) {:?}, image {}",
+                "PROBE {pid} {}: in the terminal's job {}, in the probe's job {}, in any job {}, token (restricted, integrity) {:?}, image {}",
                 crate::winproc::name(pid).unwrap_or_default(),
                 ours != 0,
+                probes != 0,
                 any != 0,
                 token_of(pid).map(|(r, i)| (r, format!("{i:#x}"))),
                 crate::winproc::image_path(pid).map(|p| p.display().to_string()).unwrap_or_default()
             );
+        }
+        if let Some(a) = adopted {
+            // Closing the probe's job (kill on close) before the terminal's: who does it end?
+            drop(a);
+            std::thread::sleep(Duration::from_millis(1500));
+            for &pid in &tree {
+                println!(
+                    "PROBE after the probe's job closed: {pid} {} running {}",
+                    crate::winproc::name(pid).unwrap_or_default(),
+                    crate::winproc::exists(pid)
+                );
+            }
         }
         inner.kill().unwrap();
         std::thread::sleep(Duration::from_millis(1500));
