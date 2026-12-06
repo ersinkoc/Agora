@@ -55,6 +55,9 @@ pub mod proxy;
 #[allow(dead_code)]
 mod quota_view;
 mod quota_words;
+// ADR-0156 slice 2 (t-2155): the hub's tick that sends them comes with the schema step.
+#[allow(dead_code)]
+mod quota_notices;
 pub mod releases;
 pub mod replica;
 // ADR-0156 slice 2 (t-2155): read by the route advice command and mesh tool, which come with the schema step.
