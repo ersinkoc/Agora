@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -1526,44 +1526,27 @@ impl Adapter {
             || cfg.program.clone(),
             |p| agora_platform::program_path(p, child_path),
         );
-        let mut cmd = Command::new(&program);
-        cmd.args(&cfg.args);
-        // Confined first: on macOS this rewrites the command, which must happen before the streams are set.
-        let git_config = cfg
-            .sandbox
-            .as_ref()
-            .map(|sb| agora_platform::confine_command(&mut cmd, sb))
-            .transpose()?
-            .flatten();
-        // The node has no console: on Windows the adapter (and the agent it starts, which shares its console) would otherwise keep a
-        // window of its own open for the agent's whole life.
-        agora_platform::no_console_window(&mut cmd);
-        // It runs as long as the agent: it must not keep a pipe another thread of the node was making as it started (#1011).
-        agora_platform::keep_only_standard_streams(&mut cmd);
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            // The adapter's own stderr is diagnostics for whoever runs the node; it is not parsed.
-            .stderr(Stdio::inherit());
         // An adapter starts with a clean environment plus what the node chose: it never inherits the node's
         // secrets by accident. PATH and the variables that say where the user's own folders are (`inheritable`) are kept, so
         // the agent it wraps finds its own configuration and login the way it does when the user starts it.
-        cmd.env_clear();
-        for (name, value) in std::env::vars_os() {
-            if name
-                .to_str()
-                .is_some_and(|n| inheritable(n, cfg.sandbox.is_some()))
-            {
-                cmd.env(name, value);
-            }
-        }
-        cmd.envs(cfg.env.iter().map(|(k, v)| (k, v)));
-        if let Some(file) = git_config {
-            cmd.envs(agora_platform::git_config_env(&file));
-        }
-        if let Some(dir) = &cfg.cwd {
-            cmd.current_dir(dir);
-        }
-        Self::attach_child(cmd.spawn()?, |stdout, pending, ignored, read, tx| {
+        let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os()
+            .filter(|(name, _)| {
+                name.to_str()
+                    .is_some_and(|n| inheritable(n, cfg.sandbox.is_some()))
+            })
+            .collect();
+        env.extend(cfg.env.iter().map(|(k, v)| (k.into(), v.into())));
+        // Confined (ADR-0047) or not, with its own pipes, the node's stderr (its diagnostics for whoever runs the node, not parsed),
+        // only its standard streams (#1011) and no console window; on Linux through the node's start step once the node uses it
+        // (ADR-0160 step 4), so the node forks nothing for it.
+        let child = agora_platform::start_piped(&agora_platform::PipedStart {
+            program,
+            args: cfg.args.iter().map(Into::into).collect(),
+            env,
+            cwd: cfg.cwd.clone(),
+            sandbox: cfg.sandbox.clone(),
+        })?;
+        Self::attach_child(child, |stdout, pending, ignored, read, tx| {
             std::thread::Builder::new()
                 .name("agora-adapter-read".into())
                 .spawn(move || read_loop(stdout, &pending, &ignored, &read, &tx))
@@ -2196,6 +2179,7 @@ mod tests {
 
     use super::*;
     use std::io::Cursor;
+    use std::process::{Command, Stdio};
 
     /// A holder's control for tests: the process runs, and nothing is asked of it.
     struct Running;

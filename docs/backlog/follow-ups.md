@@ -37,8 +37,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora_platform::command`), and `detach`'s descriptor loop (one `close_range`). On Linux a node now starts the terminal agents it
   starts itself (confined ones always, unconfined ones when it has no holder) through `agora start-step` from its own image
   ([ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) option (c), steps 1 to 3, t-3343), which copies no
-  memory. What still forks: an adapter the node starts itself, confined or not (its close-on-exec and Landlock; ADR-0160 step 4), the
-  holder's own starts and its own start, a terminal start on macOS, and update/doctor's tests. A narrower `SPAWN_LOCK` would not
+  memory, and its adapters, confined or not, the same way (step 4). What still forks: the holder's own starts and its own start, a
+  terminal or adapter start on macOS, and update/doctor's tests. A narrower `SPAWN_LOCK` would not
   shorten a start's window, and the node starts agents one at a time under its supervisor's lock anyway; on Linux the lock is no
   longer taken for a terminal start, whose pair is now close-on-exec from its creation (t-3337: a program started meanwhile with
   `posix_spawn` no longer inherits it). `end_with_parent` would double the window in the node (about 15 ms median), so it stays out of

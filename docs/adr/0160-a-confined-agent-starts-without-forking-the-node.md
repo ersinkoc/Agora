@@ -201,3 +201,9 @@ Built under card t-3343 in steps of an hour or less, each reviewed; for 0.3.58.
   carries their near ends. `crates/agora/tests/start_step_piped.rs` compares both paths through the real binary, unconfined and
   confined: the starter's process group and session, the pipes and the starter's error, descriptors 0 to 2 only, the folder, the
   environment, `NoNewPrivs` and a refused write (seen failing with the step's ruleset left out).
+- **Step 4b, adapters through the step.** The adapter host (`agora-adapters`, an L3 adapter or an ACP agent) starts its program with
+  `agora_platform::start_piped`, so on Linux a node that runs `start_terminals_through_step` starts its adapters, confined or not,
+  through its own image as well, and nothing of the node's start path forks any more there. The host's own close-on-exec, Landlock
+  and console steps are gone from it: `start_piped` runs them on every system. `crates/agora/tests/node_start_step.rs` runs a real
+  node with the fake agent's adapter confined by its kind's line: the adapter is the node's own child, runs with `NoNewPrivs`, and
+  its agent becomes idle, before and after the program's file was replaced (seen failing with the step's pipes mode broken).
