@@ -511,6 +511,115 @@ hash, marks the head as streamed only when the hub agreed, and keeps each frame'
 `server/replica/tests.rs` `a_copy_proves_its_last_event_and_the_events_carry_the_head`, `standby_client/tests.rs`
 `a_copy_keeps_the_streamed_head_and_proves_its_last_event`.
 
+## Amendment E. Automatic takeover with three or more machines (step 5)
+
+Status: Accepted (the maintainer, 2026-12-06, to agent-191: "hepsine evet", every recommendation of t-3558's six questions)
+Date: 2026-12-06
+
+Planned by agent-188 (t-3558, [the plan](../reviews/2026-12-06-automatic-hub-takeover-plan.md)). Every recommendation was accepted, as
+listed in `docs/backlog/decisions.md` (3e0eb580f). It adds protocol fields, messages, an error code and a capability. The exact text is
+in [the schema supplement](../reviews/2026-12-06-auto-takeover-schema-supplement.md), which takes the maintainer's explicit OK before
+any `.proto` changes. Nothing is built before that, except test-only work. This amendment fills in section 4's automatic takeover
+within the six answers. Its three choices of how (the takeover part under a second signature, no takeover part in an automatic
+takeover's record, and 30 s more per candidate ahead) were agreed by agent-191 on 2026-12-06.
+
+**Build order.** The `.proto` step waits for two things: the real manual takeover and back of answer 1 (planned right after
+0.3.58), and a free schema slot (ADR-0161's comes first). Until then only test-only work, and work that needs no new field, is
+built.
+
+**What was decided (the answers).**
+1. **The gate.** First, one real standby is granted and one manual takeover and back runs on the real machines, with the maintainer
+   present. 2 to 6 are decided now so the schema is ready.
+2. **Who signs epoch n+1 unattended.** The candidate standby's own owner key (its terminal device key, as the manual takeover signs),
+   under an owner-signed auto-takeover grant.
+3. **The member list and its order**, which both majorities count, are kept in the hub record.
+4. **The vote** is a signed answer over UDP 7446, tagged with the group key, one per epoch.
+5. **Windows** votes but is no candidate until ADR-0077 signing is live. The SignPath settings are not set in the repository
+   (2026-12-06).
+6. **A hub that loses its majority** stops serving until the majority is back (`hub.lease_lapsed`). This is off by default and is
+   switched on by an owner-signed setting.
+
+**How it is built within them.**
+- **The grant and the list are one signed part of the record (answers 2, 3, 6).**
+  - `HubRecord` gains:
+    - `takeover_members`: the hub-capable machines other than the hub, in the owner's order, each marked as candidate or voter only;
+    - `auto_takeover_until_ms`: when the permission ends; answer 6's switch, and ADR section 4's "expires";
+    - `takeover_signature`: the same owner device's second signature, over `agora-hub-record-takeover-v1`, which covers the record's
+      own signed bytes, the list and the end.
+  - The record's first signature stays over `agora-hub-record-v1`, unchanged. A machine of an older build follows the record as
+    before, and knows nothing of automatic takeover.
+  - A record whose takeover part is missing, does not verify, or has ended means automatic takeover is off, on every machine. So
+    stripping that part only turns it off, never on.
+  - Listing a machine as a candidate in a record signed by the owner is the owner's grant for it (answer 2). Removing it is a new
+    serial without it. The end is checked on each machine's own clock: a permission of days, never an order between records (section
+    4's rule that order decides stays for the record itself).
+  - Only a machine that holds a standby grant in force (Amendment B), and states `hub.auto_takeover.v1`, may be listed. The hub
+    refuses a draft that lists another.
+  - At least two members, so three machines with the hub. A Windows machine may be listed only as voter only until ADR-0077 signing
+    is live (answer 5). The window and `agora hub record` show the list and the end.
+- **The majority.**
+  - The members plus the hub make `N`; a majority is `N / 2 + 1` (integer division).
+  - **The hub lease (answer 6).** While its record's takeover part is in force, the serving hub counts itself and every member whose
+    replication connection sent it a frame within the last 60 s, on its monotonic clock. Below a majority, it stops serving windows
+    and machines with `hub.lease_lapsed`, as a hub that stepped down does, but it serves again once a majority is back, unless a newer
+    epoch's proof came (then it stepped down for good, step 3).
+  - After its process was suspended (the clock check of ADR-0070), the hub counts again before it serves anything.
+  - Agents and nodes go on as with the hub off.
+- **A candidate.**
+  - It is a member marked as candidate whose own standby has not heard the hub for 90 s (no frame on its replication connection, by
+    its monotonic clock), whose copy is not fenced, and whose kept record is the one the list came in.
+  - It waits 30 s more for each candidate before it in the list. So the first reachable one asks first, and "the owner's list" is the
+    order. ADR section 4's tie-break by replicated position is not needed, since the list has no ties.
+  - It then sends a vote request to each member's addresses (its node's link host and the LAN, as `AGORA-FIND1` finds them) and counts
+    the answers. Its own vote counts once.
+  - With a majority, it runs the manual takeover of `--from-standby` unattended:
+    - the same refusals and the probe of the old hub (an answering old hub refuses);
+    - a record of epoch n+1 signed by its owner key;
+    - the votes it got audited with the takeover as `hub.takeover_auto[epoch=N]`.
+  - The new record carries **no** takeover part. After an automatic takeover, automatic takeover is off until the owner signs a list
+    again, so one owner sign-off allows one unattended takeover, never a chain.
+- **A vote (answer 4).**
+  - A member answers a request only when all of these hold:
+    - it names this machine's group (the tag) and the epoch this machine follows;
+    - it names a candidate of this machine's newest record, whose takeover part is in force;
+    - it carries the same record hash;
+    - this machine's own standby has not heard the hub for 90 s;
+    - this machine has not voted for another candidate at that epoch.
+  - The vote is kept on disk before the answer is sent, so a restart cannot vote twice. A machine answers the same candidate again
+    with the same vote.
+  - The answer is signed with the machine's node certificate key. The candidate checks it against the certificate it carries and the
+    serial and key hash its copy holds for that machine (`devices`). No new keys are needed.
+  - A member that is not a candidate (voter only, or Windows) still votes.
+  - Sizes and limits follow `AGORA-FIND1`:
+    - the request is padded to 1200 bytes, and the answer is never larger than the request;
+    - rate limits are per source and per machine, shared with FIND;
+    - a nonce answered once is not answered again (the last 4096);
+    - the answer goes only toward the source.
+  - A standby listens on UDP 7446 for vote requests only, and only while its machine is listed in a takeover part in force. This
+    narrows section 1's "listens on nothing" to that. On Windows the rule is the one section 8 creates for the hub's discovery port,
+    made at the "Allow this machine to take over" step. macOS asks for Local Network once.
+- **Why two hubs do not serve at once.**
+  - A minority hub has stepped down after 60 s, and a candidate starts after 90 s plus its votes.
+  - A machine votes once per epoch, so two candidates cannot both reach a majority of one list.
+  - Fencing by epoch stays the second line, for a VM paused past the margin (the known hole).
+
+**What stays.**
+- The takeover is still signed by an owner's own device: a candidate's terminal key. A machine without one cannot be a candidate.
+- No CA key moves (option E).
+- Nodes follow records exactly as in step 2. Nothing changes for them, since an automatic takeover's record is an ordinary one.
+- Two machines never take over automatically.
+- Windows ships as a candidate only after ADR-0077.
+
+**Threat model.**
+- T103 grows. A candidate holding an owner key enforces the conditions itself; it could already take over by hand. A vote is tagged,
+  nonce-bound, signed by an enrolled machine's key, given once per epoch, and counted only from the record's list.
+- A request reveals to someone on the LAN who sees it the epoch number, the candidate's node id and the record hash. The FIND tag
+  scheme keeps it from anyone without the group key: they get no answer.
+- Stated: a VM paused past the margin is caught by the epoch fencing, not the lease.
+
+**Tests.** The plan's drill A1 to A7 (`crates/agora/tests/takeover_auto_drill.rs`), the vote's refusals, the lease's count after a
+suspend, and golden fixtures for every new field and message. The real-machine check of answer 1 comes first.
+
 ## 9. Open questions, with the proposed answer
 1. **Automatic or manual takeover first?** Manual first (steps 1 to 4); automatic (step 5) only after the manual path has run for a release and only with three machines.
 2. **Who may promote?** An owner, signing from a device already trusted on that machine; never a member or viewer.

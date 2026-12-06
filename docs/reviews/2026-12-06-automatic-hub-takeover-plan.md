@@ -7,6 +7,10 @@ model T102, T103, T108 and T109, `crates/agora/tests/hub_takeover_partition.rs`,
 **Outcome: this step needs schema and maintainer decisions, so nothing of it is built yet.** The questions are in section 5, with a
 recommendation for each. Section 6 has one test-only step that needs neither, offered in case it is wanted meanwhile.
 
+**Decided (2026-12-06).** The maintainer accepted every recommendation ("hepsine evet"). The decision is
+[ADR-0086 Amendment E](../adr/0086-any-machine-can-be-the-hub-one-authoritative-hub-with-takeover.md), and its exact schema text is
+[the schema supplement](2026-12-06-auto-takeover-schema-supplement.md).
+
 ## 1. Where things stand
 
 - Built: step 1 export and import, step 2 the signed hub record, step 3 manual takeover with partition tests P1 to P6, and step 4
