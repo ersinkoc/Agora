@@ -521,6 +521,8 @@ async fn a_machine_is_paired_end_to_end_and_can_then_connect_with_its_certificat
         .contains_key("laptop"));
     let dir = std::env::temp_dir().join(format!("agora-pair-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    // Removed when the test ends (before, every run left it), after the sink and link below.
+    let _gone = Gone(dir.clone());
     let sink = Arc::new(agora_node::daemon::EventSink::open(&dir, "laptop").unwrap());
     sink.node_online("laptop");
     let _link = agora_node::uplink_client::spawn(
@@ -898,4 +900,13 @@ async fn a_party_in_the_middle_gets_a_different_number_than_the_owner_sees() {
         }))
         .await
         .unwrap();
+}
+
+/// Removes a folder when it drops: bound before what is started in the folder, so that has ended by then.
+struct Gone(std::path::PathBuf);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
