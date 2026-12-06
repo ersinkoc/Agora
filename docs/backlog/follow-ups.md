@@ -352,11 +352,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `TOGETHER_AT_MOST` to 16, or dial the record's addresses together with the link URL when all of them are this machine's.
   The desktop tunnel's own copy of the dial (`crates/agora-desktop-tunnel/src/lib.rs` `dial`, kept so the desktop shell does not
   link `agora-protocol`) is unchanged: a loopback name one address after the other, IPv4 first, with no bound and no race.
-- **The window is slower to be live when the nodes come back at once after a hub restart (t-3387, hub/window).** In
-  `e2e-hub-restart.mjs` on WHITE, "the window live in" was 3.7-5.6 s in several rounds once the nodes came back within about 2 s,
-  and about 1 s in the rounds of a control run of the binary from before t-3387 where the nodes came back 20 s later (1.8 and 3.1 s
-  in its rounds where they came back at once). Not measured further:
-  find whether the hub's work for two returning nodes holds the window's subscription back.
 - **A CA before a takeover already overwritten is not repaired (t-2260).** Before the fix, a node that pinned the same takeover
   record more than once (it pins at every offer, and `reconcile` may pin from a CA read before an offer) wrote the new CA over
   `ca.pem.before-<epoch>`. The fix stops new overwrites; a link folder that already holds the new CA there keeps failing the

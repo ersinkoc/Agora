@@ -5,7 +5,8 @@
 // Each round must be under LIMIT_MS (default 3000). ROUNDS sets how many (default 8). The time until the window no longer says
 // "Cannot reach your Agora" or "Connecting" is printed too. DIAG=1 (Linux, needs `ss`) also prints when each process reconnected. Only
 // shells are used; see browser-harness.mjs for prerequisites.
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 
@@ -14,12 +15,13 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const rounds = Number(process.env.ROUNDS ?? 8);
 const limit = Number(process.env.LIMIT_MS ?? 3000);
+const execFileP = promisify(execFile);
 const downs = (process.env.HUB_DOWN_MS ?? '0,1000,3000,6000,10000,16000,20000,2000').split(',').map(Number);
 
 let stack;
 try {
   stack = await startStack({ hostname: 'laptop-host' });
-  const { page, run, proj, work, env, origin } = stack;
+  const { page, bin, proj, work, env, origin } = stack;
   const clone = join(work, 'desktop-proj');
   execFileSync('git', ['clone', '-q', proj, clone], { env });
   const desktop = await stack.addNode({ id: 'desktop', hostname: 'desktop-host', project: clone });
@@ -28,11 +30,15 @@ try {
   // How many running agents the window lists for a machine (data-agent-row marks a running agent's row wherever the grouping puts it; interrupted ones are excluded).
   const count = machine => page.evaluate(m => [...document.querySelectorAll(`aside section[data-machine-id="${m}"] button[data-agent-row]`)]
     .filter(b => !b.closest('[role=group]')).length, machine);
+  // When the window first lists `n` running agents for `machine`, by the page's own clock (null: never within the timeout).
   const shown = (machine, n) => page.waitForFunction(([m, k]) => [...document.querySelectorAll(`aside section[data-machine-id="${m}"] button[data-agent-row]`)]
-    .filter(b => !b.closest('[role=group]')).length >= k, [machine, n], { timeout: 60000, polling: 50 }).then(() => true, () => false);
+    .filter(b => !b.closest('[role=group]')).length >= k && Date.now(), [machine, n], { timeout: 60000, polling: 50 })
+    .then(h => h.jsonValue(), () => null);
   const machines = [
-    { id: 'laptop', start: () => run(['agent', 'start', 'shell', '--cwd', proj]) },
-    { id: 'desktop', start: () => desktop.run(['agent', 'start', 'shell', '--cwd', clone]) },
+    // Started without blocking this script (t-3489): a synchronous start held up its clock and the browser's waits behind it, so
+    // the window looked 3-5 s late on Windows, where a start takes longer.
+    { id: 'laptop', start: () => execFileP(bin, ['agent', 'start', 'shell', '--cwd', proj], { env }).then(r => r.stdout, () => '') },
+    { id: 'desktop', start: () => execFileP(bin, ['agent', 'start', 'shell', '--cwd', clone], { env: desktop.env }).then(r => r.stdout, () => '') },
   ];
   const times = { laptop: [], desktop: [] };
   for (let r = 0; r < rounds; r++) {
@@ -50,12 +56,13 @@ try {
       for (const m of out.matchAll(/\(\("([^"]+)",pid=(\d+)/g)) if (!firsts.has(m[2])) firsts.set(m[2], `${m[1]}:${m[2]}@${Date.now() - up}`);
     }, 20) : undefined;
     // The window's own link, timed on its own: when it no longer says the hub is unreachable or that it is connecting.
-    const banner = page.waitForFunction(() => !/Cannot reach your Agora|Connecting to your Agora/.test(document.body.innerText), null, { timeout: 60000, polling: 50 })
-      .then(() => Date.now() - up, () => -1);
+    const banner = page.waitForFunction(() => !/Cannot reach your Agora|Connecting to your Agora/.test(document.body.innerText) && Date.now(), null, { timeout: 60000, polling: 50 })
+      .then(h => h.jsonValue()).then(at => at - up, () => -1);
     // Both agents start at once; each is timed from the hub's start to when the window shows it.
     const seen = await Promise.all(machines.map(async (m, i) => {
-      if (!m.start().match(/agent-\d+/)) return -1;
-      return (await shown(m.id, before[i] + 1)) ? Date.now() - up : -1;
+      if (!(await m.start()).match(/agent-\d+/)) return -1;
+      const at = await shown(m.id, before[i] + 1);
+      return at ? at - up : -1;
     }));
     machines.forEach((m, i) => times[m.id].push(seen[i]));
     const live = await banner;
