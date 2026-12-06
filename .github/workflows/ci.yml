@@ -264,11 +264,10 @@ jobs:
         run: node scripts/e2e-pane-composer.mjs
         timeout-minutes: 5
       # The screens are compared in the pinned container the baselines are made in (scripts/visual/Dockerfile: its fonts, fontconfig and
-      # Chromium), so a difference here is a difference: this runner's own fonts made every screen differ by 0.5-10.6 %. Informational
-      # for its first by-hand run (t-3145); it becomes the gate once a run here has matched every screen.
-      - name: Screens against their baselines in the pinned container, informational for its first run (scripts/visual-regression-docker.mjs)
+      # Chromium), so a difference here is a difference: this runner's own fonts made every screen differ by 0.5-10.6 %. A gate since run
+      # 47638268517 matched all 26 screens here at 0 pixels (t-3145); docs/screenshots/README.md says how baselines are made.
+      - name: Screens against their baselines in the pinned container (scripts/visual-regression-docker.mjs)
         id: visual
-        continue-on-error: true
         run: node scripts/visual-regression-docker.mjs
         timeout-minutes: 20
       - name: Keep the visual differences

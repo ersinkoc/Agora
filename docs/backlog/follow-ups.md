@@ -140,9 +140,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   rows than the box shows is drawn with `↑ N more` in the box's top rule, so `input_box` never sees it whole and no Enter is sent: a
   790-character text at 80x24, and Helper's own 474 characters at 50x24 (Claude Code 2.1.337). Options: type such a text so that the
   kind folds it, or keep first messages under what the pane can show; neither is built.
-- **The visual regression only reports in the by-hand CI** (2026-12-01): ubuntu-latest's fonts differ from the baseline machine's, so
-  every screen differs there; the CI step is `continue-on-error` and keeps `apps/web/visual/diff`, and `scripts/local-ci.sh` on the
-  baseline machine is the gate. To make CI a gate again, give the runner the same font set and Chromium flags and prove it green once.
 - **Old project ids that held a remote's query** (G008, t-575, 2026-12-01): until 26e6aa54's release, a remote with a token in its query
   (`?private_token=…`) made it part of the project id, which reached the hub, its append-only event log and every window. Entries
   written before keep the old id and there is no scrub; the changelog tells the owner to revoke such a token. Whether the hub should
