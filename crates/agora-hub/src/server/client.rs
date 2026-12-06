@@ -620,8 +620,9 @@ fn fitted_window_snapshot(
         fields: None,
         // ADR-0049 Amendment B addendum: only a scoped window's cut has it set.
         owner_redacted: t.owner_hidden,
-        // ADR-0156 slice 3 (t-3205): carried from the hub board's build step (S8).
-        checkpoint: None,
+        // ADR-0156 slice 3 (t-3205 S8): the holder's checkpoint on the shared board, at the row's claim revision; a scoped window's
+        // cut never has it (`Scope::redact_task`).
+        checkpoint: t.checkpoint.clone(),
         last_transfer: None,
         // ADR-0156 slice 3 (t-3205 S6b): a node board's only; the shared board's hand-on comes with S8.
         claim_revision: 0,
@@ -2228,6 +2229,63 @@ mod local_board_snapshot_tests {
         overflow.clear();
         fit_local_boards(&elsewhere, 9, &mut room(), &mut snapshot, &mut overflow);
         assert!(card(&snapshot).is_none() && overflow.is_empty());
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S8): a shared board's card carries its holder's checkpoint in the owner's snapshot; a window granted
+    /// the project sees the card but never the checkpoint.
+    #[test]
+    fn a_shared_boards_card_carries_its_checkpoint_to_the_owner_only() {
+        let mut view = View::default();
+        view.checkouts
+            .insert("a".into(), ("a".into(), "p".into(), "/project".into()));
+        let hub = |seq: u64, body: Body| v1::Event {
+            producer_id: crate::ca::RESERVED_HUB_ID.into(),
+            seq,
+            body: Some(body),
+            ..Default::default()
+        };
+        view.apply(&hub(
+            4,
+            Body::TaskChanged(v1::TaskChanged {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                title: "Parser".into(),
+                claimed_by_agent_id: "a/x".into(),
+                ..Default::default()
+            }),
+        ));
+        let checkpoint = v1::TaskCheckpoint {
+            summary: "parser done".into(),
+            branch: "work".into(),
+            claim_revision: 4,
+            holder_agent_id: "a/x".into(),
+            ..Default::default()
+        };
+        view.apply(&hub(
+            5,
+            Body::TaskCheckpointChanged(v1::TaskCheckpointChanged {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                checkpoint: Some(checkpoint.clone()),
+            }),
+        ));
+        let card = |snapshot: &v1::Snapshot| {
+            snapshot
+                .tasks
+                .iter()
+                .find(|t| t.local_board_node_id.is_empty() && t.task_id == "t-1")
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(card(&snapshot_of(&view, 9)).checkpoint, Some(checkpoint));
+        let granted = crate::scope::Scope::from_view(["a/p".into()].into(), &view)
+            .with_shared_boards()
+            .filter_view(&view);
+        let seen = card(&snapshot_of(&granted, 9));
+        assert_eq!(
+            (seen.claimed_by_agent_id.as_str(), seen.checkpoint),
+            ("a/x", None)
+        );
     }
 
     /// ADR-0156 slice 3 (t-3205 S6b): a node board's card carries its claim revision in a window's snapshot, inline and as the board's
