@@ -576,7 +576,7 @@ impl Grants {
         }
         if !self
             .approvals
-            .verify_device(&a.device_id, &msg, &a.signature)
+            .check_device(&a.device_id, &msg, &a.signature)
         {
             return Err(bad());
         }
@@ -595,7 +595,9 @@ impl Grants {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "directory"));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
-            .map_err(|_| bad())
+            .map_err(|_| bad())?;
+        self.approvals.renew_use(&a.device_id);
+        Ok(())
     }
 
     /// ADR-0134 decision 4 (M3.10): checks an `AgentAccounts` the hub routed here: a device this node trusts signed exactly it (over
@@ -727,7 +729,7 @@ impl Grants {
         );
         if !self
             .approvals
-            .verify_device(&a.device_id, &msg, &a.signature)
+            .check_device(&a.device_id, &msg, &a.signature)
         {
             return Err(bad());
         }
@@ -746,7 +748,9 @@ impl Grants {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", action));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
-            .map_err(|_| bad())
+            .map_err(|_| bad())?;
+        self.approvals.renew_use(&a.device_id);
+        Ok(())
     }
 
     /// ADR-0064 decision 3: checks a `WorkspacesList` or `WorkspacesClean` the hub routed here: a device this node trusts signed
@@ -804,7 +808,7 @@ impl Grants {
         };
         if !self
             .approvals
-            .verify_device(&a.device_id, &msg, &a.signature)
+            .check_device(&a.device_id, &msg, &a.signature)
         {
             return Err(bad());
         }
@@ -813,7 +817,9 @@ impl Grants {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "workspaces"));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
-            .map_err(|_| bad())
+            .map_err(|_| bad())?;
+        self.approvals.renew_use(&a.device_id);
+        Ok(())
     }
 
     /// ADR-0142 item 4: checks an `AgentInstall` the hub routed here: a device this node trusts signed exactly it (`agent-install-v1`:
@@ -854,7 +860,7 @@ impl Grants {
         );
         if !self
             .approvals
-            .verify_device(&a.device_id, &msg, &a.signature)
+            .check_device(&a.device_id, &msg, &a.signature)
         {
             return Err(bad("signature"));
         }
@@ -863,7 +869,9 @@ impl Grants {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "agent_install"));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
-            .map_err(|_| bad("nonce"))
+            .map_err(|_| bad("nonce"))?;
+        self.approvals.renew_use(&a.device_id);
+        Ok(())
     }
 
     /// ADR-0019 Amendment A decision 4 (t-601): checks a `NodeUpdate` the hub routed here: a device this node trusts signed exactly it
@@ -912,7 +920,7 @@ impl Grants {
         );
         if !self
             .approvals
-            .verify_device(&u.signer_device_id, &msg, &u.signature)
+            .check_device(&u.signer_device_id, &msg, &u.signature)
         {
             return Err(bad());
         }
@@ -921,7 +929,9 @@ impl Grants {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "node_update"));
         }
         self.spend_nonce(&u.signer_device_id, &u.nonce, u.expires_at_ms, now)
-            .map_err(|_| bad())
+            .map_err(|_| bad())?;
+        self.approvals.renew_use(&u.signer_device_id);
+        Ok(())
     }
 
     /// ADR-0156 slice 1 (t-2154): checks a quota group the hub routed here (`group` is `Some` for a `QuotaGroupSet`, `None` for a
@@ -1130,7 +1140,7 @@ impl Grants {
         );
         if !self
             .approvals
-            .verify_device(&a.device_id, &msg, &a.signature)
+            .check_device(&a.device_id, &msg, &a.signature)
         {
             return Err(bad());
         }
@@ -1140,6 +1150,7 @@ impl Grants {
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
             .map_err(|_| bad())?;
+        self.approvals.renew_use(&a.device_id);
         Ok(a.device_id.clone())
     }
 
@@ -1177,7 +1188,7 @@ impl Grants {
         );
         if !self
             .approvals
-            .verify_device(&a.device_id, &msg, &a.signature)
+            .check_device(&a.device_id, &msg, &a.signature)
         {
             return Err(bad());
         }
@@ -1186,7 +1197,9 @@ impl Grants {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "agent_sign_in"));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
-            .map_err(|_| bad())
+            .map_err(|_| bad())?;
+        self.approvals.renew_use(&a.device_id);
+        Ok(())
     }
 
     /// Records a signed action's nonce as used until `expires_at_ms`, in memory and (when the node has one) in the nonce file, so a
@@ -1251,7 +1264,7 @@ impl Grants {
         );
         let Some((checked, term)) =
             self.approvals
-                .verify_device_term(&g.signer_device_id, &message, &g.signature)
+                .check_device_term(&g.signer_device_id, &message, &g.signature)
         else {
             return Err(bad());
         };
@@ -1292,6 +1305,8 @@ impl Grants {
             until: term.until,
             checked,
         });
+        drop(st);
+        self.approvals.renew_use(&g.signer_device_id);
         Ok(())
     }
 
@@ -1578,6 +1593,92 @@ mod tests {
         assert_eq!(restricted, Err(forbidden));
         assert_eq!(implied, Ok(()));
         assert_eq!(allowed, Ok(()), "a refusal must leave the nonce available");
+    }
+
+    /// t-3542: a signed action refused because its device is limited renews nothing: an endorsed device's trust runs on from a use
+    /// (ADR-0061), and a refused request is not one. The same request from the same device, unlimited, renews it.
+    #[test]
+    fn a_limited_devices_refused_action_does_not_renew_its_trust() {
+        use ring::rand::SystemRandom;
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+
+        let rng = SystemRandom::new();
+        let algorithm = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let key = EcdsaKeyPair::generate_pkcs8(algorithm, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(algorithm, key.as_ref(), &rng).unwrap();
+        let h: String = key
+            .public_key()
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let dir = std::env::temp_dir().join(format!("agora-limited-renew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        // dev-1, endorsed by dev-0, trusted for 10 more days: a use renews it to 90.
+        let end = now_ms() + 10 * 24 * HOUR;
+        std::fs::write(
+            &file,
+            format!("dev-0 {h}\ndev-1 {h} since=1 expires={end} via=dev-0\n"),
+        )
+        .unwrap();
+        let expires = || {
+            crate::device_trust::read_entries(&file)
+                .0
+                .into_iter()
+                .find(|e| e.id == "dev-1")
+                .and_then(|e| e.expires_ms)
+        };
+        let list = |nonce: &str| {
+            let expiry = NOW + 1000;
+            let msg = crate::directory::signed_message(
+                "node-a",
+                "workspaces",
+                "",
+                "",
+                "",
+                false,
+                false,
+                nonce,
+                expiry,
+            );
+            Cmd::WorkspacesList(v1::WorkspacesList {
+                authorization: Some(v1::DirectoryAuthorization {
+                    device_id: "dev-1".into(),
+                    nonce: nonce.into(),
+                    expires_at_ms: expiry,
+                    signature: sign(&msg),
+                }),
+            })
+        };
+        let trust = Arc::new(crate::device_trust::DeviceTrust::new("node-a", &file));
+        let limited = grants(&[]).with_limits(Arc::new(crate::limits::DeviceLimits::new(
+            [("dev-1".into(), ["p".into()].into())].into(),
+        )));
+        limited.approvals.set_device_trust(Arc::clone(&trust));
+        let refused = limited.workspaces_action(&list(&"1".repeat(32)), NOW);
+        let after_refusal = expires();
+        let unlimited = grants(&[]);
+        unlimited.approvals.set_device_trust(trust);
+        let allowed = unlimited.workspaces_action(&list(&"2".repeat(32)), NOW);
+        let after_use = expires();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(
+            refused,
+            Err(Error::new(ErrorCode::AuthForbidden).with("action", "workspaces"))
+        );
+        assert_eq!(
+            after_refusal,
+            Some(end),
+            "a refused request renewed the device"
+        );
+        assert_eq!(allowed, Ok(()));
+        assert!(
+            after_use.is_some_and(|e| e > end),
+            "a use renews the device"
+        );
     }
 
     /// t-2937: a folder signature outside its time window (a browser clock far off) is refused as expired, not as an untrusted device,

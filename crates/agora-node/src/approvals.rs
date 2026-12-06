@@ -1709,14 +1709,16 @@ impl NodeApprovals {
             .is_some()
     }
 
-    pub(crate) fn verify_project_device(
+    /// Does `device` vouch for `message` and may it act in `project` (ADR-0049)? A check, not a use, as [`Self::check_device`]: the
+    /// caller renews the device with [`Self::renew_use`] once it accepts the request (t-3542).
+    pub(crate) fn check_project_device(
         &self,
         device: &str,
         project: &str,
         message: &[u8],
         signature: &[u8],
     ) -> bool {
-        self.verify_device(device, message, signature)
+        self.check_device(device, message, signature)
             && self
                 .limits
                 .lock()
@@ -1739,6 +1741,30 @@ impl NodeApprovals {
             self.used(device_id);
         }
         verdict
+    }
+
+    /// Like [`Self::verify_device_term`] (the trust file read first, so a device the owner just removed reads as untrusted), but a
+    /// check, not a use: nothing is renewed. A caller that may still refuse the request calls [`Self::renew_use`] once it accepts it,
+    /// so a refused request renews nothing (t-3542).
+    pub fn check_device_term(
+        &self,
+        device_id: &str,
+        message: &[u8],
+        signature: &[u8],
+    ) -> Option<(u64, Term)> {
+        self.reload_trust_if_changed();
+        self.q().verify_term(device_id, message, signature)
+    }
+
+    /// [`Self::check_device_term`]'s yes or no.
+    pub fn check_device(&self, device_id: &str, message: &[u8], signature: &[u8]) -> bool {
+        self.check_device_term(device_id, message, signature)
+            .is_some()
+    }
+
+    /// A request [`Self::check_device`] verified was accepted: that is a use, so an endorsed device's trust is renewed (ADR-0061).
+    pub fn renew_use(&self, device_id: &str) {
+        self.used(device_id);
     }
 
     /// The trust generation now: it moves whenever the trusted devices change (the file is read again when it changed, so a device

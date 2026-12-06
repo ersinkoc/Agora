@@ -166,7 +166,7 @@ impl Preparer {
             {
                 return Err(expired());
             }
-            if !approvals.verify_project_device(
+            if !approvals.check_project_device(
                 &decision.device_id,
                 &action.project_id,
                 &message,
@@ -242,6 +242,8 @@ impl Preparer {
             return Err(invalid("provider_revision"));
         }
         authorized()?;
+        // t-3542: accepted only now, so only now a use that renews the device's trust; a decision refused above renews nothing.
+        approvals.renew_use(&decision.device_id);
         let attempt = Attempt {
             action: decision.action_id.clone(),
             project: action.project_id.clone(),
@@ -1190,6 +1192,30 @@ mod tests {
             "node",
             Box::new(DeviceKey(signer.public_key().as_ref().to_vec())),
         );
+        // t-3542: "allowed" is endorsed for 10 more days; only an accepted decision renews it.
+        let trusted = data.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let key: String = signer
+            .public_key()
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let end = crate::daemon::now_ms() + 10 * 24 * 3_600_000;
+        std::fs::write(
+            &trusted,
+            format!("owner {key}\nallowed {key} since=1 expires={end} via=owner\n"),
+        )
+        .unwrap();
+        approvals.set_device_trust(Arc::new(crate::device_trust::DeviceTrust::new(
+            "node", &trusted,
+        )));
+        let trust_ends = || {
+            crate::device_trust::read_entries(&trusted)
+                .0
+                .into_iter()
+                .find(|e| e.id == "allowed")
+                .and_then(|e| e.expires_ms)
+        };
         let sha = "0123456789abcdef0123456789abcdef01234567";
         let prepared_template = GitHubPreparedAction {
             project_id: "project".into(),
@@ -1302,6 +1328,11 @@ mod tests {
                 .code,
             ErrorCode::ApprovalSignatureInvalid
         );
+        assert_eq!(
+            trust_ends(),
+            Some(end),
+            "a refused decision renewed the device"
+        );
         approvals.set_limits(Arc::new(crate::limits::DeviceLimits::default()));
         configuration(false);
         assert_eq!(
@@ -1309,6 +1340,11 @@ mod tests {
                 .unwrap_err()
                 .code,
             ErrorCode::NodePolicyDenied
+        );
+        assert_eq!(
+            trust_ends(),
+            Some(end),
+            "a refused decision renewed the device"
         );
         configuration(true);
         let changed = Fake {
@@ -1321,6 +1357,11 @@ mod tests {
             invalid("provider_revision")
         );
         assert!(!journal.exists());
+        assert_eq!(
+            trust_ends(),
+            Some(end),
+            "a refused decision renewed the device"
+        );
         let overlap = || {
             // A second client arrives while the first provider call still owns the delivery slot.
             let racing = Fake {
@@ -1348,6 +1389,10 @@ mod tests {
             .unwrap();
         assert_eq!(unknown.state(), GitHubDeliveryState::Unknown);
         assert_eq!(api.writes.get(), 1);
+        assert!(
+            trust_ends().is_some_and(|e| e > end),
+            "an accepted decision renews the device"
+        );
         assert_eq!(
             prepare()
                 .execute_with("node", &request, &approvals, &api, no_token)
