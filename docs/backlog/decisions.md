@@ -7,6 +7,12 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
+To be written as an amendment (2026-12-06, t-3535, [status](../reviews/2026-12-06-m6-2-detection-status.md)): ADR-0117 decision 6
+(signed detection-rule updates) opens its list with raw Ed25519 under an owner-pinned `rules-root-key`; ADR-0142 Amendment B since
+signs the first-party agent list with the release key through sshsig under its own namespace, shipped in the release. (A) the rule
+list follows Amendment B (namespace `agora-detection-rules`); (B) build decision 6 as written. Recommendation: A. Unblocks:
+ADR-0117 step 6; nothing is built before it.
+
 Waiting (2026-12-06), deferred by the maintainer ("şimdilik beklet bakalım"):
 - Replication sends only the changed rows ([the text](../reviews/2026-12-06-replica-settings-delta-schema-supplement.md), sha256
   d629e509adf7f502a083e324f4943df3ed79185d743335a98baa41b8487aea2b, t-3448): `ReplicaTable` delta 10, deleted 11, base_digest 12 and
@@ -97,6 +103,10 @@ Recorded here until each is built or closed in its own line:
   "A click on the desktop app's notification is still to be seen working on macOS".
 - **M2.12 Code signing**: SignPath for Windows and an Apple Developer ID for macOS (accounts in the maintainer's name). Unblocks:
   M4.2 signed releases and installs with no warnings, the desktop app's notarization.
+- **M6.2 detection captures** (ADR-0117 steps 2 to 5, [status](../reviews/2026-12-06-m6-2-detection-status.md)): with real Claude Code
+  and Codex in Agora's own terminal, a timed capture of a turn with tool calls and of a permission dialog answered (for the
+  `[detection]` values 300 and 800 ms), the transcript viewer and the model picker on screen (for hold rules), and whether either sends
+  OSC 9;4 (for the progress region). Unblocks: the timing gate, hold rules and anchors in the shipped manifests, and step 5.
 - **M1.2 Real agents**: fixture screens from dedicated accounts for the kinds still missing (WrongStack, Gemini CLI, OpenCode, ...) and
   one kanban dispatch with real Claude Code and Codex. Unblocks: M6.1, detection for those kinds.
 - **M4.1** name, logo and domain; **M4.3** a native read of the Turkish locale (start with the 42 keys the English pass changed: `grep -n "t-935: changed" locales/tr/*.ftl`); **M4.4** first-run measured with people; **M4.5** a
