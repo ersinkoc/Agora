@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { agoShort } from '../net/time';
 import { clipText, type OfficeChange } from './changes';
+import type { UiState } from '../model';
 import type { OfficeSelection } from './model';
 
 /** How long ago a change was: "just now" under a minute (t-2949: never "0 sec"). */
@@ -12,13 +13,15 @@ export function changeAgo(atMs: number, now: number): string {
 }
 
 // "Just now" (t-2535): the last few things that changed, from rows the window already holds. A task's title, an agent's name and a
-// message are untrusted text; the words for a state or a column come from Fluent.
-export function ChangeList({ changes, names, locations, now, onVisit, limit = 4 }: {
+// message are untrusted text; the words for a state or a column come from Fluent. Office round 5: a state's row says what the agent does
+// in it (`doing`, the line its desk tag says, untrusted too) while that state is still its own: "Working · Fix the login · 3 min".
+export function ChangeList({ changes, names, locations, now, onVisit, doing, limit = 4 }: {
   changes: readonly OfficeChange[];
   names: ReadonlyMap<string, string>;
   locations: ReadonlyMap<string, OfficeSelection>;
   now: number;
   onVisit: (location: OfficeSelection) => void;
+  doing?: (agentId: string, state: UiState) => string | undefined;
   limit?: number;
 }) {
   const shown = changes.slice(0, Math.max(0, limit));
@@ -40,9 +43,12 @@ export function ChangeList({ changes, names, locations, now, onVisit, limit = 4 
             : <span dir="auto">{visible(name || t('state-unknown'))}</span>;
         const what = change.kind === 'task' ? [name, t(`office-task-${change.status ?? 'open'}`)]
           : change.kind === 'message' ? [clipText(visible(change.text ?? ''), 80)]
-            : [t(change.kind === 'approval' ? 'state-needs-you' : `state-${state}`)];
-        const note = [...what, when].filter(Boolean).join(' · ');
-        const body = <>{icon}<span>{main}<small>{note}</small></span>{location && <Icon name="chevron" />}</>;
+            : change.kind === 'approval' ? [t('state-needs-you')]
+              : [t(`state-${state}`), change.agentId && doing ? visible(doing(change.agentId, state) ?? '') : undefined];
+        // The time stays whole: when the line wraps, `· 3 min` moves to the next line as one piece.
+        const note = what.filter(Boolean).join(' · ');
+        const body = <>{icon}<span>{main}<small>{note}{when && <>{note && ' '}<span className="office-change-when">{note ? `· ${when}` : when}</span></>}</small></span>
+          {location && <Icon name="chevron" />}</>;
         return <li key={change.key}>
           {location ? <button type="button" className="office-row" onClick={() => onVisit(location)}>{body}</button>
             : <div className="office-row">{body}</div>}

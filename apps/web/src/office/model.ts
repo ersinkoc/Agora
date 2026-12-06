@@ -321,3 +321,17 @@ export function agentDoing(
   if (!line) return undefined;
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
+
+/** Office round 5: what a "Just now" row about an agent's state says the agent does, the line its desk tag says (its task, or an ACP
+ *  agent's last words), while that state is still its own and its machine is reached. None for a state it has left, an agent that
+ *  needs you (its request says what it asks) or one the plan does not place. */
+export function stateDoing(
+  buildings: readonly OfficeBuilding[], location: OfficeSelection | undefined, state: UiState | undefined,
+  tile?: Pick<AgentTileModel, 'terminal' | 'preview'>, max = 60,
+): string | undefined {
+  if (!location?.agent || !state || state === 'needs-you') return undefined;
+  const building = buildings.find((entry) => entry.id === location.machine);
+  const floor = building?.online ? building.floors.find((entry) => entry.id === location.floor) : undefined;
+  const agent = floor?.agents.find((entry) => entry.id === location.agent);
+  return floor && agent && agent.state === state ? agentDoing(agent, floor.tasks, tile, max) : undefined;
+}

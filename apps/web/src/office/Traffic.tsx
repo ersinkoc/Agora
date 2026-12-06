@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
+import type { UiState } from '../model';
 import type { MessageModel } from '../net/view';
 import type { OfficePlace } from './directory';
 import { officeMessageKey, type OfficeActivity, type OfficeSelection } from './model';
@@ -9,7 +10,7 @@ import { ChangeList } from './ChangeList';
 import type { OfficeChange } from './changes';
 import { messageWhere } from './trafficModel';
 
-export function Traffic({ messages, agents, routes, selection, route, changes = [], names = new Map(), now = Date.now(), onVisit, onRoute }: {
+export function Traffic({ messages, agents, routes, selection, route, changes = [], names = new Map(), now = Date.now(), onVisit, onRoute, doing }: {
   messages: readonly MessageModel[];
   agents: ReadonlyMap<string, OfficePlace>;
   routes: ReadonlyMap<string, OfficeActivity>;
@@ -18,6 +19,7 @@ export function Traffic({ messages, agents, routes, selection, route, changes = 
   changes?: readonly OfficeChange[];
   names?: ReadonlyMap<string, string>;
   now?: number;
+  doing?: (agentId: string, state: UiState) => string | undefined;
   onVisit: (location: OfficeSelection) => void;
   onRoute: (route?: OfficeActivity) => void;
 }) {
@@ -34,7 +36,7 @@ export function Traffic({ messages, agents, routes, selection, route, changes = 
 
   const locations = new Map([...agents].map(([id, place]) => [id, place.location] as const));
   return <>
-    <ChangeList changes={changes} names={names} locations={locations} now={now} onVisit={onVisit} limit={4} />
+    <ChangeList changes={changes} names={names} locations={locations} now={now} onVisit={onVisit} doing={doing} limit={4} />
     <section className="office-section">
     <div className="office-section-heading">
       <h3>{t('office-recent')}</h3>

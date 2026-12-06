@@ -198,6 +198,8 @@
 .office-row:hover, .office-row[aria-pressed='true'] { border-color: var(--accent); }
 .office-row > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .office-row small { display: block; color: var(--text-muted); font-size: var(--text-12); }
+/* Office round 5: a "Just now" row's time wraps as one piece. */
+.office-change-when { white-space: nowrap; }
 .office-numeric { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .office-agent-meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 /* t-2950: a request answered in the Office is the window's own card; under a "Needs you" row it opens in place. */

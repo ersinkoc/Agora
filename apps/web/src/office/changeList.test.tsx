@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
-import { MessageRoute, routeNameParts } from './ChangeList';
+import { ChangeList, MessageRoute, routeNameParts } from './ChangeList';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -27,6 +27,31 @@ describe('a message route on one line', () => {
     expect(route.querySelector('.sr-only')?.textContent).toBe('acp-chat · mint → acp-chat · amber');
     expect([...route.querySelectorAll('.office-route-tail')].map((x) => x.textContent)).toEqual(['· mint', '· amber']);
     expect(route.querySelector('.office-route-names')?.getAttribute('aria-hidden')).toBe('true');
+    act(() => root.unmount());
+  });
+});
+
+// Office round 5: a state's row in "Just now" says what the agent does in it, as its desk tag does.
+describe('a state row in "Just now"', () => {
+  it("says what the agent does after its state, and nothing more when it does nothing the window knows", () => {
+    setLanguage('en');
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const now = 1_000_000;
+    const changes = [
+      { key: 'a', kind: 'state' as const, atMs: now - 10_000, agentId: 'm/a', state: 'working' as const },
+      { key: 'b', kind: 'state' as const, atMs: now - 10_000, agentId: 'm/b', state: 'idle' as const },
+    ];
+    const names = new Map([['m/a', 'shell · mint'], ['m/b', 'shell · rose']]);
+    const asked: string[] = [];
+    const doing = (id: string, state: string) => { asked.push(`${id}:${state}`); return id === 'm/a' ? 'Fix the login' : undefined; };
+    act(() => root.render(<ChangeList changes={changes} names={names} locations={new Map()} now={now} onVisit={() => {}} doing={doing} />));
+    expect([...host.querySelectorAll('.office-row small')].map((x) => x.textContent)).toEqual(['Working · Fix the login · just now', 'Idle · just now']);
+    expect(asked).toEqual(['m/a:working', 'm/b:idle']);
+    // The time is one piece that wraps whole.
+    expect([...host.querySelectorAll('.office-change-when')].map((x) => x.textContent)).toEqual(['· just now', '· just now']);
+    act(() => root.render(<ChangeList changes={changes} names={names} locations={new Map()} now={now} onVisit={() => {}} />));
+    expect(host.querySelector('.office-row small')?.textContent).toBe('Working · just now');
     act(() => root.unmount());
   });
 });

@@ -11,9 +11,10 @@ import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
 import { boardKey as projectBoardKey, messageFor, type ApprovalModel } from '../net/view';
 import { agoShort } from '../net/time';
+import type { UiState } from '../model';
 import { attentionList } from '../net/fleet';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
-import { agentDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
+import { agentDoing, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
@@ -330,6 +331,8 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     if (onBreak(entry, true)) return t('office-on-break');
     return undefined;
   };
+  // Office round 5: a "Just now" row about an agent's state says what it does in it, its desk tag's line, while that state is still its own.
+  const feedDoing = (agentId: string, state: UiState) => stateDoing(buildings, agents.get(agentId)?.location, state, tiles.get(agentId));
   // Since when an agent's requests have waited: the first one's own time when the window knows it, else when it began to need you.
   const askedSince = (id: string) => firstAskedAt(asking.get(id) ?? []) ?? tiles.get(id)?.since;
   const doing = (entry: OfficeAgent, waited = true) => {
@@ -688,13 +691,13 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
               const first = asking.get(agentId)?.[0];
               return { words: first && t(`office-asks-${askKind(first)}`), waited: needsWaited(askedSince(agentId), now) };
             }}
-            requestIds={(agentId) => asking.get(agentId)?.map((approval) => approval.id) ?? []}
+            doing={feedDoing} requestIds={(agentId) => asking.get(agentId)?.map((approval) => approval.id) ?? []}
             answering={answering} onAnswering={setAnswering} onHandOff={onHandOff} notice={askNotice} canAnswer={!!onResolve} footer={githubRow} onProject={(id) => {
               setProjectId(id);
               setRouteKey(undefined);
             }} onVisit={visit} onRoute={unavailable ? undefined : showRoute} onBoard={openProjectBoard} />
           : pane === 'traffic' ? <Traffic messages={messages} agents={agents} routes={unavailable ? new Map() : routes}
-            selection={selection} route={route} changes={changes} names={names} now={now} onVisit={visit} onRoute={showRoute} /> :
+            selection={selection} route={route} changes={changes} names={names} now={now} doing={feedDoing} onVisit={visit} onRoute={showRoute} /> :
           <PlaceSearch places={places} onVisit={visit}>
             <div className="office-nav">
               <label>

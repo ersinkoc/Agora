@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { needsPanel } from '../net/needsPanel';
 import { agoShort } from '../net/time';
+import type { UiState } from '../model';
 import type { OfficeActivity, OfficeSelection } from './model';
 import { ChangeList } from './ChangeList';
 import type { OfficeChange } from './changes';
@@ -12,7 +13,7 @@ import type { campusOverview, campusProjects } from './overview';
 type Overview = ReturnType<typeof campusOverview>;
 type Projects = ReturnType<typeof campusProjects>;
 
-export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, sinceOf, ask, asks, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, onProject, onVisit, onRoute, onBoard }: {
+export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, sinceOf, ask, asks, doing, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, onProject, onVisit, onRoute, onBoard }: {
   overview: Overview;
   projects: Projects;
   project?: Projects[number];
@@ -31,6 +32,8 @@ export function CampusOverview({ overview, projects, project, route, changes, na
    *  holds; the wait ends the place's line, which is one line whose place shortens first, so the minutes never move the cards under it
    *  (T44). */
   asks?: (agentId: string) => { words?: string; waited?: string } | undefined;
+  /** Office round 5: what an agent does in the state a "Just now" row names, while that state is still its own (`stateDoing`). */
+  doing?: (agentId: string, state: UiState) => string | undefined;
   /** t-3145: the ids of the requests `ask` draws for an agent, so the window knows which of its "Needs you" this list shows. */
   requestIds?: (agentId: string) => readonly string[];
   /** The agent whose request is open under its row (the Office keeps it: its answer guard follows it). */
@@ -144,7 +147,7 @@ export function CampusOverview({ overview, projects, project, route, changes, na
     </section>}
 
     {/* What changed comes right after who needs you (Gap 11); the work and the routes after it. */}
-    <ChangeList changes={changes} names={names} locations={locations} now={now} onVisit={onVisit} limit={4} />
+    <ChangeList changes={changes} names={names} locations={locations} now={now} onVisit={onVisit} doing={doing} limit={4} />
 
     <section className="office-section">
       <div className="office-section-heading">

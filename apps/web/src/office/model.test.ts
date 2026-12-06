@@ -3,7 +3,7 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
-import { agentDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
+import { agentDoing, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
   ({ id, name, online, os: 'linux', agentsRunning: 0, lastSeenMs: 1 });
@@ -215,6 +215,26 @@ describe('what a place and a desk say', () => {
     const long = agentDoing({ id: 'n/a1' }, [task({ title: 'x'.repeat(80) })]);
     expect(long).toHaveLength(44);
     expect(long?.endsWith('…')).toBe(true);
+  });
+
+  it('says what an agent does on a "Just now" state row only while that state is its own', () => {
+    const fix: BoardTaskModel = { id: 't', title: 'Fix the login', status: 'claimed', owner: 'x', ownerId: 'm/a' };
+    const plan = (online: boolean, state: OfficeAgent['state'], tasks = [fix]): OfficeBuilding[] => [{ id: 'm', name: 'm', online, floors: [
+      { id: 'f', name: 'f', agents: [{ id: 'm/a', name: 'a', state }], tasks },
+    ] }];
+    const at = { machine: 'm', floor: 'f', agent: 'm/a' };
+    expect(stateDoing(plan(true, 'working'), at, 'working')).toBe('Fix the login');
+    // A state it has left says nothing of what it does now; nor does an agent that needs you, a machine not reached, or a place unknown.
+    expect(stateDoing(plan(true, 'idle'), at, 'working')).toBeUndefined();
+    expect(stateDoing(plan(true, 'needs-you'), at, 'needs-you')).toBeUndefined();
+    expect(stateDoing(plan(false, 'working'), at, 'working')).toBeUndefined();
+    expect(stateDoing(plan(true, 'working'), undefined, 'working')).toBeUndefined();
+    expect(stateDoing(plan(true, 'working'), { ...at, floor: 'g' }, 'working')).toBeUndefined();
+    // A chat agent with no task says its last words; a terminal's screen is never read.
+    const untasked = plan(true, 'working', []);
+    expect(stateDoing(untasked, at, 'working', { terminal: false, preview: 'Reading the tests' })).toBe('Reading the tests');
+    expect(stateDoing(untasked, at, 'working', { terminal: true, preview: 'Reading the tests' })).toBeUndefined();
+    expect(stateDoing(plan(true, 'working'), at, 'working', undefined, 8)).toBe('Fix the…');
   });
 });
 
