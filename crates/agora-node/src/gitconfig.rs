@@ -429,17 +429,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
-        let git = |args: &[&str], config: Option<&Path>| {
-            let mut c = std::process::Command::new("git");
-            c.args(args)
+        // Every git here reads a scratch configuration only, never the person's own `~/.gitconfig` (agent-73, t-799).
+        let git = |args: &[&str], config: &Path| {
+            std::process::Command::new("git")
+                .args(args)
                 .current_dir(&repo)
-                .env("GIT_CONFIG_NOSYSTEM", "1");
-            if let Some(f) = config {
-                c.env("GIT_CONFIG_GLOBAL", f);
-            }
-            c.output().unwrap()
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", config)
+                .output()
+                .unwrap()
         };
-        assert!(git(&["init", "-q"], None).status.success());
+        let empty = dir.join("empty");
+        std::fs::write(&empty, "").unwrap();
+        assert!(git(&["init", "-q"], &empty).status.success());
         std::fs::write(repo.join("kept.txt"), "x").unwrap();
         std::fs::write(repo.join("hidden.txt"), "x").unwrap();
         std::fs::write(dir.join("x.ignore"), "hidden.txt\n").unwrap();
@@ -453,7 +455,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let out = git(&["status", "--porcelain"], Some(&config));
+        let out = git(&["status", "--porcelain"], &config);
         let text = String::from_utf8_lossy(&out.stdout);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(

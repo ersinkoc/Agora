@@ -170,7 +170,9 @@ Each kind, its smallest cause and who decides:
   and `~\.claude` (which hold the logins) was left out at the person's request, so `label_failed` on the real profile folders and a
   signed-in session stay unmeasured.
 - **Codex's sign-in menu read as Idle**: a screen rule (manifest), not Windows-specific.
-- **git**: Windows-only, fixed (the node's git config names its files without `\\?\`).
+- **git**: Windows-only, fixed (the node's git config names its files without `\\?\`). Left (agent-73): `plain_spelling` keeps `\\?\`
+  where the plain spelling would name another file (a path over `MAX_PATH`, a trailing dot or space, a device name), so a node data
+  folder like that would still give confined git the same refusal. Rare; noted here only.
 - **schannel TLS**: Windows-only, not fixed; the cause in the token (no logon SID, restricted list) is not yet narrowed down.
 - **PowerShell 5.1 and msys**: unchanged, as in 12-04.
 
