@@ -171,6 +171,11 @@ cli-team-lead-done = { $agent } artık { $project } projesinin lideri (takım s�
 cli-team-role-done = { $agent } artık { $project } projesinde { $role } (takım sürümü { $version }).
 cli-team-role-cleared = { $agent } artık { $project } projesinde rolsüz (takım sürümü { $version }).
 cli-team-unbind-done = { $agent }, { $project } projesindeki rolünü arkasında çalışan bir ajan olmadan koruyor (takım sürümü { $version }).
+cli-team-refused-changed = { $project } projesinin takımını önce başka biri değiştirdi. `agora team show { $project }` ile yeniden okuyup yeniden seçin. Hiçbir şey değiştirilmedi.
+cli-team-refused-run = { $agent } ajanının çalışması bu arada değişti ya da onu başka bir rol tutuyor. Takımı `agora team show { $project }` ile yeniden okuyup yeniden seçin. Hiçbir şey değiştirilmedi.
+cli-team-refused-agent = Agora { $agent } ajanının hangisi olduğunu kanıtlayamıyor ya da ajan { $project } projesinde çalışmıyor. Hiçbir şey değiştirilmedi.
+cli-team-refused-unchanged = Bu hiçbir şeyi değiştirmez: { $project } projesinin takımı zaten böyle.
+cli-team-refused-moving = { $project } projesinin panosu paylaşılmaya taşınıyor. Biraz sonra yeniden deneyin. Hiçbir şey değiştirilmedi.
 cli-error = Hata { $code }: { $message }
 cli-invalid-directory-identity_changed = Bu klasörün proje kimliği, burada son kez ajan başlatıldığından beri değişti. Yine de başlatmak için --accept-project-id-change ekleyin.
 

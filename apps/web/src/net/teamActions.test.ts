@@ -57,6 +57,7 @@ describe('ADR-0155 team commands from the window', () => {
   it('says each refusal of the writer in words, and falls back to its own sentence', () => {
     expect(teamRefusal({ code: 'protocol.invalid_message', params: { field: 'team_version' } })).toBe('team-refused-changed');
     expect(teamRefusal({ code: 'team.joining' })).toBe('team-refused-joining');
+    expect(teamRefusal({ code: 'protocol.invalid_message', params: { field: 'project_id' } })).toBe('team-refused-joining');
     expect(teamRefusal({ code: 'protocol.invalid_message', params: { field: 'expected_bound_run_id' } })).toBe('team-refused-run');
     expect(teamRefusal({ code: 'protocol.invalid_message', params: { field: 'agent' } })).toBe('team-refused-agent');
     expect(teamRefusal({ code: 'protocol.invalid_message', params: { field: 'first_run_id' } })).toBe('team-refused-agent');
@@ -79,7 +80,7 @@ describe('ADR-0155 team commands from the window', () => {
     };
     const fields = new Set(['TeamRoleSet', 'TeamUnbind', 'TeamAgentIdentity'].flatMap(fieldsOf));
     const decided: Record<string, string> = {
-      project_id: 'team-refused', expected_team_version: 'team-refused-changed', agent: 'team-refused-agent', node_id: 'team-refused-agent',
+      project_id: 'team-refused-joining', expected_team_version: 'team-refused-changed', agent: 'team-refused-agent', node_id: 'team-refused-agent',
       agent_id: 'team-refused-agent', first_run_id: 'team-refused-agent', expected_run_id: 'team-refused-run', expected_bound_run_id: 'team-refused-run',
       change: 'team-refused-unchanged', role: 'team-refused', clear: 'team-refused',
     };

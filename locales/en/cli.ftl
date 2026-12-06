@@ -175,6 +175,11 @@ cli-team-lead-done = { $agent } leads { $project } now (team version { $version 
 cli-team-role-done = { $agent } is { $role } in { $project } now (team version { $version }).
 cli-team-role-cleared = { $agent } has no role in { $project } now (team version { $version }).
 cli-team-unbind-done = { $agent } keeps its role in { $project } with no running agent behind it (team version { $version }).
+cli-team-refused-changed = Someone changed the team of { $project } first. Read it again with `agora team show { $project }`, then choose again. Nothing was changed.
+cli-team-refused-run = The run of { $agent } changed meanwhile, or another role already has it. Read the team again with `agora team show { $project }`, then choose again. Nothing was changed.
+cli-team-refused-agent = Agora cannot prove which agent { $agent } is, or it does not work in { $project }. Nothing was changed.
+cli-team-refused-unchanged = That would change nothing: the team of { $project } already is so.
+cli-team-refused-moving = The board of { $project } is moving to be shared. Try again in a moment. Nothing was changed.
 cli-error = Error { $code }: { $message }
 cli-invalid-directory-identity_changed = This folder's project identity changed since an agent last started here. Add --accept-project-id-change to start one anyway.
 

@@ -72,7 +72,8 @@ export function teamRefusal(error: unknown): string {
   // `agent`: the writer does not know the agent, or it is in another project; `first_run_id`: its node never vouched for that identity.
   if (code === 'protocol.invalid_message' && ['agent', 'node_id', 'agent_id', 'first_run_id'].includes(params?.field ?? '')) return 'team-refused-agent';
   if (code === 'protocol.invalid_message' && params?.field === 'change') return 'team-refused-unchanged';
-  if (code === 'team.joining') return 'team-refused-joining';
+  // `project_id`: the machine does not write this project's board, which became the hub's to write (shared) meanwhile (t-2982).
+  if (code === 'team.joining' || (code === 'protocol.invalid_message' && params?.field === 'project_id')) return 'team-refused-joining';
   if (code === 'auth.forbidden') return 'team-refused-forbidden';
   if (code === 'node.offline') return 'team-refused-offline';
   if (code === 'board.full') return 'board-task-board-full';

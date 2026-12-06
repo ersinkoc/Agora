@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use agora_i18n::{key, Arg};
-use agora_protocol::v1::{self, command_ok, command_request::Command as Cmd};
+use agora_protocol::v1::{self, command_ok, command_request::Command as Cmd, param_value::Value};
 use agora_tui::client::{ClientError, Hub, Session, Update};
 
 use crate::hubcli::{hub_dir, own_hub_addr, DEFAULT_LISTEN};
@@ -212,10 +212,58 @@ pub(crate) fn team(say: &Say, o: &Opts, op: &str) -> ExitCode {
             ExitCode::from(1)
         }
         Err(e) => {
-            // The writer's stable code (a version that moved on, an agent it does not take ...), worded in Fluent like any other.
-            say.remote_error(&e);
+            // t-2982: the writer's refusals of a team change in the window's words (`teamRefusal`, apps/web); any other code is worded
+            // in Fluent like any other. The code stays on the line.
+            match refusal(&e) {
+                Some(id) => {
+                    let (node, agent) = match &ask {
+                        Ask::Role(_, a, _) | Ask::Unbind(_, a) => *a,
+                        Ask::Show(_) => ("", ""),
+                    };
+                    let args = [
+                        ("agent", Arg::Str(format!("{node}/{agent}"))),
+                        ("project", Arg::Str(project.to_string())),
+                    ];
+                    say.err(
+                        key!("cli-error"),
+                        &[
+                            ("code", e.code.as_str().into()),
+                            ("message", say.text(id, &args).into()),
+                        ],
+                    );
+                }
+                None => say.remote_error(&e),
+            }
             ExitCode::from(1)
         }
+    }
+}
+
+/// The sentence for a writer's refusal of a team change (the node's or the hub's writer), by its stable code and field, as the window
+/// words it; `None` for a code the CLI words like any other.
+fn refusal(e: &v1::ErrorInfo) -> Option<&'static str> {
+    let field = match e.params.get("field").and_then(|v| v.value.as_ref()) {
+        Some(Value::Str(field)) => field.as_str(),
+        _ => "",
+    };
+    match (e.code.as_str(), field) {
+        // The spec words it `team_version`; the message's own field is `expected_team_version`.
+        ("protocol.invalid_message", "team_version" | "expected_team_version") => {
+            Some(key!("cli-team-refused-changed"))
+        }
+        ("protocol.invalid_message", "expected_run_id" | "expected_bound_run_id") => {
+            Some(key!("cli-team-refused-run"))
+        }
+        // The writer does not know the agent or it is in another project, or its node never vouched for that first run.
+        ("protocol.invalid_message", "agent" | "node_id" | "agent_id" | "first_run_id") => {
+            Some(key!("cli-team-refused-agent"))
+        }
+        ("protocol.invalid_message", "change") => Some(key!("cli-team-refused-unchanged")),
+        // The machine does not write this project's board: it became the hub's to write (shared) meanwhile.
+        ("protocol.invalid_message", "project_id") | ("team.joining", _) => {
+            Some(key!("cli-team-refused-moving"))
+        }
+        _ => None,
     }
 }
 
@@ -433,6 +481,48 @@ mod tests {
                 vec![bound; 16]
             },
         }
+    }
+
+    #[test]
+    fn a_writers_refusal_reads_as_the_window_words_it() {
+        let refused = |code: &str, field: Option<&str>| {
+            let mut e = v1::ErrorInfo {
+                code: code.into(),
+                ..Default::default()
+            };
+            if let Some(field) = field {
+                e.params.insert(
+                    "field".into(),
+                    v1::ParamValue {
+                        value: Some(Value::Str(field.into())),
+                    },
+                );
+            }
+            refusal(&e)
+        };
+        let invalid = |field| refused("protocol.invalid_message", Some(field));
+        assert_eq!(invalid("team_version"), Some("cli-team-refused-changed"));
+        assert_eq!(
+            invalid("expected_team_version"),
+            Some("cli-team-refused-changed")
+        );
+        assert_eq!(invalid("expected_run_id"), Some("cli-team-refused-run"));
+        assert_eq!(
+            invalid("expected_bound_run_id"),
+            Some("cli-team-refused-run")
+        );
+        assert_eq!(invalid("agent"), Some("cli-team-refused-agent"));
+        assert_eq!(invalid("first_run_id"), Some("cli-team-refused-agent"));
+        assert_eq!(invalid("change"), Some("cli-team-refused-unchanged"));
+        assert_eq!(invalid("project_id"), Some("cli-team-refused-moving"));
+        assert_eq!(
+            refused("team.joining", None),
+            Some("cli-team-refused-moving")
+        );
+        // Anything else is worded like any other refusal.
+        assert_eq!(invalid("role"), None);
+        assert_eq!(refused("protocol.invalid_message", None), None);
+        assert_eq!(refused("node.offline", None), None);
     }
 
     #[test]
