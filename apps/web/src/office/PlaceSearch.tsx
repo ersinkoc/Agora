@@ -49,7 +49,7 @@ export function PlaceSearch({ places, onVisit, children }: {
           {t('office-waiting', { count })}
         </button>
         <button type="button" className="kit-btn kit-btn--sm office-filter" aria-pressed={filter === 'garden'} onClick={() => toggle('garden')}>
-          {t('state-idle')} <span className="office-numeric">{breaks}</span>
+          {t('office-breaks')} <span className="office-numeric">{breaks}</span>
         </button>
       </div>
     </div>

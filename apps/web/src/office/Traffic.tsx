@@ -7,6 +7,7 @@ import type { OfficePlace } from './directory';
 import { officeMessageKey, type OfficeActivity, type OfficeSelection } from './model';
 import { ChangeList } from './ChangeList';
 import type { OfficeChange } from './changes';
+import { messageWhere } from './traffic';
 
 export function Traffic({ messages, agents, routes, selection, route, changes = [], names = new Map(), now = Date.now(), onVisit, onRoute }: {
   messages: readonly MessageModel[];
@@ -48,12 +49,14 @@ export function Traffic({ messages, agents, routes, selection, route, changes = 
         const event = routes.get(key);
         const from = !message.via && message.fromId ? agents.get(message.fromId) : undefined;
         const to = message.toId ? agents.get(message.toId) : undefined;
-        const routeKey = event?.kind === 'capsule' ? 'office-route-capsule' : event ? 'office-route-paper' : 'office-route-channel';
+        // Where it went, in machines' names (t-3115): the sender's machine is the one it was relayed from, if it was.
+        const where = messageWhere(message, message.via ? message.via : message.fromId ? agents.get(message.fromId)?.machine : undefined, to?.machine);
         const selected = !!event && route?.key === event.key;
         const stamp = new Date(message.atMs);
         return <li key={`${key}:${index}`} className="office-message" data-route-selected={selected}>
           <div className="office-message-meta">
-            {(event || message.to.startsWith('#')) && <span><Icon name={event?.kind === 'capsule' ? 'branch' : 'chat'} />{t(routeKey)}</span>}
+            {where && <span dir="auto"><Icon name={event?.kind === 'capsule' ? 'branch' : 'chat'} />{where.key === 'office-route-in' ? t(where.key, { machine: visible(where.machine) })
+              : where.key === 'office-route-between' ? t(where.key, { from: visible(where.from), to: visible(where.to) }) : t(where.key)}</span>}
             {Number.isFinite(stamp.getTime()) && <time dateTime={stamp.toISOString()}>{time.format(stamp)}</time>}
           </div>
           <strong dir="auto">{t('office-message-route', { from: visible(message.from), to: visible(message.to) })}</strong>
@@ -62,8 +65,8 @@ export function Traffic({ messages, agents, routes, selection, route, changes = 
           {(event || from || to) && <div className="office-message-actions">
             {event && <button type="button" className="kit-btn kit-btn--sm" aria-pressed={selected}
               onClick={() => onRoute(selected ? undefined : event)}>{t(selected ? 'office-close-route' : 'office-show-route')}</button>}
-            {from && <button type="button" className="office-link" onClick={() => onVisit(from.location)}>{t('office-visit-sender')}</button>}
-            {to && <button type="button" className="office-link" onClick={() => onVisit(to.location)}>{t('office-visit-recipient')}</button>}
+            {from && <button type="button" className="kit-btn kit-btn--sm" onClick={() => onVisit(from.location)}>{t('office-visit-sender')}</button>}
+            {to && <button type="button" className="kit-btn kit-btn--sm" onClick={() => onVisit(to.location)}>{t('office-visit-recipient')}</button>}
           </div>}
         </li>;
       })}
