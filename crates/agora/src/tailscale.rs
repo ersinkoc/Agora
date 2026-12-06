@@ -397,9 +397,30 @@ mod tests {
         assert!(!operator_missing(r#"{"OperatorUser":7}"#, "dev"));
     }
 
+    /// A program's path; its folder is removed when the test ends (before, every run left `agora-ts-run-*` folders).
+    #[cfg(unix)]
+    struct Prog(std::path::PathBuf);
+
+    #[cfg(unix)]
+    impl std::ops::Deref for Prog {
+        type Target = std::path::PathBuf;
+        fn deref(&self) -> &std::path::PathBuf {
+            &self.0
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Prog {
+        fn drop(&mut self) {
+            if let Some(d) = self.0.parent() {
+                let _ = std::fs::remove_dir_all(d);
+            }
+        }
+    }
+
     /// A program (a shell script) in a folder of its own.
     #[cfg(unix)]
-    fn script(name: &str, body: &str) -> std::path::PathBuf {
+    fn script(name: &str, body: &str) -> Prog {
         use std::os::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("agora-ts-run-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -407,7 +428,7 @@ mod tests {
         let f = d.join("prog");
         std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
-        f
+        Prog(f)
     }
 
     /// The caps hold however the program behaves: a child that keeps the output open, a program that never ends, endless output.
