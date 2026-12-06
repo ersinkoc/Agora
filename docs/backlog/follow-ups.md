@@ -12,7 +12,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `node_projects` folder is not a checkout it can open (moved, deleted, its `.git` gone, no commit yet) now starts without it, refuses
   agents there (`project.not_found`), and says so in its log, at `agora node run` and in `agora doctor` (`node-project-missing`). The
   window still shows nothing: the node only announces the projects it opened (`CheckoutDiscovered`), and no message says one is
-  missing. Needs a schema addition (the maintainer's OK), such as an event naming the node and the folder.
+  missing. Needs a schema addition: proposed as [ADR-0157 Amendment A](../adr/0157-a-persons-project-list-is-kept-on-the-hub.md)
+  (`NodeOnline.missing_projects`, owner only), waiting for the maintainer's **decision**.
 - **Two boards for a team-only machine board** (t-2981 leftover, agent-193): a one-machine project with Review off, whose team was put
   on its machine's board, shows two boards in the window: the hub's copy ("One machine", now without a Team tab) and the machine's
   board (with the team). The window cannot tell a team-only machine board from a Review board (`LocalTaskBoardChanged` and

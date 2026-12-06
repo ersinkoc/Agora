@@ -80,3 +80,57 @@ names with one more `UserSettings` key and no new message.
 
 1. Should removing a project that the person's agents still run in also offer to close those agents? Recommendation: no. Removing
    stays harmless, and closing an agent stays its own action with its own confirm.
+
+## Amendment A (Proposed, 2026-12-06): a machine says which of its own project folders it could not open
+
+Status of this amendment: **Proposed**. It is a schema addition, so it waits for the maintainer's decision and nothing of it is
+built before that. The text below is what would be approved.
+
+### Context
+
+Since c330942d4 (agent-191's decision on the t-3228 follow-up), a node no longer stops when one of its own project folders
+(`--project`, `node_projects` in `machine.toml`) is not a git checkout it can open. Such a folder may have been moved or deleted, lost
+its `.git`, or have no commit yet. The node runs without that project and refuses agents in it (`project.not_found`). It says so in
+its log, at `agora node run` and in `agora doctor` (`node-project-missing`).
+
+The window does not show it. A machine's own folders reach the window only as `CheckoutDiscovered`, for the folders the node did open
+(the Context above), and no message says that one is missing. So the project disappears from the Projects screen and the left list
+with no word, and the person may not run `agora doctor`.
+
+### Decision
+
+1. **One field on the node's start.** `NodeOnline` gets `repeated string missing_projects = 12;`, holding the folders the node was told
+   are its projects but could not open at this start, as the node was given them, in that order. It holds at most 64 entries, each at
+   most 4096 bytes; the hub drops a longer entry and the rest past 64. `NodeOnline` already means "this is the node's present start",
+   and a node's projects are fixed for its run, so the list is replaced at each start and at a resync (ADR-0054), and never otherwise.
+2. **One field on the machine's snapshot.** `NodeSnapshot` gets `repeated string missing_projects = 28;`, the hub's copy of the field
+   from that node's latest `NodeOnline`.
+3. **Owner only.** The paths can name the machine's user, as `NodeOnline.binary` can (ADR-0069). The hub sends both fields to the
+   owner's windows only. For anyone else it clears them in `redact_startup` (`crates/agora-hub/src/scope.rs`) and in the snapshot,
+   with no short form, because a folder name alone would tell a member nothing they can act on.
+4. **What the window shows.** On the owner's Projects screen, under that machine, one row per missing folder, with the folder, the
+   words "Not available: this folder is not a git checkout with a commit on this machine any more", and what to do: put the folder
+   back or make its first commit, then restart Agora on that machine, or remove it from that machine's projects
+   (`node_projects` in its `machine.toml`). The row has no start button and is not part of the person's list (decision 2 above): it
+   is a fact of the machine, and it goes when the machine's next start no longer reports it. The words are new keys in
+   `locales/{en,tr}/web.ftl`. The terminal client is unchanged in this amendment.
+5. **No capability.** Both fields are new and empty by default, so an older peer means "none missing" and nothing is negotiated.
+   - An older node sends no list. The window shows what it shows today.
+   - An older hub drops the field. The window shows what it shows today.
+   - An older window ignores the field. It shows what it shows today, and the node's log, its start line and `agora doctor` still
+     say it.
+   - A newer window cannot tell an older hub or node from one with nothing missing. That is acceptable, because the result is
+     today's behaviour.
+6. **Fixtures and docs.** One new golden fixture each: a `NodeOnline` with `missing_projects`, and a `NodeSnapshot` with it. No
+   published fixture is edited. `docs/specs/protocol.md` names the field where it lists `NodeOnline`. The threat model gets a line that the
+   hub keeps these folders at rest and shows them to the owner only, as it does the machine's program path.
+
+### Alternatives considered
+
+- **A new event `CheckoutMissing { node_id, path }`.** It mirrors `CheckoutDiscovered`, but it needs a rule for when a missing folder
+  stops being missing (a second event, or a clear on `NodeOnline`). The field on `NodeOnline` gets that rule for free, because the
+  start replaces it.
+- **The node keeps announcing the folder with `CheckoutDiscovered` and an empty project id.** This changes the meaning of a published
+  message, which is not allowed.
+- **Nothing in the window; `agora doctor` only.** This is the state since c330942d4. The person who works only in the window is not
+  told why a project is gone.
