@@ -378,11 +378,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a node-local board is handed to the hub, the hub states the shared team with `full`, which only a window with
   `Subscribe.team_restatements` takes; such a window must also drop that machine's team of the project when the machine's board
   turns `Promoted` (apps/web `team.ts`, gmktec/agent-22). A window without the flag keeps the node's stale team until it reconnects.
-- **A hub's refusal of a shared-board call reaches the agent as `board.unavailable`** (found with gmktec/agent-25 on t-3086,
-  2026-12-06). On a project the node knows is shared, `mesh_server/replies.rs` (the last arm of the board reply) turns any refusal
-  the hub sends (`Ok(Err(code))`, e.g. `mesh.recipient_unknown` from `Hub::prepare_handoff` when the receiver has no running run) into
-  `board.unavailable`, so the agent cannot tell a missing receiver from a board that is down. Pass the hub's code and parameters on
-  for codes an agent can act on (keeping `board.unavailable` for no answer at all), with a test per arm.
+- **A refused team-tool argument turns the team tools off for the whole link** (agora-ac's nit on t-3146, 2026-12-06). In
+  `mesh_server/replies.rs` any `protocol.invalid_message` the hub answers to `team_status`/`team_role` flips the link from ON to
+  LACKS, so the hub's `bad("arguments_json")` (arguments that are not an object) hides the team tools until the next connection.
+  With the error now structured, flip only when `field` is `tool` (or absent), and pass an argument refusal on like any other.
 - **ADR-0155 slice 3: a refused team's backoff counts from the hub's clock** (t-2931 slice 3d-3, agora-ac's nit, 2026-12-06). The
   node offers a refused team again one hour after the refusal's `decided_at_ms`, the hub's time, against its own clock: a hub running
   ahead adds its skew to the wait (a day ahead, a day's wait). Keep the node's own time with the Refused outcome and back off from

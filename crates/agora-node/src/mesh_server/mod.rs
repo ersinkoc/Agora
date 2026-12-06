@@ -172,9 +172,9 @@ pub trait RemoteLink: Send + Sync {
         _project: &str,
         _tool: &str,
         _arguments_json: &str,
-        done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+        done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
     ) {
-        done(Err("node.offline".into()));
+        done(Err(BoardError::Link("node.offline")));
     }
 
     /// ADR-0130 Amendment B: the `task_claim` of a person's dispatch, carrying the hub's reference and the claiming run. The default
@@ -186,7 +186,7 @@ pub trait RemoteLink: Send + Sync {
         arguments_json: &str,
         _run: [u8; 16],
         _dispatch_ref: &[u8],
-        done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+        done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
     ) {
         self.board(from_agent, project, "task_claim", arguments_json, done);
     }
@@ -198,9 +198,9 @@ pub trait RemoteLink: Send + Sync {
         _project: &str,
         _arguments_json: &str,
         _run: [u8; 16],
-        done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+        done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
     ) {
-        done(Err("node.offline".into()));
+        done(Err(BoardError::Link("node.offline")));
     }
 
     /// ADR-0131: asks the hub's board for the next task for run `run` of `from_agent`, with the node's request sequence `seq` (0 asks
@@ -211,9 +211,9 @@ pub trait RemoteLink: Send + Sync {
         _project: &str,
         _run: [u8; 16],
         _seq: u64,
-        done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+        done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
     ) {
-        done(Err("node.offline".into()));
+        done(Err(BoardError::Link("node.offline")));
     }
 }
 
@@ -828,6 +828,39 @@ pub struct BoardReply {
     pub result_json: String,
 }
 
+/// Why a board call has no result (t-3146): the hub refused it, with its error as it sent it, or the link gave none (no hub, no
+/// answer in time, an answer of another kind), named by a code of the node's own. Only the hub's refusals may reach an agent as they
+/// are, and only those it can act on (`replies::hub_refusal`); the link's never do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BoardError {
+    Hub(agora_protocol::Error),
+    Link(&'static str),
+}
+
+impl BoardError {
+    /// The hub's refusal as it sent it: its code (one this node does not know stays as it came) and its parameters.
+    pub fn hub(e: &agora_protocol::v1::ErrorInfo) -> Self {
+        use agora_protocol::v1::param_value::Value;
+        let mut out = agora_protocol::Error::new(agora_protocol::ErrorCode::parse(&e.code));
+        for (name, value) in &e.params {
+            out = match &value.value {
+                Some(Value::Str(s)) => out.with(name, s.as_str()),
+                Some(Value::Int(i)) => out.with(name, *i),
+                None => out,
+            };
+        }
+        BoardError::Hub(out)
+    }
+
+    /// The error code, whichever side it came from.
+    pub fn code(&self) -> &str {
+        match self {
+            BoardError::Hub(e) => e.code.as_str(),
+            BoardError::Link(code) => code,
+        }
+    }
+}
+
 type RemoteSlot = Mutex<Option<Arc<dyn RemoteLink>>>;
 
 /// Sends what the broker queued for other nodes. Called after every tool call, outside the broker's lock; a failure
@@ -1109,6 +1142,8 @@ fn tool_error(text: &str) -> Option<agora_protocol::Error> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod bound_dispatch_tests;
+#[cfg(test)]
+mod hub_refusal_tests;
 #[cfg(test)]
 mod team_tools_tests;
 #[cfg(test)]

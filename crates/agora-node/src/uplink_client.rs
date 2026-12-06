@@ -247,8 +247,11 @@ pub struct HubLink {
     pub shared: Option<Arc<crate::shared_items::SharedItems>>,
 }
 
-/// What the hub answered (its `CommandOk`, if any), or the error code.
-type Done = Box<dyn FnOnce(Result<Option<agora_protocol::v1::CommandOk>, String>) + Send>;
+/// What the hub answered (its `CommandOk`, if any), or the error: the hub's own as it sent it, or the link's (t-3146).
+type Done = Box<
+    dyn FnOnce(Result<Option<agora_protocol::v1::CommandOk>, crate::mesh_server::BoardError>)
+        + Send,
+>;
 
 struct PostJob {
     from_agent: String,
@@ -290,7 +293,7 @@ impl PostJob {
 impl Drop for PostJob {
     fn drop(&mut self) {
         if let Some(done) = self.done.take() {
-            done(Err("node.offline".into()));
+            done(Err(crate::mesh_server::BoardError::Link("node.offline")));
         }
     }
 }
@@ -563,7 +566,9 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             body: String::new(),
             refs: Vec::new(),
             raw: Some((command, String::new())),
-            done: Some(Box::new(move |r| done(r.map(|_| ())))),
+            done: Some(Box::new(move |r| {
+                done(r.map(|_| ()).map_err(|e| e.code().to_owned()))
+            })),
         });
     }
 
@@ -581,7 +586,9 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             body: body.to_string(),
             refs: refs.to_vec(),
             raw: None,
-            done: Some(Box::new(move |r| done(r.map(|_| ())))),
+            done: Some(Box::new(move |r| {
+                done(r.map(|_| ()).map_err(|e| e.code().to_owned()))
+            })),
         });
     }
 
@@ -596,7 +603,10 @@ impl crate::mesh_server::RemoteLink for MeshOut {
         project: &str,
         tool: &str,
         arguments_json: &str,
-        done: Box<dyn FnOnce(Result<crate::mesh_server::BoardReply, String>) + Send>,
+        done: Box<
+            dyn FnOnce(Result<crate::mesh_server::BoardReply, crate::mesh_server::BoardError>)
+                + Send,
+        >,
     ) {
         let call = agora_protocol::v1::BoardCall {
             project_id: project.to_owned(),
@@ -614,7 +624,10 @@ impl crate::mesh_server::RemoteLink for MeshOut {
         project: &str,
         run: [u8; 16],
         seq: u64,
-        done: Box<dyn FnOnce(Result<crate::mesh_server::BoardReply, String>) + Send>,
+        done: Box<
+            dyn FnOnce(Result<crate::mesh_server::BoardReply, crate::mesh_server::BoardError>)
+                + Send,
+        >,
     ) {
         let call = agora_protocol::v1::BoardCall {
             project_id: project.to_string(),
@@ -637,7 +650,10 @@ impl crate::mesh_server::RemoteLink for MeshOut {
         project: &str,
         arguments_json: &str,
         run: [u8; 16],
-        done: Box<dyn FnOnce(Result<crate::mesh_server::BoardReply, String>) + Send>,
+        done: Box<
+            dyn FnOnce(Result<crate::mesh_server::BoardReply, crate::mesh_server::BoardError>)
+                + Send,
+        >,
     ) {
         self.board_request(
             agora_protocol::v1::BoardCall {
@@ -659,7 +675,10 @@ impl crate::mesh_server::RemoteLink for MeshOut {
         arguments_json: &str,
         run: [u8; 16],
         dispatch_ref: &[u8],
-        done: Box<dyn FnOnce(Result<crate::mesh_server::BoardReply, String>) + Send>,
+        done: Box<
+            dyn FnOnce(Result<crate::mesh_server::BoardReply, crate::mesh_server::BoardError>)
+                + Send,
+        >,
     ) {
         // ADR-0130 Amendment B: the hub's reference of the dispatch and the claiming run go with the claim, and only with it.
         let call = agora_protocol::v1::BoardCall {
@@ -683,7 +702,10 @@ impl MeshOut {
     fn board_request(
         &self,
         call: agora_protocol::v1::BoardCall,
-        done: Box<dyn FnOnce(Result<crate::mesh_server::BoardReply, String>) + Send>,
+        done: Box<
+            dyn FnOnce(Result<crate::mesh_server::BoardReply, crate::mesh_server::BoardError>)
+                + Send,
+        >,
     ) {
         let candidate = match call.tool.as_str() {
             "task_claim" => Some(call.from_agent.clone()),
@@ -712,7 +734,9 @@ impl MeshOut {
                             result_json: b.result_json,
                         })
                     }
-                    _ => Err("protocol.invalid_message".to_string()),
+                    _ => Err(crate::mesh_server::BoardError::Link(
+                        "protocol.invalid_message",
+                    )),
                 }))
             })),
         };
@@ -754,7 +778,12 @@ impl MeshOut {
             body: String::new(),
             refs: Vec::new(),
             raw: Some((command, target_node.to_string())),
-            done: Some(Box::new(move |r| done(r.map(Option::unwrap_or_default)))),
+            done: Some(Box::new(move |r| {
+                done(
+                    r.map(Option::unwrap_or_default)
+                        .map_err(|e| e.code().to_owned()),
+                )
+            })),
         });
     }
 }
@@ -790,7 +819,7 @@ impl Posts {
             .collect();
         for id in late {
             if let Some((_, done)) = self.waiting.remove(&id) {
-                done(Err("node.timeout".into()));
+                done(Err(crate::mesh_server::BoardError::Link("node.timeout")));
             }
         }
     }
@@ -799,7 +828,7 @@ impl Posts {
 impl Drop for Posts {
     fn drop(&mut self) {
         for (_, (_, done)) in self.waiting.drain() {
-            done(Err("node.offline".into()));
+            done(Err(crate::mesh_server::BoardError::Link("node.offline")));
         }
     }
 }
@@ -1848,7 +1877,9 @@ where
                     if let Ok(r) = CommandResponse::decode(f.payload.as_slice()) {
                         if let Some((_, done)) = posts.waiting.remove(&r.request_id) {
                             done(match r.result {
-                                Some(command_response::Result::Err(e)) => Err(e.code),
+                                Some(command_response::Result::Err(e)) => {
+                                    Err(crate::mesh_server::BoardError::hub(&e))
+                                }
                                 Some(command_response::Result::Ok(ok)) => Ok(Some(ok)),
                                 None => Ok(None),
                             });

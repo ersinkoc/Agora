@@ -1299,7 +1299,7 @@ impl MeshServer {
     pub(super) fn board_route(
         &self,
         project: &str,
-        ask: impl FnOnce(&Arc<dyn RemoteLink>, Box<dyn FnOnce(Result<BoardReply, String>) + Send>),
+        ask: impl FnOnce(&Arc<dyn RemoteLink>, Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>),
     ) -> BoardRoute {
         if self
             .mesh

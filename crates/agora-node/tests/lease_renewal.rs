@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use agora_core::AgentId;
 use agora_mesh::broker::{AgentInfo, Limits, Mesh};
 use agora_node::lease_renewal::Policy;
-use agora_node::mesh_server::{BoardReply, MeshServer, RemoteLink};
+use agora_node::mesh_server::{BoardError, BoardReply, MeshServer, RemoteLink};
 use agora_platform::LocalStream;
 use serde_json::{json, Value};
 
@@ -165,10 +165,10 @@ impl RemoteLink for Board {
         project: &str,
         tool: &str,
         arguments_json: &str,
-        done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+        done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
     ) {
         if !self.online.load(Ordering::SeqCst) {
-            done(Err("node.offline".into()));
+            done(Err(BoardError::Link("node.offline")));
             return;
         }
         if !self.shared.load(Ordering::SeqCst) {

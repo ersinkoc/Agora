@@ -122,7 +122,7 @@ pub(super) fn shared_for_list(
             shares.set_not_shared_since(project, asked);
             Some(false)
         }
-        Ok(Err(code)) if code == "protocol.invalid_message" => {
+        Ok(Err(e)) if e.code() == "protocol.invalid_message" => {
             answers(false);
             Some(false)
         }
@@ -291,6 +291,10 @@ pub(super) fn board_reply_with_team(
             result: json!({"content": [{"type": "text", "text": text.to_string()}], "isError": true}),
         }
     };
+    let refused = |error: &BoardError| match hub_refusal(error) {
+        Some(e) => tool_reply(&id, agora_mesh::mcp::protocol_error_result(&e)),
+        None => unavailable(),
+    };
     // No link (the node never had a hub, or `mesh.remote` is off): a project known to be shared must not fall back to local
     // state, or two machines could each believe they hold the same path.
     let Some(link) = remote.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
@@ -395,22 +399,61 @@ pub(super) fn board_reply_with_team(
             }
             subtask.then(subtasks_unavailable)
         }
-        Ok(Err(code)) if team_tool => {
+        Ok(Err(error)) if team_tool => {
             // A hub that does not answer the team tools refuses the call itself: none are listed on this link from now on.
             // Only from ON: a late answer of an older link must not turn the tools off on the link that followed it.
-            if code == "protocol.invalid_message" {
+            if error.code() == "protocol.invalid_message" {
                 let _ = team_hub.compare_exchange(
                     HUB_TEAM_ON,
                     HUB_TEAM_LACKS,
                     Ordering::AcqRel,
                     Ordering::Acquire,
                 );
+                return Some(unavailable());
             }
-            Some(unavailable())
+            Some(refused(&error))
         }
-        _ => (subtask || give_back || team_tool || matches!(known, Some((true, _))))
+        // t-3146: the hub's refusal, where the agent can act on it; otherwise, as with no answer, the board is unavailable.
+        Ok(Err(error)) => {
+            (subtask || give_back || matches!(known, Some((true, _)))).then(|| refused(&error))
+        }
+        Err(_) => (subtask || give_back || team_tool || matches!(known, Some((true, _))))
             .then(unavailable),
     }
+}
+
+/// The `field`s of `protocol.invalid_message` that name what the agent sent (its arguments), not what the node adds (`from_agent`,
+/// `project_id`) or a tool an older hub does not know (`tool`).
+const ARGUMENT_FIELDS: [&str; 5] = ["arguments", "arguments_json", "to", "task_id", "reason"];
+
+/// t-3146: the hub's refusal of a board call as the agent is told it, when the agent can act on it: a handoff's receiver that has no
+/// running run (`mesh.recipient_unknown`) or whose machine is away (`node.offline`), too many requests waiting at the hub
+/// (`node.resource_limit`), or arguments the board refused (`protocol.invalid_message`). Each keeps only its documented parameters.
+/// Anything else is `None`, and the agent is told `board.unavailable` as when no answer came: an internal incident (never shown as
+/// it is), a code this node does not know, `board.unavailable` itself (told with the agent's own project), and every error of the link.
+pub(super) fn hub_refusal(error: &BoardError) -> Option<agora_protocol::Error> {
+    use agora_protocol::{ErrorCode, ParamValue};
+    let BoardError::Hub(e) = error else {
+        return None;
+    };
+    let kept: &[&str] = match &e.code {
+        ErrorCode::MeshRecipientUnknown => &["to"],
+        ErrorCode::NodeOffline => &["node_id"],
+        ErrorCode::NodeResourceLimit => &["resource", "limit"],
+        ErrorCode::ProtocolInvalidMessage => match e.params.get("field") {
+            Some(ParamValue::Str(field)) if ARGUMENT_FIELDS.contains(&field.as_str()) => &["field"],
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let mut out = agora_protocol::Error::new(e.code.clone());
+    out.params = e
+        .params
+        .iter()
+        .filter(|(name, _)| kept.contains(&name.as_str()))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    Some(out)
 }
 
 /// ADR-0131: the node's answer to `task_take_next`, which never reaches a broker: the node's policy and the run (`task.pickup_off`
@@ -491,7 +534,7 @@ pub(super) fn take_next_reply(
         ));
     }
     let _one = UnderWay(tn, agent.clone());
-    let ask = |seq: u64| -> Result<BoardReply, String> {
+    let ask = |seq: u64| -> Result<BoardReply, BoardError> {
         let (tx, rx) = std::sync::mpsc::channel();
         link.take_next(
             agent.as_str(),
@@ -503,14 +546,14 @@ pub(super) fn take_next_reply(
             }),
         );
         rx.recv_timeout(BOARD_WAIT)
-            .unwrap_or_else(|_| Err("node.timeout".into()))
+            .unwrap_or(Err(BoardError::Link("node.timeout")))
     };
     // The hub's answer: the tool result as the agent gets it, and its text parsed.
     enum Got {
         Answer(Value, Value),
         Off(Message),
     }
-    let got = |r: Result<BoardReply, String>| match r {
+    let got = |r: Result<BoardReply, BoardError>| match r {
         Ok(b) if b.shared => match serde_json::from_str::<Value>(&b.result_json) {
             Ok(result) => {
                 let text = agora_mesh::mcp::tool_result_value(&result).unwrap_or(Value::Null);
@@ -520,7 +563,7 @@ pub(super) fn take_next_reply(
         },
         Ok(_) => Got::Off(off("not_shared")),
         // An older hub does not know the command's new fields or the tool.
-        Err(code) if code == "protocol.invalid_message" => Got::Off(missing()),
+        Err(e) if e.code() == "protocol.invalid_message" => Got::Off(missing()),
         Err(_) => Got::Off(unavailable()),
     };
     let known = tn

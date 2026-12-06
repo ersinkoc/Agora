@@ -47,7 +47,7 @@ mod server_tests {
                 project: &str,
                 arguments: &str,
                 run: [u8; 16],
-                done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
             ) {
                 self.1.fetch_add(1, Ordering::Relaxed);
                 assert_eq!((from, project, run), ("a1", "p", [7; 16]));
@@ -1194,7 +1194,7 @@ mod server_tests {
             _: &str,
             tool: &str,
             arguments_json: &str,
-            done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+            done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
         ) {
             let args: Value = serde_json::from_str(arguments_json).unwrap();
             let result = if tool == SUBTASK_TOOL {
@@ -1328,7 +1328,7 @@ mod server_tests {
                 _: &str,
                 _: &str,
                 _: &str,
-                done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
             ) {
                 drop(done);
             }
@@ -1427,10 +1427,13 @@ mod server_tests {
             _: &str,
             _: &str,
             _: &str,
-            done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+            done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
         ) {
             self.0.fetch_add(1, Ordering::SeqCst);
-            done(Err("protocol.invalid_message".into()));
+            done(Err(BoardError::Hub(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolInvalidMessage)
+                    .with("field", "tool"),
+            )));
         }
     }
 
@@ -2504,7 +2507,7 @@ mod server_tests {
                 _: &str,
                 tool: &str,
                 args: &str,
-                done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
             ) {
                 assert_eq!(tool, "lease_release");
                 self.0
@@ -3030,7 +3033,7 @@ mod server_tests {
                 project: &str,
                 tool: &str,
                 arguments: &str,
-                done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
             ) {
                 assert_eq!((agent, project, tool), ("a", "p", "task_dispatch_release"));
                 self.0
@@ -3088,7 +3091,7 @@ mod server_tests {
             _: &str,
             tool: &str,
             arguments_json: &str,
-            done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+            done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
         ) {
             let args: Value = serde_json::from_str(arguments_json).unwrap();
             let result = agora_mesh::mcp::board_tool(
@@ -3129,7 +3132,7 @@ mod server_tests {
             project: &str,
             tool: &str,
             arguments_json: &str,
-            done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+            done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
         ) {
             self.1
                 .lock()
@@ -3145,7 +3148,7 @@ mod server_tests {
             arguments_json: &str,
             run: [u8; 16],
             dispatch_ref: &[u8],
-            done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+            done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
         ) {
             self.1
                 .lock()
@@ -3492,7 +3495,10 @@ mod server_tests {
         over.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut byte = [0u8; 1];
         let read = std::io::Read::read(&mut over, &mut byte);
-        assert!(matches!(read, Ok(0)), "closed at once, not served: {read:?}");
+        assert!(
+            matches!(read, Ok(0)),
+            "closed at once, not served: {read:?}"
+        );
         // The other agent's socket is not affected.
         let mut other = Wire::open(&b);
         other.initialize("2025-06-18");
@@ -4043,7 +4049,7 @@ mod server_tests {
     /// ADR-0112: a hub link that answers `fleet_status` with what the test sets, and counts the times it is asked.
     struct FleetLink {
         asked: std::sync::atomic::AtomicUsize,
-        answer: Mutex<Result<BoardReply, String>>,
+        answer: Mutex<Result<BoardReply, BoardError>>,
         /// The hub's `workspace_status` answer for every project (shared), or `None` (not shared).
         status: Option<Value>,
     }
@@ -4065,7 +4071,7 @@ mod server_tests {
             project: &str,
             tool: &str,
             _: &str,
-            done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+            done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
         ) {
             if tool != "fleet_status" {
                 return done(Ok(match &self.status {
@@ -4371,7 +4377,7 @@ mod server_tests {
                 _: &str,
                 run: [u8; 16],
                 seq: u64,
-                done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
             ) {
                 self.asked.lock().unwrap().push((agent.into(), run, seq));
                 let mut committed = self.committed.lock().unwrap();
@@ -4608,7 +4614,7 @@ mod server_tests {
         assert_eq!(asked(), 3);
 
         // The hub cannot be reached, or refuses (a team hub): this node alone, partial.
-        *link.answer.lock().unwrap() = Err("node.offline".into());
+        *link.answer.lock().unwrap() = Err(BoardError::Link("node.offline"));
         let rows = c.tool("agents_list", json!({"scope": "hub"}));
         assert_eq!(ids(&rows), ["a1"]);
         assert!(all_partial(&rows, true));
@@ -4740,9 +4746,9 @@ mod server_tests {
                 _project: &str,
                 _tool: &str,
                 _arguments_json: &str,
-                done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
             ) {
-                done(Err("unused".into()));
+                done(Err(BoardError::Link("unused")));
             }
             fn take_next(
                 &self,
@@ -4750,7 +4756,7 @@ mod server_tests {
                 _project: &str,
                 _run: [u8; 16],
                 _request_seq: u64,
-                done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
             ) {
                 let text = json!({"outcome": "empty", "request_seq": u64::MAX}).to_string();
                 done(Ok(BoardReply {

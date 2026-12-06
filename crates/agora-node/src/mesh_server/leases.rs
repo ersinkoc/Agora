@@ -206,13 +206,13 @@ pub(super) struct RenewalReply {
 }
 
 impl RenewalReply {
-    pub(super) fn finish(mut self, reply: Result<BoardReply, String>) {
+    pub(super) fn finish(mut self, reply: Result<BoardReply, BoardError>) {
         self.done = true;
         let outcome = lease_renewal::classify(
             reply
                 .as_ref()
                 .map(|r| (r.shared, r.result_json.as_str()))
-                .map_err(String::as_str),
+                .map_err(BoardError::code),
         );
         self.slot.answered(self.key, outcome, self.sent_at_ms);
     }

@@ -3054,6 +3054,18 @@ fn agents_on_two_nodes_share_a_board_claims_leases_and_handoffs_and_it_fails_clo
             .iter()
             .any(|d| d.task_id == tid && d.receiver_agent_id == "alpha/a1")
     });
+    // t-3146: the hub's refusal reaches the agent as the hub's code with its parameters, not as the board being unavailable.
+    let (e, err) = call(
+        &mut ac,
+        "handoff",
+        json!({"to": "beta/b1/x", "task_id": tid, "summary": "yours"}),
+    );
+    assert!(err, "{e}");
+    assert_eq!(
+        e["error"],
+        json!({"code": "protocol.invalid_message", "params": {"field": "to"}}),
+        "{e}"
+    );
 
     // A `#channel` message reaches the project's agents on the other node, from the sender, with the channel's name.
     let (_, err) = call(

@@ -19,7 +19,7 @@ use agora_hub::session::{Ingest, NodeSession};
 use agora_hub::store::SqliteStore;
 use agora_node::control::Client;
 use agora_node::daemon::{EventSink, Node, NodeConfig};
-use agora_node::mesh_server::{BoardReply, RemoteLink};
+use agora_node::mesh_server::{BoardError, BoardReply, RemoteLink};
 use agora_node::uplink::{Replay, Uplink};
 use agora_protocol::handshake::Support;
 use agora_protocol::v1::{self, command_request::Command as Cmd, event::Body};
@@ -96,10 +96,10 @@ impl RemoteLink for HubLink {
         project: &str,
         tool: &str,
         arguments_json: &str,
-        done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+        done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
     ) {
         let Some(hub) = &self.0 else {
-            return done(Err("node.offline".into()));
+            return done(Err(BoardError::Link("node.offline")));
         };
         let call = v1::BoardCall {
             project_id: project.into(),
@@ -121,7 +121,7 @@ impl RemoteLink for HubLink {
                     shared: true,
                     result_json: result.to_string(),
                 }),
-                Verdict::Invalid(e) => Err(e.code.as_str().to_string()),
+                Verdict::Invalid(e) => Err(BoardError::Hub(e)),
             },
         );
     }

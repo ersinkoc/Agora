@@ -230,7 +230,7 @@ impl RemoteLink for TeamHub {
         project: &str,
         tool: &str,
         arguments_json: &str,
-        done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+        done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
     ) {
         let args: Value = serde_json::from_str(arguments_json).unwrap();
         self.calls
@@ -243,7 +243,10 @@ impl RemoteLink for TeamHub {
         if self.older.load(std::sync::atomic::Ordering::SeqCst)
             && matches!(tool, "team_status" | "team_role")
         {
-            return done(Err("protocol.invalid_message".into()));
+            return done(Err(BoardError::Hub(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolInvalidMessage)
+                    .with("field", "tool"),
+            )));
         }
         let shared = self.shared.load(std::sync::atomic::Ordering::SeqCst);
         let answer = match tool {
