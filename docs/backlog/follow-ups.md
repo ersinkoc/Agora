@@ -55,12 +55,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   **observe**): seen once in a full agora-node run while blackview's /tmp tmpfs was nearly full (the user's temp quota hit EDQUOT at the
   same time). It panicked at `crates/agora-node/tests/control_token.rs:410` (the refusal it expected for a node home under /tmp did not
   come), then passed alone. Check whether a /tmp write failure turns the refusal into another error.
-- **Preview-list rows in Activity** (t-969, 2026-12-04, **observe**). On a disposable hub, a second machine coming online while a
-  first listing reply was pending made the same browser send the first machine another `PreviewList`. Both requests had their own
-  audit row. The window now keeps pending requests across machine-list changes. Pane reopens and socket reconnects after a
-  completed lookup added zero rows. A new tab or page reload that restored Preview asked once per node. The original deployed
-  cadence is still unconfirmed. Watch Activity after this build is served and identify the requesting client if it recurs.
-
 - **Hub delivery to 50 windows across processes still needs a quiet-host run after t-2887** (t-803, 2026-12-06). On blackview the
   [separate-process run](../design/performance.md#hub-delivery-during-local-board-churn-t-803-2026-12-04) dropped all 50 raw-drain
   modern windows at 5,165 applied events/s (47 of 50 in the 100-node run at 4,548/s). The in-process fixture there dropped 34 of 50
@@ -493,6 +487,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **`scripts/e2e-layout.mjs` in WebKit: the divider checks are unsteady** (gmktec/agent-25, 2026-12-06, 85b69e7b0's tree, Playwright
+  WebKit 2388 headless): two runs failed differently, "a focused divider moves with the arrow keys" (65% → 63%, not −4) and then
+  "dragging a divider resizes its panes" (50% → 54%). Every other check passes, and Chromium is green. ci.yml does not run this script
+  in WebKit. Likely the mouse moves and key presses outrunning WebKit's layout of the split. Fix with a proof (wait for the divider's
+  `aria-valuenow` to settle between steps) before CI runs this script in WebKit.
 - **`agora-node`'s `git::tests::a_capped_read_keeps_only_that_much_output_and_still_reports_real_failures` needs a git checkout**
   (t-3219, 2026-12-06): it runs `git log` in its own crate folder, so in a `git archive` export it fails with `NotARepository`. It passes
   in a checkout. Make it use a repository of its own (as the other git tests do), so an export's gate is green.
