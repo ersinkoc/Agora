@@ -7,7 +7,7 @@ import type { OfficePlace } from './directory';
 import { officeMessageKey, type OfficeActivity, type OfficeSelection } from './model';
 import { ChangeList } from './ChangeList';
 import type { OfficeChange } from './changes';
-import { messageWhere } from './traffic';
+import { messageWhere } from './trafficModel';
 
 export function Traffic({ messages, agents, routes, selection, route, changes = [], names = new Map(), now = Date.now(), onVisit, onRoute }: {
   messages: readonly MessageModel[];

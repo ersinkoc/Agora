@@ -12,7 +12,7 @@ import { agoShort } from '../net/time';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
 import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
-import { trafficKeys, unseenCount } from './traffic';
+import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
 import { askWaited, OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';

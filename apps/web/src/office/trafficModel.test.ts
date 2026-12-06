@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { MessageModel } from '../net/view';
 import type { OfficeChange } from './changes';
 import { officeMessageKey } from './model';
-import { messageWhere, trafficKeys, unseenCount } from './traffic';
+import { messageWhere, trafficKeys, unseenCount } from './trafficModel';
 
 const message = (over: Partial<MessageModel> = {}): MessageModel => ({
   from: 'codex · dusk', to: 'claude · mint', body: 'ready', atMs: 1_000, crossMachine: false, fromId: 'm1/a', toId: 'm1/b', ...over,
