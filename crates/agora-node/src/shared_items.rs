@@ -624,6 +624,49 @@ fn skill_on_disk(dir: &Path, name: &str, skill: &v1::SkillDef) -> bool {
         })
 }
 
+/// A file's name without its extension, in lower case: the node's own binary is known by it, not its whole path, so a node started
+/// from another place (a changed service, a Windows path in another case) still knows the entries it wrote.
+fn file_stem_lower(p: &Path) -> Option<String> {
+    p.file_stem()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+}
+
+/// The arguments of a servers' file entry that runs the node's launcher or bridge (`launcher`, by [`file_stem_lower`]), as
+/// [`SharedItems::servers_for`] writes one: `mcp-launch|mcp-bridge --socket <socket> <item> <launch id>`. None for any other entry.
+fn launcher_args<'a>(server: &'a Value, launcher: Option<&str>) -> Option<Vec<&'a str>> {
+    let command = server.get("command").and_then(Value::as_str)?;
+    if launcher.is_none() || file_stem_lower(Path::new(command)).as_deref() != launcher {
+        return None;
+    }
+    let args: Vec<&str> = server
+        .get("args")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    (args.len() == 5 && matches!(args[0], "mcp-launch" | "mcp-bridge") && args[1] == "--socket")
+        .then_some(args)
+}
+
+/// Whether a launch gives the server `m` through the node's launcher or bridge, as [`SharedItems::servers_for`] decides: its
+/// environment names a secret, or its headers hold one.
+fn names_secret(m: &v1::McpServerDef) -> bool {
+    m.headers.iter().any(|v| v.value.contains("{secret:"))
+        || m.env.iter().any(|v| !secret_names(&v.value).is_empty())
+}
+
+/// The servers' file entry a launch writes for the server `m` that names no secret, as `agora_adapters::inject::shared_json` lays it
+/// out: a program's `command`, `args` and `env`, or a remote server's `url` and `headers`.
+fn plain_entry(m: &v1::McpServerDef) -> Value {
+    let pairs = |v: &[v1::ShareValue]| -> serde_json::Map<String, Value> {
+        v.iter().map(|x| (x.name.clone(), json!(x.value))).collect()
+    };
+    if m.url.is_empty() {
+        json!({"command": m.command, "args": m.args, "env": pairs(&m.env)})
+    } else {
+        json!({"type": "http", "url": m.url, "headers": pairs(&m.headers)})
+    }
+}
+
 /// The names of the secrets a value refers to (`{secret:NAME}`), in order, each once.
 pub fn secret_names(value: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -1774,34 +1817,14 @@ impl SharedItems {
         let Some(servers) = file.get_mut("mcpServers").and_then(Value::as_object_mut) else {
             return path;
         };
-        // The node's own binary by its file name, not its whole path: a node started from another place (a changed service, a
-        // Windows path in another case) still knows the entries it wrote.
-        let stem = |p: &Path| {
-            p.file_stem()
-                .map(|s| s.to_string_lossy().to_ascii_lowercase())
-        };
-        let launcher = stem(&self.launcher);
+        let launcher = file_stem_lower(&self.launcher);
         let before = servers.len();
         {
             let launches = self.launches.lock().unwrap_or_else(|e| e.into_inner());
             servers.retain(|name, server| {
-                let args: Vec<&str> = server
-                    .get("args")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Value::as_str).collect())
-                    .unwrap_or_default();
-                let through_launcher = launcher.is_some()
-                    && server
-                        .get("command")
-                        .and_then(Value::as_str)
-                        .and_then(|c| stem(Path::new(c)))
-                        == launcher
-                    && args.len() == 5
-                    && matches!(args[0], "mcp-launch" | "mcp-bridge")
-                    && args[1] == "--socket";
-                if !through_launcher {
+                let Some(args) = launcher_args(server, launcher.as_deref()) else {
                     return true;
-                }
+                };
                 let held = args[3] == name
                     && launches
                         .get(args[4])
@@ -1837,7 +1860,8 @@ impl SharedItems {
     /// [`write_skills`] lays it out, with only the skills still given, so it holds nothing else whatever was put in it since (M8.4: a
     /// tool may read more than skills from it); one that cannot be written takes the whole folder with it. The restart then gets
     /// nothing (or fails to start) rather than revoked or foreign items. For a run taken up with no record of what it was given
-    /// ([`Self::prune_unknown`]), the file is pruned by name and the folder keeps only the skills whose files are a version in scope.
+    /// ([`Self::prune_unknown`]), the file keeps only the servers whose entries are a version in scope and the folder only the skills
+    /// whose files are.
     pub fn prune_for_restart(
         &self,
         agent: &str,
@@ -1948,10 +1972,11 @@ impl SharedItems {
     }
 
     /// A restart of a run taken up from the holder whose start this node has no list for (its ledger entry was gone): every server in
-    /// its file whose name no item in scope has any more is taken out, as [`Self::prune_for_restart`] does with what it knows. Its
-    /// skills folder keeps only the skills whose files on disk are a version still in scope, written again laid out as `layout` says,
-    /// so a newer version is not given before the agent is launched again and nothing else stays in the folder. What it was given
-    /// stays unknown.
+    /// its file that is not a version in scope is taken out, as [`Self::prune_for_restart`] does with what it knows. A plain server
+    /// stays only when its entry is exactly what its version in use writes; one through the node's launcher or bridge, only while its
+    /// version in use names a secret (the launcher then refuses any other version). Its skills folder keeps only the skills whose files
+    /// on disk are a version still in scope, written again laid out as `layout` says. So an older version is not given before the agent
+    /// is launched again, nothing newer is added, and nothing else stays in the folder. What it was given stays unknown.
     fn prune_unknown(
         &self,
         agent: &str,
@@ -1981,6 +2006,12 @@ impl SharedItems {
         self.rejudge();
         let in_scope = self.in_scope(project, kind, usize::MAX);
         let names: BTreeSet<&str> = in_scope.iter().map(|w| w.name.as_str()).collect();
+        // The servers in scope by name, as their version in use is.
+        let servers_now: BTreeMap<&str, &v1::McpServerDef> = in_scope
+            .iter()
+            .filter_map(|w| Some((w.name.as_str(), w.item.as_ref()?.mcp.as_ref()?)))
+            .collect();
+        let launcher = file_stem_lower(&self.launcher);
         let mut gone = 0usize;
         if let Some(mut file) = file {
             let changed = file
@@ -1988,9 +2019,25 @@ impl SharedItems {
                 .and_then(Value::as_object_mut)
                 .is_some_and(|servers| {
                     let before = servers.len();
-                    // The node's own mesh server (ADR-0122 Amendment C's one file) is no shared item: it stays.
-                    servers.retain(|name, _| {
-                        name == agora_adapters::inject::MESH_SERVER || names.contains(name.as_str())
+                    // The node's own mesh server (ADR-0122 Amendment C's one file) is no shared item: it stays. A server through the
+                    // node's launcher or bridge stays while its version in use still names a secret: the launcher refuses a binding
+                    // that is not that version (`plan_for`). Any other entry stays only as its version in use would be written, so an
+                    // older version of a plain server is not given before the agent is launched again.
+                    servers.retain(|name, entry| {
+                        if name == agora_adapters::inject::MESH_SERVER {
+                            return true;
+                        }
+                        if !names.contains(name.as_str()) {
+                            return false;
+                        }
+                        let Some(now) = servers_now.get(name.as_str()) else {
+                            return false;
+                        };
+                        if launcher_args(entry, launcher.as_deref()).is_some() {
+                            names_secret(now)
+                        } else {
+                            !names_secret(now) && *entry == plain_entry(now)
+                        }
                     });
                     gone += before - servers.len();
                     servers.len() != before
@@ -4548,6 +4595,129 @@ mod tests {
             s.prune_for_restart("agent-3", "p", "claude-code", PLUGIN);
             assert!(elsewhere.join("gone-item").is_dir());
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A run taken up with no list of what it was given keeps no older version of an item until it is launched again (t-576's
+    /// residual): a plain server or a skill whose name has a newer version in use is taken out of its restart, and so is a launcher
+    /// entry whose version in use no longer names a secret; an item still at its version stays as it was.
+    #[test]
+    fn a_restart_of_a_run_taken_up_without_its_list_keeps_no_older_version() {
+        let d = temp("restart-unknown-versions");
+        let policy = SharePolicy {
+            secrets: ["DB".to_string()].into_iter().collect(),
+            ..SharePolicy::default()
+        };
+        let s = open(&d, policy);
+        s.set_secrets(Box::new(|n| (n == "DB").then(|| "x".to_string())));
+        let skill = |name: &str, rules: &str| ShareItem {
+            name: name.into(),
+            kind: ShareItemKind::Skill as i32,
+            mcp: None,
+            skill: Some(v1::SkillDef {
+                description: "rules".into(),
+                files: vec![v1::SkillFile {
+                    path: "SKILL.md".into(),
+                    content: format!("---\nname: {name}\ndescription: rules\n---\n{rules}\n")
+                        .into_bytes(),
+                }],
+            }),
+        };
+        let env = |it: &mut ShareItem, value: &str| {
+            it.mcp.as_mut().unwrap().env = vec![v1::ShareValue {
+                name: "DB_URL".into(),
+                value: value.into(),
+            }];
+        };
+        let mut db = item("db", "npx", "");
+        env(&mut db, "{secret:DB}");
+        let mut keep = item("keep", "uvx", "");
+        keep.mcp.as_mut().unwrap().args = vec!["keep-mcp".into()];
+        for (name, it) in [
+            ("db", db),
+            ("docs", item("docs", "uvx", "")),
+            ("keep", keep),
+            ("web", item("web", "", "https://mcp.example/v1")),
+            ("review", skill("review", "one")),
+            ("style", skill("style", "one")),
+        ] {
+            s.take(word(name, Some(it), 1, ShareScope::default()));
+        }
+        let servers = s.servers_for("agent-1", "p", "claude-code", Path::new("/run/m/a.sock"));
+        assert_eq!(servers.len(), 4);
+        std::fs::create_dir_all(s.agent_file("agent-1").parent().unwrap()).unwrap();
+        std::fs::write(
+            s.agent_file("agent-1"),
+            agora_adapters::inject::shared_json(&servers),
+        )
+        .unwrap();
+        let layout = agora_adapters::manifest::SkillsLayout::ClaudePlugin;
+        assert_eq!(
+            s.skills_for("agent-1", "p", "claude-code", layout, true)
+                .len(),
+            2
+        );
+        s.forget_given("agent-1");
+        let servers_left = |s: &SharedItems| {
+            let file: Value =
+                serde_json::from_str(&std::fs::read_to_string(s.agent_file("agent-1")).unwrap())
+                    .unwrap();
+            let mut left: Vec<String> = file["mcpServers"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect();
+            left.sort();
+            left
+        };
+        let plugin = s.skills_dir("agent-1");
+
+        // Every item still at its version: the file and the folder stay as they were.
+        let before = std::fs::read_to_string(s.agent_file("agent-1")).unwrap();
+        s.prune_for_restart("agent-1", "p", "claude-code", PLUGIN);
+        assert_eq!(
+            std::fs::read_to_string(s.agent_file("agent-1")).unwrap(),
+            before
+        );
+        assert!(plugin.join("skills/review/SKILL.md").is_file());
+
+        // A newer version of each but `keep` and `style`: the plain servers' entries, the launcher entry of a server that now names
+        // no secret, and the skill's files are no longer what a launch writes.
+        let mut docs = item("docs", "uvx", "");
+        docs.mcp.as_mut().unwrap().args = vec!["docs-mcp@2".into()];
+        let mut web = item("web", "", "https://mcp.example/v1");
+        web.mcp.as_mut().unwrap().headers = vec![v1::ShareValue {
+            name: "X-Mode".into(),
+            value: "ro".into(),
+        }];
+        let mut db = item("db", "npx", "");
+        env(&mut db, "postgres://localhost/db");
+        for (name, it) in [
+            ("docs", docs),
+            ("web", web),
+            ("db", db),
+            ("review", skill("review", "two")),
+        ] {
+            s.take(word(name, Some(it), 2, ShareScope::default()));
+        }
+        s.prune_for_restart("agent-1", "p", "claude-code", PLUGIN);
+        assert_eq!(servers_left(&s), ["keep"]);
+        assert!(!plugin.join("skills/review").exists());
+        assert!(plugin.join("skills/style/SKILL.md").is_file());
+        assert!(
+            !s.given.lock().unwrap().contains_key("agent-1"),
+            "still unknown, not known as nothing"
+        );
+
+        // A launcher entry stays while its version in use still names a secret, a newer one too (its launcher refuses that binding).
+        let file = s.agent_file("agent-1");
+        std::fs::write(&file, agora_adapters::inject::shared_json(&servers)).unwrap();
+        let mut db = item("db", "npx", "");
+        env(&mut db, "{secret:DB}?v=3");
+        s.take(word("db", Some(db), 3, ShareScope::default()));
+        s.prune_for_restart("agent-1", "p", "claude-code", PLUGIN);
+        assert_eq!(servers_left(&s), ["db", "keep"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

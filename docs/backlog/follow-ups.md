@@ -208,13 +208,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   on members seeing the shared board at all (a scoped view holds no board today: its own decision); agents' reads through the board
   and the dispatcher half (decisions 2 and 3) need their exact messages approved first; a channel offered from older Team chat than the
   window's last 50 messages.
-- **Shared items of a take-up without a ledger entry, residual** (narrowed 2026-12-01, t-576): a run taken up from the holder gets
-  back what its start was given from the session ledger (`node.rs` `restore_given`), so the by-name prune of `prune_unknown` is reached
-  only when its ledger entry is gone (an entry from a node before ADR-0122 step 3b, or a ledger lost or past its limits). Servers that
-  name a secret are already held to the current version there: the launcher and the bridge refuse a binding whose hash is not the one in
-  use (`plan_for`) and close one that stops being it (`instance_revoked`). What can keep an older version until the agent is launched
-  again is only a plain server (no secret) or a skill whose name has a newer version in use. Telling those apart without the start's
-  hashes would mean guessing from file times; not done.
 - **Hub CA for browsers, if ever** (narrowed after the guides steer people away from trusting the CA, T85): name constraints on the
   hub's CA itself would cut machines off when the leaf's names move, so it stays unconstrained. A second, browser-only CA constrained
   to the names of the moment (re-made when they change) is the shape that would fit; build it only if people keep asking to drop the

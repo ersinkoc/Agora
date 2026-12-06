@@ -175,8 +175,10 @@ mesh tool, not a hub message): proposed as a mesh tool name only, no schema chan
    reuses the first launch's arguments, so before it the node takes out of the file, the skills folder and that list every item a
    launch now would not give as that version (removed, replaced, out of scope, untrusted, sharing off) and adds none
    (`SharedItems::prune_for_restart`, test `a_restart_loses_the_items_revoked_since_its_launch_and_gains_none`); for a run taken up
-   from the holder with no record of that list (its ledger entry gone) it takes out, by name, every server and skill no item in scope
-   has any more, so a version replaced by one now in use stays until the next launch (test `a_restart_of_a_run_taken_up_without_its_list_loses_the_items_gone_since`). A kind without
+   from the holder with no record of that list (its ledger entry gone) it takes out every server and skill that is not a version in
+   scope: a plain server whose entry is not what its version in use writes, a launcher entry whose version in use names no secret,
+   a skill whose files are not a version in scope (tests `a_restart_of_a_run_taken_up_without_its_list_loses_the_items_gone_since`,
+   `a_restart_of_a_run_taken_up_without_its_list_keeps_no_older_version`, t-576). A kind without
    `shared_flag` gets no shared server, unless it takes servers as flags: `[mcp] server_flag` and `server_url_flag` (decision 5,
    engine 11, 2026-12-01) give each server as flags, made from the servers' file, which stays the node's own record (not given to the
    agent) and from which the flags are made again before a restart, so a revoked item never comes back through the first launch's
