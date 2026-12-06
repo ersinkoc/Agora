@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The target's prompt does not name a fetched checkpoint's private ref** (t-3205 S4b follow-up, agora-ac yes, 2026-12-06): with
+  `task.checkpoint_fetch = on` a branch the target's checkout lacked is fetched into `refs/agora/checkpoint/<task id in hex>/branch`
+  only, so the target cannot check it out by the branch's name. Add a fixed line to `checkpoint_note` (outside the untrusted block:
+  the ref is derived from the task id, not the holder's text), only when this look's fetch wrote the ref.
 - **The window does not say a node's project is missing** (t-3228 follow-up, mac, 2026-12-06): a node whose `--project` /
   `node_projects` folder is not a checkout it can open (moved, deleted, its `.git` gone, no commit yet) now starts without it, refuses
   agents there (`project.not_found`), and says so in its log, at `agora node run` and in `agora doctor` (`node-project-missing`). The

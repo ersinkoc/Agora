@@ -146,6 +146,9 @@ pub struct ControlContext {
     /// ADR-0156 slice 3 (t-3205 S8b, T119): the projects with a checkpoint probe running now; at most one per project, so a hub
     /// cannot keep more than one git look per project going on this node.
     pub(crate) probes: Mutex<HashSet<String>>,
+    /// ADR-0156 slice 3 (t-3205 S4b): a transfer's target fetches the checkpoint its checkout lacks (the policy's `task.checkpoint_fetch`
+    /// is on), within the fetch's bounds. `None`: the look reads only what the checkout holds.
+    checkpoint_fetch: Option<Arc<crate::git::CheckpointFetch>>,
     /// The context itself, once shared ([`Self::shared`]): a sign-in runs on a thread of its own and starts the agent again with it.
     me: std::sync::OnceLock<std::sync::Weak<ControlContext>>,
 }
@@ -228,6 +231,7 @@ impl ControlContext {
             updates: None,
             quota_groups: None,
             probes: Mutex::new(HashSet::new()),
+            checkpoint_fetch: None,
             me: std::sync::OnceLock::new(),
         }
     }
@@ -265,6 +269,14 @@ impl ControlContext {
     /// ADR-0019 Amendment A (t-601): this node takes `NodeUpdate`, from the hub and the local socket alike, at a person's signature.
     pub fn with_updates(mut self, updates: Arc<crate::updates::Updates>) -> Self {
         self.updates = Some(updates);
+        self
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S4b): a transfer's target may fetch the checkpoint its checkout lacks (the policy's
+    /// `task.checkpoint_fetch = on`). Set at start from the policy file only.
+    #[must_use]
+    pub fn with_checkpoint_fetch(mut self, on: bool) -> Self {
+        self.checkpoint_fetch = on.then(|| Arc::new(crate::git::CheckpointFetch::new()));
         self
     }
 

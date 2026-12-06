@@ -3,7 +3,8 @@
 //!
 //! The node vouches only for its own facts, as for a team command: the target names this node, the ledger shows it with that first run
 //! in that project, and the supervisor runs it under the named run now. Its checkout must hold the checkpoint's commits and branch
-//! ([`crate::git::checkpoint_reach`]). The board's writer ([`crate::mesh_server::MeshServer::transfer_bound`]) then moves the claim in
+//! ([`crate::git::checkpoint_reach`]; with the machine's `task.checkpoint_fetch` on, after one bounded fetch, [`crate::git::checkpoint_look`]).
+//! The board's writer ([`crate::mesh_server::MeshServer::transfer_bound`]) then moves the claim in
 //! one commit, and the target's prompt is delivered as a dispatch is.
 
 use super::actions::{capability_missing, invalid, task_dispatch_claiming};
@@ -23,8 +24,30 @@ pub(super) fn task_transfer(
         ctx,
         t,
         |agent| ctx.sup().live_run_id(agent),
-        |checkout, c| crate::git::checkpoint_reach(checkout, &c.commits, &c.branch).map_err(|_| ()),
+        look(ctx, &t.project_id, &t.task_id),
     )
+}
+
+/// The look in the target's checkout for task `task` of `project`: read only, and, when something is missing and the machine's policy
+/// `task.checkpoint_fetch` is on, after one bounded fetch from the checkout's own remote ([`crate::git::checkpoint_look`], t-3205 S4b).
+/// It runs outside the board lock ([`crate::mesh_server::MeshServer::transfer_bound`]).
+fn look<'a>(
+    ctx: &'a ControlContext,
+    project: &'a str,
+    task: &'a str,
+) -> impl Fn(&Path, &TaskCheckpoint) -> Result<CheckpointReach, ()> + 'a {
+    move |checkout, c| {
+        crate::git::checkpoint_look(
+            checkout,
+            project,
+            task,
+            &c.commits,
+            &c.branch,
+            ctx.checkpoint_fetch.as_deref(),
+            crate::grants::now_ms(),
+        )
+        .map_err(|_| ())
+    }
 }
 
 /// [`task_transfer`] with `live` (the run the supervisor runs for an agent now) and `reach` (the look in a checkout) named by a test.
@@ -106,7 +129,7 @@ pub(crate) fn leader_task_transfer(
         ctx,
         t,
         |agent| ctx.sup().live_run_id(agent),
-        |checkout, c| crate::git::checkpoint_reach(checkout, &c.commits, &c.branch).map_err(|_| ()),
+        look(ctx, t.project, t.task_id),
     )
 }
 

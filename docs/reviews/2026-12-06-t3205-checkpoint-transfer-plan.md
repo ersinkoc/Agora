@@ -129,6 +129,17 @@ that exact and lands inert, like t-2128 S1. Numbers are the next free ones on ma
     the person's refs never move. A failed fetch is `NOT_REACHABLE`, with no retry (note 3).
   Red first: a temp repo with a missing commit is `NOT_REACHABLE` and names it; a blob is not a commit; a present one is `REACHABLE`; a
   remote's branch counts only under a remote the checkout names; a held lease is refused; with the key off nothing is fetched.
+  - S4b built (agent-193, 2026-12-06): `git::checkpoint_look` (`git/checkpoint_fetch.rs`) on both transfers' look. Three things the
+    plan did not say: the fetch goes by the remote's URL, not its name (fetching by name with an explicit refspec still moves
+    `refs/remotes/<remote>/<branch>`, measured with git 2.53); "the branch's configured remote" falls back to the checkout's only
+    remote, since the target's checkout usually lacks the holder's branch; and the checkout's own config is read first (scopes
+    `local`, `worktree`) and a key that runs a program or changes how git connects stops the fetch, as filter drivers are read. The
+    private ref counts as the branch only right after a fetch that succeeded. The bound (6 a minute per project) sits at the fetch,
+    so the owner's and the leader's transfers share it. The hub's probe (`task_checkpoint_probe`) stays read only, so a hub never
+    makes a node fetch (agora-ac N1); wiring it to the look is a separate decision for S8b 2b. agora-ac F1: `fetch.*`,
+    `transfer.*` and `bundle.*` in the checkout's config also stop the fetch, and it passes `-c fetch.bundleURI=` (that key makes
+    git copy in a local file before it connects). Residual (threat model T119): the remote's URL is the checkout's, which an
+    agent may write.
 - **S5 node board: the transfer transaction (owner first).**
   - `TaskTransfer` with `local_board_node_id` = this node, from the owner's session (the hub routes it as `TeamRoleSet` is routed).
   - Order: check (S4) with the target in this node's checkout; compare `assignment_revision`; receipt; end the claim; claim for the

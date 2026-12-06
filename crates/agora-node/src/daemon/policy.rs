@@ -25,6 +25,11 @@ pub struct Policy {
     /// false`, default false). Only `true` (or `on`) turns it on; any other value, and an unreadable file, keep it off and a value it
     /// does not understand is a line not understood: the hub can never widen it, and a typo never does.
     pub quota_share_to_projects: bool,
+    /// ADR-0156 slice 3 (t-3205 S4b): whether a task handed on to an agent here may fetch the holder's checkpoint its checkout lacks,
+    /// from that checkout's own remote (`task.checkpoint_fetch = on | off`, default off). Only `on` (or `true`) turns it on; any other
+    /// value, and an unreadable file, keep it off and a value it does not understand is a line not understood: the hub can never widen
+    /// it, and a typo never does.
+    pub checkpoint_fetch: bool,
     /// ADR-0155 slice 2 (t-2128): whether this machine takes tasks a project's leader gives under the owner's grant
     /// (`team.leader_give = off | same_machine | other_machines`, default `same_machine`): `off` refuses every leader give,
     /// `same_machine` only those of a leader on this machine, `other_machines` those of a leader on another machine too. A value it does
@@ -145,6 +150,7 @@ impl Default for Policy {
             local_review_projects: Default::default(),
             take_next: false,
             quota_share_to_projects: false,
+            checkpoint_fetch: false,
             leader_give: LeaderGive::SameMachine,
             signed_detail_required: false,
             tell_idle: crate::mesh_notice::TellIdle::All,
@@ -328,6 +334,15 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                     "false" | "off" => p.quota_share_to_projects = false,
                     _ => {
                         p.quota_share_to_projects = false;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                // ADR-0156 slice 3 (t-3205 S4b): anything but on or off keeps it off (a typo never widens) and is a line not understood.
+                "task.checkpoint_fetch" => match unquote(v) {
+                    "true" | "on" => p.checkpoint_fetch = true,
+                    "false" | "off" => p.checkpoint_fetch = false,
+                    _ => {
+                        p.checkpoint_fetch = false;
                         p.problems.push(line.chars().take(80).collect());
                     }
                 },
@@ -613,6 +628,27 @@ mod quota_share_tests {
         assert!(!read("quota.share_to_projects = off\n").quota_share_to_projects);
         let typo = read("quota.share_to_projects = ture\n");
         assert!(!typo.quota_share_to_projects);
+        assert_eq!(typo.problems.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S4b): `task.checkpoint_fetch` is off unless the line says `on` or `true`; a typo keeps it off and is a line
+    /// not understood, and a missing file keeps it off.
+    #[test]
+    fn a_checkpoint_fetch_is_off_unless_the_owner_says_so() {
+        let dir = std::env::temp_dir().join(format!("agora-fetch-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |text: &str| {
+            let f = dir.join("policy");
+            std::fs::write(&f, text).unwrap();
+            read_policy(&f)
+        };
+        assert!(!read_policy(&dir.join("absent")).checkpoint_fetch);
+        assert!(read("task.checkpoint_fetch = on\n").checkpoint_fetch);
+        assert!(read("task.checkpoint_fetch = \"true\"\n").checkpoint_fetch);
+        assert!(!read("task.checkpoint_fetch = off\n").checkpoint_fetch);
+        let typo = read("task.checkpoint_fetch = no\n");
+        assert!(!typo.checkpoint_fetch);
         assert_eq!(typo.problems.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }

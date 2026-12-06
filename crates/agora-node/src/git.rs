@@ -9,9 +9,12 @@ use std::sync::{Mutex, PoisonError};
 
 use agora_core::{ProjectId, Worktree, WorktreeError};
 
+mod checkpoint_fetch;
 pub mod trusted_alternates;
 mod utf16;
+
 use agora_protocol::{Error, ErrorCode};
+pub(crate) use checkpoint_fetch::{checkpoint_look, CheckpointFetch};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitError {
@@ -1400,6 +1403,17 @@ pub(crate) fn checkpoint_reach(
     commits: &[String],
     branch: &str,
 ) -> Result<CheckpointReach, GitError> {
+    checkpoint_reach_at(checkout, commits, branch, None)
+}
+
+/// [`checkpoint_reach`], where the branch also counts as held at `fetched`: the private ref the node's own fetch just wrote from the
+/// remote's branch ([`checkpoint_fetch`]), named only when that fetch succeeded, so an older one never counts.
+fn checkpoint_reach_at(
+    checkout: &Path,
+    commits: &[String],
+    branch: &str,
+    fetched: Option<&str>,
+) -> Result<CheckpointReach, GitError> {
     use std::time::{Duration, Instant};
     let deadline = Instant::now() + Duration::from_secs(3);
     let held = |reference: &str| match task_ref(
@@ -1434,6 +1448,11 @@ pub(crate) fn checkpoint_reach(
         if branch.is_empty() || held(&format!("refs/heads/{branch}^{{commit}}"))? {
             return Ok(CheckpointReach::Reachable);
         }
+        if let Some(fetched) = fetched {
+            if held(&format!("{fetched}^{{commit}}"))? {
+                return Ok(CheckpointReach::Reachable);
+            }
+        }
         let remotes = task_ref(checkout, &["remote"], deadline)?;
         for remote in remotes
             .lines()
@@ -1452,6 +1471,28 @@ pub(crate) fn checkpoint_reach(
 // These two refs-only commands have short output. Wait for exit before
 // reading it; a process that stalls or fills its pipe is stopped at the deadline.
 fn task_ref(dir: &Path, args: &[&str], deadline: std::time::Instant) -> Result<String, GitError> {
+    let mut command = refs_only(dir);
+    command.command.env("GIT_NO_LAZY_FETCH", "1");
+    let (status, bytes) = bounded(command, args, deadline, 1024)?;
+    if status.success() {
+        Ok(String::from_utf8_lossy(&bytes).trim().to_owned())
+    } else {
+        Err(GitError::Command {
+            args: args.join(" "),
+            stderr: String::new(),
+        })
+    }
+}
+
+/// Runs `command` with `args` in its own process group until it exits or `deadline` passes (then its whole tree is stopped), with no
+/// input, and keeps at most `keep` bytes of its output, read once it exited (a command whose output fills its pipe waits, and is
+/// stopped at the deadline). Its exit status and those bytes.
+fn bounded(
+    mut command: GitCommand,
+    args: &[&str],
+    deadline: std::time::Instant,
+    keep: u64,
+) -> Result<(std::process::ExitStatus, Vec<u8>), GitError> {
     use std::io::Read;
     use std::time::{Duration, Instant};
     let io = |error: std::io::Error| GitError::Io(error.to_string());
@@ -1459,9 +1500,8 @@ fn task_ref(dir: &Path, args: &[&str], deadline: std::time::Instant) -> Result<S
     if Instant::now() >= deadline {
         return Err(expired());
     }
-    let mut command = refs_only(dir);
     agora_platform::own_process_group(&mut command.command);
-    command.command.env("GIT_NO_LAZY_FETCH", "1");
+    command.command.stdin(std::process::Stdio::null());
     let mut child = command.args(args).spawn_piped()?;
     let status = loop {
         match agora_platform::try_wait_group(&mut child) {
@@ -1478,17 +1518,10 @@ fn task_ref(dir: &Path, args: &[&str], deadline: std::time::Instant) -> Result<S
     };
     let mut bytes = Vec::new();
     if let Some(output) = child.stdout.take() {
-        output.take(1024).read_to_end(&mut bytes).map_err(io)?;
+        output.take(keep).read_to_end(&mut bytes).map_err(io)?;
     }
     command.verify()?;
-    if status.success() {
-        Ok(String::from_utf8_lossy(&bytes).trim().to_owned())
-    } else {
-        Err(GitError::Command {
-            args: args.join(" "),
-            stderr: String::new(),
-        })
-    }
+    Ok((status, bytes))
 }
 
 /// Commits on `branch` that no other branch or remote has.

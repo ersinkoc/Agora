@@ -663,6 +663,8 @@ impl Node {
         .with_spawner(Arc::clone(&spawner))
         .with_ledger(Arc::clone(&ledger))
         .with_show_secret(read_policy(&cfg.data_dir.join(POLICY_FILE)).show_secret)
+        // ADR-0156 slice 3 (t-3205 S4b): a task handed on here fetches its checkpoint only under the machine's own policy.
+        .with_checkpoint_fetch(policy.checkpoint_fetch)
         .with_previews(Arc::clone(&previews))
         .with_github_actions(cfg.data_dir.clone(), Arc::clone(&stop))
         // ADR-0142: installs from the owner's signed list in `<AGORA_HOME>`, as `agora agent install` keeps them.

@@ -3305,6 +3305,22 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   words in the machine's capabilities (`NodeSnapshot.capabilities`), and the window offers `move_on_quota` in the leader's permission
   only where the board's writer offers both. Before S7b the hub published neither, so the window never offered the leader's
   permission on a machine's own board.
+- **The target's fetch** (S4b, the machine's own policy, no new message): while the target's node has `task.checkpoint_fetch = on`
+  in its policy file (off by default; any other value keeps it off and is a line not understood), a transfer whose look finds a
+  commit or the branch missing in the target's checkout fetches once and looks again; the owner's and the leader's transfers alike.
+  The fetch is refused when the checkout's own config (scope `local` or `worktree`, which an agent may write) sets `core.sshCommand`,
+  `core.gitProxy`, `core.askPass`, `core.alternateRefsCommand`, or any `credential.*`, `url.*`, `http.*`, `protocol.*`, `fetch.*`,
+  `transfer.*` or `bundle.*` key (`fetch.bundleURI` would copy in a file before connecting), and the fetch itself sets
+  `fetch.bundleURI` empty. It
+  fetches from the branch's configured remote (`branch.<branch>.remote`), else the checkout's only remote (none, several, `.`, or a
+  name that is not a plain remote name: no fetch), by that remote's URL, so no `remote.<name>.*` setting applies and no
+  remote-tracking branch moves; over `https` and `ssh` only (`GIT_ALLOW_PROTOCOL`, which overrides every `protocol.*` setting); with
+  no tags, submodules, hooks, automatic maintenance, `FETCH_HEAD`, pruning or prompt; within 3 s, after which its whole process tree
+  is stopped. The branch goes only into `refs/agora/checkpoint/<task id in hex>/branch` (a checkpoint with no branch fetches its
+  commits into `…/commit-<n>`), which counts as the branch for that look only, so the person's own refs never move; the private refs
+  stay, holding the work for the target. At most 6 fetches a minute per project, failed ones included. A fetch that fails, is refused
+  or is over that bound leaves the look's answer, `task.checkpoint_unreachable`, with no retry. The hub's `TaskCheckpointProbe` stays
+  read only: a hub never makes a node fetch.
 - **The shared board's checkpoint** (S8a, capability `task.checkpoint.shared.v1`, the lead's call like S7b; no new message). The
   hub offers the word from this build; a node lists `task_checkpoint` on a shared project only while its hub agreed on it, and before
   that answers it `protocol.capability_missing` as before. The node forwards the call as the `BoardCall` tool `task_checkpoint`, its
