@@ -702,7 +702,30 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    fn tmp() -> PathBuf {
+    /// A test's folder, removed when the test ends (before, every run left one `agora-files-*` folder per test). Each test binds it
+    /// before the `Files` it opens there, so that has dropped by then.
+    struct Tmp(PathBuf);
+
+    impl std::ops::Deref for Tmp {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for Tmp {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tmp() -> Tmp {
         static N: AtomicU32 = AtomicU32::new(0);
         let d = std::env::temp_dir().join(format!(
             "agora-files-{}-{}",
@@ -711,10 +734,10 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
-        d
+        Tmp(d)
     }
 
-    fn setup() -> (PathBuf, Files) {
+    fn setup() -> (Tmp, Files) {
         let d = tmp();
         let root = d.join("wt");
         fs::create_dir_all(root.join("src")).unwrap();
@@ -1648,7 +1671,7 @@ mod tests {
         );
     }
 
-    fn secret_setup() -> (PathBuf, PathBuf) {
+    fn secret_setup() -> (Tmp, PathBuf) {
         let d = tmp();
         let root = d.join("wt");
         fs::create_dir_all(root.join(".ssh")).unwrap();
