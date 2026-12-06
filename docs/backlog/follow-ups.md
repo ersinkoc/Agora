@@ -43,10 +43,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora_platform::command`), and `detach`'s descriptor loop (one `close_range`). What still forks needs a step in the child: a confined
   agent's start (the PTY's fchdir, namespaces, setsid, the terminal ioctl and landlock; an adapter's landlock), an unconfined adapter
   or terminal the node starts itself only when it has no holder (the holder, 5 MB, forks in 0.7 ms), the holder's own start, and
-  update/doctor's tests. A narrower `SPAWN_LOCK` would not shorten it: forks of one process wait on its memory map in the kernel
-  anyway. Left, a design for an ADR: start confined agents through a small helper process (like the holder) that forks for the node,
-  or with `posix_spawn` attributes where a step has one (setsid, the process group, fchdir; landlock and the namespaces have none).
-  `end_with_parent` would double the window in the node (about 15 ms median), so it stays out of it.
+  update/doctor's tests. A narrower `SPAWN_LOCK` would not shorten a start's window; it would let concurrent starts overlap, and
+  forks of one process overlap only partly (ADR-0160's probe: about twice the throughput with two threads, no more with four). The
+  design waits on [ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) (Proposed; recommended: a re-exec
+  step, `agora start-step`, whose window is 0.15 ms). `end_with_parent` would double the window in the node (about 15 ms median), so
+  it stays out of it.
 - **A terminal agent's background jobs can outlive it** (agent-86, 2026-12-04, found while fixing F2453; **decision**). A held terminal
   (`HeldTerminal`, a PTY agent or a person's Shell) is ended by its process group only: `kill_and_reap` and `try_wait` have no session
   walk, unlike a pipe agent's (F2453). When a PTY session's leader ends, the kernel sends `SIGHUP` only to the terminal's foreground

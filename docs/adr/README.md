@@ -175,3 +175,4 @@ Date: YYYY-MM-DD
 | 0157 | A person's project list is kept on the hub, the same on each of their devices | Accepted |
 | 0158 | Only an agent's own processes speak on its mesh socket | Accepted |
 | 0159 | A terminal a person types in may hold back the node's other terminals | Rejected |
+| 0160 | A confined agent starts without forking the node | Proposed |
