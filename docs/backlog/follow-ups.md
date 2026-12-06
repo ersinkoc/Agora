@@ -29,26 +29,28 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-05): F2403 is fixed for a standby following a hub of this build (the head comes on the stream, the lag is known); a copy
   kept against an older hub still has the interim and needs the flag. Remove the flag, its audit row and its words once the oldest
   supported hub offers `hub.replica.head.v1`.
-- **A confined start forks the whole node, which holds its descriptors for milliseconds** (agent-86, 2026-12-04; t-2936,
-  2026-12-06, measured on blackview). A spawn with a `pre_exec` forks, and the child holds copies of every descriptor of the node, flock'd
-  locks and files open for writing included, until it execs: 3.0 ms median, 6.6 ms p99 at the live node's size today (49 MB resident,
-  51 threads), 6 to 7 ms and 12 ms at 120 MB, against 0.15 to 0.25 ms for std's `posix_spawn`, which copies no memory. t-2936 moved off
+- **A confined start forks the whole node, which holds its descriptors for milliseconds** (agent-86, 2026-12-04; t-2936, 2026-12-06,
+  measured on blackview). A spawn with a `pre_exec` forks, and the child holds copies of every descriptor of the node, flock'd locks
+  and files open for writing included, until it execs: 3.0 ms median, 6.6 ms p99 at the live node's size today (49 MB resident, 51
+  threads), 6 to 7 ms and 12 ms at 120 MB, against 0.15 to 0.25 ms for std's `posix_spawn`, which copies no memory. t-2936 moved off
   the fork what forked for no step of its own: the Codex probe at each Codex start (a bare name with a `PATH` of its own;
   `agora_platform::command`), and `detach`'s descriptor loop (one `close_range`). On Linux a node now starts the terminal agents it
   starts itself (confined ones always, unconfined ones when it has no holder) through `agora start-step` from its own image
   ([ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) option (c), steps 1 to 3, t-3343), which copies no
-  memory. What still forks: a confined adapter's start (its Landlock; ADR-0160 step 4), the holder's own starts and its own start, a
-  terminal start on macOS, and update/doctor's tests. A narrower `SPAWN_LOCK` would not shorten a start's window, and the node starts
-  agents one at a time under its supervisor's lock anyway; on Linux the lock is no longer taken for a terminal start, whose pair is now
-  close-on-exec from its creation (t-3337: a program started meanwhile with `posix_spawn` no longer inherits it). `end_with_parent`
-  would double the window in the node (about 15 ms median), so it stays out of it.
+  memory. What still forks: an adapter the node starts itself, confined or not (its close-on-exec and Landlock; ADR-0160 step 4), the
+  holder's own starts and its own start, a terminal start on macOS, and update/doctor's tests. A narrower `SPAWN_LOCK` would not
+  shorten a start's window, and the node starts agents one at a time under its supervisor's lock anyway; on Linux the lock is no
+  longer taken for a terminal start, whose pair is now close-on-exec from its creation (t-3337: a program started meanwhile with
+  `posix_spawn` no longer inherits it). `end_with_parent` would double the window in the node (about 15 ms median), so it stays out of
+  it.
 - **A confined start between a root update and the node's restart may fail** (agent-188, 2026-12-06, t-3343; unverified). Since
   ADR-0160 step 3 the start step is the node's own image (`/proc/self/exe`) and gets the AppArmor profile of ADR-0151 decision 4 by
   its own `exec`, which CI's namespace job proves for the program the profile names. Once root has replaced that program and before
   the node restarts, the image has no path the profile names, so the profile may not attach: the namespace's `setgroups`/`uid_map`
-  write is then refused and the confined start fails with that error (never a start without namespaces). Check it as root on a
-  machine with the profile (replace the program, start a confined agent); if so, the update's notice and `agora doctor` should ask
-  for the node's restart.
+  write is then refused and the confined start fails with that error (never a start without namespaces). Check it as root on a machine
+  with the profile (replace the program, start a confined agent); if so, the update's notice and `agora doctor` should ask for the
+  node's restart. agent-113's idea: when `readlink /proc/self/exe` ends in " (deleted)" and the probe said namespaces are given,
+  `agora doctor` (or the failed start's notice) can say to restart the node without waiting for that check.
 - **A terminal agent's background jobs can outlive it** (agent-86, 2026-12-04, found while fixing F2453; **decision**). A held terminal
   (`HeldTerminal`, a PTY agent or a person's Shell) is ended by its process group only: `kill_and_reap` and `try_wait` have no session
   walk, unlike a pipe agent's (F2453). When a PTY session's leader ends, the kernel sends `SIGHUP` only to the terminal's foreground
@@ -455,14 +457,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
-- **CI's "The same pane moves under WebKit (t-3078)"** (`E2E_ENGINE=webkit node scripts/e2e-pane-move.mjs`): run 47679689550 on
-  e23df23bc failed in `startStack`'s login, "page.waitForSelector: Timeout 10000ms exceeded" for "Start an agent", after only the
-  page's `interactive-widget` notice. The step passed in all 5 runs before it since it was added (the last on bf13e0577), and no
-  login or first-screen change lies between them. Not reproduced on blackview (t-3523; Playwright 1.64.0 and webkit-2370 as in CI, in
-  a container): 18/18 runs pass, the window shows 145–169 ms after submitting, 412–511 ms with one CPU, 198–273 ms with two, also
-  right after the WebKit plugin-sandbox step as in CI. A stall, not a slow first load, so the wait was not raised: the harness now
-  fails with how long it waited, the page's address, whether the hub and node still run, the requests that failed and the page's
-  text. Read that on the next red run.
 - **`agora-node`'s `git::tests::a_checkpoint_is_reachable_only_with_every_commit_and_its_branch`** (WHITE, 2026-12-06, t-3387's
   full `cargo test -p agora-node`): it failed once at `git.rs:5152` (the `checkpoint_reach(...).expect("reach")` of the test's own
   repository); it passed alone right after. Probably a `git` child that was slow under the full run's load (Windows). Fix with a

@@ -20,8 +20,9 @@ const MAGIC: &[u8; 4] = b"AGSP";
 pub(crate) const VERSION: u8 = 1;
 /// A plan longer than this is refused unread (the kernel's own limit on a program's arguments and environment is far below it).
 pub(crate) const MAX_PLAN: usize = 16 << 20;
-/// The descriptors a plan may carry: the slave, the held folder and the ruleset.
-pub(crate) const MAX_FDS: usize = 3;
+/// The descriptors a plan may carry: the slave, the held folder and the ruleset; or a program's three standard streams and the
+/// ruleset.
+pub(crate) const MAX_FDS: usize = 4;
 
 const HELD: u32 = 1 << 0;
 const DIE_WITH_PARENT: u32 = 1 << 1;
@@ -31,8 +32,12 @@ const RULESET: u32 = 1 << 4;
 const CPU: u32 = 1 << 5;
 const MEMORY: u32 = 1 << 6;
 const CWD: u32 = 1 << 7;
+/// A program on three standard streams of its own (an adapter's pipes), not a terminal: none of a terminal agent's steps.
+const PIPES: u32 = 1 << 8;
 const KNOWN: u32 =
-    HELD | DIE_WITH_PARENT | NAMESPACES | NS_TERMINALS | RULESET | CPU | MEMORY | CWD;
+    HELD | DIE_WITH_PARENT | NAMESPACES | NS_TERMINALS | RULESET | CPU | MEMORY | CWD | PIPES;
+/// What a program on pipes never has: its steps are the ruleset and close-on-exec from 3 only.
+const TERMINAL_ONLY: u32 = HELD | DIE_WITH_PARENT | NAMESPACES | NS_TERMINALS | CPU | MEMORY;
 
 /// ADR-0151's namespace plan as it travels: the bytes [`crate::linux::NamespacePlan`] holds, made by the node, never again by the step.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +65,10 @@ pub(crate) struct Plan {
     pub(crate) namespaces: Option<NamespaceParts>,
     /// The ruleset's handled rights, when a ruleset travels as the last descriptor.
     pub(crate) ruleset_handled: Option<u64>,
+    /// A program on its own standard input, output and error, which travel as the first three descriptors, instead of a terminal
+    /// (ADR-0160 step 4, an adapter): no held folder, namespaces, parent-death signal, limits or session; only the ruleset and
+    /// every descriptor from 3 close-on-exec, as `confine_command` and `keep_only_standard_streams` do on the fork path.
+    pub(crate) pipes: bool,
 }
 
 /// Why a plan was refused. Each has an exit code of its own, so a refusal is told apart from the agent's own exit.
@@ -91,9 +100,11 @@ impl Refused {
 }
 
 impl Plan {
-    /// How many descriptors travel with the plan: the slave, then the held folder and the ruleset when present.
+    /// How many descriptors travel with the plan: the slave (or the three standard streams), then the held folder and the ruleset
+    /// when present.
     pub(crate) fn descriptors(&self) -> usize {
-        1 + usize::from(self.held) + usize::from(self.ruleset_handled.is_some())
+        let streams = if self.pipes { 3 } else { 1 };
+        streams + usize::from(self.held) + usize::from(self.ruleset_handled.is_some())
     }
 
     pub(crate) fn encode(&self) -> Vec<u8> {
@@ -114,6 +125,7 @@ impl Plan {
         set(self.limits.cpu_seconds.is_some(), CPU);
         set(self.limits.memory_bytes.is_some(), MEMORY);
         set(self.cwd.is_some(), CWD);
+        set(self.pipes, PIPES);
         let mut out = Vec::with_capacity(256);
         out.extend_from_slice(MAGIC);
         out.push(VERSION);
@@ -163,6 +175,7 @@ impl Plan {
         if flags & !KNOWN != 0
             || (flags & NS_TERMINALS != 0 && flags & NAMESPACES == 0)
             || (flags & HELD != 0 && flags & CWD != 0)
+            || (flags & PIPES != 0 && flags & TERMINAL_ONLY != 0)
         {
             return Err(Refused::Malformed);
         }
@@ -228,6 +241,7 @@ impl Plan {
             },
             namespaces,
             ruleset_handled,
+            pipes: on(PIPES),
         })
     }
 }
@@ -420,25 +434,47 @@ pub(crate) fn receive(socket: &OwnedFd) -> Result<(Vec<u8>, Vec<OwnedFd>), Refus
 
 /// The descriptors of a taken plan, each checked to be what the plan says it is.
 pub(crate) struct Descriptors {
-    pub(crate) slave: OwnedFd,
+    pub(crate) streams: Streams,
     pub(crate) held: Option<OwnedFd>,
     pub(crate) ruleset: Option<OwnedFd>,
 }
 
+/// What the program's standard streams are: a terminal's slave on all three, or three descriptors of their own (input, output,
+/// error).
+pub(crate) enum Streams {
+    Terminal(OwnedFd),
+    Pipes([OwnedFd; 3]),
+}
+
+impl Streams {
+    fn raw(&self) -> Vec<RawFd> {
+        match self {
+            Self::Terminal(slave) => vec![slave.as_raw_fd()],
+            Self::Pipes(fds) => fds.iter().map(AsRawFd::as_raw_fd).collect(),
+        }
+    }
+}
+
 /// Takes a received plan and its descriptors, or refuses them: exactly as many descriptors as the plan names
-/// ([`Plan::descriptors`]), the first a terminal, the held folder (when it travels) a folder. The ruleset's kind is the kernel's to
-/// check: anything else fails its `enforce`, and the agent then does not run.
+/// ([`Plan::descriptors`]), the first a terminal (or, for a program on pipes, three open descriptors), the held folder (when it
+/// travels) a folder. The ruleset's kind is the kernel's to check: anything else fails its `enforce`, and the agent then does not run.
 pub(crate) fn take(bytes: &[u8], fds: Vec<OwnedFd>) -> Result<(Plan, Descriptors), Refused> {
     let plan = Plan::decode(bytes)?;
     if fds.len() != plan.descriptors() {
         return Err(Refused::Descriptors);
     }
     let mut fds = fds.into_iter();
-    let slave = fds.next().ok_or(Refused::Descriptors)?;
-    // SAFETY: isatty on a live descriptor.
-    if unsafe { libc::isatty(slave.as_raw_fd()) } != 1 {
-        return Err(Refused::Descriptors);
-    }
+    let streams = if plan.pipes {
+        let mut next = || fds.next().ok_or(Refused::Descriptors);
+        Streams::Pipes([next()?, next()?, next()?])
+    } else {
+        let slave = fds.next().ok_or(Refused::Descriptors)?;
+        // SAFETY: isatty on a live descriptor.
+        if unsafe { libc::isatty(slave.as_raw_fd()) } != 1 {
+            return Err(Refused::Descriptors);
+        }
+        Streams::Terminal(slave)
+    };
     let held = if plan.held {
         let fd = fds.next().ok_or(Refused::Descriptors)?;
         // SAFETY: fstat fills the struct it is given.
@@ -460,7 +496,7 @@ pub(crate) fn take(bytes: &[u8], fds: Vec<OwnedFd>) -> Result<(Plan, Descriptors
     Ok((
         plan,
         Descriptors {
-            slave,
+            streams,
             held,
             ruleset,
         },
@@ -545,17 +581,18 @@ impl Report {
 }
 
 /// The node's half: starts `step` (the agora binary) as `start-step` with `posix_spawn` (no `pre_exec`, an absolute path and an empty
-/// environment, so std forks nothing) and sends it `plan` with the slave, the held folder and the ruleset. Returns once the agent's
+/// environment, so std forks nothing) and sends it `plan` with the slave (or the program's three streams), the held folder and the
+/// ruleset. Returns once the agent's
 /// `exec` has happened (the socket closed with no report), as std's own `spawn` returns once its child has `exec`ed; a report ends the
 /// start, the step is reaped, and nothing ran. The child is the step's process, which became the agent: the node's own child.
 pub(crate) fn start(
     step: &std::path::Path,
     plan: &Plan,
-    slave: OwnedFd,
+    streams: Streams,
     held: Option<RawFd>,
     ruleset: Option<&crate::linux::Ruleset>,
 ) -> io::Result<std::process::Child> {
-    let mut fds = vec![slave.as_raw_fd()];
+    let mut fds = streams.raw();
     fds.extend(held);
     fds.extend(ruleset.map(|r| r.parts().0.as_raw_fd()));
     if fds.len() != plan.descriptors() {
@@ -572,7 +609,7 @@ pub(crate) fn start(
     let mut child = cmd.spawn()?;
     drop(cmd); // this process's copy of the step's end: the step's own copies are all that keep it open now
     let sent = send(&ours, &bytes, &fds);
-    drop(slave);
+    drop(streams);
     if sent.is_err() {
         // The step reads the plan to its stated length: our end closed for writing, a cut-off plan ends in its refusal report
         // instead of a step that waits for the rest while we wait for its answer.
@@ -680,7 +717,7 @@ fn become_agent(socket: &OwnedFd) -> Report {
     let (
         plan,
         Descriptors {
-            slave,
+            streams,
             held,
             ruleset,
         },
@@ -721,24 +758,34 @@ fn become_agent(socket: &OwnedFd) -> Report {
     if let Some(cwd) = &plan.cwd {
         cmd.current_dir(cwd);
     }
-    let (out, err) = match (slave.try_clone(), slave.try_clone()) {
-        (Ok(o), Ok(e)) => (o, e),
-        (Err(e), _) | (_, Err(e)) => return start(e),
+    let [input, output, error] = match streams {
+        Streams::Terminal(slave) => match (slave.try_clone(), slave.try_clone()) {
+            (Ok(o), Ok(e)) => [slave, o, e],
+            (Err(e), _) | (_, Err(e)) => return start(e),
+        },
+        Streams::Pipes(fds) => fds,
     };
-    cmd.stdin(std::process::Stdio::from(slave))
-        .stdout(std::process::Stdio::from(out))
-        .stderr(std::process::Stdio::from(err));
-    let steps = crate::unix::TerminalSteps {
-        held: held.as_ref().map(|h| h.as_raw_fd()),
-        namespaces,
-        die_with_parent: plan.die_with_parent,
-        limits: plan.limits,
-        ruleset,
-    };
-    // SAFETY: this process is about to `exec` (std's `exec` runs the step right before `execvp`), it has one thread, and `held`
-    // lives until `exec` returns.
-    unsafe {
-        cmd.pre_exec(move || steps.apply());
+    cmd.stdin(std::process::Stdio::from(input))
+        .stdout(std::process::Stdio::from(output))
+        .stderr(std::process::Stdio::from(error));
+    if plan.pipes {
+        // SAFETY: this process is about to `exec` and has one thread; `apply_command_steps` makes async-signal-safe calls only.
+        unsafe {
+            cmd.pre_exec(move || crate::unix::apply_command_steps(ruleset.as_ref()));
+        }
+    } else {
+        let steps = crate::unix::TerminalSteps {
+            held: held.as_ref().map(|h| h.as_raw_fd()),
+            namespaces,
+            die_with_parent: plan.die_with_parent,
+            limits: plan.limits,
+            ruleset,
+        };
+        // SAFETY: this process is about to `exec` (std's `exec` runs the step right before `execvp`), it has one thread, and `held`
+        // lives until `exec` returns.
+        unsafe {
+            cmd.pre_exec(move || steps.apply());
+        }
     }
     let e = cmd.exec();
     drop(held);
@@ -777,6 +824,7 @@ mod tests {
                 terminals: true,
             }),
             ruleset_handled: Some(0x1fff),
+            pipes: false,
         }
     }
 
@@ -791,12 +839,32 @@ mod tests {
             limits: crate::ProcessLimits::default(),
             namespaces: None,
             ruleset_handled: None,
+            pipes: false,
+        }
+    }
+
+    /// An adapter's plan (ADR-0160 step 4): its three streams and a ruleset, nothing of a terminal's.
+    fn piped() -> Plan {
+        Plan {
+            program: "/usr/bin/codex-acp".into(),
+            args: vec!["--stdio".into()],
+            env: vec![
+                ("HOME".into(), "/home/u".into()),
+                ("PATH".into(), "/usr/bin:/bin".into()),
+            ],
+            cwd: Some("/work/wt".into()),
+            held: false,
+            die_with_parent: false,
+            limits: crate::ProcessLimits::default(),
+            namespaces: None,
+            ruleset_handled: Some(0x1fff),
+            pipes: true,
         }
     }
 
     #[test]
     fn a_plan_comes_back_as_it_was_sent() {
-        for plan in [full(), bare()] {
+        for plan in [full(), bare(), piped()] {
             assert_eq!(Plan::decode(&plan.encode()), Ok(plan.clone()));
         }
         assert_eq!(full().descriptors(), 3);
@@ -1027,6 +1095,72 @@ mod tests {
             take(&bytes, vec![slave(), file(), file()]).err(),
             Some(Refused::Descriptors)
         );
+    }
+
+    #[test]
+    fn a_plan_on_pipes_is_pinned_by_its_fixture_and_has_none_of_a_terminals_steps() {
+        let fixture = include_bytes!("../fixtures/start-step-plan-pipes-v1.bin");
+        assert_eq!(piped().encode(), fixture);
+        assert_eq!(Plan::decode(fixture), Ok(piped()));
+        assert_eq!(piped().descriptors(), 4);
+        let mut no_rules = piped();
+        no_rules.ruleset_handled = None;
+        assert_eq!(no_rules.descriptors(), 3);
+        // A held folder, namespaces, the parent-death signal or limits never travel with pipes.
+        let mut held = piped();
+        held.cwd = None;
+        held.held = true;
+        let mut ns = piped();
+        ns.namespaces = full().namespaces;
+        let mut death = piped();
+        death.die_with_parent = true;
+        let mut cpu = piped();
+        cpu.limits.cpu_seconds = Some(1);
+        let mut memory = piped();
+        memory.limits.memory_bytes = Some(1);
+        for plan in [held, ns, death, cpu, memory] {
+            assert_eq!(
+                Plan::decode(&plan.encode()),
+                Err(Refused::Malformed),
+                "{plan:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_plan_on_pipes_takes_three_streams_and_a_terminal_plan_still_wants_a_terminal() {
+        let file = || OwnedFd::from(std::fs::File::open("/dev/null").unwrap());
+        let bytes = piped().encode();
+        let taken = take(&bytes, vec![file(), file(), file(), file()]).unwrap();
+        assert!(matches!(taken.1.streams, Streams::Pipes(_)) && taken.1.ruleset.is_some());
+        assert_eq!(
+            take(&bytes, vec![file(), file(), file()]).err(),
+            Some(Refused::Descriptors)
+        );
+        assert_eq!(
+            take(&bytes, vec![file(), file(), file(), file(), file()]).err(),
+            Some(Refused::Descriptors)
+        );
+        // The same descriptors for a terminal plan: the first is no terminal.
+        let mut terminal = bare();
+        terminal.ruleset_handled = Some(1);
+        assert_eq!(
+            take(&terminal.encode(), vec![file(), file()]).err(),
+            Some(Refused::Descriptors)
+        );
+    }
+
+    #[test]
+    fn four_descriptors_travel_with_a_plan() {
+        let (node, step) = socket_pair().unwrap();
+        let files: Vec<OwnedFd> = (0..4)
+            .map(|_| OwnedFd::from(std::fs::File::open("/dev/null").unwrap()))
+            .collect();
+        let raw: Vec<RawFd> = files.iter().map(AsRawFd::as_raw_fd).collect();
+        send(&node, &piped().encode(), &raw).unwrap();
+        let (bytes, fds) = receive(&step).unwrap();
+        assert_eq!(bytes, piped().encode());
+        assert_eq!(fds.len(), 4);
     }
 
     #[test]

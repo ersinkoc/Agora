@@ -190,3 +190,14 @@ Built under card t-3343 in steps of an hour or less, each reviewed; for 0.3.58.
   descriptors are held only for the step's `posix_spawn` (0.14 / 0.21 for `/bin/true` in the same run), and the start no longer grows
   with the node's memory. `strace` of a real release node: `clone3(CLONE_VM|CLONE_VFORK)`, `execve("/proc/self/exe", ["start-step"])`
   with no variables, then the agent's `execve` from the same pid.
+- **Step 4a, a program on pipes** (an adapter; nothing starts through it yet). The plan gains a pipes mode, one more flag under
+  version 1 (the step and its plan are always one image since step 3, and `fixtures/start-step-plan-pipes-v1.bin` pins it beside the
+  terminal fixture, which is unchanged): the program's standard input, output and error travel as the first three descriptors instead
+  of a terminal's slave, the ruleset after them, and a plan on pipes that names a held folder, namespaces, the parent-death signal or
+  limits is refused. Its steps are Landlock, then every descriptor from 3 close-on-exec, one function (`apply_command_steps`) that the
+  fork path's `pre_exec` and the step both run. `agora_platform::start_piped` is today's adapter start (piped input and output, the
+  node's error, exactly the environment given, the Git file of the confinement): by the fork path, or through the node's own image
+  once `start_terminals_through_step` was called, where the node makes the pipes and the returned child (the step become the program)
+  carries their near ends. `crates/agora/tests/start_step_piped.rs` compares both paths through the real binary, unconfined and
+  confined: the starter's process group and session, the pipes and the starter's error, descriptors 0 to 2 only, the folder, the
+  environment, `NoNewPrivs` and a refused write (seen failing with the step's ruleset left out).

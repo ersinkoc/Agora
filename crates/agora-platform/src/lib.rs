@@ -4606,6 +4606,89 @@ pub fn start_terminals_through_step() {
     unix::use_start_step();
 }
 
+/// A program started on pipes of its own (an adapter): its standard input and output are pipes to this process, its standard error
+/// is this process's, and it gets exactly `env` (nothing of this process's environment is inherited).
+#[derive(Debug, Clone)]
+pub struct PipedStart {
+    pub program: PathBuf,
+    pub args: Vec<std::ffi::OsString>,
+    pub env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    pub cwd: Option<PathBuf>,
+    /// Confined as [`confine_command`] does (and refused as it refuses where this machine cannot confine), plus the Git file the
+    /// confinement grants read access to, in the program's environment ([`git_config_env`]).
+    pub sandbox: Option<Sandbox>,
+}
+
+/// Starts `s` with its standard input and output piped ([`std::process::Child::stdin`] and `stdout` are set), keeping only its
+/// standard streams (every other descriptor of this process is closed at its `exec`), with no console window on Windows. On Linux,
+/// once [`start_terminals_through_step`] was called, it goes through the start step as a terminal start does (ADR-0160 step 4): the
+/// node forks nothing, and the returned child is the step become the program.
+pub fn start_piped(s: &PipedStart) -> io::Result<std::process::Child> {
+    #[cfg(unix)]
+    {
+        unix::start_piped(s, unix::own_step())
+    }
+    #[cfg(not(unix))]
+    {
+        let mut cmd = std::process::Command::new(&s.program);
+        cmd.args(&s.args);
+        let git_config = s
+            .sandbox
+            .as_ref()
+            .map(|sb| confine_command(&mut cmd, sb))
+            .transpose()?
+            .flatten();
+        no_console_window(&mut cmd);
+        keep_only_standard_streams(&mut cmd);
+        cmd.stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::inherit())
+            .env_clear()
+            .envs(s.env.iter().map(|(k, v)| (k, v)));
+        if let Some(file) = git_config {
+            cmd.envs(git_config_env(&file));
+        }
+        if let Some(dir) = &s.cwd {
+            cmd.current_dir(dir);
+        }
+        cmd.spawn()
+    }
+}
+
+/// [`start_piped`] through the start step `step` (the agora binary), for the tests of the agora crate. `Unsupported` where
+/// [`START_STEP_SUPPORTED`] is false.
+#[doc(hidden)]
+pub fn start_piped_through_step(
+    s: &PipedStart,
+    step: &std::path::Path,
+) -> io::Result<std::process::Child> {
+    if !START_STEP_SUPPORTED {
+        return Err(io::Error::from(io::ErrorKind::Unsupported));
+    }
+    #[cfg(unix)]
+    {
+        unix::start_piped(s, Some(step))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (s, step);
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+/// [`start_piped`] by the fork path, whatever this process chose: what the start step is compared with in the tests.
+#[doc(hidden)]
+pub fn start_piped_forked(s: &PipedStart) -> io::Result<std::process::Child> {
+    #[cfg(unix)]
+    {
+        unix::start_piped(s, None)
+    }
+    #[cfg(not(unix))]
+    {
+        start_piped(s)
+    }
+}
+
 /// [`spawn`] / [`spawn_in`] through the start step `step` (the agora binary), for the tests of the agora crate: what a node's own
 /// terminal starts do once it uses the step (ADR-0160). `Unsupported` where [`START_STEP_SUPPORTED`] is false.
 #[doc(hidden)]

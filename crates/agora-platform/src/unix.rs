@@ -656,6 +656,136 @@ static THROUGH_STEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 #[cfg(target_os = "linux")]
 const OWN_IMAGE: &str = "/proc/self/exe";
 
+/// What a program on pipes (an adapter) has applied before its program runs, on the fork path and in the start step alike (ADR-0160
+/// step 4): Landlock, then every descriptor from 3 close-on-exec (`confine_command`, then `keep_only_standard_streams`).
+///
+/// # Safety
+/// Only in a process about to `exec`: async-signal-safe calls only (the Landlock calls, fcntl, close_range, getrlimit).
+#[cfg(target_os = "linux")]
+pub(crate) unsafe fn apply_command_steps(
+    ruleset: Option<&crate::linux::Ruleset>,
+) -> io::Result<()> {
+    if let Some(r) = ruleset {
+        r.enforce()?;
+    }
+    cloexec_from(3);
+    Ok(())
+}
+
+/// See [`crate::start_piped`]: through `step` (Linux) when given, else as the fork path always did.
+pub(crate) fn start_piped(
+    s: &crate::PipedStart,
+    step: Option<&std::path::Path>,
+) -> io::Result<Child> {
+    #[cfg(target_os = "linux")]
+    if let Some(step) = step {
+        return start_piped_through(s, step);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = step;
+    let mut cmd = Command::new(&s.program);
+    cmd.args(&s.args);
+    // Linux: the steps as one function, the same the start step applies. macOS: confined first, as it rewrites the command, which
+    // must happen before the streams are set.
+    #[cfg(target_os = "linux")]
+    let git_config = {
+        let mut ruleset = s.sandbox.as_ref().map(confined_ruleset).transpose()?;
+        let git_config = ruleset.as_mut().and_then(|r| r.git_config.take());
+        // SAFETY: runs between fork and exec; the ruleset was made before the fork.
+        unsafe { cmd.pre_exec(move || apply_command_steps(ruleset.as_ref())) };
+        git_config
+    };
+    #[cfg(not(target_os = "linux"))]
+    let git_config = {
+        let git_config = s
+            .sandbox
+            .as_ref()
+            .map(|sb| crate::confine_command(&mut cmd, sb))
+            .transpose()?
+            .flatten();
+        keep_only_standard_streams(&mut cmd);
+        git_config
+    };
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .env_clear()
+        .envs(s.env.iter().map(|(k, v)| (k, v)));
+    if let Some(file) = git_config {
+        cmd.envs(crate::git_config_env(&file));
+    }
+    if let Some(dir) = &s.cwd {
+        cmd.current_dir(dir);
+    }
+    cmd.spawn()
+}
+
+/// A program's Landlock ruleset for `sb`, or `Unsupported` where this machine cannot enforce it (never an unconfined start by
+/// accident), as `confine_command` refuses.
+#[cfg(target_os = "linux")]
+fn confined_ruleset(sb: &crate::Sandbox) -> io::Result<crate::linux::Ruleset> {
+    if !crate::enforceable(sb) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this machine cannot confine a process",
+        ));
+    }
+    crate::linux::ruleset(sb, None, None)
+}
+
+/// [`start_piped`] through the start step: the node makes the two pipes and hands the step their far ends with its own standard
+/// error; the returned child (the step, become the program) carries the near ends as its `stdin` and `stdout`.
+#[cfg(target_os = "linux")]
+fn start_piped_through(s: &crate::PipedStart, step: &std::path::Path) -> io::Result<Child> {
+    let mut ruleset = s.sandbox.as_ref().map(confined_ruleset).transpose()?;
+    let git_config = ruleset.as_mut().and_then(|r| r.git_config.take());
+    let mut env: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> =
+        s.env.iter().cloned().collect();
+    if let Some(file) = git_config {
+        for (k, v) in crate::git_config_env(&file) {
+            env.insert(k.into(), v.into());
+        }
+    }
+    let plan = crate::linuxstep::Plan {
+        program: s.program.clone().into_os_string(),
+        args: s.args.clone(),
+        env: env.into_iter().collect(),
+        cwd: s.cwd.clone(),
+        held: false,
+        die_with_parent: false,
+        limits: crate::ProcessLimits::default(),
+        namespaces: None,
+        ruleset_handled: ruleset.as_ref().map(|r| r.parts().1),
+        pipes: true,
+    };
+    let (input, to_input) = std::io::pipe()?;
+    let (from_output, output) = std::io::pipe()?;
+    let error = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned()?;
+    let mut child = crate::linuxstep::start(
+        step,
+        &plan,
+        crate::linuxstep::Streams::Pipes([input.into(), output.into(), error]),
+        None,
+        ruleset.as_ref(),
+    )?;
+    child.stdin = Some(std::process::ChildStdin::from(std::os::fd::OwnedFd::from(
+        to_input,
+    )));
+    child.stdout = Some(std::process::ChildStdout::from(std::os::fd::OwnedFd::from(
+        from_output,
+    )));
+    Ok(child)
+}
+
+/// The start step this process's terminal and piped starts go through, once [`use_start_step`] was called: its own image.
+pub(crate) fn own_step() -> Option<&'static std::path::Path> {
+    #[cfg(target_os = "linux")]
+    if THROUGH_STEP.load(std::sync::atomic::Ordering::SeqCst) {
+        return Some(std::path::Path::new(OWN_IMAGE));
+    }
+    None
+}
+
 /// See [`crate::start_terminals_through_step`].
 pub(crate) fn use_start_step() {
     #[cfg(target_os = "linux")]
@@ -904,8 +1034,15 @@ pub(crate) fn start_child(
             limits,
             namespaces: namespaces.as_ref().map(|n| n.parts()),
             ruleset_handled: ruleset.as_ref().map(|r| r.parts().1),
+            pipes: false,
         };
-        let child = crate::linuxstep::start(step, &plan, slave, held, ruleset.as_ref())?;
+        let child = crate::linuxstep::start(
+            step,
+            &plan,
+            crate::linuxstep::Streams::Terminal(slave),
+            held,
+            ruleset.as_ref(),
+        )?;
         return Ok((child, File::from(master)));
     }
     #[cfg(not(target_os = "linux"))]
