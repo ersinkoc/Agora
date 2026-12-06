@@ -58,7 +58,9 @@ try {
   await projectFilter.locator('option').nth(1).waitFor({ state: 'attached' });
   const projectOptions = await projectFilter.locator('option').allTextContents();
   check(projectOptions.length === 2 && projectOptions[1].includes('2 machines'), 'one logical project counts two node identities even with identical host names');
-  check(await page.locator('aside section[data-machine-id]').count() === 2, 'same-named machines remain separate in navigation');
+  const machineSections = await page.locator('aside section[data-machine-id]').evaluateAll(sections => sections.map(section => section.dataset.machineId));
+  check(machineSections.length === 2 && machineSections.includes('laptop') && machineSections.includes('desktop'),
+    'same-named machines remain separate in navigation');
   check(first === 'laptop/agent-1' && second === 'desktop/agent-1', 'sessions keep their own node-qualified addresses');
   check(!existsSync(join(copy, 'local-only.txt')), 'portable identity never synchronizes local edits');
   await projectFilter.selectOption(await projectFilter.locator('option').nth(1).getAttribute('value'));
@@ -102,9 +104,9 @@ try {
   await page.getByRole('button', { name: `Copy agent address ${first}`, exact: true }).waitFor();
   check(await page.locator('aside section[data-machine-id]').count() === 2, 'snapshot reload preserves machine identity and session addresses');
   await page.goto(`${origin}/#/machines`);
-  // Each machine's card names its enrolled ID under the shared host name.
-  await page.getByText('laptop', { exact: true }).waitFor();
-  await page.getByText('desktop', { exact: true }).waitFor();
+  // The cards are keyed by enrollment ID even when both machines display the same host name.
+  await page.locator('main article#machine-laptop').waitFor();
+  await page.locator('main article#machine-desktop').waitFor();
   check(true, 'machine details expose enrollment identities separately from host names');
   await page.addInitScript(() => Object.defineProperty(navigator, 'language', { get: () => 'tr-TR' }));
   await page.goto(`${origin}/#/`);
