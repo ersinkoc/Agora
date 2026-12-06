@@ -1,0 +1,21 @@
+{
+  "producerId": "hub",
+  "seq": "12",
+  "atMs": "3000",
+  "teamChanged": {
+    "projectId": "project-fixture",
+    "localBoardNodeId": "node-a",
+    "teamVersion": "9",
+    "upserted": [
+      {
+        "agent": {
+          "nodeId": "node-a",
+          "agentId": "agent-1",
+          "firstRunId": "AgICAgICAgICAgICAgICAg=="
+        },
+        "role": "TEAM_ROLE_LEADER"
+      }
+    ],
+    "full": true
+  }
+}

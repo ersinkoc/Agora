@@ -2938,15 +2938,17 @@ team at `team_version` and `removed` is empty. A `TeamChanged` without it stays 
 4. A full statement replaces the hub's copy of that team at its version, also at the version the hub holds (after a takeover the
    copy may come from another history). A lower version is ignored and logged once.
 5. A delta applies only at the held version + 1; another is dropped, and the next Welcome's full statement repairs the copy.
-6. The hub sends windows its own copy (a delta, or the whole team in `Snapshot.team`) and never forwards `full`. A window that sees a
-   version gap waits for `Snapshot.team`.
+6. The hub never forwards a node's `full` to a window. When a node's full statement changed the hub's copy, the hub states the team
+   itself: a `TeamChanged` with `full` (producer `hub`, `local_board_node_id` the writer), sent only to windows whose `Subscribe` set
+   `team_restatements` (5); such a window replaces that team at that version and clears a stale mark. A window without it keeps a team
+   whose version it saw skip stale until its next `Snapshot.team`.
 7. A full statement holds at most the team member cap (256 members), about 142 KiB at the worst, under the 1 MiB frame payload.
 
 The hub keeps each node-local board's team from its writer's statements on a link that agreed `team.v1` (t-2125 slice 2b-2b):
 the copy fills `Snapshot.team` for every window that may see that board (a scoped window: its projects' boards) and
 `AgentSnapshot.team_role`, matched on the agent's first run in the owner's snapshot and otherwise on the live run bound to the role.
-A window gets the writer's deltas as they come; a node's full statement is the hub's alone (rule 6), so a window that saw a version
-gap keeps the team stale until its next snapshot. The hub keeps a statement only when it keeps the rules that need no held team
+A window gets the writer's deltas as they come, and the hub's restatement after a node's full statement changed the hub's copy
+(rule 6) when it set `Subscribe.team_restatements`; another window keeps a team it saw skip a version stale until its next snapshot. The hub keeps a statement only when it keeps the rules that need no held team
 (an identity of the writer's machine, a 16-byte first run, a known role, a bound run of 0 or 16 bytes, at most 256 members, no
 removals in a full statement, at most one leader among the members it names); one that breaks them is kept without its body and
 reaches no window. A delta that would leave two leaders depends on the team held: the hub drops it, and a window drops it too and

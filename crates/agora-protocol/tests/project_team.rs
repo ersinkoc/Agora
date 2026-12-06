@@ -194,3 +194,57 @@ fn a_full_statement_is_the_whole_team_and_a_delta_stays_a_delta() {
     };
     assert!(!delta.full);
 }
+
+/// ADR-0155 (the slice 2a-2 supplement's second line): a window that understands the hub's restatements says so in its `Subscribe`
+/// (`team_restatements` = 5; a published `Subscribe` reads it false), and the hub's own full `TeamChanged` is a whole team at a version.
+/// The `.bin` files were written from the JSON once with `AGORA_WRITE_FIXTURES=1 cargo test -p agora-protocol --test project_team`.
+#[test]
+fn a_window_asks_for_the_hubs_restatements_and_one_is_a_whole_team() {
+    let pool = DescriptorPool::decode(FILE_DESCRIPTOR_SET).expect("descriptor set");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schema/fixtures/team-restatements");
+    let pair = |name: &str| {
+        let json =
+            std::fs::read_to_string(dir.join(format!("agora.v1.{name}.json"))).expect("JSON");
+        let bin = dir.join(format!("agora.v1.{name}.bin"));
+        if std::env::var_os("AGORA_WRITE_FIXTURES").is_some() && !bin.exists() {
+            let message = name.split('.').next().expect("message name");
+            let descriptor = pool
+                .get_message_by_name(&format!("agora.v1.{message}"))
+                .expect("descriptor");
+            let mut de = serde_json::Deserializer::from_str(&json);
+            let form = DynamicMessage::deserialize(descriptor, &mut de).expect("fixture JSON");
+            std::fs::write(&bin, form.encode_to_vec()).expect("write bin");
+        }
+        (
+            json,
+            std::fs::read(&bin).expect("read bin (run with AGORA_WRITE_FIXTURES=1)"),
+        )
+    };
+    let (json, wire) = pair("Subscribe.team-restatements");
+    let sub: v1::Subscribe = check(&pool, "agora.v1.Subscribe", &json, &wire);
+    assert!(sub.team_restatements && sub.scoped_shared_boards);
+    let older = v1::Subscribe::decode(
+        include_bytes!(
+            "../../../schema/fixtures/scoped-shared-boards/agora.v1.Subscribe.scoped-shared-boards.bin"
+        )
+        .as_slice(),
+    )
+    .expect("published Subscribe");
+    assert!(!older.team_restatements);
+    let (json, wire) = pair("Event.hub-restatement");
+    let event: v1::Event = check(&pool, "agora.v1.Event", &json, &wire);
+    assert_eq!(event.producer_id, "hub");
+    let Some(v1::event::Body::TeamChanged(team)) = event.body else {
+        panic!("missing team change");
+    };
+    assert!(team.full && team.removed.is_empty());
+    assert_eq!(
+        (
+            team.local_board_node_id.as_str(),
+            team.team_version,
+            team.upserted.len()
+        ),
+        ("node-a", 9, 1)
+    );
+}

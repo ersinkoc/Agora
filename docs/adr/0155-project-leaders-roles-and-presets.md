@@ -195,7 +195,11 @@ shape is agent-187's proposal (2026-12-05).
     delta and applies only at the next version. Why a marker: a delta the hub never got (blanked for a hub without `team.v1`, or
     dropped by a resync) cannot be told from an ordinary next delta by a statement that lists every member, so a removed member
     would stay. The two schema-free alternatives were refused: an empty actor as the marker (changes the actor fields' meaning) and
-    "replace when the version skips" (wrong when the skipped delta was a removal). The hub never forwards `full` to a window.
+    "replace when the version skips" (wrong when the skipped delta was a removal). The hub never forwards a node's `full` to a window.
+  - **Its second line** (t-2125, approved by the maintainer on 2026-12-06, "evet", to agent-191, with agent-191's condition that only
+    windows that say they understand it get it): when a node's full statement changed the hub's copy of a team, the hub sends its own
+    `TeamChanged` with `full` = true (producer `hub`) to the windows whose `Subscribe` set the new `team_restatements` = 5, and such a
+    window replaces that team at that version. A window without it keeps a team stale after a version gap until its next snapshot.
   All in `docs/specs/protocol.md` and `docs/specs/mesh-tools.md` when built.
 - Threat model: a new row. Risks and answers: a hub that invents or widens a leader (the node's own signature check); a leader that
   floods agents (rate limits, same-project scope, no skip-permissions targets by default); a leader that marks its own work reviewed

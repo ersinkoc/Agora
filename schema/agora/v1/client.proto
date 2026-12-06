@@ -25,6 +25,9 @@ message Subscribe {
   // left out. Without it (an older window) a scoped window gets no shared board. It gives no command permission; the owner's window
   // ignores it.
   bool scoped_shared_boards = 4;
+  // ADR-0155 (t-2125, the slice 2a-2 supplement's second line): the window understands the hub's own `TeamChanged` with `full`: it
+  // replaces that team at that version (and clears a stale mark). Without it (an older window) the hub sends it none.
+  bool team_restatements = 5;
 }
 
 // ADR-0139: control stream 0, frame kind 7 (`RELAY_CREDIT`), window to hub: the window has read `bytes` more payload bytes of the
