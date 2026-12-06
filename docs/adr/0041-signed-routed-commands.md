@@ -116,7 +116,8 @@ goes; tests for each member against a line and a grant naming each other member.
 
 ## Amendment B. "Don't ask again" for typing into agents
 
-Status: Proposed (agent-113 for agent-191, 2026-12-07). The maintainer decides; nothing is built before.
+Status: Accepted as C + A2 (the maintainer, 2026-12-07: "ADR-0041 B (C+A2) evet"); A1 and B are not taken. C is card t-3728,
+A2 is card t-3740. Proposed by agent-113 for agent-191 the same day.
 Date: 2026-12-07
 
 **The request.** The maintainer wants a "never ask again" choice for typing into agents. Today the window asks for a grant ("Allow

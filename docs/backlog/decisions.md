@@ -7,18 +7,6 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
-New 2026-12-07:
-- [ADR-0041](../adr/0041-signed-routed-commands.md) Amendment B, "never ask again" for typing into agents (the maintainer, 2026-12-07,
-  t-3728). Options:
-  - A1: a policy change signed in the window. It turns the gate off for good through a page the hub serves (T55).
-  - A2: "never ask on this machine", set on the machine itself (`agora node typing ask|free` on the control socket). The window shows
-    the state and the command to run there, and never sends the change. It is refused in team mode. No schema.
-  - B: a standing grant of up to 7 days. T1 grows from 8 h to 7 days.
-  - C: better asking within 8 h: one question per project or machine, an offer to extend before the grant ends, and one card after a
-    node restart.
-
-  Recommendation (agent-113, agent-191): C now (card t-3728) plus A2; leave out A1 and B.
-
 Decided 2026-12-06 (to agent-191, the maintainer: "hepsine evet"): every recommendation of the three items below, as recommended.
 - Automatic hub takeover with three or more machines (ADR-0086 step 5, t-3558,
   [the plan](../reviews/2026-12-06-automatic-hub-takeover-plan.md)): (1) first one real standby is granted and one manual takeover and
