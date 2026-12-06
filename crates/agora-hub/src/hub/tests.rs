@@ -701,6 +701,166 @@ mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-3156 (ADR-0155 decision 6, t-2931 follow-ups): a change to a shared board's team tells each changed agent with the fixed team
+    /// notice (a `hub`/`team` post to its machine) while the hub's view shows it running under its first run, and no agent that is not
+    /// running; a board the hub only stored, whose bound run ended meanwhile, is swept when it is loaded.
+    #[test]
+    fn a_shared_team_change_tells_its_running_agent_and_a_stored_board_is_swept_when_loaded() {
+        use agora_protocol::v1 as v;
+        let dir = std::env::temp_dir().join(format!("hub-team-notice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hub.db");
+        let support = support();
+        let now = crate::server::now_ms() + crate::board::JOIN_WAIT_MS + 100;
+        let event = |node: &str, seq, body| {
+            Event {
+                producer_id: node.into(),
+                seq,
+                at_ms: seq,
+                body: Some(body),
+            }
+            .encode_to_vec()
+        };
+        let checkout = |node: &str| {
+            Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                checkout_id: "c".into(),
+                node_id: node.into(),
+                project_id: "p".into(),
+                path: "/project".into(),
+            })
+        };
+        let started = |seq, id: &str, first: u8, run: u8| {
+            let mut e = Event::decode(agent("n2", seq, id).as_slice()).unwrap();
+            if let Some(Body::AgentStarted(a)) = &mut e.body {
+                a.first_run_id = vec![first; 16];
+                a.run_id = vec![run; 16];
+            }
+            e.encode_to_vec()
+        };
+        let set = |id: &str, first: u8, version: u64, role: v::TeamRole, run: Option<u8>| {
+            v::CommandRequest {
+                command: Some(v::command_request::Command::TeamRoleSet(v::TeamRoleSet {
+                    project_id: "p".into(),
+                    expected_team_version: version,
+                    agent: Some(v::TeamAgentIdentity {
+                        node_id: "n2".into(),
+                        agent_id: id.into(),
+                        first_run_id: vec![first; 16],
+                    }),
+                    expected_run_id: run.map_or_else(Vec::new, |r| vec![r; 16]),
+                    change: Some(v::team_role_set::Change::Role(role as i32)),
+                })),
+                ..Default::default()
+            }
+        };
+        // What the hub sent machine n2 since the last look: (origin, from_agent, to, body) of each mesh post.
+        let posts = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>| {
+            let mut got = Vec::new();
+            while let Ok(sent) = rx.try_recv() {
+                if let crate::router::ToNode::Command { request, .. } = sent {
+                    if let Some(v::command_request::Command::MeshPost(p)) = request.command {
+                        got.push((p.origin, p.from_agent, p.to, p.body));
+                    }
+                }
+            }
+            got
+        };
+        let notice = |to: &str| {
+            (
+                "hub".to_string(),
+                "team".to_string(),
+                to.to_string(),
+                agora_mesh::broker::team::TEAM_NOTICE.to_string(),
+            )
+        };
+        {
+            let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+            let (_link, mut rx) = hub.router().register("n2");
+            let (mut n1, mut n2) = (
+                open_session(&hub, &support, "n1"),
+                open_session(&hub, &support, "n2"),
+            );
+            hub.ingest(&mut n1, &online("n1", 1)).unwrap();
+            hub.ingest(&mut n1, &event("n1", 2, checkout("n1")))
+                .unwrap();
+            hub.ingest(&mut n2, &online("n2", 1)).unwrap();
+            hub.ingest(&mut n2, &event("n2", 2, checkout("n2")))
+                .unwrap();
+            hub.ingest(&mut n2, &started(3, "lead", 1, 2)).unwrap();
+            hub.ingest(&mut n2, &started(4, "dev", 3, 4)).unwrap();
+            hub.ingest(
+                &mut n2,
+                &event(
+                    "n2",
+                    5,
+                    Body::AgentExited(v::AgentExited {
+                        agent_id: "dev".into(),
+                        exit_code: 0,
+                    }),
+                ),
+            )
+            .unwrap();
+            let list = v::BoardCall {
+                from_agent: "lead".into(),
+                project_id: "p".into(),
+                tool: "task_list".into(),
+                arguments_json: "{}".into(),
+                ..Default::default()
+            };
+            let _ = hub.board_call("n2", &list, now);
+            assert!(hub.boards.has("p"), "the shared board");
+            posts(&mut rx);
+            // The running leader, bound to its live run, is told once, with the fixed notice and nothing else.
+            hub.shared_team_command(&set("lead", 1, 0, v::TeamRole::Leader, Some(2)), now)
+                .unwrap()
+                .unwrap();
+            assert_eq!(posts(&mut rx), [notice("lead")]);
+            // An agent whose run ended may get a role, but nobody is there to tell.
+            hub.shared_team_command(&set("dev", 3, 1, v::TeamRole::Developer, None), now)
+                .unwrap()
+                .unwrap();
+            assert_eq!(posts(&mut rx), []);
+            assert_eq!(hub.boards.team("p").version(), 2);
+            // The leader comes back under the same identity with a new run: its old binding goes, and it is told.
+            hub.ingest(&mut n2, &started(6, "lead", 1, 5)).unwrap();
+            assert_eq!(hub.boards.team("p").version(), 3);
+            assert_eq!(posts(&mut rx), [notice("lead")]);
+            hub.shared_team_command(&set("lead", 1, 3, v::TeamRole::Leader, Some(5)), now)
+                .unwrap()
+                .unwrap();
+            assert_eq!(posts(&mut rx), [notice("lead")]);
+        }
+        // The leader's run ends while this hub is down: opened again, the board is only stored, and a live fact sweeps loaded boards.
+        {
+            let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+            let mut n2 = open_session(&hub, &support, "n2");
+            hub.ingest(&mut n2, &online("n2", 7)).unwrap();
+            assert!(!hub.boards.has("p"), "only stored");
+            assert_eq!(
+                hub.view().0.teams[&(String::new(), "p".to_string())].version,
+                4
+            );
+            // Loaded by the next call, its team is swept: the leader keeps its role, unbound, at the next version.
+            let list = v::BoardCall {
+                from_agent: "lead".into(),
+                project_id: "p".into(),
+                tool: "task_list".into(),
+                arguments_json: "{}".into(),
+                ..Default::default()
+            };
+            let _ = hub.board_call("n2", &list, now);
+            let held = hub.boards.team("p");
+            assert_eq!(held.version(), 5);
+            assert!(held.members().all(|(_, m)| m.binding.is_none()));
+            assert_eq!(
+                hub.view().0.teams[&(String::new(), "p".to_string())].version,
+                5
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn ingest_updates_the_view_and_the_log_together() {
         let (hub, sup) = (hub(), support());

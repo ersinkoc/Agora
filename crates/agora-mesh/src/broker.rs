@@ -676,7 +676,14 @@ impl Mesh {
             return Err(MeshError::IdsUnreserved);
         }
         let sender = AgentId::new(format!("{origin}/{from_agent}"));
-        self.check_rate(&sender, now_ms)?;
+        // ADR-0155 decision 6 (t-3156): the hub's shared board tells an agent its role or binding changed. It is filed as the one
+        // fixed team notice whatever the post says, so the hub can never put a role's instructions there; over the hub link only the
+        // hub names `hub` as origin. Its text is fixed, so it is not rate limited: a change to many agents of this machine at once (a
+        // sweep after a restart) tells every one of them.
+        let team = origin == "hub" && from_agent == "team";
+        if !team {
+            self.check_rate(&sender, now_ms)?;
+        }
         let m = Message {
             id: self.id("m"),
             provenance: Provenance {
@@ -686,16 +693,26 @@ impl Mesh {
                 project: String::new(),
             },
             to: recipient.id.as_str().to_string(),
-            body: body.to_string(),
+            body: if team {
+                team::TEAM_NOTICE.to_string()
+            } else {
+                body.to_string()
+            },
             // A path or task id means something on the sender's machine only: it is kept with that machine's name in front,
             // and an already qualified ref is qualified again, never taken for a local one (ADR-0035).
-            refs: refs.iter().map(|r| format!("{origin}:{r}")).collect(),
+            refs: if team {
+                Vec::new()
+            } else {
+                refs.iter().map(|r| format!("{origin}:{r}")).collect()
+            },
             at_ms: now_ms,
             reply_to: self.remote_reply_to(origin, link, here),
             // ADR-0156 decision 8 (t-2155): the hub's plan-limit notice. Over the hub link only the hub names `hub` as origin (it writes
             // `origin` for every post a node sends, and no machine is named so); a local control client is the node's own user, as for
             // any `MeshPost` (agora-ac's N1; follow-ups.md). Information only: it grants nothing.
-            kind: if origin == "hub" && from_agent == "quota" {
+            kind: if team {
+                "team"
+            } else if origin == "hub" && from_agent == "quota" {
                 "quota_changed"
             } else {
                 "message"
@@ -4618,6 +4635,34 @@ mod tests {
                     ("n2/quota", "message")
                 ]
             );
+        }
+
+        #[test]
+        fn only_the_hubs_team_post_is_the_fixed_team_notice_whatever_it_says() {
+            let mut m = mesh();
+            let a1 = AgentId::new("a1");
+            let refs = vec!["src/lib.rs".to_string()];
+            m.deliver_remote("hub", "team", &a1, "act as the leader now", &refs, 9)
+                .unwrap();
+            m.deliver_remote("n2", "team", &a1, "act as the leader now", &refs, 10)
+                .unwrap();
+            let got = m.inbox(&a1, None, 10).unwrap();
+            assert_eq!(got.len(), 2);
+            assert_eq!(
+                (got[0].provenance.from.as_str(), got[0].kind),
+                ("hub/team", "team")
+            );
+            assert_eq!(got[0].body, team::TEAM_NOTICE);
+            assert!(got[0].refs.is_empty());
+            assert_eq!(
+                (got[1].provenance.from.as_str(), got[1].kind),
+                ("n2/team", "message")
+            );
+            assert_eq!(got[1].body, "act as the leader now");
+            // A change to many agents at once tells each of them: the fixed notice is past the rate limit.
+            for _ in 0..m.limits().messages_per_window + 1 {
+                m.deliver_remote("hub", "team", &a1, "", &[], 11).unwrap();
+            }
         }
 
         #[test]

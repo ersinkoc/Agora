@@ -57,7 +57,7 @@ use commands::*;
 use node::*;
 pub use node::{serve_node, serve_node_while, serve_node_within};
 use node_calls::*;
-pub(crate) use node_calls::{board_notice, MAX_BOARD_RESULT};
+pub(crate) use node_calls::{board_notice, team_notice, MAX_BOARD_RESULT};
 #[cfg(test)]
 pub(crate) use replica::Held;
 pub(crate) use replica::Replication;

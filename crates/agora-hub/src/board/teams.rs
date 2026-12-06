@@ -168,21 +168,22 @@ pub(crate) fn delta(
 
 impl super::Boards {
     /// ADR-0155 (t-2931 slice 3b): `change` on `project`'s team on this board, put in place when it spends a version; the team before
-    /// and after it. The caller stores the board, and puts its checkpoint back if that fails.
+    /// and after it, and what it changed (the identities to tell, t-3156). The caller stores the board, and puts its checkpoint back if
+    /// that fails.
     pub(crate) fn change_team<E>(
         &self,
         project: &str,
         change: impl FnOnce(&mut TeamState) -> Result<agora_core::team::TeamApplied, E>,
-    ) -> Result<(TeamState, TeamState), E> {
+    ) -> Result<(TeamState, TeamState, agora_core::team::TeamApplied), E> {
         let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
         let mesh = boards.entry(project.to_owned()).or_insert_with(|| {
             agora_mesh::broker::Mesh::new(agora_mesh::broker::Limits::default())
         });
         let before = mesh.team(project);
         let mut after = before.clone();
-        change(&mut after)?;
+        let applied = change(&mut after)?;
         mesh.install_team(project, after.clone());
-        Ok((before, after))
+        Ok((before, after, applied))
     }
 
     /// `project`'s team on this board now.

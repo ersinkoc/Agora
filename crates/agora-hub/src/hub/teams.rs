@@ -191,7 +191,7 @@ impl Hub {
         }
         let unbind = matches!(ask, Ask::Unbind { .. });
         let checkpoint = self.boards.checkpoint(project);
-        let (before, after) = self
+        let (before, after, applied) = self
             .boards
             .change_team(project, |team| match &ask {
                 Ask::Set { role, .. } => {
@@ -213,7 +213,26 @@ impl Hub {
             crate::log_line!("team: shared board {project} not stored: {e:?}");
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
         }
+        self.tell_team_changed(g, &applied.changed);
         Ok(crate::board::teams::project_team(spelled, &after))
+    }
+
+    /// ADR-0155 decision 6 (t-3156): after a stored change to a shared board's team, each identity whose role or binding changed is told
+    /// with the fixed team notice, through its machine, while the hub's view still shows that agent there under its first run and
+    /// running (as a node tells only an agent its ledger and supervisor still show). A machine not connected now is not told later:
+    /// `team_status` says the same.
+    fn tell_team_changed(&self, g: &Inner, changed: &[AgentIdentity]) {
+        for identity in changed {
+            let key = crate::projection::qualified(identity.node.as_str(), identity.agent.as_str());
+            let current = g.view.agents.get(&key).is_some_and(|a| {
+                a.node_id == identity.node.as_str()
+                    && a.first_run == Some(*identity.first_run.as_bytes())
+                    && a.running
+            });
+            if current {
+                crate::server::team_notice(self, identity.node.as_str(), identity.agent.as_str());
+            }
+        }
     }
 
     /// ADR-0155 (t-2931 slice 3c): after a live fact of `node` (an agent's start, exit or interruption, or the machine starting again,
@@ -243,6 +262,12 @@ impl Hub {
     /// live is unbound, as its own version after the installed one (an agent that ended during the freeze).
     pub(super) fn sweep_joined_team(&self, g: &mut Inner, project: &str, now_ms: u64) {
         self.sweep_teams(g, vec![project.to_string()], |_| true, false, now_ms);
+    }
+
+    /// t-3156 (t-2931 slice 3c's follow-up): a board this hub only stored saw no live facts; when it is loaded, each binding of its team
+    /// to a run the view does not show live is unbound, as after any live fact. Not under a join: that join decides the team.
+    pub(super) fn sweep_restored_team(&self, g: &mut Inner, project: &str, now_ms: u64) {
+        self.sweep_teams(g, vec![project.to_string()], |_| true, true, now_ms);
     }
 
     /// t-2931 slice 3d-2: whether machine `writer` handed its board of `project` to this hub; its own team statements of that
@@ -288,7 +313,7 @@ impl Hub {
         }
         for (project, identity, run) in ended {
             let checkpoint = self.boards.checkpoint(&project);
-            let Ok((before, after)) = self.boards.change_team(&project, |team| {
+            let Ok((before, after, applied)) = self.boards.change_team(&project, |team| {
                 writer::run_ended(team, &identity, &run).ok_or(())
             }) else {
                 continue;
@@ -306,7 +331,10 @@ impl Hub {
                 crate::log_line!(
                     "team: shared board {project} not stored after a run ended: {e:?}"
                 );
+                continue;
             }
+            // An agent whose old run's binding went is told only if it runs again under the same identity.
+            self.tell_team_changed(g, &applied.changed);
         }
     }
 }

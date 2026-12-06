@@ -202,6 +202,10 @@ shape is agent-187's proposal (2026-12-05).
       adopted for its team only (Review off) is not handed over (the hub joins only Review projects and the join keeps the Review
       setting). After a refusal the same team is not offered again for an hour unless it changes; an accepted commit against a team
       store that no longer holds the frozen team is refused and the board stays frozen.
+    - Implementation note (t-3156): the hub tells each agent whose role or binding changed on its shared board (an owner's change, or
+      a binding cleared because its run ended) with the fixed notice (point 6): a `MeshPost` from `hub`/`team` to the agent's machine,
+      sent only while the hub's view shows that agent running under its first run; the node files it as the fixed notice whatever its
+      body says. A board the hub only stored has its team swept for ended runs when it is loaded.
   - **Slice 2a-2 supplement** (t-2125, approved by the maintainer on 2026-12-05, "evet onaylıyorum", to agent-191; text
     `.temp_files/t2125/schema-supplement-2a2.md`, written by agent-188 on agora-ac's choice): `TeamChanged` `full` = 8. With it,
     `upserted` is the whole team of a local board's project at `team_version` and `removed` is empty; only the board's writer

@@ -51,8 +51,23 @@ impl Hub {
     }
 
     /// Restores an uninitialized board and returns its storage key, with the notices the restore owes agents. Callers hold the hub
-    /// lock so calls and joins cannot reload over one another's newer in-memory work.
+    /// lock so calls and joins cannot reload over one another's newer in-memory work. A board loaded here, by any first call (a read
+    /// too), has its team swept for runs that ended while it was only stored, and the change stored (t-3156).
     pub(super) fn restore_board(
+        &self,
+        g: &mut Inner,
+        project: &str,
+        now_ms: u64,
+    ) -> Result<(String, Vec<crate::board::Notice>), Error> {
+        let loaded = self.boards.has(project);
+        let restored = self.load_stored_board(g, project, now_ms)?;
+        if !loaded && self.boards.has(project) {
+            self.sweep_restored_team(g, project, now_ms);
+        }
+        Ok(restored)
+    }
+
+    fn load_stored_board(
         &self,
         g: &mut Inner,
         project: &str,

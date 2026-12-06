@@ -604,6 +604,25 @@ pub(crate) fn board_notice(hub: &Hub, n: &crate::board::Notice) {
     let _ = hub.router().send(&n.to_node, post);
 }
 
+/// ADR-0155 decision 6 (t-3156): tells agent `agent` on `node` that its role or binding on the hub's shared board changed. The node
+/// files a `hub`/`team` post as the one fixed team notice, whatever its body says; an older node shows it as a plain message.
+pub(crate) fn team_notice(hub: &Hub, node: &str, agent: &str) {
+    let post = v1::CommandRequest {
+        request_id: String::new(),
+        idempotency_key: String::new(),
+        target_node: String::new(),
+        command: Some(command_request::Command::MeshPost(v1::MeshPost {
+            to: agent.to_string(),
+            body: agora_mesh::broker::team::TEAM_NOTICE.to_string(),
+            origin: crate::ca::RESERVED_HUB_ID.to_string(),
+            from_agent: "team".to_string(),
+            refs: Vec::new(),
+            ..Default::default()
+        })),
+    };
+    let _ = hub.router().send(node, post);
+}
+
 /// A node's `BoardCall` (ADR-0039): the board decides, the answer goes back to the node. A handoff is also passed to the
 /// receiving agent's node, as a mesh message from the giver, and the node's answer waits for that.
 pub(super) fn board_for_node(

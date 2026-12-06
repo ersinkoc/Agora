@@ -314,11 +314,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   not name the guide's text it expects, and starting from one does not check that the shared `agora-mesh` is that text. Today the Team
   tab says when the shared guide is another release's. Build it together with owner-made presets (ADR-0122 share items), which ADR-0155
   defers.
-- **ADR-0155 slice 3: a shared board's changed agent is not told yet** (t-2931, agora-ac's note on the plan, 2026-12-06). On a
-  node-local board the writer tells each agent whose role or binding changed with the fixed team notice (decision 6); on the hub's
-  shared board (slice 3b) the hub writes the team but sends no notice. Reuse the board's existing notice path to `node/agent`
-  (`crate::board::Notice`, as `task_moved` does) with the fixed team text, to the changed identities whose first run the hub's view
-  still shows.
+- **ADR-0155: a burst of hub team notices can push older messages out of an inbox** (agora-ac on t-3156, 2026-12-06). A node files
+  the hub's `hub`/`team` post as the fixed team notice and does not rate limit it, so a sweep after a machine restarts tells every
+  changed agent; repeated changes to one agent each add a notice, and at `inbox_capacity` the oldest items go. The text is fixed:
+  file no second team notice for an agent that already has an unread one (coalesce), in `deliver_remote_linked` and `team_notice`.
 - **ADR-0155 slice 3: an older window keeps a handed-over project's team twice** (t-2931 slice 3d-2, agora-ac's P3, 2026-12-06). When
   a node-local board is handed to the hub, the hub states the shared team with `full`, which only a window with
   `Subscribe.team_restatements` takes; such a window must also drop that machine's team of the project when the machine's board
@@ -334,9 +333,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   A merge rule (the union of members at a version past both, refused on two leaders) needs a decision (`docs/backlog/decisions.md`).
   Until then the owner clears that machine's roles (a joined team with no members joins such a board as no team), lets the board
   join, and sets them again on the shared board.
-- **ADR-0155 slice 3: a stored shared board's team is swept only once the board is loaded** (t-2931 slice 3c, 2026-12-06). The hub
-  unbinds a run that ended on live facts for the boards it holds in memory; a board kept only in the store keeps a binding to an ended
-  run until it is loaded and the agent's next fact comes. Sweep a board's team against the view when `restore_board` loads it.
 - **`agora team`: the end-to-end test against the real writer** (t-2158, d29032ff8, 2026-12-05). The CLI sends TeamRoleSet and
   TeamUnbind with an empty target node (`writer_target()` in `crates/agora/src/teamcmd.rs`), so the hub has to route them to the
   writer itself (agent-188's hub slice of t-2125). Its tests stop at the `team.v1` fence. When that hub slice is on main: update the
