@@ -11,7 +11,7 @@ import type { campusOverview, campusProjects } from './overview';
 type Overview = ReturnType<typeof campusOverview>;
 type Projects = ReturnType<typeof campusProjects>;
 
-export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, ask, requestIds, answering, onAnswering, notice, canAnswer = true, footer, onProject, onVisit, onRoute, onBoard }: {
+export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, ask, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, onProject, onVisit, onRoute, onBoard }: {
   overview: Overview;
   projects: Projects;
   project?: Projects[number];
@@ -27,6 +27,8 @@ export function CampusOverview({ overview, projects, project, route, changes, na
   /** The agent whose request is open under its row (the Office keeps it: its answer guard follows it). */
   answering?: string;
   onAnswering?: (agentId: string | undefined) => void;
+  /** On a phone (option (b)): Answer opens the agent's own screen, which answers; no card opens here. */
+  onHandOff?: (agentId: string) => void;
   /** Why the last answer was refused, under the open card. */
   notice?: ReactNode;
   /** False in a window that cannot answer (a viewer): the row's button says Review, the card is read-only. */
@@ -100,12 +102,14 @@ export function CampusOverview({ overview, projects, project, route, changes, na
               <span className="office-dot" aria-hidden="true" data-state="needs-you" />
               <span>{visible(name)}<small>{visible(machine)} · {visible(floor)}</small></span><Icon name="chevron" />
             </button>
-            {card && <button type="button" className="kit-btn kit-btn--sm office-button" data-office-answer="" aria-expanded={open}
-              aria-label={t(canAnswer ? 'office-answer-for' : 'approval-review-for', { name: visible(name) })}
-              onClick={() => onAnswering?.(open ? undefined : id)}>{t(canAnswer ? 'office-answer' : 'approval-review')}</button>}
+            {card && (onHandOff ? <button type="button" className="kit-btn kit-btn--sm office-button" data-office-answer=""
+              aria-label={t('office-answer-for', { name: visible(name) })} onClick={() => onHandOff(id)}>{t('office-answer')}</button>
+              : <button type="button" className="kit-btn kit-btn--sm office-button" data-office-answer="" aria-expanded={open}
+                aria-label={t(canAnswer ? 'office-answer-for' : 'approval-review-for', { name: visible(name) })}
+                onClick={() => onAnswering?.(open ? undefined : id)}>{t(canAnswer ? 'office-answer' : 'approval-review')}</button>)}
           </div>
-          {open && card}
-          {open && notice}
+          {open && !onHandOff && card}
+          {open && !onHandOff && notice}
         </li>;
       }} />
     </section>}

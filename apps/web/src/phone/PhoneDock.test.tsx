@@ -263,9 +263,13 @@ describe('the board, Team chat and Usage on a phone', () => {
     expect(tools.getAttribute('aria-haspopup')).toBe('menu');
     act(() => { tools.click(); });
     const items = [...document.querySelectorAll('[role=menu] [role=menuitem]')];
-    expect(items.map((x) => x.textContent)).toEqual(['Projects', 'Team chat', 'Usage']);
+    expect(items.map((x) => x.textContent)).toEqual(['Projects', 'Team chat', 'Usage', '3D Office']);
     act(() => { (items[1] as HTMLElement).click(); });
     expect(window.location.hash).toBe('#/messages');
+    // The 3D Office (option (b)): a screen of its own.
+    act(() => { tools.click(); });
+    act(() => { ([...document.querySelectorAll('[role=menu] [role=menuitem]')][3] as HTMLElement).click(); });
+    expect(window.location.hash).toBe('#/office');
     window.location.hash = '';
   });
 

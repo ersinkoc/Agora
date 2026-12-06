@@ -36,7 +36,9 @@ import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from '../
 import { AgentAvatar, Button, Callout, Pill, StatusPill, Tag } from '../components/kit';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import { requestShown, useAnswerGuard, type AnswerGuard } from '../components/useAnswerGuard';
-import { PHONE_DETAILS, PHONE_QUERY, byMachine, dockOf, needsYou, type Dock, type NeedsItem, type PhoneDetailsTab } from './nav';
+import { PHONE_DETAILS, PHONE_OFFICE, PHONE_QUERY, agentHash, byMachine, dockOf, needsYou, type Dock, type NeedsItem, type PhoneDetailsTab } from './nav';
+import type { OfficeState } from '../office/Office';
+import type { PanelSources } from '../layout/panels';
 import { Details } from '../components/Inspector';
 import { Menu, type MenuItem } from '../layout/Menu';
 import type { PreviewActions, PreviewState } from '../layout/panels';
@@ -348,6 +350,7 @@ export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, n
         <Menu label={t('layout-tools')} items={() => [
           ...(onPreview ? [{ label: t('preview-panel'), lead: <Icon name="monitor" className="size-4" />, run: onPreview }] : []),
           ...moreItems(),
+          { label: t('office-view'), lead: <Icon name="map" className="size-4 text-muted" />, run: () => { window.location.hash = PHONE_OFFICE; } },
         ]} className="phone__nav" align="end"><Icon name="grid" className="size-5" /><span className="truncate">{t('layout-tools')}</span></Menu>
       </>}>
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
@@ -518,6 +521,28 @@ export function PhoneDetails({ tab, agents, machines, boards, messages, onOpen, 
       <BoardTaskNavigation.Provider value={taskNavigation}>
       <div className="phone-details"><Details tab={tab} fleet={agents} machines={machines} attention={[]} approvals={[]} changed={[]} boards={boards} messages={messages} onOpen={onOpen} /></div>
       </BoardTaskNavigation.Provider>
+    </PhoneShell>
+  );
+}
+
+const Office = lazy(() => import('../office/Office'));
+
+// The 3D Office on a phone (the maintainer's option (b), 2026-12-06): a screen with Back, from Tools. It shows where agents work and who
+// needs you; its Answer opens that agent's own screen, whose cards and bar answer with the phone's guard. It answers nothing itself.
+export function PhoneOffice({ state, onBack, loadHistory }: { state: OfficeState; onBack: () => void; loadHistory?: PanelSources['loadHistory'] }) {
+  const title = t('office-view');
+  const toAgent = (id: string) => { window.location.hash = agentHash(id); };
+  return (
+    <PhoneShell label={title}
+      top={<>
+        <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back')} title={t('phone-back')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
+        <h1 className="phone-title">{title}</h1>
+      </>}>
+      <div className="phone-office">
+        <Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
+          <Office state={state} onOpen={toAgent} onHandOff={toAgent} loadHistory={loadHistory} />
+        </Suspense>
+      </div>
     </PhoneShell>
   );
 }

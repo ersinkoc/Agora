@@ -19,6 +19,7 @@ describe('phone navigation (ADR-0067 rung 2)', () => {
     expect(phoneScreen('#/machines')).toEqual({ kind: 'page' });
     expect(phoneScreen('#/theme')).toEqual({ kind: 'theme' });
     expect(phoneScreen('#/preview')).toEqual({ kind: 'preview' });
+    expect(phoneScreen('#/office')).toEqual({ kind: 'office' });
     // The side panel's deep subjects, each a screen of its own on a phone.
     expect(phoneScreen('#/board')).toEqual({ kind: 'details', tab: 'board' });
     expect(phoneScreen('#/messages')).toEqual({ kind: 'details', tab: 'messages' });
@@ -34,6 +35,7 @@ describe('phone navigation (ADR-0067 rung 2)', () => {
     expect(backOf({ kind: 'agent', id: 'x' })).toBe('#/');
     expect(backOf({ kind: 'page' })).toBe('#/');
     expect(backOf({ kind: 'theme' })).toBe('#/');
+    expect(backOf({ kind: 'office' })).toBe('#/');
     expect(backOf({ kind: 'home' })).toBeUndefined();
   });
 

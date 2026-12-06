@@ -50,6 +50,13 @@ terminals get the key bar when the screen is a touch screen.
    (`#/usage`) draw the same content as the side panel. Owners can also open **Preview** (`#/preview`) to choose an app or enter a
    port. Each opens full-screen with Back. The other pages (machines, this device, activity) keep their own frame with Back. **Edit theme** (palette or This
    device) opens the theme editor ([themes.md](themes.md)) as a screen of its own (`#/theme`) with Back.
+   **3D Office** (`#/office`, the maintainer's option (b), 2026-12-06) opens the Office as a screen of its own with Back, in its narrow
+   layout (the stage over Campus, Places and Traffic): where agents work, who needs you, what they wrote to each other. It answers
+   nothing itself: its **Answer** (a Needs you row on Campus, or an agent's close-up) opens that agent's own screen, whose cards and bar
+   answer with the phone's guard. The Office is no second place to say yes
+   ([phone audit](../reviews/2026-12-06-office-phone-audit.md); screens
+   [Office](screens/office-audit/2026-12-06-phone-office-dark.png), [Tools](screens/office-audit/2026-12-06-phone-office-tools-light.png),
+   [after Answer](screens/office-audit/2026-12-06-phone-office-answer-light.png)).
 
 A notice's link to an approval (`#/approvals/<node>%2F<id>`, ADR-0046) opens the agent that asks once the window knows the request;
 one already answered opens the list. A notice about an agent that waits or finished links to that agent (`#/agent/<node>%2F<id>`),

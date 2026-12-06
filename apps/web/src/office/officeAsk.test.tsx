@@ -162,6 +162,24 @@ describe('Campus "Needs you" rows', () => {
     expect(host.querySelector('[data-office-answer]')?.getAttribute('aria-expanded')).toBe('false');
   });
 
+  // The Office on a phone (option (b)): Answer opens the agent's own screen, which answers; no card opens here, and nothing is signed.
+  it('on a phone hand the answer to the agent\'s screen: no card opens and no answer is sent from here', () => {
+    const one = ask();
+    const handed: string[] = [];
+    let resolved = 0;
+    act(() => root.render(<CampusOverview overview={overview([row('n1/a1', 'codex · mint')])} projects={[]} changes={[]} names={new Map()}
+      locations={new Map()} now={0} ask={(id) => (id === one.agentId ? <OfficeAsk approval={one} agent={agent} onResolve={() => { resolved++; return true; }} /> : undefined)}
+      onAnswering={() => { throw new Error('no card opens on a phone'); }} onHandOff={(id) => handed.push(id)} onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />));
+    const answer = host.querySelector<HTMLButtonElement>('[data-office-answer]')!;
+    expect(answer.textContent).toBe('Answer');
+    expect(answer.getAttribute('aria-label')).toBe("Answer codex · mint's request");
+    expect(answer.hasAttribute('aria-expanded')).toBe(false);
+    act(() => answer.click());
+    expect(handed).toEqual(['n1/a1']);
+    expect(host.querySelector('[data-office-ask]')).toBeNull();
+    expect(resolved).toBe(0);
+  });
+
   it('offer no Answer for a row whose agent has no pending request the window holds', () => {
     draw([row('n1/a1', 'codex · mint')], new Map());
     expect(host.querySelector('[data-office-answer]')).toBeNull();

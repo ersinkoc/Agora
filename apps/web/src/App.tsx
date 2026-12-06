@@ -99,7 +99,7 @@ import { projectsSync } from './net/projectsSync';
 import { usableId } from './components/launchChoice';
 import { launchSettingsField } from './components/launchSettingsModel';
 import { rememberStarted } from './components/launchMemory';
-import { PhoneAgent, PhoneDetails, PhoneHome, PhonePreview, PhoneTheme, usePhone } from './phone/Phone';
+import { PhoneAgent, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview, PhoneTheme, usePhone } from './phone/Phone';
 import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, phoneScreen } from './phone/nav';
 import { AttentionLayer } from './components/AttentionLayer';
 import { AgentAlerts } from './components/AgentAlerts';
@@ -1064,10 +1064,12 @@ export function App() {
     go(PHONE_PREVIEW);
   };
   const phoneDetails = phone && screenNow.kind === 'details' ? screenNow.tab : undefined;
+  // The 3D Office from the phone's Tools (option (b)): a screen of its own whose Answer opens the agent's screen.
+  const phoneOffice = phone && screenNow.kind === 'office';
   const settingsDemo = hash === '#/gallery/settings' || hash.startsWith('#/gallery/settings/');
   // ADR-0120: the Gallery of the community catalogs (#/catalog, #/catalog/plugins).
   const catalogTab = hash === '#/catalog' ? 'themes' as const : hash === '#/catalog/plugins' ? 'plugins' as const : undefined;
-  const showsHome = current === undefined && hash !== '#/gallery' && !catalogTab && !settingsDemo && !isSettingsHash(hash) && !isMachinesHash(hash) && !(hash === '#/audit' && hub) && !(hash === '#/theme' && phone) && !phoneDetails && !phonePreview;
+  const showsHome = current === undefined && hash !== '#/gallery' && !catalogTab && !settingsDemo && !isSettingsHash(hash) && !isMachinesHash(hash) && !(hash === '#/audit' && hub) && !(hash === '#/theme' && phone) && !phoneDetails && !phonePreview && !phoneOffice;
   // Away from Home and My machines, requests to join share the floating card slot (below).
   const floatingPairs = floatingPairsOf(pairing.ui?.cards, showsHome, isMachinesHash(hash));
   // "Allow a new machine to join": back to Home, where the window for new machines is; its own button asks, this only brings it into view.
@@ -1255,6 +1257,10 @@ export function App() {
             onSet={async (password, current) => { const r = await setPassword(hub.token, password, current); void refreshInfo(); return r; }} /> : undefined}
           sessions={hub ? <SignedInSettings load={loadSessions} end={endOwn} /> : undefined} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
         : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demoMessages} onOpen={open} onBack={() => go('#/')} />
+        : phoneOffice ? <PhoneOffice onBack={() => go('#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
+          fleet: agents, machines: live ? machines(live) : hub ? [] : demoMachines, approvals: approvalsNow, boards: boardList,
+          messages: live ? recentMessages(live) : hub ? [] : demoMessages, link: hub ? link : 'live', locations, notice: notice ? t(notice) : undefined,
+        }} />
         : phonePreview ? <PhonePreview onBack={() => go(previewFrom.current.hash)} previews={previews} machines={live ? machines(live) : hub ? [] : demoMachines} agents={agents} preferredNode={previewFrom.current.node} />
         : current !== undefined && phone
         ? <PhoneAgent agent={selectedAgent} agents={agents} approvals={approvalsNow} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} machines={live ? machines(live) : hub ? [] : demoMachines} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}

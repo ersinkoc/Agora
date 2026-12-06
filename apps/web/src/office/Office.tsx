@@ -29,7 +29,7 @@ import { campusOverview, campusProjects } from './overview';
 import type { RecallCue } from './recall';
 import './office.css';
 
-type OfficeState = Pick<PanelState, 'fleet' | 'machines' | 'approvals' | 'boards' | 'messages' | 'link' | 'locations' | 'notice'>;
+export type OfficeState = Pick<PanelState, 'fleet' | 'machines' | 'approvals' | 'boards' | 'messages' | 'link' | 'locations' | 'notice'>;
 
 // How many agents in a place need you, work, or rest, as the state shapes of the rest of the window (visual-language.md); none of a zero.
 /** The floor's board wall, named, with the count of each column the wall draws (it shows at most four cards a column). */
@@ -97,7 +97,9 @@ function Legend() {
 
 // `onResolve`: the panels' own answer to a request (t-2950); without it (a viewer's window) a request's card is read-only. `whole`: the
 // Office covers the window (its cards move when that changes).
-export default function Office({ state, onOpen, onResolve, whole, loadHistory, onBoardNavigate }: { state: OfficeState; onOpen: (agentId: string) => void; onResolve?: OfficeResolve; whole?: boolean; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
+// `onHandOff` (a phone, the maintainer's option (b), 2026-12-06): every Answer opens the agent's own screen, whose cards and bar answer
+// with the phone's guard; the Office draws no request card and answers nothing.
+export default function Office({ state, onOpen, onResolve, onHandOff, whole, loadHistory, onBoardNavigate }: { state: OfficeState; onOpen: (agentId: string) => void; onResolve?: OfficeResolve; onHandOff?: (agentId: string) => void; whole?: boolean; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
   const { fleet, machines, approvals, boards, messages, link, locations, notice } = state;
   const buildings = useMemo(() => officePlan(machines, fleet, boards, approvals, locations), [machines, fleet, boards, approvals, locations]);
   const activity = useMemo(() => officeActivity(buildings, messages, boards), [buildings, messages, boards]);
@@ -629,7 +631,7 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
             route={route} changes={campusFeed} names={names} locations={changeLocations} now={now}
             ask={(agentId) => { const list = asking.get(agentId); return list ? <>{list.map(askCard)}</> : undefined; }}
             requestIds={(agentId) => asking.get(agentId)?.map((approval) => approval.id) ?? []}
-            answering={answering} onAnswering={setAnswering} notice={askNotice} canAnswer={!!onResolve} footer={githubRow} onProject={(id) => {
+            answering={answering} onAnswering={setAnswering} onHandOff={onHandOff} notice={askNotice} canAnswer={!!onResolve} footer={githubRow} onProject={(id) => {
               setProjectId(id);
               setRouteKey(undefined);
             }} onVisit={visit} onRoute={unavailable ? undefined : showRoute} onBoard={openProjectBoard} />
@@ -696,8 +698,9 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
                 {agent && <>
                   <div className="office-agent-meta"><StateBadge state={building.online ? agent.state : 'unknown'} />
                     <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => onOpen(agent.id)}>{t('office-open-agent')}</button></div>
-                  {agentAsks?.map(askCard)}
-                  {agentAsks && askNotice}
+                  {onHandOff ? agentAsks && <button type="button" className="kit-btn kit-btn--sm kit-btn--primary office-button" data-office-answer=""
+                    aria-label={t('office-answer-for', { name: visible(agent.name) })} onClick={() => onHandOff(agent.id)}>{t('office-answer')}</button>
+                    : <>{agentAsks?.map(askCard)}{agentAsks && askNotice}</>}
                   {/* Audit round 3 Gap 12: what the decision needs, under the card (nothing a person clicks moves): how long it has waited,
                       the task the agent holds and what it last said; its place and branch after. */}
                   {waited && <p className="office-agent-waiting">{waited}</p>}

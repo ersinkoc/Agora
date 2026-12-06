@@ -112,3 +112,9 @@ Should the phone get the Office? The phone layout leaves it out by design today.
 (c) adds a second answer surface beside the phone dock, so it is a risky change (T44, an independent review, a threat-model line).
 Recommendation: (b). The phone already answers well (above), and the Office would add "where" and "who works", not a second way to say
 yes.
+
+Decided (the maintainer, 2026-12-06, 5e4663ed5): (b). Built: Tools → **3D Office** (`#/office`) opens the Office's narrow layout as a
+phone screen, and its Answer opens the agent's own screen ([phone.md](../ux/phone.md)). At 390 × 844 and 360 × 780, in both themes,
+real taps: nothing runs past the screen's width, every target is at least 44 px, a Needs you row's Answer and a close-up's Answer each
+open `#/agent/<id>` with the bar's Allow and Deny, and Back returns to the Office. A close-up's Answer sits below the fold, under
+Places, at 360 × 780: Office round 4 looks at it.
