@@ -1,1 +1,0 @@
-- Project list: folder paths with invisible or direction-changing characters are refused instead of being kept and shown as a different folder (ADR-0157).

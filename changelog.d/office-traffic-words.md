@@ -1,1 +1,0 @@
-- Office: Traffic heads each message with where it went ("In laptop", "laptop → Studio") instead of the scene's paper plane or capsule, its Visit sender and Visit recipient are buttons, and the Places chip that counts agents in the garden is called "On a break" (t-3115).

@@ -1,1 +1,0 @@
-- Plugins: a plugin whose name, or other text the window shows for it, holds hidden Unicode characters is refused (ADR-0114).

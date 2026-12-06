@@ -1,1 +1,0 @@
-- In the Windows desktop app, a pane can be moved by dragging its tab again (t-2849).
