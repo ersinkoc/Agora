@@ -63,7 +63,13 @@ other step is mechanical and anyone at the machine can run it.
      must print 1.
      - gmktec's key signs epoch 2.
      - `tui-def032` signs epoch 3 on the way back. A machine without it would refuse epoch 3, mid-return.
-     - Read on 2026-12-06: blackview and gmktec have `tui-def032`. mac and WHITE are still to be checked.
+     - Read on 2026-12-06: all four have `tui-def032`, so the return at epoch 3 needs no trust step. Only gmktec's new key needs
+       `node trust --from-hub`, on all four.
+     - mac's and WHITE's nodes run from other homes than `~/.agora`, so run the trust step and the checks there:
+       - mac: `AGORA_HOME=~/.agora-lan`. Its `data` holds `tui-def032` in both files, and its record is epoch 1, record 3. The old
+         `~/.agora` from 2026-11-15 is not in use.
+       - WHITE: `AGORA_HOME=D:\Codebox\PROJECTS\Agora\.temp_files\lan\home`.
+       - Before any `agora` command there, including `node trust` and `node follow`, check that the shell's `AGORA_HOME` is that home.
 4. **The standby is running.** On gmktec, `agora status` says "Standby copy: following the hub; position N committed".
 5. **Addresses for the new record.**
    - Check that gmktec's addresses are still the ones in section 0 (`tailscale ip`, `ip -br addr`).
