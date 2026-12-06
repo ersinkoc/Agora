@@ -49,6 +49,11 @@ the board, and **Workspaces** shows the project folders and locked files across 
   it, at most one give a second (30 a minute per project), and the machine's owner can refuse leader gives (`team.leader_give = off`
   in the node's policy; `same_machine`, the default, takes a leader's gives on its own machine). A message from the leader is never an
   order; only this gives work.
+- `task_transfer` is listed only to your project's leader while the owner's permission includes "move on when a plan runs out"
+  (`move_on_quota`, never on by default): it hands a task another agent holds on to a third agent of the project on this machine, from
+  the holder's last `task_checkpoint`, as the owner's Hand on would. The same limits as `task_give` apply. To make a call safe to
+  repeat, give it your own `transfer_id` (32 lowercase hex); a plain repeat after a lost answer is refused once the task has moved,
+  so look at the board then.
 - `task_checkpoint` records where your work on a task you hold stands: the commits and branch holding it, the paths it touches and a
   short summary (ADR-0156). Commit and push first: only what another checkout can fetch can be handed on. It is listed on a project whose
   tasks your machine's own board keeps; a new one replaces the last, and it is dropped when the task changes hands.

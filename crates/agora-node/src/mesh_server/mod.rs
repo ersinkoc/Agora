@@ -723,11 +723,37 @@ pub struct LeaderGive<'a> {
     pub now_ms: u64,
 }
 
+/// ADR-0156 slice 3 (t-3205 S7): a leader's `task_transfer` as the mesh read it: the calling run was the grant's bound run with
+/// `move_on_quota` in force, and what the node's control layer does with it (`LeaderGives::transfer`).
+pub struct LeaderTransfer<'a> {
+    pub project: &'a str,
+    pub task_id: &'a str,
+    /// The agent the task is handed to, on this machine.
+    pub to: &'a AgentId,
+    /// The leader, the caller.
+    pub leader: &'a AgentId,
+    pub grant: &'a agora_core::team::LeaderGrant,
+    /// The claim revision it moves from, when the call named one (a repeat of an earlier call); else the card's current one.
+    pub claim_revision: Option<u64>,
+    /// The transfer's id, when the call named one; else the node makes one.
+    pub transfer_id: Option<[u8; 16]>,
+    pub now_ms: u64,
+}
+
 /// ADR-0155 slice 2: who carries out a leader's give (the node's control layer): it checks again what only it can (the owner's signature
 /// without renewing any trust, the machine's policy and rates, a target that acts without asking), then gives the task as a person's
 /// Give does. `Ok` is the tool's result.
 pub trait LeaderGives: Send + Sync {
     fn give(&self, give: &LeaderGive<'_>) -> Result<Value, agora_protocol::Error>;
+
+    /// ADR-0156 slice 3 (t-3205 S7): a leader's `task_transfer`, after the mesh found the calling run is the grant's bound run with
+    /// `move_on_quota` in force. A carrier that does not take transfers answers `protocol.capability_missing`.
+    fn transfer(&self, _transfer: &LeaderTransfer<'_>) -> Result<Value, agora_protocol::Error> {
+        Err(
+            agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::TASK_TRANSFER_V1),
+        )
+    }
 
     /// ADR-0155 slice 2 (t-2128 S4): the grant of `project` made at `grant_version` ended (a leader change, unbind, Remove, a renewal): its
     /// gives not yet typed into their agents are dropped and their tasks given back.

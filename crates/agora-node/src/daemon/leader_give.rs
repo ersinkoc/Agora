@@ -1,6 +1,7 @@
 //! ADR-0155 slice 2 (t-2128 S3): the node carries out a leader's `task_give` (the mesh found the calling run is the grant's bound run, with
 //! `give` in force) under this machine's policy `team.leader_give` and the ADR's rates, then through the control layer's give
-//! ([`crate::control::leader_task_dispatch`]).
+//! ([`crate::control::leader_task_dispatch`]), and a leader's `task_transfer` (ADR-0156 slice 3, t-3205 S7) under the same policy and
+//! rates.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, Weak};
@@ -9,7 +10,7 @@ use agora_core::AgentId;
 use agora_protocol::{Error, ErrorCode};
 
 use super::policy::LeaderGive as Policy;
-use crate::mesh_server::{LeaderGive, LeaderGives};
+use crate::mesh_server::{LeaderGive, LeaderGives, LeaderTransfer};
 
 /// ADR-0155 decision 3: at most one give a second per leader, and 30 a minute per project.
 const PER_LEADER_MS: u64 = 1_000;
@@ -84,6 +85,29 @@ impl LeaderGives for ControlGives {
         crate::control::leader_task_dispatch(&ctx, give)
     }
 
+    /// ADR-0156 slice 3 (t-3205 S7): a leader's transfer goes under the same policy and the same rates as its gives (it moves work as a
+    /// give does), then through the control layer ([`crate::control::leader_task_transfer`]).
+    fn transfer(&self, t: &LeaderTransfer<'_>) -> Result<serde_json::Value, Error> {
+        if let Some(reason) = policy_refusal(self.policy) {
+            return Err(Error::new(ErrorCode::TeamGrantRefused)
+                .with("project_id", t.project)
+                .with("reason", reason));
+        }
+        let ctx = self
+            .ctx
+            .upgrade()
+            .ok_or_else(|| Error::new(ErrorCode::Internal))?;
+        if !self
+            .rates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take(t.leader, t.project, t.now_ms)
+        {
+            return Err(Error::new(ErrorCode::MeshRateLimited));
+        }
+        crate::control::leader_task_transfer(&ctx, t)
+    }
+
     fn grant_ended(&self, project: &str, grant_version: u64) {
         if let Some(ctx) = self.ctx.upgrade() {
             crate::control::withdraw_leader_gives(&ctx, |t| {
@@ -100,6 +124,7 @@ impl LeaderGives for ControlGives {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -134,5 +159,52 @@ mod tests {
         assert_eq!(policy_refusal(Policy::Off), Some("policy"));
         assert_eq!(policy_refusal(Policy::SameMachine), None);
         assert_eq!(policy_refusal(Policy::OtherMachines), None);
+    }
+
+    /// t-3205 S7: a leader's transfer is refused under policy off as a give is, before anything else is looked at.
+    #[test]
+    fn policy_off_refuses_a_leaders_transfer_too() {
+        let gives = ControlGives {
+            ctx: Weak::new(),
+            policy: Policy::Off,
+            rates: Mutex::new(Rates::default()),
+        };
+        let leader = AgentId::new("a");
+        let grant = agora_core::team::LeaderGrant {
+            leader: agora_core::team::AgentIdentity {
+                node: agora_core::NodeId::new("n"),
+                agent: leader.clone(),
+                first_run: agora_core::RunId::new([1; 16]),
+            },
+            bound_run: agora_core::RunId::new([0xa1; 16]),
+            version: 2,
+            actions: [agora_core::team::GrantAction::MoveOnQuota]
+                .into_iter()
+                .collect(),
+            include_skip_permissions: false,
+            expires_at_ms: u64::MAX,
+            statement: Vec::new(),
+        };
+        let e = gives
+            .transfer(&LeaderTransfer {
+                project: "p",
+                task_id: "t-1",
+                to: &AgentId::new("b"),
+                leader: &leader,
+                grant: &grant,
+                claim_revision: None,
+                transfer_id: None,
+                now_ms: 1,
+            })
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::TeamGrantRefused);
+        assert_eq!(
+            e.params.get("reason"),
+            Some(&agora_protocol::ParamValue::Str("policy".into()))
+        );
+        assert!(
+            gives.rates.lock().unwrap().last_by_leader.is_empty(),
+            "not counted"
+        );
     }
 }

@@ -36,19 +36,7 @@ fn task_transfer_with(
 ) -> Result<v1::CommandOk, Error> {
     // The hub's shared board takes transfers in a later step, and a node with no board of its own does not offer them (as its uplink's
     // capabilities say); another node's board is that node's.
-    let mesh = match &ctx.mesh {
-        Some(mesh) if mesh.has_local_boards() && !t.local_board_node_id.is_empty() => mesh,
-        _ => {
-            return Err(capability_missing(
-                agora_protocol::handshake::TASK_TRANSFER_V1,
-            ))
-        }
-    };
-    if t.local_board_node_id != ctx.node_id {
-        return Err(
-            Error::new(ErrorCode::BoardUnavailable).with("project_id", t.project_id.as_str())
-        );
-    }
+    let mesh = own_board(ctx, &t.local_board_node_id, &t.project_id)?;
     if !ctx.projects.iter().any(|p| p.id == t.project_id) {
         return Err(invalid("project_id"));
     }
@@ -64,7 +52,7 @@ fn task_transfer_with(
     let identity = identity_of(wire).ok_or_else(|| invalid("target"))?;
     let run = run_of(&t.target_run_id).ok_or_else(|| invalid("target_run_id"))?;
     let now = crate::grants::now_ms();
-    let mut bound = BoundTransfer {
+    let bound = BoundTransfer {
         project: &t.project_id,
         task: &t.task_id,
         id,
@@ -77,41 +65,235 @@ fn task_transfer_with(
         now_ms: now,
         same_checkout: false,
     };
-    // A retry of a transfer this board answered replays its first result, even after the target's run ended: the receipt matched the
-    // whole request, which was vouched for when it ran.
-    let (holder, replayed) = mesh.transfer_preview(&bound)?;
-    if let Some(claim_revision) = replayed {
-        return Ok(result(claim_revision, true, None, ctx, now));
-    }
     // The target as this node's ledger shows it, in this project, under the first run named, and run by the supervisor under the
-    // named run now: a command's body never proves a run.
+    // named run now: a command's body never proves a run. Checked after a replay is answered.
+    let vouch = || -> Result<(), Error> {
+        let entry = ctx
+            .ledger
+            .as_ref()
+            .and_then(|ledger| ledger.get(identity.agent.as_str()))
+            .ok_or_else(|| invalid("target"))?;
+        if entry.project_id != t.project_id
+            || entry.first_run != Some(*identity.first_run.as_bytes())
+        {
+            return Err(invalid("target"));
+        }
+        if entry.ended || live(&identity.agent) != Some(*run.as_bytes()) {
+            return Err(invalid("target_run_id"));
+        }
+        Ok(())
+    };
+    match move_task(ctx, mesh, bound, vouch, &reach, None, String::new())? {
+        Moved::Replayed(claim_revision) => Ok(result(claim_revision, true, None, ctx, now)),
+        Moved::Done {
+            claim_revision,
+            checkpoint,
+        } => Ok(result(claim_revision, false, Some(&checkpoint), ctx, now)),
+    }
+}
+
+/// ADR-0156 slice 3 (t-3205 S7): a leader's `task_transfer` on this node's own board, after the mesh found the calling run is the grant's
+/// bound run with `move_on_quota` in force. The stored grant is checked again (the owner's device still vouches for it, without renewing
+/// its trust); an agent that acts without asking is a target only when the grant says so; the board must be this node's own and
+/// writable. The node vouches for the target itself: the agent named, in this project as its ledger shows it, run by the supervisor
+/// now. Then the transfer is the owner's (S5's checks, one commit, the prompt delivered as a dispatch's), recorded as the leader's, and
+/// its prompt is the grant's: if the grant ends before it is typed, it is dropped and the task given back, open.
+pub(crate) fn leader_task_transfer(
+    ctx: &ControlContext,
+    t: &crate::mesh_server::LeaderTransfer<'_>,
+) -> Result<serde_json::Value, Error> {
+    leader_task_transfer_with(
+        ctx,
+        t,
+        |agent| ctx.sup().live_run_id(agent),
+        |checkout, c| crate::git::checkpoint_reach(checkout, &c.commits, &c.branch).map_err(|_| ()),
+    )
+}
+
+/// [`leader_task_transfer`] with `live` and `reach` named by a test.
+pub(super) fn leader_task_transfer_with(
+    ctx: &ControlContext,
+    t: &crate::mesh_server::LeaderTransfer<'_>,
+    live: impl Fn(&AgentId) -> Option<[u8; 16]>,
+    reach: impl Fn(&Path, &TaskCheckpoint) -> Result<CheckpointReach, ()>,
+) -> Result<serde_json::Value, Error> {
+    let refused = |reason: &str| {
+        Error::new(ErrorCode::TeamGrantRefused)
+            .with("project_id", t.project)
+            .with("reason", reason)
+    };
+    let wire = <v1::TeamGrant as prost::Message>::decode(t.grant.statement.as_slice())
+        .map_err(|_| refused("signature"))?;
+    ctx.local_review_grants
+        .as_ref()
+        .ok_or_else(|| refused("signature"))?
+        .team_grant_vouched(&wire, t.now_ms)
+        .map_err(|_| refused("signature"))?;
+    // The mesh asked for the grant with this action; a grant without it moves nothing, whoever calls.
+    if !t
+        .grant
+        .actions
+        .contains(&agora_core::team::GrantAction::MoveOnQuota)
+    {
+        return Err(Error::new(ErrorCode::TeamNotLeader).with("project_id", t.project));
+    }
+    if !t.grant.include_skip_permissions && ctx.sup().skips_permissions_now(t.to) {
+        return Err(refused("skip_permissions"));
+    }
+    let mesh = own_board(ctx, &ctx.node_id, t.project)?;
+    if !mesh.team_board_writable(t.project) {
+        return Err(Error::new(ErrorCode::TeamJoining).with("project_id", t.project));
+    }
+    // The target as this node knows it: an agent of this project in its ledger, under its first run, run by the supervisor now.
     let entry = ctx
         .ledger
         .as_ref()
-        .and_then(|ledger| ledger.get(identity.agent.as_str()))
-        .ok_or_else(|| invalid("target"))?;
-    if entry.project_id != t.project_id || entry.first_run != Some(*identity.first_run.as_bytes()) {
-        return Err(invalid("target"));
+        .and_then(|ledger| ledger.get(t.to.as_str()))
+        .filter(|e| e.project_id == t.project && !e.ended)
+        .ok_or_else(|| invalid("to"))?;
+    let first_run = entry.first_run.ok_or_else(|| invalid("to"))?;
+    let run = live(t.to).ok_or_else(|| invalid("to"))?;
+    let identity = agora_core::team::AgentIdentity {
+        node: agora_core::NodeId::new(ctx.node_id.as_str()),
+        agent: t.to.clone(),
+        first_run: agora_core::RunId::new(first_run),
+    };
+    let id = match t.transfer_id {
+        Some(id) => id,
+        None => fresh_transfer_id()?,
+    };
+    // A first call moves from the card's claim now; a repeat names the one its first answer gave.
+    let claim_revision = match t.claim_revision {
+        Some(r) => r,
+        None => mesh.claim_revision_of(t.project, t.task_id)?.unwrap_or(0),
+    };
+    let from = claim_revision;
+    let now = crate::grants::now_ms();
+    let bound = BoundTransfer {
+        project: t.project,
+        task: t.task_id,
+        id,
+        claim_revision,
+        target: t.to,
+        target_identity: identity,
+        target_run: agora_core::RunId::new(run),
+        by: format!("leader:{}", t.leader.as_str()),
+        // A node knows the owner's signing device, not their user id: on a node's own board the record names the leader alone.
+        for_owner: String::new(),
+        now_ms: now,
+        same_checkout: false,
+    };
+    let tag = crate::task_dispatch::LeaderTag {
+        project: t.project.to_string(),
+        grant_version: t.grant.version,
+        expires_at_ms: t.grant.expires_at_ms,
+    };
+    let moved = move_task(
+        ctx,
+        mesh,
+        bound,
+        || Ok(()),
+        &reach,
+        Some(tag),
+        format!("leader:{}", t.leader.as_str()),
+    )?;
+    // The grant may have ended while the task moved (t-2128's lesson): a prompt held or queued under it is dropped now and the task given
+    // back. One already typed into the agent stays.
+    if super::team::drop_if_grant_gone(ctx, t.project, t.grant.version, crate::grants::now_ms()) > 0
+    {
+        return Err(Error::new(ErrorCode::TeamNotLeader).with("project_id", t.project));
     }
-    if entry.ended || live(&identity.agent) != Some(*run.as_bytes()) {
-        return Err(invalid("target_run_id"));
+    let (claim_revision, replayed) = match moved {
+        Moved::Replayed(r) => (r, true),
+        Moved::Done { claim_revision, .. } => (claim_revision, false),
+    };
+    Ok(serde_json::json!({
+        "task_id": t.task_id,
+        "to": t.to.as_str(),
+        "transfer_id": hex(&id),
+        "from_claim_revision": from.to_string(),
+        "claim_revision": claim_revision.to_string(),
+        "replayed": replayed,
+    }))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn fresh_transfer_id() -> Result<[u8; 16], Error> {
+    let mut id = [0u8; 16];
+    while id == [0; 16] {
+        getrandom::getrandom(&mut id).map_err(|_| Error::new(ErrorCode::Internal))?;
     }
+    Ok(id)
+}
+
+/// This node's own board for a transfer or Take back naming `board` (a node id): `protocol.capability_missing` for the shared board or
+/// with no board of its own (it offers none then), `board.unavailable` for another node's.
+fn own_board<'a>(
+    ctx: &'a ControlContext,
+    board: &str,
+    project: &str,
+) -> Result<&'a crate::mesh_server::MeshServer, Error> {
+    let mesh = match &ctx.mesh {
+        Some(mesh) if mesh.has_local_boards() && !board.is_empty() => mesh,
+        _ => {
+            return Err(capability_missing(
+                agora_protocol::handshake::TASK_TRANSFER_V1,
+            ))
+        }
+    };
+    if board != ctx.node_id {
+        return Err(Error::new(ErrorCode::BoardUnavailable).with("project_id", project));
+    }
+    Ok(mesh)
+}
+
+/// What a transfer did: a retry answered from its receipt, or the move made now with the checkpoint it went at.
+enum Moved {
+    Replayed(u64),
+    Done {
+        claim_revision: u64,
+        checkpoint: TaskCheckpoint,
+    },
+}
+
+/// The move itself, shared by the owner's and the leader's transfer. A transfer id this board answered with this same request replays
+/// its first result, even after the target's run ended (the receipt matched the whole request, vouched for when it ran); then `vouch`
+/// checks the target's own facts. The target's checkout must hold the checkpoint ([`crate::mesh_server::MeshServer::transfer_bound`]);
+/// the claim moves in one commit and the target's prompt is delivered as a dispatch's (`leader` its grant, `by_user` who gave it); the
+/// old holder's untyped prompts for the task are dropped and it gets its notice.
+fn move_task(
+    ctx: &ControlContext,
+    mesh: &crate::mesh_server::MeshServer,
+    mut bound: BoundTransfer<'_>,
+    vouch: impl FnOnce() -> Result<(), Error>,
+    reach: &impl Fn(&Path, &TaskCheckpoint) -> Result<CheckpointReach, ()>,
+    leader: Option<crate::task_dispatch::LeaderTag>,
+    by_user: String,
+) -> Result<Moved, Error> {
+    let (holder, replayed) = mesh.transfer_preview(&bound)?;
+    if let Some(claim_revision) = replayed {
+        return Ok(Moved::Replayed(claim_revision));
+    }
+    vouch()?;
     // Where the target works, and whether it is where the holder works (its prompt then says the holder's uncommitted files are there).
     let checkouts = {
         let views = ctx.sup().list();
         let at = |agent: &AgentId| {
             views
                 .iter()
-                .find(|v| v.id == *agent && agora_core::same_project(&v.project, &t.project_id))
+                .find(|v| v.id == *agent && agora_core::same_project(&v.project, bound.project))
                 .map(|v| v.worktree.clone())
         };
-        (at(&identity.agent), holder.as_ref().and_then(at))
+        (at(bound.target), holder.as_ref().and_then(at))
     };
     let (Some(checkout), holder_checkout) = checkouts else {
         return Err(invalid("target"));
     };
     bound.same_checkout = holder_checkout.as_ref() == Some(&checkout);
-    let task_id = t.task_id.clone();
+    let task_id = bound.task.to_owned();
     let mut done = None;
     let mut claim = |_: &str, _: &AgentId| -> Result<DispatchClaim, Error> {
         let moved = mesh.transfer_bound(&bound, |checkpoint| {
@@ -141,31 +323,31 @@ fn task_transfer_with(
         Ok(claim)
     };
     let dispatch = v1::TaskDispatch {
-        project_id: t.project_id.clone(),
-        task_id: t.task_id.clone(),
-        agent_id: identity.agent.as_str().to_owned(),
+        project_id: bound.project.to_owned(),
+        task_id: bound.task.to_owned(),
+        agent_id: bound.target.as_str().to_owned(),
         local_board_node_id: ctx.node_id.clone(),
+        by_user,
         ..Default::default()
     };
-    let delivered = task_dispatch_claiming(ctx, &dispatch, None, Some(&mut claim));
+    let delivered = task_dispatch_claiming(ctx, &dispatch, leader, Some(&mut claim));
     let Some(moved) = done else {
         // Refused before anything moved.
         return Err(delivered.err().unwrap_or_else(|| invalid("claim_revision")));
     };
     if let Some(holder) = &moved.holder {
-        withdraw_task_prompts(ctx, mesh, holder, &t.task_id);
-        mesh.notify_task_moved(holder, &t.task_id, now);
+        withdraw_task_prompts(ctx, mesh, holder, bound.task);
+        mesh.notify_task_moved(holder, bound.task, bound.now_ms);
     }
     // The card moved whether or not the prompt reached the target: a prompt that could not be sent gave the task back (it is open), as
     // any dispatch's does, and that error is the answer.
     delivered?;
-    Ok(result(
-        moved.claim_revision,
-        false,
-        moved.checkpoint.as_ref(),
-        ctx,
-        now,
-    ))
+    Ok(Moved::Done {
+        claim_revision: moved.claim_revision,
+        checkpoint: moved
+            .checkpoint
+            .ok_or_else(|| Error::new(ErrorCode::Internal))?,
+    })
 }
 
 /// ADR-0156 slice 3 (t-3205 S6): the owner's `TaskTakeBack` of a card on this node's own board, at its claim revision: the holder's
@@ -177,19 +359,7 @@ pub(super) fn task_take_back(
     ctx: &ControlContext,
     t: &v1::TaskTakeBack,
 ) -> Result<v1::CommandOk, Error> {
-    let mesh = match &ctx.mesh {
-        Some(mesh) if mesh.has_local_boards() && !t.local_board_node_id.is_empty() => mesh,
-        _ => {
-            return Err(capability_missing(
-                agora_protocol::handshake::TASK_TRANSFER_V1,
-            ))
-        }
-    };
-    if t.local_board_node_id != ctx.node_id {
-        return Err(
-            Error::new(ErrorCode::BoardUnavailable).with("project_id", t.project_id.as_str())
-        );
-    }
+    let mesh = own_board(ctx, &t.local_board_node_id, &t.project_id)?;
     if !ctx.projects.iter().any(|p| p.id == t.project_id) {
         return Err(invalid("project_id"));
     }

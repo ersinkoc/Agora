@@ -745,3 +745,248 @@ fn only_the_grants_leader_from_its_bound_run_gives_and_only_while_the_grant_says
     drop((a, server));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Records each leader's transfer it is asked to carry out, and answers with what it was asked.
+#[derive(Default)]
+struct Transfers(Mutex<Vec<Asked>>);
+/// Project, task, target, leader, claim revision and transfer id of one transfer asked for.
+type Asked = (
+    String,
+    String,
+    String,
+    String,
+    Option<u64>,
+    Option<[u8; 16]>,
+);
+impl LeaderGives for Transfers {
+    fn give(&self, _: &LeaderGive<'_>) -> Result<Value, agora_protocol::Error> {
+        Ok(Value::Null)
+    }
+    fn transfer(&self, t: &LeaderTransfer<'_>) -> Result<Value, agora_protocol::Error> {
+        self.0.lock().unwrap().push((
+            t.project.to_string(),
+            t.task_id.to_string(),
+            t.to.as_str().to_string(),
+            t.leader.as_str().to_string(),
+            t.claim_revision,
+            t.transfer_id,
+        ));
+        Ok(json!({"moved": true}))
+    }
+}
+
+/// ADR-0156 slice 3 (t-3205 S7): `task_transfer` is listed to the leader a grant in force names only while it carries `move_on_quota`
+/// and has not expired, and carried out only for a call from the grant's bound run, with its arguments checked (a repeat's claim
+/// revision and transfer id passed on); anyone else is `team.not_leader`, an expired grant `team.grant_expired`. Who carries out gives
+/// but not transfers (an older one) answers the capability missing.
+#[test]
+fn only_the_grants_leader_with_move_on_quota_transfers_from_its_bound_run() {
+    use crate::mesh_server::team_writer::{TeamCommand, TeamRequest};
+    use agora_core::team::{GrantAction, LeaderGrant, Role};
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("team-transfer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    server.open_local_boards(&dir, "n", &std::collections::BTreeSet::new());
+    server.set_team_writer(true);
+    server.set_agent_identities(Arc::new(Ledger(
+        [("a", [1; 16]), ("b", [2; 16])].into_iter().collect(),
+    )));
+    let moved = Arc::new(Runs(std::sync::atomic::AtomicBool::new(false)));
+    server.set_take_next_gate(Arc::clone(&moved) as Arc<dyn TakeNextGate>);
+    let transfers = Arc::new(Transfers::default());
+    server.set_leader_gives(Arc::clone(&transfers) as Arc<dyn LeaderGives>);
+    let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
+    let mut b = Client::new(&server.register(agent("b", "p")).unwrap());
+    let who = |name: &str, first: u8| agora_core::team::AgentIdentity {
+        node: agora_core::NodeId::new("n"),
+        agent: AgentId::new(name),
+        first_run: agora_core::RunId::new([first; 16]),
+    };
+    let role = |expected: u64, name: &str, first: u8, run: u8, role: Role| TeamRequest {
+        project: "p".into(),
+        expected,
+        identity: who(name, first),
+        command: TeamCommand::SetRole {
+            role: Some(role),
+            run: Some(agora_mesh::broker::team::ProvenRun {
+                identity: who(name, first),
+                run: agora_core::RunId::new([run; 16]),
+            }),
+        },
+    };
+    let grant = |version: u64, actions: &[GrantAction], expires: u64| TeamRequest {
+        project: "p".into(),
+        expected: version - 1,
+        identity: who("a", 1),
+        command: TeamCommand::GrantSet {
+            grant: LeaderGrant {
+                leader: who("a", 1),
+                bound_run: agora_core::RunId::new([0xa1; 16]),
+                version,
+                actions: actions.iter().copied().collect(),
+                include_skip_permissions: false,
+                expires_at_ms: expires,
+                statement: Vec::new(),
+            },
+        },
+    };
+    server
+        .change_team(&role(0, "a", 1, 0xa1, Role::Leader), |_| true)
+        .unwrap();
+    let listed = |c: &mut Client| c.listed().0.iter().any(|n| n == "task_transfer");
+    let transfer = |c: &mut Client, args: Value| {
+        c.rpc(
+            "tools/call",
+            json!({"name": "task_transfer", "arguments": args}),
+        )
+    };
+    let code = |v: &Value| {
+        agora_mesh::mcp::tool_result_value(&v["result"])
+            .and_then(|e| {
+                let code = e["error"]["code"].as_str().or(e["code"].as_str())?;
+                let field = e["error"]["params"]["field"]
+                    .as_str()
+                    .or(e["params"]["field"].as_str())
+                    .unwrap_or_default();
+                Some(format!("{code} {field}").trim_end().to_owned())
+            })
+            .unwrap_or_default()
+    };
+    let first = json!({"task_id": "t-1", "to": "b"});
+    // No grant yet: not listed, and a call is the caller not being a leader with a grant.
+    assert!(!listed(&mut a));
+    assert_eq!(code(&transfer(&mut a, first.clone())), "team.not_leader");
+    let later = now_ms() + 3_600_000;
+    // A grant that gives but does not move on: not listed, refused.
+    server
+        .change_team(
+            &grant(2, &[GrantAction::Create, GrantAction::Give], later),
+            |_| true,
+        )
+        .unwrap();
+    assert!(!listed(&mut a));
+    assert_eq!(code(&transfer(&mut a, first.clone())), "team.not_leader");
+    server
+        .change_team(
+            &grant(3, &[GrantAction::Give, GrantAction::MoveOnQuota], later),
+            |_| true,
+        )
+        .unwrap();
+    assert!(listed(&mut a), "the leader the grant names");
+    assert!(!listed(&mut b), "not another agent of the project");
+    let done = transfer(&mut a, first.clone());
+    assert_eq!(
+        agora_mesh::mcp::tool_result_value(&done["result"]),
+        Some(json!({"moved": true})),
+        "{done}"
+    );
+    // A repeat names the first answer's claim revision (a number or its digits) and transfer id.
+    let id = "0102030405060708090a0b0c0d0e0f10";
+    transfer(
+        &mut a,
+        json!({"task_id": "t-1", "to": "b", "claim_revision": "7", "transfer_id": id}),
+    );
+    transfer(
+        &mut a,
+        json!({"task_id": "t-1", "to": "b", "claim_revision": 8}),
+    );
+    let mut id_bytes = [0u8; 16];
+    for (i, b) in id_bytes.iter_mut().enumerate() {
+        *b = i as u8 + 1;
+    }
+    assert_eq!(
+        transfers.0.lock().unwrap().as_slice(),
+        &[
+            ("p".into(), "t-1".into(), "b".into(), "a".into(), None, None),
+            (
+                "p".into(),
+                "t-1".into(),
+                "b".into(),
+                "a".into(),
+                Some(7),
+                Some(id_bytes)
+            ),
+            (
+                "p".into(),
+                "t-1".into(),
+                "b".into(),
+                "a".into(),
+                Some(8),
+                None
+            ),
+        ]
+    );
+    // Words that are not a task, an agent of this machine, a claim revision or a transfer id: nothing is asked.
+    for (args, field) in [
+        (json!({"to": "b"}), "task_id"),
+        (json!({"task_id": "t-1"}), "to"),
+        (json!({"task_id": "t-1", "to": "m/b"}), "to"),
+        (
+            json!({"task_id": "t-1", "to": "b", "claim_revision": 0}),
+            "claim_revision",
+        ),
+        (
+            json!({"task_id": "t-1", "to": "b", "claim_revision": "x"}),
+            "claim_revision",
+        ),
+        (
+            json!({"task_id": "t-1", "to": "b", "transfer_id": "00".repeat(16)}),
+            "transfer_id",
+        ),
+        (
+            json!({"task_id": "t-1", "to": "b", "transfer_id": "0A".repeat(16)}),
+            "transfer_id",
+        ),
+        (
+            json!({"task_id": "t-1", "to": "b", "transfer_id": "0a"}),
+            "transfer_id",
+        ),
+    ] {
+        assert_eq!(
+            code(&transfer(&mut a, args.clone())),
+            format!("protocol.invalid_message {field}"),
+            "{args}"
+        );
+    }
+    // Another agent, and the leader under another run: nothing is asked.
+    assert_eq!(code(&transfer(&mut b, first.clone())), "team.not_leader");
+    moved.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(code(&transfer(&mut a, first.clone())), "team.not_leader");
+    moved.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(transfers.0.lock().unwrap().len(), 3);
+    // An expired grant: not listed, refused as expired.
+    server
+        .change_team(&grant(4, &[GrantAction::MoveOnQuota], 1), |_| true)
+        .unwrap();
+    assert!(!listed(&mut a));
+    assert_eq!(code(&transfer(&mut a, first.clone())), "team.grant_expired");
+    assert_eq!(transfers.0.lock().unwrap().len(), 3);
+    drop((a, b, server));
+    let _ = std::fs::remove_dir_all(dir);
+
+    // Who carries out gives but not transfers answers the capability missing.
+    let dir = std::env::temp_dir().join(format!("team-transfer-old-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    server.open_local_boards(&dir, "n", &std::collections::BTreeSet::new());
+    server.set_team_writer(true);
+    server.set_agent_identities(Arc::new(Ledger([("a", [1; 16])].into_iter().collect())));
+    server.set_take_next_gate(Arc::new(Runs(std::sync::atomic::AtomicBool::new(false))));
+    server.set_leader_gives(Arc::new(Gives(Mutex::new(Vec::new()), None)));
+    let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
+    server
+        .change_team(&role(0, "a", 1, 0xa1, Role::Leader), |_| true)
+        .unwrap();
+    server
+        .change_team(&grant(2, &[GrantAction::MoveOnQuota], later), |_| true)
+        .unwrap();
+    assert_eq!(
+        code(&transfer(&mut a, first)),
+        "protocol.capability_missing"
+    );
+    drop((a, server));
+    let _ = std::fs::remove_dir_all(dir);
+}

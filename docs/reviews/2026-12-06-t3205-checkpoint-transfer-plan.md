@@ -156,6 +156,11 @@ that exact and lands inert, like t-2128 S1. Numbers are the next free ones on ma
     consent.
   Red first: no grant, a grant without `move_on_quota`, a target in another project, and an unreachable checkpoint are each refused;
   one transfer works.
+  - Built (agent-193, 2026-12-06) as the mesh tool `task_transfer { task_id, to, claim_revision?, transfer_id? }`: the node picks the
+    transfer id (unless the call names one) and the claim revision and answers both; a call naming its own id is safe to repeat,
+    and a plain repeat after a lost answer is refused once the task moved (agora-ac N1). Two changes from
+    the line above: on a node's own board the record says `leader:<agent>` with an empty `for_owner`, because a node knows the owner's
+    signing device, not their user id; and the unreachable checkpoint is S5's writer test (`transfer_bound`), the live move S10's.
 - **S8 the hub's board: checkpoint and owner's transfer.**
   - The holder's checkpoint through a `BoardCall` (stamped `from_run_id`).
   - `TaskTransfer` without `local_board_node_id` as one hub transaction: compare `board_revision`, receipt, `release_shared_claim`

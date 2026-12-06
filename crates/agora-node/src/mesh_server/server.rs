@@ -1670,6 +1670,21 @@ impl MeshServer {
         Ok((view.holder, replayed))
     }
 
+    /// ADR-0156 slice 3 (t-3205 S7): card `task` of this node's own board of `project`: its claim revision now, `None` when it is not
+    /// claimed (or was claimed before revisions were kept).
+    pub(crate) fn claim_revision_of(
+        &self,
+        project: &str,
+        task: &str,
+    ) -> Result<Option<u64>, agora_protocol::Error> {
+        let project = agora_core::fold_project_id(project);
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let boards = boards
+            .as_ref()
+            .ok_or_else(|| board_unavailable(project.as_ref()))?;
+        Ok(boards.transfer_view(project.as_ref(), task)?.claim_revision)
+    }
+
     /// ADR-0156 slice 3 (agora-ac P2): the fixed notice to the agent a transfer took a task from.
     pub(crate) fn notify_task_moved(&self, to: &AgentId, task: &str, now_ms: u64) {
         self.mesh

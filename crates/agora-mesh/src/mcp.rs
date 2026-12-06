@@ -109,6 +109,9 @@ pub struct McpConnection {
     leader_give: bool,
     /// ADR-0156 slice 3 (t-3205): the node offers `task_checkpoint` (the caller's project is on a board this node writes).
     checkpoint: bool,
+    /// ADR-0156 slice 3 (t-3205 S7): the node offers `task_transfer` (the caller is the leader a grant in force names, holding
+    /// `move_on_quota`, on a board this node writes).
+    leader_transfer: bool,
     /// ADR-0156 slice 2: the node offers `quota_status` and `task_route_advice` (its hub agreed `usage.quota_view.v1`); the node
     /// answers them by asking the hub.
     quota: bool,
@@ -1124,6 +1127,28 @@ pub fn task_give_tool() -> Value {
     })
 }
 
+/// ADR-0156 slice 3 (t-3205 S7): the leader hands a task another agent holds on to an agent of the same project at the holder's
+/// checkpoint, under the owner's grant holding `move_on_quota`. Not one of [`BOARD_TOOLS`]: the node fills the call (it stamps the calling
+/// run, checks the grant and the checkpoint, and vouches for the target), and nothing else answers it.
+pub const TASK_TRANSFER_TOOL: &str = "task_transfer";
+
+/// The `task_transfer` tool as `tools/list` names it.
+pub fn task_transfer_tool() -> Value {
+    json!({
+        "name": TASK_TRANSFER_TOOL,
+        "description": "As the project's leader, hand a task another agent holds on to an agent of this project, from the holder's last checkpoint (task_checkpoint). Allowed only while the owner's permission for you includes moving work on; the holder must have recorded a checkpoint the target can reach and hold no file lease. To make a call safe to repeat, send your own transfer_id (32 lowercase hex): a repeat with the same arguments then gets the first answer. A plain repeat after a lost answer is refused once the task has moved; read the board then.",
+        "inputSchema": schema(
+            &[
+                ("task_id", string("The task to hand on")),
+                ("to", string("The agent_id to hand it to, an agent of this project on this machine")),
+                ("claim_revision", string("Optional: the claim revision it moves from, as an earlier answer gave it")),
+                ("transfer_id", string("Optional: 32 hex characters naming this transfer, as an earlier answer gave it")),
+            ],
+            &["task_id", "to"],
+        ),
+    })
+}
+
 /// ADR-0156 slice 3 (t-3205): the agent holding a task records where its work stands, so the owner (or the leader, under the owner's
 /// grant) can hand the task on from there. Not one of [`BOARD_TOOLS`]: the node fills the call on a board it writes (it stamps the
 /// holder and the claim revision), and nothing else answers it.
@@ -1215,6 +1240,7 @@ fn board_call(
         team,
         leader_give: false,
         checkpoint: false,
+        leader_transfer: false,
         identity,
         quota: false,
     };
@@ -1250,6 +1276,7 @@ impl McpConnection {
             team: false,
             leader_give: false,
             checkpoint: false,
+            leader_transfer: false,
             identity: None,
             quota: false,
         }
@@ -1269,6 +1296,11 @@ impl McpConnection {
     /// ADR-0156 slice 3 (t-3205): whether `task_checkpoint` is listed. The node sets it before each line and answers the tool itself.
     pub fn set_checkpoint(&mut self, on: bool) {
         self.checkpoint = on;
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S7): whether `task_transfer` is listed. The node sets it before each line and answers the tool itself.
+    pub fn set_leader_transfer(&mut self, on: bool) {
+        self.leader_transfer = on;
     }
 
     /// ADR-0156 slice 2: whether `quota_status` and `task_route_advice` are listed. The node sets it before each line and answers
@@ -1398,6 +1430,9 @@ impl McpConnection {
                 }
                 if self.checkpoint {
                     list.push(task_checkpoint_tool());
+                }
+                if self.leader_transfer {
+                    list.push(task_transfer_tool());
                 }
                 if self.spawn {
                     list.extend(spawn_tools());

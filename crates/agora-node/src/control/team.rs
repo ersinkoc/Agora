@@ -251,7 +251,12 @@ pub(crate) fn leader_task_dispatch(
 
 /// ADR-0155 slice 2 (t-2128 S4, agora-ac's F2): after a leader's give, the grant it was made under is checked again: if it is no longer the
 /// one in force on this node's board, or it expired, the gives under it that are not typed yet are dropped. Returns how many.
-fn drop_if_grant_gone(ctx: &ControlContext, project: &str, version: u64, now: u64) -> usize {
+pub(super) fn drop_if_grant_gone(
+    ctx: &ControlContext,
+    project: &str,
+    version: u64,
+    now: u64,
+) -> usize {
     let stands = ctx.mesh.as_ref().is_some_and(|m| {
         m.local_team(project)
             .grant()
@@ -1400,5 +1405,171 @@ mod tests {
         n.run(end(2, true)).unwrap();
         assert_eq!(drop_if_grant_gone(&n.ctx, P, 2, now), 1);
         assert!(dispatches.reserve(&AgentId::new("b"), instant).is_ok());
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S7): the control layer's checks on a leader's `task_transfer` before anything moves: the owner's device
+    /// must still vouch for the grant (`team.grant_refused`, `signature`), the grant must carry `move_on_quota` (`team.not_leader`), the
+    /// target must be an agent of this project in this node's ledger, not ended, run by the supervisor now (field `to`), with a checkout
+    /// (field `target`); a refused one moves nothing. A repeat with the first call's transfer id and claim revision replays its answer,
+    /// whoever made the move; while a hand-over freezes the board it is `team.joining`.
+    #[test]
+    fn a_leaders_transfer_needs_move_on_quota_and_a_target_this_node_runs() {
+        const RUN_D: [u8; 16] = [0xd1; 16];
+        let n = node_with("leader-xfer", &[P.to_string()].into_iter().collect());
+        // d (first run 4) started in p too; a leads.
+        n.ledger.observe(
+            &agora_protocol::v1::event::Body::AgentStarted(v1::AgentStarted {
+                agent_id: "d".into(),
+                project_id: P.into(),
+                worktree_id: "/wt/d".into(),
+                kind: "fake".into(),
+                run_id: vec![4; 16],
+                ..Default::default()
+            }),
+            1,
+        );
+        n.mesh.mesh().lock().unwrap().register(AgentInfo {
+            id: AgentId::new("d"),
+            kind: "fake".into(),
+            node: "n".into(),
+            project: P.into(),
+            label: "d".into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        });
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        let (task, revision) = n.mesh.checkpointed_card_for_test("b");
+        let now = crate::grants::now_ms();
+        let grant = |key: &ring::signature::EcdsaKeyPair, actions: &[&str]| {
+            let Cmd::TeamGrantSet(v1::TeamGrantSet {
+                change: Some(v1::team_grant_set::Change::Grant(mut g)),
+                ..
+            }) = grant_with(key, "dev-1", P, 1, who("a", 1), &RUN_A, NONCE, now)
+            else {
+                unreachable!()
+            };
+            g.actions = actions.iter().map(|a| a.to_string()).collect();
+            let rng = ring::rand::SystemRandom::new();
+            g.signature = key
+                .sign(&rng, &agora_protocol::team_grant::message_of(&g))
+                .unwrap()
+                .as_ref()
+                .to_vec();
+            crate::mesh_server::team_writer::grant_of(&g).unwrap()
+        };
+        let moves = grant(&n.owner, &["give", "move_on_quota"]);
+        let leader = AgentId::new("a");
+        let transfer = |g: &agora_core::team::LeaderGrant,
+                        to: &str,
+                        live: &dyn Fn(&AgentId) -> Option<[u8; 16]>,
+                        repeat: Option<([u8; 16], u64)>| {
+            let to = AgentId::new(to);
+            super::super::transfer::leader_task_transfer_with(
+                &n.ctx,
+                &crate::mesh_server::LeaderTransfer {
+                    project: P,
+                    task_id: &task,
+                    to: &to,
+                    leader: &leader,
+                    grant: g,
+                    claim_revision: repeat.map(|(_, r)| r),
+                    transfer_id: repeat.map(|(id, _)| id),
+                    now_ms: now,
+                },
+                live,
+                |_: &std::path::Path, _: &agora_core::task_transfer::TaskCheckpoint| {
+                    Ok(crate::git::CheckpointReach::Reachable)
+                },
+            )
+        };
+        let runs = |agent: &AgentId| match agent.as_str() {
+            "b" => Some(RUN_B),
+            "c" => Some([0xc1; 16]),
+            "d" => Some(RUN_D),
+            _ => None,
+        };
+        let code = |r: Result<serde_json::Value, Error>| {
+            let e = r.unwrap_err();
+            let param = |k: &str| match e.params.get(k) {
+                Some(agora_protocol::ParamValue::Str(v)) => v.clone(),
+                _ => String::new(),
+            };
+            (e.code.as_str().to_owned(), param("field"), param("reason"))
+        };
+        let field = |f: &str| {
+            (
+                "protocol.invalid_message".to_owned(),
+                f.to_owned(),
+                String::new(),
+            )
+        };
+
+        let forged = grant(&device_key(None), &["give", "move_on_quota"]);
+        assert_eq!(
+            code(transfer(&forged, "d", &runs, None)),
+            (
+                "team.grant_refused".into(),
+                String::new(),
+                "signature".into()
+            )
+        );
+        assert_eq!(
+            code(transfer(&grant(&n.owner, &["give"]), "d", &runs, None)).0,
+            "team.not_leader",
+            "a grant without move_on_quota moves nothing"
+        );
+        assert_eq!(
+            code(transfer(&moves, "c", &runs, None)),
+            field("to"),
+            "another project's agent"
+        );
+        assert_eq!(
+            code(transfer(&moves, "z", &runs, None)),
+            field("to"),
+            "no agent of this node"
+        );
+        assert_eq!(
+            code(transfer(&moves, "d", &|_| None, None)),
+            field("to"),
+            "not run by the supervisor now"
+        );
+        // Everything the node vouches for is right, but the supervisor shows no checkout of d's: there is nowhere to look.
+        assert_eq!(code(transfer(&moves, "d", &runs, None)), field("target"));
+        assert_eq!(
+            n.mesh.transfer_preview_for_test(P, &task),
+            (Some(AgentId::new("b")), revision),
+            "nothing moved"
+        );
+
+        // A repeat of a move this board made (here the owner's, with the same request) answers from its receipt.
+        let id = [4; 16];
+        let moved = n.mesh.transfer_for_test(&task, revision, id, "d", 4, RUN_D);
+        let again = transfer(&moves, "d", &runs, Some((id, revision))).unwrap();
+        assert_eq!(again["replayed"], true);
+        assert_eq!(again["transfer_id"], "04".repeat(16));
+        assert_eq!(again["from_claim_revision"], revision.to_string());
+        assert_eq!(again["claim_revision"], moved.to_string());
+        assert_eq!(
+            code(transfer(&moves, "b", &runs, Some((id, revision)))).0,
+            "task.transfer_reused",
+            "the same id for another target"
+        );
+
+        // While a hand-over to the hub freezes the board: `team.joining`, nothing moved.
+        n.mesh.set_remote_allowed(true);
+        n.mesh
+            .hub_welcomed(&[agora_protocol::handshake::TEAM_V1.to_string()]);
+        n.mesh
+            .prepare_local_promotion(
+                &v1::BoardJoinV2 {
+                    project_id: P.into(),
+                    transfer_id: vec![1; 16],
+                },
+                [9; 32],
+                |_: &mut String, _: usize| {},
+            )
+            .unwrap();
+        assert_eq!(code(transfer(&moves, "b", &runs, None)).0, "team.joining");
     }
 }

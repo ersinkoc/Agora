@@ -1114,6 +1114,137 @@ pub(super) fn leader_give_reply(
     )
 }
 
+/// ADR-0156 slice 3 (t-3205 S7): a leader's `task_transfer` on a project whose board this node writes (`project`: the caller's, `None`
+/// when this node does not write it). The calling run, from the supervisor, must be the grant's bound run, and the grant must carry
+/// `move_on_quota` and not have expired; the node's control layer then does the rest ([`LeaderGives::transfer`]). `None` when the line
+/// is not a `task_transfer`.
+pub(super) fn leader_transfer_reply(
+    conn: &McpConnection,
+    line: &str,
+    links: &Links<'_>,
+    project: Option<&str>,
+) -> Option<Message> {
+    use agora_protocol::{Error, ErrorCode};
+    if !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    if method != "tools/call"
+        || params.get("name").and_then(Value::as_str) != Some(agora_mesh::mcp::TASK_TRANSFER_TOOL)
+    {
+        return None;
+    }
+    let reply = |result: Value| Message::Response {
+        id: id.clone(),
+        result,
+    };
+    let refuse = |e: Error| reply(agora_mesh::mcp::protocol_error_result(&e));
+    let field = |f: &str| refuse(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", f));
+    let not_leader = |p: &str| refuse(Error::new(ErrorCode::TeamNotLeader).with("project_id", p));
+    let (Some(project), Some(gives)) = (project, links.leader_gives.as_ref()) else {
+        return Some(not_leader(project.unwrap_or_default()));
+    };
+    let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+    let word = |k: &str| {
+        args.get(k)
+            .and_then(Value::as_str)
+            .filter(|w| !w.is_empty() && w.len() <= 256 && !w.chars().any(char::is_control))
+    };
+    let Some(task_id) = word("task_id") else {
+        return Some(field("task_id"));
+    };
+    let Some(to) = word("to").filter(|a| !a.contains('/')) else {
+        return Some(field("to"));
+    };
+    // A repeat names the claim revision and the id an earlier answer gave; a first call names neither.
+    let claim_revision = match args.get("claim_revision") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v
+            .as_u64()
+            .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+            .filter(|r| *r > 0)
+        {
+            Some(r) => Some(r),
+            None => return Some(field("claim_revision")),
+        },
+    };
+    let transfer_id = match args.get("transfer_id") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_str().and_then(transfer_id_of) {
+            Some(id) => Some(id),
+            None => return Some(field("transfer_id")),
+        },
+    };
+    // The calling run as the supervisor runs it now (ADR-0155 point 4), as for a give.
+    let gate = links
+        .take_next
+        .gate
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let run = match gate.map(|g| g.reporting_run(conn.agent())) {
+        Some(Ok(run)) => run,
+        Some(Err("supervisor_busy")) => {
+            return Some(refuse(
+                Error::new(ErrorCode::BoardUnavailable).with("project_id", project),
+            ))
+        }
+        _ => return Some(not_leader(project)),
+    };
+    let team = links
+        .local_boards
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|b| b.team(project))
+        .unwrap_or_default();
+    let now = now_ms();
+    let grant = match team.grant_for(
+        &agora_core::RunId::new(run),
+        agora_core::team::GrantAction::MoveOnQuota,
+        now,
+    ) {
+        Ok(g) => g.clone(),
+        Err(agora_core::team::GrantRefusal::Expired) => {
+            return Some(refuse(
+                Error::new(ErrorCode::TeamGrantExpired).with("project_id", project),
+            ))
+        }
+        Err(_) => return Some(not_leader(project)),
+    };
+    let to = AgentId::new(to);
+    Some(
+        match gives.transfer(&LeaderTransfer {
+            project,
+            task_id,
+            to: &to,
+            leader: conn.agent(),
+            grant: &grant,
+            claim_revision,
+            transfer_id,
+            now_ms: now,
+        }) {
+            Ok(v) => reply(agora_mesh::mcp::ok_tool_result(&v)),
+            Err(e) => refuse(e),
+        },
+    )
+}
+
+/// A transfer id as the tool spells it: 32 lowercase hex characters, not all zero.
+fn transfer_id_of(hex: &str) -> Option<[u8; 16]> {
+    if hex.len() != 32 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let mut id = [0u8; 16];
+    for (i, byte) in id.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
+    }
+    (id != [0; 16]).then_some(id)
+}
+
 /// ADR-0156 slice 3 (t-3205 S3): the holder's `task_checkpoint` on a task of a board this node writes (`project`: the caller's, `None`
 /// when this node does not write its board). The node stamps the holder (the connection's agent) and the claim revision; the board
 /// writes it durably before it answers. `None` when the line is not a `task_checkpoint`.

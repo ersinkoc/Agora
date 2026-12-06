@@ -704,7 +704,8 @@ pub(super) fn route(
                     })
             })
         });
-    s.conn.set_team(team, identity);
+    // Kept for `task_transfer`'s listing below.
+    s.conn.set_team(team, identity.clone());
     s.conn.set_leader_give(leader_give);
     if let Some(msg) = leader_give_reply(
         &s.conn,
@@ -725,6 +726,29 @@ pub(super) fn route(
         if let Some(msg) = checkpoint_reply(&s.conn, text, mesh, links, checkpoint_project) {
             return Step::Reply(msg);
         }
+    }
+    // ADR-0156 slice 3 (t-3205 S7): `task_transfer` for the leader the grant in force names, while it carries `move_on_quota` and has
+    // not expired (a call checks the calling run again), on a project this node's own board writes (the hub's board takes it later).
+    let leader_transfer = links.leader_gives.is_some()
+        && checkpoint_project.is_some_and(|p| {
+            identity.as_ref().is_some_and(|me| {
+                links
+                    .local_boards
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .and_then(|b| b.team(p).grant().cloned())
+                    .is_some_and(|g| {
+                        g.leader == *me
+                            && g.actions
+                                .contains(&agora_core::team::GrantAction::MoveOnQuota)
+                            && now_ms() < g.expires_at_ms
+                    })
+            })
+        });
+    s.conn.set_leader_transfer(leader_transfer);
+    if let Some(msg) = leader_transfer_reply(&s.conn, text, links, checkpoint_project) {
+        return Step::Reply(msg);
     }
     s.conn
         .set_subtasks(local_review || links.subtasks_offered());

@@ -3260,6 +3260,21 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   `task_checkpoint`, `task_complete` and `task_release` on the task are refused. Answered with an empty success, as the shared board's
   Take back is. A retry after it went through is refused: the card is open (`task_state`) or claimed again (`claim_revision`). A node of
   0.3.57 offers `task.transfer.v1` but refuses a Take back with `protocol.capability_missing` `task.take_back`.
+- **The leader's `task_transfer`** (S7, a mesh tool, no new message): on a project whose tasks a node's own board writes, the leader
+  the grant in force names may hand a claimed task on at its holder's checkpoint to another agent of the project on that node, while
+  the grant holds `move_on_quota` (never a default action) and has not expired. The node checks the calling run is the grant's bound
+  run, then the machine's `team.leader_give` policy and the leader's rates (shared with its gives), the owner's signature on the
+  stored grant again, a target that acts without asking (only when the grant includes it), and that the board is writable (a
+  hand-over to the hub freezes it: `team.joining`). It vouches for the target as for the owner's transfer: an agent of that project in
+  its ledger, not ended, run by the supervisor now (`protocol.invalid_message` `field` `to`), with a checkout (`target`). Then the move
+  is the owner's (the same writer, checks, commit and prompt), recorded with `by` `leader:<agent>`; on a node's own board the record's
+  `for_owner` is empty, because the node knows the owner's signing device, not their user id. The target's prompt is the grant's: if
+  the grant ends before it is typed, it is dropped and the task given back, open, and the leader gets `team.not_leader`. A first call
+  names the task and the target, and may name its own `transfer_id` (32 hex) and `claim_revision`; the node picks an id when none is
+  named and moves from the card's claim revision now, and the answer carries both (`transfer_id`, `from_claim_revision`). A repeat
+  with the same `transfer_id` replays its first answer while the target runs the same run (naming `claim_revision` too, once rows show
+  it, S6b). A plain repeat after a lost answer is refused once the task has moved (`mesh.recipient_unknown` while the target
+  holds it, `field` `claim_revision` once it is open again), so nothing moves twice. The shared board's leader transfer waits for the hub's grants (S11).
 - **What never moves**: the conversation or session file, the source's history, tokens, the account or its login, the source's
   uncommitted files. The target starts in its own checkout from the refs.
 - Golden fixtures: `schema/fixtures/v1/` for the new messages.
