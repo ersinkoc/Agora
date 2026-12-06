@@ -997,6 +997,31 @@ fn stall_and_detach() {
         )
     };
     assert_eq!(detached(), 0);
+    // The hub counts the standby as attached only once it acknowledged everything sent to it. A copy that caught up has not always
+    // told the hub yet, and a write then has nothing to wait for (t-3616: every write took 6 ms in such runs). A write the standby
+    // holds says so, so the stall starts only after one did.
+    let attaching = Instant::now();
+    for probe in 0.. {
+        let said = d.run(
+            &d.hub_home,
+            &[
+                "hub",
+                "user",
+                "add",
+                &format!("attached-{probe}"),
+                "--hub-dir",
+                d.hub_dir.to_str().unwrap(),
+            ],
+        );
+        if said.contains("The standby copy already holds this change.") {
+            break;
+        }
+        assert!(
+            attaching.elapsed() < Duration::from_secs(30),
+            "the hub never counted the standby as attached: {said}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
     d.standby.as_ref().unwrap().signal("STOP");
     let stopped = Instant::now();
     let users_before = max(&d.hub_db(), "SELECT COUNT(*) FROM users");
@@ -1020,6 +1045,8 @@ fn stall_and_detach() {
     let (mut held_most, mut after_detach) = (0u64, None);
     // The hub's writes while the standby says nothing: a user a second, each timed; and an agent started on n1 (its events).
     let mut writes = Vec::new();
+    // Whether each write started before the detach.
+    let mut before_detach = Vec::new();
     // Each round's agent start and stop, which share the round's second with the write: slow ones leave fewer rounds.
     let mut agent_rounds = Vec::new();
     let mut detached_after = None;
@@ -1044,6 +1071,7 @@ fn stall_and_detach() {
             after_detach = Some(depth());
         }
         let write = Instant::now();
+        before_detach.push(detached_after.is_none());
         d.run(
             &d.hub_home,
             &[
@@ -1069,6 +1097,19 @@ fn stall_and_detach() {
     // and waits at most 2 s for one (ADR-0086 Amendment C, t-2320), so before the detach a round takes about 2 s, and after it a few
     // milliseconds: at least 25 in the 70 s, none waiting longer than the bound and a CLI process.
     let slowest_write = writes.iter().copied().fold(0.0f64, f64::max);
+    // Before the detach every write waited for the stalled standby, except the one the detach cut short (t-3616).
+    let waited: Vec<f64> = writes
+        .iter()
+        .zip(&before_detach)
+        .filter(|(_, before)| **before)
+        .map(|(ms, _)| *ms)
+        .collect();
+    let cut_short = waited.iter().filter(|ms| **ms < 1500.0).count();
+    assert!(
+        waited.len() >= 20 && cut_short <= 1,
+        "the writes before the detach did not wait for the standby: {cut_short} of {} under 1.5 s ({waited:?} ms)",
+        waited.len()
+    );
     assert!(
         users - users_before >= 25 && slowest_write <= 3000.0,
         "the hub's writes stopped: {users_before} → {users} in {} rounds, slowest write {slowest_write:.0} ms (each round's agent \
