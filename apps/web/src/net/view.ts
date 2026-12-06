@@ -1550,6 +1550,10 @@ export interface BoardTaskModel {
   parent?: { id?: string; title: string };
   subtasks?: SubtaskProgress;
   waitsOnArchived?: boolean;
+  /** ADR-0156 slice 3 (t-3205): the holder's checkpoint at the current claim (its summary is the holder's untrusted words), and the last
+   *  hand-on. A machine's own board carries them; the shared board from S8. */
+  checkpoint?: agora.v1.TaskCheckpoint.$Properties;
+  lastTransfer?: agora.v1.TaskTransferRecord.$Properties;
 }
 export interface BoardLeaseModel { path: string; holder: string; expiresAtMs: number; /** t-3339: the holder's agent id (the Office matches its close-up by it). */ holderId?: string }
 export interface BoardFolderModel { nodeId: string; machine: string; path: string }
@@ -1751,6 +1755,8 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
         ownerState: owner?.state, ownerSkips: owner?.skipsPermissions,
         ...(parent && row.parentTaskId ? { parent: { id: keyOf(row.parentTaskId), title: parent.title ?? '' } } : {}),
         subtasks: progress.get(taskId),
+        ...(row.checkpoint && ownerId && !row.done ? { checkpoint: row.checkpoint } : {}),
+        ...(row.lastTransfer ? { lastTransfer: row.lastTransfer } : {}),
       });
     }
     localModels.push({

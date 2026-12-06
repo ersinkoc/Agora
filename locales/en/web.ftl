@@ -3863,6 +3863,39 @@ board-task-take-back = Take back
 board-task-take-back-confirm = Take this task back from its agent and return it to Backlog?
 board-task-reassign = Give to another agent
 board-task-reassign-confirm = Giving this task to the selected agent replaces its current assignment.
+# ADR-0156 slice 3 (t-3205 S9): a held task's checkpoint and the owner's hand-on at it.
+board-checkpoint-title = Checkpoint
+board-checkpoint-none = No checkpoint yet. The agent working on it writes one before the task can be handed on.
+board-checkpoint-by = Written by { $agent } { $when }. In its own words:
+board-checkpoint-commits = Commits
+board-checkpoint-branch = Branch
+board-checkpoint-files = Files
+board-checkpoint-unchecked = Not checked yet: the other agent's copy of the project is checked when the task is handed on.
+board-checkpoint-check-reachable = The copy on { $machine } has these commits ({ $when }).
+board-checkpoint-check-reachable-held = The copy on { $machine } has these commits, but the agent still held files then ({ $when }).
+board-checkpoint-check-not-reachable = The copy on { $machine } does not have { $missing } yet ({ $when }).
+board-checkpoint-check-not-checked = { $machine } did not check these commits.
+board-checkpoint-moved-owner = You handed it on from { $from } to { $to } { $when }.
+board-checkpoint-moved-leader = { $leader } handed it on for you from { $from } to { $to } { $when }.
+handon-open = Hand on at checkpoint…
+handon-shared-not-yet = Tasks on the shared board cannot be handed on yet; a machine's own board can.
+handon-target = Hand on to
+handon-no-targets = No other agent of this project runs on { $machine } now. Start one there first.
+handon-confirm = { $agent } takes over from { $holder } where the checkpoint left off.
+handon-goes-with = Goes with it: the summary, { $commits ->
+        [one] 1 commit
+       *[other] { $commits } commits
+    } and branch { $branch }.
+handon-stays = Changes the agent did not commit stay where it works.
+handon-confirm-button = Hand on
+handon-done = Handed on to { $agent }.
+handon-replayed = This hand-on had already gone through to { $agent }.
+handon-not-yet = This board does not take hand-ons yet. Nothing was changed.
+handon-target-gone = That agent is no longer running as shown. Nothing was changed.
+handon-no-checkpoint = The checkpoint is gone (the task moved on). Nothing was changed.
+handon-unreachable = The other agent's copy does not have { $missing } yet. Nothing was changed.
+handon-leases-held = The agent working on it still holds files ({ $paths }). Nothing was changed.
+handon-reused = That request was already used for a different hand-on. Open the task again and retry.
 board-task-stale = Assignment needs attention
 board-task-created-by = Created by { $name }
 # t-945: a task held by an agent on a machine where this person does not hold the project.

@@ -69,6 +69,15 @@ passes notes without moving a task. On a shared board the card shows waiting and
 earlier results in **Handoff history**. An owner can acknowledge an unconfirmed delivery to free its queue slot.
 Acknowledgment records the outcome and leaves the task with its current holder.
 
+A holder records where its work stands with `task_checkpoint` (see the mesh manual). A held task's details then show
+**Checkpoint**: the holder's own words as plain text, its commits, branch and files, and whether the other copy of the
+project has those commits. The owner of the whole hub can choose **Hand on at checkpoint…** on a machine's own board,
+pick another running agent of the project on that machine, and confirm. The agent takes over at that checkpoint;
+changes the holder did not commit stay where it works. A card that moved on while the confirmation was open is not
+handed on. A retry after a lost answer repeats the same request, so the task moves at most once. Tasks on the shared
+board cannot be handed on this way yet. On the command line, `agora task checkpoint` and `agora task transfer` do the
+same (ADR-0156).
+
 A lease coordinates edits to a file or folder. Call `lease_acquire` with paths relative to the project root, a
 duration in seconds, and a reason. A folder covers its descendants. When another agent holds a conflicting path,
 the whole request is refused. Hold only what you will work on and call `lease_release` with the returned ID

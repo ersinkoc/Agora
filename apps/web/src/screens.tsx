@@ -49,6 +49,9 @@ import type { BoardRecoverApi } from './net/boardRecover';
 import { ProjectQuotaDialog } from './components/ProjectQuota';
 import type { ProjectQuota, ProjectQuotaAccess } from './net/projectQuota';
 import { ProjectQuotaViewDialog, RouteAdviceSection } from './components/ProjectQuotaView';
+import { GiveContext, type GiveApi } from './components/GiveTask';
+import { CheckpointSection } from './components/TaskCheckpoint';
+import type { BoardModel, BoardTaskModel } from './net/view';
 import { adviceOf, quotaViewOf, type QuotaViewAccess } from './net/quotaView';
 
 // The pages live in `pages/`; their old import path stays.
@@ -222,6 +225,39 @@ function RouteAdviceDemo() {
   </div>;
 }
 
+// ADR-0156 slice 3 (t-3205 S9): a held task's checkpoint in its details, with the owner's "Hand on at checkpoint…", on a machine's own
+// board (offered; the confirmation hands on to nothing: a fixed answer) and on the shared board (not available yet).
+function TaskCheckpointDemo() {
+  const now = Date.now();
+  const agent = (id: string, name: string): AgentTileModel => ({
+    ...(demoAgents[0] as AgentTileModel), id: `laptop/${id}`, name, machineId: 'laptop', machine: 'laptop', projectId: 'github.com/acme/shop',
+    state: 'working', closed: false, interrupted: undefined, runId: new Uint8Array(16).fill(2), firstRunId: '01'.repeat(16),
+  });
+  const give: GiveApi = { agents: [agent('agent-1', 'amber'), agent('agent-2', 'birch'), agent('agent-3', 'cedar')], machines: [], send: async () => ({ ok: true, queued: false }) };
+  const checkpoint = {
+    summary: 'Parser and its tests are done and pushed.\nNext: the lexer\'s error positions (see TODO in src/lex.rs).',
+    commits: ['3f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39', '9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d'], branch: 'work/parser',
+    paths: ['src/parse.rs', 'src/parse/tests.rs'], claimRevision: 4, holderAgentId: 'agent-1', writtenAtMs: now - 12 * 60_000,
+    leasesReleased: true, check: { nodeId: 'laptop', reach: 1, checkedAtMs: now - 11 * 60_000 },
+  };
+  const card: BoardTaskModel & { taskId: string } = {
+    id: 'github.com/acme/shop/t-12', taskId: 't-12', title: 'Parser', status: 'claimed', owner: 'amber', ownerId: 'laptop/agent-1', checkpoint,
+    lastTransfer: { by: 'leader:agent-3', fromAgentId: 'agent-2', toAgentId: 'agent-1', atMs: now - 95 * 60_000 },
+  };
+  const board: BoardModel = { projectId: 'github.com/acme/shop', project: 'shop', writer: { id: 'laptop', name: 'laptop' }, folders: [], leases: [], tasks: [] };
+  const shared: BoardModel = { projectId: 'github.com/acme/shop', project: 'shop', shared: true, folders: [], leases: [], tasks: [] };
+  return <GiveContext.Provider value={give}>
+    <div data-task-checkpoint-gallery className="grid max-w-xl gap-3">
+      <div className="rounded-m border border-line bg-surface-raised p-4">
+        <CheckpointSection board={board} task={card} transfer={async () => ({ claimRevision: 5, replayed: false })} onMoved={() => {}} />
+      </div>
+      <div className="rounded-m border border-line bg-surface-raised p-4">
+        <CheckpointSection board={shared} task={{ ...card, lastTransfer: undefined, checkpoint: { ...checkpoint, holderAgentId: 'laptop/agent-1', check: undefined } }} transfer={async () => ({})} onMoved={() => {}} />
+      </div>
+    </div>
+  </GiveContext.Provider>;
+}
+
 const demoRecover: BoardRecoverApi = {
   status: async () => ({ totalBytes: 2048, sha256: DEMO_RECORD_SHA }),
   download: async () => ({ kind: 'done', bytes: DEMO_RECORD, sha256: DEMO_RECORD_SHA }),
@@ -302,6 +338,7 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
       <ProjectQuotaDemo />
       <QuotaViewDemo />
       <RouteAdviceDemo />
+      <TaskCheckpointDemo />
       {/* t-606: an ACP agent waiting to be signed in on its machine, as the owner's window shows it. */}
       <SignInRequest inline machine="laptop" agentName="Claude Agent" onSignIn={async () => ({})} onLater={() => {}}
         request={{ node: 'laptop', agentId: 'agent-7', kind: 'claude-acp', projectId: 'demo-login', expiresAtMs: 0, methods: [

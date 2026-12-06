@@ -1,6 +1,7 @@
 import { agora } from '../gen/agora.js';
 import type { Live } from './live';
 import { refusalKey } from './refusal';
+import { TASK_TRANSFER_CAPABILITY, type TransferRequest, type TransferResult } from './taskTransfer';
 
 export const BOARD_EDIT_CAPABILITY = 'board.edit.v1';
 export const BOARD_HISTORY_CAPABILITY = 'board.history.v1';
@@ -22,6 +23,8 @@ export interface BoardEditApi {
   read?: (projectId: string, taskId: string) => Promise<agora.v1.TaskReadResult.$Properties>;
   edit?: (projectId: string, edit: Edit) => Promise<void>;
   takeBack?: (projectId: string, taskId: string, claimRevision: ClaimRevision) => Promise<void>;
+  /** ADR-0156 slice 3 (t-3205 S9): hand a held task on at its holder's checkpoint; the owner of the whole hub only. */
+  transfer?: (request: TransferRequest) => Promise<TransferResult>;
 }
 
 export function boardEditApi(command: Live['command'], caps: readonly string[], role: 'owner' | 'member'): BoardEditApi {
@@ -41,6 +44,13 @@ export function boardEditApi(command: Live['command'], caps: readonly string[], 
     } : {}),
     ...(owner && history ? {
       takeBack: async (projectId, taskId, claimRevision) => { await command('', { taskTakeBack: { projectId, taskId, claimRevision } }); },
+    } : {}),
+    ...(owner && caps.includes(TASK_TRANSFER_CAPABILITY) ? {
+      transfer: async (request) => {
+        const { taskTransfer } = await command('', { taskTransfer: request });
+        if (!taskTransfer) throw new Error();
+        return taskTransfer;
+      },
     } : {}),
   };
 }

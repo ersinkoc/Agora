@@ -3749,6 +3749,39 @@ board-task-take-back = Geri al
 board-task-take-back-confirm = Bu görev ajandan geri alınıp bekleyen görevlere taşınsın mı?
 board-task-reassign = Başka bir ajana ver
 board-task-reassign-confirm = Görevi seçilen ajana vermek mevcut atamayı değiştirir.
+# ADR-0156 slice 3 (t-3205 S9): a held task's checkpoint and the owner's hand-on at it.
+board-checkpoint-title = Ara kayıt
+board-checkpoint-none = Henüz ara kayıt yok. Görev devredilmeden önce üzerinde çalışan ajan bir tane yazar.
+board-checkpoint-by = { $agent } yazdı, { $when }. Kendi sözleriyle:
+board-checkpoint-commits = Commit'ler
+board-checkpoint-branch = Dal
+board-checkpoint-files = Dosyalar
+board-checkpoint-unchecked = Henüz denetlenmedi: diğer ajanın proje kopyası görev devredilirken denetlenir.
+board-checkpoint-check-reachable = { $machine } üzerindeki kopyada bu commit'ler var ({ $when }).
+board-checkpoint-check-reachable-held = { $machine } üzerindeki kopyada bu commit'ler var, ama ajan o sırada hâlâ dosya tutuyordu ({ $when }).
+board-checkpoint-check-not-reachable = { $machine } üzerindeki kopyada { $missing } henüz yok ({ $when }).
+board-checkpoint-check-not-checked = { $machine } bu commit'leri denetlemedi.
+board-checkpoint-moved-owner = { $when } { $from } ajanından { $to } ajanına siz devrettiniz.
+board-checkpoint-moved-leader = { $when } { $leader } sizin adınıza { $from } ajanından { $to } ajanına devretti.
+handon-open = Ara kayıtta devret…
+handon-shared-not-yet = Ortak panodaki görevler henüz devredilemiyor; bir makinenin kendi panosundakiler devredilebilir.
+handon-target = Devralacak ajan
+handon-no-targets = Bu projenin başka bir ajanı şu an { $machine } üzerinde çalışmıyor. Önce orada bir tane başlatın.
+handon-confirm = { $agent }, { $holder } ajanının ara kayıtta bıraktığı yerden devralır.
+handon-goes-with = Görevle birlikte gider: özet, { $commits ->
+        [one] 1 commit
+       *[other] { $commits } commit
+    } ve { $branch } dalı.
+handon-stays = Ajanın commit etmediği değişiklikler çalıştığı yerde kalır.
+handon-confirm-button = Devret
+handon-done = { $agent } ajanına devredildi.
+handon-replayed = Bu devir zaten { $agent } ajanına yapılmıştı.
+handon-not-yet = Bu pano henüz devir kabul etmiyor. Hiçbir şey değişmedi.
+handon-target-gone = O ajan artık gösterildiği haliyle çalışmıyor. Hiçbir şey değişmedi.
+handon-no-checkpoint = Ara kayıt artık yok (görev değişti). Hiçbir şey değişmedi.
+handon-unreachable = Diğer ajanın kopyasında { $missing } henüz yok. Hiçbir şey değişmedi.
+handon-leases-held = Üzerinde çalışan ajan hâlâ dosya tutuyor ({ $paths }). Hiçbir şey değişmedi.
+handon-reused = O istek başka bir devir için kullanılmıştı. Görevi yeniden açıp tekrar deneyin.
 board-task-stale = Atama ilgi bekliyor
 board-task-created-by = Oluşturan { $name }
 # t-945: needs a native read.

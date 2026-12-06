@@ -134,4 +134,21 @@ describe('the team of a project on its machine\'s board for the team alone (Revi
     expect(models.map(b => teamBoard(b)?.writer?.id)).toEqual([undefined, 'alpha']);
     expect(teamBoard(models[0]!)).toBeUndefined();
   });
+
+  it('keeps a held card\'s checkpoint and last hand-on, and drops the checkpoint once the card is done (t-3205)', () => {
+    const checkpoint = { summary: 'parser done', claimRevision: 4, holderAgentId: 'a' };
+    const lastTransfer = { by: 'owner', fromAgentId: 'alpha/w', toAgentId: 'alpha/a', claimRevision: 3 };
+    const view = fromSnapshot({
+      pos: 8,
+      localReviewBoards: [{ nodeId: 'alpha', projectId: p, revision, state: writable }],
+      tasks: [{ projectId: p, localBoardNodeId: 'alpha', taskId: 't-1', title: 'held', claimedByAgentId: 'alpha/a', checkpoint, lastTransfer }],
+    });
+    let card = boards(view).find(board => board.writer?.id === 'alpha')?.tasks[0];
+    expect(card?.checkpoint).toEqual(checkpoint);
+    expect(card?.lastTransfer).toEqual(lastTransfer);
+    applyEvent(view, 9, event('alpha', { revision: revision.add(1), upsert: { taskId: 't-1', title: 'held', claimedByAgentId: 'alpha/a', done: true, checkpoint, lastTransfer } }));
+    card = boards(view).find(board => board.writer?.id === 'alpha')?.tasks[0];
+    expect(card?.checkpoint).toBeUndefined();
+    expect(card?.lastTransfer).toEqual(lastTransfer);
+  });
 });
