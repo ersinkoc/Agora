@@ -1377,6 +1377,78 @@ pub(crate) fn task_position(worktree: &Path) -> (String, String) {
     .unwrap_or_default()
 }
 
+/// What a checkout holds of a task checkpoint's refs (ADR-0156 decision 9): every commit, and the branch, or the first one it lacks.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CheckpointReach {
+    Reachable,
+    /// The first commit or branch the checkout does not hold, as the checkpoint names it.
+    Missing(String),
+}
+
+/// The most remotes a branch is looked for under (`refs/remotes/<remote>/<branch>`); a checkout with more is looked at under the first.
+const CHECKPOINT_REMOTES: usize = 8;
+
+/// Whether `checkout` holds each commit a checkpoint names (as a commit object) and its branch (`refs/heads/<branch>`, or a remote's
+/// `refs/remotes/<remote>/<branch>`). Read only, from what the checkout already has: no fetch, and `GIT_NO_LAZY_FETCH` keeps a partial
+/// clone from fetching a missing object. The names were checked by `agora_core::task_transfer` (full object names, a git branch name)
+/// and go after `--end-of-options`; the whole look is bounded by one 3 s deadline, as [`task_position`].
+// Called by the node board's transfer (t-3205 S5); until then only its test uses it.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn checkpoint_reach(
+    checkout: &Path,
+    commits: &[String],
+    branch: &str,
+) -> Result<CheckpointReach, GitError> {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let held = |reference: &str| match task_ref(
+        checkout,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            reference,
+        ],
+        deadline,
+    ) {
+        Ok(_) => Ok(true),
+        Err(GitError::Command { .. }) => Ok(false),
+        Err(e) => Err(e),
+    };
+    // Checked again here, before any git call: a name the writer would have refused is missing, never passed to git.
+    use agora_core::task_transfer::{branch_ok, object_name_ok};
+    if let Some(bad) = commits.iter().find(|c| !object_name_ok(c)) {
+        return Ok(CheckpointReach::Missing(bad.clone()));
+    }
+    if !branch.is_empty() && !branch_ok(branch) {
+        return Ok(CheckpointReach::Missing(branch.to_owned()));
+    }
+    with_links(checkout, || {
+        for commit in commits {
+            if !held(&format!("{commit}^{{commit}}"))? {
+                return Ok(CheckpointReach::Missing(commit.clone()));
+            }
+        }
+        if branch.is_empty() || held(&format!("refs/heads/{branch}^{{commit}}"))? {
+            return Ok(CheckpointReach::Reachable);
+        }
+        let remotes = task_ref(checkout, &["remote"], deadline)?;
+        for remote in remotes
+            .lines()
+            .map(str::trim)
+            .filter(|r| branch_ok(r) && !r.contains('/'))
+            .take(CHECKPOINT_REMOTES)
+        {
+            if held(&format!("refs/remotes/{remote}/{branch}^{{commit}}"))? {
+                return Ok(CheckpointReach::Reachable);
+            }
+        }
+        Ok(CheckpointReach::Missing(branch.to_owned()))
+    })
+}
+
 // These two refs-only commands have short output. Wait for exit before
 // reading it; a process that stalls or fills its pipe is stopped at the deadline.
 fn task_ref(dir: &Path, args: &[&str], deadline: std::time::Instant) -> Result<String, GitError> {
@@ -5053,5 +5125,63 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         );
         assert!(future_dead.exists(), "a time in the future counts as fresh");
         let _ = fs::remove_dir_all(&data);
+    }
+
+    /// ADR-0156 decision 9 (t-3205 S4): a checkpoint's refs are reachable only when the checkout holds each commit and the branch,
+    /// locally or as a remote's; the first missing one is named, and an object that is not a commit does not count.
+    #[test]
+    fn a_checkpoint_is_reachable_only_with_every_commit_and_its_branch() {
+        let r = Repo::new(None);
+        fs::write(r.dir.join("a.txt"), "two\n").expect("write");
+        r.commit("two");
+        let head = r.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        let blob = r.git(&["rev-parse", "HEAD:a.txt"]).trim().to_owned();
+        let absent = "0123456789abcdef0123456789abcdef01234567".to_string();
+        let reach = |commits: &[String], branch: &str| {
+            checkpoint_reach(&r.dir, commits, branch).expect("reach")
+        };
+        assert_eq!(
+            reach(std::slice::from_ref(&head), "main"),
+            CheckpointReach::Reachable
+        );
+        assert_eq!(
+            reach(&[head.clone(), absent.clone()], ""),
+            CheckpointReach::Missing(absent.clone())
+        );
+        assert_eq!(
+            reach(std::slice::from_ref(&blob), ""),
+            CheckpointReach::Missing(blob.clone()),
+            "a blob is not a commit"
+        );
+        assert_eq!(
+            reach(std::slice::from_ref(&head), "gone"),
+            CheckpointReach::Missing("gone".into())
+        );
+        // A branch only a remote has counts once the checkout holds the remote's ref.
+        r.git(&["update-ref", "refs/remotes/origin/pushed", &head]);
+        assert_eq!(
+            reach(&[], "pushed"),
+            CheckpointReach::Missing("pushed".into()),
+            "only under a remote the checkout names"
+        );
+        r.git(&["remote", "add", "origin", "https://example.invalid/x.git"]);
+        assert_eq!(reach(&[], "pushed"), CheckpointReach::Reachable);
+        assert_eq!(
+            reach(&[], "origin/pushed"),
+            CheckpointReach::Missing("origin/pushed".into()),
+            "no remote is named twice"
+        );
+        // A name the writer would have refused never reaches git.
+        for (commits, branch) in [
+            (vec![head[..12].to_owned()], ""),
+            (vec![], "-delete"),
+            (vec![], "a..b"),
+            (vec![], "HEAD@{1}"),
+        ] {
+            assert!(
+                matches!(reach(&commits, branch), CheckpointReach::Missing(_)),
+                "{commits:?} {branch}"
+            );
+        }
     }
 }
