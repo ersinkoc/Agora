@@ -39,10 +39,39 @@ impl ClientAuth for NoClients {
 /// fact, as `not_after` is whole seconds) was too tight (#1111). A test that waits past the end pays these seconds once.
 const ROOM_TO_DIAL: Duration = Duration::from_secs(8);
 
-fn tmp(name: &str) -> PathBuf {
+/// A test's folder, removed when the test ends (before, every run left `agora-life-*` folders in the temp folder). Bind it before what is
+/// started or opened in it, so that has ended by then.
+struct Tmp(std::path::PathBuf);
+
+impl std::ops::Deref for Tmp {
+    type Target = std::path::PathBuf;
+    fn deref(&self) -> &std::path::PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Tmp {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for Tmp {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.0.as_os_str()
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tmp(name: &str) -> Tmp {
     let d = std::env::temp_dir().join(format!("agora-life-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    d
+    Tmp(d)
 }
 
 struct Machine {
@@ -60,6 +89,8 @@ struct Rig {
     /// Seconds since 1970 when the shortest certificate here ends.
     ends_at: i64,
     tag: &'static str,
+    /// The sinks' folders `dial_with` made, removed with the rig (the sinks it returned are bound after the rig, so they go first).
+    dirs: std::sync::Mutex<Vec<Tmp>>,
 }
 
 /// A hub with these machines enrolled. `server_life` and `node_life` shorten the hub's own certificate and the machines' ones
@@ -134,6 +165,7 @@ fn rig(
         machines: out,
         ends_at: ends.into_iter().min().unwrap(),
         tag,
+        dirs: std::sync::Mutex::new(Vec::new()),
     }
 }
 
@@ -193,7 +225,12 @@ impl Rig {
             spawner: None,
         };
         let n = DIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let sink = sink(&tmp(&format!("{}-{id}-{n}", self.tag)), id);
+        let dir = tmp(&format!("{}-{id}-{n}", self.tag));
+        let sink = sink(&dir, id);
+        self.dirs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(dir);
         let handle = spawn(Arc::clone(&sink), link).unwrap();
         (sink, handle)
     }
@@ -668,7 +705,8 @@ fn a_node_renews_its_own_short_certificate_and_stays_connected_past_the_original
     };
     let m = rig.machines.iter().find(|m| m.id == "m").unwrap();
     let timer = link_renewal::spawn(Arc::clone(&r)).unwrap();
-    let sink1 = sink(&tmp("auto-sink1"), "m");
+    let auto_sink1_dir = tmp("auto-sink1");
+    let sink1 = sink(&auto_sink1_dir, "m");
     let first = spawn(Arc::clone(&sink1), link(&m.cert_pem, &m.key_pem)).unwrap();
     rig.wait_online("m");
     // The node learns from the hub's welcome that it handles renewals, then renews with no one asking.
@@ -695,7 +733,8 @@ fn a_node_renews_its_own_short_certificate_and_stays_connected_past_the_original
     // is the pair the renewal stored, which the uplink reads before each dial.
     drop(first);
     wait_for("m never went offline", || !rig.online("m"));
-    let sink2 = sink(&tmp("auto-sink2"), "m");
+    let auto_sink2_dir = tmp("auto-sink2");
+    let sink2 = sink(&auto_sink2_dir, "m");
     let _second = spawn(Arc::clone(&sink2), link(&m.cert_pem, &m.key_pem)).unwrap();
     rig.wait_online("m");
     // Control: the original certificate itself is refused after its end (the hub accepts only the new one).
