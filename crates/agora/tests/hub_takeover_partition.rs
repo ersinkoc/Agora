@@ -588,9 +588,13 @@ fn a_takeover_with_real_hubs_moves_every_machine_and_no_agent_stops() {
     n2.uplink = None;
     a.stop();
     b.stop();
+    // The machines' own folders sit beside the root (`tmp`): they go too, once each node has ended and holds no file open.
+    let homes = [n.dir.clone(), n2.dir.clone()];
     drop(n);
     drop(n2);
-    let _ = std::fs::remove_dir_all(&root);
+    for d in homes.iter().chain([&root]) {
+        let _ = std::fs::remove_dir_all(d);
+    }
 }
 
 /// A TCP relay in front of hub A for one machine's path, which can be cut while A keeps running: cut, it ends every connection it
@@ -866,9 +870,13 @@ fn over_a_cut_with_the_old_hub_running_both_serve_until_the_link_heals() {
     n2.uplink = None;
     a.stop();
     b.stop();
+    // The machines' own folders sit beside the root (`tmp`): they go too, once each node has ended and holds no file open.
+    let homes = [n.dir.clone(), n2.dir.clone()];
     drop(n);
     drop(n2);
-    let _ = std::fs::remove_dir_all(&root);
+    for d in homes.iter().chain([&root]) {
+        let _ = std::fs::remove_dir_all(d);
+    }
 }
 
 /// Connects to `b` with a certificate made with A's CA key carrying the serial of `real_cert` and a fresh key, and says whether B
