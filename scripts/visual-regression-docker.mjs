@@ -4,7 +4,7 @@
 // The baselines are made through here too. Arguments go to the script.
 //
 //   (cd apps/web && npm ci && npm run gen && npm run build)
-//   node scripts/visual-regression-docker.mjs              # compare, exit 1 on a difference
+//   node scripts/visual-regression-docker.mjs              # compare, exit 1 on any pixel that differs
 //   node scripts/visual-regression-docker.mjs --update     # rewrite the baselines (read every line it prints)
 //
 // Needs Docker. The image is built once per Dockerfile (its tag is the file's hash). The repository is mounted at its own path, the web
@@ -34,7 +34,10 @@ if (spawnSync('docker', ['image', 'inspect', tag], { stdio: 'ignore' }).status !
 const modules = join(root, 'apps/web/node_modules');
 const mounts = [`${root}:${root}`, `${realpathSync(modules)}:${modules}:ro`];
 const user = typeof process.getuid === 'function' ? ['--user', `${process.getuid()}:${process.getgid()}`] : [];
-const env = ['HOME=/tmp', ...(process.env.VISUAL_TOLERANCE ? [`VISUAL_TOLERANCE=${process.env.VISUAL_TOLERANCE}`] : [])];
+// In the container every screen matches its baseline exactly (CI run 47638268517 and blackview: 0 pixels on all 26), so any pixel that
+// differs fails: the script's own default share (0.05 %) is some 25 000 pixels of the tall gallery, room for a small real change.
+// VISUAL_TOLERANCE (a share of the screen's pixels) widens it for a host known to differ; say why where it is set.
+const env = ['HOME=/tmp', `VISUAL_TOLERANCE=${process.env.VISUAL_TOLERANCE ?? '0'}`];
 // What the run used, printed first so a log says it: Chromium's build and the fonts the page's families resolve to.
 const script = [
   'export CHROME="$(node -p "require(process.env.PW_DIR + \'/node_modules/playwright-core\').chromium.executablePath()")"',

@@ -81,7 +81,8 @@ fontconfig and Chromium; every page in the UTC zone and en-US), through `node sc
 rewrite them). CI and `scripts/local-ci.sh` run the same container, so no machine's own fonts make a difference; never rewrite them with
 the script run directly. It needs Docker, on Linux or macOS. In CI it is a gate (it fails the web job, and the differences are kept as
 the `visual-diff` artifact): its first run on ubuntu-latest, 47638268517, matched all 26 screens at 0 pixels, as the container does
-on blackview.
+on blackview. So the container allows no difference: one pixel off fails (`VISUAL_TOLERANCE`, a share of the screen, widens it for a
+host known to differ, with the reason beside it).
 
 `grant-dark.png` and `grant-light.png` show the permission window a machine's `signed_commands` policy triggers (ADR-0041).
 - `adr59-start-dont-ask-confirm-{dark,light}.png`, `adr59-start-dont-ask-chosen-{dark,light}.png`: ADR-0059 start window, "Don't ask" asked about (Keep asking is the main button) and chosen; `adr59-no-ask-badge-tiles-{dark,light}.png`: the "Does not ask" badge on an agent's tile (gallery).
