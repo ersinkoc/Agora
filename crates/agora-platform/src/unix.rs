@@ -489,9 +489,11 @@ pub(crate) fn status(s: std::process::ExitStatus) -> ExitStatus {
     }
 }
 
-/// Serializes PTY creation. Between `openpty` and the close-on-exec flag, and until the parent closes its
-/// copy of the slave, a concurrently spawned process would inherit the descriptors and keep this terminal
-/// open forever (its output would never reach end-of-file). Other spawns in this process wait here.
+/// Serializes making descriptors that are not close-on-exec from their creation (`openpty` where the pair cannot be made with the
+/// flag, a `pipe` where `pipe2` is missing) with the starts that take it: until the flag is set, and for a terminal until the parent
+/// has closed its copy of the slave, a process started meanwhile would inherit them and keep this terminal open forever (its output
+/// would never reach end-of-file). A start with std's `Command` alone does not take it; on Linux a terminal pair is made with the flag
+/// in one step ([`crate::linux::open_pty`]) and needs it no more (t-3337).
 static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Marks every open descriptor from `first` up close-on-exec. Async-signal-safe (system calls only): it runs between fork and exec.
@@ -640,6 +642,44 @@ pub(crate) fn spawn_in(
     start_reader(child, writer)
 }
 
+/// A new terminal pair for [`start_child`], both sides close-on-exec, and the guard of [`SPAWN_LOCK`] when the pair had to be made
+/// without the flag and marked after: then it is held until the start is done, as before. Linux makes the pair with the flag in one step
+/// and needs no guard (t-3337), unless its kernel cannot.
+#[allow(clippy::type_complexity)] // the pair and the guard the caller keeps for the start
+fn new_pty(
+    ws: &mut libc::winsize,
+) -> io::Result<(OwnedFd, OwnedFd, Option<std::sync::MutexGuard<'static, ()>>)> {
+    #[cfg(target_os = "linux")]
+    if let Some((master, slave)) = crate::linux::open_pty(ws)? {
+        return Ok((master, slave, None));
+    }
+    let guard = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut master, mut slave) = (-1, -1);
+    // SAFETY: the out-pointers are valid; null name/termios are allowed; `ws` outlives the call. The
+    // pointer mutability of the last three parameters differs between Linux (`*const`) and macOS (`*mut`),
+    // so mutable pointers are passed, which coerce to both.
+    #[allow(clippy::unnecessary_mut_passed)] // required by the macOS signature, see above
+    let r = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            ws,
+        )
+    };
+    cvt(r)?;
+    // SAFETY: openpty returned two fresh descriptors that nothing else owns.
+    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    // Neither side may leak into unrelated processes. The child gets the slave as stdin/stdout/stderr
+    // (duplicated by `Command`, which clears the flag on those copies).
+    for fd in [&master, &slave] {
+        // SAFETY: plain fcntl on a descriptor we own.
+        cvt(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) })?;
+    }
+    Ok((master, slave, Some(guard)))
+}
+
 /// Starts `config` on a new PTY in a session of its own and returns the child and the master. `die_with_parent` (Linux only,
 /// ADR-0079 decision 8): the child's first process gets `SIGHUP` when the process that started it ends; the kernel ties this to the
 /// *thread* that forked, so the caller starts from a thread that lives as long as the process. `clear_env`: the child gets exactly
@@ -652,31 +692,8 @@ pub(crate) fn start_child(
 ) -> io::Result<(Child, File)> {
     #[cfg(not(target_os = "linux"))]
     let _ = die_with_parent;
-    let _guard = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut ws = winsize(config.cols, config.rows);
-    let (mut master, mut slave) = (-1, -1);
-    // SAFETY: the out-pointers are valid; null name/termios are allowed; `ws` outlives the call. The
-    // pointer mutability of the last three parameters differs between Linux (`*const`) and macOS (`*mut`),
-    // so mutable pointers are passed, which coerce to both.
-    #[allow(clippy::unnecessary_mut_passed)] // required by the macOS signature, see above
-    let r = unsafe {
-        libc::openpty(
-            &mut master,
-            &mut slave,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut ws,
-        )
-    };
-    cvt(r)?;
-    // SAFETY: openpty returned two fresh descriptors that nothing else owns.
-    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-    // Neither side may leak into unrelated processes. The child gets the slave as stdin/stdout/stderr
-    // (duplicated by `Command`, which clears the flag on those copies).
-    for fd in [&master, &slave] {
-        // SAFETY: plain fcntl on a descriptor we own.
-        cvt(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) })?;
-    }
+    let (master, slave, _guard) = new_pty(&mut ws)?;
 
     let Some((program, args)) = config.argv.split_first() else {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "argv is empty"));

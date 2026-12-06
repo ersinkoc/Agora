@@ -17,6 +17,47 @@ pub(crate) const COMMON_PROGRAM_FOLDERS: &[&str] = &[
     "/snap/bin",
 ];
 
+/// A new terminal pair (master, slave) with both sides close-on-exec from their creation, sized `ws`: `posix_openpt` with
+/// `O_CLOEXEC`, and the slave from the master itself (`TIOCGPTPEER`, Linux 4.13), never looked up by its path. `openpty` makes both
+/// sides without the flag and they were marked a moment later, under a lock that only terminal starts take: a program another thread
+/// started meanwhile with std's `posix_spawn` (a `git`) kept the agent's terminal open for its whole life (t-3337: 62 of 5,000 such
+/// starts beside a thread starting terminals). `Ok(None)` when the kernel does not know `TIOCGPTPEER`: the caller makes the pair as
+/// before.
+pub(crate) fn open_pty(
+    ws: &libc::winsize,
+) -> io::Result<Option<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)>> {
+    use crate::unix::cvt;
+    use std::os::fd::{FromRawFd, OwnedFd};
+    // SAFETY: a plain call with integer flags; the descriptor is owned at once below.
+    let m = cvt(unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) })?;
+    // SAFETY: `posix_openpt` returned a fresh descriptor that nothing else owns.
+    let master = unsafe { OwnedFd::from_raw_fd(m) };
+    // SAFETY: plain calls on the master this function owns.
+    cvt(unsafe { libc::grantpt(m) })?;
+    // SAFETY: as above.
+    cvt(unsafe { libc::unlockpt(m) })?;
+    // SAFETY: an ioctl on the master this function owns, with integer flags.
+    let s = unsafe {
+        libc::ioctl(
+            m,
+            libc::TIOCGPTPEER as _,
+            libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
+        )
+    };
+    if s < 0 {
+        let e = io::Error::last_os_error();
+        return match e.raw_os_error() {
+            Some(libc::ENOTTY) | Some(libc::EINVAL) => Ok(None),
+            _ => Err(e),
+        };
+    }
+    // SAFETY: the ioctl returned a fresh descriptor that nothing else owns.
+    let slave = unsafe { OwnedFd::from_raw_fd(s) };
+    // SAFETY: an ioctl on the master with a valid pointer to `ws`, which outlives the call.
+    cvt(unsafe { libc::ioctl(m, libc::TIOCSWINSZ as _, ws) })?;
+    Ok(Some((master, slave)))
+}
+
 /// See [`crate::command`]: the file `execvp` would run for the bare name `program` with `path` as its `PATH`, when that is certain
 /// here. Like `execvp`, a folder of that name, a file this process may not run, and a folder that is missing or not open to it are
 /// passed over. `None` for a name with a slash, for a folder that is not absolute (the child's own folder decides it), for a file
@@ -6129,5 +6170,40 @@ mod program_on_path_tests {
             .unwrap();
         assert_eq!(out.stdout, b"cat\0/proc/self/cmdline\0");
         assert!(program_on_path("cat", &path).is_some());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod open_pty_tests {
+    use std::os::fd::AsRawFd;
+
+    /// Both sides are close-on-exec from their creation, the slave is the master's own terminal, and it has the size asked for.
+    #[test]
+    fn a_new_pair_is_close_on_exec_from_its_creation_and_sized() {
+        let ws = crate::unix::winsize(132, 43);
+        let (master, slave) = super::open_pty(&ws).unwrap().expect("TIOCGPTPEER");
+        for fd in [&master, &slave] {
+            // SAFETY: plain fcntl on a descriptor the test owns.
+            let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
+            assert_eq!(flags & libc::FD_CLOEXEC, libc::FD_CLOEXEC);
+        }
+        // SAFETY: plain query on a descriptor the test owns.
+        assert_eq!(unsafe { libc::isatty(slave.as_raw_fd()) }, 1);
+        let mut got = crate::unix::winsize(0, 0);
+        // SAFETY: an ioctl on the test's slave with a valid out pointer.
+        assert_eq!(
+            unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCGWINSZ as _, &mut got) },
+            0
+        );
+        assert_eq!((got.ws_col, got.ws_row), (132, 43));
+        // What is written on the slave is read on the master: they are one terminal.
+        // SAFETY: plain write and read on the test's descriptors with valid buffers.
+        unsafe {
+            assert_eq!(libc::write(slave.as_raw_fd(), b"x".as_ptr().cast(), 1), 1);
+            let mut b = [0u8; 8];
+            assert!(libc::read(master.as_raw_fd(), b.as_mut_ptr().cast(), b.len()) >= 1);
+            assert_eq!(b[0], b'x');
+        }
     }
 }
