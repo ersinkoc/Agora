@@ -1,1 +1,1 @@
-- CLI: `agora hub token list` says where the scripts' token is and when it was written, without showing its value (t-2913)
+- CLI: `agora hub token list` says where the scripts' token is and when it was written, without showing its value (t-2913).

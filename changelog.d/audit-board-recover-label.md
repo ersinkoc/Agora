@@ -1,1 +1,1 @@
-- Activity shows a readable label for task board recovery actions.
+- Activity shows a readable label for task board recovery actions (t-2570).

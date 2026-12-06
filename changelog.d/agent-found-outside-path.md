@@ -1,1 +1,0 @@
-- `agora doctor` can name a common folder containing an agent program that Agora cannot find on its PATH.

@@ -1,1 +1,1 @@
-- Windows: a dragged path ending in repeated backslashes is quoted without letting its last backslash escape the closing quote (F2424)
+- Windows: a dragged path ending in repeated backslashes is quoted without letting its last backslash escape the closing quote (F2424).

@@ -1,1 +1,1 @@
-- Codex: the first sign-in menu is read as Needs you instead of Idle, so the person sees that it waits for them (t-2848)
+- Codex: the first sign-in menu is read as Needs you instead of Idle, so the person sees that it waits for them (t-2848).

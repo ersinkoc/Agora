@@ -1,3 +1,3 @@
-- A first message taller than Claude Code's input box is sent: the startup check reads a box taller than the screen's last twelve rows
-  whole, and a box scrolled to its last rows (`↑ N more`) is confirmed when those rows are exactly the end of the text and the count the
-  rest, where the message used to stay typed in the box.
+- A first message taller than Claude Code's input box is now sent: Agora reads the whole box, and a box scrolled to its last rows
+  (`↑ N more`) counts as holding the message only when those rows are exactly its end and the count the rest. Before, the message
+  stayed typed in the box (t-3275).
