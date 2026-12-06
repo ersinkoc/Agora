@@ -477,14 +477,21 @@ mod tests {
             std::fs::read(self.dir.join("data").join("local-task-boards.json")).ok()
         }
 
+        /// How many team notices `agent` was told, as it reads its inbox: reading marks them read, so the next change tells it again
+        /// (an unread one is not filed twice).
         fn notices(&self, agent: &str) -> usize {
             let mesh = self.mesh.mesh();
-            let mesh = mesh.lock().unwrap();
-            mesh.inbox(&AgentId::new(agent), None, 100)
+            let mut mesh = mesh.lock().unwrap();
+            let id = AgentId::new(agent);
+            let told = mesh
+                .inbox(&id, None, 100)
                 .unwrap()
                 .iter()
                 .filter(|m| m.kind == "team" && m.body == TEAM_NOTICE)
-                .count()
+                .count();
+            let newest = mesh.inbox_newest(&id).unwrap_or(0);
+            mesh.mark_read_upto(&id, newest);
+            told
         }
     }
 
@@ -716,6 +723,7 @@ mod tests {
         let n = node("versions");
         n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Developer))
             .unwrap();
+        assert_eq!(n.notices("a"), 1);
         // Stale, unchanged, a run bound elsewhere.
         assert_eq!(
             refused(n.run(set(0, who("b", 2), &[], v1::TeamRole::Reviewer))),
@@ -739,6 +747,7 @@ mod tests {
             ),
             (2, 1, true)
         );
+        assert_eq!(n.notices("a"), 2);
         let team = n.run(clear(2, who("a", 1))).unwrap();
         assert_eq!((team.team_version, team.members.len()), (3, 0));
         assert_eq!(n.notices("a"), 3);
@@ -754,6 +763,7 @@ mod tests {
         let n = node("new-leader");
         n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
             .unwrap();
+        assert_eq!(n.notices("a"), 1);
         let team = n
             .run(set(1, who("b", 2), &RUN_B, v1::TeamRole::Leader))
             .unwrap();

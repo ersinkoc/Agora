@@ -340,10 +340,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   not name the guide's text it expects, and starting from one does not check that the shared `agora-mesh` is that text. Today the Team
   tab says when the shared guide is another release's. Build it together with owner-made presets (ADR-0122 share items), which ADR-0155
   defers.
-- **ADR-0155: a burst of hub team notices can push older messages out of an inbox** (agora-ac on t-3156, 2026-12-06). A node files
-  the hub's `hub`/`team` post as the fixed team notice and does not rate limit it, so a sweep after a machine restarts tells every
-  changed agent; repeated changes to one agent each add a notice, and at `inbox_capacity` the oldest items go. The text is fixed:
-  file no second team notice for an agent that already has an unread one (coalesce), in `deliver_remote_linked` and `team_notice`.
 - **ADR-0155 slice 3: an older window keeps a handed-over project's team twice** (t-2931 slice 3d-2, agora-ac's P3, 2026-12-06). When
   a node-local board is handed to the hub, the hub states the shared team with `full`, which only a window with
   `Subscribe.team_restatements` takes; such a window must also drop that machine's team of the project when the machine's board

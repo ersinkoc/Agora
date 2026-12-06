@@ -769,7 +769,9 @@ node offers `team.v1` none of this is offered: no team tool is listed, `reviews`
 - When an agent's role or binding changes, its node puts one fixed notice of kind `team` in its inbox: "Your role in this project
   changed. Call team_role." Never the role's instructions. On the hub's shared board the hub sends it as a `MeshPost` from `hub/team`
   to the agent's machine, only while the hub's view shows that agent running under its first run; the node files such a post as that
-  fixed notice whatever it says (t-3156). An older node shows it as a plain message from `hub/team`.
+  fixed notice whatever it says (t-3156). An older node shows it as a plain message from `hub/team`. An agent that has not read its
+  last team notice is not given another (t-3669): a burst of changes never pushes older messages out of its inbox, and `team_role`
+  says the role as it stands.
 - When the owner, or the leader under the owner's grant with `task_transfer` (S7), hands a task on to another agent at its holder's
   checkpoint (ADR-0156 slice 3, t-3205; a node's own board so far), the
   old holder gets one fixed notice of kind `task`, with the task id as its only ref: "Task t-N was handed on to another agent at your

@@ -685,7 +685,13 @@ impl Mesh {
         // hub names `hub` as origin. Its text is fixed, so it is not rate limited: a change to many agents of this machine at once (a
         // sweep after a restart) tells every one of them.
         let team = origin == "hub" && from_agent == "team";
-        if !team {
+        if team {
+            // Coalesced: an agent that has not read its last team notice is not told again, so a burst of changes never pushes older
+            // messages out of its inbox (agora-ac on t-3156). It reads the role as it stands now with `team_role`.
+            if let Some(id) = self.unread_team_notice(&recipient.id) {
+                return Ok(id);
+            }
+        } else {
             self.check_rate(&sender, now_ms)?;
         }
         let m = Message {
@@ -1750,6 +1756,17 @@ impl Mesh {
     /// ADR-0147: whether `agent` waits in an `inbox_wait` now (that call receives its messages itself).
     pub fn in_inbox_wait(&self, agent: &AgentId) -> bool {
         self.inbox_waits.contains_key(agent)
+    }
+
+    /// ADR-0155 decision 6: the id of a team notice in `agent`'s inbox above its read mark and not handed to it one at a time, if any.
+    pub(crate) fn unread_team_notice(&self, agent: &AgentId) -> Option<String> {
+        let mark = self.read_marks.get(agent);
+        let upto = mark.map_or(0, |m| m.upto);
+        self.inboxes.get(agent)?.iter().rev().find_map(|m| {
+            let n = inbox_message_number(&m.id)?;
+            (m.kind == "team" && n > upto && !mark.is_some_and(|k| k.also.contains(&n)))
+                .then(|| m.id.clone())
+        })
     }
 
     /// ADR-0147: the messages in `agent`'s inbox (ordinary and durable) above its read mark and not handed one at a time, of the kinds
@@ -4805,6 +4822,35 @@ mod tests {
             for _ in 0..m.limits().messages_per_window + 1 {
                 m.deliver_remote("hub", "team", &a1, "", &[], 11).unwrap();
             }
+        }
+
+        /// follow-ups (agora-ac on t-3156): a burst of team changes files one team notice for an agent that has not read the last one,
+        /// so it never pushes older messages out of the inbox; once read, the next change tells it again.
+        #[test]
+        fn an_unread_team_notice_is_not_filed_twice() {
+            let mut m = mesh();
+            let a1 = AgentId::new("a1");
+            m.deliver_remote("n2", "b7", &a1, "keep this", &[], 8)
+                .unwrap();
+            for t in 0..m.limits().inbox_capacity as u64 + 2 {
+                m.deliver_remote("hub", "team", &a1, "", &[], 9 + t)
+                    .unwrap();
+                m.team_notice(&a1, 9 + t);
+            }
+            let got = m.inbox(&a1, None, 1000).unwrap();
+            let teams = got.iter().filter(|g| g.kind == "team").count();
+            assert_eq!(teams, 1, "one unread team notice");
+            assert_eq!(got[0].body, "keep this", "older messages stay");
+            let newest = m.inbox_newest(&a1).unwrap();
+            m.mark_read_upto(&a1, newest);
+            m.deliver_remote("hub", "team", &a1, "", &[], 100).unwrap();
+            assert!(m.team_notice(&a1, 101));
+            let got = m.inbox(&a1, None, 1000).unwrap();
+            assert_eq!(
+                got.iter().filter(|g| g.kind == "team").count(),
+                2,
+                "read, so told again once"
+            );
         }
 
         #[test]

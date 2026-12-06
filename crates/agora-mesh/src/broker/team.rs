@@ -249,11 +249,16 @@ impl Mesh {
     }
 
     /// ADR-0155 decision 6: tells `to` that its role or binding changed, with the one fixed notice (never the role's instructions; the
-    /// agent reads them with `team_role`). Kind `team`, from the agent itself as the broker knows it. Whether it was put in the inbox.
+    /// agent reads them with `team_role`). Kind `team`, from the agent itself as the broker knows it. Whether the inbox holds it: an
+    /// agent that has not read its last team notice is not told again, so a burst of changes never pushes older messages out of its
+    /// inbox (agora-ac on t-3156).
     pub fn team_notice(&mut self, to: &AgentId, now_ms: u64) -> bool {
         let Some(info) = self.agents.get(to).cloned() else {
             return false;
         };
+        if self.unread_team_notice(&info.id).is_some() {
+            return true;
+        }
         if !self.message_ids_open() {
             return false;
         }
