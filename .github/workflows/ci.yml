@@ -127,10 +127,12 @@ jobs:
           set -o pipefail
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
           cargo build -p agora
-          sudo install -d -o root -g root -m 0755 /opt/agora-step
-          sudo install -o root -g root -m 0755 target/debug/agora /opt/agora-step/agora
-          sudo /opt/agora-step/agora confinement enable-namespaces
-          AGORA_STEP_NODE_PROGRAM=/opt/agora-step/agora AGORA_STEP_EXPECT_NAMESPACES=1 \
+          # Under /usr, whose every folder only root may write (the runner's /opt is not: the profile refused it).
+          sudo install -d -o root -g root -m 0755 /usr/libexec/agora-step
+          sudo install -o root -g root -m 0755 target/debug/agora /usr/libexec/agora-step/agora
+          namei -l /usr/libexec/agora-step/agora
+          sudo /usr/libexec/agora-step/agora confinement enable-namespaces
+          AGORA_STEP_NODE_PROGRAM=/usr/libexec/agora-step/agora AGORA_STEP_EXPECT_NAMESPACES=1 \
             cargo test -p agora --test node_start_step -- --nocapture 2>&1 | tee ns-node.log
           if grep -h "skipped:" ns-node.log; then
             echo "the start step test skipped on a runner that should run it" >&2
