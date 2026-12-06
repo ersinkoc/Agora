@@ -1371,9 +1371,7 @@ pub(crate) fn set_folder_dacl(path: &Path, sddl: &str) -> io::Result<()> {
         DeleteAce, GetSecurityDescriptorDacl, INHERITED_ACE, PROTECTED_DACL_SECURITY_INFORMATION,
         SE_DACL_PROTECTED, UNPROTECTED_DACL_SECURITY_INFORMATION,
     };
-    // Checked again right before the change. `SetNamedSecurityInfoW` opens the folder by name, so a junction swapped in between would be
-    // followed for the top folder only (it never follows one below, measured). The person runs this on a folder of their own, whose parent
-    // no confined agent is given.
+    // A quick refusal before anything is parsed; the change itself goes through a handle checked again (below).
     if !plain_folder(path) {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
@@ -1434,11 +1432,23 @@ pub(crate) fn set_folder_dacl(path: &Path, sddl: &str) -> io::Result<()> {
             } else {
                 UNPROTECTED_DACL_SECURITY_INFORMATION
             };
-        let name = wide(path.as_os_str());
-        // SAFETY: a NUL-terminated path and an ACL (or none: a null DACL, as recorded) that outlives the call.
+        // The folder is opened once, never followed (a link or junction there is opened as itself), checked on that handle, and
+        // changed through it: a junction swapped in after the check above cannot be followed (t-2858 review N1). The system still
+        // propagates the change to what is below (measured: the tests read the folders below), and never through a junction below.
+        use std::os::windows::io::AsRawHandle;
+        let file = open_unfollowed(
+            path,
+            0x0002_0000 /* READ_CONTROL */ | 0x0004_0000, /* WRITE_DAC */
+        )
+        .ok_or_else(|| io::Error::from(io::ErrorKind::PermissionDenied))?;
+        let meta = file.metadata()?;
+        if !meta.is_dir() || is_reparse(&meta) {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        }
+        // SAFETY: an open handle with WRITE_DAC and an ACL (or none: a null DACL, as recorded) that outlives the call.
         let err = unsafe {
-            SetNamedSecurityInfoW(
-                name.as_ptr().cast_mut(),
+            SetSecurityInfo(
+                file.as_raw_handle() as HANDLE,
                 SE_FILE_OBJECT,
                 info,
                 null_mut(),
