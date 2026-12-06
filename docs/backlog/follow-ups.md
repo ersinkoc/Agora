@@ -41,13 +41,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   30 events/s ([performance.md](../design/performance.md)). Left: the same two `standby_client` tests (`head_cost_per_frame`,
   `standby_lag`) on Linux ext4 (gmktec). If a standby's frame rate ever nears the cap, keep the head in the copy's database, in the
   events' own transaction.
-- **The node's fork-path spawns hold its descriptors for milliseconds** (agent-86, 2026-12-04, measured on blackview at the live node's
-  size: 120 MB resident, 35 threads). A spawn with a `pre_exec` forks, and the child holds copies of every descriptor of the node, flock'd
-  locks and files open for writing included, until it execs: about 6.5 ms median, 13 to 14 ms p99, up to about 20 ms, against 0.3 ms
-  for a plain spawn (git). The callers are the PTY start (fchdir, setsid, the terminal ioctl), landlock confinement, the L3 adapter
-  start (`keep_only_standard_streams`), and update/doctor's tests. F2451 removed the exposure that failed in practice. The larger design:
-  start them through posix_spawn attributes for setsid and the process group, where landlock and fchdir are the parts with no
-  posix_spawn form. `end_with_parent` would double the window in the node (about 15 ms median), so it stays out of it.
+- **A confined start forks the whole node, which holds its descriptors for milliseconds** (agent-86, 2026-12-04; t-2936,
+  2026-12-06, measured on blackview). A spawn with a `pre_exec` forks, and the child holds copies of every descriptor of the node, flock'd
+  locks and files open for writing included, until it execs: 3.0 ms median, 6.6 ms p99 at the live node's size today (49 MB resident,
+  51 threads), 6 to 7 ms and 12 ms at 120 MB, against 0.15 to 0.25 ms for std's `posix_spawn`, which copies no memory. t-2936 moved off
+  the fork what forked for no step of its own: the Codex probe at each Codex start (a bare name with a `PATH` of its own;
+  `agora_platform::command`), and `detach`'s descriptor loop (one `close_range`). What still forks needs a step in the child: a confined
+  agent's start (the PTY's fchdir, namespaces, setsid, the terminal ioctl and landlock; an adapter's landlock), an unconfined adapter
+  or terminal the node starts itself only when it has no holder (the holder, 5 MB, forks in 0.7 ms), the holder's own start, and
+  update/doctor's tests. A narrower `SPAWN_LOCK` would not shorten it: forks of one process wait on its memory map in the kernel
+  anyway. Left, a design for an ADR: start confined agents through a small helper process (like the holder) that forks for the node,
+  or with `posix_spawn` attributes where a step has one (setsid, the process group, fchdir; landlock and the namespaces have none).
+  `end_with_parent` would double the window in the node (about 15 ms median), so it stays out of it.
 - **A terminal agent's background jobs can outlive it** (agent-86, 2026-12-04, found while fixing F2453; **decision**). A held terminal
   (`HeldTerminal`, a PTY agent or a person's Shell) is ended by its process group only: `kill_and_reap` and `try_wait` have no session
   walk, unlike a pipe agent's (F2453). When a PTY session's leader ends, the kernel sends `SIGHUP` only to the terminal's foreground

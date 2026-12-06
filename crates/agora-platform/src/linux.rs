@@ -17,6 +17,52 @@ pub(crate) const COMMON_PROGRAM_FOLDERS: &[&str] = &[
     "/snap/bin",
 ];
 
+/// See [`crate::command`]: the file `execvp` would run for the bare name `program` with `path` as its `PATH`, when that is certain
+/// here. Like `execvp`, a folder of that name, a file this process may not run, and a folder that is missing or not open to it are
+/// passed over. `None` for a name with a slash, for a folder that is not absolute (the child's own folder decides it), for a file
+/// `execvp` would hand to `/bin/sh` (neither `#!` nor ELF), for any other refusal, and when no folder has it: the caller then starts
+/// the name as before, and a missing program fails as before.
+pub(crate) fn program_on_path(program: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    use std::io::Read;
+    use std::os::unix::ffi::OsStrExt;
+    if program.is_empty() || program.contains('/') {
+        return None;
+    }
+    for dir in std::env::split_paths(path) {
+        if !dir.is_absolute() {
+            return None;
+        }
+        let file = dir.join(program);
+        match fs::metadata(&file) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound
+                        | io::ErrorKind::NotADirectory
+                        | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                continue
+            }
+            Err(_) => return None,
+        }
+        let c = std::ffi::CString::new(file.as_os_str().as_bytes()).ok()?;
+        // SAFETY: a valid NUL-terminated path; `access` only reads it.
+        if unsafe { libc::access(c.as_ptr(), libc::X_OK) } != 0 {
+            continue;
+        }
+        let mut head = [0u8; 4];
+        let read = fs::File::open(&file)
+            .and_then(|mut f| f.read(&mut head))
+            .ok()?;
+        let head = &head[..read];
+        return (head.starts_with(b"#!") || head == b"\x7fELF").then_some(file);
+    }
+    None
+}
+
 pub(crate) fn stats(pid: u32) -> io::Result<crate::ProcessStats> {
     let bad = || io::Error::new(io::ErrorKind::InvalidData, "unexpected /proc format");
     // statm: size resident shared ... (in pages)
@@ -5999,5 +6045,89 @@ mod namespace_profile_tests {
         assert!(!std::path::Path::new(APPARMOR_DIR)
             .join("agora-test-never")
             .exists());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod program_on_path_tests {
+    use super::program_on_path;
+    use std::ffi::OsStr;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    fn folder(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("agora-pop-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn file(path: &Path, body: &[u8], mode: u32) {
+        std::fs::write(path, body).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn path_of(dirs: &[&Path]) -> std::ffi::OsString {
+        std::env::join_paths(dirs).unwrap()
+    }
+
+    /// As `execvp`: a folder of that name and a file this process may not run are passed over, a missing folder too, and the first
+    /// file it may run is the one; ELF and `#!` both count.
+    #[test]
+    fn the_first_file_execvp_would_run_is_found() {
+        let (a, b, c) = (folder("a"), folder("b"), folder("c"));
+        std::fs::create_dir(a.join("tool")).unwrap();
+        file(&b.join("tool"), b"#!/bin/sh\necho no\n", 0o644);
+        file(&c.join("tool"), b"#!/bin/sh\necho yes\n", 0o755);
+        let missing = a.join("nowhere");
+        let path = path_of(&[&missing, &a, &b, &c]);
+        assert_eq!(program_on_path("tool", &path), Some(c.join("tool")));
+        let elf = std::fs::read("/bin/true").unwrap();
+        file(&b.join("tool"), &elf, 0o755);
+        assert_eq!(program_on_path("tool", &path), Some(b.join("tool")));
+        for d in [a, b, c] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// Whatever is not certain here is left to the start as before: a name with a slash, a folder that is not absolute before the
+    /// file (empty means the child's own folder), a file `execvp` would hand to `/bin/sh`, no file at all.
+    #[test]
+    fn what_is_not_certain_is_left_as_it_is() {
+        let d = folder("d");
+        file(&d.join("tool"), b"#!/bin/sh\necho yes\n", 0o755);
+        file(&d.join("bare"), b"echo through sh\n", 0o755);
+        let at = path_of(&[&d]);
+        assert_eq!(program_on_path("tool", &at), Some(d.join("tool")));
+        assert_eq!(program_on_path("./tool", &at), None);
+        assert_eq!(program_on_path("", &at), None);
+        assert_eq!(program_on_path("bare", &at), None);
+        assert_eq!(program_on_path("absent", &at), None);
+        for before in [OsStr::new(""), OsStr::new("rel")] {
+            let mut p = before.to_os_string();
+            p.push(":");
+            p.push(&d);
+            assert_eq!(program_on_path("tool", &p), None, "{before:?}");
+        }
+        // A folder that is not absolute after the file found does not matter: `execvp` stops at the first.
+        let mut p = d.clone().into_os_string();
+        p.push(":rel");
+        assert_eq!(program_on_path("tool", &p), Some(d.join("tool")));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// The command keeps the bare name as the program's `argv[0]` and runs the file found.
+    #[test]
+    fn the_command_keeps_the_name_as_argv0() {
+        let path = path_of(&[Path::new("/usr/bin"), Path::new("/bin")]);
+        let out = crate::command("cat", Some(&path))
+            .arg("/proc/self/cmdline")
+            .env_clear()
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert_eq!(out.stdout, b"cat\0/proc/self/cmdline\0");
+        assert!(program_on_path("cat", &path).is_some());
     }
 }

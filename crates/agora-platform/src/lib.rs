@@ -3053,6 +3053,23 @@ pub fn program_path(program: &str, child_path: Option<&std::ffi::OsStr>) -> Path
     }
 }
 
+/// The [`std::process::Command`] for a helper program the caller starts with `child_path` as the child's own `PATH` (a probe of an
+/// agent's program, run with a cleared environment): [`program_path`]'s program everywhere but Linux. Linux (t-2936): std starts a
+/// bare name with a `PATH` of its own by forking this whole process, and the child holds copies of every descriptor of it until it
+/// `exec`s, about 3 ms at the node's size against 0.3 ms for std's other way (`posix_spawn`, no copy of the memory); so a bare name
+/// that `execvp` would find on `child_path` is started by the full path of the file found there, with `program` still its `argv[0]`.
+/// A name it may not find the same way (a folder of `child_path` that is not absolute, so it depends on the child's own folder; a
+/// file it would run through `/bin/sh`) is left as it is, started as before.
+pub fn command(program: &str, child_path: Option<&std::ffi::OsStr>) -> std::process::Command {
+    #[cfg(target_os = "linux")]
+    if let Some(found) = child_path.and_then(|path| linux::program_on_path(program, path)) {
+        let mut cmd = std::process::Command::new(found);
+        std::os::unix::process::CommandExt::arg0(&mut cmd, program);
+        return cmd;
+    }
+    std::process::Command::new(program_path(program, child_path))
+}
+
 /// This program's own path, as another process (a holder, an agent's hook or MCP bridge, a service file) should be given it. Linux
 /// names a program whose file was replaced while it runs (`agora update`, an install) `<path> (deleted)`: a path that no longer exists,
 /// which every agent then failed to run (`/bin/sh: ... agora (deleted): not found`). The path without that word, where the replacement

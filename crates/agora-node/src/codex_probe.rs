@@ -152,7 +152,7 @@ pub fn lists_probe_skill(answer: &serde_json::Value) -> bool {
 /// its home, Codex home and folder.
 fn command(program: &str, home: Option<&Path>) -> Command {
     let path = std::env::var_os("PATH");
-    let mut cmd = Command::new(agora_platform::program_path(program, path.as_deref()));
+    let mut cmd = agora_platform::command(program, path.as_deref());
     cmd.env_clear().stderr(Stdio::null());
     if let Some(p) = path {
         cmd.env("PATH", p);

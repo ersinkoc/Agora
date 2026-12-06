@@ -1061,7 +1061,8 @@ fn clear_errno() -> bool {
 /// Makes `cmd` start in a session of its own (`setsid` in the child before `exec`), detached from this process's terminal: see
 /// [`crate::spawn_detached`].
 pub(crate) fn detach(cmd: &mut Command) {
-    // SAFETY: `setsid` is async-signal-safe and touches no memory of the parent; the child is a fresh fork here.
+    // SAFETY: `setsid` and `cloexec_from`'s system calls are async-signal-safe and touch no memory of the parent; the child is a fresh
+    // fork here.
     unsafe {
         cmd.pre_exec(|| {
             if libc::setsid() == -1 {
@@ -1069,15 +1070,9 @@ pub(crate) fn detach(cmd: &mut Command) {
             }
             // Only standard input, output and error (already redirected) reach the daemon: any other descriptor this process got from
             // its own caller without close-on-exec (a pipe a script reads to its end) is closed at exec, so the caller is never kept
-            // waiting. Marked rather than closed, so the runtime's own exec-error pipe still works.
-            let max = libc::sysconf(libc::_SC_OPEN_MAX);
-            let max = if max <= 0 { 1024 } else { max.min(65_536) } as libc::c_int;
-            for fd in 3..max {
-                let flags = libc::fcntl(fd, libc::F_GETFD);
-                if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
-                    libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
-                }
-            }
+            // waiting. Marked rather than closed, so the runtime's own exec-error pipe still works. t-2936: in one call on Linux; a
+            // call per descriptor up to the limit took the child 21 ms longer before its `exec` under a soft limit of 65,536 or more.
+            cloexec_from(3);
             Ok(())
         });
     }
@@ -2249,6 +2244,30 @@ zz10db8000000000000000000000005 02 40 00 01 eth0
             .output()
             .expect("run");
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "GOT-IT");
+    }
+
+    #[test]
+    fn a_detached_daemon_never_gets_a_descriptor_this_process_left_open() {
+        // `detach`: a pipe a script reads to its end would otherwise wait for the daemon's whole life (t-2936 kept this, in one call).
+        let (_file, fd) = left_open();
+        let dir = std::env::temp_dir().join(format!("agora-detach-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("io");
+        let log = dir.join("daemon.log");
+        let argv = says_whether_it_got(&fd);
+        let mut cmd = Command::new(&argv[0]);
+        cmd.args(&argv[1..]);
+        crate::spawn_detached(&mut cmd, &log).expect("spawn");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let said = loop {
+            let said = std::fs::read_to_string(&log).unwrap_or_default();
+            if said.contains("GOT") || Instant::now() > deadline {
+                break said;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(said.trim(), "NOT-GOT");
     }
 
     #[test]
