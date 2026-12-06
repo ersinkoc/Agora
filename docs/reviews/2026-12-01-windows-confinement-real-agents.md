@@ -173,8 +173,49 @@ Each kind, its smallest cause and who decides:
 - **git**: Windows-only, fixed (the node's git config names its files without `\\?\`). Left (agent-73): `plain_spelling` keeps `\\?\`
   where the plain spelling would name another file (a path over `MAX_PATH`, a trailing dot or space, a device name), so a node data
   folder like that would still give confined git the same refusal. Rare; noted here only.
-- **schannel TLS**: Windows-only, not fixed; the cause in the token (no logon SID, restricted list) is not yet narrowed down.
+- **schannel TLS**: Windows-only. Narrowed down and, for git, worked around in t-2847 (next section).
 - **PowerShell 5.1 and msys**: unchanged, as in 12-04.
 
 Not measured: a signed-in agent, a prompt, a tool call, the real tool homes, and Node-based tools (Node was not on the scratch `PATH`;
 ADR-0105 is unchanged).
+
+## 2026-12-06 schannel under the confined token (t-2847)
+
+Measured on WHITE by white/agent-85. Tokens were made one property at a time (`CreateRestrictedToken`, `CreateProcessAsUser`, a
+throwaway C# probe) and each ran `curl.exe -I https://example.com` (`System32`, schannel):
+
+| Token | Result |
+| --- | --- |
+| A plain copy of the user's token | 200 |
+| Low integrity only | 200 |
+| Every privilege dropped only | 200 |
+| The production token (agent SID, `Everyone`, `Users`; Low; no privileges) | `SEC_E_NO_CREDENTIALS` |
+| The same at Medium, with privileges kept, or with the logon SID added | `SEC_E_NO_CREDENTIALS` |
+| A wide restricting list (user, logon SID, `Everyone`, `Users`, `Authenticated Users`, `Interactive`, …) | `SEC_E_NO_CREDENTIALS` |
+| `WRITE_RESTRICTED` with the production list | `SEC_E_NO_CREDENTIALS` |
+
+Any restricting SID is enough, whatever it grants. `QuerySecurityPackageInfo` shows why: Schannel's capabilities are `0x004107b3`,
+without `SECPKG_FLAG_RESTRICTED_TOKENS` (`0x80000`); NTLM, Kerberos and Negotiate have the flag. The security system refuses a
+restricted caller of a package without it, so no ACL or key-store grant helps (ADR-0050, note of 2026-12-06).
+
+Under the production token:
+
+- `git ls-remote https://github.com/git/git` with `GIT_CONFIG_NOSYSTEM=1` fails the same way: Git for Windows 2.56.1 uses schannel by
+  default, also without its system file.
+- With `http.sslBackend = openssl` it works. Git for Windows ships OpenSSL (`libcurl-openssl-4.dll`) and its CA bundle.
+- Git's own `curl.exe` stays on schannel; `CURL_SSL_BACKEND=openssl` does not change it.
+- A git without the backend named (`bogus`) still runs `status`; only HTTPS stops.
+
+The fix: the node-written git file holds `[http] sslBackend = openssl` on Windows (ADR-0078, note of 2026-12-06). Checked end to end
+with a scratch node built from the change (the t-799 setup: scratch home, project and tool folders, no profile path). A confined Shell
+ran:
+
+- `git ls-remote https://github.com/git/git HEAD`: the commit id.
+- `git status`: works.
+- `curl.exe -I https://example.com`: still `SEC_E_NO_CREDENTIALS`, as expected.
+
+The generated file read `[core]` with the two copies, then `[http] sslBackend = openssl`.
+
+Left, Windows only: other schannel programs (`System32` `curl`; by the same rule, not run here: PowerShell 7 and other .NET programs, and cargo where it uses schannel) cannot use HTTPS
+confined. Making them work needs a token without restricting SIDs, a change to ADR-0050's decision 1 that is not made here. Confined git
+trusts Git's CA bundle, not the Windows certificate store (`docs/security/threat-model.md`, T8).

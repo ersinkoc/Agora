@@ -435,7 +435,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   confirmed the PowerShell 5.1 registry and Git Bash/MSYS startup limits. The [2026-12-05 run without the profile](../reviews/2026-12-01-windows-confinement-real-agents.md#2026-12-05-real-kinds-at-current-main-without-the-profile-t-799)
   (t-799): with their homes in `sandbox.write`, Codex and Claude Code start confined and draw their first screens; a project or home on a
   data volume's default ACL is refused with `label_failed` (ADR-0050 Amendment B, decision 2: a decision, not a fix); Windows' own TLS
-  (schannel) fails confined with `SEC_E_NO_CREDENTIALS` while plain HTTP works (cause in the token not narrowed down); Codex's sign-in
+  (schannel) fails confined with `SEC_E_NO_CREDENTIALS` while plain HTTP works (t-2847: schannel refuses any restricted token; confined
+  git now uses OpenSSL, and other schannel programs stay without HTTPS unless ADR-0050's token changes); Codex's sign-in
   menu is read as Idle (a screen rule). Signed-in agents and the real tool homes remain unmeasured.
 - **Holder link G2:** widen `holder_link_write_bound`'s window if it ever flakes (none seen).
 - **Shutdown-safe state:** a real log-off / `shutdown /r` run of #1231's session-end window (on hold until the maintainer says go).

@@ -130,6 +130,18 @@ list that holds those two). Real agents (Claude Code, Codex, a shell, PowerShell
 white/agent-74. The T100 test gives its targets the normal desktop DACL itself: a process started from a Claude Code tool shell or
 through WMI gets a DACL without the logon SID, so the test passed falsely there before this was known.
 
+**Note, 2026-12-06 (t-2847, white/agent-85): Windows' own TLS does not work under this token.** A confined process that uses schannel fails
+HTTPS with `SEC_E_NO_CREDENTIALS`; plain HTTP works. Measured: `curl.exe` in `System32` and Git for Windows by default; PowerShell 7 and
+other .NET programs fail by the same rule but were not run (PowerShell 5.1 does not start confined at all).
+Measured on WHITE with tokens made one property at a time: a plain copy, Low integrity alone and all privileges dropped alone pass;
+every token with restricting SIDs fails, at Low or Medium, with the logon SID added, with a wide list (the user, the logon SID,
+`Everyone`, `Users`, `Authenticated Users`, `Interactive`) and as `WRITE_RESTRICTED`. The cause is not an ACL: the Schannel package's
+capabilities (`QuerySecurityPackageInfo`, `0x004107b3`) lack `SECPKG_FLAG_RESTRICTED_TOKENS` (`0x80000`), which NTLM, Kerberos and
+Negotiate have, and the security system refuses a restricted caller of such a package. No folder or key grant changes it; only a token
+without restricting SIDs would, which this ADR's decision 1 rules out. What is done instead: a confined agent's git is set to OpenSSL
+(ADR-0078's 2026-12-06 note). Tools with their own TLS (Bun's, Node's, Python's, rustls) are not affected. Other schannel tools cannot
+use HTTPS confined; changing that is a decision on the token, not made here.
+
 ## Revised decision
 
 The review is right: a Low integrity level only protects objects labelled higher, so it is not a path allowlist. This revision

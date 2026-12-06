@@ -59,3 +59,14 @@ run git at all. Beside each launch's generated file the node now writes copies o
 `core.excludesFile` / `core.attributesFile`, read only as paths, else git's XDG defaults; at most 1 MiB, empty when missing or longer), and
 the generated file names the copies (`core.excludesFile`, `core.attributesFile`): two keys the node writes itself, not copied from the
 person. The agent may read the copies (as files the node wrote for it); the home folder stays closed. They go with the launch's file.
+
+2026-12-06 (t-2847, white/agent-85; scope agreed by agent-191): on Windows the generated file also holds `[http] sslBackend = openssl`, a
+third key the node writes itself (the platform names it: `agora_platform::CONFINED_GIT_SSL_BACKEND`), never a copy of the person's
+`http.*`, which decision 2 still drops. Git for Windows uses Windows' TLS (schannel) by default, also without the system file, and
+schannel refuses any caller with a restricted token (ADR-0050; its package lacks `SECPKG_FLAG_RESTRICTED_TOKENS`), so every confined
+`git fetch` or `clone` over HTTPS failed with `SEC_E_NO_CREDENTIALS`. Git for Windows ships OpenSSL beside it, which needs nothing from
+the token: measured on WHITE, a confined Shell's `git ls-remote https://…` works with the file, and the same token without the key
+fails. The trade-off, confined agents only: OpenSSL trusts Git's own CA bundle, not the Windows certificate store, so an enterprise root
+held only there, and the store's revocation checks, do not apply. A git without OpenSSL refuses HTTPS only, as before; its local
+commands are unaffected.
+Elsewhere git has one TLS library and the file has no `[http]` section. A repository's own `.git/config` still applies, as for any key.

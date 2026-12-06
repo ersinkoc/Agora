@@ -412,16 +412,18 @@ fn a_value_with_a_newline_in_the_real_configuration_adds_nothing_to_the_file() {
     let (dir, _) = repo("inject");
     let file = gitconfig::write_for(&dir).unwrap();
     std::fs::write(&evil, original).unwrap();
-    // G015: the node's own [core] lines (its copies of the person's excludes and attributes files) follow what was copied.
+    // G015: the node's own [core] lines (its copies of the person's excludes and attributes files) follow what was copied, and
+    // t-2847: its own TLS library line where the platform names one (Windows).
     let [ignore, attributes] = gitconfig::companions(&file);
-    assert_eq!(
-        git_config_entries(&file),
-        [
-            "user.email=e@example.com".to_owned(),
-            format!("core.excludesfile={}", ignore.display()),
-            format!("core.attributesfile={}", attributes.display()),
-        ]
-    );
+    let mut expected = vec![
+        "user.email=e@example.com".to_owned(),
+        format!("core.excludesfile={}", ignore.display()),
+        format!("core.attributesfile={}", attributes.display()),
+    ];
+    if let Some(backend) = agora_platform::CONFINED_GIT_SSL_BACKEND {
+        expected.push(format!("http.sslbackend={backend}"));
+    }
+    assert_eq!(git_config_entries(&file), expected);
     let _ = std::fs::remove_dir_all(dir);
 }
 

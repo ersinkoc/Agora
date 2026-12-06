@@ -2,7 +2,8 @@
 //!
 //! A confined agent cannot read the person's `~/.gitconfig` (it can hold credentials and settings that make git run a program), and
 //! git stops on an unreadable one. So the node writes a small file of its own, with the values of a fixed list of harmless keys, and
-//! points git at it (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM=1`). Nothing else of the person's configuration is copied.
+//! points git at it (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM=1`). Nothing else of the person's configuration is copied; the node
+//! adds only keys of its own (G015's companion files, and on Windows the TLS library, t-2847).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -352,8 +353,16 @@ impl Drop for LaunchFile {
     }
 }
 
+/// t-2847: the section that names git's TLS library (`backend`, [`agora_platform::CONFINED_GIT_SSL_BACKEND`]), a key the node writes
+/// itself, never one copied from the person's `http.*`; empty for `None`.
+fn tls_section(backend: Option<&str>) -> String {
+    backend
+        .map(|b| format!("[http]\n\tsslBackend = {b}\n"))
+        .unwrap_or_default()
+}
+
 /// Writes the file at `path` (its folder made ready by the caller); with `copies` (G015), it points git's excludes and attributes files at
-/// them.
+/// them. It also names git's TLS library where the platform needs one ([`tls_section`]).
 fn write_to(
     path: &Path,
     values: &[(String, String)],
@@ -371,6 +380,7 @@ fn write_to(
             "[core]\n\texcludesFile = {e}\n\tattributesFile = {a}\n"
         ));
     }
+    text.push_str(&tls_section(agora_platform::CONFINED_GIT_SSL_BACKEND));
     {
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new()
@@ -576,6 +586,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-2847: the TLS line is the node's own fixed value, written only where the platform names a library.
+    #[test]
+    fn the_tls_section_names_the_library_or_is_empty() {
+        assert_eq!(
+            tls_section(Some("openssl")),
+            "[http]\n\tsslBackend = openssl\n"
+        );
+        assert_eq!(tls_section(None), "");
+    }
+
     #[test]
     fn writing_replaces_a_link_and_the_old_text() {
         let dir = std::env::temp_dir().join(format!("agora-gc-{}", std::process::id()));
@@ -595,7 +615,10 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
         assert_eq!(
             std::fs::read_to_string(&p).unwrap(),
-            "[user]\n\tname = \"A\"\n"
+            format!(
+                "[user]\n\tname = \"A\"\n{}",
+                tls_section(agora_platform::CONFINED_GIT_SSL_BACKEND)
+            )
         );
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_file(&p);

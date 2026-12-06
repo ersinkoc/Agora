@@ -2310,6 +2310,15 @@ pub const NODE_FILE_GRANT_WHEN_CONFINED: bool = cfg!(any(target_os = "linux", ta
 /// a command hook is not checked yet (cmd.exe or PowerShell would not read the quoting), so no hooks file is written there.
 pub const HOOK_COMMANDS_POSIX: bool = cfg!(unix);
 
+/// t-2847: the TLS library a confined agent's git is told to use (`http.sslBackend` in the configuration the node writes for it,
+/// ADR-0078), or `None` to leave git's own choice. Windows: `openssl`. Git for Windows uses Windows' own TLS (schannel) by default, and
+/// schannel refuses every caller with a restricted token (its package lacks `SECPKG_FLAG_RESTRICTED_TOKENS`, unlike NTLM and
+/// Kerberos), so a confined agent's `git fetch` over HTTPS failed with `SEC_E_NO_CREDENTIALS`. Git for Windows ships OpenSSL beside
+/// it, which needs nothing from the token; it trusts Git's own CA bundle, not the Windows certificate store. Elsewhere git has one TLS
+/// library and works confined. A git without OpenSSL refuses HTTPS only, as it did; its local commands are unaffected.
+pub const CONFINED_GIT_SSL_BACKEND: Option<&str> =
+    if cfg!(windows) { Some("openssl") } else { None };
+
 /// ADR-0118 step 5 (t-2569): the shell a tool runs a command hook given as an argument in, so the node quotes the hook's command for
 /// it: a POSIX shell, or PowerShell (single quotes, started with `&`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
