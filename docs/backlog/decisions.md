@@ -26,6 +26,15 @@ recommended. Accepted: ADR-0147 Amendment A (unread chip), ADR-0095 Amendment A 
 (found outside PATH), ADR-0114 Amendment C (plugins P3, built after the current M8 work; a notice names no agent, a mute per plugin).
 Also decided: ask WrongStack upstream for a `--skills-dir` flag (sent; upstream built it on their main for the next release, 2026-12-05, card t-2398); the desktop app says previews open in the
 browser (option (a)); a dropped file's name keeps today's quoting (option (b)); Codex hooks ship with one review per machine.
+Decided 2026-12-05 (to agent-191): ADR-0158, option (a), only an agent's own processes speak on its mesh socket ("evet"); the
+`TeamChanged.full = 8` schema supplement of ADR-0155 slice 2a-2 ("evet onaylıyorum"); ADR-0039 Amendment E's read-only `STATUS`
+action ("evet").
+Decided 2026-12-05 (to agent-191, the maintainer: "evet aynen öyle kanka"): ADR-0050 Amendment B decision 2 stays as it is
+(`SELF_GRANT_WRITE_OWNER = false`: Agora never changes a folder's ACL by itself). A `label_failed` refusal and `agora doctor` name
+the fix, and a new explicit `agora confinement prepare-folder <path> [--undo]` fits a data-volume folder only when the person runs
+it (card t-2858).
+Decided 2026-12-06 (to agent-191, "evet"): a hub that replaced its copy of a team sends `TeamChanged` with `full = true` to windows,
+only to those that set `Subscribe.team_restatements` (ADR-0155). ACP agents are not used for project work ("acp kullanmayalım").
 
 Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
 ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was
