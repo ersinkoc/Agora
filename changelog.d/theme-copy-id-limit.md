@@ -1,0 +1,1 @@
+- Themes: copying, importing, installing, or adding a theme at the six-digit local-id limit keeps its new ID readable after a reload

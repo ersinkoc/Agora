@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CHOICE_KEY, MAX_USER_THEMES, MODE_KEY, USER_KEY, createThemeStore, loadState, removedOf } from './store';
-import { BUILT_IN, baseTokens, serialiseTheme, themeFile } from './tokens';
+import { BUILT_IN, baseTokens, chromeOf, looksOf, serialiseTheme, textOf, themeFile } from './tokens';
 
 function memory(init: Record<string, string> = {}) {
   const m = new Map(Object.entries(init));
@@ -111,6 +111,24 @@ describe('the chosen theme', () => {
 });
 
 describe('the person\'s themes', () => {
+  it('keeps copies and added themes readable at the six-digit local id boundary', () => {
+    const stored = (id: string) => memory({ [USER_KEY]: JSON.stringify([{ id, file: themeFile(sand, 'Edge') }]) });
+    for (const id of ['user-5', 'user-999999']) {
+      const kv = stored(id);
+      const copied = createThemeStore({ kv }).copy(sand, 'Copy');
+      expect(copied.ok).toBe(true);
+      if (!copied.ok) continue;
+      expect(copied.theme.id).toMatch(/^user-\d{1,6}$/);
+      expect(loadState(kv).user.map((t) => t.name)).toContain('Copy');
+    }
+
+    const kv = stored('user-999999');
+    const data = { name: sand.name, scheme: sand.scheme, tokens: sand.tokens, looks: looksOf(sand), chrome: chromeOf(sand), text: textOf(sand) };
+    const added = createThemeStore({ kv }).add([data]);
+    expect(added.ok).toBe(true);
+    expect(loadState(kv).user.some((t) => t.id !== 'user-999999' && /^user-\d{1,6}$/.test(t.id))).toBe(true);
+  });
+
   it('copies a built-in theme, changes it live, and refuses a change that would be hard to read', () => {
     const kv = memory();
     const { vars, root } = page();

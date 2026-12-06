@@ -18,6 +18,8 @@ export const MODE_KEY = 'agora.theme'; // as before this rung: absent = follow t
 export const CHOICE_KEY = 'agora.theme.choice.v1';
 export const USER_KEY = 'agora.themes.v1';
 export const MAX_USER_THEMES = 20;
+/** The largest local id the reader accepts (`user-` plus one to six digits). */
+const MAX_USER_ID = 999_999;
 // ADR-0113 step 4: themes removed here, by their lasting id and when (so another device does not bring them back), and when the choice
 // was last made.
 export const REMOVED_KEY = 'agora.themes.removed.v1';
@@ -174,7 +176,16 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
   };
   // The lasting ids of a theme stored before this step are kept at once, so they are the same the next time.
   if (loaded.fresh) persistUser(state.user);
-  const freshId = () => `user-${Math.max(0, ...state.user.map((u) => Number(u.id.slice(5)))) + 1}`;
+  // A local id is one to six digits. Past the highest one, take the oldest free id instead of writing one the reader refuses.
+  const nextId = (used: Set<number>): string | undefined => {
+    const last = Math.max(0, ...used);
+    for (let step = 1; step <= MAX_USER_ID; step++) {
+      const n = last + step <= MAX_USER_ID ? last + step : step;
+      if (!used.has(n)) { used.add(n); return `user-${n}`; }
+    }
+    return undefined;
+  };
+  const freshId = () => nextId(new Set(state.user.map((u) => Number(u.id.slice(5)))));
   // A theme becomes the choice of every scheme it has; a forced scheme it lacks moves to one it has, so the choice shows.
   const chosen = (theme: Theme) => {
     const choice = { ...state.choice };
@@ -245,9 +256,11 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
     },
     // A copy of any theme the person can change: both its schemes, its chrome and its text.
     copy(from: Theme, name: string): Saved {
+      const id = freshId();
+      if (!id) return { ok: false, full: true };
       const looks = cloneLooks(looksOf(from));
       const scheme = from.scheme;
-      return adopt({ id: freshId(), name: name.slice(0, MAX_NAME), scheme, tokens: looks[scheme]?.tokens ?? { ...from.tokens }, looks, chrome: { ...chromeOf(from) }, text: { ...textOf(from) } });
+      return adopt({ id, name: name.slice(0, MAX_NAME), scheme, tokens: looks[scheme]?.tokens ?? { ...from.tokens }, looks, chrome: { ...chromeOf(from) }, text: { ...textOf(from) } });
     },
     // A change to one of the person's themes, checked like an imported file: one that is refused changes nothing. `file` is the whole
     // theme as the editor holds it (a format-2 file); `tokens` changes the tokens of one scheme (its first, unless `scheme` says).
@@ -273,7 +286,9 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
     import(text: string): Saved {
       const p = deserialise(text);
       if (!p.ok) return p;
-      const r = adopt({ id: freshId(), ...p.theme });
+      const id = freshId();
+      if (!id) return { ok: false, full: true };
+      const r = adopt({ id, ...p.theme });
       return r.ok && p.warnings ? { ...r, warnings: p.warnings } : r;
     },
     // How many more of the person's own themes fit.
@@ -284,11 +299,13 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
     add(themes: readonly ThemeData[]): { ok: true; themes: Theme[] } | { ok: false; full: true } | { ok: false; issues: ThemeIssue[] } {
       if (themes.length > MAX_USER_THEMES - state.user.length) return { ok: false, full: true };
       const added: Theme[] = [];
-      let next = Math.max(0, ...state.user.map((u) => Number(u.id.slice(5))));
+      const used = new Set(state.user.map((u) => Number(u.id.slice(5))));
       for (const data of themes) {
         const p = readTheme(writeTheme(data, data.name));
         if (!p.ok) return p;
-        added.push({ id: `user-${++next}`, ...p.theme });
+        const id = nextId(used);
+        if (!id) return { ok: false, full: true };
+        added.push({ id, ...p.theme });
       }
       const user = [...state.user, ...added];
       for (const a of added) edited(a.id);
@@ -301,7 +318,9 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
     install(text: string, origin: CatalogOrigin): Saved {
       const p = deserialise(text);
       if (!p.ok) return p;
-      const r = adopt({ id: freshId(), ...p.theme, catalog: origin });
+      const id = freshId();
+      if (!id) return { ok: false, full: true };
+      const r = adopt({ id, ...p.theme, catalog: origin });
       return r.ok && p.warnings ? { ...r, warnings: p.warnings } : r;
     },
     // The newer version of an installed theme, in its place: the same theme of the person, chosen where it was (a scheme it no longer
