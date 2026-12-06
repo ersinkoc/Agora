@@ -226,8 +226,10 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         Some(C::AcknowledgeTaskHandoff(cmd)) => Route::AcknowledgeTaskHandoff {
             delivery_id: cmd.delivery_id.clone(),
         },
-        // ADR-0156 slice 3 (t-3205 schema step): the schema ships before any writer takes a transfer or a node board's Take back. A
-        // client's probe never gets here (refused above); kept beside the transfer so no later arm can forward one.
+        // ADR-0156 slice 3 (t-3205 S5): the owner's transfer of a card on a node's own board goes to that node
+        // (`transfer_target`). One on the shared board, and a node board's Take back, wait for their steps. A client's probe never gets
+        // here (refused above); kept beside the transfer so no later arm can forward one.
+        Some(C::TaskTransfer(t)) if !t.local_board_node_id.is_empty() => Route::Forward,
         Some(C::TaskTransfer(_) | C::TaskCheckpointProbe(_)) => {
             Route::CapabilityMissing(agora_protocol::handshake::TASK_TRANSFER_V1)
         }
@@ -450,6 +452,47 @@ pub fn team_target(
         return Some(
             Error::new(ErrorCode::ProtocolCapabilityMissing)
                 .with("capability", agora_protocol::handshake::TEAM_V1),
+        );
+    }
+    req.target_node = node;
+    None
+}
+
+/// ADR-0156 slice 3 (t-3205 S5): for the owner's `TaskTransfer` of a card on a node's own board (`local_board_node_id`), why the hub
+/// refuses it, or `None` to let it on with that node as its target (any other command too). The target, when the request names one, and
+/// the agent it hands the task to must be that node's; the node must have agreed on `task.transfer.v1`; and when the hub has seen the
+/// project's node-local writers (`writers`), that node must be one.
+pub fn transfer_target(
+    req: &mut CommandRequest,
+    offers: impl Fn(&str, &str) -> bool,
+    writers: impl Fn(&str) -> Vec<String>,
+) -> Option<Error> {
+    let Some(C::TaskTransfer(t)) = req.command.as_ref() else {
+        return None;
+    };
+    let node = t.local_board_node_id.clone();
+    if node.is_empty() {
+        return None;
+    }
+    let invalid =
+        |field: &str| Some(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field));
+    if !req.target_node.is_empty() && req.target_node != node {
+        return invalid("target_node");
+    }
+    if t.target
+        .as_ref()
+        .is_none_or(|target| target.node_id != node)
+    {
+        return invalid("target");
+    }
+    let writers = writers(&t.project_id);
+    if !writers.is_empty() && !writers.contains(&node) {
+        return invalid("local_board_node_id");
+    }
+    if !offers(&node, agora_protocol::handshake::TASK_TRANSFER_V1) {
+        return Some(
+            Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::TASK_TRANSFER_V1),
         );
     }
     req.target_node = node;
@@ -907,6 +950,75 @@ mod tests {
             route(&who(Role::Owner), None, &shared),
             Route::TaskTakeBack(_)
         ));
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S5): the owner's transfer of a node board's card is forwarded to that node, only when it agreed on
+    /// `task.transfer.v1`, names its own agent, and (when the hub knows the project's writers) writes that board.
+    #[test]
+    fn a_node_boards_transfer_goes_to_that_node_only() {
+        let transfer = |board: &str, target_node: &str| CommandRequest {
+            command: Some(C::TaskTransfer(v1::TaskTransfer {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                local_board_node_id: board.into(),
+                target: Some(v1::TeamAgentIdentity {
+                    node_id: target_node.into(),
+                    agent_id: "agent-2".into(),
+                    first_run_id: vec![1; 16],
+                }),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        assert_eq!(
+            route(&who(Role::Owner), None, &transfer("laptop", "laptop")),
+            Route::Forward
+        );
+        // Only the unscoped owner's: a member, a viewer and an owner scoped to some projects are refused before any node hears it.
+        let scoped_owner = Access {
+            projects: Some(["p".to_string()].into_iter().collect()),
+            ..who(Role::Owner)
+        };
+        for who in [who(Role::Member), who(Role::Viewer), scoped_owner] {
+            assert!(matches!(
+                route(&who, None, &transfer("laptop", "laptop")),
+                Route::Forbidden { .. }
+            ));
+        }
+        let offers = |node: &str, c: &str| {
+            node == "laptop" && c == agora_protocol::handshake::TASK_TRANSFER_V1
+        };
+        let code = |e: Option<Error>| e.map(|e| e.code);
+        let mut ok = transfer("laptop", "laptop");
+        assert_eq!(
+            code(transfer_target(&mut ok, offers, |_| vec!["laptop".into()])),
+            None
+        );
+        assert_eq!(ok.target_node, "laptop");
+        for (mut req, writers) in [
+            (transfer("laptop", "desk"), vec![]),
+            (transfer("laptop", "laptop"), vec!["desk".to_string()]),
+        ] {
+            assert_eq!(
+                code(transfer_target(&mut req, offers, |_| writers.clone())),
+                Some(ErrorCode::ProtocolInvalidMessage)
+            );
+        }
+        let mut named = transfer("laptop", "laptop");
+        named.target_node = "desk".into();
+        assert_eq!(
+            code(transfer_target(&mut named, offers, |_| vec![])),
+            Some(ErrorCode::ProtocolInvalidMessage)
+        );
+        let mut older = transfer("desk", "desk");
+        assert_eq!(
+            code(transfer_target(&mut older, offers, |_| vec![])),
+            Some(ErrorCode::ProtocolCapabilityMissing)
+        );
+        // The shared board's transfer is not routed to a node.
+        let mut shared = transfer("", "laptop");
+        assert_eq!(code(transfer_target(&mut shared, offers, |_| vec![])), None);
+        assert!(shared.target_node.is_empty());
     }
 
     #[test]

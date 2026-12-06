@@ -1,0 +1,401 @@
+//! ADR-0156 slice 3 (t-3205 S5): the owner's `TaskTransfer` of a card on this node's own board: the task is handed on to another agent
+//! of the project at its holder's checkpoint.
+//!
+//! The node vouches only for its own facts, as for a team command: the target names this node, the ledger shows it with that first run
+//! in that project, and the supervisor runs it under the named run now. Its checkout must hold the checkpoint's commits and branch
+//! ([`crate::git::checkpoint_reach`]). The board's writer ([`crate::mesh_server::MeshServer::transfer_bound`]) then moves the claim in
+//! one commit, and the target's prompt is delivered as a dispatch is.
+
+use super::actions::{capability_missing, invalid, task_dispatch_claiming};
+use super::*;
+use crate::git::CheckpointReach;
+use crate::mesh_server::team_writer::{identity_of, run_of};
+use crate::mesh_server::{BoundTransfer, DispatchClaim};
+use agora_core::task_transfer::TaskCheckpoint;
+use std::path::Path;
+use v1::command_ok::Result as Ok_;
+
+pub(super) fn task_transfer(
+    ctx: &ControlContext,
+    t: &v1::TaskTransfer,
+) -> Result<v1::CommandOk, Error> {
+    task_transfer_with(
+        ctx,
+        t,
+        |agent| ctx.sup().live_run_id(agent),
+        |checkout, c| crate::git::checkpoint_reach(checkout, &c.commits, &c.branch).map_err(|_| ()),
+    )
+}
+
+/// [`task_transfer`] with `live` (the run the supervisor runs for an agent now) and `reach` (the look in a checkout) named by a test.
+fn task_transfer_with(
+    ctx: &ControlContext,
+    t: &v1::TaskTransfer,
+    live: impl Fn(&AgentId) -> Option<[u8; 16]>,
+    reach: impl Fn(&Path, &TaskCheckpoint) -> Result<CheckpointReach, ()>,
+) -> Result<v1::CommandOk, Error> {
+    // The hub's shared board takes transfers in a later step, and a node with no board of its own does not offer them (as its uplink's
+    // capabilities say); another node's board is that node's.
+    let mesh = match &ctx.mesh {
+        Some(mesh) if mesh.has_local_boards() && !t.local_board_node_id.is_empty() => mesh,
+        _ => {
+            return Err(capability_missing(
+                agora_protocol::handshake::TASK_TRANSFER_V1,
+            ))
+        }
+    };
+    if t.local_board_node_id != ctx.node_id {
+        return Err(
+            Error::new(ErrorCode::BoardUnavailable).with("project_id", t.project_id.as_str())
+        );
+    }
+    if !ctx.projects.iter().any(|p| p.id == t.project_id) {
+        return Err(invalid("project_id"));
+    }
+    let id: [u8; 16] = t
+        .transfer_id
+        .as_slice()
+        .try_into()
+        .map_err(|_| invalid("transfer_id"))?;
+    let wire = t.target.as_ref().ok_or_else(|| invalid("target"))?;
+    if wire.node_id != ctx.node_id || wire.agent_id.is_empty() {
+        return Err(invalid("target"));
+    }
+    let identity = identity_of(wire).ok_or_else(|| invalid("target"))?;
+    let run = run_of(&t.target_run_id).ok_or_else(|| invalid("target_run_id"))?;
+    let now = crate::grants::now_ms();
+    let mut bound = BoundTransfer {
+        project: &t.project_id,
+        task: &t.task_id,
+        id,
+        claim_revision: t.claim_revision,
+        target: &identity.agent,
+        target_identity: identity.clone(),
+        target_run: run,
+        by: "owner".into(),
+        for_owner: String::new(),
+        now_ms: now,
+        same_checkout: false,
+    };
+    // A retry of a transfer this board answered replays its first result, even after the target's run ended: the receipt matched the
+    // whole request, which was vouched for when it ran.
+    let (holder, replayed) = mesh.transfer_preview(&bound)?;
+    if let Some(claim_revision) = replayed {
+        return Ok(result(claim_revision, true, None, ctx, now));
+    }
+    // The target as this node's ledger shows it, in this project, under the first run named, and run by the supervisor under the
+    // named run now: a command's body never proves a run.
+    let entry = ctx
+        .ledger
+        .as_ref()
+        .and_then(|ledger| ledger.get(identity.agent.as_str()))
+        .ok_or_else(|| invalid("target"))?;
+    if entry.project_id != t.project_id || entry.first_run != Some(*identity.first_run.as_bytes()) {
+        return Err(invalid("target"));
+    }
+    if entry.ended || live(&identity.agent) != Some(*run.as_bytes()) {
+        return Err(invalid("target_run_id"));
+    }
+    // Where the target works, and whether it is where the holder works (its prompt then says the holder's uncommitted files are there).
+    let checkouts = {
+        let views = ctx.sup().list();
+        let at = |agent: &AgentId| {
+            views
+                .iter()
+                .find(|v| v.id == *agent && agora_core::same_project(&v.project, &t.project_id))
+                .map(|v| v.worktree.clone())
+        };
+        (at(&identity.agent), holder.as_ref().and_then(at))
+    };
+    let (Some(checkout), holder_checkout) = checkouts else {
+        return Err(invalid("target"));
+    };
+    bound.same_checkout = holder_checkout.as_ref() == Some(&checkout);
+    let task_id = t.task_id.clone();
+    let mut done = None;
+    let mut claim = |_: &str, _: &AgentId| -> Result<DispatchClaim, Error> {
+        let moved = mesh.transfer_bound(&bound, |checkpoint| {
+            match reach(&checkout, checkpoint) {
+                Ok(CheckpointReach::Reachable) => Ok(()),
+                Ok(CheckpointReach::Missing(missing)) => {
+                    Err(Error::new(ErrorCode::TaskCheckpointUnreachable)
+                        .with("task_id", task_id.as_str())
+                        .with("missing", missing.as_str()))
+                }
+                // The look itself failed (a git error, its deadline): nothing is known to be there.
+                Err(()) => Err(Error::new(ErrorCode::TaskCheckpointUnreachable)
+                    .with("task_id", task_id.as_str())
+                    .with("missing", "")),
+            }
+        })?;
+        // A transfer with this id went through meanwhile: nothing more moves, and the caller asks again (then it replays).
+        if moved.replayed {
+            return Err(invalid("claim_revision"));
+        }
+        let claim = DispatchClaim {
+            prompt: moved.prompt.clone(),
+            shared: false,
+            anchor: moved.anchor.clone(),
+        };
+        done = Some(moved);
+        Ok(claim)
+    };
+    let dispatch = v1::TaskDispatch {
+        project_id: t.project_id.clone(),
+        task_id: t.task_id.clone(),
+        agent_id: identity.agent.as_str().to_owned(),
+        local_board_node_id: ctx.node_id.clone(),
+        ..Default::default()
+    };
+    let delivered = task_dispatch_claiming(ctx, &dispatch, None, Some(&mut claim));
+    let Some(moved) = done else {
+        // Refused before anything moved.
+        return Err(delivered.err().unwrap_or_else(|| invalid("claim_revision")));
+    };
+    if let Some(holder) = &moved.holder {
+        mesh.notify_task_moved(holder, &t.task_id, now);
+    }
+    // The card moved whether or not the prompt reached the target: a prompt that could not be sent gave the task back (it is open), as
+    // any dispatch's does, and that error is the answer.
+    delivered?;
+    Ok(result(
+        moved.claim_revision,
+        false,
+        moved.checkpoint.as_ref(),
+        ctx,
+        now,
+    ))
+}
+
+/// The answer: the claim revision the target holds the task at and, for a transfer that ran now, the checkpoint it went at with this
+/// node's check of the target's checkout.
+fn result(
+    claim_revision: u64,
+    replayed: bool,
+    checkpoint: Option<&TaskCheckpoint>,
+    ctx: &ControlContext,
+    now: u64,
+) -> v1::CommandOk {
+    let checkpoint = checkpoint.map(|c| v1::TaskCheckpoint {
+        summary: c.summary.clone(),
+        commits: c.commits.clone(),
+        branch: c.branch.clone(),
+        paths: c.paths.clone(),
+        claim_revision: c.claim_revision,
+        written_at_ms: c.written_at_ms,
+        holder_agent_id: format!("{}/{}", ctx.node_id, c.holder.as_str()),
+        leases_released: true,
+        check: Some(v1::TaskCheckpointCheck {
+            node_id: ctx.node_id.clone(),
+            checked_at_ms: now,
+            reach: v1::TaskCheckpointReach::Reachable as i32,
+            missing: String::new(),
+        }),
+    });
+    v1::CommandOk {
+        result: Some(Ok_::TaskTransfer(v1::TaskTransferResult {
+            claim_revision,
+            replayed,
+            checkpoint,
+        })),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use agora_mesh::broker::{AgentInfo, Limits};
+
+    const RUN_B: [u8; 16] = [0xb1; 16];
+
+    struct Node {
+        ctx: ControlContext,
+        mesh: Arc<crate::mesh_server::MeshServer>,
+        dir: PathBuf,
+    }
+
+    impl Drop for Node {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// A node `n` with project `p` on its own board, a ledger showing a (first run 1) and b (first run 2) started in `p`, both
+    /// registered with the broker.
+    fn node(tag: &str) -> Node {
+        let dir = std::env::temp_dir().join(format!("agora-xfer-cmd-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let mesh = Arc::new(
+            crate::mesh_server::MeshServer::new(&dir.join("m"), Limits::default()).unwrap(),
+        );
+        mesh.open_local_boards(&dir.join("data"), "n", &["p".to_owned()].into());
+        let ledger = Arc::new(crate::ledger::Ledger::in_memory());
+        for (agent, first) in [("a", 1), ("b", 2)] {
+            ledger.observe(
+                &v1::event::Body::AgentStarted(v1::AgentStarted {
+                    agent_id: agent.into(),
+                    project_id: "p".into(),
+                    worktree_id: format!("/wt/{agent}"),
+                    kind: "fake".into(),
+                    run_id: vec![first; 16],
+                    ..Default::default()
+                }),
+                1,
+            );
+            mesh.mesh().lock().unwrap().register(AgentInfo {
+                id: AgentId::new(agent),
+                kind: "fake".into(),
+                node: "n".into(),
+                project: "p".into(),
+                label: agent.into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            });
+        }
+        let ctx = ControlContext::new(
+            Arc::new(Mutex::new(Supervisor::new(
+                crate::supervisor::SupervisorConfig {
+                    node: agora_core::NodeId::new("n"),
+                    restart: crate::supervisor::RestartPolicy::default(),
+                    terminal: crate::terminal::TerminalOptions::default(),
+                    limits: crate::supervisor::NodeLimits::default(),
+                },
+            ))),
+            vec![ProjectEntry {
+                id: "p".into(),
+                name: "p".into(),
+                root: dir.join("p"),
+            }],
+            dir.join("worktrees"),
+            "n".into(),
+            None,
+            Some(Arc::clone(&mesh)),
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        )
+        .with_ledger(ledger);
+        Node { ctx, mesh, dir }
+    }
+
+    /// The owner's transfer of `task` at `revision` to b (first run 2) under run `RUN_B`, with transfer id `id`.
+    fn request(task: &str, revision: u64, id: u8) -> v1::TaskTransfer {
+        v1::TaskTransfer {
+            project_id: "p".into(),
+            task_id: task.into(),
+            transfer_id: vec![id; 16],
+            claim_revision: revision,
+            target: Some(v1::TeamAgentIdentity {
+                node_id: "n".into(),
+                agent_id: "b".into(),
+                first_run_id: vec![2; 16],
+            }),
+            target_run_id: RUN_B.to_vec(),
+            local_board_node_id: "n".into(),
+        }
+    }
+
+    /// Runs `t` while b runs `RUN_B`; the look in a checkout finds everything.
+    fn run(node: &Node, t: &v1::TaskTransfer) -> Result<v1::TaskTransferResult, Error> {
+        let live = |agent: &AgentId| (agent.as_str() == "b").then_some(RUN_B);
+        let reach = |_: &Path, _: &TaskCheckpoint| Ok(CheckpointReach::Reachable);
+        match task_transfer_with(&node.ctx, t, live, reach)?.result {
+            Some(Ok_::TaskTransfer(r)) => Ok(r),
+            other => panic!("not a transfer: {other:?}"),
+        }
+    }
+
+    fn refusal(r: Result<v1::TaskTransferResult, Error>) -> (ErrorCode, String) {
+        let e = r.unwrap_err();
+        let field = match e.params.get("field") {
+            Some(agora_protocol::ParamValue::Str(f)) => f.clone(),
+            _ => String::new(),
+        };
+        (e.code, field)
+    }
+
+    /// t-3205 S5: the node vouches only for its own facts: the board is its own, the target is this node's agent with that first run in
+    /// that project, run under the named run now, with a checkout the supervisor shows; a refused transfer moves nothing.
+    #[test]
+    fn a_transfer_names_this_nodes_board_and_an_agent_it_runs_now() {
+        let node = node("refuse");
+        let (task, revision) = node.mesh.checkpointed_card_for_test("a");
+        let invalid = |field: &str| (ErrorCode::ProtocolInvalidMessage, field.to_owned());
+        let with = |f: &dyn Fn(&mut v1::TaskTransfer)| {
+            let mut t = request(&task, revision, 1);
+            f(&mut t);
+            refusal(run(&node, &t))
+        };
+        assert_eq!(
+            with(&|t| t.local_board_node_id.clear()).0,
+            ErrorCode::ProtocolCapabilityMissing,
+            "the hub's board takes transfers in a later step"
+        );
+        assert_eq!(
+            with(&|t| t.local_board_node_id = "m".into()).0,
+            ErrorCode::BoardUnavailable
+        );
+        assert_eq!(with(&|t| t.project_id = "q".into()), invalid("project_id"));
+        assert_eq!(
+            with(&|t| t.transfer_id.pop().map(drop).unwrap()),
+            invalid("transfer_id")
+        );
+        assert_eq!(
+            with(&|t| t.target.as_mut().unwrap().node_id = "m".into()),
+            invalid("target")
+        );
+        assert_eq!(
+            with(&|t| t.target.as_mut().unwrap().first_run_id = vec![9; 16]),
+            invalid("target"),
+            "not the first run the ledger shows"
+        );
+        assert_eq!(
+            with(&|t| t.target.as_mut().unwrap().agent_id = "z".into()),
+            invalid("target")
+        );
+        assert_eq!(
+            with(&|t| t.target_run_id = vec![0xb2; 16]),
+            invalid("target_run_id"),
+            "not the run the supervisor runs now"
+        );
+        // Everything named is right, but the supervisor shows no checkout of b's: there is nowhere to look for the checkpoint.
+        assert_eq!(with(&|_| {}), invalid("target"));
+        let view = node.mesh.transfer_preview_for_test("p", &task);
+        assert_eq!(view, (Some(AgentId::new("a")), revision), "nothing moved");
+    }
+
+    /// t-3205 S5: a retried transfer replays its first result (with no checkpoint: it went with the claim) without looking again.
+    #[test]
+    fn a_retried_transfer_replays_its_first_result() {
+        let node = node("replay");
+        let (task, revision) = node.mesh.checkpointed_card_for_test("a");
+        let moved = node
+            .mesh
+            .transfer_for_test(&task, revision, [4; 16], "b", 2, RUN_B);
+        let again = run(&node, &request(&task, revision, 4)).unwrap();
+        assert!(again.replayed);
+        assert_eq!(again.claim_revision, moved);
+        assert!(again.checkpoint.is_none());
+        // Even after the target's run ended: the receipt matched the whole request, vouched for when it ran.
+        let ended = |_: &AgentId| None;
+        let reach = |_: &Path, _: &TaskCheckpoint| Ok(CheckpointReach::Reachable);
+        match task_transfer_with(&node.ctx, &request(&task, revision, 4), ended, reach)
+            .unwrap()
+            .result
+        {
+            Some(Ok_::TaskTransfer(r)) => assert!(r.replayed && r.claim_revision == moved),
+            other => panic!("not a transfer: {other:?}"),
+        }
+        let mut other = request(&task, revision, 4);
+        other.target_run_id = vec![0xb2; 16];
+        let live = |_: &AgentId| Some([0xb2; 16]);
+        let reach = |_: &Path, _: &TaskCheckpoint| Ok(CheckpointReach::Reachable);
+        assert_eq!(
+            task_transfer_with(&node.ctx, &other, live, reach)
+                .unwrap_err()
+                .code,
+            ErrorCode::TaskTransferReused
+        );
+    }
+}

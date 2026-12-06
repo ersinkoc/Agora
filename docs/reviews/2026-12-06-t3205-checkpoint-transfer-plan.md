@@ -166,6 +166,9 @@ that exact and lands inert, like t-2128 S1. Numbers are the next free ones on ma
   - The Team tab's grant controls get `move_on_quota` once the window's grant step exists (t-2128 S5 window, needs supplement
     item 1 for display).
   - en/tr words, screens in both themes, visual regression.
+  - agora-ac N1 (S5 review): from S5 the hub agrees on `task.transfer.v1` while only node boards take transfers (the shared board and
+    the probe answer `capability_missing`). The window offers **Hand on** by the board kind, never by the hub's agreement alone, and
+    shows the shared board's refusal as an unavailable action.
 - **S10 one-machine acceptance** (e2e, fake agents):
   - the leader's transfer is refused with no pushed commit, then succeeds after a commit;
   - replay, reused id and a stale revision;

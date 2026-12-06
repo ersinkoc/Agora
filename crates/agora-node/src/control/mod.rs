@@ -48,6 +48,7 @@ mod server;
 mod sessions;
 mod sign_in;
 mod team;
+mod transfer;
 
 pub(crate) use actions::preview_changed;
 use actions::*;

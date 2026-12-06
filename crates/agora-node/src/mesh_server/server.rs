@@ -1466,6 +1466,218 @@ impl MeshServer {
         Ok(result)
     }
 
+    /// ADR-0156 slice 3 (t-3205 S5): hands card `t.task` of this node's own board of `t.project` on to `t.target` at its holder's
+    /// checkpoint, as one store commit: the holder's claim ends, the target claims it, and the card keeps the transfer's record and
+    /// receipt. Before anything moves:
+    /// - a transfer id seen with this same request replays its first result, and with another is `task.transfer_reused`;
+    /// - the claim revision must be the card's (`protocol.invalid_message field=claim_revision`);
+    /// - the holder's checkpoint must be current (`task.checkpoint_missing`), and the holder agent must hold no live lease in the project
+    ///   (`task.leases_held`);
+    /// - `reach` looks the checkpoint up in the target's checkout (git, so outside the board lock); the card is read again under the lock
+    ///   and must not have changed meanwhile.
+    ///
+    /// The answer carries the prompt for the target (its checkpoint in its own untrusted block) and the claim's anchor, for the caller to
+    /// deliver as a dispatch is delivered.
+    pub(crate) fn transfer_bound(
+        &self,
+        t: &BoundTransfer<'_>,
+        reach: impl FnOnce(
+            &agora_core::task_transfer::TaskCheckpoint,
+        ) -> Result<(), agora_protocol::Error>,
+    ) -> Result<TransferDone, agora_protocol::Error> {
+        use agora_core::task_transfer::{Receipt, TransferRequest};
+        use agora_protocol::{Error, ErrorCode};
+        let project = agora_core::fold_project_id(t.project);
+        let project = project.as_ref();
+        if t.id == [0; 16] {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "transfer_id"));
+        }
+        {
+            let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            if m.agent_info(t.target).is_none_or(|a| a.project != project) {
+                return Err(agora_mesh::broker::MeshError::RecipientUnknown(
+                    t.target.as_str().to_string(),
+                )
+                .to_error(&m.limits()));
+            }
+            if !m.durable_board(project) {
+                return Err(board_unavailable(project));
+            }
+        }
+        let request = TransferRequest {
+            task_id: t.task.to_owned(),
+            claim_revision: t.claim_revision,
+            target: t.target_identity.clone(),
+            target_run: t.target_run,
+        };
+        // Everything a transfer needs, read under the board lock; `None` once it is a replay.
+        let ready =
+            |boards: &local_board::LocalBoards| -> Result<Result<Ready, TransferDone>, Error> {
+                let view = boards.transfer_view(project, t.task)?;
+                match view.receipts.lookup(&t.id, &request) {
+                    Receipt::Replay(outcome) => {
+                        return Ok(Err(TransferDone {
+                            claim_revision: outcome.claim_revision,
+                            replayed: true,
+                            checkpoint: None,
+                            holder: None,
+                            prompt: String::new(),
+                            anchor: None,
+                        }))
+                    }
+                    Receipt::Reused => {
+                        return Err(
+                            Error::new(ErrorCode::TaskTransferReused).with("task_id", t.task)
+                        )
+                    }
+                    Receipt::New => {}
+                }
+                let (Some(holder), Some(revision)) = (view.holder, view.claim_revision) else {
+                    return Err(Error::new(ErrorCode::ProtocolInvalidMessage)
+                        .with("field", "claim_revision"));
+                };
+                if revision != t.claim_revision {
+                    return Err(Error::new(ErrorCode::ProtocolInvalidMessage)
+                        .with("field", "claim_revision"));
+                }
+                if holder == *t.target {
+                    return Err(agora_mesh::broker::MeshError::RecipientUnknown(
+                        t.target.as_str().to_string(),
+                    )
+                    .to_error(&agora_mesh::broker::Limits::default()));
+                }
+                let checkpoint = view
+                    .checkpoint
+                    .filter(|c| c.is_current(revision, &holder))
+                    .ok_or_else(|| {
+                        Error::new(ErrorCode::TaskCheckpointMissing).with("task_id", t.task)
+                    })?;
+                let held: Vec<String> = self
+                    .mesh
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .live_leases(project, t.now_ms)
+                    .into_iter()
+                    .filter(|(_, by, _)| *by == holder)
+                    .map(|(path, _, _)| path)
+                    .collect();
+                if !held.is_empty() {
+                    let mut paths = held.join(", ");
+                    paths.truncate(paths.floor_char_boundary(512));
+                    return Err(Error::new(ErrorCode::TaskLeasesHeld)
+                        .with("task_id", t.task)
+                        .with("paths", paths.as_str()));
+                }
+                Ok(Ok(Ready { holder, checkpoint }))
+            };
+        let first = {
+            let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let boards = boards.as_ref().ok_or_else(|| board_unavailable(project))?;
+            match ready(boards)? {
+                Ok(ready) => ready,
+                Err(replayed) => return Ok(replayed),
+            }
+        };
+        reach(&first.checkpoint)?;
+        let anchor = self.take_next.capture_task_anchor(t.target, project);
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let boards = boards.as_mut().ok_or_else(|| board_unavailable(project))?;
+        let again = match ready(boards)? {
+            Ok(ready) => ready,
+            Err(replayed) => return Ok(replayed),
+        };
+        // The card moved on while its checkpoint was looked up: the caller reads it again.
+        if again.holder != first.holder || again.checkpoint != first.checkpoint {
+            return Err(
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "claim_revision")
+            );
+        }
+        let anchor = anchor.filter(|a| self.take_next.task_anchor_is_current(t.target, a));
+        let edit = local_board::AnchorEdit::Transfer {
+            task: t.task.to_owned(),
+            owner: t.target.clone(),
+            anchor,
+            stamp: Box::new(local_board::TransferStamp {
+                by: t.by.clone(),
+                for_owner: t.for_owner.clone(),
+                from: again.holder.clone(),
+                at_ms: t.now_ms,
+                id: t.id,
+                request,
+            }),
+        };
+        let note = checkpoint_note(&again.checkpoint);
+        let limits = self.mesh.lock().unwrap_or_else(|e| e.into_inner()).limits();
+        // agora-ac F2: the card was claimed, so the anchor on it is the holder's take-next anchor. A transfer given back restores
+        // none: the open card must not steer work back to the agent just told to stop.
+        let (revision, _) = boards.previous_assignment(t.task);
+        // agora-ac N2: a lease the holder takes between the check above and this commit survives the move. That gap is small, the
+        // lease expires, and it is the dispatch path's order.
+        let prompt = boards.mutate_with_anchor(&self.mesh, project, Some(&edit), |m| {
+            m.dispatch_transfer(
+                project,
+                &again.holder,
+                t.target,
+                t.task,
+                &note,
+                t.same_checkout,
+            )
+            .map_err(|e| e.to_error(&limits))
+        })?;
+        Ok(TransferDone {
+            claim_revision: revision,
+            replayed: false,
+            checkpoint: Some(again.checkpoint),
+            holder: Some(again.holder),
+            prompt,
+            anchor: Some(crate::task_dispatch::DispatchAnchor {
+                project: project.to_owned(),
+                revision,
+                previous: None,
+            }),
+        })
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S5): card `task` of this node's own board as a transfer starts from: its holder now, and the claim
+    /// revision a transfer id already answered with this request (a replay, which moves nothing).
+    pub(crate) fn transfer_preview(
+        &self,
+        t: &BoundTransfer<'_>,
+    ) -> Result<(Option<AgentId>, Option<u64>), agora_protocol::Error> {
+        use agora_core::task_transfer::{Receipt, TransferRequest};
+        let project = agora_core::fold_project_id(t.project);
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let boards = boards
+            .as_ref()
+            .ok_or_else(|| board_unavailable(project.as_ref()))?;
+        let view = boards.transfer_view(project.as_ref(), t.task)?;
+        let request = TransferRequest {
+            task_id: t.task.to_owned(),
+            claim_revision: t.claim_revision,
+            target: t.target_identity.clone(),
+            target_run: t.target_run,
+        };
+        let replayed = match view.receipts.lookup(&t.id, &request) {
+            Receipt::Replay(outcome) => Some(outcome.claim_revision),
+            Receipt::Reused => {
+                return Err(agora_protocol::Error::new(
+                    agora_protocol::ErrorCode::TaskTransferReused,
+                )
+                .with("task_id", t.task))
+            }
+            Receipt::New => None,
+        };
+        Ok((view.holder, replayed))
+    }
+
+    /// ADR-0156 slice 3 (agora-ac P2): the fixed notice to the agent a transfer took a task from.
+    pub(crate) fn notify_task_moved(&self, to: &AgentId, task: &str, now_ms: u64) {
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .task_moved_notice(to, task, now_ms);
+    }
+
     pub(crate) fn dispatch_claim_at(
         &self,
         project: &str,
@@ -2111,6 +2323,56 @@ fn flush_inboxes(mesh: &Mutex<Mesh>, store: &Mutex<Option<crate::inbox_store::In
         panic!("a crash between the mark and the inbox");
     }
     s.write(got);
+}
+
+/// ADR-0156 slice 3 (t-3205 S5): a transfer on this node's own board, as its caller checked it (the target's identity and live run are
+/// the caller's to prove, from the supervisor and the ledger).
+pub(crate) struct BoundTransfer<'a> {
+    pub(crate) project: &'a str,
+    pub(crate) task: &'a str,
+    pub(crate) id: [u8; 16],
+    pub(crate) claim_revision: u64,
+    pub(crate) target: &'a AgentId,
+    pub(crate) target_identity: agora_core::team::AgentIdentity,
+    pub(crate) target_run: agora_core::RunId,
+    /// `owner`, or `leader:<agent>`.
+    pub(crate) by: String,
+    /// The owner's user id a leader acted for; empty for the owner's own transfer.
+    pub(crate) for_owner: String,
+    pub(crate) now_ms: u64,
+    /// The target works in the holder's checkout (its prompt says the holder's uncommitted files are there).
+    pub(crate) same_checkout: bool,
+}
+
+/// What a transfer did. A replay carries only the first result's claim revision.
+pub(crate) struct TransferDone {
+    pub(crate) claim_revision: u64,
+    pub(crate) replayed: bool,
+    pub(crate) checkpoint: Option<agora_core::task_transfer::TaskCheckpoint>,
+    pub(crate) holder: Option<AgentId>,
+    pub(crate) prompt: String,
+    pub(crate) anchor: Option<crate::task_dispatch::DispatchAnchor>,
+}
+
+/// A transfer's reading of the card: who holds it and the checkpoint it is handed on at.
+struct Ready {
+    holder: AgentId,
+    checkpoint: agora_core::task_transfer::TaskCheckpoint,
+}
+
+/// The checkpoint as the target's prompt carries it: all of it the holder's words, put in its own untrusted block.
+fn checkpoint_note(c: &agora_core::task_transfer::TaskCheckpoint) -> String {
+    let mut note = format!("summary: {}\n", c.summary);
+    if !c.commits.is_empty() {
+        note.push_str(&format!("commits: {}\n", c.commits.join(" ")));
+    }
+    if !c.branch.is_empty() {
+        note.push_str(&format!("branch: {}\n", c.branch));
+    }
+    if !c.paths.is_empty() {
+        note.push_str(&format!("paths: {}\n", c.paths.join(" ")));
+    }
+    note
 }
 
 #[cfg(test)]

@@ -660,6 +660,18 @@ where
             .await?;
         return Ok(());
     }
+    // ADR-0156 slice 3 (t-3205 S5): the owner's transfer of a node board's card goes to that node, only one that agreed on
+    // `task.transfer.v1`.
+    if let Some(error) = crate::dispatch::transfer_target(
+        &mut req,
+        |node, capability| hub.router().has_capability(node, capability),
+        |project| hub.view().0.local_board_writers(project),
+    ) {
+        audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
+        conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
     // ADR-0156 slice 1 (t-2809): a quota group goes only to a machine that agreed on `usage.quota_routes.v1` (it offers it while its
     // own `quota.share_to_projects` is on); one that did not would refuse it all the same, but nothing is sent to it.
     if matches!(

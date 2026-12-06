@@ -762,6 +762,11 @@ node offers `team.v1` none of this is offered: no team tool is listed, `reviews`
   changed. Call team_role." Never the role's instructions. On the hub's shared board the hub sends it as a `MeshPost` from `hub/team`
   to the agent's machine, only while the hub's view shows that agent running under its first run; the node files such a post as that
   fixed notice whatever it says (t-3156). An older node shows it as a plain message from `hub/team`.
+- When the owner hands a task on to another agent at its holder's checkpoint (ADR-0156 slice 3, t-3205; a node's own board so far), the
+  old holder gets one fixed notice of kind `task`, with the task id as its only ref: "Task t-N was handed on to another agent at your
+  checkpoint: you no longer hold it. Stop working on it." Its later `task_checkpoint`, `task_complete`, `task_release` and `handoff` on
+  the task are refused, because it no longer holds the task. The target gets the task as a dispatch's prompt does, with the checkpoint
+  in its own fenced block tagged `untrusted-checkpoint`, after fixed lines saying that uncommitted work may remain on the source machine.
 - Review independence: a task created with `reviews` (a visible task of the same board) is never claimed by, given to or handed to an
   agent that held the reviewed task (claimed it, was given it or had it handed over); the call is refused with
   `task.reviewer_is_author` and nothing moves. A handoff does not wash the author out, and the agents that held the reviewed task when

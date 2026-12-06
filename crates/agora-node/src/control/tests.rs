@@ -296,8 +296,8 @@ mod idempotency_tests {
         }
     }
 
-    /// ADR-0156 slice 3 (t-3205 schema step): this node takes no transfer and no checkpoint probe yet: both are the missing capability
-    /// `task.transfer.v1`.
+    /// ADR-0156 slice 3 (t-3205 schema step; S5): a node with no board of its own takes no transfer, and no node takes a checkpoint probe
+    /// yet: both are the missing capability `task.transfer.v1`.
     #[test]
     fn a_transfer_and_a_checkpoint_probe_are_a_missing_capability_until_this_node_takes_them() {
         let dir = forget_dir("transfer-off");

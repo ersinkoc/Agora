@@ -39,6 +39,7 @@ use connection::*;
 pub(crate) use leases::LeaseRenewals;
 use leases::*;
 use replies::*;
+pub(crate) use server::BoundTransfer;
 
 /// How long an agent's board call waits for the hub before it is treated as unreachable.
 const BOARD_WAIT: Duration = Duration::from_secs(10);
@@ -1184,3 +1185,5 @@ mod hub_refusal_tests;
 mod team_tools_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transfer_tests;

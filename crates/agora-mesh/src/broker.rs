@@ -2431,6 +2431,86 @@ impl Mesh {
         ))
     }
 
+    /// ADR-0156 slice 3 (t-3205 S5): the board's writer hands task `id`, held by `from`, on to `target` at `from`'s checkpoint: the claim
+    /// ends and `target` claims it, in this one change, and the answer is the prompt that gives it ([`crate::dispatch::build_transfer_prompt`],
+    /// `note` the checkpoint). Every check of the transfer itself (revision, checkpoint, leases, the target's run) is the writer's, before.
+    pub fn dispatch_transfer(
+        &mut self,
+        project: &str,
+        from: &AgentId,
+        target: &AgentId,
+        id: &str,
+        note: &str,
+        same_checkout: bool,
+    ) -> Result<String, MeshError> {
+        if self.agents.get(target).is_none_or(|a| a.project != project) || target == from {
+            return Err(MeshError::RecipientUnknown(target.as_str().to_string()));
+        }
+        let held = self
+            .tasks
+            .get(&TaskId::new(id))
+            .ok_or_else(|| MeshError::TaskUnknown(id.into()))?;
+        // `task_release` ends the claim only when `from` holds it now.
+        if held.project != project || !self.task_release(from, id) {
+            return Err(MeshError::NotTaskOwner(id.into()));
+        }
+        self.task_claim(target, id)?;
+        let rec = self
+            .tasks
+            .get(&TaskId::new(id))
+            .ok_or_else(|| MeshError::TaskUnknown(id.into()))?;
+        Ok(crate::dispatch::build_transfer_prompt(
+            project,
+            id,
+            &rec.task.title,
+            &rec.detail,
+            note,
+            same_checkout,
+            self.limits.max_body_bytes,
+        ))
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S5, agora-ac P2): tells `to`, the agent that held task `task_id`, that it was handed on and that it holds
+    /// it no longer, with one fixed notice (the board's own task id, never anyone's words). Kind `task`, from the agent itself as the
+    /// broker knows it, as [`Self::team_notice`]. Whether it was put in the inbox.
+    pub fn task_moved_notice(&mut self, to: &AgentId, task_id: &str, now_ms: u64) -> bool {
+        let Some(info) = self.agents.get(to).cloned() else {
+            return false;
+        };
+        // The board's own ids only (`t-<n>`), so the notice carries nothing else.
+        let board_id = task_id.strip_prefix("t-").is_some_and(|n| {
+            !n.is_empty() && n.len() <= 20 && n.bytes().all(|b| b.is_ascii_digit())
+        });
+        if !self.message_ids_open() || !board_id {
+            return false;
+        }
+        let m = Message {
+            id: self.id("m"),
+            provenance: Provenance {
+                from: info.id.clone(),
+                kind: info.kind.clone(),
+                node: info.node.clone(),
+                project: info.project.clone(),
+            },
+            to: info.id.as_str().to_string(),
+            body: format!(
+                "Task {task_id} was handed on to another agent at your checkpoint: you no longer hold it. Stop working on it."
+            ),
+            refs: vec![task_id.to_owned()],
+            at_ms: now_ms,
+            reply_to: None,
+            kind: "task",
+            task_acceptance: None,
+            remote: None,
+        };
+        let inbox = self.inboxes.entry(info.id).or_default();
+        inbox.push_back(m);
+        while inbox.len() > self.limits.inbox_capacity {
+            inbox.pop_front();
+        }
+        true
+    }
+
     /// Give a dispatched task back (its prompt could not be sent): open again if `by` still holds it.
     pub fn task_release(&mut self, by: &AgentId, id: &str) -> bool {
         let tid = TaskId::new(id);

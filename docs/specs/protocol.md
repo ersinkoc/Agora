@@ -3143,10 +3143,20 @@ make it the only thing that gives a leader anything.
 
 ### A task handed on at a checkpoint (ADR-0156 slice 3, t-3205)
 
-Named in the schema step and offered by no side yet (capability `task.transfer.v1`): the hub answers `TaskTransfer` and a
-`TaskTakeBack` naming a node's board with `protocol.capability_missing` to its unscoped owner and `auth.forbidden` to members and
-viewers, and a client's `TaskCheckpointProbe` with `auth.forbidden` whatever its role (only the hub sends one, to a node); a node refuses `TaskTransfer` and `TaskCheckpointProbe` with `protocol.capability_missing`
-before any idempotency match. The build plan is `docs/reviews/2026-12-06-t3205-checkpoint-transfer-plan.md`.
+Capability `task.transfer.v1`, offered by the hub and by a node that writes a board of its own (S5). Built so far: the owner's
+`TaskTransfer` of a task on a node's own board, to an agent of that same node. The hub forwards it only to the node it names in
+`local_board_node_id`, from the unscoped owner (members and viewers get `auth.forbidden`), and refuses it before it leaves:
+`protocol.invalid_message` `field` `target_node` when the request is addressed elsewhere, `target` when the target agent is not that
+node's, `local_board_node_id` when the hub knows the project's node-local writers and that node is not one, and
+`protocol.capability_missing` when the node did not agree on `task.transfer.v1`. The hub still answers a `TaskTransfer` of the shared
+board and a `TaskTakeBack` naming a node's board with `protocol.capability_missing` to its unscoped owner and `auth.forbidden` to
+members and viewers. It answers a client's `TaskCheckpointProbe` with `auth.forbidden` whatever its role (only the hub sends one, to a
+node). A node refuses `TaskCheckpointProbe` with `protocol.capability_missing` before any idempotency match, and the same for a
+`TaskTransfer` of the shared board or one sent while it writes no board of its own. Its own board's transfer is refused with
+`board.unavailable` when `local_board_node_id` names another node. The node vouches only for its own facts: the target names this node;
+its ledger shows that agent with that first run in that project; and the supervisor runs it under `target_run_id` now, with a checkout
+(`protocol.invalid_message` `field` `target` or `target_run_id`). The build plan is
+`docs/reviews/2026-12-06-t3205-checkpoint-transfer-plan.md`.
 
 - **`TaskCheckpoint`**, the holder's record on its task at one claim revision: `summary` (its untrusted words, at most 2048 bytes),
   `commits` (full object names, 40 or 64 lowercase hex, at most 16), `branch` (a git branch name, at most 200 bytes), `paths`
@@ -3170,10 +3180,20 @@ before any idempotency match. The build plan is `docs/reviews/2026-12-06-t3205-c
   holder's uncommitted files are there too). The old holder gets a fixed notice that its claim ended; its later `task_checkpoint`,
   `task_complete`, `task_release` and `handoff` on the task are refused at the old revision. Answered with `CommandOk.task_transfer`
   (91), `TaskTransferResult { claim_revision, replayed, checkpoint }`. The same `transfer_id` with the same request (task, claim
-  revision, target and its run) answers the first result with `replayed`; with another request `task.transfer_reused`. A stale claim
+  revision, target and its run) answers the first result with `replayed` and no `checkpoint` (it went with the claim it was
+  written at), even after the task moved on; with another request `task.transfer_reused`. A stale claim
   revision is `protocol.invalid_message` `field` `claim_revision`; no checkpoint at it is `task.checkpoint_missing`; an unreachable one
   `task.checkpoint_unreachable` `missing`; held leases `task.leases_held` `paths`. Nothing is half moved. A writer keeps at most 16
-  receipts per task, durable before its answer.
+  receipts per task, durable before its answer. On a node's own board (S5) the writer is the target's node: it looks in the
+  target's checkout itself, read only, outside the board lock, then checks again under the lock that the card has not changed. The
+  check in the answer's `checkpoint` is that look, and nothing moves when the look fails or the card changed. The holder's checkpoint
+  goes with its claim. The move is one commit, and delivering the target's prompt follows it as a dispatch's delivery does. A prompt
+  that cannot be delivered gives the task back to the board, open and with no anchor: the answer is that delivery error, or, for a
+  paste that fails later, the board shows the task open. The checkpoint has gone with the holder's claim and `last_transfer` stays.
+  The transfer's receipt is dropped in that same commit, so a retry is refused at the claim revision
+  (`protocol.invalid_message` `field` `claim_revision`) and never replays a move the board no longer holds. A replay is answered
+  before the target's run is checked, so it also answers after that run ended. The store keeps `last_transfer` and the receipts with the card through later claims; a store with any of them is
+  written at version 4, and one that fails its checks when opened is dropped as a checkpoint is.
 - **`TaskCheckpointProbe`** (`CommandRequest` 200), hub to the target's node, never forwarded from a client: `project_id`, `checkpoint`, `agent_id` (an agent of that
   node, whose checkout is looked in). Answered with `CommandOk.task_checkpoint_check` (92).
 - **`TaskTakeBack.local_board_node_id`** (4): the owner's Take back of a task on a node's own board, at that board's assignment

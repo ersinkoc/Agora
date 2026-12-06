@@ -26,11 +26,11 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 #[cfg(test)]
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
-/// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0156 slice 3's `task.transfer.v1` leaves with
-/// t-3205's build steps (a node board's checkpoint, transfer and Take back; the hub's probe and transfer). Earlier: ADR-0156 slice 2's
-/// `usage.quota_view.v1` left with t-2155's build step, ADR-0155 slice 2's `team.leader_give.v1` with t-2128 S5a.
+/// Named by the protocol ahead of its writer, and offered by neither side yet. None now: ADR-0156 slice 3's `task.transfer.v1` left
+/// with t-3205 S5 (a node with local boards takes the owner's transfer of their cards), ADR-0156 slice 2's `usage.quota_view.v1` with
+/// t-2155's build step, ADR-0155 slice 2's `team.leader_give.v1` with t-2128 S5a.
 #[cfg(test)]
-const RESERVED_ON_BOTH_SIDES: &[&str] = &[agora_protocol::handshake::TASK_TRANSFER_V1];
+const RESERVED_ON_BOTH_SIDES: &[&str] = &[];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
 /// yet. None now: ADR-0156 slice 1's `usage.quota_routes.v1` is agreed on since t-2809 (it is in `HUB_CAPABILITIES`).
@@ -89,6 +89,10 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
     // ADR-0156 slice 2 (t-2155): the hub answers a project's quota view, a task's route advice and the owner's group words.
     agora_protocol::handshake::QUOTA_VIEW_V1,
+    // ADR-0156 slice 3 (t-3205 S5): the owner's transfer of a node board's card, forwarded to that node (`agora_hub::dispatch::
+    // transfer_target`). A node offers it while it has local boards (so not in `agora_node::uplink_client::CAPABILITIES`). The shared
+    // board's transfer and the hub's probe come later: until then the hub answers them `protocol.capability_missing`.
+    agora_protocol::handshake::TASK_TRANSFER_V1,
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::GITHUB_TRACKING_V1,
     agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1,
@@ -4601,6 +4605,15 @@ mod tests {
         let c = agora_protocol::handshake::TEAM_LEADER_GIVE_V1;
         assert!(HUB_CAPABILITIES.contains(&c));
         assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S5): the hub agrees on transfers, which a node offers while it has local boards.
+    #[test]
+    fn the_hub_agrees_on_transfers() {
+        let c = agora_protocol::handshake::TASK_TRANSFER_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
     /// ADR-0086 Amendment D: the hub agrees on the replica head with a standby that offers it; no node offers it.

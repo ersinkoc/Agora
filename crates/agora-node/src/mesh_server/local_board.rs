@@ -16,10 +16,13 @@ use serde::{Deserialize, Serialize};
 
 mod checkpoints;
 mod promotion;
+mod task_transfers;
 pub(super) mod teams;
 pub(super) use checkpoints::CheckpointWrite;
 use checkpoints::StoredCheckpoint;
 use promotion::Transfer;
+pub(super) use task_transfers::TransferStamp;
+use task_transfers::{StoredReceipt, StoredTransferRecord};
 #[cfg(test)]
 use teams::TeamWrite;
 use teams::{StoredHolders, StoredTeam};
@@ -35,8 +38,9 @@ const VERSION_2: u32 = 2;
 /// ADR-0155 slice 2 (t-2128): the store's version once a team holds the leader's grant. A node that reads only [`VERSION_2`] sets the
 /// store aside instead of reading the team without the grant it carries (and a release that reads it takes it back).
 const VERSION_3: u32 = 3;
-/// ADR-0156 slice 3 (t-3205): the store's version once a card holds its holder's checkpoint. A node that reads only [`VERSION_3`] sets
-/// the store aside instead of dropping the checkpoint (and a release that reads it takes it back). It keeps grants too.
+/// ADR-0156 slice 3 (t-3205): the store's version once a card holds its holder's checkpoint, its last transfer or a transfer receipt.
+/// A node that reads only [`VERSION_3`] sets the store aside instead of dropping them (and a release that reads it takes it back). It
+/// keeps grants too.
 const VERSION_4: u32 = 4;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TASKS: usize = 4096;
@@ -134,6 +138,21 @@ struct Row {
     /// ADR-0156 slice 3 (written only at [`VERSION_4`]): the holder's checkpoint, pinned to the claim (`assignment_revision`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     checkpoint: Option<StoredCheckpoint>,
+    /// ADR-0156 slice 3 (written only at [`VERSION_4`]): who handed this card on last, and the transfer ids it answered (at most
+    /// 16, newest last), kept through later claims so a retried transfer replays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_transfer: Option<StoredTransferRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transfer_receipts: Option<Vec<StoredReceipt>>,
+}
+
+impl Row {
+    /// Whether the row holds what only a [`VERSION_4`] store keeps.
+    fn has_transfer_state(&self) -> bool {
+        self.checkpoint.is_some()
+            || self.last_transfer.is_some()
+            || self.transfer_receipts.is_some()
+    }
 }
 
 pub(super) enum AnchorEdit {
@@ -145,6 +164,14 @@ pub(super) enum AnchorEdit {
     Restore {
         task: String,
         previous: Option<Vec<u8>>,
+    },
+    /// ADR-0156 slice 3 (t-3205 S5): the claim moved to `owner` by a transfer, as [`AnchorEdit::Assign`] does for a new claim, with
+    /// the transfer's record and receipt.
+    Transfer {
+        task: String,
+        owner: AgentId,
+        anchor: Option<TaskAnchor>,
+        stamp: Box<TransferStamp>,
     },
 }
 
@@ -243,8 +270,7 @@ impl Row {
                 .as_ref()
                 .and_then(|bytes| TaskAnchor::decode(bytes.as_slice()).ok()),
             checkpoint: self.checkpoint.as_ref().map(|c| c.public(writer)),
-            // ADR-0156 slice 3 (t-3205): kept from the transfer step (S5).
-            last_transfer: None,
+            last_transfer: self.last_transfer.as_ref().map(|t| t.public(writer)),
         }
     }
 
@@ -280,6 +306,8 @@ impl Row {
             holders: StoredHolders::from_holders(&task.holders),
             authors: StoredHolders::from_holders(&task.authors),
             checkpoint: None,
+            last_transfer: None,
+            transfer_receipts: None,
         }
     }
 
@@ -468,7 +496,7 @@ impl LocalBoards {
                     VERSION_2 => stored.review_off.is_subset(&stored.projects),
                     VERSION_3 => {
                         stored.review_off.is_subset(&stored.projects)
-                            && !stored.tasks.iter().any(|row| row.checkpoint.is_some())
+                            && !stored.tasks.iter().any(Row::has_transfer_state)
                     }
                     VERSION_4 => stored.review_off.is_subset(&stored.projects),
                     _ => false,
@@ -498,6 +526,9 @@ impl LocalBoards {
                     {
                         row.checkpoint = None;
                     }
+                    // So is a transfer record or a receipt list this release would not have written: a receipt only makes a retry
+                    // replay, and a retry without it is refused at the claim revision that moved on.
+                    task_transfers::keep_valid(row);
                 }
                 let mut tasks = Self::validated_tasks(
                     stored.next,
@@ -755,6 +786,9 @@ impl LocalBoards {
         }
         let before = self.committed_rows.get(&row.id);
         if let Some(before) = before {
+            // A card's last transfer and its receipts outlive its claims.
+            row.last_transfer.clone_from(&before.last_transfer);
+            row.transfer_receipts.clone_from(&before.transfer_receipts);
             let same_assignment = row.owner == before.owner && row.state == before.state;
             let review_transition = matches!(
                 (before.state, row.state),
@@ -771,17 +805,28 @@ impl LocalBoards {
                 row.checkpoint.clone_from(&before.checkpoint);
             }
         }
-        match edit {
+        let (assign, stamp) = match edit {
             Some(AnchorEdit::Assign {
                 task,
                 owner,
                 anchor,
-            }) if *task == row.id
-                && matches!(row.state, State::Claimed)
-                && row.owner.as_deref() == Some(owner.as_str())
-                && !before.is_some_and(|before| {
-                    before.state == row.state && before.owner == row.owner
-                }) =>
+            }) => (Some((task, owner, anchor)), None),
+            Some(AnchorEdit::Transfer {
+                task,
+                owner,
+                anchor,
+                stamp,
+            }) => (Some((task, owner, anchor)), Some(stamp)),
+            _ => (None, None),
+        };
+        match (assign, edit) {
+            (Some((task, owner, anchor)), _)
+                if *task == row.id
+                    && matches!(row.state, State::Claimed)
+                    && row.owner.as_deref() == Some(owner.as_str())
+                    && !before.is_some_and(|before| {
+                        before.state == row.state && before.owner == row.owner
+                    }) =>
             {
                 row.anchor = anchor
                     .as_ref()
@@ -789,11 +834,19 @@ impl LocalBoards {
                     .map(Message::encode_to_vec)
                     .filter(|bytes| valid_anchor(&self.node, bytes));
                 row.assignment_revision = Some(self.revision.saturating_add(1));
+                if let Some(stamp) = stamp {
+                    task_transfers::stamp(&mut row, stamp, self.revision.saturating_add(1));
+                }
             }
-            Some(AnchorEdit::Restore { task, previous })
+            (_, Some(AnchorEdit::Restore { task, previous }))
                 if *task == row.id && matches!(row.state, State::Open) =>
             {
                 row.anchor.clone_from(previous);
+                // agora-ac F1: a transfer whose claim is given back no longer stands. A retry is refused at the claim revision instead
+                // of replaying a move the board no longer holds; its record stays as history.
+                if let Some(given_back) = before.and_then(|b| b.assignment_revision) {
+                    task_transfers::drop_receipt(&mut row, given_back);
+                }
                 row.assignment_revision = None;
             }
             _ => {}
@@ -974,7 +1027,7 @@ impl LocalBoards {
     fn store_version(&self, rows: &[Row]) -> u32 {
         // With the team writer on, every write says version 2, so a version 1 store on disk only ever means one written before the
         // switch (whose cards' holders are unknown), never a board whose cards nobody held yet.
-        if rows.iter().any(|row| row.checkpoint.is_some()) {
+        if rows.iter().any(Row::has_transfer_state) {
             VERSION_4
         } else if teams::any_grant(&self.teams) {
             VERSION_3

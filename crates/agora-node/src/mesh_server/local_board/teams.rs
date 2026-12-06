@@ -321,12 +321,12 @@ pub(in crate::mesh_server) fn id_ok(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_ID && !id.chars().any(char::is_control)
 }
 
-fn hex(bytes: &[u8; 16]) -> String {
+pub(super) fn hex(bytes: &[u8; 16]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A run id as [`hex`] writes it: exactly 32 lowercase hex digits.
-fn run(text: &str) -> Option<RunId> {
+pub(super) fn run(text: &str) -> Option<RunId> {
     if text.len() != 32 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return None;
     }

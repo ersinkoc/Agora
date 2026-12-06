@@ -101,6 +101,21 @@ pub(super) fn task_dispatch_as(
     d: &v1::TaskDispatch,
     leader: Option<crate::task_dispatch::LeaderTag>,
 ) -> Result<v1::CommandOk, Error> {
+    task_dispatch_claiming(ctx, d, leader, None)
+}
+
+/// A claim made by its caller, for the agent (`&AgentId`) in its project (`&str`), instead of the board's: ADR-0156 slice 3's
+/// transfer moves the card and builds the prompt itself, and is then delivered as any dispatch is.
+pub(super) type ClaimWith<'a> =
+    &'a mut dyn FnMut(&str, &AgentId) -> Result<crate::mesh_server::DispatchClaim, Error>;
+
+/// [`task_dispatch_as`], with the claim made by `claim_with` when given.
+pub(super) fn task_dispatch_claiming(
+    ctx: &ControlContext,
+    d: &v1::TaskDispatch,
+    leader: Option<crate::task_dispatch::LeaderTag>,
+    claim_with: Option<ClaimWith<'_>>,
+) -> Result<v1::CommandOk, Error> {
     use crate::task_dispatch::{Given, Held, Slot};
     // ADR-0095 Amendment A (t-2315): a dispatch bound to a node-local board's writer gives only that board's card: the writer must be
     // this node, and the claim is made on its own writable board or not at all (never resolved against the project's current board,
@@ -158,9 +173,10 @@ pub(super) fn task_dispatch_as(
         .then_some(run)
         .flatten()
         .map(|run| (d.dispatch_ref.as_slice(), run));
-    let claimed = match bound {
-        Some(writer) => mesh.dispatch_claim_bound(&project, &id, &d.task_id, writer),
-        None => mesh.dispatch_claim_at(
+    let claimed = match (claim_with, bound) {
+        (Some(claim), _) => claim(&project, &id),
+        (None, Some(writer)) => mesh.dispatch_claim_bound(&project, &id, &d.task_id, writer),
+        (None, None) => mesh.dispatch_claim_at(
             &project,
             &id,
             &d.task_id,
