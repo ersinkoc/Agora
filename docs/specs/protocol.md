@@ -2052,7 +2052,14 @@ ADR-0091's `AgentQuotaObserved` and its rules above are unchanged.
 - **The notice** (decision 8): a hub `MeshPost` with `origin` `hub` and `from_agent` `quota`, which the node's broker files with the
   kind `quota_changed`. Over the hub link only the hub names `hub` as origin (it writes `origin` on every post a node sends, and no
   machine is named `hub`), and a node takes a `MeshPost` only over its hub link: its local control socket refuses one
-  (`protocol.capability_missing`, `mesh.post.local`, t-3086). Like any message it is information and grants nothing.
+  (`protocol.capability_missing`, `mesh.post.local`, t-3086). Like any message it is information and grants nothing. Sent by the
+  hub's tick (t-2155, every minute, `Hub::quota_notice_tick`): for each project that shares its plan limits, every allowed route per
+  kind (an unread one as `unknown`) goes through `quota_notices::Tracker`; a change of state, or of level while fresh, is told at
+  most once per route every five minutes, a flip back inside them sends nothing, and the first look after the hub starts (or the
+  project turns sharing on) only learns, so a change made while the hub was down is not told (agents see it with `quota_status`).
+  It goes to the agents that hold a claimed task of the project (on the shared board or a machine's own local board) and run on that
+  route, and to the project's leaders, each on a node that agreed `usage.quota_view.v1`. The body is JSON: `route`, `kind`,
+  `window` (the deciding reading's), `state`, `level`, `reason`, `resets_at_ms`; no percent, no account.
 - **The hub answers them** (t-2155, `hub/quota_view.rs`), with `protocol.invalid_message` for a project or task id no project or task
   has and `task.not_found` for a task its board lacks; none names a machine (`TargetNotAllowed`). Every window is offered
   `usage.quota_view.v1`. A machine shares while its current link agreed `usage.quota_routes.v1`; one not connected keeps its rows until

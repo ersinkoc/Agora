@@ -535,6 +535,225 @@ impl Hub {
     }
 }
 
+/// The notice's words for a route's state (decision 8): state, level while fresh, reason while unknown.
+fn seen_of(r: &RouteState) -> crate::quota_notices::Seen {
+    let from = &r.from;
+    let (state, reason) = match from.state {
+        State::Fresh => ("fresh", ""),
+        State::Exhausted => ("exhausted", ""),
+        State::Reset => ("reset", ""),
+        State::Aged => ("unknown", "aged"),
+        State::Invalid => ("unknown", "invalid"),
+        State::NeverObserved => ("unknown", "never_observed"),
+    };
+    let level = match (from.state, from.level.as_str()) {
+        (State::Fresh, "ok") => "ok",
+        (State::Fresh, "low") => "low",
+        (State::Fresh, "critical") => "critical",
+        _ => "",
+    };
+    crate::quota_notices::Seen {
+        state,
+        level,
+        reason,
+        resets_at_ms: from.resets_at_ms,
+    }
+}
+
+impl Hub {
+    /// ADR-0156 decision 8 (t-2155): one look at every project that shares its plan limits; each route whose state or level changed
+    /// ([`crate::quota_notices::Tracker`]) is told, as a hub `MeshPost` (origin `hub`, from `quota`), to the agents that hold a
+    /// claimed task of the project and run on that route, and to the project's leaders, each on a node that agreed
+    /// `usage.quota_view.v1`. Keyed per route and kind, the deciding window named in the notice. Returns how many were sent.
+    pub(crate) fn quota_notice_tick(
+        &self,
+        tracker: &mut crate::quota_notices::Tracker,
+        now_ms: u64,
+    ) -> usize {
+        let Ok(projects) = self.store().settings_with_prefix_keyed("quota.project.") else {
+            return 0;
+        };
+        // The projects that share, decoded first: with none, the view is never copied (agora-ac's nit).
+        let projects: Vec<(String, agora_protocol::v1::ProjectQuotaSettings)> = projects
+            .into_iter()
+            .filter_map(|(key, bytes)| {
+                let project = key.strip_prefix("quota.project.")?.to_string();
+                let settings =
+                    <agora_protocol::v1::ProjectQuotaSettings as prost::Message>::decode(
+                        bytes.as_slice(),
+                    )
+                    .ok()?;
+                settings.share.then_some((project, settings))
+            })
+            .collect();
+        if projects.is_empty() {
+            tracker.keep_only(&BTreeSet::new());
+            return 0;
+        }
+        let (view, _) = self.view();
+        let view = view.shown().into_owned();
+        let words_of = |node: &str| self.quota_words_of(node);
+        let share = |node: &str| self.quota_share_of(node);
+        let mut sharing = BTreeSet::new();
+        let mut sent = 0;
+        for (project, settings) in &projects {
+            let project = project.as_str();
+            sharing.insert(project.to_string());
+            let settings = agora_protocol::v1::ProjectQuotaSettings {
+                project_id: project.to_string(),
+                ..settings.clone()
+            };
+            let rows = crate::quota_view::project_rows(
+                &view, project, &settings, &words_of, &share, now_ms,
+            );
+            let words: BTreeMap<String, Machine> =
+                crate::quota_view::project_machines(&view, project)
+                    .into_iter()
+                    .filter(|node| share(node) != Share::Off)
+                    .map(|node| {
+                        let kept = words_of(&node);
+                        (node, kept)
+                    })
+                    .collect();
+            // Every route the project allows, an unread one as unknown (agora-ac's P1 on the tracker).
+            let key_of = |route: &str, kind: &str| crate::quota_notices::Key {
+                project: project.to_string(),
+                route: route.to_string(),
+                kind: kind.to_string(),
+                window: String::new(),
+            };
+            let mut now: BTreeMap<crate::quota_notices::Key, crate::quota_notices::Seen> =
+                BTreeMap::new();
+            let mut windows: BTreeMap<crate::quota_notices::Key, String> = BTreeMap::new();
+            for r in crate::quota_view::combine(&rows.rows) {
+                let k = key_of(&r.route, &r.kind);
+                windows.insert(k.clone(), r.from.window.clone());
+                now.insert(k, seen_of(&r));
+            }
+            for route in &rows.never_observed {
+                let mut kinds: BTreeSet<String> = words
+                    .values()
+                    .flat_map(|m| {
+                        m.groups()
+                            .filter(|(_, g)| g == route)
+                            .map(|(k, _)| k.to_string())
+                    })
+                    .collect();
+                if let Some((_, kind)) = route.split_once('/') {
+                    kinds.insert(kind.to_string());
+                }
+                if kinds.is_empty() {
+                    kinds.insert(String::new());
+                }
+                for kind in kinds {
+                    now.entry(key_of(route, &kind))
+                        .or_insert(crate::quota_notices::Seen {
+                            state: "unknown",
+                            level: "",
+                            reason: "never_observed",
+                            resets_at_ms: 0,
+                        });
+                }
+            }
+            let due = tracker.tick(project, &now, now_ms);
+            if due.is_empty() {
+                continue;
+            }
+            // The holders of the project's claimed tasks (shared board, and each machine's own local board), and its leaders.
+            let prefix = format!("{project}/");
+            let mut holders: BTreeSet<String> = view
+                .tasks
+                .iter()
+                .filter(|(k, t)| k.starts_with(&prefix) && !t.done && !t.owner.is_empty())
+                .map(|(_, t)| t.owner.clone())
+                .collect();
+            for ((_, p), board) in view.local_boards.iter() {
+                if p == project {
+                    holders.extend(
+                        board
+                            .tasks
+                            .values()
+                            .filter(|row| !row.done && !row.claimed_by_agent_id.is_empty())
+                            .map(|row| row.claimed_by_agent_id.clone()),
+                    );
+                }
+            }
+            let leaders: BTreeSet<String> = view
+                .teams
+                .iter()
+                .filter(|((_, p), _)| p == project)
+                .flat_map(|(_, team)| {
+                    team.members
+                        .iter()
+                        .filter(|(_, (role, _))| {
+                            *role == agora_protocol::v1::TeamRole::Leader as i32
+                        })
+                        .map(|((node, agent, _), _)| format!("{node}/{agent}"))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            for (key, seen) in due {
+                let on_route = |agent: &AgentView| {
+                    agent.kind == key.kind
+                        && words.get(&agent.node_id).is_some_and(|m| {
+                            m.group_of(&agent.kind, &agent.account_id).map_or_else(
+                                || format!("{}/{}", agent.node_id, agent.kind),
+                                str::to_string,
+                            ) == key.route
+                        })
+                };
+                let to: BTreeSet<&String> = holders
+                    .iter()
+                    .filter(|h| {
+                        view.agents
+                            .get(*h)
+                            .is_some_and(|a| a.running && on_route(a))
+                    })
+                    .chain(
+                        leaders
+                            .iter()
+                            .filter(|l| view.agents.get(*l).is_some_and(|a| a.running)),
+                    )
+                    .collect();
+                let body = serde_json::json!({
+                    "route": key.route, "kind": key.kind, "window": windows.get(&key).cloned().unwrap_or_default(),
+                    "state": seen.state, "level": seen.level, "reason": seen.reason, "resets_at_ms": seen.resets_at_ms,
+                })
+                .to_string();
+                for agent in to {
+                    let Some((node, local)) = agent.split_once('/') else {
+                        continue;
+                    };
+                    if !self
+                        .router()
+                        .has_capability(node, agora_protocol::handshake::QUOTA_VIEW_V1)
+                    {
+                        continue;
+                    }
+                    let post = agora_protocol::v1::CommandRequest {
+                        command: Some(agora_protocol::v1::command_request::Command::MeshPost(
+                            agora_protocol::v1::MeshPost {
+                                to: local.to_string(),
+                                body: body.clone(),
+                                origin: crate::ca::RESERVED_HUB_ID.to_string(),
+                                from_agent: "quota".to_string(),
+                                ..Default::default()
+                            },
+                        )),
+                        ..Default::default()
+                    };
+                    // Best effort, like the board's notices: a node that is gone does not get its copy.
+                    if self.router().send(node, post).is_ok() {
+                        sent += 1;
+                    }
+                }
+            }
+        }
+        tracker.keep_only(&sharing);
+        sent
+    }
+}
+
 /// The board a task of `project` is on, as an agent of `node` names it by its id alone: the shared board's when it holds it, else
 /// `node`'s own local board; empty (the shared board) otherwise, which the advice answers `task.not_found`. Never another machine's
 /// local board: that board is its machine's own until it is handed over, and its holders and leased paths are not the agent's to read
@@ -639,6 +858,20 @@ mod tests {
                 observed_at_ms: now - 1_000,
                 attribution: "run".into(),
                 source: "statusline".into(),
+                ..Default::default()
+            }),
+            // agent-1 holds t-1 on n1's own board.
+            Body::LocalTaskBoardChanged(agora_protocol::v1::LocalTaskBoardChanged {
+                project_id: P.into(),
+                revision: 1,
+                task: Some(agora_protocol::v1::local_task_board_changed::Task::Upsert(
+                    agora_protocol::v1::LocalTaskBoardRow {
+                        task_id: "t-1".into(),
+                        title: "t".into(),
+                        claimed_by_agent_id: "n1/agent-1".into(),
+                        ..Default::default()
+                    },
+                )),
                 ..Default::default()
             }),
         ];
@@ -911,5 +1144,51 @@ mod tests {
             "",
             "never another machine's"
         );
+    }
+
+    /// Decision 8: a route's change is told to the agent that holds a claimed task on it, once; the first look only learns.
+    #[test]
+    fn a_routes_change_is_told_to_its_holder_once() {
+        let hub = hub(true);
+        let caps = vec![
+            agora_protocol::handshake::QUOTA_VIEW_V1.to_string(),
+            agora_protocol::handshake::QUOTA_ROUTES_V1.to_string(),
+        ];
+        let (_link, mut rx) = hub.router().register_with_capabilities("n1", caps);
+        let mut tracker = crate::quota_notices::Tracker::default();
+        let now = now_ms();
+        assert_eq!(
+            hub.quota_notice_tick(&mut tracker, now),
+            0,
+            "the first look only learns"
+        );
+        assert!(rx.try_recv().is_err());
+        // Two hours on, the reading's reset time has passed: critical -> reset.
+        let later = now + 2 * 3_600_000;
+        assert_eq!(hub.quota_notice_tick(&mut tracker, later), 1);
+        let Ok(crate::router::ToNode::Command { request, .. }) = rx.try_recv() else {
+            panic!("no notice");
+        };
+        let Some(agora_protocol::v1::command_request::Command::MeshPost(post)) = request.command
+        else {
+            panic!("not a post");
+        };
+        assert_eq!(
+            (
+                post.to.as_str(),
+                post.origin.as_str(),
+                post.from_agent.as_str()
+            ),
+            ("agent-1", "hub", "quota")
+        );
+        let body: serde_json::Value = serde_json::from_str(&post.body).unwrap();
+        assert_eq!(
+            (body["route"].as_str(), body["state"].as_str()),
+            (Some("team-max"), Some("reset"))
+        );
+        assert!(!post.body.contains("acct-") && !post.body.contains("percent"));
+        // The same state a minute later: nothing.
+        assert_eq!(hub.quota_notice_tick(&mut tracker, later + 60_000), 0);
+        assert!(rx.try_recv().is_err());
     }
 }

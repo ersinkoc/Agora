@@ -95,9 +95,15 @@ impl Tracker {
         due
     }
 
-    /// Forgets every route of `project` (it stopped sharing).
+    /// Forgets every route of `project` (it stopped sharing); the hub's tick uses [`Self::keep_only`].
+    #[cfg(test)]
     pub(crate) fn forget(&mut self, project: &str) {
         self.told.retain(|k, _| k.project != project);
+    }
+
+    /// Forgets every project not in `sharing` (each stopped sharing, or its settings went).
+    pub(crate) fn keep_only(&mut self, sharing: &std::collections::BTreeSet<String>) {
+        self.told.retain(|k, _| sharing.contains(&k.project));
     }
 }
 

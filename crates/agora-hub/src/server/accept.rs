@@ -519,7 +519,29 @@ pub(super) async fn run_with(
         () = refresh_review_projects(&state.hub) => {}
         () = promote_local_boards(&state.hub) => {}
         () = flush_audit_rollups(Arc::clone(&state.hub)) => {}
+        () = send_quota_notices(Arc::clone(&state.hub)) => {}
         () = accept_connections(listener, Arc::clone(&state), tls) => {}
+    }
+}
+
+/// ADR-0156 decision 8 (t-2155): every minute, the projects that share their plan limits are looked at, and a route whose state or
+/// level changed is told to the agents it concerns (`Hub::quota_notice_tick`), off the runtime's threads (it reads the store).
+pub(super) async fn send_quota_notices(hub: Arc<Hub>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(60));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut tracker = Some(crate::quota_notices::Tracker::default());
+    loop {
+        tick.tick().await;
+        let (Some(mut t), hub) = (tracker.take(), Arc::clone(&hub)) else {
+            continue;
+        };
+        tracker = tokio::task::spawn_blocking(move || {
+            hub.quota_notice_tick(&mut t, now_ms());
+            t
+        })
+        .await
+        .ok()
+        .or_else(|| Some(crate::quota_notices::Tracker::default()));
     }
 }
 
