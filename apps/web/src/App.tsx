@@ -130,6 +130,7 @@ import { rememberProjectStart } from './net/projectStart';
 import { sidebarProjects } from './net/sidebarProjects';
 import { visible } from './net/hidden';
 import { useProjectList } from './net/projectList';
+import { TRANSFER_TARGET_CAPABILITIES } from './net/taskTransfer';
 import { TEAM_CAPABILITY } from './net/team';
 import { grantOffered, moveOnQuotaOffered, signGrant as signTeamGrant, type GrantRequest } from './net/teamGrant';
 
@@ -857,6 +858,7 @@ export function App() {
     return {
       agents, online: new Set(list.filter((m) => m.online).map((m) => m.id)),
       replacementNodes: new Set(list.filter(m => m.capabilities?.includes(BOARD_HISTORY_CAPABILITY) && m.capabilities.includes('task.dispatch_ref.v1')).map(m => m.id)),
+      transferNodes: new Set(list.filter(m => m.online && TRANSFER_TARGET_CAPABILITIES.every(c => m.capabilities?.includes(c))).map(m => m.id)),
       machines: list.map((m) => ({ id: m.id, name: m.name })), send: (agent, task) => giveTask(api.command, agent, task),
       start: {
         projects: projectChoices(live), machines: list, trust: device ? { id: device.id, key: device.publicKeyHex } : undefined,

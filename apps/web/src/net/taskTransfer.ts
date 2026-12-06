@@ -1,35 +1,43 @@
 // ADR-0156 slice 3 (t-3205 S9), the window's side of handing a task on at its holder's checkpoint (`TaskTransfer`, capability
 // `task.transfer.v1`, which the hub lists for the owner of the whole hub only). Which board takes it is the board's to say: a machine's own
-// board from S5, the shared board later. So the window offers **Hand on at checkpoint…** by the card's board, never by the hub's word
-// alone, and shows the shared board's action as unavailable (agora-ac N1). Pure: the node and the hub check everything again.
+// board from S5; the shared board once the hub also lists `task.transfer.shared.v1` (S8b, t-3571). So the window offers **Hand on at
+// checkpoint…** by the card's board, never by the hub's word alone, and shows the shared board's action as unavailable on a hub without
+// it (agora-ac N1). Pure: the node and the hub check everything again.
 import type { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { fromHex } from './devices';
 import { refusalKey } from './refusal';
 
 export const TASK_TRANSFER_CAPABILITY = 'task.transfer.v1';
+/** The hub takes a hand-on of a task on the shared board (S8b). */
+export const TASK_TRANSFER_SHARED_CAPABILITY = 'task.transfer.shared.v1';
+/** What a target's machine must offer for the hub to hand a shared task on to one of its agents (the hub names the first one missing). */
+export const TRANSFER_TARGET_CAPABILITIES = ['task.transfer.v1', 'task.dispatch', 'task.dispatch_ref.v1', 'board.history.v1'] as const;
 
 export type Checkpoint = agora.v1.TaskCheckpoint.$Properties;
 export type TransferRecord = agora.v1.TaskTransferRecord.$Properties;
 export type TransferRequest = agora.v1.TaskTransfer.$Properties;
 export type TransferResult = agora.v1.TaskTransferResult.$Properties;
 
-/** Where a card's hand-on stands: offered on a machine's own board, not yet on the shared board, or not at all (no checkpoint, not
- *  held, not the owner). */
+/** Where a card's hand-on stands: offered (a machine's own board, or the shared board on a hub that takes it), not yet on the shared
+ *  board of a hub that does not, or not at all (no checkpoint, not held, not the owner). */
 export type HandOn = 'offer' | 'shared-not-yet' | 'none';
 
-export function handOnOf(card: { status: string; checkpoint?: Checkpoint }, writer: string | undefined, canTransfer: boolean): HandOn {
+export function handOnOf(card: { status: string; checkpoint?: Checkpoint }, writer: string | undefined, canTransfer: boolean, sharedTransfer = false): HandOn {
   if (!canTransfer || card.status !== 'claimed' || !card.checkpoint) return 'none';
-  return writer ? 'offer' : 'shared-not-yet';
+  return writer || sharedTransfer ? 'offer' : 'shared-not-yet';
 }
 
 const isRun = (bytes: Uint8Array | undefined): bytes is Uint8Array => bytes?.length === 16;
 const runHexOk = (hex: string | undefined): hex is string => !!hex && /^[0-9a-f]{32}$/i.test(hex);
 
-/** The agents a task on `writer`'s own board can be handed on to: running agents of the task's project on that machine, whose first run
- *  the hub proved (`firstRunId`, the owner's window only), never the holder itself. */
-export function handOnTargets(agents: readonly AgentTileModel[], projectId: string, writer: string, holderId: string | undefined): AgentTileModel[] {
-  return agents.filter((a) => a.projectId === projectId && a.machineId === writer && a.id !== holderId && !a.closed && !a.interrupted
+/** The agents a task can be handed on to: running agents of the task's project whose first run the hub proved (`firstRunId`, the owner's
+ *  window only), never the holder itself; on `writer`'s own board those on that machine, on the shared board (`writer` undefined) those
+ *  on a machine in `machines` (connected and offering [`TRANSFER_TARGET_CAPABILITIES`]). */
+export function handOnTargets(agents: readonly AgentTileModel[], projectId: string, writer: string | undefined, holderId: string | undefined,
+  machines?: ReadonlySet<string>): AgentTileModel[] {
+  return agents.filter((a) => a.projectId === projectId && a.id !== holderId && !a.closed && !a.interrupted
+    && (writer ? a.machineId === writer : !!a.machineId && !!machines?.has(a.machineId))
     && isRun(a.runId) && runHexOk(a.firstRunId));
 }
 
@@ -40,22 +48,29 @@ export function newTransferId(): Uint8Array {
   return id;
 }
 
-/** The `TaskTransfer` for handing `taskId` on to `agent` at `checkpoint`'s claim; `undefined` when the agent cannot be named. */
-export function transferRequest(projectId: string, taskId: string, writer: string, checkpoint: Checkpoint, agent: AgentTileModel, id: Uint8Array): TransferRequest | undefined {
+/** The `TaskTransfer` for handing `taskId` on to `agent` at `checkpoint`'s claim, on `writer`'s own board or, with `writer` undefined, on
+ *  the shared board (`local_board_node_id` empty, the target named on its own machine); `undefined` when the agent cannot be named. */
+export function transferRequest(projectId: string, taskId: string, writer: string | undefined, checkpoint: Checkpoint, agent: AgentTileModel, id: Uint8Array): TransferRequest | undefined {
   const slash = agent.id.indexOf('/');
   const local = slash >= 0 ? agent.id.slice(slash + 1) : '';
-  if (!local || agent.machineId !== writer || !isRun(agent.runId) || !runHexOk(agent.firstRunId)) return undefined;
+  const node = agent.machineId;
+  if (!local || !node || (writer !== undefined && node !== writer) || !isRun(agent.runId) || !runHexOk(agent.firstRunId)) return undefined;
   return {
     projectId, taskId, transferId: id, claimRevision: checkpoint.claimRevision ?? 0,
-    target: { nodeId: writer, agentId: local, firstRunId: fromHex(agent.firstRunId) },
-    targetRunId: agent.runId, localBoardNodeId: writer,
+    target: { nodeId: node, agentId: local, firstRunId: fromHex(agent.firstRunId) },
+    targetRunId: agent.runId, localBoardNodeId: writer ?? '',
   };
 }
 
 /** What a refused hand-on says, as a locale key and its arguments. */
 export function handOnError(error: unknown): { key: string; args?: Record<string, string> } {
   const { code, params } = (error ?? {}) as { code?: string; params?: Record<string, string> };
+  // The hub names the target machine's missing capability; an older hub, or a board that takes no hand-on, names the transfer's own.
+  if (code === 'protocol.capability_missing' && params?.capability && !params.capability.startsWith('task.transfer')) {
+    return { key: 'handon-machine-old' };
+  }
   if (code === 'protocol.capability_missing') return { key: 'handon-not-yet' };
+  if (code === 'node.offline' || code === 'node.timeout') return { key: 'handon-machine-silent', args: { machine: params?.node_id ?? '' } };
   if (code === 'protocol.invalid_message' && params?.field === 'claim_revision') return { key: 'board-task-claim-changed' };
   if (code === 'protocol.invalid_message' && (params?.field === 'target' || params?.field === 'target_run_id')) return { key: 'handon-target-gone' };
   if (code === 'task.checkpoint_missing') return { key: 'handon-no-checkpoint' };

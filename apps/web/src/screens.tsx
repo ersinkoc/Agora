@@ -226,14 +226,19 @@ function RouteAdviceDemo() {
 }
 
 // ADR-0156 slice 3 (t-3205 S9): a held task's checkpoint in its details, with the owner's "Hand on at checkpoint…", on a machine's own
-// board (offered; the confirmation hands on to nothing: a fixed answer) and on the shared board (not available yet).
+// board (offered; the confirmation hands on to nothing: a fixed answer), on the shared board of a hub that takes it (S8b, t-3571: to an
+// agent on another machine) and on the shared board of a hub that does not (not available yet).
 function TaskCheckpointDemo() {
   const now = Date.now();
-  const agent = (id: string, name: string): AgentTileModel => ({
-    ...(demoAgents[0] as AgentTileModel), id: `laptop/${id}`, name, machineId: 'laptop', machine: 'laptop', projectId: 'github.com/acme/shop',
+  const agent = (id: string, name: string, machineId = 'laptop'): AgentTileModel => ({
+    ...(demoAgents[0] as AgentTileModel), id: `${machineId}/${id}`, name, machineId, machine: machineId, projectId: 'github.com/acme/shop',
     state: 'working', closed: false, interrupted: undefined, runId: new Uint8Array(16).fill(2), firstRunId: '01'.repeat(16),
   });
-  const give: GiveApi = { agents: [agent('agent-1', 'amber'), agent('agent-2', 'birch'), agent('agent-3', 'cedar')], machines: [], send: async () => ({ ok: true, queued: false }) };
+  const give: GiveApi = {
+    agents: [agent('agent-1', 'amber'), agent('agent-2', 'birch'), agent('agent-3', 'cedar'), agent('agent-1', 'dune', 'desk')],
+    machines: [{ id: 'laptop', name: 'laptop' }, { id: 'desk', name: 'desk' }], transferNodes: new Set(['laptop', 'desk']),
+    send: async () => ({ ok: true, queued: false }),
+  };
   const checkpoint = {
     summary: 'Parser and its tests are done and pushed.\nNext: the lexer\'s error positions (see TODO in src/lex.rs).',
     commits: ['3f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39', '9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d'], branch: 'work/parser',
@@ -246,13 +251,17 @@ function TaskCheckpointDemo() {
   };
   const board: BoardModel = { projectId: 'github.com/acme/shop', project: 'shop', writer: { id: 'laptop', name: 'laptop' }, folders: [], leases: [], tasks: [] };
   const shared: BoardModel = { projectId: 'github.com/acme/shop', project: 'shop', shared: true, folders: [], leases: [], tasks: [] };
+  const sharedCard = { ...card, lastTransfer: undefined, checkpoint: { ...checkpoint, holderAgentId: 'laptop/agent-1', check: undefined } };
   return <GiveContext.Provider value={give}>
     <div data-task-checkpoint-gallery className="grid max-w-xl gap-3">
       <div className="rounded-m border border-line bg-surface-raised p-4">
         <CheckpointSection board={board} task={card} transfer={async () => ({ claimRevision: 5, replayed: false })} onMoved={() => {}} />
       </div>
       <div className="rounded-m border border-line bg-surface-raised p-4">
-        <CheckpointSection board={shared} task={{ ...card, lastTransfer: undefined, checkpoint: { ...checkpoint, holderAgentId: 'laptop/agent-1', check: undefined } }} transfer={async () => ({})} onMoved={() => {}} />
+        <CheckpointSection board={shared} task={sharedCard} transfer={async () => ({ claimRevision: 5, replayed: false })} transferShared onMoved={() => {}} />
+      </div>
+      <div className="rounded-m border border-line bg-surface-raised p-4">
+        <CheckpointSection board={shared} task={sharedCard} transfer={async () => ({})} onMoved={() => {}} />
       </div>
     </div>
   </GiveContext.Provider>;

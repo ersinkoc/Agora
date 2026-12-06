@@ -264,7 +264,7 @@ function TaskDetails({ api, board, task, close }: { api: BoardEditApi; board: Bo
       {canReassign && ownerId && revision != null && <Button size="sm" disabled={pending} onClick={() =>
         giveAsk.ask({ ...giveTaskOf(board, task), replacement: { ownerId, revision } })}>{t('board-task-reassign')}</Button>}
     </div>}
-    <CheckpointSection board={board} task={task} transfer={api.transfer} onMoved={() => setRetry(value => value + 1)} />
+    <CheckpointSection board={board} task={task} transfer={api.transfer} transferShared={api.transferShared} onMoved={() => setRetry(value => value + 1)} />
     {quotaView?.advice && task.status !== 'done' && <RouteAdviceSection access={quotaView} projectId={projectId}
       boardNode={board.writer?.id ?? ''} taskId={taskId} />}
     {detail && <History entries={detail.history ?? []} nameOf={nameOf} />}

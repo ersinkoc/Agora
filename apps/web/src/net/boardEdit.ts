@@ -1,7 +1,7 @@
 import { agora } from '../gen/agora.js';
 import type { Live } from './live';
 import { refusalKey } from './refusal';
-import { TASK_TRANSFER_CAPABILITY, type TransferRequest, type TransferResult } from './taskTransfer';
+import { TASK_TRANSFER_CAPABILITY, TASK_TRANSFER_SHARED_CAPABILITY, type TransferRequest, type TransferResult } from './taskTransfer';
 
 export const BOARD_EDIT_CAPABILITY = 'board.edit.v1';
 export const BOARD_HISTORY_CAPABILITY = 'board.history.v1';
@@ -25,6 +25,8 @@ export interface BoardEditApi {
   takeBack?: (projectId: string, taskId: string, claimRevision: ClaimRevision) => Promise<void>;
   /** ADR-0156 slice 3 (t-3205 S9): hand a held task on at its holder's checkpoint; the owner of the whole hub only. */
   transfer?: (request: TransferRequest) => Promise<TransferResult>;
+  /** The hub also takes a hand-on of a task on the shared board (`task.transfer.shared.v1`, S8b); only beside `transfer`. */
+  transferShared?: boolean;
 }
 
 export function boardEditApi(command: Live['command'], caps: readonly string[], role: 'owner' | 'member'): BoardEditApi {
@@ -51,6 +53,7 @@ export function boardEditApi(command: Live['command'], caps: readonly string[], 
         if (!taskTransfer) throw new Error();
         return taskTransfer;
       },
+      ...(caps.includes(TASK_TRANSFER_SHARED_CAPABILITY) ? { transferShared: true } : {}),
     } : {}),
   };
 }

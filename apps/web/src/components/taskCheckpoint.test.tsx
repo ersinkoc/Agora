@@ -5,13 +5,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { boardEditApi, type BoardEditApi } from '../net/boardEdit';
-import { TASK_TRANSFER_CAPABILITY, type TransferRequest } from '../net/taskTransfer';
+import { TASK_TRANSFER_CAPABILITY, TASK_TRANSFER_SHARED_CAPABILITY, type TransferRequest } from '../net/taskTransfer';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { GiveContext, type GiveApi } from './GiveTask';
 import { CheckpointSection } from './TaskCheckpoint';
 
-const agent = (id: string, name: string): AgentTileModel => ({
-  id, name, machineId: 'lap', machine: 'lap', projectId: 'p', state: 'working', accent: '', preview: '', workspace: '',
+const agent = (id: string, name: string, machineId = 'lap'): AgentTileModel => ({
+  id, name, machineId, machine: machineId, projectId: 'p', state: 'working', accent: '', preview: '', workspace: '',
   runId: new Uint8Array(16).fill(2), firstRunId: '01'.repeat(16),
 });
 const give: GiveApi = { agents: [agent('lap/a', 'amber'), agent('lap/b', 'birch')], machines: [], send: async () => ({ ok: true, queued: false }) };
@@ -39,8 +39,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function render(board: BoardModel, task: BoardTaskModel & { taskId: string }, transfer?: BoardEditApi['transfer'], onMoved = () => {}) {
-  act(() => root.render(<GiveContext.Provider value={give}><CheckpointSection board={board} task={task} transfer={transfer} onMoved={onMoved} /></GiveContext.Provider>));
+function render(board: BoardModel, task: BoardTaskModel & { taskId: string }, transfer?: BoardEditApi['transfer'], onMoved = () => {},
+  options: { shared?: boolean; give?: GiveApi } = {}) {
+  act(() => root.render(<GiveContext.Provider value={options.give ?? give}><CheckpointSection board={board} task={task} transfer={transfer}
+    transferShared={options.shared} onMoved={onMoved} /></GiveContext.Provider>));
 }
 const button = (name: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === name);
 async function click(name: string) {
@@ -54,6 +56,11 @@ it('offers the hand-on to the owner of the whole hub only', () => {
   expect(boardEditApi(command, [TASK_TRANSFER_CAPABILITY], 'member').transfer).toBeUndefined();
   expect(boardEditApi(command, [], 'owner').transfer).toBeUndefined();
   expect(boardEditApi(command, [TASK_TRANSFER_CAPABILITY], 'owner').transfer).toBeDefined();
+  // S8b: the shared board's hand-on by the hub's own word beside the transfer, still the owner's only.
+  expect(boardEditApi(command, [TASK_TRANSFER_CAPABILITY], 'owner').transferShared).toBeUndefined();
+  expect(boardEditApi(command, [TASK_TRANSFER_CAPABILITY, TASK_TRANSFER_SHARED_CAPABILITY], 'owner').transferShared).toBe(true);
+  expect(boardEditApi(command, [TASK_TRANSFER_SHARED_CAPABILITY], 'owner').transferShared).toBeUndefined();
+  expect(boardEditApi(command, [TASK_TRANSFER_CAPABILITY, TASK_TRANSFER_SHARED_CAPABILITY], 'member').transferShared).toBeUndefined();
 });
 
 it('shows the holder\'s words as plain text with the refs and the check', () => {
@@ -72,7 +79,7 @@ it('shows the holder\'s words as plain text with the refs and the check', () => 
   expect(host.textContent).toContain('Written by amber');
 });
 
-it('shows the shared board\'s hand-on as not available yet', () => {
+it('shows the shared board\'s hand-on as not available yet on a hub that does not take it', () => {
   render(sharedBoard, card(), vi.fn());
   expect(button(t('handon-open'))?.disabled).toBe(true);
   expect(host.textContent).toContain(t('handon-shared-not-yet'));
@@ -114,4 +121,46 @@ it('does not hand on from a claim that moved on while the confirmation was open'
   expect(button(t('handon-confirm-button'))).toBeUndefined();
   expect(host.textContent).toContain(t('board-task-claim-changed'));
   expect(transfer).not.toHaveBeenCalled();
+});
+
+/** S8b: agents of the project on two machines that take a shared hand-on, and one on a machine that does not. */
+const sharedGive: GiveApi = {
+  agents: [agent('lap/a', 'amber'), agent('desk/b', 'birch', 'desk'), agent('old/c', 'cedar', 'old')],
+  machines: [{ id: 'lap', name: 'Laptop' }, { id: 'desk', name: 'Desk' }, { id: 'old', name: 'Old box' }],
+  transferNodes: new Set(['lap', 'desk']),
+  send: async () => ({ ok: true, queued: false }),
+};
+
+it('hands a shared task on to an agent on another machine that takes it, and says so while the hub works', async () => {
+  const sent: TransferRequest[] = [];
+  let answer: (value: { claimRevision: number; replayed: boolean }) => void = () => {};
+  const transfer = vi.fn((request: TransferRequest) => {
+    sent.push(request);
+    if (sent.length === 1) return Promise.reject(Object.assign(new Error(), { code: 'node.timeout', params: { node_id: 'desk' } }));
+    return new Promise<{ claimRevision: number; replayed: boolean }>((resolve) => { answer = resolve; });
+  });
+  const moved = vi.fn();
+  render(sharedBoard, card(), transfer, moved, { shared: true, give: sharedGive });
+  expect(host.textContent).not.toContain(t('handon-shared-not-yet'));
+  await click(t('handon-open'));
+  expect([...host.querySelectorAll('option')].map(o => o.textContent)).toEqual(['birch on Desk']);
+  await click(t('handon-confirm-button'));
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('handon-machine-silent', { machine: 'Desk' }));
+  await click(t('handon-confirm-button'));
+  expect(host.textContent).toContain(t('handon-pending'));
+  expect(button(t('handon-confirm-button'))?.disabled).toBe(true);
+  await act(async () => answer({ claimRevision: 5, replayed: false }));
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toMatchObject({ projectId: 'p', taskId: 't-1', claimRevision: 4, localBoardNodeId: '', target: { nodeId: 'desk', agentId: 'b' } });
+  expect([...sent[1]!.transferId as Uint8Array]).toEqual([...sent[0]!.transferId as Uint8Array]);
+  expect(host.querySelector('[role="status"]')?.textContent).toBe('Handed on to birch.');
+  expect(host.textContent).not.toContain(t('handon-pending'));
+  expect(moved).toHaveBeenCalledOnce();
+});
+
+it('says when no machine of the project can take a shared task now', async () => {
+  render(sharedBoard, card(), vi.fn(), () => {}, { shared: true, give: { ...sharedGive, transferNodes: new Set(['lap']) } });
+  await click(t('handon-open'));
+  expect(host.textContent).toContain(t('handon-no-targets-shared'));
+  expect(button(t('handon-confirm-button'))).toBeUndefined();
 });

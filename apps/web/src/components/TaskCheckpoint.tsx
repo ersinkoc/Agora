@@ -1,6 +1,7 @@
 // ADR-0156 slice 3 (t-3205 S9): a held task's checkpoint in its details, and the owner's **Hand on at checkpoint…**. The summary is the
 // holder's own words: shown as plain text, never as markup or a link. The hand-on is offered by the card's board (a machine's own board
-// takes it; the shared board's is shown as not available yet), never by the hub's word alone (agora-ac N1).
+// takes it; the shared board takes it where the hub lists `task.transfer.shared.v1`, S8b, and shows it as not available yet otherwise),
+// never by the hub's word alone (agora-ac N1). On the shared board the target may run on any connected machine that takes it.
 import { useContext, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { BoardEditApi } from '../net/boardEdit';
@@ -36,10 +37,11 @@ function Moved({ record, nameOf, now }: { record: TransferRecord; nameOf: (id: s
     : t('board-checkpoint-moved-owner', args)}</p>;
 }
 
-export function CheckpointSection({ board, task, transfer, onMoved }: {
+export function CheckpointSection({ board, task, transfer, transferShared, onMoved }: {
   board: BoardModel;
   task: BoardTaskModel & { taskId: string };
   transfer?: BoardEditApi['transfer'];
+  transferShared?: boolean;
   onMoved: () => void;
 }) {
   const give = useContext(GiveContext);
@@ -55,18 +57,21 @@ export function CheckpointSection({ board, task, transfer, onMoved }: {
   const busy = useRef(false);
   const writer = board.writer?.id;
   const { checkpoint, lastTransfer } = task;
-  const handOn = handOnOf(task, writer, !!transfer);
+  const handOn = handOnOf(task, writer, !!transfer, !!transferShared);
   if (!checkpoint && !lastTransfer && task.status !== 'claimed' && !done) return null;
 
   const now = hubNow();
   const nameOf = (id: string) => give?.agents.find(agent => agent.id === agentKey(id, writer))?.name ?? id;
-  const targets = writer ? handOnTargets(give?.agents ?? [], board.projectId, writer, task.ownerId) : [];
+  const machineName = (id: string) => give?.machines.find(m => m.id === id)?.name ?? id;
+  const targets = handOn === 'offer'
+    ? handOnTargets(give?.agents ?? [], board.projectId, writer, agentKey(task.ownerId ?? '', writer), writer ? undefined : give?.transferNodes)
+    : [];
   const chosen = targets.find(agent => agent.id === target) ?? targets[0];
   const claim = num(checkpoint?.claimRevision);
   const claimChanged = open && openClaim !== undefined && openClaim !== claim;
 
   const send = async () => {
-    if (busy.current || !transfer || !writer || !checkpoint || !chosen || openClaim === undefined || claimChanged) return;
+    if (busy.current || !transfer || handOn !== 'offer' || !checkpoint || !chosen || openClaim === undefined || claimChanged) return;
     if (attempt.current?.target !== chosen.id) attempt.current = { id: newTransferId(), target: chosen.id };
     const request = transferRequest(board.projectId, task.taskId, writer, { ...checkpoint, claimRevision: openClaim }, chosen, attempt.current.id);
     if (!request) { setProblem({ key: 'handon-target-gone' }); return; }
@@ -80,7 +85,8 @@ export function CheckpointSection({ board, task, transfer, onMoved }: {
       attempt.current = undefined;
       onMoved();
     } catch (error) {
-      setProblem(handOnError(error));
+      const said = handOnError(error);
+      setProblem(said.args?.machine ? { ...said, args: { ...said.args, machine: visible(machineName(said.args.machine)) } } : said);
     } finally {
       busy.current = false;
       setPending(false);
@@ -123,11 +129,14 @@ export function CheckpointSection({ board, task, transfer, onMoved }: {
         {t('handon-open')}</Button>
     </div>}
     {handOn === 'offer' && open && checkpoint && <div className="grid gap-2 rounded-m border border-line bg-surface-1 p-3">
-      {targets.length === 0 ? <p className="m-0 text-sm">{t('handon-no-targets', { machine: visible(board.writer?.name ?? '') })}</p> : <>
+      {targets.length === 0 ? <p className="m-0 text-sm">{writer
+        ? t('handon-no-targets', { machine: visible(board.writer?.name ?? '') })
+        : t('handon-no-targets-shared')}</p> : <>
         <label className="grid gap-1 text-sm font-medium">{t('handon-target')}
           <select className="min-h-11 rounded-s border border-line bg-surface-0 px-2" value={chosen?.id ?? ''} disabled={pending}
             onChange={event => { setTarget(event.target.value); attempt.current = undefined; }}>
-            {targets.map(agent => <option key={agent.id} value={agent.id}>{visible(agent.name)}</option>)}
+            {targets.map(agent => <option key={agent.id} value={agent.id}>{writer ? visible(agent.name)
+              : t('handon-target-on', { agent: visible(agent.name), machine: visible(machineName(agent.machineId ?? '')) })}</option>)}
           </select>
         </label>
         <p className="m-0 text-sm">{t(claimChanged ? 'board-task-claim-changed' : 'handon-confirm', {
@@ -135,6 +144,7 @@ export function CheckpointSection({ board, task, transfer, onMoved }: {
         <p className="m-0 text-sm text-muted">{t('handon-goes-with', {
           commits: String(checkpoint.commits?.length ?? 0), branch: visible(checkpoint.branch || '—') })}</p>
         <p className="m-0 text-sm text-muted">{t('handon-stays')}</p>
+        {pending && <p role="status" className="m-0 text-sm text-muted">{t('handon-pending')}</p>}
       </>}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={pending} onClick={() => { setOpen(false); attempt.current = undefined; }}>{t('give-cancel')}</Button>

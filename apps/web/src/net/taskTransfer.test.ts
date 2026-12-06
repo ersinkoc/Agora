@@ -9,12 +9,24 @@ const agent = (id: string, more: Partial<AgentTileModel> = {}): AgentTileModel =
 const checkpoint = { summary: 'parser done', claimRevision: 4, holderAgentId: 'a' };
 
 describe('handing a task on at its checkpoint', () => {
-  it('is offered on a machine board only, for a held card with a checkpoint, to the owner', () => {
+  it('is offered for a held card with a checkpoint, to the owner, on the shared board only where the hub takes it', () => {
     expect(handOnOf({ status: 'claimed', checkpoint }, 'lap', true)).toBe('offer');
     expect(handOnOf({ status: 'claimed', checkpoint }, undefined, true)).toBe('shared-not-yet');
     expect(handOnOf({ status: 'claimed' }, 'lap', true)).toBe('none');
     expect(handOnOf({ status: 'open', checkpoint }, 'lap', true)).toBe('none');
     expect(handOnOf({ status: 'claimed', checkpoint }, 'lap', false)).toBe('none');
+    // S8b: the shared board once the hub takes it there, by the hub's own capability beside the transfer's.
+    expect(handOnOf({ status: 'claimed', checkpoint }, undefined, true, true)).toBe('offer');
+    expect(handOnOf({ status: 'claimed', checkpoint }, undefined, false, true)).toBe('none');
+  });
+
+  it('on the shared board goes to a running, proven agent of the project on any machine that takes it, never the holder', () => {
+    const agents = [
+      agent('lap/a'), agent('lap/b'), agent('desk/c', { machineId: 'desk' }), agent('old/d', { machineId: 'old' }),
+      agent('desk/e', { machineId: 'desk', projectId: 'q' }), agent('desk/f', { machineId: 'desk', firstRunId: undefined }),
+    ];
+    expect(handOnTargets(agents, 'p', undefined, 'lap/a', new Set(['lap', 'desk'])).map((a) => a.id)).toEqual(['lap/b', 'desk/c']);
+    expect(handOnTargets(agents, 'p', undefined, 'lap/a')).toEqual([]);
   });
 
   it('goes to a running, proven agent of the project on that machine, never the holder', () => {
@@ -35,6 +47,10 @@ describe('handing a task on at its checkpoint', () => {
     expect([...t.targetRunId!]).toEqual(new Array(16).fill(2));
     expect(transferRequest('p', 't-1', 'lap', checkpoint, agent('desk/b', { machineId: 'desk' }), id)).toBeUndefined();
     expect(transferRequest('p', 't-1', 'lap', checkpoint, agent('lap/b', { firstRunId: 'zz' }), id)).toBeUndefined();
+    // The shared board: no board node, the target named on its own machine.
+    const shared = transferRequest('p', 't-1', undefined, checkpoint, agent('desk/b', { machineId: 'desk' }), id)!;
+    expect(shared).toMatchObject({ localBoardNodeId: '', claimRevision: 4, target: { nodeId: 'desk', agentId: 'b' } });
+    expect(transferRequest('p', 't-1', undefined, checkpoint, agent('desk/b', { machineId: undefined }), id)).toBeUndefined();
     expect(id.length).toBe(16);
     expect(id.some((b) => b !== 0)).toBe(true);
   });
@@ -48,5 +64,10 @@ describe('handing a task on at its checkpoint', () => {
     expect(e('task.leases_held', { paths: 'src/a.rs' })).toEqual({ key: 'handon-leases-held', args: { paths: 'src/a.rs' } });
     expect(e('task.checkpoint_missing').key).toBe('handon-no-checkpoint');
     expect(e('task.transfer_reused').key).toBe('handon-reused');
+    // An older hub names the transfer's own capability; the hub of S8b names what the target's machine lacks.
+    expect(e('protocol.capability_missing', { capability: 'task.transfer.v1' }).key).toBe('handon-not-yet');
+    expect(e('protocol.capability_missing', { capability: 'task.dispatch_ref.v1' }).key).toBe('handon-machine-old');
+    expect(e('node.timeout', { node_id: 'desk' })).toEqual({ key: 'handon-machine-silent', args: { machine: 'desk' } });
+    expect(e('node.offline', { node_id: 'desk' }).key).toBe('handon-machine-silent');
   });
 });

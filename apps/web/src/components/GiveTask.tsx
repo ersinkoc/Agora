@@ -41,6 +41,9 @@ export interface GiveApi {
   online?: ReadonlySet<string>;
   /** A machine needs history support and dispatch references to replace a shared claim. */
   replacementNodes?: ReadonlySet<string>;
+  /** ADR-0156 S8b: connected machines whose agents a task on the shared board can be handed on to (they offer every capability in
+   *  `TRANSFER_TARGET_CAPABILITIES`). */
+  transferNodes?: ReadonlySet<string>;
   machines: readonly { id: string; name: string }[];
   send: (agent: AgentTileModel, task: GiveTask) => Promise<GiveResult>;
   /** Starting a new agent for the task (a window that can start agents). */
