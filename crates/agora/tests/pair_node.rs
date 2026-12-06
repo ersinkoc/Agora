@@ -330,6 +330,8 @@ async fn a_machine_pairs_with_the_number_the_owner_sees_and_then_connects_with_w
     // The paired machine connects to the hub with exactly this, and shows up online.
     let dir = std::env::temp_dir().join(format!("agora-pairnode-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    // Removed when the test ends (before, every run left it), after the sink and link below.
+    let _gone = Gone(dir.clone());
     let sink = Arc::new(agora_node::daemon::EventSink::open(&dir, "laptop").unwrap());
     sink.node_online("laptop");
     let _link = agora_node::uplink_client::spawn(
@@ -1357,4 +1359,13 @@ fn the_finder_finds_an_open_hub_over_ipv6_on_this_link() {
         responder.listening6().is_empty(),
         "closed: no IPv6 membership kept"
     );
+}
+
+/// Removes a folder when it drops: bound before what is started in the folder, so that has ended by then.
+struct Gone(std::path::PathBuf);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
