@@ -364,11 +364,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   transfer then); (4) the hub's board store keeps review provenance too (today a hub restart forgets holders, harmless while no hub
   board takes a review link); (5) the built-in role instructions (`crates/agora-mesh/roles/`) are English only: ADR-0155 ships them in
   en and tr, so the Turkish texts come with the slice that lists `team_role`.
-- **A shared project's agents are offered no team tools** (t-2979, 2026-12-06). Since t-2931 the hub writes a shared project's team,
-  but a node's broker holds only the teams of its own board, so the node lists `team_status`, `team_role` and `task_create`'s `reviews`
-  only for a project on its board. Done means: the node keeps the hub's team of each shared project it has agents in (from the hub's
-  `TeamChanged`, or read on demand) and lists the tools for it, the caller still matched by its ledger identity; a node test and the
-  e2e for a shared project.
 - **ADR-0155 point 11: a role preset does not pin the guide's version yet** (t-2126, 0a7a2f9b0 and 3f808eae9, 2026-12-05). The
   window's role presets (`apps/web/src/net/teamStart.ts`) and the Agora guide (`apps/web/src/net/guide.ts`) are built, but a preset does
   not name the guide's text it expects, and starting from one does not check that the shared `agora-mesh` is that text. Today the Team

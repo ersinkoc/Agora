@@ -3052,3 +3052,10 @@ board field until the writer supports it.
 link in `BoardCall.arguments_json` on a shared board. The local MCP broker uses the same argument. Send it only once that writer
 advertises `team.v1`. The writer validates the link and uses the reviewed task's holder history for eligibility. The window learns
 the link on its next snapshot.
+
+t-3069 adds two tool values to `BoardCall`, no new message or field: `team_status` and `team_role` (empty arguments) for a shared
+project, which the hub's board answers from the team it writes. A node sends them, and `task_create`'s `reviews`, only on a link
+whose hub agreed `team.v1` and answered a `team_status`: a hub released with `team.v1` before them (0.3.56) refuses the tool as unknown
+(`protocol.invalid_message`), and the node then sends neither on that link until its next Welcome. The caller's identity is the link certificate's node, `from_agent` and that node's `AgentStarted.first_run_id`
+for the agent in the same project; the call carries none. A project that is not shared answers `BoardResult.shared` false, as any
+board tool does. Neither tool changes the team.

@@ -178,3 +178,200 @@ fn a_project_whose_team_this_node_writes_offers_the_team_tools_and_answers_the_l
     drop((a, b, c, server));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// ADR-0155 (t-3069): a hub that writes shared projects' teams, for tests. It says whether the project is shared, answers the team
+/// tools with a fixed team, and keeps every board call it was asked. `older`: a hub released with `team.v1` before it answered the
+/// team tools (its board refuses them as an unknown tool, `protocol.invalid_message`). `silent`: one that never answers.
+struct TeamHub {
+    shared: std::sync::atomic::AtomicBool,
+    older: std::sync::atomic::AtomicBool,
+    silent: std::sync::atomic::AtomicBool,
+    calls: Mutex<Vec<(String, String, String, Value)>>,
+}
+
+impl TeamHub {
+    fn new(shared: bool) -> Arc<Self> {
+        Arc::new(Self {
+            shared: shared.into(),
+            older: false.into(),
+            silent: false.into(),
+            calls: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl TeamHub {
+    fn asked(&self, tool: &str) -> Vec<(String, String, Value)> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, _, t, _)| t == tool)
+            .map(|(agent, project, _, args)| (agent.clone(), project.clone(), args.clone()))
+            .collect()
+    }
+}
+
+impl RemoteLink for TeamHub {
+    fn post(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &[String],
+        done: Box<dyn FnOnce(Result<(), String>) + Send>,
+    ) {
+        done(Err("node.offline".into()));
+    }
+
+    fn board(
+        &self,
+        from_agent: &str,
+        project: &str,
+        tool: &str,
+        arguments_json: &str,
+        done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+    ) {
+        let args: Value = serde_json::from_str(arguments_json).unwrap();
+        self.calls
+            .lock()
+            .unwrap()
+            .push((from_agent.into(), project.into(), tool.into(), args));
+        if self.silent.load(std::sync::atomic::Ordering::SeqCst) {
+            return; // `done` dropped unanswered, as a link that lost the call
+        }
+        if self.older.load(std::sync::atomic::Ordering::SeqCst)
+            && matches!(tool, "team_status" | "team_role")
+        {
+            return done(Err("protocol.invalid_message".into()));
+        }
+        let shared = self.shared.load(std::sync::atomic::Ordering::SeqCst);
+        let answer = match tool {
+            "team_status" => {
+                json!({"project": project, "team_version": 7, "you": {"role": "reviewer"}})
+            }
+            "team_role" => json!({"role": "reviewer", "team_version": 7}),
+            _ => json!({"task_id": "t-9"}),
+        };
+        done(Ok(BoardReply {
+            shared,
+            result_json: if shared {
+                agora_mesh::mcp::ok_tool_result(&answer).to_string()
+            } else {
+                String::new()
+            },
+        }));
+    }
+}
+
+#[test]
+fn a_shared_projects_agents_get_the_team_tools_and_the_hubs_board_answers_them() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("team-tools-hub-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    server.set_team_writer(true);
+    server.set_agent_identities(Arc::new(Ledger([("a", [1; 16])].into_iter().collect())));
+    let hub = TeamHub::new(true);
+    server.set_remote(hub.clone());
+    let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
+
+    // A hub that did not agree `team.v1` writes no team: nothing listed, nothing asked.
+    assert!(!a.has_team_tools());
+    assert!(hub.asked("team_status").is_empty());
+
+    // With it, the node's first list asks the hub's board whether the project is shared, and lists the tools (and `reviews`).
+    server.hub_welcomed(&[agora_protocol::handshake::TEAM_V1.into()]);
+    assert!(a.has_team_tools());
+    assert_eq!(
+        hub.asked("team_status"),
+        [("a".into(), "p".into(), json!({}))]
+    );
+    // Known shared now: a later list asks nothing more.
+    assert!(a.has_team_tools());
+    assert_eq!(hub.asked("team_status").len(), 1);
+
+    // The tools are the hub board's answers, never the node broker's (which holds no team of the project).
+    let role = agora_mesh::mcp::tool_result_value(&a.call("team_role")["result"]).unwrap();
+    assert_eq!(role["role"], "reviewer", "{role}");
+    let status = agora_mesh::mcp::tool_result_value(&a.call("team_status")["result"]).unwrap();
+    assert_eq!(status["team_version"], 7, "{status}");
+    assert_eq!(hub.asked("team_role").len(), 1);
+    // A review link goes to the hub's board with the task.
+    let created = a.rpc(
+        "tools/call",
+        json!({"name": "task_create", "arguments": {"title": "review it", "reviews": "t-3"}}),
+    );
+    assert!(created["result"]["isError"] != json!(true), "{created}");
+    assert_eq!(hub.asked("task_create")[0].2["reviews"], "t-3");
+
+    // The hub says the project is no longer shared: the team tools answer `board.unavailable`, and the next list drops them.
+    hub.shared.store(false, std::sync::atomic::Ordering::SeqCst);
+    let gone = a.call("team_status");
+    let text = gone["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(text.contains("board.unavailable"), "{gone}");
+    assert!(!a.has_team_tools());
+
+    // A project the hub says is not shared: asked once, then not again while the answer is fresh; no tools listed.
+    hub.shared.store(false, std::sync::atomic::Ordering::SeqCst);
+    let mut c = Client::new(&server.register(agent("c", "q")).unwrap());
+    let before = hub.asked("team_status").len();
+    assert!(!c.has_team_tools());
+    assert!(!c.has_team_tools());
+    assert_eq!(hub.asked("team_status").len(), before + 1);
+    assert_eq!(c.call("team_status")["error"]["code"], -32602);
+
+    // The link to the hub ended: the hub's team is not offered.
+    server.mark_shared_for_test("p");
+    server.hub_disconnected();
+    assert!(!a.has_team_tools());
+    drop((a, c, server));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_hub_that_does_not_answer_the_team_tools_never_has_them_listed_and_a_silent_one_is_not_asked_again_at_once(
+) {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("team-tools-older-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    server.set_team_writer(true);
+    server.set_agent_identities(Arc::new(Ledger([("a", [1; 16])].into_iter().collect())));
+    let hub = TeamHub::new(true);
+    hub.older.store(true, std::sync::atomic::Ordering::SeqCst);
+    server.set_remote(hub.clone());
+    let welcome = || server.hub_welcomed(&[agora_protocol::handshake::TEAM_V1.into()]);
+    welcome();
+    let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
+    // Known shared from another board call: the hub agreed `team.v1`, but its board refuses `team_status`. Nothing is listed, not
+    // `reviews` either, and the hub is not asked again on this link.
+    server.mark_shared_for_test("p");
+    assert!(!a.has_team_tools());
+    assert!(!a.has_team_tools());
+    assert_eq!(hub.asked("team_status").len(), 1);
+    // A call is not a tool here: never sent to that hub, never the broker's team.
+    assert_eq!(a.call("team_status")["error"]["code"], -32602);
+    assert_eq!(hub.asked("team_status").len(), 1);
+    // The next Welcome (the hub may have been updated) asks again.
+    hub.older.store(false, std::sync::atomic::Ordering::SeqCst);
+    welcome();
+    assert!(a.has_team_tools());
+    assert_eq!(hub.asked("team_status").len(), 2);
+
+    // A hub that never answers: a list waits once, and the next within LOCAL_FOR does not ask.
+    hub.silent.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut c = Client::new(&server.register(agent("c", "q")).unwrap());
+    assert!(!c.has_team_tools());
+    assert_eq!(hub.asked("team_status").len(), 3);
+    assert!(!c.has_team_tools());
+    assert_eq!(hub.asked("team_status").len(), 3, "not asked again at once");
+    // ... and q is not taken for "not shared": a board call still goes to the hub.
+    assert!(server.shares.get("q").is_none());
+    drop((a, c, server));
+    let _ = std::fs::remove_dir_all(dir);
+}

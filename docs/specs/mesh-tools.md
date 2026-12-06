@@ -718,8 +718,18 @@ Roles (`leader`, `developer`, `reviewer`, `communications`, `board_keeper`) say 
 node offers `team.v1` none of this is offered: no team tool is listed, `reviews` is refused, and the board's file stays as before.
 
 - A node lists `team_status` and `team_role`, and `task_create`'s `reviews`, from the next line on while it offers `team.v1` and the
-  caller's project is on its own board and not shared (t-2979). A shared project's team is the hub's (ADR-0155 slice 3); until the node
-  holds it, a shared project's agents are offered none of them (follow-up).
+  caller's project is on its own board and not shared (t-2979).
+- A shared project's team is the hub's (ADR-0155 slice 3). Its agents are offered the same three while the hub answers them on the
+  node's link (t-3069): it agreed `team.v1`, and its board answered `team_status`. A hub released with `team.v1` before t-3069 (0.3.56)
+  refuses that call (`protocol.invalid_message`); the node then lists none of the three on that link until its next Welcome. The node keeps no copy: each call goes to the hub's board (`BoardCall`, as `task_create` and claims do), which
+  reads the team from its own board and matches the caller on the identity its machine announced (the machine from the link's
+  certificate, the agent, and that machine's `AgentStarted.first_run_id` in the same project), never on a word of the call. A
+  `tools/list` asks the hub's board first (`team_status`, at most 3 s) when the node does not yet know whether this hub answers it, or
+  whether a project not on its own board is shared, so an agent of a shared project is listed them at its first list; with no answer,
+  that agent's connection does not ask again for 10 s. If the hub then says the project is not shared, a team tool answers
+  `board.unavailable` (never the node's own broker, which holds no team of it) and the next list drops them. The hub's board takes
+  `task_create`'s `reviews` with the same independence rule. Roles change only through the owner's `TeamRoleSet` and `TeamUnbind`,
+  never through an agent's call.
 - `team_status` and `team_role` read the team the caller's board writer holds. The caller's own role is matched on its whole identity
   (node, agent id and the run of its first start in the node's ledger), so an agent that reuses an id has no role; an agent whose node
   cannot show its first run (`identity_known: false`) has none either. `bound` says whether the role is bound to the agent's current run.

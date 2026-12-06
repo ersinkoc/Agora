@@ -51,6 +51,7 @@ impl MeshServer {
             remote_allowed: Arc::new(AtomicBool::new(true)),
             remote,
             subtasks_agreed: Arc::new(AtomicBool::new(false)),
+            team_hub: Arc::new(std::sync::atomic::AtomicU8::new(HUB_TEAM_OFF)),
             take_next: Arc::new(TakeNext::default()),
             fleet: Arc::new(Fleet {
                 allowed: AtomicBool::new(true),
@@ -457,6 +458,17 @@ impl MeshServer {
                 .any(|c| c == agora_protocol::handshake::BOARD_TAKE_NEXT_V1),
             Ordering::Release,
         );
+        self.team_hub.store(
+            if capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::TEAM_V1)
+            {
+                HUB_TEAM_UNKNOWN
+            } else {
+                HUB_TEAM_OFF
+            },
+            Ordering::Release,
+        );
         if capabilities
             .iter()
             .any(|c| c == agora_protocol::handshake::BOARD_HISTORY_V1)
@@ -475,6 +487,7 @@ impl MeshServer {
 
     pub(crate) fn hub_disconnected(&self) {
         self.subtasks_agreed.store(false, Ordering::Release);
+        self.team_hub.store(HUB_TEAM_OFF, Ordering::Release);
         self.take_next.agreed.store(false, Ordering::Release);
         self.fleet.hub.store(false, Ordering::Release);
     }
@@ -1683,6 +1696,7 @@ impl MeshServer {
         let thread = {
             let typed = Arc::clone(&typed);
             let subtasks_agreed = Arc::clone(&self.subtasks_agreed);
+            let team_hub = Arc::clone(&self.team_hub);
             let take_next = Arc::clone(&self.take_next);
             let local_boards = Arc::clone(&self.local_boards);
             let launch_slot = Arc::clone(&self.shared_launch);
@@ -1733,6 +1747,7 @@ impl MeshServer {
                                 };
                                 let typed = Arc::clone(&typed);
                                 let subtasks_agreed = Arc::clone(&subtasks_agreed);
+                                let team_hub = Arc::clone(&team_hub);
                                 let take_next = Arc::clone(&take_next);
                                 let local_boards = Arc::clone(&local_boards);
                                 let (mesh, stop, agent, remote, allowed, shares, fleet, renewals) = (
@@ -1778,6 +1793,7 @@ impl MeshServer {
                                                 renewals: &renewals,
                                                 fleet: &fleet,
                                                 subtasks_agreed: &subtasks_agreed,
+                                                team_hub: &team_hub,
                                                 take_next: &take_next,
                                                 local_boards: &local_boards,
                                                 helpers,

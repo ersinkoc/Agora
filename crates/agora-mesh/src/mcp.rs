@@ -1063,6 +1063,35 @@ pub fn board_tool(
     if !BOARD_TOOLS.contains(&name) {
         return None;
     }
+    board_call(agent, name, args, mesh, now_ms, false, None)
+}
+
+/// ADR-0155 (t-3069): [`board_tool`] on the board that writes the project's team (the hub's shared board): `task_create` takes
+/// `reviews`, and `team_status` and `team_role` answer for `identity`, the caller as its own machine announced it (`None` when the
+/// writer cannot prove who it is: it then has no role).
+pub fn team_board_tool(
+    agent: &AgentId,
+    name: &str,
+    args: &Value,
+    mesh: &mut Mesh,
+    now_ms: u64,
+    identity: Option<agora_core::team::AgentIdentity>,
+) -> Option<Value> {
+    if !BOARD_TOOLS.contains(&name) && name != TEAM_STATUS_TOOL && name != TEAM_ROLE_TOOL {
+        return None;
+    }
+    board_call(agent, name, args, mesh, now_ms, true, identity)
+}
+
+fn board_call(
+    agent: &AgentId,
+    name: &str,
+    args: &Value,
+    mesh: &mut Mesh,
+    now_ms: u64,
+    team: bool,
+    identity: Option<agora_core::team::AgentIdentity>,
+) -> Option<Value> {
     let conn = McpConnection {
         agent: agent.clone(),
         initialized: true,
@@ -1072,8 +1101,8 @@ pub fn board_tool(
         subtasks: false,
         preview: false,
         take_next: false,
-        team: false,
-        identity: None,
+        team,
+        identity,
     };
     let params = json!({"name": name, "arguments": args});
     match conn.call(&Value::Null, &params, mesh, now_ms) {

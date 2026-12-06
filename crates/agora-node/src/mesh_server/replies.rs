@@ -65,7 +65,74 @@ pub(super) fn github_report_reply(
     })
 }
 
-/// A call to one of the board tools: on a shared project the hub's board answers; `None` means "use the local broker".
+/// Whether `line` is a `tools/list` request (a cheap look first: most lines are not).
+pub(super) fn tools_list(line: &str) -> bool {
+    line.contains("tools/list")
+        && matches!(
+            agora_protocol::jsonrpc::parse_line(line),
+            Ok(Message::Request { method, .. }) if method == "tools/list"
+        )
+}
+
+/// ADR-0155 (t-3069): the hub's board, asked before a `tools/list` with its own read-only `team_status`: whether `project` is shared
+/// (kept as a board call's answer is), and whether this hub answers the team tools at all (`team_hub`: an older hub that agreed
+/// `team.v1` refuses the tool with `protocol.invalid_message`, and is not asked again on this link). A project the node knows is not
+/// shared, from an answer younger than [`LOCAL_FOR`], is not asked about. `None`: no link, or no answer within [`STATUS_WAIT`].
+pub(super) fn shared_for_list(
+    conn: &McpConnection,
+    project: &str,
+    remote: &RemoteSlot,
+    shares: &Shares,
+    team_hub: &std::sync::atomic::AtomicU8,
+) -> Option<bool> {
+    let known_shared =
+        shares.is_promoted(project) || matches!(shares.get(project), Some((true, _)));
+    if !known_shared && matches!(shares.get(project), Some((false, at)) if at.elapsed() < LOCAL_FOR)
+    {
+        return Some(false);
+    }
+    let link = remote.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let asked = Instant::now();
+    link.board(
+        conn.agent().as_str(),
+        project,
+        agora_mesh::mcp::TEAM_STATUS_TOOL,
+        "{}",
+        Box::new(move |r| {
+            let _ = tx.send(r);
+        }),
+    );
+    let answers = |on: bool| {
+        let _ = team_hub.compare_exchange(
+            HUB_TEAM_UNKNOWN,
+            if on { HUB_TEAM_ON } else { HUB_TEAM_LACKS },
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    };
+    match rx.recv_timeout(STATUS_WAIT) {
+        Ok(Ok(r)) if r.shared => {
+            answers(true);
+            shares.set(project, true);
+            Some(true)
+        }
+        Ok(Ok(_)) => {
+            answers(true);
+            shares.set_not_shared_since(project, asked);
+            Some(false)
+        }
+        Ok(Err(code)) if code == "protocol.invalid_message" => {
+            answers(false);
+            Some(false)
+        }
+        _ => None,
+    }
+}
+
+/// A call to one of the board tools: on a shared project the hub's board answers; `None` means "use the local broker". The team
+/// tools are never the hub's here: [`board_reply_with_team`] is.
+#[cfg(test)]
 pub(super) fn board_reply(
     conn: &McpConnection,
     line: &str,
@@ -73,6 +140,21 @@ pub(super) fn board_reply(
     remote: &RemoteSlot,
     shares: &Shares,
     renewals: &LeaseRenewals,
+) -> Option<Message> {
+    let off = std::sync::atomic::AtomicU8::new(HUB_TEAM_OFF);
+    board_reply_with_team(conn, line, mesh, remote, shares, renewals, &off)
+}
+
+/// [`board_reply`], with ADR-0155's team tools of a shared project going to the hub's board while `team_hub` says it answers them
+/// (t-3069).
+pub(super) fn board_reply_with_team(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Arc<Mutex<Mesh>>,
+    remote: &RemoteSlot,
+    shares: &Shares,
+    renewals: &LeaseRenewals,
+    team_hub: &std::sync::atomic::AtomicU8,
 ) -> Option<Message> {
     if !conn.initialized() {
         return None;
@@ -92,7 +174,13 @@ pub(super) fn board_reply(
             .get("to")
             .and_then(Value::as_str)
             .is_some_and(|t| t.starts_with('#'));
-    if method != "tools/call" || !(channel || BOARD_TOOLS.contains(&name)) {
+    // ADR-0155 (t-3069): the team tools of a project the node knows to be shared are the hub's board's (it writes the team); any
+    // other project's are the broker's (the node's own team, or none).
+    let team_tool = matches!(
+        name,
+        agora_mesh::mcp::TEAM_STATUS_TOOL | agora_mesh::mcp::TEAM_ROLE_TOOL
+    );
+    if method != "tools/call" || !(channel || team_tool || BOARD_TOOLS.contains(&name)) {
         return None;
     }
     let (project, limits) = {
@@ -104,6 +192,12 @@ pub(super) fn board_reply(
         (project.clone(), m.limits())
     };
     let known = shares.get(&project);
+    if team_tool
+        && (team_hub.load(Ordering::Acquire) != HUB_TEAM_ON
+            || !shares.is_promoted(&project) && !matches!(known, Some((true, _))))
+    {
+        return None;
+    }
     let subtask = name == SUBTASK_TOOL;
     let give_back = name == agora_mesh::mcp::TASK_RELEASE_TOOL;
     if matches!(name, "task_create" | SUBTASK_TOOL) {
@@ -295,9 +389,27 @@ pub(super) fn board_reply(
             if !subtask {
                 shares.set_not_shared_since(&project, asked);
             }
+            // A team tool listed for a shared project is never answered from the node's broker, which holds no team of it.
+            if team_tool {
+                return Some(unavailable());
+            }
             subtask.then(subtasks_unavailable)
         }
-        _ => (subtask || give_back || matches!(known, Some((true, _)))).then(unavailable),
+        Ok(Err(code)) if team_tool => {
+            // A hub that does not answer the team tools refuses the call itself: none are listed on this link from now on.
+            // Only from ON: a late answer of an older link must not turn the tools off on the link that followed it.
+            if code == "protocol.invalid_message" {
+                let _ = team_hub.compare_exchange(
+                    HUB_TEAM_ON,
+                    HUB_TEAM_LACKS,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            }
+            Some(unavailable())
+        }
+        _ => (subtask || give_back || team_tool || matches!(known, Some((true, _))))
+            .then(unavailable),
     }
 }
 

@@ -12,8 +12,8 @@ use agora_core::lease::{fold_path, normalize_acquire_path, paths_overlap};
 use agora_core::{AgentId, LeaseError, LeaseTable, TaskId};
 use agora_mesh::broker::{AgentInfo, Limits, LiveLeaseBatch, Mesh, ReviewReport};
 use agora_mesh::mcp::{
-    board_tool, channel_text, protocol_error_result, send_message_args, SendMessageArgs,
-    BOARD_TOOLS, SUBTASK_TOOL,
+    channel_text, protocol_error_result, send_message_args, team_board_tool, SendMessageArgs,
+    BOARD_TOOLS, SUBTASK_TOOL, TEAM_ROLE_TOOL, TEAM_STATUS_TOOL,
 };
 use agora_protocol::v1::{
     event::Body, TaskFields, TaskPriority, TaskReview, TaskReviewReport, TaskReviewState,
@@ -1649,7 +1649,9 @@ impl Boards {
         }
         let channel = tool == "send_message";
         let status = tool == "workspace_status";
-        if !channel && !status && !BOARD_TOOLS.contains(&tool) {
+        // ADR-0155 (t-3069): the board writes the project's team, so it answers the team tools too.
+        let team = matches!(tool, TEAM_STATUS_TOOL | TEAM_ROLE_TOOL);
+        if !channel && !status && !team && !BOARD_TOOLS.contains(&tool) {
             return bad("tool");
         }
         let Ok(mut args) = serde_json::from_str::<Value>(arguments_json) else {
@@ -1755,7 +1757,19 @@ impl Boards {
         {
             agora_mesh::mcp::protocol_error_result(&error)
         } else {
-            let Some(result) = board_tool(&caller, tool, &args, mesh, now_ms) else {
+            // ADR-0155 (t-3069): who the caller is in the team, as its own machine announced it (`AgentStarted.first_run_id`, from
+            // that machine's connection only): never a word of the call.
+            let identity = view
+                .agents
+                .get(&crate::projection::qualified(node, agent))
+                .filter(|a| a.node_id == node && agora_core::same_project(&a.project_id, project))
+                .and_then(|a| a.first_run)
+                .map(|first| agora_core::team::AgentIdentity {
+                    node: agora_core::NodeId::new(node),
+                    agent: AgentId::new(agent),
+                    first_run: agora_core::RunId::new(first),
+                });
+            let Some(result) = team_board_tool(&caller, tool, &args, mesh, now_ms, identity) else {
                 return bad("arguments_json");
             };
             result

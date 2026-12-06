@@ -44,6 +44,14 @@ use replies::*;
 const BOARD_WAIT: Duration = Duration::from_secs(10);
 /// How long "this project is not shared" is believed before the hub is asked again.
 const LOCAL_FOR: Duration = Duration::from_secs(10);
+
+/// ADR-0155 (t-3069): what the node knows of its hub's board and a shared project's team tools. No hub, or one that did not agree
+/// `team.v1`: none. A hub that agreed it may be older than its team tools (a release with `team.v1` answers them `invalid_message`), so
+/// the first `tools/list` that could list them asks; the answer holds until the link ends or the next Welcome.
+const HUB_TEAM_OFF: u8 = 0;
+const HUB_TEAM_UNKNOWN: u8 = 1;
+const HUB_TEAM_ON: u8 = 2;
+const HUB_TEAM_LACKS: u8 = 3;
 const POLL: Duration = Duration::from_millis(100);
 /// #1093: how long an agent that joins again waits for its endpoint's lock while something else holds it. A process the node starts
 /// holds a copy of every open descriptor from its fork until it runs its program (under load, and with a sandbox set up in between,
@@ -987,6 +995,8 @@ pub struct MeshServer {
     /// ADR-0112: node policy `mesh.fleet` and whether the hub offers `fleet_status`.
     fleet: Arc<Fleet>,
     subtasks_agreed: Arc<AtomicBool>,
+    /// ADR-0155 (t-3069): whether the hub answers a shared project's team tools on its board (`HUB_TEAM_*`).
+    team_hub: Arc<std::sync::atomic::AtomicU8>,
     /// ADR-0131.
     take_next: Arc<TakeNext>,
     shares: Arc<Shares>,

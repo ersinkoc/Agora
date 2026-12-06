@@ -433,6 +433,24 @@ try {
   const sharedPid = await sharedButton.getAttribute('data-project-id');
   const sharedCli = team('role', sharedPid, `far/${farAgent}`, 'developer');
   check(sharedCli.ok, `agora team role on a project of two machines gives the role (${flat(sharedCli.out)})`);
+  // t-3069: the hub writes this team, so its agents get the team tools from the hub's board, their role matched on who their machine
+  // said they are; a review task there keeps the agent that held the reviewed task off it.
+  const mf = await mesh(far.home, farAgent);
+  clients.push(mf);
+  const farTools = await mf.tools();
+  const farNames = farTools.map((t) => t.name);
+  const farReviews = farTools.find((t) => t.name === 'task_create')?.inputSchema?.properties?.reviews;
+  check(farNames.includes('team_status') && farNames.includes('team_role') && !!farReviews, `an agent of a project of two machines is offered team_status, team_role and reviews (${farNames.filter((n) => n.startsWith('team')).join(',')}) [t-3069]`);
+  const farRole = await mf.tool('team_role');
+  check(farRole?.role === 'developer' && farRole?.identity_known === true, `its team_role is the role the hub's team gives it (${JSON.stringify(farRole).slice(0, 120)}) [t-3069]`);
+  const farStatus = await mf.tool('team_status');
+  check(farStatus?.you?.role === 'developer' && (farStatus?.members ?? []).some((m) => m.node === 'far' && m.agent === farAgent), `its team_status shows the hub's team (${JSON.stringify(farStatus).slice(0, 160)}) [t-3069]`);
+  const sharedWork = await mf.tool('task_create', { title: 'shared work' });
+  const sharedClaim = sharedWork?.task_id && await mf.tool('task_claim', { task_id: sharedWork.task_id });
+  const sharedReview = sharedWork?.task_id && await mf.tool('task_create', { title: 'review shared work', reviews: sharedWork.task_id });
+  check(!!sharedReview?.task_id && !sharedClaim?.error, `the hub's board takes a review link (${JSON.stringify(sharedReview).slice(0, 120)}) [t-3069]`);
+  const selfReview = sharedReview?.task_id && await mf.tool('task_claim', { task_id: sharedReview.task_id });
+  check(refusal(selfReview) === 'task.reviewer_is_author', `the agent that held the task may not claim its review there (${JSON.stringify(selfReview).slice(0, 120)}) [t-3069]`);
   await sharedButton.click();
   const tabs = await page.locator('[data-project-tab]').evaluateAll((t) => t.map((x) => x.dataset.projectTab));
   if (tabs.includes('team')) {

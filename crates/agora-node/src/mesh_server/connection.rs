@@ -145,6 +145,8 @@ pub(super) struct Links<'a> {
     pub(super) renewals: &'a LeaseRenewals,
     pub(super) fleet: &'a Fleet,
     pub(super) subtasks_agreed: &'a AtomicBool,
+    /// ADR-0155 (t-3069): whether the hub answers a shared project's team tools (`HUB_TEAM_*`).
+    pub(super) team_hub: &'a std::sync::atomic::AtomicU8,
     /// ADR-0131.
     pub(super) take_next: &'a TakeNext,
     pub(super) local_boards: &'a Mutex<Option<local_board::LocalBoards>>,
@@ -587,6 +589,9 @@ pub(super) struct Session<'a> {
     pub(super) batches: Vec<BatchReply>,
     /// ADR-0133: the shared server instances this connection's launcher holds.
     pub(super) launches: LaunchesHeld,
+    /// ADR-0155 (t-3069): when this connection's last ask of the hub's board for its project's team got no answer; another waits
+    /// [`LOCAL_FOR`], so a slow link does not hold every `tools/list` for [`STATUS_WAIT`].
+    pub(super) team_probe_failed: Option<Instant>,
 }
 
 /// What routing one message did.
@@ -626,18 +631,48 @@ pub(super) fn route(
             })
     };
     // ADR-0155: the team tools (and `task_create`'s review links) for a project whose team this node writes: the node writes teams,
-    // and the project is on its board and not shared (the hub writes a shared project's team). The caller is who the ledger says.
-    let team = links.team_writer.load(Ordering::Acquire)
+    // and the project is on its board and not shared (the hub writes a shared project's team). The caller is who the ledger says;
+    // the hub's board proves it on its own for a shared project.
+    let shared =
+        |p: &str| links.shares.is_promoted(p) || links.shares.get(p).is_some_and(|(s, _)| s);
+    let on_board = |p: &str| {
+        links
+            .local_boards
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|b| b.has_project(p))
+    };
+    let local_team = links.team_writer.load(Ordering::Acquire)
+        && project
+            .as_deref()
+            .is_some_and(|p| !shared(p) && on_board(p));
+    // ADR-0155 (t-3069): a shared project's team is the hub's (it writes it), so its tools are listed while the hub answers them and
+    // are answered by the hub's board (`board_reply`). A `tools/list` asks the board first when the node does not yet know whether this
+    // hub answers them, or whether a project not on its own board is shared, so an agent of a shared project is listed them at its
+    // first list and a hub without them never has them listed.
+    let hub_team = !local_team
         && project.as_deref().is_some_and(|p| {
-            !links.shares.is_promoted(p)
-                && !links.shares.get(p).is_some_and(|(shared, _)| shared)
-                && links
-                    .local_boards
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_ref()
-                    .is_some_and(|b| b.has_project(p))
+            let mut ask = || {
+                tools_list(text)
+                    && !s
+                        .team_probe_failed
+                        .is_some_and(|at| at.elapsed() < LOCAL_FOR)
+                    && match shared_for_list(&s.conn, p, remote, shares, links.team_hub) {
+                        Some(shared) => shared,
+                        None => {
+                            s.team_probe_failed = Some(Instant::now());
+                            false
+                        }
+                    }
+            };
+            match links.team_hub.load(Ordering::Acquire) {
+                HUB_TEAM_ON => shared(p) || (!on_board(p) && ask()),
+                HUB_TEAM_UNKNOWN => (shared(p) || !on_board(p)) && ask(),
+                _ => false,
+            }
         });
+    let team = local_team || hub_team;
     let identity = if team {
         links
             .identities
@@ -695,7 +730,15 @@ pub(super) fn route(
         return Step::Reply(msg);
     }
     // A shared project's tasks, leases and handoffs are decided on the hub's board (ADR-0039).
-    if let Some(msg) = board_reply(&s.conn, text, mesh, remote, shares, links.renewals) {
+    if let Some(msg) = board_reply_with_team(
+        &s.conn,
+        text,
+        mesh,
+        remote,
+        shares,
+        links.renewals,
+        links.team_hub,
+    ) {
         return Step::Reply(msg);
     }
     let sent_at_ms = mono_ms();
@@ -1051,6 +1094,7 @@ pub(super) fn serve(
             agent: agent.clone(),
             held: Vec::new(),
         },
+        team_probe_failed: None,
     };
     let mut counted = WaitsCounted { mesh, agent, n: 0 };
     let mut line: Vec<u8> = Vec::new();

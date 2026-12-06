@@ -1151,6 +1151,89 @@ mod board_tests {
         assert_ne!(moved_work["id"], json!("t-1"));
     }
 
+    /// ADR-0155 (t-3069): the shared board writes its project's team, so it answers `team_status` and `team_role`, the caller as its own
+    /// machine announced it (the view's first run of that machine's agent, never a word of the call), and its `task_create` takes a
+    /// review link. A project that is not shared answers neither.
+    #[test]
+    fn a_shared_board_answers_the_team_tools_for_the_caller_its_machine_announced_and_takes_review_links(
+    ) {
+        use agora_core::team::{AgentIdentity, Role};
+        let mut v = view(&["alpha", "beta"]);
+        v.agents.get_mut("alpha/a").unwrap().first_run = Some([1; 16]);
+        let b = Boards::new();
+        let developer = AgentIdentity {
+            node: agora_core::NodeId::new("alpha"),
+            agent: AgentId::new("a"),
+            first_run: agora_core::RunId::new([1; 16]),
+        };
+        b.change_team("p", |team| {
+            agora_mesh::broker::team::set_role(team, 0, &developer, Some(Role::Developer), None)
+        })
+        .unwrap();
+        let answer = |a: &Answer| serde_json::from_str::<Value>(&text(a)).unwrap();
+        let status = answer(&run(&b, &v, "alpha", "team_status", json!({}), 0));
+        assert_eq!(status["team_version"], 1, "{status}");
+        assert_eq!(status["members"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            status["you"],
+            json!({"role": "developer", "bound": false, "identity_known": true})
+        );
+        let role = answer(&run(&b, &v, "alpha", "team_role", json!({}), 0));
+        assert_eq!(role["role"], "developer", "{role}");
+        assert!(role["instructions"].as_str().is_some_and(|t| !t.is_empty()));
+        // beta's agent `a` has the same name, and no first run its machine announced: it is nobody in the team.
+        let other = answer(&run(&b, &v, "beta", "team_status", json!({}), 0));
+        assert_eq!(
+            other["you"],
+            json!({"role": null, "bound": false, "identity_known": false})
+        );
+
+        let work = answer(&run(
+            &b,
+            &v,
+            "alpha",
+            "task_create",
+            json!({"title": "work"}),
+            0,
+        ));
+        let work = work["task_id"].as_str().unwrap().to_string();
+        let review = run(
+            &b,
+            &v,
+            "beta",
+            "task_create",
+            json!({"title": "review", "reviews": work}),
+            0,
+        );
+        assert!(
+            matches!(
+                review.verdict,
+                Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ),
+            "{}",
+            text(&review)
+        );
+        let rows = answer(&run(&b, &v, "beta", "task_list", json!({}), 0));
+        assert!(
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["reviews"] == json!(work)),
+            "{rows}"
+        );
+
+        // One machine and no work on the board: not shared, so the node's own broker answers.
+        let alone = view(&["alpha"]);
+        let fresh = Boards::new();
+        assert!(matches!(
+            run(&fresh, &alone, "alpha", "team_status", json!({}), 0).verdict,
+            Verdict::NotShared
+        ));
+    }
+
     /// ADR-0115 with ADR-0155 (agora-ac's P4 on 3d-1): two spellings' boards each holding a task t-1 with its own holders merge into
     /// two tasks (the second renamed), and each keeps every holder it had: a merge never joins two tasks, so no holder is lost, and an
     /// overflow stays.
