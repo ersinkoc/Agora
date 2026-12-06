@@ -165,7 +165,9 @@
 }
 
 .office-section h3 { margin: 0 0 var(--space-2); font-size: var(--text-14); overflow-wrap: anywhere; }
-.office-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-1); }
+.office-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+/* t-3145: one column no wider than the rail; an implicit auto column took the width of a message row's one-line route (t-3114) and ran
+   past a narrow rail (a tablet's, 768 px). */
 
 .office-row {
   display: flex;
@@ -224,6 +226,10 @@
 
 @media (pointer: coarse) {
   .office-tag, .office-row, .office-button, .office-nav select { min-height: var(--tap); }
+  /* t-3145: the rest of what a finger presses in the Office: the legend's summary, the Labels choice and the "+N" tag. */
+  .office-legend summary { display: flex; align-items: center; min-height: var(--tap); }
+  .office-actions .office-label-mode select { min-height: var(--tap); }
+  .office-label-more { min-width: var(--tap); justify-content: center; }
 }
 
 .office-mode {

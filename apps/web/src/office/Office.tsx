@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTouch } from '../terminal/KeyBar';
 import { BoardView } from '../components/BoardView';
 import { Icon } from '../components/Icon';
 import { askKind } from '../components/ApprovalRequest';
@@ -118,6 +119,8 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
   const [unavailable, setUnavailable] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  // t-3145: a touch screen gets the controls in its own words (tap, pinch), not a mouse's.
+  const touch = useTouch();
   const [labelMode, setLabelMode] = useState<LabelMode>(() => {
     try { return labelModeFrom(localStorage.getItem('agora.office.labels')); } catch { return 'busiest'; }
   });
@@ -519,7 +522,7 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
           {walking && <WalkHud label={prompt} press={(input, active) => engine.current?.walkPad(input, active)}
             nudge={(input) => engine.current?.walkNudge(input)} inspect={() => engine.current?.inspect()} />}
           {!unavailable && <div className="office-hud">
-            <p>{t(walking ? 'office-walk-help' : hint ?? 'office-controls')}</p>
+            <p>{t(walking ? 'office-walk-help' : hint ?? (touch ? 'office-controls-touch' : 'office-controls'))}</p>
             <div className="office-actions">
               {floor && !walking && !route && <label className="office-label-mode">
                 <span>{t('office-labels')}</span>

@@ -3231,6 +3231,7 @@ office-loading = Opening the office…
 office-unavailable = 3D is unavailable on this device. You can still browse the office directory.
 office-scene = 3D office. Drag to orbit, scroll or pinch to zoom, and use arrow keys to move.
 office-controls = Click to inspect · Drag to orbit · Scroll or pinch to zoom
+office-controls-touch = Tap to inspect · Drag to orbit · Pinch to zoom
 office-pause = Pause motion
 office-play = Resume motion
 office-count = { $count ->

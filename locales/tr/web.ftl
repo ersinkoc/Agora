@@ -3129,6 +3129,7 @@ office-loading = Ofis açılıyor…
 office-unavailable = Bu cihazda 3B görüntü kullanılamıyor. Ofis rehberine göz atabilirsiniz.
 office-scene = 3B ofis. Döndürmek için sürükleyin, yakınlaşmak için kaydırın veya iki parmak kullanın, hareket etmek için ok tuşlarına basın.
 office-controls = İncelemek için tıkla · Döndürmek için sürükle · Kaydır veya iki parmakla yakınlaş
+office-controls-touch = İncelemek için dokun · Döndürmek için sürükle · İki parmakla yakınlaş
 office-pause = Hareketi duraklat
 office-play = Hareketi sürdür
 office-count = { $count } bina · { $agents } ajan
