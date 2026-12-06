@@ -162,7 +162,8 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       const code = run(['hub', 'code', '--hub-dir', hubDir]).match(/[A-Z0-9]{4}-[A-Z0-9]{4}/)[0];
       run(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', code, '--id', 'laptop']);
     }
-    children.push(spawn(bin, ['node', 'run', '--project', proj, ...projects.flatMap(path => ['--project', path])], { env, stdio: 'ignore' }));
+    const node = spawn(bin, ['node', 'run', '--project', proj, ...projects.flatMap(path => ['--project', path])], { env, stdio: 'ignore' });
+    children.push(node);
     await new Promise((r) => setTimeout(r, 3000));
     browser = webkit
       ? await pw.webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
@@ -177,10 +178,23 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error') console.log(m.text()); });
+    // Requests that failed while signing in: a login that never shows the window says which (t-3523, a WebKit run in CI stalled here once).
+    const failed = [];
+    const onFailed = (r) => failed.push(`${r.method()} ${r.url().replace(origin, '')}: ${r.failure()?.errorText}`);
+    page.on('requestfailed', onFailed);
     await page.goto(`${origin}/`);
     await page.fill('input', remote ? remote.login : run(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1]);
     await page.click('button[type=submit]');
-    await page.waitForSelector('text=Start an agent', { timeout: 10000 });
+    const signedIn = Date.now();
+    try {
+      await page.waitForSelector('text=Start an agent', { timeout: 10000 });
+    } catch (e) {
+      // Say what the page showed and whether the hub and node still run, not only the timeout.
+      const shown = await page.locator('body').innerText({ timeout: 1000 }).catch((x) => `(unreadable: ${x.message.split('\n')[0]})`);
+      const alive = (c) => (!c ? 'remote' : ended(c) ? `exited ${c.exitCode ?? c.signalCode}` : 'running');
+      throw new Error(`signing in: no "Start an agent" ${Date.now() - signedIn} ms after submitting: ${e.message.split('\n')[0]}; at ${page.url().replace(origin, '')}; hub ${alive(hub)}, node ${alive(node)}; failed requests: ${failed.join('; ') || 'none'}; page: ${shown.replace(/\s+/g, ' ').slice(0, 600)}`);
+    }
+    page.off('requestfailed', onFailed);
     await page.goto(`${origin}/#/device`);
     await page.waitForSelector('.codebox');
     const trust = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
