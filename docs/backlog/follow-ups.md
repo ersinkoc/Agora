@@ -520,6 +520,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   right after the WebKit plugin-sandbox step as in CI. A stall, not a slow first load, so the wait was not raised: the harness now
   fails with how long it waited, the page's address, whether the hub and node still run, the requests that failed and the page's
   text. Read that on the next red run.
+  The next red came in CI run 47718007661 on 6e87c908f (2026-12-07): "no "Start an agent" 10004 ms after submitting … at /; hub running,
+  node running; failed requests: none". The page still showed the sign-in form ("Sign in to your Agora … agora hub login … Code Sign
+  in"), so the window never left sign-in after the code was submitted, and no request failed. The next step is to find whether the
+  submit reached the hub. On a timeout, the harness should also print the sign-in request's status and the code field's value.
 - **`agora-node`'s `git::tests::a_checkpoint_is_reachable_only_with_every_commit_and_its_branch`** (WHITE, 2026-12-06, t-3387's
   full `cargo test -p agora-node`): it failed once at `git.rs:5152` (the `checkpoint_reach(...).expect("reach")` of the test's own
   repository); it passed alone right after. Probably a `git` child that was slow under the full run's load (Windows). Fix with a
