@@ -98,3 +98,19 @@ release answers `lease.not_found`. Cause: `crates/agora-hub/src/hub/ingest.rs` t
 To build after acceptance: `Mesh` keeps a kept run's leases on unregister (as `retain_claims` keeps claims) and releases them when
 the run is no longer kept; hub tests for a kept run's lease across `NodeOnline` (live and lazily loaded board), a replaced run, an
 ended run, no evidence and a forgotten agent; the e2e above as the end-to-end check; `mesh-tools.md` says it.
+
+Built (2026-12-06, t-3451): `Mesh` keeps the leases of the runs it is told to keep (`retain_lease_runs`, agent and `run_since`) when
+their agent leaves the board, and `release_agent_leases` ends them; the hub computes the kept runs from its view
+(`board::kept_lease_runs`: running, or awaiting the restart start, not forgotten) at every board sync, at a node's start
+(`reconcile_runs`) and on a lazy load (only runs no later than the stored position), and reconciles a board that keeps an agent's
+leases on that agent's start, end or interruption. A run no longer kept gives its leases back when its agent is off the board, and at
+once when another run took the id. The same change stores every shared board's lease ids (before only a promoted board's), so a lease
+keeps its id across a hub restart too (ADR-0040 decision 3): the holder's release by its own id answered `lease.not_found` after a hub
+restart; a merge of a project's boards stored under several spellings (ADR-0115), which each counted their own ids, gives a later
+board's lease whose id an earlier one uses a new id above all of them (agora-ac's F1); the holder of a renamed lease still knows it by
+its old id, so its release by that id answers `lease.not_found` (it cannot free the other board's lease, which has another holder),
+and the lease ends with its run or its expiry. Tests: `broker.rs` `unregister_keeps_the_leases_of_a_kept_run`; `hub/tests.rs`
+`a_lease_of_a_kept_run_survives_its_nodes_restart_until_that_run_ends`, `a_lease_of_a_kept_run_survives_a_lazy_board_restore`,
+`a_lease_keeps_its_id_across_a_hub_restart`; `board/tests.rs` `merging_boards_that_each_hold_a_live_l1_gives_the_later_one_a_new_id`;
+end to end `scripts/e2e-lease-restart.mjs` (a supervised node with a held fake agent, across a hub restart and the node's `agora down`
+and start).

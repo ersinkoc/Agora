@@ -48,12 +48,17 @@ pub const MAX_REPLAY_BYTES: usize = 8 << 20;
 #[derive(Default)]
 struct BoardRuns {
     retained: std::collections::BTreeMap<agora_core::TaskId, agora_core::AgentId>,
+    /// ADR-0124 Amendment B: the runs whose leases the board keeps while their agents are off it.
+    kept_leases: std::collections::BTreeMap<agora_core::AgentId, u64>,
     lost: Vec<(String, agora_core::AgentId)>,
 }
 
 impl BoardRuns {
     fn for_project(g: &Inner, project: &str) -> Self {
-        let mut runs = Self::default();
+        let mut runs = Self {
+            kept_leases: crate::board::kept_lease_runs(&g.view, project),
+            ..Self::default()
+        };
         for pending in g.handoffs.values().filter(|p| p.board_project == project) {
             let id = &pending.delivery.task_id;
             let Some(task) = g.view.tasks.get(&format!("{project}/{id}")) else {

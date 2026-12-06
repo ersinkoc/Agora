@@ -170,6 +170,7 @@ impl Hub {
             merged_board.as_ref().map_or(first, |m| &m.bytes),
             now_ms,
             runs.retained.clone(),
+            runs.kept_leases.clone(),
             &g.view.node_starts,
         );
         // F2420: boards that each load alone can still be refused together (two live leases under one id, which the merge
@@ -186,6 +187,7 @@ impl Hub {
                     bytes,
                     now_ms,
                     runs.retained.clone(),
+                    runs.kept_leases.clone(),
                     &g.view.node_starts,
                 );
             }
@@ -218,6 +220,7 @@ impl Hub {
         changes.extend(self.boards.reconcile_runs(
             project,
             runs.retained.clone(),
+            runs.kept_leases.clone(),
             &runs.lost,
             std::iter::empty::<&str>(),
             now_ms,
@@ -267,6 +270,7 @@ impl Hub {
                         &bytes,
                         now_ms,
                         runs.retained,
+                        runs.kept_leases,
                         &g.view.node_starts,
                     );
                     if !retry.is_empty() {
@@ -572,6 +576,7 @@ pub(super) fn refused_spelling(
         project,
         bytes,
         now_ms,
+        std::collections::BTreeMap::new(),
         std::collections::BTreeMap::new(),
         node_starts,
     );

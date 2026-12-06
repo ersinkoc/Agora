@@ -3103,7 +3103,11 @@ mod hub_tests {
                 .into_bytes()
         };
         let none = serde_json::json!({});
-        let lease = |holder: &str, path: &str| serde_json::json!([{"path": path, "holder": holder, "expires_at_ms": 4_000_000_000_000u64, "lease_id": "l-1"}]);
+        let with_next = |bytes: Vec<u8>, next: u64| {
+            let mut v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            v["next"] = serde_json::json!(next);
+            v.to_string().into_bytes()
+        };
         let folded_board = board("folded one", none.clone(), serde_json::json!([]));
         let cases: [(&str, Vec<u8>, Vec<u8>, bool); 4] = [
             (
@@ -3133,10 +3137,27 @@ mod hub_tests {
                 b"not json".to_vec(),
                 true,
             ),
+            // Each loads alone, but the merged board's counter cannot take both live leases (`next` plus the live leases
+            // overflows). Two boards that each hold a live `l-1` no longer collide: the merge gives one of them a new id (t-3451).
             (
                 "f2420-together",
-                board("folded one", none.clone(), lease("new/a", "a.rs")),
-                board("cased one", none.clone(), lease("old/a", "b.rs")),
+                with_next(
+                    board(
+                        "folded one",
+                        none.clone(),
+                        serde_json::json!([{"path": "a.rs", "holder": "new/a",
+                            "expires_at_ms": 4_000_000_000_000u64, "lease_id": "l-5"}]),
+                    ),
+                    u64::MAX - 2,
+                ),
+                board(
+                    "cased one",
+                    none.clone(),
+                    serde_json::json!([
+                        {"path": "b.rs", "holder": "old/a", "expires_at_ms": 4_000_000_000_000u64, "lease_id": "l-1"},
+                        {"path": "c.rs", "holder": "old/a", "expires_at_ms": 4_000_000_000_000u64, "lease_id": "l-1"}
+                    ]),
+                ),
                 false,
             ),
         ];
@@ -4847,6 +4868,209 @@ mod hub_tests {
                 serde_json::json!({}),
             ));
             assert_eq!(owner(&hub, &task), "", "{evidence:?}/{new_run}");
+        }
+    }
+
+    /// `lease_acquire` on `path` as `node`'s agent `a`: its lease id, or the error code the board answered.
+    fn lease_try(hub: &Hub, node: &str, path: &str) -> Result<String, String> {
+        let answer = call_task_board(
+            hub,
+            node,
+            "lease_acquire",
+            serde_json::json!({"paths": [path], "ttl_s": 300}),
+        );
+        match answer.verdict {
+            crate::board::Verdict::Done {
+                result,
+                is_error: false,
+            } => Ok(
+                agora_mesh::mcp::tool_result_value(&result).unwrap()["lease_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
+            ),
+            crate::board::Verdict::Done { result, .. } => {
+                let text = result.to_string();
+                Err(["lease.held", "lease.not_found", "agent.not_found"]
+                    .into_iter()
+                    .find(|code| text.contains(code))
+                    .unwrap_or("other")
+                    .to_string())
+            }
+            other => Err(format!("{other:?}")),
+        }
+    }
+
+    /// ADR-0124 Amendment B (t-3451): a lease of a run its node says the holder kept stays on the board through the node's restart (no
+    /// other agent takes the path meanwhile), keeps its id after the same run is announced again (the agent releases it with the id it
+    /// was given), and goes back when that run ends, at once when it ends before it was announced again, and at the node's start when
+    /// the evidence is missing, ambiguous or names another run, or another run takes the id.
+    #[test]
+    fn a_lease_of_a_kept_run_survives_its_nodes_restart_until_that_run_ends() {
+        use agora_protocol::handshake::TASK_HANDOFF_V1;
+        use agora_protocol::v1::AgentExited;
+        let exited = |hub: &Hub, seq: u64| {
+            emit_node_event(
+                hub,
+                "receiver",
+                seq,
+                Body::AgentExited(AgentExited {
+                    agent_id: "a".into(),
+                    exit_code: 0,
+                }),
+            )
+        };
+        // Kept: refused to the other machine's agent through the restart and the announcement; released by its own id.
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+        let lease = lease_try(&hub, "receiver", "src/held.rs").unwrap();
+        restart_receiver(&hub, &[2]);
+        assert_eq!(hub.view().0.leases.len(), 1, "the window still sees it");
+        assert_eq!(
+            lease_try(&hub, "giver", "src/held.rs"),
+            Err("lease.held".into())
+        );
+        restart_receiver_agent(&hub, 2);
+        assert_eq!(
+            lease_try(&hub, "giver", "src/held.rs"),
+            Err("lease.held".into())
+        );
+        board_result(call_task_board(
+            &hub,
+            "receiver",
+            "lease_release",
+            serde_json::json!({"lease_id": lease}),
+        ));
+        assert!(lease_try(&hub, "giver", "src/held.rs").is_ok());
+
+        // Kept, announced again, then that run ends: given back.
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+        lease_try(&hub, "receiver", "src/held.rs").unwrap();
+        restart_receiver(&hub, &[2]);
+        restart_receiver_agent(&hub, 2);
+        assert_eq!(
+            lease_try(&hub, "giver", "src/held.rs"),
+            Err("lease.held".into())
+        );
+        exited(&hub, 5);
+        assert!(
+            lease_try(&hub, "giver", "src/held.rs").is_ok(),
+            "the kept run ended"
+        );
+
+        // The kept run ends before it was announced again: given back at once, the window told without a board call.
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+        lease_try(&hub, "receiver", "src/held.rs").unwrap();
+        restart_receiver(&hub, &[2]);
+        exited(&hub, 4);
+        assert!(hub.view().0.leases.is_empty(), "given back at once");
+        assert!(lease_try(&hub, "giver", "src/held.rs").is_ok());
+
+        // Missing, ambiguous or other evidence, or another run taking the id: given back, and the new run inherits nothing.
+        for (evidence, new_run) in [(&[][..], 2), (&[2, 9][..], 2), (&[9][..], 2), (&[2][..], 9)] {
+            let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+            let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+            lease_try(&hub, "receiver", "src/held.rs").unwrap();
+            restart_receiver(&hub, evidence);
+            restart_receiver_agent(&hub, new_run);
+            assert!(
+                lease_try(&hub, "giver", "src/held.rs").is_ok(),
+                "{evidence:?}/{new_run}"
+            );
+        }
+
+        // Forgotten while it waited: keeps nothing.
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let (_, _links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+        lease_try(&hub, "receiver", "src/held.rs").unwrap();
+        restart_receiver(&hub, &[2]);
+        hub.forget_agent("receiver/a", crate::server::now_ms())
+            .unwrap();
+        assert!(
+            lease_try(&hub, "giver", "src/held.rs").is_ok(),
+            "a forgotten agent keeps nothing"
+        );
+    }
+
+    /// ADR-0040 decision 3 (t-3451): a lease on an ordinary shared board keeps its id across a hub restart, so its holder releases it
+    /// by the id it was given (before, the restored lease had a new id and the release answered `lease.not_found`).
+    #[test]
+    fn a_lease_keeps_its_id_across_a_hub_restart() {
+        use agora_protocol::handshake::TASK_HANDOFF_V1;
+        let cap = vec![TASK_HANDOFF_V1.into()];
+        let (hub, path) = hub_on_file("lease-id-hub-restart");
+        let (_, _links) = stage_handoff(&hub, cap.clone());
+        let lease = lease_try(&hub, "receiver", "src/held.rs").unwrap();
+        drop(hub);
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        let _links: Vec<_> = ["giver", "receiver"]
+            .into_iter()
+            .map(|n| {
+                hub.board_join_settled(n, "p");
+                hub.node_link_opened(n, cap.clone(), 10).unwrap()
+            })
+            .collect();
+        assert_eq!(
+            lease_try(&hub, "giver", "src/held.rs"),
+            Err("lease.held".into())
+        );
+        board_result(call_task_board(
+            &hub,
+            "receiver",
+            "lease_release",
+            serde_json::json!({"lease_id": lease}),
+        ));
+        assert!(lease_try(&hub, "giver", "src/held.rs").is_ok());
+        drop(hub);
+        remove_db(&path);
+    }
+
+    /// ADR-0124 Amendment B with ADR-0040 decision 3: a kept run's lease stands on a board loaded after a hub restart that came after
+    /// its node's restart, and goes back for a node restart with no evidence.
+    #[test]
+    fn a_lease_of_a_kept_run_survives_a_lazy_board_restore() {
+        use agora_protocol::handshake::TASK_HANDOFF_V1;
+        let cap = vec![TASK_HANDOFF_V1.into()];
+        for (evidence, kept) in [(&[2][..], true), (&[][..], false)] {
+            let (hub, path) = hub_on_file(&format!("kept-lease-restore-{kept}"));
+            let (_, _links) = stage_handoff(&hub, cap.clone());
+            let lease = lease_try(&hub, "receiver", "src/held.rs").unwrap();
+            restart_receiver(&hub, evidence);
+            drop(hub);
+
+            let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+            let _links: Vec<_> = ["giver", "receiver"]
+                .into_iter()
+                .map(|n| {
+                    hub.board_join_settled(n, "p");
+                    hub.node_link_opened(n, cap.clone(), 10).unwrap()
+                })
+                .collect();
+            assert!(!hub.boards.has("p"));
+            let tried = lease_try(&hub, "giver", "src/held.rs");
+            if kept {
+                assert_eq!(tried, Err("lease.held".into()));
+                restart_receiver_agent(&hub, 2);
+                assert_eq!(
+                    lease_try(&hub, "giver", "src/held.rs"),
+                    Err("lease.held".into())
+                );
+                // The agent releases it by the id it was given.
+                board_result(call_task_board(
+                    &hub,
+                    "receiver",
+                    "lease_release",
+                    serde_json::json!({"lease_id": lease}),
+                ));
+                assert!(lease_try(&hub, "giver", "src/held.rs").is_ok());
+            } else {
+                let _ = lease;
+                assert!(tried.is_ok(), "{tried:?}");
+            }
+            drop(hub);
+            remove_db(&path);
         }
     }
 

@@ -375,7 +375,11 @@ tool calls do not change. The node sends each of these tools to the hub as `Boar
 writes `origin` from the certificate and names agents `<node>/<agent>`) and the hub answers `BoardResult{shared, result_json,
 is_error}`. `shared = false` means the project is not on two online nodes and its board holds no task that is not done and no live lease (ADR-0039 amendment A: a board in use stays in use when a node drops): nothing happened and the node runs the tool on its own
 broker, so a project that lives on one machine never needs the hub. The board's agents are the project's running agents in the
-hub's view; one that ended gives its tasks and leases back, and a lease also ends at its TTL if its node vanishes.
+hub's view; one that ended gives its tasks and leases back, and a lease also ends at its TTL if its node vanishes. A node that starts
+again ends the board role of its agents, except a run its terminal holder kept (`NodeOnline.retained_agent_runs`, ADR-0124): that
+run keeps its claims and its leases, with their ids, while it waits to be announced again, so no other agent takes those paths in
+between; they go back when that run ends or another run takes its id, and at the node's start when the evidence is missing or names
+another run (ADR-0124 Amendments A and B). A hub restart keeps every unexpired lease with its id (ADR-0040 decision 3).
 
 **Lease renewal (ADR-0039).** On a shared project the holder's node renews each lease the board granted its agent while the agent
 runs, so the lease lasts until the agent releases it or ends; its `ttl_s` bounds only how long it outlives a node that went away.

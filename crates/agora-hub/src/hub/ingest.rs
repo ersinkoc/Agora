@@ -177,8 +177,8 @@ impl Hub {
                         self.reconcile_after_agent_event(g, &project, at_ms);
                     }
                 } else if let Some(agent) = changed_agent {
-                    // The boards where this agent waits for a handoff or holds a claim: a claim kept across a restart is given back
-                    // once the agent's events say that run ended (ADR-0124 decision 3, Amendment A).
+                    // The boards where this agent waits for a handoff, holds a claim or has its leases kept: a claim or lease kept across
+                    // a restart is given back once the agent's events say that run ended (ADR-0124 decision 3, Amendments A and B).
                     let projects: std::collections::BTreeSet<_> = g
                         .handoffs
                         .values()
@@ -202,6 +202,8 @@ impl Hub {
                                     }
                                 }),
                         )
+                        // ADR-0124 Amendment B: and those that keep its leases while it is off them.
+                        .chain(self.boards.keeping_leases_of(&agent))
                         .collect();
                     for project in projects {
                         self.reconcile_after_agent_event(g, &project, at_ms);
@@ -232,7 +234,10 @@ impl Hub {
         let may_change = g.board_restarts.contains_key(project)
             || !runs.lost.is_empty()
             || self.boards.has_events(project)
-            || self.boards.retain_would_drop(project, &runs.retained);
+            || self.boards.retain_would_drop(project, &runs.retained)
+            || self
+                .boards
+                .lease_retention_would_drop(project, &runs.kept_leases);
         let before = may_change.then(|| self.boards.checkpoint(project));
         let events = self.board_run_changes(g, project, runs, now_ms);
         if !events.is_empty() {
@@ -257,6 +262,7 @@ impl Hub {
         self.boards.reconcile_runs(
             project,
             runs.retained,
+            runs.kept_leases,
             &runs.lost,
             g.board_restarts.get(project).into_iter().flatten(),
             now_ms,

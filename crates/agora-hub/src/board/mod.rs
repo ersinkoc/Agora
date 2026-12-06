@@ -288,6 +288,31 @@ pub struct Boards {
     loaded: Mutex<BTreeMap<String, Loaded>>,
 }
 
+/// ADR-0124 Amendment B: the runs whose leases the project's board keeps while their agents are off it (their node started again and
+/// the holder kept them): every agent of the project that runs, or waits to be announced again after its node listed that exact run
+/// in `NodeOnline.retained_agent_runs`, and is not forgotten; each with its run (`run_since`, which a new run moves).
+pub(crate) fn kept_lease_runs(view: &View, project: &str) -> BTreeMap<AgentId, u64> {
+    view.agents
+        .iter()
+        .filter(|(_, a)| {
+            a.project_id == project && (a.running || a.awaiting_restart_start) && !a.forgotten
+        })
+        .map(|(id, a)| (AgentId::new(id.as_str()), a.run_since))
+        .collect()
+}
+
+/// Keeps the leases of exactly `runs`. A run kept before and no longer gives its leases back when its agent is off the board, or at
+/// once when the agent's id now names another run; an agent still on the board loses them when it leaves, as any agent does.
+fn keep_lease_runs(mesh: &mut Mesh, runs: BTreeMap<AgentId, u64>, now_ms: u64) {
+    let registered = mesh.agent_ids();
+    let next: BTreeSet<AgentId> = runs.keys().cloned().collect();
+    for (agent, _) in mesh.retain_lease_runs(runs) {
+        if !registered.contains(&agent) || next.contains(&agent) {
+            mesh.release_agent_leases(&agent, now_ms);
+        }
+    }
+}
+
 pub(crate) fn tool_error(code: ErrorCode, key: &str, value: &str) -> Value {
     json!({
         "content": [{"type": "text", "text": json!({"error": {"code": code.as_str(), "params": {key: value}}}).to_string()}],
@@ -316,6 +341,8 @@ impl Boards {
             .iter()
             .filter(|(_, a)| a.project_id == project && a.running)
             .collect();
+        // ADR-0124 Amendment B: what the view says now about whose leases stand while they are off the board.
+        keep_lease_runs(mesh, kept_lease_runs(view, project), now_ms);
         let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
         runs.retain(|(p, agent), _| p != project || wanted.contains_key(agent));
         // The first sync of a restored board: what was registered at its load stands for runs no later than the stored position.
@@ -333,8 +360,12 @@ impl Boards {
                     .as_ref()
                     .is_some_and(|l| a.run_since > l.of(key.as_str())),
             };
-            if another_run && mesh.agent_ids().contains(&id) {
-                mesh.unregister(&id, now_ms);
+            if another_run {
+                // The old run's leases are not the new run's, even when the new one's are kept (ADR-0124 Amendment B).
+                mesh.release_agent_leases(&id, now_ms);
+                if mesh.agent_ids().contains(&id) {
+                    mesh.unregister(&id, now_ms);
+                }
             }
             if !mesh.agent_ids().contains(&id) {
                 mesh.register(AgentInfo {
@@ -613,6 +644,38 @@ impl Boards {
             })
     }
 
+    /// Whether keeping only `kept` would stop keeping a run whose leases the project's board keeps now (ADR-0124 Amendment B: its
+    /// leases may then be given back, a change to store).
+    pub(crate) fn lease_retention_would_drop(
+        &self,
+        project: &str,
+        kept: &BTreeMap<AgentId, u64>,
+    ) -> bool {
+        self.by_project
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .is_some_and(|mesh| {
+                mesh.retained_lease_runs()
+                    .iter()
+                    .any(|(agent, run)| kept.get(agent) != Some(run))
+            })
+    }
+
+    /// The loaded boards that keep `agent`'s leases while it is off the board (ADR-0124 Amendment B), so that its end gives them back.
+    pub(crate) fn keeping_leases_of(&self, agent: &str) -> Vec<String> {
+        let id = AgentId::new(agent);
+        self.by_project
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(_, mesh)| {
+                mesh.retained_lease_runs().contains_key(&id) && mesh.holds_leases(&id)
+            })
+            .map(|(project, _)| project.clone())
+            .collect()
+    }
+
     pub(crate) fn defer_events(&self, project: &str, events: Vec<Body>) {
         let mut g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(mesh) = g.get_mut(project) {
@@ -625,6 +688,7 @@ impl Boards {
         &self,
         project: &str,
         retained: BTreeMap<TaskId, AgentId>,
+        kept_leases: BTreeMap<AgentId, u64>,
         lost: &[(String, AgentId)],
         restarted: impl IntoIterator<Item = impl AsRef<str>>,
         now_ms: u64,
@@ -644,6 +708,8 @@ impl Boards {
         for (task, receiver) in lost {
             mesh.task_release(receiver, task);
         }
+        // ADR-0124 Amendment B: a run the holder kept keeps its leases while its node's agents leave the board below.
+        keep_lease_runs(mesh, kept_leases, now_ms);
         for node in restarted {
             let prefix = format!("{}/", node.as_ref());
             let agents: BTreeSet<AgentId> = mesh
@@ -665,7 +731,14 @@ impl Boards {
         self.loaded_projects()
             .into_iter()
             .filter_map(|project| {
-                let events = self.reconcile_runs(&project, BTreeMap::new(), &[], [node], now_ms);
+                let events = self.reconcile_runs(
+                    &project,
+                    BTreeMap::new(),
+                    BTreeMap::new(),
+                    &[],
+                    [node],
+                    now_ms,
+                );
                 (!events.is_empty()).then_some((project, events))
             })
             .collect()
@@ -731,12 +804,12 @@ impl Boards {
             });
         let through = loaded.map_or(through, |l| through.min(l.through));
         let (next, tasks) = mesh.export_tasks();
+        // ADR-0040 decision 3 (t-3451): a lease keeps its id across a hub restart on every shared board, so its holder's release
+        // (and its node's next renewal) still finds it; ids come from the board's own counter, below `next`.
         let mut lease_ids = BTreeMap::new();
-        if mesh.pinned_shared_board() {
-            for grant in mesh.live_lease_batches(project, now_ms) {
-                if grant.id.starts_with("l-") {
-                    lease_ids.extend(grant.paths.into_iter().map(|path| (path, grant.id.clone())));
-                }
+        for grant in mesh.live_lease_batches(project, now_ms) {
+            if grant.id.starts_with("l-") {
+                lease_ids.extend(grant.paths.into_iter().map(|path| (path, grant.id.clone())));
             }
         }
         let leases: Vec<Value> = mesh
@@ -839,6 +912,21 @@ impl Boards {
                     .filter_map(|id| id.as_str().and_then(task_number))
                     .map(|n| n.saturating_add(1))
             }))
+            // And above every stored lease id, so an id given to a lease below never meets one either.
+            .chain(boards.iter().flat_map(|b| {
+                b["leases"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|l| {
+                        l["lease_id"]
+                            .as_str()
+                            .and_then(|id| id.strip_prefix("l-"))
+                            .and_then(|n| n.parse::<u64>().ok())
+                    })
+                    .map(|n| n.saturating_add(1))
+            }))
             .max()
             .unwrap_or(1);
         // Each board's new ids, and every id the merged board holds.
@@ -875,6 +963,9 @@ impl Boards {
         }
         let mut tasks = Vec::<Value>::new();
         let mut all_leases = Vec::<Value>::new();
+        // Each board counted its own lease ids (ADR-0040 decision 3, t-3451): an id an earlier board already used is given a new one
+        // above every id of all of them (one per id of that board, so a grant's paths stay one grant), and the first keeps its own.
+        let mut lease_ids_used = BTreeSet::<String>::new();
         for (board, renamed) in boards.iter().zip(&renames) {
             let mine = tasks_of(board);
             let own: BTreeSet<String> = mine.iter().map(id_of).collect();
@@ -922,7 +1013,31 @@ impl Boards {
                 }
                 tasks.push(t);
             }
-            all_leases.extend(board["leases"].as_array().cloned().unwrap_or_default());
+            let mut leases = board["leases"].as_array().cloned().unwrap_or_default();
+            let mut lease_renamed = BTreeMap::<String, String>::new();
+            let mine: BTreeSet<String> = leases
+                .iter()
+                .filter_map(|l| l["lease_id"].as_str().map(str::to_string))
+                .collect();
+            for l in &mut leases {
+                let Some(id) = l["lease_id"].as_str().map(str::to_string) else {
+                    continue;
+                };
+                if lease_ids_used.contains(&id) {
+                    let to = lease_renamed
+                        .entry(id)
+                        .or_insert_with(|| {
+                            let to = format!("l-{next}");
+                            next = next.saturating_add(1);
+                            to
+                        })
+                        .clone();
+                    l["lease_id"] = json!(to);
+                }
+            }
+            lease_ids_used.extend(mine);
+            lease_ids_used.extend(lease_renamed.into_values());
+            all_leases.extend(leases);
         }
         // Leases (#1150). A live lease whose holder runs keeps its path before one whose holder is gone (not running in the project,
         // or on a node that started again since this hub opened: `load` and the next `sync` free those), first board first. Every
@@ -1107,7 +1222,14 @@ impl Boards {
 
     #[cfg(test)]
     fn load(&self, project: &str, bytes: &[u8], now_ms: u64) {
-        self.load_retaining(project, bytes, now_ms, BTreeMap::new(), &BTreeMap::new());
+        self.load_retaining(
+            project,
+            bytes,
+            now_ms,
+            BTreeMap::new(),
+            BTreeMap::new(),
+            &BTreeMap::new(),
+        );
     }
 
     /// Restores a stored board. A damaged snapshot is ignored.
@@ -1117,6 +1239,7 @@ impl Boards {
         bytes: &[u8],
         now_ms: u64,
         retained: BTreeMap<TaskId, AgentId>,
+        kept_leases: BTreeMap<AgentId, u64>,
         node_starts: &BTreeMap<String, u64>,
     ) -> Vec<Notice> {
         use agora_mesh::broker::{TaskEntry, TaskStatus};
@@ -1550,6 +1673,18 @@ impl Boards {
                     })
             })
             .collect();
+        // ADR-0124 Amendment B: the leases of a run the holder kept stand; only a run no later than the stored position can have
+        // taken them (a board from an older hub, with no position, keeps none).
+        let _ = mesh.retain_lease_runs(
+            kept_leases
+                .into_iter()
+                .filter(|(id, run)| {
+                    loaded_now
+                        .as_ref()
+                        .is_some_and(|l| *run <= l.of(id.as_str()))
+                })
+                .collect(),
+        );
         for id in &dead {
             mesh.unregister(id, now_ms);
         }

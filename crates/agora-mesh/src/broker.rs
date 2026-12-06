@@ -507,6 +507,9 @@ pub struct Mesh {
     tasks: BTreeMap<TaskId, TaskRec>,
     task_revision: u64,
     retained_claims: BTreeMap<TaskId, AgentId>,
+    /// ADR-0124 Amendment B: agents whose leases are kept while they are off the board, each with the run (the hub's `run_since`)
+    /// whose leases they are: [`Mesh::unregister`] leaves their leases in place.
+    retained_lease_runs: BTreeMap<AgentId, u64>,
     review_projects: BTreeSet<String>,
     /// ADR-0155: projects whose board this broker writes durably without Review (adopted for their team).
     durable_projects: BTreeSet<String>,
@@ -547,6 +550,7 @@ impl Mesh {
             tasks: BTreeMap::new(),
             task_revision: 0,
             retained_claims: BTreeMap::new(),
+            retained_lease_runs: BTreeMap::new(),
             review_projects: BTreeSet::new(),
             durable_projects: BTreeSet::new(),
             leases: BTreeMap::new(),
@@ -1103,7 +1107,31 @@ impl Mesh {
             .collect()
     }
 
-    /// The agent leaves the registry, loses its leases and open asks, and gives back claims that were not retained.
+    /// The runs whose leases are kept now while their agents are off the board (ADR-0124 Amendment B).
+    pub fn retained_lease_runs(&self) -> &BTreeMap<AgentId, u64> {
+        &self.retained_lease_runs
+    }
+
+    /// ADR-0124 Amendment B: keep the leases of exactly these runs while their agents are off the board. Returns the agents whose
+    /// run was kept before and is no longer (it ended, was not kept, or another run took the id), with the run that was kept, for
+    /// the caller to give their leases back where they no longer stand.
+    pub fn retain_lease_runs(&mut self, runs: BTreeMap<AgentId, u64>) -> Vec<(AgentId, u64)> {
+        let before = std::mem::replace(&mut self.retained_lease_runs, runs);
+        before
+            .into_iter()
+            .filter(|(agent, run)| self.retained_lease_runs.get(agent) != Some(run))
+            .collect()
+    }
+
+    /// Whether `agent` holds any lease on this board.
+    pub fn holds_leases(&self, agent: &AgentId) -> bool {
+        self.leases
+            .values()
+            .any(|table| table.all().iter().any(|l| &l.holder == agent))
+    }
+
+    /// The agent leaves the registry, loses its leases (unless its run's leases are kept, ADR-0124 Amendment B) and open asks, and
+    /// gives back claims that were not retained.
     pub fn unregister(&mut self, agent: &AgentId, now_ms: u64) {
         if let Some(gone) = self.agents.remove(agent) {
             if !self.agents.values().any(|a| a.worktree == gone.worktree) {
@@ -1120,6 +1148,14 @@ impl Mesh {
         // An accepted answer remains the live caller's until it polls or cancels, even after the responder exits.
         self.asks
             .retain(|_, a| &a.from != agent && (&a.to != agent || a.answer.is_some()));
+        if !self.retained_lease_runs.contains_key(agent) {
+            self.release_agent_leases(agent, now_ms);
+        }
+        self.release_agent_claims(agent);
+    }
+
+    /// Ends every lease `agent` holds on this board, kept or not (its run ended, or another run took its id).
+    pub fn release_agent_leases(&mut self, agent: &AgentId, now_ms: u64) {
         let held: Vec<String> = self
             .batches
             .iter()
@@ -1146,7 +1182,6 @@ impl Mesh {
                 }
             }
         }
-        self.release_agent_claims(agent);
     }
 
     /// Releases an agent's claims without changing its registration or inbox.
@@ -4906,6 +4941,36 @@ mod tests {
                 .take_events()
                 .iter()
                 .any(|e| matches!(e, Body::LeaseReleased(r) if r.path == "src/imp.rs")));
+        }
+
+        /// ADR-0124 Amendment B: a kept run's leases stand while its agent is off the board; the run no longer kept leaves them to
+        /// the caller, and `release_agent_leases` ends them, kept or not.
+        #[test]
+        fn unregister_keeps_the_leases_of_a_kept_run() {
+            let mut m = mesh();
+            let a1 = AgentId::new("a1");
+            let a2 = AgentId::new("a2");
+            m.lease_acquire(&a1, &["src/a.rs".into()], 10_000, 100)
+                .unwrap();
+            assert!(m.retain_lease_runs([(a1.clone(), 7)].into()).is_empty());
+            let _ = m.take_events();
+            m.unregister(&a1, 200);
+            assert!(m.holds_leases(&a1));
+            assert!(m.take_events().is_empty(), "nothing released");
+            assert!(m
+                .lease_acquire(&a2, &["src/a.rs".into()], 1000, 200)
+                .is_err());
+            // Another run under the id: the kept one is reported, its leases left to the caller.
+            assert_eq!(
+                m.retain_lease_runs([(a1.clone(), 8)].into()),
+                vec![(a1.clone(), 7)]
+            );
+            assert!(m.holds_leases(&a1));
+            m.release_agent_leases(&a1, 300);
+            assert!(!m.holds_leases(&a1));
+            assert!(m
+                .lease_acquire(&a2, &["src/a.rs".into()], 1000, 300)
+                .is_ok());
         }
 
         #[test]

@@ -7,6 +7,52 @@ mod board_tests {
     use crate::projection::{AgentView, NodeView};
     use agora_protocol::v1::AgentState;
 
+    /// t-3451 (agora-ac's F1): every shared board stores its lease ids, so two spellings of a project that each counted their own
+    /// may both hold a live `l-1`. The merge keeps the first one's id, gives the other a new one above every id (one per grant, so a
+    /// grant's paths stay one grant), and the merged board loads and keeps both ids.
+    #[test]
+    fn merging_boards_that_each_hold_a_live_l1_gives_the_later_one_a_new_id() {
+        let board = |holder: &str, paths: &[&str]| {
+            let leases: Vec<Value> = paths
+                .iter()
+                .map(|p| json!({"path": p, "holder": holder, "expires_at_ms": 10_000, "lease_id": "l-1"}))
+                .collect();
+            json!({"next": 3, "tasks": [], "leases": leases})
+                .to_string()
+                .into_bytes()
+        };
+        let b = Boards::default();
+        let m = b.merge_snapshots(
+            &[board("n1/a", &["a.rs"]), board("n2/b", &["b.rs", "c.rs"])],
+            100,
+            |_| true,
+        );
+        let v: Value = serde_json::from_slice(&m.bytes).unwrap();
+        let id_of = |path: &str| {
+            v["leases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|l| l["path"] == path)
+                .map(|l| l["lease_id"].as_str().unwrap().to_string())
+                .unwrap()
+        };
+        assert_eq!(id_of("a.rs"), "l-1");
+        assert_eq!(id_of("b.rs"), "l-3");
+        assert_eq!(id_of("c.rs"), "l-3", "one grant stays one grant");
+        assert_eq!(v["next"], 4);
+        b.load("p", &m.bytes, 100);
+        assert!(b.has("p"), "the merged board is not refused");
+        let stored: Value = serde_json::from_slice(&b.snapshot("p", 200).unwrap()).unwrap();
+        let ids: BTreeSet<&str> = stored["leases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|l| l["lease_id"].as_str())
+            .collect();
+        assert_eq!(ids, BTreeSet::from(["l-1", "l-3"]));
+    }
+
     #[test]
     fn merging_a_board_remaps_parent_links_without_restating_unaffected_tasks() {
         let board = |tasks: Value| {
@@ -262,6 +308,7 @@ mod board_tests {
             "p",
             stored.to_string().as_bytes(),
             100,
+            BTreeMap::new(),
             BTreeMap::new(),
             &BTreeMap::new(),
         );

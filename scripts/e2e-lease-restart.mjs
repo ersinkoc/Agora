@@ -1,8 +1,8 @@
 // t-3451: a lease an agent holds on a shared project survives (a) a hub restart and (b) a restart of the agent's own node while the
 // agent keeps running under its holder (ADR-0039 lease renewal, ADR-0040 decision 3). The other machine's agent is refused the path
 // (`lease.held`) after each restart, and the holder's own release still finds the lease.
-// Until ADR-0124 Amendment B is built this fails after the node restart (the evidence for it): the hub gives the kept run's leases
-// back at `NodeOnline`. Requires the browser harness and agora-fake-agent. The nodes have separate disposable homes; the holder's
+// ADR-0124 Amendment B keeps the kept run's leases through `NodeOnline`; ADR-0040 decision 3 keeps their ids across the hub restart.
+// Requires the browser harness and agora-fake-agent. The nodes have separate disposable homes; the holder's
 // node runs under `agora supervise node` so its agents start through the terminal holder.
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm run build) && PW_DIR=<playwright-core> node scripts/e2e-lease-restart.mjs
 import assert from 'node:assert/strict';
