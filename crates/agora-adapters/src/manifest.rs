@@ -652,6 +652,10 @@ pub struct Manifest {
     /// only when it holds exactly the typed prompt (whitespace ignored, so a wrapped line still counts).
     /// Engine 23 also supports named captures for a one-line alternative or for a bordered composer with several rows.
     pub input_box: Option<String>,
+    /// t-3219: how the input box shows a long text typed into it at once, for a kind that folds one into a placeholder (Claude Code
+    /// shows a text of more than 800 UTF-16 code units as `[Pasted text #1]`). Older engines ignore it, and such a text is then never
+    /// confirmed in the box: it is left there for the person. See [`Manifest::box_holds`].
+    pub paste_fold: Option<PasteFold>,
     /// ADR-0059: `[[launch.option]]`s, in the order the start window lists them.
     #[serde(default)]
     pub launch: Launch,
@@ -679,6 +683,19 @@ pub struct Manifest {
     /// ADR-0154: where the tool keeps its earlier sessions, so the start window can offer one. Older engines ignore it, and a kind
     /// without it offers only a new session.
     pub sessions: Option<SessionsSpec>,
+}
+
+/// The largest `[paste_fold] over` a manifest may set.
+pub const MAX_PASTE_FOLD_OVER: usize = 1_000_000;
+
+/// t-3219 `[paste_fold]`: a text longer than `over` UTF-16 code units (a JavaScript string's `length`), typed into the input box at once,
+/// shows there as one placeholder instead of the text. `placeholder` is a regex the whole of the box's text (as `input_box` captures it,
+/// trimmed) matches when it holds one such placeholder and nothing else.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasteFold {
+    pub over: usize,
+    pub placeholder: String,
 }
 
 /// The longest dotted path a `[sessions]` names, the most `title_skip` prefixes and the longest one.
@@ -917,6 +934,11 @@ pub struct SandboxNeeds {
     pub write: Vec<String>,
 }
 
+/// A regex matching the whole of a text, not a part of it.
+fn whole(pattern: &str) -> String {
+    format!(r"\A(?:{pattern})\z")
+}
+
 fn invalid(field: impl Into<String>) -> ManifestError {
     ManifestError::Invalid {
         field: field.into(),
@@ -1003,6 +1025,25 @@ impl Resume {
 }
 
 impl Manifest {
+    /// ADR-0057: whether the input box, as `input_box` captured it (`got`), holds `text` that the node typed into it at once: exactly that
+    /// text, whitespace ignored (a wrapped line still counts), or (t-3219) for a text longer than the kind's `[paste_fold] over`, the
+    /// kind's one placeholder for it and nothing else. A shorter text never stands behind a placeholder, so one there is someone else's.
+    pub fn box_holds(&self, got: &str, text: &str) -> bool {
+        let squash = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        let needle = squash(text);
+        if needle.is_empty() {
+            return false;
+        }
+        if squash(got) == needle {
+            return true;
+        }
+        self.paste_fold.as_ref().is_some_and(|fold| {
+            text.encode_utf16().count() > fold.over
+                && crate::rules::compile(&whole(&fold.placeholder))
+                    .is_ok_and(|r| r.is_match(got.trim()))
+        })
+    }
+
     /// ADR-0094: the program names a plain terminal's foreground program is matched against for this kind: its `[process] names`, or,
     /// when it lists none, the program of its ACP launch (`[structured] acp argv[0]`) when that is a plain file name and not a shell,
     /// interpreter or package runner (a kind converted from the ACP registry runs its own binary there, `goose`, `kimi`; one launched
@@ -1532,6 +1573,15 @@ impl Manifest {
                 return Err(invalid("input_box"));
             }
         }
+        if let Some(fold) = &self.paste_fold {
+            // It reads the box `input_box` finds, and a placeholder that matches empty text would stand for an empty box.
+            let ok = self.input_box.is_some()
+                && (1..=MAX_PASTE_FOLD_OVER).contains(&fold.over)
+                && crate::rules::compile(&whole(&fold.placeholder)).is_ok_and(|r| !r.is_match(""));
+            if !ok {
+                return Err(invalid("paste_fold"));
+            }
+        }
         self.validate_launch()?;
         self.validate_anchors()?;
         self.validate_hooks()?;
@@ -1549,6 +1599,7 @@ impl Manifest {
         // G005: every regex the node compiles for this manifest, together.
         let regexes = self.anchor.len()
             + usize::from(self.input_box.is_some())
+            + usize::from(self.paste_fold.is_some())
             + [&self.rules, &self.ready, &self.typed]
                 .iter()
                 .flat_map(|list| list.iter())
@@ -4124,5 +4175,78 @@ mod hooks_tests {
         assert!(Manifest::parse(bad_usage).is_err());
         let bad_session = "[agent]\nid = \"t\"\nname = \"T\"\ncommand = \"t\"\n[session.file]\nglob = \"{home}/..\\\\..\\\\*.jsonl\"\nid = \"i\"\ncwd = \"c\"\n";
         assert!(Manifest::parse(bad_session).is_err());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod paste_fold_tests {
+    use super::*;
+
+    const BASE: &str = "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n";
+    const BOX: &str = "input_box = '^─{20,}\\n❯[^\\S\\n]?((?s:.*?))\\n─{20,}$'\n";
+    const FOLD: &str = "[paste_fold]\nover = 800\nplaceholder = '\\[Pasted text #[0-9]+\\]'\n";
+
+    fn parse(tail: &str) -> Result<Manifest, ManifestError> {
+        // Top-level keys and tables before `[process]`, which would take them in.
+        Manifest::parse(&format!("{BASE}{tail}[process]\nlaunch = [\"k\"]\n"))
+    }
+
+    /// t-3219: the box holds a text typed at once when it shows exactly that text (whitespace aside), or, for a text longer than
+    /// `over` UTF-16 code units, the one placeholder and nothing else. A shorter text never stands behind a placeholder.
+    #[test]
+    fn a_folded_box_holds_only_a_text_long_enough_to_fold() {
+        let m = parse(&format!("{BOX}{FOLD}")).unwrap();
+        assert!(m.box_holds("write the\n  tests", "write the tests"));
+        assert!(!m.box_holds("write the test", "write the tests"));
+        assert!(!m.box_holds("", ""));
+        let (long, short) = ("a".repeat(801), "a".repeat(800));
+        assert!(m.box_holds("[Pasted text #1]", &long));
+        assert!(m.box_holds("  [Pasted text #12] ", &long));
+        assert!(!m.box_holds("[Pasted text #1]", &short));
+        // Counted as Claude Code counts: a JavaScript string's `length` (401 emoji are 802 code units, 400 are 800).
+        assert!(m.box_holds("[Pasted text #1]", &"😀".repeat(401)));
+        assert!(!m.box_holds("[Pasted text #1]", &"😀".repeat(400)));
+        // Anything beside the one placeholder: someone else's text, a second paste, one of several lines.
+        for got in [
+            "hi there [Pasted text #2]",
+            "[Pasted text #2] more",
+            "[Pasted text #1][Pasted text #2]",
+            "[Pasted text #1 +3 lines]",
+            "[Pasted text #]",
+        ] {
+            assert!(!m.box_holds(got, &long), "{got}");
+        }
+        // A kind without `[paste_fold]` never takes a placeholder for the text.
+        let plain = parse(BOX).unwrap();
+        assert!(plain.paste_fold.is_none());
+        assert!(!plain.box_holds("[Pasted text #1]", &long));
+        assert!(plain.box_holds(&long, &long));
+    }
+
+    #[test]
+    fn paste_fold_is_validated() {
+        let fold = parse(&format!("{BOX}{FOLD}")).unwrap().paste_fold.unwrap();
+        assert_eq!(fold.over, 800);
+        for bad in [
+            FOLD.to_string(),
+            format!("{BOX}{}", FOLD.replace("800", "0")),
+            format!("{BOX}{}", FOLD.replace("800", "1000001")),
+            format!(
+                "{BOX}{}",
+                FOLD.replace("'\\[Pasted text #[0-9]+\\]'", "'.*'")
+            ),
+            format!(
+                "{BOX}{}",
+                FOLD.replace("'\\[Pasted text #[0-9]+\\]'", "'(?:x)?'")
+            ),
+            format!(
+                "{BOX}{}",
+                FOLD.replace("'\\[Pasted text #[0-9]+\\]'", "'(['")
+            ),
+        ] {
+            assert_eq!(parse(&bad).unwrap_err(), invalid("paste_fold"), "{bad}");
+        }
+        assert!(parse(&format!("{BOX}{FOLD}extra = 1\n")).is_err());
     }
 }

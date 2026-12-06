@@ -772,8 +772,19 @@ impl Supervisor {
 
     /// ADR-0057: a fresh look at a terminal agent's live screen, run on its bottom lines now (never the paced detection's last result):
     /// what its rules detect, whether its `[[ready]]` rules match, and whether its input box holds exactly `text` (`[[typed]]` and
-    /// `input_box`). `None` for an agent without a terminal.
+    /// `input_box`; t-3219: or, for a long text, the one placeholder its kind's `[paste_fold]` folds it into,
+    /// [`agora_adapters::Manifest::box_holds`]). `None` for an agent without a terminal.
     pub fn screen_check(&self, id: &AgentId, text: &str) -> Option<ScreenCheck> {
+        self.look(id, text, true)
+    }
+
+    /// [`Self::screen_check`] that takes no placeholder for the text: the box must show exactly `text` (ADR-0153's reviewed input, whose
+    /// echo check never accepted a folded text; whether it should is open, t-3219).
+    pub(crate) fn screen_check_exact(&self, id: &AgentId, text: &str) -> Option<ScreenCheck> {
+        self.look(id, text, false)
+    }
+
+    fn look(&self, id: &AgentId, text: &str, folded: bool) -> Option<ScreenCheck> {
         let e = self.agents.get(id)?;
         let term = e.terminal.as_ref()?;
         let kind = self.kinds.get(&e.agent.kind)?;
@@ -803,7 +814,13 @@ impl Supervisor {
                         .is_some_and(|text| text.trim().is_empty())),
             shows: typed.is_some_and(|typed| {
                 kind.typed.decide(&typed).is_some()
-                    && captured.as_deref().is_some_and(|got| squash(got) == needle)
+                    && captured.as_deref().is_some_and(|got| {
+                        if folded {
+                            kind.manifest.box_holds(got, text)
+                        } else {
+                            squash(got) == needle
+                        }
+                    })
             }),
         })
     }

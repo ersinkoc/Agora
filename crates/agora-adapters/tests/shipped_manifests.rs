@@ -12,6 +12,9 @@ const MESH_NOTICE: &str =
     "[Agora] 1 new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool.";
 const CURRENT_NOTICE: &str =
     "[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool.";
+/// t-3219: the long first message typed into `typed_pasted.screen`, more than Claude Code shows unfolded (`[paste_fold]`).
+const PASTED: &str =
+    include_str!("../../../manifests/agents/fixtures/claude-code/typed_pasted.text");
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../manifests/agents")
@@ -144,6 +147,7 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
                     Some(MESH_NOTICE)
                 }
                 Some("typed_shell_manual" | "typed_wrapped") => Some(CURRENT_NOTICE),
+                Some("typed_pasted" | "typed_pasted_after_text") => Some(PASTED),
                 _ => None,
             };
             assert_eq!(
@@ -155,7 +159,16 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
             if let Some(text) = typed_text {
                 let pattern = manifest.input_box.as_deref().expect("input_box");
                 let captured = Detector::input_box(pattern, &term).expect("the input box");
-                if name.starts_with("typed_wrapped@") || name.starts_with("wrapped_framed@") {
+                if name.starts_with("typed_pasted") {
+                    // t-3219: the box shows the placeholder, not the text. It holds the text only alone, not after someone's own.
+                    assert_eq!(
+                        manifest.box_holds(&captured, PASTED),
+                        name == "typed_pasted",
+                        "{}: {captured}\n{screen}",
+                        f.display()
+                    );
+                } else if name.starts_with("typed_wrapped@") || name.starts_with("wrapped_framed@")
+                {
                     assert_eq!(
                         without_spacing(&captured),
                         without_spacing(text),

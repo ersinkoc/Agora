@@ -137,10 +137,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `GIT_HUB_DELIVERY_STATE_OBSERVED` as "the requested issue state was observed" and `check_action_id` as "for one unknown issue
   transition". Since 19829557b both also cover a comment or review attributed to its attempt (protocol.md has the text). agora-ac:
   same meaning widened, no new capability; correct the two comments.
-- **A long first message may end as `typed` with Claude Code** (ADR-0145, t-602, 2026-12-01): Claude Code folds a long paste into a
-  "[Pasted text …]" placeholder, so the `[[typed]]` check may not see the typed text in its input box, and Helper's first message is then
-  left there unsent (`agent.blocked`, `reason = typed`). Measure against a real capture of a long first message (a human check, real
-  agent); if it folds, the rule should accept the placeholder or the preset's message stay under the fold length.
+- **A first message taller than Claude Code's box ends as `typed`** (ADR-0145, t-602, t-3219, 2026-12-06): a text Claude Code does not
+  fold (800 UTF-16 code units or fewer; a longer one is folded and confirmed by its placeholder, `[paste_fold]`) but that wraps to more
+  rows than the box shows is drawn with `↑ N more` in the box's top rule, so `input_box` never sees it whole and no Enter is sent: a
+  790-character text at 80x24, and Helper's own 474 characters at 50x24 (Claude Code 2.1.337). Options: type such a text so that the
+  kind folds it, or keep first messages under what the pane can show; neither is built.
+- **Claude Code in manual mode with no shell gets no first message** (t-3219, 2026-12-06): when Claude Code 2.1.337 falls back to manual
+  mode (captured with its remote managed settings failing to load: "Switched to Manual because your organization's settings didn't
+  load"), the footer under the empty box is `⏸ manual mode on · ? for shortcuts` (at first with `· ← for agents`), and with text in
+  it `⏸ manual mode on`. Neither `[[ready]]` rule matches (`empty_prompt_box` needs `shift+tab to cycle`, `empty_prompt_box_shells` a
+  shell count), so a first message or mesh notice is refused `not_ready` until the wait is over. Whether a signed-in session in default
+  mode shows the same footer is not checked; if it does, the ready and typed rules need a manual-mode arm and a captured fixture.
 - **The visual regression only reports in the by-hand CI** (2026-12-01): ubuntu-latest's fonts differ from the baseline machine's, so
   every screen differs there; the CI step is `continue-on-error` and keeps `apps/web/visual/diff`, and `scripts/local-ci.sh` on the
   baseline machine is the gate. To make CI a gate again, give the runner the same font set and Chromium flags and prove it green once.
@@ -495,6 +502,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **`agora-node`'s `git::tests::a_capped_read_keeps_only_that_much_output_and_still_reports_real_failures` needs a git checkout**
+  (t-3219, 2026-12-06): it runs `git log` in its own crate folder, so in a `git archive` export it fails with `NotARepository`. It passes
+  in a checkout. Make it use a repository of its own (as the other git tests do), so an export's gate is green.
 - **`apps/web`: a full `vitest run` ends with 2 unhandled `ReferenceError: window is not defined`** (gmktec/agent-22, 2026-12-05,
   **observe**), attributed to `src/components/filesView.test.tsx`: React's scheduler (`performWorkUntilDeadline`) runs after that file's
   jsdom was torn down. All 3236 tests pass, but vitest exits 1. The file alone passes 2/2. Likely a render left pending when a test ends

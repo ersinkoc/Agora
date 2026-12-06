@@ -76,3 +76,13 @@ instead of its release version; the hub publishes it to windows (ADR-0132). The 
 sooner than 3 s after `reason = not_ready`, and never after `reason = typed`, when the agent's pane says the message is in its input box, not sent. Elsewhere the start window still says the first message is
 not sent. The terminal client does the same (t-612, `crates/agora-tui/src/helper.rs` `first_message`; a message left typed is said
 on its notice line).
+
+2026-12-06 (t-3219, the lead agent-191's card from the t-602 follow-up): Claude Code shows a text of more than 800 UTF-16 code units,
+typed at once, as one `[Pasted text #N]` in its box, so "exactly the typed text in the box" could never hold for it and such a first
+message always ended as `reason = typed`. A kind's manifest may now say how its box folds a long text (`[paste_fold]`,
+`docs/specs/agent-manifest.md`): for a text longer than `over`, the box holds it when it shows that one placeholder and nothing else.
+The exact match stays for every other text, and a shorter text never stands behind a placeholder. Measured on Claude Code 2.1.337:
+Enter on the placeholder submits the whole text, wrapped in `<pasted_content>` tags; a second paste, or text typed beside it, shows as
+its own placeholder or text, so it is refused. ADR-0153's reviewed input keeps the exact match. A text that is not folded but is taller
+than the rows the box shows (Claude Code draws `↑ N more` in its top rule: a 790-character text at 80x24, Helper's own 474 characters
+at 50x24) still ends as `reason = typed` ([follow-ups](../backlog/follow-ups.md)).

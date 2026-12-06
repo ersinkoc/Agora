@@ -230,7 +230,7 @@ impl Supervisor {
         if let Err(reason) = self.bound_terminal_screen(id, run) {
             return reason;
         }
-        match self.screen_check(id, text) {
+        match self.screen_check_exact(id, text) {
             Some(check) => match check.state {
                 Some(AgentState::Working | AgentState::Blocked) => BoundTerminalState::Unsupported,
                 Some(AgentState::Idle | AgentState::Done) if check.shows => {

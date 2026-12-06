@@ -345,6 +345,19 @@ before pressing Enter. The `typed.screen` fixtures are
 constructed from the captured idle screens with text in the box (a capture of that moment is not kept); the test checks that
 `[[typed]]` matches them and nothing else and that `input_box` reads exactly the typed text.
 
+`[paste_fold]` (t-3219, optional; older engines ignore it) is for a kind whose box folds a long text typed into it at once into one
+placeholder: `over` (1 to 1,000,000) is the longest text the box still shows as it is, counted in UTF-16 code units as a JavaScript
+string's `length`, and `placeholder` is a regex the whole of the box's text (as `input_box` captures it, trimmed) matches when it holds
+one such placeholder and nothing else; it must compile and must not match empty text, and the manifest needs `input_box`
+(`paste_fold` otherwise). For a text longer than `over`, the box holds the text when it shows exactly that placeholder; for any text,
+when it shows exactly the text, as before. A shorter text never stands behind a placeholder, so one in the box is someone else's paste,
+and text beside it (`hi [Pasted text #2]`) is someone else's too: no Enter in either case. Claude Code folds more than 800 code units
+into `[Pasted text #N]` and puts `paste again to expand` under the box in place of the mode footer, which its `typed_pasted_box` rule
+reads (`typed_pasted.screen` and `typed_pasted_after_text.screen` are captures of Claude Code 2.1.337, started with a placeholder API
+key and nothing sent; `typed_pasted.text` is the text typed). Without the table, such a text is typed but never entered (`agent.blocked`,
+`reason = typed`), and it stays in the box for the person. Enter on Claude Code's placeholder submits the whole text, wrapped in
+`<pasted_content>` tags. The run-bound reviewed input of ADR-0153 does not take a placeholder: its box must show exactly the text.
+
 Every `[[typed]]` rule must need a regex to match (#1150): its own `regex`, or a `regex` in `all`, not empty. A regex only in `any`
 does not count (a phrase beside it can match instead), nor one only in `not` (it only excludes); a rule without one is refused as
 `typed[i].regex`, and a manifest file with such a rule is not loaded. Why: phrases are found with whitespace collapsed, so a prompt that
