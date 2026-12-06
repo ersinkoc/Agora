@@ -22,6 +22,12 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startStack } from './browser-harness.mjs';
 
+// The probe is python3 on a Unix pty (see above): on Windows there is nothing to run it with (t-3324).
+if (process.platform === 'win32') {
+  console.log('skipped: the probe needs python3 and a Unix terminal (Linux or macOS)');
+  process.exit(0);
+}
+
 const here = resolve(fileURLToPath(new URL('./terminal-repaint', import.meta.url)));
 const engine = process.argv[2] ?? 'chromium';
 const sleep = ms => new Promise(r => setTimeout(r, ms));

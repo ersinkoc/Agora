@@ -6,6 +6,12 @@ import { agora } from '../apps/web/src/gen/agora.js';
 import { decodeFrame, STREAM_COMMANDS } from '../apps/web/src/net/frame.ts';
 import { startStack } from './browser-harness.mjs';
 
+// The program below is python3 with termios, which Windows does not have (t-3324).
+if (process.platform === 'win32') {
+  console.log('skipped: the program needs python3 with termios (Linux or macOS)');
+  process.exit(0);
+}
+
 // A program that enables focus reports and asks for DA and CPR. The first real keystroke asks for CPR again, now under the grant.
 // The tty is raw so the first keystroke and each terminal response reach the program without a newline.
 const program = String.raw`
