@@ -478,9 +478,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`welcome_of`): a frame of kind 12 came before the expected `REPLICA_WELCOME` (11). It passed 3 of 3 alone. It looks like ordering
   under load, not the state-time change it was gating (10e8c1171 touches no replica code). Fix with a proof: let the test skip or
   wait past frames sent before the welcome, if the protocol allows them.
-- **`agora-node`'s `git::tests::a_capped_read_keeps_only_that_much_output_and_still_reports_real_failures` needs a git checkout**
-  (t-3219, 2026-12-06): it runs `git log` in its own crate folder, so in a `git archive` export it fails with `NotARepository`. It passes
-  in a checkout. Make it use a repository of its own (as the other git tests do), so an export's gate is green.
 - WHITE only, in a full parallel run (t-2154, 2026-12-05): in `cargo test -p agora-hub` (also with `-p agora-node -p agora`), the four
   `standby_copy` tests failed in two of two runs: `a_copy_never_holds_a_producers_number_past_its_own_events`,
   `the_true_hubs_chain_follows_and_a_gap_does_not` and `a_hub_restored_from_an_older_export_is_refused_once_its_chain_diverges` with

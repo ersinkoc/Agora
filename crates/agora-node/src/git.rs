@@ -3916,10 +3916,21 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
 
     #[test]
     fn a_capped_read_keeps_only_that_much_output_and_still_reports_real_failures() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let out = git_capped(here, &["log", "--format=%H%n%s%n%b"], 100).expect("log");
-        assert!(out.len() <= 100);
-        assert!(git_capped(here, &["rev-parse", "no-such-ref-xyz"], 100).is_err());
+        // A repository of its own, not the crate's checkout, so the test also runs in a `git archive` export (t-3367).
+        let r = Repo::new(None);
+        for n in 0..5 {
+            fs::write(r.dir.join("a.txt"), format!("{n}\n")).expect("write");
+            r.commit(&format!(
+                "commit {n} with a subject long enough that five of them pass the cap"
+            ));
+        }
+        let args = ["log", "--format=%H%n%s%n%b"];
+        let full = git(&r.dir, &args).expect("log");
+        assert!(full.len() > 100, "the log must be longer than the cap");
+        let out = git_capped(&r.dir, &args, 100).expect("log");
+        assert_eq!(out.len(), 100);
+        assert!(full.starts_with(&out));
+        assert!(git_capped(&r.dir, &["rev-parse", "no-such-ref-xyz"], 100).is_err());
     }
 
     /// Planted by an agent that can write the checkout's `.git` (config, hooks) and its worktree (`.gitattributes`): each one makes
