@@ -780,7 +780,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
         ...(b.launchSettings?.length ? { launchSettings: b.launchSettings.slice(0, 8).map((s: { id?: string | null; value?: string | null }) => ({ id: s.id ?? '', value: s.value ?? '' })) } : {}),
         ...(b.sharedItems?.length ? { sharedItems: sharedItemsOfStart(b.sharedItems) } : {}),
         // ADR-0155: the first run never changes for the agent; a start that does not say it keeps it only when it re-states the same process.
-        // The hub leaves it out of a window's `AgentStarted` (t-2253), so today the owner's snapshot (`AgentSnapshot.first_run_id`) is its source.
+        // The hub states it to the owner's full window only, here and in that window's snapshot (`AgentSnapshot.first_run_id`, t-2980).
         ...((runHex(b.firstRunId) ?? kept?.firstRunId) ? { firstRunId: runHex(b.firstRunId) ?? kept?.firstRunId } : {}),
       });
       break;

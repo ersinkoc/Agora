@@ -2991,8 +2991,9 @@ marks that team stale. On a link that did not agree `team.v1` every node `TeamCh
 
 `AgentStarted.first_run_id` (40) is the node ledger's proven immutable 16-byte first run. It is empty when unproven, including
 older ledger entries. The writer refuses a supplied identity that has a different length or does not match the authenticated
-node event. The window receives it only as `AgentSnapshot.first_run_id` (61) in the unscoped owner's snapshot.
-This supplies the identity for an unassigned agent too.
+node event. The unscoped owner's window receives it in its snapshot (`AgentSnapshot.first_run_id`, 61) and in the `AgentStarted`
+events it gets (t-2980), so it can choose an agent started, or give a role to a run resumed, after its snapshot. Every other window
+gets it empty in both. This supplies the identity for an unassigned agent too.
 The current active run remains separate.
 
 `BoardJoinV2Result.team` (7) carries the durable team at the frozen transfer's exact version, including a positive version

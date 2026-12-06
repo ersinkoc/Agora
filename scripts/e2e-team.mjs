@@ -153,11 +153,9 @@ try {
   let dialog = page.locator('[data-team-dialog="leader"]');
   await dialog.waitFor();
   const before = await dialog.locator('[data-team-candidate]').count();
-  check(before === 3, `the window offers the three agents started after it opened (${before}) [t-2980]`);
-  await page.keyboard.press('Escape');
-  // Until then, a reload gives the window each agent's first run.
-  await page.reload();
-  box = await openTeam();
+  check(before === 3, `the window offers the three agents started after it opened (${before})`);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.waitFor({ state: 'detached' });
 
   // ---- 1. Start from preset: Team, Start an agent with a role, Developer, then the ordinary start on desk.
   await box.locator('[data-team-start-open]').click();
@@ -188,12 +186,12 @@ try {
   const bKey = await startRow.first().getAttribute('data-team-start').catch(() => null);
   const b = bKey?.split('/')[1];
   check(!!b, `the started agent waits under Roles (${[...startStates]})`);
-  check(ready, `the agent started for a role can be given it ("Give it the role") [t-2980]`);
+  check(ready, `the agent started for a role can be given it ("Give it the role")`);
   await shoot('start-waiting', box);
   if (ready) {
     await box.locator('[data-team-action="give-started"]').click();
   } else if (b) {
-    // Until then: reload, and give the role from Give a role.
+    // If the window missed B's start: reload, and give the role from Give a role, so the steps after this one still run.
     await page.reload();
     box = await openTeam();
     await box.getByRole('button', { name: 'Give a role' }).click();
@@ -306,10 +304,10 @@ try {
     if (!(await btn.count())) await box.locator('[data-team-member]').first().locator('[data-team-actions]').click().catch(() => {});
     return (await btn.count()) > 0 && btn;
   }, 30000);
-  check(!!current, `A's new run can be given the role from the window [t-2980] (${flat(resumed)}; rows ${await rows(box)}; menu: ${flat(await box.locator('[data-team-member]').first().innerText())})`);
+  check(!!current, `A's new run can be given the role from the window, without a reload (${flat(resumed)}; rows ${await rows(box)}; menu: ${flat(await box.locator('[data-team-member]').first().innerText())})`);
   let fresh = current;
   if (!current) {
-    // Until then: a reload gives the window the resumed run's identity again.
+    // If the window missed the resumed run: a reload gives it the run's identity again, so the steps after this one still run.
     await page.reload();
     box = await openTeam();
     fresh = await until('resumed', async () => {
@@ -338,8 +336,9 @@ try {
   check((await guide.getAttribute('data-team-guide')) === 'none', 'Team says the agents do not get the guide yet');
   await guide.locator('[data-team-guide-share]').click();
   check(await until('guide', async () => (await box.locator('[data-team-guide]').getAttribute('data-team-guide')) === 'current'), 'sharing the guide from Team: Team says the agents get it at their next start');
-  // The machine reads the hub's list of shared items on its own schedule; an agent started before then starts without the item.
-  await sleep(Number(process.env.E2E_TEAM_SHARE_WAIT_MS ?? 10000));
+  // The machine reads the hub's list of shared items on its own schedule (`shared_items::POLL`, 60 s); an agent started before then
+  // starts without the item (t-2983).
+  await sleep(Number(process.env.E2E_TEAM_SHARE_WAIT_MS ?? 65000));
   const skilled = startOn(desk, rev, 'skilled');
   const plain = startOn(desk, rev, 'probe');
   const guideFile = await until('skill', async () => {

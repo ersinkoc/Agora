@@ -44,8 +44,8 @@ are not built, so they are out of scope.
   - When the board's machine goes offline, the window shows "Leader offline" and offers no agent to choose.
   - After the machine restarted, every role stayed. The node's sweep unbound every run that ended with the old process (version 10),
     and the window showed the team again.
-  - `agora agent resume` of the leader gave a new run of the same agent. After a reload, the window offered "Give the role to its
-    current run". That bound the new run, and the resumed agent was told.
+  - `agora agent resume` of the leader gave a new run of the same agent. The window offered "Give the role to its current run"
+    (after a reload until t-2980, without one since). That bound the new run, and the resumed agent was told.
 - **The Agora guide.** Share the Agora guide in Team turned Team's line to "get the Agora guide at their next start". A kind with
   `[skills] layout = "skills_folder"` got `<data>/shared-items/skills/<agent>/skills/agora-mesh/SKILL.md`.
 
@@ -70,6 +70,9 @@ Screenshots, both themes:
   - an agent started after the window opened cannot be chosen;
   - an agent started for a role never reaches "Give it the role";
   - a resumed leader shows as "Not shown in this window", with no "Give the role to its current run".
+  - Fixed by t-2980: the hub now sends `AgentStarted.first_run_id` to the owner's full window, the one that gets
+    `AgentSnapshot.first_run_id`, and empties it for every other window. The three checks pass without a reload, and the script no
+    longer reloads.
 - **t-2981 (high)**: a project whose node board has Review off is listed only as the hub's board, without its writer.
   - Its Team tab shows "No leader yet" while the CLI shows the leader.
   - Every change from that tab is refused as "Someone changed the team first": it is sent at version 0.
@@ -81,7 +84,8 @@ Screenshots, both themes:
     (`change`) and a stale version (`team_version`). The window already has words for the last two.
 - **t-2983 (normal)**: ADR-0155 point 11's route for a kind that takes no shared skills is not built. The window says nothing about
   the guide for such an agent. Also, an agent started within a few seconds of sharing starts without the guide, while Team already
-  says the agents get it at their next start (the script waits 10 s).
+  says the agents get it at their next start. A node asks the hub for the list of shared items every 60 s (`shared_items::POLL`),
+  so the script waits 65 s; a 10 s wait passed in one run and failed in the next two.
 
 ## Not covered
 

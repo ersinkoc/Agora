@@ -1025,7 +1025,7 @@ mod snapshot_budget_tests {
     }
 
     #[test]
-    fn ledger_identity_stays_off_window_events() {
+    fn ledger_identity_reaches_only_the_owners_full_window() {
         let started = v1::Event {
             body: Some(Body::AgentStarted(v1::AgentStarted {
                 first_run_id: vec![3; 16],
@@ -1035,16 +1035,31 @@ mod snapshot_budget_tests {
             })),
             ..Default::default()
         };
-        for owner in [true, false] {
-            let Some(Body::AgentStarted(shown)) =
-                crate::scope::redact_account(&started, owner).and_then(|event| event.body)
-            else {
-                panic!("ledger identity was not removed");
-            };
-            assert!(shown.first_run_id.is_empty());
-            assert_eq!(shown.run_id, vec![7; 16]);
-            assert_eq!(shown.account_id.is_empty(), !owner);
-        }
+        // t-2980: the owner's full window gets the start as the node stated it, so it can choose a new agent or give a role to a
+        // resumed run without a fresh snapshot.
+        assert!(crate::scope::redact_account(&started, true).is_none());
+        let Some(Body::AgentStarted(shown)) =
+            crate::scope::redact_account(&started, false).and_then(|event| event.body)
+        else {
+            panic!("ledger identity was sent to a window that is not the owner's full one");
+        };
+        assert!(shown.first_run_id.is_empty());
+        assert!(shown.account_id.is_empty());
+        assert_eq!(shown.run_id, vec![7; 16]);
+        // An identity alone, with no account, is still taken out for everyone else.
+        let bare = v1::Event {
+            body: Some(Body::AgentStarted(v1::AgentStarted {
+                first_run_id: vec![3; 16],
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let Some(Body::AgentStarted(shown)) =
+            crate::scope::redact_account(&bare, false).and_then(|event| event.body)
+        else {
+            panic!("a bare ledger identity was sent to a window that is not the owner's full one");
+        };
+        assert!(shown.first_run_id.is_empty());
     }
 
     #[test]

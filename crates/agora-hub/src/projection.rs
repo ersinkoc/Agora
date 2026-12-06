@@ -272,8 +272,8 @@ pub struct AgentView {
     pub unread_since_ms: u64,
     /// ADR-0155 (slice 1 supplement, field 40): the first run of the agent as its node's ledger keeps it, as the agent's last
     /// `AgentStarted.first_run_id` states it (a start from an older node, which states none, sets it back to `None`: never kept from
-    /// before), the identity a team names. Shown only in the unscoped owner's snapshot (`AgentSnapshot.first_run_id`, 61), never in an
-    /// event.
+    /// before), the identity a team names. Shown only to the unscoped owner's window: in its snapshot (`AgentSnapshot.first_run_id`,
+    /// 61) and in the `AgentStarted` events it gets (t-2980).
     pub(crate) first_run: Option<[u8; 16]>,
 }
 

@@ -53,19 +53,18 @@ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
 }
 
 /// ADR-0134 decision 4 (M3.10): `AgentStarted.account_id` is shown to the owner's full window only; everyone else (members, viewers,
-/// scoped windows) gets it empty. `None` when nothing needs to change.
+/// scoped windows) gets it empty. ADR-0155 (t-2980): so is `AgentStarted.first_run_id`, the identity a team names, as the owner's
+/// snapshot shows it (`AgentSnapshot.first_run_id`, 61): without it that window could not choose an agent started, or give a role to
+/// a run resumed, after its snapshot. `None` when nothing needs to change.
 pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
     match &ev.body {
         Some(Body::AgentStarted(s))
-            if !s.first_run_id.is_empty() || (!owner_window && !s.account_id.is_empty()) =>
+            if !owner_window && (!s.first_run_id.is_empty() || !s.account_id.is_empty()) =>
         {
             let mut shown = ev.clone();
             if let Some(Body::AgentStarted(s)) = &mut shown.body {
-                // ADR-0155: the ledger identity is projected through the owner's snapshot, never event payloads.
                 s.first_run_id.clear();
-                if !owner_window {
-                    s.account_id.clear();
-                }
+                s.account_id.clear();
             }
             Some(shown)
         }
