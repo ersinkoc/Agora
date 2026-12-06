@@ -119,6 +119,7 @@
   .side { background: var(--surface-1); border-inline-end: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .side > header { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); }
   .side > header h3 { margin: 0; font-size: var(--text-16); font-weight: 600; flex: 1; }
+  .side > :first-child:not(header) { margin-top: var(--space-2); }
   .side .stabs { display: grid; grid-template-columns: repeat(4, 1fr); margin: 0 var(--space-3) var(--space-2); padding: 2px; border-radius: var(--radius-s); background: var(--surface-0); border: 1px solid var(--border); }
   .side .stabs span { text-align: center; padding: 4px 0; border-radius: 6px; color: var(--text-muted); font-size: var(--text-12); font-weight: 500; }
   .side .stabs span[aria-current] { background: var(--surface-2); color: var(--text); font-weight: 600; }
@@ -196,12 +197,16 @@
   .desk { position: absolute; width: 150px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); display: grid; gap: 4px; }
   .set { display: grid; gap: var(--space-3); max-width: 880px; }
   .setrow .seg { flex-wrap: nowrap; }
-  .toggle--off { background: var(--surface-2); }
-  .toggle--off::after { inset-inline-end: auto; inset-inline-start: 2px; background: var(--text-muted); }
   .setrow { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--border); }
   .setrow:first-child { border-top: 0; }
+  /* Label and help on the left, the control in one column at the row's end. */
+  .setrow > .grow { flex: 1; min-width: 0; }
+  .setrow > :last-child:not(.grow) { margin-inline-start: auto; }
   .toggle { width: 36px; height: 20px; border-radius: 999px; background: var(--accent); position: relative; flex: none; }
   .toggle::after { content: ''; position: absolute; top: 2px; inset-inline-end: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--on-accent); }
+  /* Off: a neutral track with a border and the knob at the start, so on and off differ in both themes (agent-191's review). */
+  .toggle.toggle--off { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .toggle.toggle--off::after { inset-inline-end: auto; inset-inline-start: 2px; background: var(--text-muted); }
 
   /* ---- phone ---- */
   .phone { width: 390px; height: 844px; display: grid; grid-template-rows: 52px 1fr 64px; overflow: hidden; border-radius: 28px; border: 1px solid var(--border); }
