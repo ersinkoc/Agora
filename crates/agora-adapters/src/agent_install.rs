@@ -755,9 +755,11 @@ pub fn first_party_state_path(home: &Path) -> PathBuf {
 const MAX_FIRST_PARTY_FILE: usize =
     2 * crate::agent_packages::MAX_LIST_BYTES + agora_protocol::sshsig::MAX_SIGNATURE_TEXT;
 
+/// A kept signed list: its payload and its signature, in one file so the two are replaced at once (the first-party agent list, the
+/// detection-rule list).
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
-struct FirstPartyFile {
+struct SignedFile {
     payload: String,
     sshsig: String,
 }
@@ -816,7 +818,35 @@ fn keep_first_party_with(
     written: impl FnOnce(),
 ) -> Result<AgentList, InstallError> {
     let list = check_first_party(home, payload, sig, key, now_ms)?;
-    let file = serde_json::to_string(&FirstPartyFile {
+    keep_signed(
+        home,
+        &first_party_path(home),
+        MAX_FIRST_PARTY_FILE,
+        FIRST_PARTY_STATE_NAME,
+        payload,
+        sig,
+        list.version,
+        written,
+    )?;
+    Ok(list)
+}
+
+/// Writes `payload` and `sig` as the signed list kept at `path`, whose version `version` the record `state` then holds. The caller
+/// opened the list already; under the install lock the record is read again, so a list checked against an older record is refused
+/// when a newer one was recorded meanwhile. A failed write leaves the record where it was. If recording the new version fails, the
+/// preceding file is put back before the lock is let go.
+#[allow(clippy::too_many_arguments)]
+fn keep_signed(
+    home: &Path,
+    path: &Path,
+    max_file: usize,
+    state: &str,
+    payload: &str,
+    sig: &str,
+    version: u64,
+    written: impl FnOnce(),
+) -> Result<(), InstallError> {
+    let file = serde_json::to_string(&SignedFile {
         payload: payload.to_string(),
         sshsig: sig.to_string(),
     })
@@ -826,42 +856,41 @@ fn keep_first_party_with(
     })?;
     let (root, agents) = open_agents(home)?;
     let _lock = Lock::acquire(&root, &agents)?;
-    let seen = read_held_list_state(&root, FIRST_PARTY_STATE_NAME)?;
-    rolled_back(seen, list.version)?;
-    let path = first_party_path(home);
-    let before = read_first_party(home).ok();
-    agora_platform::write_private_durable(&path, file.as_bytes()).map_err(|e| io_err(&e))?;
+    let seen = read_held_list_state(&root, state)?;
+    rolled_back(seen, version)?;
+    let before = read_signed(path, max_file).ok();
+    agora_platform::write_private_durable(path, file.as_bytes()).map_err(|e| io_err(&e))?;
     written();
-    let record = if list.version == seen {
+    let record = if version == seen {
         Ok(())
     } else {
-        replace_held_list_state(&root, FIRST_PARTY_STATE_NAME, list.version)
+        replace_held_list_state(&root, state, version)
     };
     if let Err(e) = record {
         // Best effort: the list kept before, or none, as it was.
         let _ = match before {
             Some(b) => serde_json::to_string(&b)
                 .map_err(io::Error::other)
-                .and_then(|t| agora_platform::write_private(&path, t.as_bytes())),
-            None => std::fs::remove_file(&path),
+                .and_then(|t| agora_platform::write_private(path, t.as_bytes())),
+            None => std::fs::remove_file(path),
         };
         return Err(io_err(&e));
     }
-    Ok(list)
+    Ok(())
 }
 
-/// The kept first-party file, read as it is (not yet checked): `index_invalid` with `no_list` when none is kept, `not_a_file`
-/// for anything but a plain file (never one reached through a link), `unreadable`, `too_large` or `malformed`.
-fn read_first_party(home: &Path) -> Result<FirstPartyFile, InstallError> {
-    let path = first_party_path(home);
+/// The signed list kept at `path`, read as it is (not yet checked): `index_invalid` with `no_list` when none is kept, `not_a_file`
+/// for anything but a plain file (never one reached through a link), `unreadable`, `too_large` (more than `max_file` bytes) or
+/// `malformed`.
+fn read_signed(path: &Path, max_file: usize) -> Result<SignedFile, InstallError> {
     let unreadable = || InstallError {
         code: Code::IndexInvalid,
         detail: "unreadable".into(),
     };
-    let file = match agora_platform::open_read_no_follow(&path) {
+    let file = match agora_platform::open_read_no_follow(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return err(Code::IndexInvalid, "no_list"),
-        Err(_) if std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) => {
+        Err(_) if std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) => {
             return err(Code::IndexInvalid, "not_a_file")
         }
         Err(_) => return Err(unreadable()),
@@ -870,16 +899,21 @@ fn read_first_party(home: &Path) -> Result<FirstPartyFile, InstallError> {
         return err(Code::IndexInvalid, "not_a_file");
     }
     let mut bytes = Vec::new();
-    file.take(MAX_FIRST_PARTY_FILE as u64 + 1)
+    file.take(max_file as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| unreadable())?;
-    if bytes.len() > MAX_FIRST_PARTY_FILE {
+    if bytes.len() > max_file {
         return Err(list_error(&ListError::TooLarge));
     }
     serde_json::from_slice(&bytes).map_err(|_| InstallError {
         code: Code::IndexInvalid,
         detail: "malformed".into(),
     })
+}
+
+/// The kept first-party file ([`read_signed`]).
+fn read_first_party(home: &Path) -> Result<SignedFile, InstallError> {
+    read_signed(&first_party_path(home), MAX_FIRST_PARTY_FILE)
 }
 
 /// The kept first-party list, opened again under `key` at `now_ms` (as every use opens it, so one that expired or whose record moved
@@ -902,6 +936,99 @@ pub fn peek_first_party(
 ) -> Result<AgentList, InstallError> {
     let kept = read_first_party(home)?;
     check_first_party(home, &kept.payload, &kept.sshsig, key, now_ms)
+}
+
+// ---- the detection-rule list (ADR-0117 Amendment A) ----------------------------------------------------------------------
+
+/// Where the node keeps the detection-rule list (`crate::rules_update`) it took from a release or its hub, payload and signature in
+/// one file as the first-party list is. Only written after the list opened under the release key ([`keep_rules_list`]), and only
+/// on a node whose policy says `manifests.updates = on`: `agora_node::manifests::rule_updates` is the one place that checks it, and every
+/// keeper and reader of this list goes through it.
+pub fn rules_list_path(home: &Path) -> PathBuf {
+    home.join("detection-rules.json")
+}
+
+/// `<AGORA_HOME>/agents/detection-rules-state.json`: the newest rule list version this machine accepted.
+pub fn rules_list_state_path(home: &Path) -> PathBuf {
+    agents_dir(home).join(RULES_LIST_STATE_NAME)
+}
+
+/// ADR-0117 Amendment A point 2: the rule list's own record, kept and checked as the first-party list's is, and separate from it.
+const RULES_LIST_STATE_NAME: &str = "detection-rules-state.json";
+
+const MAX_RULES_LIST_FILE: usize =
+    2 * crate::rules_update::MAX_RULES_LIST_BYTES + agora_protocol::sshsig::MAX_SIGNATURE_TEXT;
+
+/// A rule list that does not open, as `agent.install.index_invalid` with the detail word the first-party list uses for the same
+/// reason ([`list_error`]): `signature`, `malformed`, `too_large`, `expired`, `future` or `rollback`. The words are one set, so a
+/// reader (`agora doctor`) never has to know which path refused the list.
+pub fn rules_list_error(e: &crate::rules_update::ListError) -> InstallError {
+    use crate::rules_update::ListError as E;
+    let detail = match e {
+        E::TooLarge => "too_large",
+        E::BadSignature => "signature",
+        E::Malformed => "malformed",
+        E::Expired => "expired",
+        E::Future { .. } => "future",
+        E::Rollback { .. } => "rollback",
+    };
+    InstallError {
+        code: Code::IndexInvalid,
+        detail: detail.into(),
+    }
+}
+
+/// Opens the rule list `payload` with its signature `sig` under the release key `key` at `now_ms`
+/// ([`crate::rules_update::verify_rules_list`]) against this machine's own record (a record that cannot be read refuses every rule
+/// list, #923). Writes nothing.
+fn check_rules_list(
+    home: &Path,
+    payload: &str,
+    sig: &str,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+) -> Result<crate::rules_update::RulesList, InstallError> {
+    let seen = read_list_state(agora_platform::open_read_no_follow(&rules_list_state_path(
+        home,
+    )))?;
+    crate::rules_update::verify_rules_list(payload, sig, key, now_ms, seen)
+        .map_err(|e| rules_list_error(&e))
+}
+
+/// Keeps a rule list the node was handed, as [`keep_first_party`] keeps the agent list: only when it opens ([`check_rules_list`]),
+/// so one that is unsigned, signed by another key or under another namespace, expired, ahead of the clock, malformed or older than
+/// the one kept is refused, and the kept one stays as it was.
+pub fn keep_rules_list(
+    home: &Path,
+    payload: &str,
+    sig: &str,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+) -> Result<crate::rules_update::RulesList, InstallError> {
+    let list = check_rules_list(home, payload, sig, key, now_ms)?;
+    keep_signed(
+        home,
+        &rules_list_path(home),
+        MAX_RULES_LIST_FILE,
+        RULES_LIST_STATE_NAME,
+        payload,
+        sig,
+        list.version,
+        || {},
+    )?;
+    Ok(list)
+}
+
+/// The kept rule list, checked again under `key` at `now_ms` as it was when kept (so one that expired since, or whose record moved
+/// past it, is refused), and read only: nothing is written. `index_invalid` with `no_list` when none is kept. The node reads it when
+/// it loads its manifests, and `agora doctor` to name why it is not used.
+pub fn kept_rules_list(
+    home: &Path,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+) -> Result<crate::rules_update::RulesList, InstallError> {
+    let kept = read_signed(&rules_list_path(home), MAX_RULES_LIST_FILE)?;
+    check_rules_list(home, &kept.payload, &kept.sshsig, key, now_ms)
 }
 
 /// Whether the machine keeps a list to offer from: the owner's own ([`source_path`]) or the first-party one ([`first_party_path`]),

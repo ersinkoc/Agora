@@ -365,3 +365,126 @@ fn an_entry_never_touches_what_starts_a_program_writes_a_file_or_types() {
         Err(EntryError::Invalid(ManifestError::Parse(_)))
     ));
 }
+
+// ---- S2: the node keeps a list it was handed (`agent_install::keep_rules_list`) ------------------------------------------
+
+/// A fresh `<AGORA_HOME>` for one test, removed when dropped.
+struct Home(std::path::PathBuf);
+
+impl Home {
+    fn new(name: &str) -> Home {
+        let p = std::env::temp_dir().join(format!("agora-rules-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        Home(p)
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_kept_list_opens_again_and_only_a_newer_one_replaces_it() {
+    use agora_adapters::agent_install::{keep_rules_list, kept_rules_list, rules_list_path};
+    let home = Home::new("keep");
+    let none = kept_rules_list(&home.0, &release(), NOW).unwrap_err();
+    assert_eq!(none.detail, "no_list");
+
+    let p10 = payload(NOW - 10 * DAY, vec![]);
+    let p20 = payload(NOW - 5 * DAY, vec![]);
+    assert_eq!(
+        keep_rules_list(&home.0, &p20, &signed(&p20), &release(), NOW)
+            .unwrap()
+            .version,
+        NOW - 5 * DAY
+    );
+    assert_eq!(
+        kept_rules_list(&home.0, &release(), NOW).unwrap().version,
+        NOW - 5 * DAY
+    );
+    // An older list is refused against the record and the kept one stays.
+    let older = keep_rules_list(&home.0, &p10, &signed(&p10), &release(), NOW).unwrap_err();
+    assert_eq!(older.detail, "rollback");
+    assert_eq!(
+        kept_rules_list(&home.0, &release(), NOW).unwrap().version,
+        NOW - 5 * DAY
+    );
+    // The same list again is kept (it is the record's version).
+    keep_rules_list(&home.0, &p20, &signed(&p20), &release(), NOW).unwrap();
+
+    // The file is private on Unix, and an expired kept list no longer opens.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(rules_list_path(&home.0))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0, "the kept list is the owner's only");
+    }
+    let expired = kept_rules_list(&home.0, &release(), NOW + 200 * DAY).unwrap_err();
+    assert_eq!(expired.detail, "expired");
+}
+
+#[test]
+fn a_list_that_does_not_open_is_never_kept_and_leaves_the_kept_one() {
+    use agora_adapters::agent_install::{keep_rules_list, kept_rules_list, rules_list_path};
+    use agora_protocol::release::AGENT_LIST_NAMESPACE;
+    let home = Home::new("refuse");
+    let p = payload(NOW - DAY, vec![]);
+    // Another key, another namespace, a changed payload: nothing is written.
+    for (payload, sig, code) in [
+        (p.clone(), sshsign(&key(32), NS, p.as_bytes()), "signature"),
+        (
+            p.clone(),
+            sshsign(&key(31), AGENT_LIST_NAMESPACE, p.as_bytes()),
+            "signature",
+        ),
+        (format!("{p} "), signed(&p), "signature"),
+    ] {
+        let e = keep_rules_list(&home.0, &payload, &sig, &release(), NOW).unwrap_err();
+        assert_eq!(e.detail, code);
+        assert!(std::fs::symlink_metadata(rules_list_path(&home.0)).is_err());
+    }
+    keep_rules_list(&home.0, &p, &signed(&p), &release(), NOW).unwrap();
+    let ahead = payload(NOW + 2 * DAY, vec![]);
+    let e = keep_rules_list(&home.0, &ahead, &signed(&ahead), &release(), NOW).unwrap_err();
+    assert_eq!(e.detail, "future");
+    assert_eq!(
+        kept_rules_list(&home.0, &release(), NOW).unwrap().version,
+        NOW - DAY
+    );
+}
+
+#[test]
+fn a_kept_list_is_checked_again_and_its_record_refuses_one_put_back() {
+    use agora_adapters::agent_install::{
+        keep_rules_list, kept_rules_list, rules_list_path, rules_list_state_path,
+    };
+    let home = Home::new("record");
+    let old = payload(NOW - 10 * DAY, vec![]);
+    let new = payload(NOW - DAY, vec![]);
+    keep_rules_list(&home.0, &old, &signed(&old), &release(), NOW).unwrap();
+    let kept_old = std::fs::read(rules_list_path(&home.0)).unwrap();
+    keep_rules_list(&home.0, &new, &signed(&new), &release(), NOW).unwrap();
+    // The older file put back in place does not open: the record moved past it.
+    std::fs::write(rules_list_path(&home.0), &kept_old).unwrap();
+    let e = kept_rules_list(&home.0, &release(), NOW).unwrap_err();
+    assert_eq!(e.detail, "rollback");
+    // A record that cannot be read refuses every list (#923), never reads as 0.
+    std::fs::write(rules_list_state_path(&home.0), b"not a record").unwrap();
+    let e = kept_rules_list(&home.0, &release(), NOW).unwrap_err();
+    assert_eq!(e.detail, "list_state_unreadable");
+    let e = keep_rules_list(&home.0, &new, &signed(&new), &release(), NOW).unwrap_err();
+    assert_eq!(e.detail, "list_state_unreadable");
+    // The first-party agent list's record is its own: the rule list's never holds it back.
+    assert!(
+        std::fs::symlink_metadata(agora_adapters::agent_install::first_party_state_path(
+            &home.0
+        ))
+        .is_err()
+    );
+}
