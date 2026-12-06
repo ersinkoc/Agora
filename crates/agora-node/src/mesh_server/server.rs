@@ -57,6 +57,7 @@ impl MeshServer {
             fleet: Arc::new(Fleet {
                 allowed: AtomicBool::new(true),
                 hub: AtomicBool::new(false),
+                quota: AtomicBool::new(false),
             }),
             shares: Arc::new(Shares::default()),
             renewals,
@@ -455,6 +456,12 @@ impl MeshServer {
             .iter()
             .any(|c| c == agora_protocol::handshake::FLEET_STATUS_V1);
         self.fleet.hub.store(has, Ordering::Release);
+        self.fleet.quota.store(
+            capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::QUOTA_VIEW_V1),
+            Ordering::Release,
+        );
         self.hub_teams.store(
             self.team_writer()
                 && capabilities
@@ -507,6 +514,13 @@ impl MeshServer {
         self.team_hub.store(HUB_TEAM_OFF, Ordering::Release);
         self.take_next.agreed.store(false, Ordering::Release);
         self.fleet.hub.store(false, Ordering::Release);
+        self.fleet.quota.store(false, Ordering::Release);
+    }
+
+    /// ADR-0156 slice 2 (t-2155): whether this node offers its agents the plan-limit tools at all: only while its messages may cross
+    /// nodes (`mesh.remote`), since it answers them by asking the hub. The node offers `usage.quota_view.v1` only then.
+    pub fn quota_tools_allowed(&self) -> bool {
+        self.remote_allowed.load(Ordering::Acquire)
     }
 
     /// ADR-0131: node policy `mesh.take_next` (default off).

@@ -4648,6 +4648,66 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// ADR-0156 slice 2 (t-2155), on a real endpoint: `quota_status` and `task_route_advice` are listed only while the hub agreed on
+    /// `usage.quota_view.v1` (and messages may cross nodes); a call is the hub's answer as it wrote it, and without one the tool error
+    /// `mesh.unavailable`.
+    #[test]
+    fn the_plan_limit_tools_are_the_hubs_answer_while_it_offers_them() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-qv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        let view = json!({"project_id": "p", "share": true, "routes": [{"route": "team-max", "state": "fresh", "level": "low"}]});
+        let link = Arc::new(FleetLink {
+            asked: std::sync::atomic::AtomicUsize::new(0),
+            answer: Mutex::new(Err(BoardError::Link("node.offline"))),
+            status: Some(view.clone()),
+        });
+        server.set_remote(link.clone() as Arc<dyn RemoteLink>);
+        let id = AgentId::new("a1");
+        let sock = server
+            .register(AgentInfo {
+                id: id.clone(),
+                kind: "fixture".into(),
+                node: "n".into(),
+                project: "p".into(),
+                label: "a1".into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+        let mut c = Client::new(&sock);
+        let listed = |c: &mut Client| {
+            let names = c.names();
+            (
+                names.iter().any(|n| n == "quota_status"),
+                names.iter().any(|n| n == "task_route_advice"),
+            )
+        };
+        assert_eq!(listed(&mut c), (false, false), "an older hub");
+        server.hub_welcomed(&[agora_protocol::handshake::QUOTA_VIEW_V1.to_string()]);
+        assert_eq!(listed(&mut c), (true, true));
+        assert_eq!(c.tool("quota_status", json!({})), view);
+        // The hub's board answers nothing for it (not shared): the mesh cannot answer now.
+        let silent = Arc::new(FleetLink {
+            asked: std::sync::atomic::AtomicUsize::new(0),
+            answer: Mutex::new(Err(BoardError::Link("node.offline"))),
+            status: None,
+        });
+        server.set_remote(silent as Arc<dyn RemoteLink>);
+        let v = c.tool("task_route_advice", json!({"task_id": "t-1"}));
+        assert_eq!(v["error"]["code"], "mesh.unavailable", "{v}");
+        // A reconnect to an older hub withdraws them.
+        server.hub_welcomed(&[]);
+        assert_eq!(listed(&mut c), (false, false));
+        drop(c);
+        server.unregister(&id);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// ADR-0112: `scope: "hub"` keeps what the default scope says of a shared project (its other machines' agents, with their board
     /// task), and an agent both answers name is listed once.
     #[test]

@@ -879,6 +879,80 @@ pub(super) fn hub_fleet(agent: &AgentId, remote: &RemoteSlot) -> Option<Value> {
     }
 }
 
+/// ADR-0156 slice 2 (t-2155): `quota_status {}` and `task_route_advice { task_id, kind?, role? }`, asked of the hub for the caller's
+/// project (a `BoardCall` the hub answers itself, the view or the advice as it wrote them), waited on for at most [`STATUS_WAIT`].
+/// Without the hub's answer (no hub link, no answer in time, a refusal) the tool error `mesh.unavailable`; the hub's own tool errors
+/// (an argument it refused, a task not found) reach the agent as it wrote them. `None` when the line is not one of these calls, they are
+/// not offered, or the caller is not registered (the broker answers).
+pub(super) fn quota_reply(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Arc<Mutex<Mesh>>,
+    remote: &RemoteSlot,
+    offered: bool,
+) -> Option<Message> {
+    if !offered || !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    let name = params.get("name").and_then(Value::as_str)?;
+    if method != "tools/call"
+        || (name != agora_mesh::mcp::QUOTA_STATUS_TOOL
+            && name != agora_mesh::mcp::TASK_ROUTE_ADVICE_TOOL)
+    {
+        return None;
+    }
+    let args = match params.get("arguments") {
+        None | Some(Value::Null) => json!({}),
+        Some(a) if a.is_object() => a.clone(),
+        Some(_) => {
+            return Some(Message::ErrorResponse {
+                id,
+                code: agora_mesh::mcp::invalid_params_error(),
+                data: None,
+            })
+        }
+    };
+    let project = mesh
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .agent_info(conn.agent())?
+        .project
+        .clone();
+    let unavailable = |id: Value| Message::Response {
+        id,
+        result: agora_mesh::mcp::protocol_error_result(&agora_protocol::Error::new(
+            agora_protocol::ErrorCode::MeshUnavailable,
+        )),
+    };
+    let Some(link) = remote.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        return Some(unavailable(id));
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    link.board(
+        conn.agent().as_str(),
+        &project,
+        name,
+        &args.to_string(),
+        Box::new(move |r| {
+            let _ = tx.send(r);
+        }),
+    );
+    let result = match rx.recv_timeout(STATUS_WAIT) {
+        Ok(Ok(r)) if r.shared => serde_json::from_str::<Value>(&r.result_json)
+            .ok()
+            .filter(|v| v.get("content").is_some()),
+        _ => None,
+    };
+    Some(match result {
+        Some(result) => Message::Response { id, result },
+        None => unavailable(id),
+    })
+}
+
 /// ADR-0112: `machines_list {}`: every machine of the hub (`{ machines, partial }`). When the node does not offer the view (its hub is
 /// older, or its policy says `mesh.fleet = false`) the hub is never asked; then, or without the hub's answer, the list is this
 /// machine alone with `partial: true`. `None` when the line is not that call (or the caller is not registered: the broker answers).

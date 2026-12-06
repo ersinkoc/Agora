@@ -620,6 +620,9 @@ pub(super) fn route(
     // ADR-0112: what the node offers now (the hub may have reconnected since the last line).
     let fleet = links.fleet.offered(allowed);
     s.conn.set_fleet(fleet);
+    // ADR-0156 slice 2 (t-2155): the plan-limit tools, while the hub offers them and messages may cross nodes.
+    let quota = links.fleet.quota.load(Ordering::Acquire) && allowed.load(Ordering::Acquire);
+    s.conn.set_quota(quota);
     // Subtasks come with Review; where the project's tasks are written is its durable board, with or without Review (ADR-0155).
     let (local_review, local_durable, project) = {
         let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
@@ -745,6 +748,7 @@ pub(super) fn route(
     if let Some(msg) = status_reply(&s.conn, text, mesh, remote, shares)
         .or_else(|| list_reply(&s.conn, text, mesh, remote, shares, fleet))
         .or_else(|| machines_reply(&s.conn, text, mesh, remote, fleet))
+        .or_else(|| quota_reply(&s.conn, text, mesh, remote, quota))
         .or_else(|| {
             github_report_reply(
                 &s.conn,

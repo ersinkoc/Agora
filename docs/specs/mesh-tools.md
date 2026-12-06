@@ -23,6 +23,8 @@ the node per MCP connection; agents cannot impersonate each other.
 | `task_take_next` | `{}` | `{ outcome: "claimed"\|"existing"\|"empty", request_seq, task? }` (ADR-0131 Amendment A; the hub alone answers it, on a link that negotiated `board.take_next.v1`; listed to agents only while their node offers it, `mesh.take_next = true`). See "Taking the next task" |
 | `team_status` | `{}` | `{ project, team_version, leader, members: [{ node, agent, role, bound }], you: { role, bound, identity_known } }` (ADR-0155; listed only while the project's board writer has `team.v1`, see "Teams") |
 | `team_role` | `{}` | `{ role, bound, team_version, identity_known, instructions, instructions_author }` (ADR-0155, see "Teams") |
+| `quota_status` | `{}` | `{ project_id, share, now_ms, routes: [{ route, kind, grouped, state, level, reason, node_id, window, observed_at_ms, resets_at_ms, attribution, source, ready }], not_shared, allowed: [{ route, kind, would_start_on }], agents: [{ agent_id, node_id, kind, role, worktree_id, route, give }] }` (ADR-0156 slice 2; listed only while the node's hub agreed `usage.quota_view.v1`, see "Plan limits") |
+| `task_route_advice` | `{ task_id, kind?, role? }` | `{ project_id, board_node_id, task_id, share, now_ms, ranked, listed, excluded: [{ agent_id, node_id, kind, role, route, place, kind_matches, role_matches, give, plan, reason }], holder_agent_id, holder_plan, holder_leases: [{ path, expires_at_ms }] }` (ADR-0156 slice 2, see "Plan limits") |
 | `lease_acquire` | `{ paths: [path], ttl_s: number, reason }` (relative to the project root; a folder covers everything below it; a glob, `*` or `?`, is `lease.invalid_path`) | `{ lease_id, expires_at }` or `lease.held` |
 | `lease_release` | `{ lease_id }` | `{ ok }` |
 | `handoff` | `{ to, task_id?, summary, refs }` | `{ handoff_id }` |
@@ -714,6 +716,19 @@ statusline`, which reports the plan windows the tool gave its status line the sa
   `blocked` holds until input is written and the screen reads another state, or the screen read the same other state for the kind's
   `trust_ms`; a reported `working`, `idle` or `done` gives way only to `trust_ms` of a different reading. It never approves, types or
   dispatches anything.
+
+## Plan limits (ADR-0156 slice 2)
+
+- A node lists `quota_status` and `task_route_advice` while its hub's last `Welcome` agreed `usage.quota_view.v1` and its messages may
+  cross nodes (`mesh.remote`); it offers the capability only then. It answers both by asking the hub (`BoardCall`, the caller's project,
+  at most 3 s): the result is the hub's, as it wrote it (`docs/specs/protocol.md`, "Plan limits a project sees"). Without the hub's
+  answer the tool error is `mesh.unavailable`; the hub's own tool errors (an argument it refused, `task.not_found`) reach the agent.
+- `share: false` means the project's owner has not turned sharing on: nothing else is said. No account id or label, no email and no
+  percent is in either answer. Both are read only: they move, start, prompt and grant nothing.
+- `task_route_advice`'s `kind` and `role` (a role word) are matches, never filters. A task is named by its id: on the shared board, or
+  the caller's own machine's local board.
+- The hub's notice `quota_changed` (origin `hub`, from `quota`) arrives in `inbox` with that kind when a route's state or level changes
+  for an agent that holds a claimed task on it, or for the project's leader.
 
 ## Teams
 

@@ -21,6 +21,10 @@ A tool that is missing from your tool list is not offered here (the machine's po
 - `agents_list` (`project`; `scope`: `project` or `hub`) lists each agent: `agent_id`, `kind`, `node` (its machine), `state`,
   `worktree`, `label`, `project`. An agent on another machine is addressed as `MACHINE/AGENT_ID`.
 - `machines_list`, when offered, lists every machine: `id`, `online`, `os`, `build`, `agents_running`, `last_seen_ms`.
+- `quota_status`, when offered, says your project's plan limits as its owner lets it see them: each route's `state` (`fresh`,
+  `exhausted`, `reset`, `unknown`) and `level` (`ok`, `low`, `critical`), judged at `now_ms`. `task_route_advice { task_id }` says
+  where a task could go and why. Both are advice: they move and start nothing. A `quota_changed` message in your inbox means a route
+  you work on changed: at `low`, commit or write down where you stand.
 
 ## Before you edit
 

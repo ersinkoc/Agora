@@ -357,3 +357,17 @@ These narrow how the accepted decisions are built; none widens what an agent may
    newest word recorded there (the later of its signature and the hub's clock when it was recorded). Residuals: a word whose ok the hub
    never saw counts only once the owner sends it again; a node clock up to `QUOTA_SKEW_MS` ahead can place a reading from just before a
    word after it. The view, the advice and the notice are t-2155.
+15. **Slice 2 as built** (t-2155, 2026-12-06). The view, the advice and the owner's group words are `CommandRequest` 196 to 198, answered
+   by the hub itself under `usage.quota_view.v1` (d3e51887b, 84ce99510); agents ask through their node as the `BoardCall` tools
+   `quota_status` and `task_route_advice` (dd0cb597c), which a node lists while its hub agreed that capability and its messages may cross
+   nodes. Who may ask: the owner, or a person who holds the project on some machine (open question 3); the group words, the unscoped
+   owner only. A window limited to projects sees every machine's plan routes (decision 11's one widening) but only the agents and leases
+   its snapshot shows. As built, where decision 7 left it open: a group is combined per window (the newest reading across its members,
+   the worse on a tie), then by its worst window; ranking puts the same checkout first, then grouped before coupling unknown, then the
+   level, then the fresher reading (agora-ac's reading of decision 7 over decision 3); an agent's own `give` is `no_grant`, since a
+   leader's grant is held by its node (ADR-0155) and the hub cannot vouch for it; a task named by its id alone is looked up on the
+   shared board or the asking machine's own local board, never another machine's. Decision 8's notice (f80bbd603) is keyed per route
+   and kind (stricter than per window), names the deciding window in its body, and is learnt, not told, at the first look after the hub
+   starts. Residuals: the hub does not know whether a kind is installed on a machine it lists as `would start`; a group name no sharing
+   machine maps yet is `never_observed` with an empty kind. The CLI is `agora quota show [--project]` and `agora task advice`; the
+   window's panels and the acceptance demonstration with fake agents follow.

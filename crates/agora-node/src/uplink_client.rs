@@ -1251,6 +1251,11 @@ where
     if mesh.as_ref().is_some_and(|mesh| mesh.fleet_allowed()) {
         capabilities.push(agora_protocol::handshake::FLEET_STATUS_V1);
     }
+    // ADR-0156 slice 2 (t-2155): offered only while this node's agents may reach the hub (`mesh.remote`): it lists `quota_status` and
+    // `task_route_advice` and asks the hub for them.
+    if mesh.as_ref().is_some_and(|mesh| mesh.quota_tools_allowed()) {
+        capabilities.push(agora_protocol::handshake::QUOTA_VIEW_V1);
+    }
     // ADR-0119: offered only while the node's policy lets other machines ask it for helpers (`mesh.remote_helpers` with `mesh.remote`),
     // which is also what lets its own agents ask other machines.
     if spawner.as_ref().is_some_and(|s| s.remote_helpers_on()) {

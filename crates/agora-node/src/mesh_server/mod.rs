@@ -954,6 +954,9 @@ struct Fleet {
     allowed: AtomicBool,
     /// The hub agreed on `mesh.fleet_status.v1` in its last `Welcome`.
     hub: AtomicBool,
+    /// ADR-0156 slice 2 (t-2155): the hub agreed on `usage.quota_view.v1` in its last `Welcome`: the node lists `quota_status` and
+    /// `task_route_advice` (while its messages may cross nodes) and answers them by asking the hub.
+    quota: AtomicBool,
 }
 
 impl Fleet {
