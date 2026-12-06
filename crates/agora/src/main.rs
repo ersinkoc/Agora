@@ -192,6 +192,7 @@ mod plugincmd;
 mod pluginkit;
 mod pricefeed;
 mod quotacmd;
+mod quotashow;
 mod releasescmd;
 mod remotecmd;
 mod reportcmd;
@@ -351,6 +352,10 @@ pub(crate) struct Opts {
     check: bool,
     registry: Option<String>,
     role: Option<String>,
+    /// ADR-0156 slice 2 (t-2155): `agora task advice --kind KIND` (a match, not a filter) and `--board MACHINE` (the machine whose own
+    /// board holds the task; the shared board otherwise).
+    kind: Option<String>,
+    board: Option<String>,
     since: Option<u64>,
     /// ADR-0067 rung 3: `agora remote tailscale --serve` publishes the hub with `tailscale serve` (on `--port`, 8443 unless said).
     serve: bool,
@@ -511,6 +516,8 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--since" => o.since = Some(parse_uint(it.next()?)?),
             "--who" => o.who = Some(it.next()?.clone()),
             "--role" => o.role = Some(it.next()?.clone()),
+            "--kind" => o.kind = Some(it.next()?.clone()),
+            "--board" => o.board = Some(it.next()?.clone()),
             "--root-key" => o.root_key = Some(it.next()?.into()),
             "--list" => o.list = Some(it.next()?.into()),
             "--go-back" => o.go_back = true,
@@ -722,6 +729,9 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["quota", word @ ("group" | "project")] => {
             Box::new(move |say, o| quotacmd::quota(say, o, word))
         }
+        // ADR-0156 slice 2 (t-2155): what the hub answers about plan limits, read only.
+        ["quota", "show"] => Box::new(quotashow::show),
+        ["task", "advice"] => Box::new(quotashow::advice),
         ["update"] => Box::new(update::update),
         // G10: how to drive and customize Agora, written for coding agents.
         ["manual"] => Box::new(|say, o| manualcmd::manual(say, o, None)),

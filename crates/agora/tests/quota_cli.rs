@@ -69,6 +69,13 @@ fn the_owners_terminal_sets_a_projects_plan_limit_sharing_and_the_hub_keeps_it()
         "{text}"
     );
     assert!(text.contains("Nobody has set this yet."), "{text}");
+    // t-2155: the project view says so while sharing is off.
+    let (code, text) = run(&home, &hub_dir, &["quota", "show", "--project", "p1"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("Project p1 does not share plan limits with its agents."),
+        "{text}"
+    );
 
     // Turned on with two routes (given out of order and once twice): kept sorted, signed by this terminal, and who sees what is said.
     let (code, text) = run(
@@ -157,6 +164,43 @@ fn the_owners_terminal_sets_a_projects_plan_limit_sharing_and_the_hub_keeps_it()
         text.contains("only those its running agents already use"),
         "{text}"
     );
+    // t-2155: shared, but nothing read yet; no group words taken; and advice for a task no board has.
+    let (code, text) = run(&home, &hub_dir, &["quota", "show", "--project", "p1"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("Plan limits of project p1:"), "{text}");
+    assert!(
+        text.contains("No route of this project has a reading yet."),
+        "{text}"
+    );
+    let (code, text) = run(&home, &hub_dir, &["quota", "show"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("No machine has taken a plan limit group from you yet."),
+        "{text}"
+    );
+    let (code, text) = run(
+        &home,
+        &hub_dir,
+        &[
+            "task",
+            "advice",
+            "t-9",
+            "--project",
+            "p1",
+            "--role",
+            "reviewer",
+        ],
+    );
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("task.not_found"), "{text}");
+    for bad in [
+        &["task", "advice", "t-9"][..],
+        &["task", "advice", "t-9", "--project", "p1", "--role", "boss"][..],
+        &["quota", "show", "extra"][..],
+    ] {
+        let (code, text) = run(&home, &hub_dir, bad);
+        assert_eq!(code, 2, "{bad:?}: {text}");
+    }
 
     // Words that are not a group or a route are refused before anything is signed.
     let (code, text) = run(

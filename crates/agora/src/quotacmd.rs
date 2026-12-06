@@ -257,7 +257,7 @@ pub(crate) fn request(
 }
 
 /// How long the hub (and, for a group, the machine behind it) may take to answer.
-const WAIT: Duration = Duration::from_secs(15);
+pub(crate) const WAIT: Duration = Duration::from_secs(15);
 
 /// `agora quota group|project ...`: `word` is the second command word, the rest comes from the options.
 pub(crate) fn quota(say: &Say, o: &Opts, word: &str) -> ExitCode {
@@ -501,7 +501,7 @@ fn settings(say: &Say, project: &str, s: &v1::ProjectQuotaSettings) {
 }
 
 /// The running hub, as its owner (the hub folder's token, as `agora pair` reads it).
-fn connect(say: &Say, o: &Opts) -> Result<Session, ExitCode> {
+pub(crate) fn connect(say: &Say, o: &Opts) -> Result<Session, ExitCode> {
     let dir = hub_dir(o);
     let file = |name: &str, max: u64| {
         agora_platform::read_small_regular_file_no_follow(&dir.join(name), max)

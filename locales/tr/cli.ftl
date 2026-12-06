@@ -63,6 +63,8 @@ cli-usage =
       agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]
       agora team grant PROJECT_ID [--hours N] [--actions create,give,take_back_stale] [--include-skip-permissions] | grant PROJECT_ID end [--hub-dir DIR]
       agora quota project PROJECT_ID [--share on|off [--route ROUTE]... [--no-routes]] | group set MACHINE KIND GROUP [--account ID] | group clear MACHINE KIND [--account ID] [--hub-dir DIR]
+      agora quota show [--project PROJECT_ID] [--hub-dir DIR]
+      agora task advice TASK_ID --project PROJECT_ID [--board MACHINE] [--kind KIND] [--role ROLE] [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace]
       agora panel
@@ -1386,6 +1388,66 @@ cli-quota-project-signed = { $device } cihazı ayarladı.
 cli-quota-project-never-set = Bunu henüz kimse ayarlamadı.
 cli-quota-project-disclosure = Bundan sonra bu projenin ajanları ve projenin her üyesi, makinelerinin her birinin planının ne kadarının kullanıldığını görür; diğer projelerinizin o makinelerdeki kullanımı da buna dahildir. Her makine yalnızca kendi quota.share_to_projects ayarı açıksa paylaşır.
 cli-quota-machine-not-sharing = { $machine } grubu almadı: bağlı değil ya da plan limitlerini projelerle paylaşmıyor (kendi quota.share_to_projects ayarı kapalı). Hiçbir şey değiştirilmedi.
+# ADR-0156 slice 2 (t-2155): `agora quota show` ve `agora task advice`, yalnızca okur.
+cli-quota-view-not-supported = Bu hub plan sınırlarını henüz projelere göstermiyor.
+cli-quota-groups-none = Henüz hiçbir makine senden plan sınırı grubu almadı.
+cli-quota-groups-default = { $machine }: { $kind } (varsayılan oturumu) { $group } grubunda.
+cli-quota-groups-account = { $machine }: { $kind } ({ $account } hesabı) { $group } grubunda.
+cli-quota-groups-default-cleared = { $machine }: { $kind } (varsayılan oturumu) bir grupta değil.
+cli-quota-groups-account-cleared = { $machine }: { $kind } ({ $account } hesabı) bir grupta değil.
+cli-quota-show-off = { $project } projesi plan sınırlarını ajanlarıyla paylaşmıyor.
+cli-quota-show-title = { $project } projesinin plan sınırları:
+cli-quota-show-no-routes = Bu projenin hiçbir yolunun henüz okuması yok.
+cli-quota-show-not-shared = Kendi ayarlarıyla paylaşmayanlar: { $machines }
+cli-quota-show-allowed = { $route } yolu ({ $kind }): { $machines } üzerinde başlatılabilir.
+cli-quota-show-allowed-nowhere = { $route } yolu ({ $kind }): bu projenin hiçbir makinesi onu başlatamaz.
+cli-quota-show-agent = { $agent } ajanı ({ $kind }) { $route } yolunda: { $give ->
+        [ok] ona görev verebilirsin
+       *[other] ona görev veremezsin
+    }.
+cli-quota-show-agent-no-route = { $agent } ajanı ({ $kind }), yolu bilinmiyor: { $give ->
+        [ok] ona görev verebilirsin
+       *[other] ona görev veremezsin
+    }.
+cli-quota-route-ready = { $route } ({ $kind }): hazır, { $level ->
+        [ok] bolca kaldı
+        [low] azalıyor
+       *[critical] az kaldı
+    } ({ $window } { $age } dk önce { $machine } üzerinde görüldü, { $resets } dk sonra sıfırlanır).
+cli-quota-route-fresh-not-ready = { $route } ({ $kind }): { $age } dk önce { $machine } üzerinde görüldü, ama tek bir hesaba bağlı değil, kapasite sayılmaz.
+cli-quota-route-exhausted = { $route } ({ $kind }): tükendi ({ $window } { $age } dk önce { $machine } üzerinde görüldü, { $resets } dk sonra sıfırlanır).
+cli-quota-route-reset = { $route } ({ $kind }): penceresi sıfırlandı ve o zamandan beri bir şey görülmedi.
+cli-quota-route-never-observed = { $route } ({ $kind }): henüz bir şey görülmedi.
+cli-quota-route-never-observed-no-kind = { $route }: henüz bir şey görülmedi.
+cli-quota-route-unknown = { $route } ({ $kind }): bilinmiyor, { $reason ->
+        [aged] son okuma çok eski ({ $age } dk)
+       *[other] okuma değerlendirilemedi
+    }.
+cli-advice-title = { $task } görevinin gidebileceği yerler (yalnızca okur; hiçbir şey taşınmaz):
+cli-advice-holder = { $agent } tutuyor, planı:
+cli-advice-lease = { $path } yolunu { $left } dk daha tutuyor.
+cli-advice-ranked = En iyisi önce:
+cli-advice-listed = Şimdi değil:
+cli-advice-excluded = Dışarıda:
+cli-advice-agent = { $who } ({ $kind }, { $route }){ $place ->
+        [same_checkout] , tutanın çalışma kopyasında
+        [same_machine] , tutanın makinesinde
+        [other_machine] , başka bir makinede
+       *[other] {""}
+    }
+cli-advice-start = { $who } üzerinde { $kind } başlat ({ $route } yolu)
+cli-advice-why = { $reason ->
+        [exhausted] çünkü planı tükendi
+        [same_group_exhausted] çünkü tutanın tükenmiş planını paylaşıyor
+        [reset] çünkü penceresi sıfırlandı ve o zamandan beri bir şey görülmedi
+        [unknown] çünkü planı bilinmiyor
+        [not_shared] çünkü makinesi plan sınırlarını paylaşmıyor
+        [route_not_allowed] çünkü proje onun yolunu kullanamaz
+        [no_access] çünkü ona görev veremezsin
+        [no_machine] çünkü projenin hiçbir makinesi onu başlatamaz
+       *[other] çünkü { $reason }
+    }
+cli-advice-none-ready = Şu an hazır bir yer yok.
 
 # ADR-0155 slice 2 (t-2128 S5b): `agora team grant`, the owner's grant to a project's leader. Needs a native read.
 cli-team-grant-done = { $agent }, { $project } projesinde { $hours } saat boyunca görev verebilir (takım sürümü { $version }).

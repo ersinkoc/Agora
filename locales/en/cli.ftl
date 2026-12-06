@@ -63,6 +63,8 @@ cli-usage =
       agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]
       agora team grant PROJECT_ID [--hours N] [--actions create,give,take_back_stale] [--include-skip-permissions] | grant PROJECT_ID end [--hub-dir DIR]
       agora quota project PROJECT_ID [--share on|off [--route ROUTE]... [--no-routes]] | group set MACHINE KIND GROUP [--account ID] | group clear MACHINE KIND [--account ID] [--hub-dir DIR]
+      agora quota show [--project PROJECT_ID] [--hub-dir DIR]
+      agora task advice TASK_ID --project PROJECT_ID [--board MACHINE] [--kind KIND] [--role ROLE] [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint FP]... [--include-others] [--replace]
       agora panel
@@ -1408,6 +1410,66 @@ cli-quota-project-signed = Set by device { $device }.
 cli-quota-project-never-set = Nobody has set this yet.
 cli-quota-project-disclosure = From now on this project's agents, and every member of this project, see how much of each of its machines' plans is used, including use by your other projects on those machines. Each machine shares only if its own quota.share_to_projects is on.
 cli-quota-machine-not-sharing = { $machine } did not take the group: it is not connected, or it does not share plan limits with projects (its own quota.share_to_projects setting is off). Nothing was changed.
+# ADR-0156 slice 2 (t-2155): `agora quota show` and `agora task advice`, read only.
+cli-quota-view-not-supported = This hub does not show plan limits to projects yet.
+cli-quota-groups-none = No machine has taken a plan limit group from you yet.
+cli-quota-groups-default = { $machine }: { $kind } (its default sign-in) is in group { $group }.
+cli-quota-groups-account = { $machine }: { $kind } (account { $account }) is in group { $group }.
+cli-quota-groups-default-cleared = { $machine }: { $kind } (its default sign-in) has no group.
+cli-quota-groups-account-cleared = { $machine }: { $kind } (account { $account }) has no group.
+cli-quota-show-off = Project { $project } does not share plan limits with its agents.
+cli-quota-show-title = Plan limits of project { $project }:
+cli-quota-show-no-routes = No route of this project has a reading yet.
+cli-quota-show-not-shared = Not shared by their own setting: { $machines }
+cli-quota-show-allowed = Route { $route } ({ $kind }): could be started on { $machines }.
+cli-quota-show-allowed-nowhere = Route { $route } ({ $kind }): no machine of this project could start it.
+cli-quota-show-agent = Agent { $agent } ({ $kind }) on route { $route }: { $give ->
+        [ok] you may give it a task
+       *[other] you may not give it a task
+    }.
+cli-quota-show-agent-no-route = Agent { $agent } ({ $kind }), its route unknown: { $give ->
+        [ok] you may give it a task
+       *[other] you may not give it a task
+    }.
+cli-quota-route-ready = { $route } ({ $kind }): ready, { $level ->
+        [ok] plenty left
+        [low] getting low
+       *[critical] little left
+    } ({ $window } seen { $age } min ago on { $machine }, resets in { $resets } min).
+cli-quota-route-fresh-not-ready = { $route } ({ $kind }): seen { $age } min ago on { $machine }, but not tied to one account, so not counted as capacity.
+cli-quota-route-exhausted = { $route } ({ $kind }): used up ({ $window } seen { $age } min ago on { $machine }, resets in { $resets } min).
+cli-quota-route-reset = { $route } ({ $kind }): its window reset and nothing was seen since.
+cli-quota-route-never-observed = { $route } ({ $kind }): nothing seen yet.
+cli-quota-route-never-observed-no-kind = { $route }: nothing seen yet.
+cli-quota-route-unknown = { $route } ({ $kind }): unknown, { $reason ->
+        [aged] the last reading is too old ({ $age } min)
+       *[other] the reading could not be judged
+    }.
+cli-advice-title = Where task { $task } could go (read only; nothing is moved):
+cli-advice-holder = Held by { $agent }, whose plan is:
+cli-advice-lease = It still holds { $path } for { $left } min.
+cli-advice-ranked = Best first:
+cli-advice-listed = Not now:
+cli-advice-excluded = Left out:
+cli-advice-agent = { $who } ({ $kind }, { $route }){ $place ->
+        [same_checkout] , in the holder's checkout
+        [same_machine] , on the holder's machine
+        [other_machine] , on another machine
+       *[other] {""}
+    }
+cli-advice-start = Start { $kind } on { $who } (route { $route })
+cli-advice-why = { $reason ->
+        [exhausted] because its plan is used up
+        [same_group_exhausted] because it shares the holder's used-up plan
+        [reset] because its window reset and nothing was seen since
+        [unknown] because its plan is unknown
+        [not_shared] because its machine does not share plan limits
+        [route_not_allowed] because the project may not use its route
+        [no_access] because you may not give it a task
+        [no_machine] because no machine of the project could start it
+       *[other] because { $reason }
+    }
+cli-advice-none-ready = No place is ready now.
 
 # ADR-0155 slice 2 (t-2128 S5b): `agora team grant`, the owner's grant to a project's leader.
 cli-team-grant-done = { $agent } may give tasks in { $project } for { $hours } hours (team version { $version }).
