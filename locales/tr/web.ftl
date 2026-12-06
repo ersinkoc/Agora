@@ -3298,6 +3298,11 @@ office-files-short = { $count ->
     [one] 1 dosya
    *[other] { $count } dosya
 }
+# Office round 5: a floor whose agents share a workspace says its changed files once, above them.
+office-floor-files = { $count ->
+    [one] Ajanlarının paylaştığı çalışma alanında 1 dosya değişti
+   *[other] Ajanlarının paylaştığı çalışma alanında { $count } dosya değişti
+}
 # Audit round 4 Gap 17: an agent idle while it holds a task in progress: work that stopped.
 office-stalled = Durdu
 office-stalled-note = Üzerindeki görev sürerken boşta

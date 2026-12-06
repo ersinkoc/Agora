@@ -210,6 +210,24 @@ export function floorRows(floors: readonly OfficeFloor[], changed?: ReadonlyMap<
   return rows.sort((a, b) => Number(b.counts.needsYou > 0) - Number(a.counts.needsYou > 0));
 }
 
+/** Which workspace an agent works in: the machine's own id for it when the agent reports one, else its folder. */
+const workspaceKey = (tile: Pick<AgentTileModel, 'workspace' | 'workspaceRef'>) =>
+  tile.workspaceRef ? JSON.stringify([tile.workspaceRef.node, tile.workspaceRef.id]) : JSON.stringify(['', tile.workspace]);
+
+/** Office round 5: the agents among `agents` whose workspace another of them works in too. Their workspace's changed files are the
+ *  same count on each of them, so a desk tag says it only for an agent with a workspace of its own (the floor says the shared one). */
+export function sharingWorkspace(agents: readonly Pick<OfficeAgent, 'id'>[],
+  tiles: ReadonlyMap<string, Pick<AgentTileModel, 'workspace' | 'workspaceRef'>>): Set<string> {
+  const byWorkspace = new Map<string, string[]>();
+  for (const agent of agents) {
+    const tile = tiles.get(agent.id);
+    if (!tile || (!tile.workspaceRef && !tile.workspace)) continue;
+    const key = workspaceKey(tile);
+    byWorkspace.set(key, [...(byWorkspace.get(key) ?? []), agent.id]);
+  }
+  return new Set([...byWorkspace.values()].filter((ids) => ids.length > 1).flat());
+}
+
 /** Office round 5 (audit round 4 Gap 16's rail): the files with changes in a floor's workspaces, each workspace counted once (two
  *  agents in one workspace share its count). */
 export function floorChangedFiles(agents: readonly Pick<OfficeAgent, 'id'>[],
@@ -219,7 +237,7 @@ export function floorChangedFiles(agents: readonly Pick<OfficeAgent, 'id'>[],
     const tile = tiles.get(agent.id);
     const files = tile?.filesChanged ?? 0;
     if (!tile || files <= 0) continue;
-    byWorkspace.set(tile.workspaceRef ? JSON.stringify([tile.workspaceRef.node, tile.workspaceRef.id]) : JSON.stringify(['', tile.workspace]), files);
+    byWorkspace.set(workspaceKey(tile), files);
   }
   let total = 0;
   for (const files of byWorkspace.values()) total += files;

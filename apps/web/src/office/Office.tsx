@@ -13,7 +13,7 @@ import { boardKey as projectBoardKey, messageFor, type ApprovalModel } from '../
 import { agoShort } from '../net/time';
 import { attentionList } from '../net/fleet';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
-import { agentDoing, checkpointNote, floorChangedFiles, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
+import { agentDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
@@ -308,6 +308,8 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const skipMemory = useSkipMemory();
   const asking = useMemo(() => requestsByAgent(approvals, isDismissedUnknown), [approvals, skipMemory]);
   const tiles = useMemo(() => new Map(fleet.map((entry) => [entry.id, entry])), [fleet]);
+  // Office round 5: the floor's agents that share a workspace; its changed files are said once, by the floor, not on each of their tags.
+  const sharing = useMemo(() => (floor ? sharingWorkspace(floor.agents, tiles) : new Set<string>()), [floor, tiles]);
   // Office round 5: Campus's "Needs you" in the window's own order, the request that runs out first, then who has waited longest.
   const campus = useMemo(() => {
     const order = attentionList(approvals, fleet).flatMap((item) => item.kind === 'approval' ? [item.approval.agentId] : item.kind === 'agent' ? [item.agent.id] : []);
@@ -337,7 +339,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
       : waited && entry.state === 'needs-you' ? [doingNow(entry), needsWaited(askedSince(entry.id), now)].filter(Boolean).join(' · ') || undefined
       : doingNow(entry) ?? sinceLine(entry);
     // Audit round 4 Gap 16: what the work changed, after the line: the files with changes in the agent's workspace.
-    return withChanges(what, tiles.get(entry.id)?.filesChanged);
+    return withChanges(what, sharing.has(entry.id) ? 0 : tiles.get(entry.id)?.filesChanged);
   };
   // The close-up says what the agent does now in full: what it asks, the task it took, what it last said, or its break. A request is
   // the window's own card, answerable here (t-2950); every request it waits on, each its own card (t-3012).
@@ -811,6 +813,11 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                   </dl>}
                 </>}
                 {floor.agents.length === 0 && <p className="office-muted">{t('office-empty-floor')}</p>}
+                {/* Office round 5: what the floor's shared workspaces changed, said once here instead of on each of their agents. */}
+                {building.online && sharing.size > 0 && (() => {
+                  const files = floorChangedFiles(floor.agents.filter((entry) => sharing.has(entry.id)), tiles);
+                  return files > 0 && <p className="office-floor-files">{t('office-floor-files', { count: files })}</p>;
+                })()}
                 <ul className="office-list">
                   {floor.agents.map((entry) => {
                     // t-3115: the same line as the agent's desk tag (what it asks, does or last said, or its break), cut to one line.

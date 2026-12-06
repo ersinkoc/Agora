@@ -349,6 +349,8 @@
 .office-assigned h4 { margin: 0; }
 .office-assigned ul { margin-block: var(--space-1) 0; padding-inline-start: var(--space-4); overflow-wrap: anywhere; }
 /* Office round 5: a held task's checkpoint, the holder's own words under the task. */
+/* Office round 5: a floor's shared workspace's changed files, once, above its agents. */
+.office-floor-files { margin: 0 0 var(--space-1); color: var(--text-muted); font-size: var(--text-12); }
 .office-checkpoint { display: block; color: var(--text-muted); font-size: var(--text-12); }
 .office-checkpoint > span:first-child { color: var(--text); font-weight: 600; }
 /* t-3339: a locked file and who holds it, on a floor's list. */

@@ -698,3 +698,9 @@ Round 4's leftovers and what its runs showed, each built and pushed on its own.
   held. A floor now counts the tasks in progress its own agents hold (`OfficeAgent.held`, from the same owner match as a desk tag's
   task; `floorRows`) (`2026-12-06-r5-floor-held-dark.png`, `2026-12-06-r5-floor-held-light.png`). The board wall on a floor still shows
   the project's board, which is one board.
+- **Every agent of a shared workspace said its count.** Gap 16 ended each desk tag and Places row in its workspace's changed files, so
+  the six agents of the fixture's one folder each read `· 1 file` (and a fleet that works in one folder, as this project's own agents do,
+  would say the same number on every desk). It told nothing about any one agent, and it cut what an asking agent wants in Places. An
+  agent whose workspace another agent of the floor shares now leaves it out (`model.ts` `sharingWorkspace`), and the floor says it once
+  above its agents (`1 file changed in the workspace its agents share`); an agent in a workspace of its own (a worktree) keeps its
+  count, and the close-up still says it with Open changes (`2026-12-06-r5-shared-files-light.png`, `2026-12-06-r5-shared-files-dark.png`).

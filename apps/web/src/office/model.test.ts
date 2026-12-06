@@ -3,7 +3,7 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
-import { agentDoing, checkpointNote, floorChangedFiles, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
+import { agentDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
   ({ id, name, online, os: 'linux', agentsRunning: 0, lastSeenMs: 1 });
@@ -226,5 +226,20 @@ describe('checkpointNote', () => {
     expect(checkpointNote({ checkpoint: { summary: 'Only words' } })).toEqual({ text: 'Only words' });
     expect(checkpointNote({ checkpoint: { summary: '  ', writtenAtMs: 5_000 } })).toBeUndefined();
     expect(checkpointNote({})).toBeUndefined();
+  });
+});
+
+// Office round 5: agents that share a workspace say its changed files once, on the floor, not each on its tag.
+describe('sharingWorkspace', () => {
+  it('names the agents whose workspace another agent of the floor works in too', () => {
+    const tiles = new Map([
+      ['a', { workspace: '/p', workspaceRef: { node: 'n', id: 'w1' } }],
+      ['b', { workspace: '/p', workspaceRef: { node: 'n', id: 'w1' } }],
+      ['c', { workspace: '/p-tree', workspaceRef: { node: 'n', id: 'w2' } }],
+      ['d', { workspace: '/q' }], ['e', { workspace: '/q' }], ['f', { workspace: '' }], ['g', { workspace: '' }],
+    ]);
+    const on = (...ids: string[]) => ids.map((id) => ({ id }));
+    expect([...sharingWorkspace(on('a', 'b', 'c', 'd', 'e', 'f', 'g'), tiles)].sort()).toEqual(['a', 'b', 'd', 'e']);
+    expect(sharingWorkspace(on('a', 'c'), tiles).size).toBe(0);
   });
 });
