@@ -57,9 +57,6 @@ const FRAME_BUDGET: usize = DEFAULT_MAX_PAYLOAD / 2;
 /// Rows of each audit tail per round.
 const TAIL_ROWS: usize = 2000;
 
-/// One snapshot at a time for the whole hub: a second standby waits here, in its producer, holding no read transaction.
-static SNAPSHOT_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// The most standbys a hub serves at once (agent-113's review: any enrolled machine can ask, and each conversation costs a thread and
 /// a reader). One per machine.
 pub const MAX_STANDBYS: usize = 4;
@@ -145,6 +142,10 @@ pub(crate) struct Replication {
     /// t-947 4d-4: when each machine's state was last recorded (by machine and state) and the last record at all, for the bound on
     /// `StandbyFollowingChanged` ([`Replication::may_record`]).
     recorded: std::sync::Mutex<Recorded>,
+    /// One snapshot at a time for the whole hub: a second standby waits here, in its producer, holding no read transaction, for as
+    /// long as it stays connected ([`Producer::turn`]). Per hub, not per process (t-3355): another hub in the same process (a test
+    /// suite's) never holds this one's snapshots up.
+    snapshot_turn: std::sync::Mutex<()>,
 }
 
 impl Default for Replication {
@@ -154,6 +155,7 @@ impl Default for Replication {
             asked: std::sync::atomic::AtomicU64::new(0),
             woken: (std::sync::Mutex::new(()), std::sync::Condvar::new()),
             recorded: std::sync::Mutex::new((HashMap::new(), None)),
+            snapshot_turn: std::sync::Mutex::new(()),
         }
     }
 }
@@ -1158,7 +1160,9 @@ impl Producer {
         // Inside the turn nothing waits on the standby (a refusal is handed over only after the turn is given back, agent-113's
         // review): a slow standby never holds every other standby's snapshot up.
         let made = {
-            let _turn = SNAPSHOT_TURN.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(_turn) = self.turn() else {
+                return Ok(Err(Halt::Gone));
+            };
             match self.hub.superseded() {
                 Some(record) => Err(superseded(&record)),
                 None => match self.served(reader)? {
@@ -1228,6 +1232,22 @@ impl Producer {
                 drop(file);
                 drop(snap);
                 return Ok(Ok(()));
+            }
+        }
+    }
+
+    /// The hub's one snapshot turn, waited for while the standby is there: `None` once it is gone (t-3355), so a standby that left
+    /// while queued behind other snapshots gives its place back at once and has no snapshot made that nobody reads.
+    fn turn(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
+        let turn = &self.hub.replication().snapshot_turn;
+        loop {
+            if self.stop.load(Ordering::SeqCst) || self.out.is_closed() {
+                return None;
+            }
+            match turn.try_lock() {
+                Ok(turn) => return Some(turn),
+                Err(std::sync::TryLockError::Poisoned(p)) => return Some(p.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(POLL),
             }
         }
     }

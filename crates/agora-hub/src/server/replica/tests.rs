@@ -1659,6 +1659,55 @@ async fn standbys_are_one_per_machine_and_four_in_all() {
     }
 }
 
+/// t-3355: a standby that leaves while its producer waits for the hub's one snapshot turn gives its place back at once: its producer
+/// stops waiting and makes no snapshot nobody reads. (The place stayed taken until the producer's turn came and its snapshot was made,
+/// so the machine's next conversation was refused `rate.limited`; in a full suite the turn was also held by other tests' hubs.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_standby_gone_while_waiting_for_the_snapshot_turn_gives_its_place_back() {
+    let dir = Scratch::new("turn");
+    let (hub, owner) = hub_with_standby(&dir.0);
+    enrol(hub.store(), "m1", "s-m1", 1);
+    grant(&hub, &owner, "m1", true, 20);
+    let hub = Arc::new(hub);
+    let timing = ReplicaTiming {
+        feed: Duration::from_secs(30),
+        ..quick()
+    };
+    // Another standby's snapshot is being made: the turn is taken (by a thread, as a producer holds it).
+    let (taken_tx, taken) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn({
+        let hub = Arc::clone(&hub);
+        move || {
+            let _turn = hub
+                .replication()
+                .snapshot_turn
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            taken_tx.send(()).unwrap();
+            let _ = released.recv();
+        }
+    });
+    taken.recv().unwrap();
+    let mut s = connect_as(&hub, "m1", "s-m1", timing).await;
+    s.ask(cold()).await;
+    assert!(welcome_of(&s.next().await.unwrap()).snapshot);
+    let left = Instant::now();
+    s.end().await;
+    assert!(
+        left.elapsed() < Duration::from_secs(5),
+        "the conversation ended only after {:?}",
+        left.elapsed()
+    );
+    let mut again = connect_as(&hub, "m1", "s-m1", timing).await;
+    again.ask(cold()).await;
+    assert!(welcome_of(&again.next().await.unwrap()).snapshot);
+    release.send(()).unwrap();
+    holder.join().unwrap();
+    again.snapshot(&dir.0).await;
+    again.end().await;
+}
+
 /// The position of the newest `StandbyGrantChanged` in the hub's log (a withdrawal's own event).
 fn grant_change_pos(db: &Path) -> u64 {
     let conn = crate::store::open_reader(db).unwrap();
