@@ -642,9 +642,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - M7.8 (2026-12-02): the first real update of each OS from a published release, through the window, once the release after 0.3.50 is
   cut (the rehearsal used test keys and loopback): on macOS whether an ad hoc program swapped in asks for Local Network again on a LAN
   hub address; a put-back is reported only by programs from that release on.
-- `scripts/e2e-node-update*` (white's Windows run, 2026-12-02): the build script assumes `apps/web/node_modules` and a prior
-  `npm run gen` in the clone; on Windows the rehearsal's temp folder follows `TEMP`/`TMP` (`os.tmpdir()`), not `TMPDIR`; the pick of
-  the machine by name in the start dialog swallows a miss (`.catch`) and should fail the run instead.
 - t-601 (agora-ac's review of N3b-2): a stop request during the supervisor's 60 s wait for a new release to start leaves that release
   in place unverified, and the next supervisor start clears the hand-off; a broken release could then crash-loop with no put-back.
   Keep the hand-off when stopped mid-wait and let the next start finish the started check.

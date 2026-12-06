@@ -8,9 +8,11 @@
 //   (c) a second machine with `update.auto = stable` takes the good release by itself (its soak passed: the manifest says it was
 //       published two hours ago; the random wait shortened with AGORA_UPDATE_AUTO_JITTER_MAX_SECS): done by policy, then the words
 //       of `agora status` and the machine's card.
-// Never touches this machine's own hub, node or home: everything lives in a temporary folder (set TMPDIR to keep it off /tmp).
+// Never touches this machine's own hub, node or home: everything lives in a temporary folder (`os.tmpdir()`: TMPDIR on Unix, TEMP
+// or TMP on Windows; set it to keep the run off the default one).
 //
-//   cargo build -p agora --bin agora -p agora-fake-agent && (cd apps/web && npm run build)
+//   cargo build -p agora --bin agora -p agora-fake-agent && (cd apps/web && npm ci && npm run gen && npm run build)
+//   (or scripts/e2e-node-update-build.sh, which builds the newer program too)
 //   AGORA_NEW_BINARY=<this code built with the workspace version raised, e.g. 0.3.52> \
 //   PW_DIR=<dir with node_modules/playwright-core> [CHROME=<chromium>] node scripts/e2e-node-update.mjs
 // Needs ssh-keygen and curl. AGORA_TEST_BINARY overrides target/debug/agora (the version the nodes start on).
@@ -165,12 +167,16 @@ try {
   await settleHubRecord(page);
 
   // A fake agent on a machine, and proof it answers (it runs in the agent keeper, which outlives the node).
-  const startAgent = async (n) => {
+  // `pick`: more than one machine is enrolled, so the dialog must offer this one; a miss fails the run instead of starting the agent
+  // on whichever machine the dialog chose.
+  const startAgent = async (n, pick = false) => {
     await page.goto(`${origin}/#/`);
     await page.getByRole('button', { name: 'Start an agent', exact: true }).locator('visible=true').first().click();
     const dialog = page.getByRole('dialog', { name: 'Start an agent' });
     await dialog.waitFor();
-    await dialog.getByRole('radio', { name: new RegExp(`rehearsal-${n.id}`) }).click().catch(() => {});
+    const machine = dialog.getByRole('radio', { name: new RegExp(`rehearsal-${n.id}`) });
+    if (pick) await machine.click();
+    else await machine.click({ timeout: 2000 }).catch(() => {}); // one machine: the dialog may offer no choice
     await dialog.getByLabel('Working folder', { exact: true }).fill(n.proj);
     await dialog.getByRole('button', { name: 'Use this folder', exact: true }).click();
     await dialog.getByRole('radio', { name: 'Fake chat agent', exact: true }).click({ timeout: 60000 });
@@ -238,7 +244,7 @@ try {
   step(`(c) a second machine with update.auto = stable takes ${newV} by itself`);
   const b = await addNode('beta', 'update.auto = stable\n');
   trustOn(b);
-  const agentB = await startAgent(b);
+  const agentB = await startAgent(b, true);
   check(!!(await answers(agentB, b)), `a fake agent runs on ${b.id}`);
   // Its first look is a minute after its start, then a random wait of at most 5 s, the download, the swap and its restart.
   await until(`${b.id} runs ${newV} by itself`, () => version(join(b.home, 'bin', `agora${ext}`))[0] === newV

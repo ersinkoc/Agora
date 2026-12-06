@@ -11,7 +11,12 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ext=".exe" ;; esac
 out=${1:-"$root/target/e2e-node-update"}
 mkdir -p "$out"
 cargo build -p agora --bin agora -p agora-fake-agent --bin agora-fake-agent
-(cd apps/web && npm run build >/dev/null)
+# The web build needs its packages and the generated types (`apps/web/src/gen`, not committed), neither of which a fresh clone has.
+if [ ! -d apps/web/node_modules ]; then
+  echo "apps/web/node_modules is missing: run \`npm ci\` in apps/web first" >&2
+  exit 1
+fi
+(cd apps/web && npm run gen >/dev/null && npm run build >/dev/null)
 current=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' Cargo.toml | head -n 1)
 newer=$(echo "$current" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3 + 2 }')
 work=$(mktemp -d "${TMPDIR:-/tmp}/agora-e2e-build.XXXXXX")
