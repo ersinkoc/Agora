@@ -946,11 +946,34 @@ mod tests {
         assert!(exposure_with(ip("203.0.113.7"), refused()).public);
     }
 
+    /// A test's folder, removed when the test ends (before, every run left `agora-remote-{names,serve}-*`).
+    struct Tmp(std::path::PathBuf);
+
+    impl Tmp {
+        fn new(name: String) -> Self {
+            let d = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Self(d)
+        }
+    }
+
+    impl std::ops::Deref for Tmp {
+        type Target = std::path::PathBuf;
+        fn deref(&self) -> &std::path::PathBuf {
+            &self.0
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn the_names_file_gives_only_plain_names() {
-        let d = std::env::temp_dir().join(format!("agora-remote-names-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        let d = Tmp::new(format!("agora-remote-names-{}", std::process::id()));
         std::fs::write(
             d.join(NAMES_FILE),
             "Box.tail1.ts.net\n*.ts.net\nbo\u{202e}x.ts.net\n100.64.0.7\nbox.tail1.ts.net\n\nfd7a:115c:a1e0::7\na.ts.net..\nexample.com\n8.8.8.8\nc.tail1.ts.net\ne.tail1.ts.net\n",
@@ -983,9 +1006,7 @@ mod tests {
 
     #[test]
     fn a_serve_record_round_trips_and_a_damaged_one_is_nothing() {
-        let d = std::env::temp_dir().join(format!("agora-remote-serve-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
+        let d = Tmp::new(format!("agora-remote-serve-{}", std::process::id()));
         let r = ServeRecord {
             port: 8443,
             target: "https+insecure://127.0.0.1:7443".into(),
