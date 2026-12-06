@@ -7,9 +7,15 @@
 //! - it is refused when the checkout's own config (the repository's or the worktree's, which an agent may write) sets a key that runs a
 //!   program or changes where or how git connects ([`RUNS_PROGRAMS`]); the person's own global and system settings are kept;
 //! - the remote is one remote of the checkout (the branch's configured remote, else the only remote), fetched by its URL rather than its
-//!   name, so no `remote.<name>.*` setting applies and no remote-tracking branch moves;
+//!   name. git still reads `remote.<url>.*` for a remote named by that very URL (measured on git 2.53), so such a key refuses the fetch,
+//!   and the fetch names its own upload program (`--upload-pack`) and maps no refs beyond its refspecs (`--refmap=`), which win over
+//!   one written after the check (t-3596 F2). The URL holds a `/`, so no legacy `.git/remotes/<url>` or `.git/branches/<url>` file
+//!   applies either (git reads those only for a name without one);
 //! - ssh runs as the person set it outside the checkout (`GIT_SSH_COMMAND`, which wins over any config), so a `core.sshCommand` an agent
 //!   writes after the check is never run (t-3596);
+//! - credential helpers are the person's alone: the fetch empties git's helper list and adds back only the helpers set outside the
+//!   checkout, so a `credential.helper` an agent writes after the check is never run on a server's 401; and no
+//!   `core.alternateRefsCommand` runs (blanked on the command line), even when the checkout has alternates (t-3596 F1);
 //! - only `https` and `ssh` connect (`GIT_ALLOW_PROTOCOL`, which overrides every `protocol.*` setting): no `file`, no `ext::`, no
 //!   remote helper;
 //! - no tags, no submodules, no hooks ([`super::HARDENED`]), no automatic maintenance, no `FETCH_HEAD`, no prompt (no terminal, no
@@ -134,6 +140,9 @@ fn fetch_checkpoint(
         let url = config_value(checkout, &format!("remote.{remote}.url"), deadline)?
             .filter(|url| url_ok(url))
             .ok_or_else(|| refused("url"))?;
+        if url_names_a_remote(checkout, &url, deadline)? {
+            return Err(refused("remote config"));
+        }
         let refspecs: Vec<String> = if branch.is_empty() {
             commits
                 .iter()
@@ -144,6 +153,12 @@ fn fetch_checkpoint(
             vec![format!("+refs/heads/{branch}:{private}/branch")]
         };
         let ssh = trusted_ssh_command(checkout, deadline)?;
+        // The helper list is reset and refilled through `GIT_CONFIG_COUNT` (git 2.31 and later); a git that ignores it would keep a
+        // helper written in the window, so it does not fetch.
+        if !super::config_env_supported() {
+            return Err(refused("git"));
+        }
+        let helpers = credential_env(&trusted_credential_helpers(checkout, deadline)?);
         // A test writes the checkout's config here, between the check above and the fetch, as an agent that times it could.
         #[cfg(test)]
         BEFORE_FETCH.with(|hook| {
@@ -161,6 +176,17 @@ fn fetch_checkpoint(
         // t-3596: git prefers GIT_SSH_COMMAND to every config, so a `core.sshCommand` an agent writes after the check is never run.
         if let Some(ssh) = &ssh {
             command.command.env("GIT_SSH_COMMAND", ssh);
+        }
+        // t-3596 F1: git reads `GIT_CONFIG_COUNT` after every config file (and before `-c`), so the empty `credential.helper` drops
+        // every helper the files listed, the checkout's included (URL-specific ones too), and only the person's come back.
+        command
+            .command
+            .env("GIT_CONFIG_COUNT", helpers.len().to_string());
+        for (i, (key, value)) in helpers.iter().enumerate() {
+            command
+                .command
+                .env(format!("GIT_CONFIG_KEY_{i}"), key)
+                .env(format!("GIT_CONFIG_VALUE_{i}"), value);
         }
         let args = fetch_args(&url, &refspecs);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -192,6 +218,9 @@ fn fetch_args(url: &str, refspecs: &[String]) -> Vec<String> {
         "core.askPass=",
         "-c",
         "credential.interactive=never",
+        // t-3596 F1: an empty command lists no alternate refs and runs nothing, whatever the checkout's config gained in the window.
+        "-c",
+        "core.alternateRefsCommand=",
         // A key written between the config read and the fetch (T8b's window) still never copies a file in (agora-ac F1).
         "-c",
         "fetch.bundleURI=",
@@ -199,6 +228,9 @@ fn fetch_args(url: &str, refspecs: &[String]) -> Vec<String> {
         "transfer.bundleURI=false",
         "fetch",
         "--quiet",
+        // t-3596 F2: these win over a `remote.<url>.uploadpack` or `.fetch` the checkout's config gains after the check.
+        "--upload-pack=git-upload-pack",
+        "--refmap=",
         "--no-tags",
         "--no-recurse-submodules",
         "--no-write-fetch-head",
@@ -281,55 +313,103 @@ fn config_value(checkout: &Path, key: &str, deadline: Instant) -> Result<Option<
     }
 }
 
+/// Credential helper keys: `credential.helper` and the URL-specific `credential.<url>.helper`.
+const CREDENTIAL_HELPERS: &str = r"^credential\.(.*\.)?helper$";
+
 /// The ssh command the fetch is given as `GIT_SSH_COMMAND` (t-3596), which git prefers to every `core.sshCommand`: `None` when the node's
 /// own environment already sets one; else the last `core.sshCommand` from a scope an agent cannot write (system, global, the command
 /// line), else the node's `GIT_SSH` (a program, quoted for the shell), else `ssh`. The person's own choice is kept; one the checkout's
 /// config gains after [`checkout_runs_programs`] read it is not. Fails closed, as that check does.
 fn trusted_ssh_command(checkout: &Path, deadline: Instant) -> Result<Option<String>, GitError> {
+    // A test names its own ssh command here, as the person's environment could.
+    #[cfg(test)]
+    if let Some(ssh) = TEST_SSH.with(|ssh| ssh.borrow().clone()) {
+        return Ok(Some(ssh));
+    }
     if std::env::var_os("GIT_SSH_COMMAND").is_some() {
         return Ok(None);
     }
-    const KEEP: u64 = 64 * 1024;
-    let (status, out) = super::bounded(
-        refs_only(checkout),
-        &[
-            "config",
-            "--show-scope",
-            "-z",
-            "--get-regexp",
-            r"^core\.sshcommand$",
-        ],
-        deadline,
-        KEEP,
-    )?;
-    let unreadable = || GitError::Io("checkpoint fetch: config not read".into());
-    let configured = match status.code() {
-        Some(0) if (out.len() as u64) < KEEP => outside_checkout(&out).ok_or_else(unreadable)?,
-        Some(1) if out.is_empty() => None,
-        _ => return Err(unreadable()),
-    };
+    let configured = person_config(checkout, r"^core\.sshcommand$", deadline)?
+        .pop()
+        .map(|entry| entry.value);
     Ok(Some(configured.unwrap_or_else(|| {
         std::env::var("GIT_SSH").map_or_else(|_| "ssh".to_owned(), |program| shell_quoted(&program))
     })))
 }
 
-/// The last value in `git config --show-scope -z --get-regexp` output (`scope NUL key LF value NUL`, repeated) from a scope that is
-/// not the checkout's own (`local`, `worktree`); `None` inside when there is none, `None` outside when the output does not read.
-fn outside_checkout(out: &[u8]) -> Option<Option<String>> {
+/// The person's credential helpers (t-3596 F1), in git's order, as key and value: those from the system and global config. The
+/// command line's (`GIT_CONFIG_PARAMETERS`, `-c`) are left out because git reads them after the fetch's own list, so they still apply.
+/// Fails closed, as [`checkout_runs_programs`] does.
+fn trusted_credential_helpers(
+    checkout: &Path,
+    deadline: Instant,
+) -> Result<Vec<(String, String)>, GitError> {
+    Ok(person_config(checkout, CREDENTIAL_HELPERS, deadline)?
+        .into_iter()
+        .filter(|entry| entry.scope != "command")
+        .map(|entry| (entry.key, entry.value))
+        .collect())
+}
+
+/// The fetch's `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` pairs: an empty `credential.helper`, which empties git's helper list, then the
+/// person's `helpers` again. Through the environment, not `-c`: a URL in a key may hold a `=`.
+fn credential_env(helpers: &[(String, String)]) -> Vec<(String, String)> {
+    std::iter::once(("credential.helper".to_owned(), String::new()))
+        .chain(helpers.iter().cloned())
+        .collect()
+}
+
+/// One entry of `git config --show-scope -z --get-regexp` output.
+#[derive(Debug, PartialEq, Eq)]
+struct ConfigEntry {
+    scope: String,
+    key: String,
+    value: String,
+}
+
+/// The checkout's config entries whose keys match `regexp`, from scopes outside the checkout (see [`outside_checkout`]). Fails closed:
+/// an answer git could not give, one too long to read whole, or one that does not read is an error.
+fn person_config(
+    checkout: &Path,
+    regexp: &str,
+    deadline: Instant,
+) -> Result<Vec<ConfigEntry>, GitError> {
+    const KEEP: u64 = 64 * 1024;
+    let (status, out) = super::bounded(
+        refs_only(checkout),
+        &["config", "--show-scope", "-z", "--get-regexp", regexp],
+        deadline,
+        KEEP,
+    )?;
+    let unreadable = || GitError::Io("checkpoint fetch: config not read".into());
+    match status.code() {
+        Some(0) if (out.len() as u64) < KEEP => outside_checkout(&out).ok_or_else(unreadable),
+        Some(1) if out.is_empty() => Ok(Vec::new()),
+        _ => Err(unreadable()),
+    }
+}
+
+/// The entries in `git config --show-scope -z --get-regexp` output (`scope NUL key LF value NUL`, repeated) from a scope that is not
+/// the checkout's own (`local`, `worktree`, and the files they include), in git's order; `None` when the output does not read.
+fn outside_checkout(out: &[u8]) -> Option<Vec<ConfigEntry>> {
     let fields: Vec<&[u8]> = out.split(|b| *b == 0).collect();
     let (pairs, rest) = fields.as_chunks::<2>();
     if rest.iter().any(|f| !f.is_empty()) {
         return None;
     }
-    let mut last = None;
+    let mut kept = Vec::new();
     for [scope, entry] in pairs {
-        let entry = std::str::from_utf8(entry).ok()?;
-        let (_, value) = entry.split_once('\n')?;
-        if !matches!(*scope, b"local" | b"worktree") {
-            last = Some(value.to_owned());
+        let scope = std::str::from_utf8(scope).ok()?;
+        let (key, value) = std::str::from_utf8(entry).ok()?.split_once('\n')?;
+        if !matches!(scope, "local" | "worktree") {
+            kept.push(ConfigEntry {
+                scope: scope.to_owned(),
+                key: key.to_owned(),
+                value: value.to_owned(),
+            });
         }
     }
-    Some(last)
+    Some(kept)
 }
 
 /// `text` as one word for `sh`: in single quotes, each single quote closed, escaped and opened again.
@@ -337,18 +417,57 @@ fn shell_quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-/// A URL the node passes to git: not empty, not an option, no control or space characters. Which transports it may use is
-/// `GIT_ALLOW_PROTOCOL`'s to say.
+/// Whether some scope's config has a key `remote.<url>.*` for exactly this URL, which git applies to a fetch by that URL (t-3596 F2):
+/// `url` sends it elsewhere, `uploadpack` runs another program on the server. Fails closed, as [`checkout_runs_programs`] does.
+fn url_names_a_remote(checkout: &Path, url: &str, deadline: Instant) -> Result<bool, GitError> {
+    const KEEP: u64 = 64 * 1024;
+    let (status, out) = super::bounded(
+        refs_only(checkout),
+        &["config", "--name-only", "-z", "--get-regexp", r"^remote\."],
+        deadline,
+        KEEP,
+    )?;
+    let unreadable = || GitError::Io("checkpoint fetch: config not read".into());
+    match status.code() {
+        Some(0) if (out.len() as u64) < KEEP => names_remote(&out, url).ok_or_else(unreadable),
+        Some(1) if out.is_empty() => Ok(false),
+        _ => Err(unreadable()),
+    }
+}
+
+/// Whether `git config --name-only -z` output (`key NUL`, repeated) holds a `remote.<url>.<name>` key; `None` when it does not read.
+/// A key with no subsection (`remote.pushDefault`) names no remote and is skipped.
+fn names_remote(out: &[u8], url: &str) -> Option<bool> {
+    let mut found = false;
+    for key in out.split(|b| *b == 0).filter(|key| !key.is_empty()) {
+        let key = std::str::from_utf8(key).ok()?;
+        let Some((remote, _)) = key.strip_prefix("remote.")?.rsplit_once('.') else {
+            continue;
+        };
+        found |= remote == url;
+    }
+    Some(found)
+}
+
+/// A URL the node passes to git: not empty, not an option, no control or space characters, and a `/` somewhere (git reads a legacy
+/// `.git/remotes/<name>` or `.git/branches/<name>` file, which an agent can write, only for a name without one; measured on git 2.53,
+/// t-3596 F2). Which transports it may use is `GIT_ALLOW_PROTOCOL`'s to say.
 fn url_ok(url: &str) -> bool {
     !url.is_empty()
         && url.len() <= 2048
         && !url.starts_with('-')
+        && url.contains('/')
         && !url.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 /// What a test runs on the checkout right before the fetch starts.
 #[cfg(test)]
 type BeforeFetch = Option<Box<dyn Fn(&Path)>>;
+
+#[cfg(test)]
+thread_local! {
+    static TEST_SSH: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
 
 #[cfg(test)]
 thread_local! {
@@ -443,11 +562,15 @@ mod tests {
                 "-c",
                 "credential.interactive=never",
                 "-c",
+                "core.alternateRefsCommand=",
+                "-c",
                 "fetch.bundleURI=",
                 "-c",
                 "transfer.bundleURI=false",
                 "fetch",
                 "--quiet",
+                "--upload-pack=git-upload-pack",
+                "--refmap=",
                 "--no-tags",
                 "--no-recurse-submodules",
                 "--no-write-fetch-head",
@@ -701,7 +824,9 @@ mod tests {
     #[test]
     fn a_url_that_is_an_option_or_holds_a_space_is_refused() {
         assert!(url_ok("https://h/r.git"));
-        assert!(url_ok("git@h:r.git"));
+        assert!(url_ok("git@h:org/r.git"));
+        // t-3596 F2: a name without a `/` could be a legacy remotes or branches file of the checkout's.
+        assert!(!url_ok("git@h:r.git"));
         assert!(!url_ok(""));
         assert!(!url_ok("--upload-pack=x"));
         assert!(!url_ok("https://h/r .git"));
@@ -761,22 +886,325 @@ mod tests {
     /// checkout's own; a malformed answer fails closed; a program from `GIT_SSH` stays one word for the shell.
     #[test]
     fn the_fetchs_ssh_command_comes_from_outside_the_checkout() {
+        let last =
+            |out: &[u8]| outside_checkout(out).map(|kept| kept.into_iter().last().map(|e| e.value));
         let out = b"system\0core.sshcommand\nold\0global\0core.sshcommand\nssh -i k\0local\0core.sshcommand\nplanted\0";
-        assert_eq!(outside_checkout(out), Some(Some("ssh -i k".to_owned())));
+        assert_eq!(last(out), Some(Some("ssh -i k".to_owned())));
         assert_eq!(
-            outside_checkout(b"local\0core.sshcommand\na\0worktree\0core.sshcommand\nb\0"),
+            last(b"local\0core.sshcommand\na\0worktree\0core.sshcommand\nb\0"),
             Some(None)
         );
-        assert_eq!(outside_checkout(b""), Some(None));
-        assert_eq!(
-            outside_checkout(b"global\0core.sshcommand-no-value\0"),
-            None
-        );
-        assert_eq!(
-            outside_checkout(b"global\0core.sshcommand\nx\0dangling"),
-            None
-        );
+        assert_eq!(last(b""), Some(None));
+        assert_eq!(last(b"global\0core.sshcommand-no-value\0"), None);
+        assert_eq!(last(b"global\0core.sshcommand\nx\0dangling"), None);
         assert_eq!(shell_quoted("/opt/my ssh/plink"), "'/opt/my ssh/plink'");
         assert_eq!(shell_quoted("it's"), r"'it'\''s'");
+    }
+
+    /// t-3596 F1: the fetch's helper list starts empty and then holds the person's helpers (system and global, in git's order,
+    /// URL-specific ones under their own key) and none of the checkout's; the command line's are left to git, which reads them later.
+    #[test]
+    fn the_fetchs_credential_helpers_are_the_persons_own() {
+        let out = b"system\0credential.helper\ncache\0global\0credential.https://h.example.helper\n!gh auth git-credential\0\
+local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helper\n!planted\0command\0credential.helper\nstore\0";
+        let kept: Vec<(String, String)> = outside_checkout(out)
+            .unwrap()
+            .into_iter()
+            .filter(|entry| entry.scope != "command")
+            .map(|entry| (entry.key, entry.value))
+            .collect();
+        let pair = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+        assert_eq!(
+            credential_env(&kept),
+            [
+                pair("credential.helper", ""),
+                pair("credential.helper", "cache"),
+                pair(
+                    "credential.https://h.example.helper",
+                    "!gh auth git-credential"
+                ),
+            ]
+        );
+        assert_eq!(credential_env(&[]), [pair("credential.helper", "")]);
+    }
+
+    /// A server on 127.0.0.1 that answers every request with 401, so git asks its credential helpers. Its port.
+    fn unauthorized_server() -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut seen = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => seen.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"r\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        port
+    }
+
+    /// A shell script at `root/<name>.sh` that creates `root/<name>.ran`. Its path and the marker's.
+    fn marker_script(root: &Path, name: &str) -> (String, std::path::PathBuf) {
+        let marker = root.join(format!("{name}.ran"));
+        let script = root.join(format!("{name}.sh"));
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\ntouch '{}'\nexit 0\n", marker.display()),
+        )
+        .unwrap();
+        let _ = Command::new("chmod").arg("755").arg(&script).status();
+        (script.display().to_string(), marker)
+    }
+
+    /// The look with `config` appended to the checkout's `.git/config` in the window: after the node's check, before the fetch.
+    fn look_writing_in_the_window(
+        down: &Path,
+        fetch: &CheckpointFetch,
+        tip: &str,
+        config: String,
+    ) -> CheckpointReach {
+        BEFORE_FETCH.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |checkout: &Path| {
+                let path = checkout.join(".git/config");
+                let mut text = std::fs::read_to_string(&path).unwrap();
+                text.push_str(&config);
+                std::fs::write(&path, text).unwrap();
+            }));
+        });
+        let reach = look(down, Some(fetch), tip, 0);
+        BEFORE_FETCH.with(|hook| *hook.borrow_mut() = None);
+        reach
+    }
+
+    /// t-3596 F1: a `credential.helper` written into the checkout's config in the window, plain or for the remote's URL, is never run
+    /// when the server answers 401; the same server does start a helper git is given (the control), and one written before the
+    /// check still refuses the fetch.
+    #[test]
+    fn a_credential_helper_written_after_the_config_check_is_never_run() {
+        let (root, tip) = remote_and_clone("credential-window");
+        let down = root.join("down");
+        let url = format!("http://127.0.0.1:{}/r.git", unauthorized_server());
+        git(&down, &["remote", "set-url", "origin", &url]);
+        let fetch = CheckpointFetch::with_transports("http");
+        // Control: a 401 from this server starts the helpers git is given.
+        let (given, given_ran) = marker_script(&root, "given");
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&down)
+            .args([
+                "-c",
+                &format!("credential.helper=!{given}"),
+                "ls-remote",
+                &url,
+            ])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .unwrap();
+        assert!(given_ran.exists(), "the server's 401 starts a helper");
+        // Written before the check, the key refuses the fetch.
+        let (before, before_ran) = marker_script(&root, "before");
+        git(
+            &down,
+            &["config", "credential.helper", &format!("!{before}")],
+        );
+        assert_eq!(
+            look(&down, Some(&fetch), &tip, 0),
+            CheckpointReach::Missing(tip.clone())
+        );
+        assert!(!before_ran.exists(), "refused before any helper ran");
+        git(&down, &["config", "--unset", "credential.helper"]);
+        // Written in the window: the plain key, then the remote's URL-specific one.
+        let (plain, plain_ran) = marker_script(&root, "plain");
+        let reach = look_writing_in_the_window(
+            &down,
+            &fetch,
+            &tip,
+            format!("[credential]\n\thelper = !{plain}\n"),
+        );
+        assert_eq!(reach, CheckpointReach::Missing(tip.clone()));
+        assert!(!plain_ran.exists(), "the helper written in the window ran");
+        let (scoped, scoped_ran) = marker_script(&root, "scoped");
+        git(&down, &["config", "--remove-section", "credential"]);
+        let reach = look_writing_in_the_window(
+            &down,
+            &fetch,
+            &tip,
+            format!("[credential \"{url}\"]\n\thelper = !{scoped}\n"),
+        );
+        assert_eq!(reach, CheckpointReach::Missing(tip.clone()));
+        assert!(
+            !scoped_ran.exists(),
+            "the URL-specific helper written in the window ran"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-3596 F1: with alternates in the checkout, a `core.alternateRefsCommand` written into its config in the window is never run,
+    /// and the fetch still brings the checkpoint in; the same key does run in a plain fetch (the control).
+    #[test]
+    fn an_alternate_refs_command_written_after_the_config_check_is_never_run() {
+        let (root, tip) = remote_and_clone("alternates-window");
+        // A checkout whose alternates the node recorded (as for a shared clone it made), lending objects from `lend`, which lacks
+        // the checkpoint: the fetch's negotiation asks for the alternate's refs.
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        super::super::trusted_alternates::set_test_data(&data);
+        git(&root, &["clone", "-q", "down", "lend"]);
+        git(&root, &["clone", "-q", "--shared", "lend", "shared"]);
+        let down = root.join("shared");
+        let up = root.join("up");
+        git(
+            &down,
+            &["remote", "set-url", "origin", up.to_str().unwrap()],
+        );
+        super::super::trusted_alternates::Baseline::capture(&down)
+            .unwrap()
+            .save(&data)
+            .unwrap();
+        let (planted, planted_ran) = marker_script(&root, "alternates");
+        let fetch = CheckpointFetch::with_transports("file");
+        let reach = look_writing_in_the_window(
+            &down,
+            &fetch,
+            &tip,
+            format!("[core]\n\talternateRefsCommand = {planted}\n"),
+        );
+        assert_eq!(reach, CheckpointReach::Reachable);
+        assert!(
+            !planted_ran.exists(),
+            "the alternate refs command written in the window ran"
+        );
+        // Control: git runs that key in a plain fetch from the same checkout.
+        git(&up, &["commit", "-q", "--allow-empty", "-m", "c"]);
+        git(
+            &down,
+            &["fetch", "-q", up.to_str().unwrap(), "feat:refs/control"],
+        );
+        assert!(planted_ran.exists(), "a plain fetch runs the key");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-3596 F2: a `remote.<url>.*` key for exactly the fetch's URL, from any scope, is found; another remote's is not; a key that
+    /// does not read fails closed.
+    #[test]
+    fn a_remote_keyed_by_the_fetchs_url_is_found() {
+        let url = "ssh://h/r.git";
+        assert_eq!(
+            names_remote(b"remote.origin.url\0remote.ssh://h/r.git.uploadpack\0", url),
+            Some(true)
+        );
+        assert_eq!(
+            names_remote(b"remote.origin.url\0remote.ssh://h/r.git.x.url\0", url),
+            Some(false)
+        );
+        assert_eq!(names_remote(b"", url), Some(false));
+        // t-3596 F3: `remote.pushDefault` (a common global key) names no remote.
+        assert_eq!(
+            names_remote(b"remote.pushdefault\0remote.origin.url\0", url),
+            Some(false)
+        );
+        assert_eq!(
+            names_remote(b"remote.pushdefault\0remote.ssh://h/r.git.url\0", url),
+            Some(true)
+        );
+        assert_eq!(names_remote(b"remote\0", url), None);
+        assert_eq!(names_remote(b"remote.\xff.url\0", url), None);
+    }
+
+    /// t-3596 F2: over ssh, a `remote.<url>.url` or `.uploadpack` for the fetch's own URL set before the check refuses the fetch (no ssh
+    /// runs), and an upload program written in the window is never asked for: the server is asked for `git-upload-pack` (the control
+    /// shows what a plain fetch asks for).
+    #[test]
+    fn a_remote_keyed_by_the_fetchs_url_never_redirects_or_changes_the_upload_program() {
+        let (root, tip) = remote_and_clone("remote-url-window");
+        let down = root.join("down");
+        let url = "ssh://127.0.0.1/r.git";
+        git(&down, &["remote", "set-url", "origin", url]);
+        let log = root.join("ssh.log");
+        let stub = root.join("ssh-stub.sh");
+        std::fs::write(
+            &stub,
+            format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 1\n", log.display()),
+        )
+        .unwrap();
+        let _ = Command::new("chmod").arg("755").arg(&stub).status();
+        TEST_SSH.with(|ssh| *ssh.borrow_mut() = Some(stub.display().to_string()));
+        let fetch = CheckpointFetch::new();
+        let asked = || std::fs::read_to_string(&log).unwrap_or_default();
+        // Control: the server is asked for git-upload-pack on the URL's path.
+        assert_eq!(
+            look(&down, Some(&fetch), &tip, 0),
+            CheckpointReach::Missing(tip.clone())
+        );
+        assert!(
+            asked().contains("127.0.0.1 git-upload-pack '/r.git'"),
+            "{}",
+            asked()
+        );
+        // Set before the check, either key refuses the fetch before any ssh runs.
+        for (name, value) in [
+            ("url", "ssh://evil.example/other.git"),
+            ("uploadpack", "evil"),
+        ] {
+            let _ = std::fs::remove_file(&log);
+            let key = format!("remote.{url}.{name}");
+            git(&down, &["config", &key, value]);
+            assert_eq!(
+                look(&down, Some(&fetch), &tip, 0),
+                CheckpointReach::Missing(tip.clone())
+            );
+            assert_eq!(asked(), "", "{name}: refused before ssh");
+            git(&down, &["config", "--unset", &key]);
+        }
+        // Written in the window, the upload program is not the one asked for.
+        let _ = std::fs::remove_file(&log);
+        let reach = look_writing_in_the_window(
+            &down,
+            &fetch,
+            &tip,
+            format!("[remote \"{url}\"]\n\tuploadpack = evil\n"),
+        );
+        TEST_SSH.with(|ssh| *ssh.borrow_mut() = None);
+        assert_eq!(reach, CheckpointReach::Missing(tip.clone()));
+        assert!(asked().contains("git-upload-pack '/r.git'"), "{}", asked());
+        assert!(
+            !asked().contains("evil"),
+            "the planted upload program was asked for: {}",
+            asked()
+        );
+        let _ = std::fs::remove_file(&log);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-3596 F2: a `remote.<url>.fetch` written in the window maps no other ref: only the private ref moves.
+    #[test]
+    fn a_fetch_refspec_written_after_the_config_check_moves_no_other_ref() {
+        let (root, tip) = remote_and_clone("refmap-window");
+        let down = root.join("down");
+        // As a URL: git ignores a `remote.<name>` section whose name starts with `/`.
+        let url = format!("file://{}", root.join("up").display());
+        git(&down, &["remote", "set-url", "origin", &url]);
+        let before = refs(&down);
+        let fetch = CheckpointFetch::with_transports("file");
+        let reach = look_writing_in_the_window(
+            &down,
+            &fetch,
+            &tip,
+            format!("[remote \"{url}\"]\n\tfetch = +refs/heads/*:refs/heads/stolen/*\n"),
+        );
+        assert_eq!(reach, CheckpointReach::Reachable);
+        let private = format!("refs/agora/checkpoint/{}/branch", hex("t-1"));
+        let after = refs(&down);
+        let others: Vec<&str> = after.lines().filter(|l| !l.ends_with(&private)).collect();
+        assert_eq!(others.join("\n"), before, "only the private ref moved");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

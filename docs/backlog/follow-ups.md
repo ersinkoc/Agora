@@ -17,13 +17,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   window still offers by it, so no entry should go. The first step that needs a 17th word does it.
 
 - **The checkpoint fetch's check-then-fetch window, what t-3596 left** (t-3590 audit, 2026-12-06; the G019 entry below names the same
-  window for the node's other git). Since t-3596 a `core.sshCommand` written into the checkout's config after the node's check is
-  never run (the fetch sets `GIT_SSH_COMMAND` to the person's own setting). Still open in that window: a `credential.*` helper (runs on
-  an `https` server's 401) and `core.alternateRefsCommand` (runs when the checkout has alternates), both programs the node would run
-  unconfined, and `http.*` keys (`sslVerify`, `proxy`, `extraHeader`) that could expose the person's credentials for the remote's host.
-  `-c credential.helper=` followed by the person's own helpers again (`GIT_CONFIG_COUNT`, key and value apart) clears even a local
-  URL-specific helper (checked on git 2.53); `http.*` needs overrides keyed by the fetch's exact URL, since a more specific URL wins.
-  Not proven (each needs a real server).
+  window for the node's other git). Since t-3596 no program an agent writes into its checkout's config after the node's check runs:
+  `core.sshCommand` (the fetch sets `GIT_SSH_COMMAND` to the person's own), `credential.helper` plain or URL-specific (the fetch empties
+  the helper list and adds back the system and global ones), `core.alternateRefsCommand` (blanked) and `remote.<url>.uploadpack` (the
+  fetch's own `--upload-pack`; `remote.<url>.fetch` is beaten by `--refmap=`). Still open in that window are keys that send the
+  fetch, and with it the person's credentials, elsewhere rather than run a program: `remote.<url>.url` and `.proxy` (git reads
+  `remote.<url>.*` for a fetch by that URL; such a key set before the check refuses the fetch), `url.<base>.insteadOf`, which rewrites
+  the fetch's URL to another `https`/`ssh` host, and `http.*` (`sslVerify`, `proxy`, `extraHeader`). `http.*` needs overrides keyed by
+  the fetch's exact URL, since a more specific URL wins.
 - **The target's prompt does not name a fetched checkpoint's private ref** (t-3205 S4b follow-up, agora-ac yes, 2026-12-06): with
   `task.checkpoint_fetch = on` a branch the target's checkout lacked is fetched into `refs/agora/checkpoint/<task id in hex>/branch`
   only, so the target cannot check it out by the branch's name. Add a fixed line to `checkpoint_note` (outside the untrusted block:
