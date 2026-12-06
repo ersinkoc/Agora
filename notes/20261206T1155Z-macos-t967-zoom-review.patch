@@ -1,0 +1,636 @@
+diff --git a/apps/desktop/src-tauri/build.rs b/apps/desktop/src-tauri/build.rs
+index 68f19af07..6a9cda9a2 100644
+--- a/apps/desktop/src-tauri/build.rs
++++ b/apps/desktop/src-tauri/build.rs
+@@ -1,5 +1,6 @@
+ // The shell's commands, each with its own permission (`allow-<command>`), so a capability names exactly the ones a page may call:
+-// the shell's own screen all of them but the hub page's two, the hub's page those two only (`capabilities/`, ADR-0048 Amendments A and B).
++// the shell's own screen all of them but the hub page's three, the hub's page those three only (`capabilities/`, ADR-0048 Amendments A,
++// B and C).
+ const COMMANDS: &[&str] = &[
+     "ca_fingerprint",
+     "saved",
+@@ -8,6 +9,7 @@ const COMMANDS: &[&str] = &[
+     "use_locale",
+     "notify_agents",
+     "open_hub_in_browser",
++    "page_zoom",
+ ];
+ 
+ fn main() {
+diff --git a/apps/desktop/src-tauri/capabilities/hub-page.json b/apps/desktop/src-tauri/capabilities/hub-page.json
+index c3437f32d..8f8d0db4f 100644
+--- a/apps/desktop/src-tauri/capabilities/hub-page.json
++++ b/apps/desktop/src-tauri/capabilities/hub-page.json
+@@ -1,9 +1,9 @@
+ {
+   "$schema": "../gen/schemas/desktop-schema.json",
+   "identifier": "hub-page",
+-  "description": "The hub's page, loaded through the loopback tunnel (http://127.0.0.1:<port>/), may ask for two things. A notification that an agent finished or needs you (ADR-0048 Amendment A): the shell builds the words itself from a fixed phrase and a checked name, keeps the agent's id, limits the rate and refuses in safe mode. And opening the remembered hub's own address in the person's browser, where previews open (ADR-0048 Amendment B): the page passes nothing, the shell opens only https://<hub>/ from hub.json. Both commands check that the page is the current tunnel's. No file system, no shell, no other command, no plugin's command. A plugin's frame is an opaque origin and cannot reach it.",
++  "description": "The hub's page, loaded through the loopback tunnel (http://127.0.0.1:<port>/), may ask for three things. A notification that an agent finished or needs you (ADR-0048 Amendment A): the shell builds the words itself from a fixed phrase and a checked name, keeps the agent's id, limits the rate and refuses in safe mode. And opening the remembered hub's own address in the person's browser, where previews open (ADR-0048 Amendment B): the page passes nothing, the shell opens only https://<hub>/ from hub.json. And a zoom step, in, out or reset (ADR-0048 Amendment C): the shell takes the View menu's own steps within 50-300 % and limits the rate. All three commands check that the page is the current tunnel's. No file system, no shell, no other command, no plugin's command. A plugin's frame is an opaque origin and cannot reach it.",
+   "windows": ["main"],
+   "local": false,
+   "remote": { "urls": ["http://127.0.0.1:*"] },
+-  "permissions": ["allow-notify-agents", "allow-open-hub-in-browser"]
++  "permissions": ["allow-notify-agents", "allow-open-hub-in-browser", "allow-page-zoom"]
+ }
+diff --git a/apps/desktop/src-tauri/src/main.rs b/apps/desktop/src-tauri/src/main.rs
+index d36bc1fb1..7281d3913 100644
+--- a/apps/desktop/src-tauri/src/main.rs
++++ b/apps/desktop/src-tauri/src/main.rs
+@@ -1,8 +1,9 @@
+ //! The desktop shell (ADR-0048): a window that remembers one hub, carries its connections through a loopback tunnel that trusts only
+ //! the CA the user confirmed, and shows the hub's own page. The shell's commands are for its own local screen (`capabilities/default.json`);
+-//! the hub's page, loaded from `http://127.0.0.1:<port>/`, is a remote origin and may call two only: `notify_agents`, which asks for a
+-//! notification the shell words itself (`capabilities/hub-page.json`, ADR-0048 Amendment A, `notify.rs`), and `open_hub_in_browser`,
+-//! which opens the remembered hub's own address in the person's browser, where previews open (ADR-0048 Amendment B).
++//! the hub's page, loaded from `http://127.0.0.1:<port>/`, is a remote origin and may call three only: `notify_agents`, which asks for a
++//! notification the shell words itself (`capabilities/hub-page.json`, ADR-0048 Amendment A, `notify.rs`), `open_hub_in_browser`,
++//! which opens the remembered hub's own address in the person's browser, where previews open (ADR-0048 Amendment B), and `page_zoom`,
++//! one of the View menu's zoom steps for the keys a native accelerator cannot carry (ADR-0048 Amendment C, `zoom.rs`).
+ #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+ 
+ mod drop;
+@@ -336,19 +337,25 @@ fn reopened(event: &impl std::fmt::Debug) -> bool {
+     seen == NAME || (seen.starts_with(NAME) && matches!(seen.get(NAME.len()), Some(b' ' | b'(')))
+ }
+ 
+-fn change_zoom(app: &tauri::AppHandle, id: &str) {
++/// One zoom step (`zoom::ITEMS`' ids) on the main window, from the menu or the page's `page_zoom`; whether the window took it.
++fn change_zoom<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) -> bool {
+     let Some(window) = app.get_webview_window("main") else {
+-        return;
++        return false;
++    };
++    let Some(state) = app.try_state::<PageZoom>() else {
++        return false;
+     };
+-    let state = app.state::<PageZoom>();
+     let Ok(mut level) = state.0.lock() else {
+-        return;
++        return false;
+     };
+-    if let Some(next) = level.for_menu(id) {
+-        if window.set_zoom(next.factor()).is_ok() {
+-            *level = next;
+-        }
++    let Some(next) = level.for_menu(id) else {
++        return false;
++    };
++    if window.set_zoom(next.factor()).is_err() {
++        return false;
+     }
++    *level = next;
++    true
+ }
+ 
+ /// The number of waiting approvals the hub's page shows in its title (`(N) …`, `apps/web/src/net/alert.ts`); 0 without one.
+@@ -592,19 +599,32 @@ fn browser_address(hub: &str) -> Option<Url> {
+     exact.then_some(url)
+ }
+ 
+-/// How often the page may have the browser opened: once every [`BROWSER_GAP`].
++/// How often the page may have the browser opened: once every 2 s.
+ const BROWSER_GAP: std::time::Duration = std::time::Duration::from_secs(2);
+ 
+-/// When the browser was last opened for the page.
+-struct Spaced(Mutex<Option<Instant>>);
++/// How often the page may take a zoom step: once every 50 ms, which a held key's repeat stays near (ADR-0048 Amendment C).
++const ZOOM_GAP: std::time::Duration = std::time::Duration::from_millis(50);
++
++/// When the page's request was last taken, and the least time between two.
++struct Spaced {
++    gap: std::time::Duration,
++    last: Mutex<Option<Instant>>,
++}
+ 
+ impl Spaced {
+-    /// Whether an open at `now` comes at least [`BROWSER_GAP`] after the last one taken; taken if so.
++    const fn new(gap: std::time::Duration) -> Self {
++        Self {
++            gap,
++            last: Mutex::new(None),
++        }
++    }
++
++    /// Whether a request at `now` comes at least the gap after the last one taken; taken if so.
+     fn allow(&self, now: Instant) -> bool {
+-        let Ok(mut last) = self.0.lock() else {
++        let Ok(mut last) = self.last.lock() else {
+             return false;
+         };
+-        if last.is_some_and(|t| now.saturating_duration_since(t) < BROWSER_GAP) {
++        if last.is_some_and(|t| now.saturating_duration_since(t) < self.gap) {
+             return false;
+         }
+         *last = Some(now);
+@@ -612,7 +632,8 @@ impl Spaced {
+     }
+ }
+ 
+-static BROWSER_OPENS: Spaced = Spaced(Mutex::new(None));
++static BROWSER_OPENS: Spaced = Spaced::new(BROWSER_GAP);
++static ZOOM_STEPS: Spaced = Spaced::new(ZOOM_GAP);
+ 
+ /// ADR-0048 Amendment B (t-2321): the hub's page asks the shell to open the hub's own address in the person's browser, where a preview
+ /// can open (the app's tunnel cannot carry one). The page passes nothing: the address is the remembered hub's (`hub.json`), so the page
+@@ -646,6 +667,33 @@ fn open_hub_in_browser<R: Runtime>(
+     Ok(())
+ }
+ 
++/// ADR-0048 Amendment C: the hub's page asks for one of the View menu's zoom steps (`in`, `out` or `reset`) for the keys a native
++/// accelerator cannot carry (Ctrl+=, Ctrl+- and Ctrl+0 outside a terminal on Windows and Linux, ⌘+Shift+= on macOS). The page names a
++/// step, never a level: the menu's own steps within 50–300 %, on the level the menu uses. Taken only from the main window's page while it
++/// is the current tunnel's; it works in safe mode too (zoom is no plugin). At most one step every 50 ms. The answer is nothing, or a
++/// stable code: `refused` (not the hub's page, not a step, or the window did not zoom), `busy` within 50 ms of the last step.
++#[tauri::command]
++fn page_zoom<R: Runtime>(
++    app: tauri::AppHandle<R>,
++    webview: tauri::Webview<R>,
++    step: String,
++) -> Result<(), String> {
++    let refused = || "refused".to_string();
++    let url = webview.url().map_err(|_| refused())?;
++    if webview.label() != "main" || !on_hub_page(&app, &url) {
++        return Err(refused());
++    }
++    let id = zoom::for_step(&step).ok_or_else(refused)?;
++    if !ZOOM_STEPS.allow(Instant::now()) {
++        return Err("busy".to_string());
++    }
++    if change_zoom(&app, id) {
++        Ok(())
++    } else {
++        Err(refused())
++    }
++}
++
+ /// The shell's own screen reports the system language once (`navigator.language`). A menu in another language is built again rather
+ /// than renamed item by item: the system copies some items' words when the bar is set (the full-screen item's alternate), and a
+ /// renamed item would leave that copy in the first language. An app started from the Dock has no `LANG`, so its bar starts in English.
+@@ -866,7 +914,7 @@ fn main() {
+             } else if event.id() == SETTINGS_ITEM {
+                 open_settings(app);
+             } else {
+-                change_zoom(app, event.id().as_ref());
++                let _ = change_zoom(app, event.id().as_ref());
+             }
+         })
+         // The window is made here rather than from the config alone so its title follows the page's: the hub's page puts the number
+@@ -975,7 +1023,8 @@ fn main() {
+             forget,
+             use_locale,
+             notify_agents,
+-            open_hub_in_browser
++            open_hub_in_browser,
++            page_zoom
+         ])
+         .build(tauri::generate_context!())
+         .expect("the desktop shell could not start")
+@@ -996,7 +1045,7 @@ mod tests {
+     #[test]
+     fn the_browser_is_opened_at_most_once_every_two_seconds() {
+         use std::time::{Duration, Instant};
+-        let spaced = super::Spaced(std::sync::Mutex::new(None));
++        let spaced = super::Spaced::new(super::BROWSER_GAP);
+         let t0 = Instant::now();
+         assert!(spaced.allow(t0));
+         assert!(!spaced.allow(t0 + Duration::from_millis(1999)));
+@@ -1270,16 +1319,20 @@ mod tests {
+         }
+     }
+ 
+-    /// The page's one grant, read from the capability file the build embeds: one command, the main window, the loopback tunnel's
+-    /// address only (the command checks the tunnel's own port too, `on_hub_page`), never local.
++    /// The page's grants, read from the capability file the build embeds: its three commands, the main window, the loopback tunnel's
++    /// address only (each command checks the tunnel's own port too, `on_hub_page`), never local.
+     #[test]
+-    fn the_hub_page_may_call_its_two_commands_from_the_loopback_tunnel_only() {
++    fn the_hub_page_may_call_its_three_commands_from_the_loopback_tunnel_only() {
+         use std::str::FromStr;
+         let cap: serde_json::Value =
+             serde_json::from_str(include_str!("../capabilities/hub-page.json")).unwrap();
+         assert_eq!(
+             cap["permissions"],
+-            serde_json::json!(["allow-notify-agents", "allow-open-hub-in-browser"])
++            serde_json::json!([
++                "allow-notify-agents",
++                "allow-open-hub-in-browser",
++                "allow-page-zoom"
++            ])
+         );
+         assert_eq!(cap["windows"], serde_json::json!(["main"]));
+         assert_eq!(cap["local"], serde_json::json!(false));
+@@ -1314,14 +1367,16 @@ mod tests {
+             .as_array()
+             .unwrap()
+             .iter()
+-            .any(|p| p == "allow-notify-agents" || p == "allow-open-hub-in-browser"));
++            .any(|p| p == "allow-notify-agents"
++                || p == "allow-open-hub-in-browser"
++                || p == "allow-page-zoom"));
+     }
+ 
+     /// The grants as Tauri applies them, from the capability files this build embeds: a page at the tunnel's address reaches
+     /// `notify_agents` and `open_hub_in_browser` and none of the shell's other commands; the shell's own screen reaches its commands; no
+     /// other origin reaches any.
+     #[test]
+-    fn only_the_notification_and_browser_commands_are_open_to_the_hub_page() {
++    fn only_the_notification_browser_and_zoom_commands_are_open_to_the_hub_page() {
+         use std::sync::atomic::AtomicBool;
+         use tauri::ipc::{CallbackFn, InvokeBody};
+         use tauri::webview::InvokeRequest;
+@@ -1332,7 +1387,8 @@ mod tests {
+             .invoke_handler(tauri::generate_handler![
+                 super::ca_fingerprint,
+                 super::notify_agents,
+-                super::open_hub_in_browser
++                super::open_hub_in_browser,
++                super::page_zoom
+             ])
+             .build(tauri::generate_context!(test = true))
+             .unwrap();
+@@ -1381,6 +1437,17 @@ mod tests {
+             events.clone()
+         )
+         .is_ok());
++        // Reached, and answered by the command itself: with no tunnel open the page is not the hub's, so no zoom step is taken.
++        assert_eq!(
++            call(
++                &main,
++                "page_zoom",
++                "http://127.0.0.1:4100/",
++                serde_json::json!({ "step": "in" })
++            )
++            .err(),
++            Some(serde_json::json!("refused"))
++        );
+         // Reached, and answered by the command itself: with no tunnel open and no hub remembered there is nothing to open.
+         assert_eq!(
+             call(
+@@ -1426,6 +1493,15 @@ mod tests {
+                     )),
+                     "{from} reached the browser command"
+                 );
++                assert!(
++                    refused(call(
++                        &main,
++                        "page_zoom",
++                        u.as_str(),
++                        serde_json::json!({ "step": "in" })
++                    )),
++                    "{from} reached the zoom command"
++                );
+             }
+         }
+         assert!(refused(call(
+@@ -1440,6 +1516,12 @@ mod tests {
+             "http://127.0.0.1:4100/",
+             serde_json::json!({})
+         )));
++        assert!(refused(call(
++            &other,
++            "page_zoom",
++            "http://127.0.0.1:4100/",
++            serde_json::json!({ "step": "in" })
++        )));
+         // The shell's own screen keeps its commands (the answer is the command's own error, not a refusal) and cannot ask for a
+         // notification as the page does.
+         // The shell's own screen is at the platform's app address (`tauri://localhost` on Linux and macOS, `http://tauri.localhost`
+@@ -1459,6 +1541,25 @@ mod tests {
+             local.as_str(),
+             serde_json::json!({})
+         )));
++        assert!(refused(call(
++            &main,
++            "page_zoom",
++            local.as_str(),
++            serde_json::json!({ "step": "in" })
++        )));
++    }
++
++    /// ADR-0048 Amendment C: a held key's repeat is spaced, not queued; the browser's gap is its own.
++    #[test]
++    fn zoom_steps_are_spaced_by_their_own_gap() {
++        let steps = super::Spaced::new(super::ZOOM_GAP);
++        let t = std::time::Instant::now();
++        assert!(steps.allow(t));
++        assert!(!steps.allow(t + std::time::Duration::from_millis(20)));
++        assert!(steps.allow(t + super::ZOOM_GAP));
++        let opens = super::Spaced::new(super::BROWSER_GAP);
++        assert!(opens.allow(t));
++        assert!(!opens.allow(t + super::ZOOM_GAP));
+     }
+ 
+     /// The window's places as the app keeps them (`place`): before the window reported its origin, only Tauri's own forms of the
+diff --git a/apps/desktop/src-tauri/src/zoom.rs b/apps/desktop/src-tauri/src/zoom.rs
+index b91250207..228b37689 100644
+--- a/apps/desktop/src-tauri/src/zoom.rs
++++ b/apps/desktop/src-tauri/src/zoom.rs
+@@ -1,4 +1,5 @@
+-//! The native View menu's page zoom. Only a native menu event changes it; the hub page gets no zoom command.
++//! The page zoom: the native View menu's items, and the hub page's `page_zoom` command (ADR-0048 Amendment C), which takes the same
++//! steps on the same level.
+ 
+ const IN: &str = "page-zoom-in";
+ const OUT: &str = "page-zoom-out";
+@@ -10,6 +11,16 @@ pub const ITEMS: [(&str, &str); 3] = [
+     (RESET, "desktop-menu-actual-size"),
+ ];
+ 
++/// The menu item a `page_zoom` step stands for: `in`, `out` or `reset`; nothing else.
++pub fn for_step(step: &str) -> Option<&'static str> {
++    match step {
++        "in" => Some(IN),
++        "out" => Some(OUT),
++        "reset" => Some(RESET),
++        _ => None,
++    }
++}
++
+ /// Command does not belong to terminal programs. Control does, so other systems get menu items without native accelerators.
+ pub fn accelerator(id: &str, command: bool) -> Option<&'static str> {
+     if !command {
+@@ -60,6 +71,16 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn the_page_names_a_step_never_a_level() {
++        assert_eq!(for_step("in"), Some(IN));
++        assert_eq!(for_step("out"), Some(OUT));
++        assert_eq!(for_step("reset"), Some(RESET));
++        for other in ["", "IN", "200", "page-zoom-in", "in "] {
++            assert_eq!(for_step(other), None, "{other:?}");
++        }
++    }
++
+     #[test]
+     fn zoom_in_and_out_return_to_the_same_size_without_drift() {
+         let mut level = Level::default();
+diff --git a/apps/web/src/main.tsx b/apps/web/src/main.tsx
+index 2db8b0c41..44da39d98 100644
+--- a/apps/web/src/main.tsx
++++ b/apps/web/src/main.tsx
+@@ -11,6 +11,8 @@ import { installSafeKey } from './plugins/safe';
+ import { pluginStore } from './plugins/store';
+ import { publishPluginCommands } from './plugins/commands';
+ import { installDesktopDrop } from './net/desktopDrop';
++import { installDesktopZoom } from './net/desktopZoom';
++import { IS_MAC } from './keys/strokes';
+ 
+ // The safe-mode key is heard before anything else on the page (ADR-0114); then the theme, then the plugins this browser loaded (none in
+ // safe mode).
+@@ -25,6 +27,8 @@ void pluginStore.start();
+ publishPluginCommands();
+ // Inside the desktop app: a file dropped on a terminal or a chat of an agent on this machine (docs/design/file-drop.md).
+ installDesktopDrop();
++// Inside the desktop app: the zoom keys a native accelerator cannot carry (ADR-0048 Amendment C).
++installDesktopZoom(IS_MAC);
+ 
+ const root = document.getElementById('root');
+ if (root) createRoot(root).render(<StrictMode><App /></StrictMode>);
+diff --git a/docs/adr/0048-desktop-app-is-a-thin-tauri-shell.md b/docs/adr/0048-desktop-app-is-a-thin-tauri-shell.md
+index e2ddcd744..2a4f83eee 100644
+--- a/docs/adr/0048-desktop-app-is-a-thin-tauri-shell.md
++++ b/docs/adr/0048-desktop-app-is-a-thin-tauri-shell.md
+@@ -157,3 +157,35 @@ call to open the address").
+   never waits for it.
+ - An app built before this one has no such command. Its button says the app could not open the browser, and the person opens Agora in
+   the browser by hand.
++
++## Amendment C (Accepted 2026-12-06, t-967): the hub's page may ask the app to zoom
++
++**Why.** On Windows and Linux the app has zoom only in its View menu. A native Ctrl accelerator would win over the page, so Ctrl+- would
++never reach a terminal program again; it is undo in shells and editors. On macOS ⌘=, ⌘- and ⌘0 are native accelerators, but ⌘+Shift+=
++(the ⌘+ that other apps show) does nothing, because a native menu item takes one accelerator. The page knows what has the keyboard, and
++the shell does not ([options](../reviews/2026-12-06-desktop-decisions.md), item 1).
++
++**Accepted** by the maintainer on 2026-12-06, to agent-191: "önerileri onaylıyorum". This approved option (c) of the desktop decisions
++and is recorded in `docs/backlog/decisions.md` (5e4663ed5).
++
++1. **A third command for the hub's page, `page_zoom { step }`.**
++   - `step` is `in`, `out` or `reset`. Any other word is refused, and the page can name no level.
++   - The shell applies the View menu's own steps: 10 % at a time, from 50 % to 300 %; reset is 100 %. The menu and the command share one
++     level.
++   - The answer is nothing, or a stable code: `refused` (not the main window's page at the current tunnel's port, or not a step), or
++     `busy` (within 50 ms of the last step taken, which still lets a held key repeat).
++   - It works in safe mode, because zoom is not a plugin.
++   - `capabilities/hub-page.json` grants it beside the two others. The shell's own screen does not get it.
++2. **The page's keys.** In the app only (the shell's IPC is present), the page listens on the window.
++   - **Windows and Linux:** while no terminal has the keyboard, Ctrl+= (with or without Shift, and the keypad's +) zooms in, Ctrl+-
++     (and the keypad's -) zooms out, and Ctrl+0 (and the keypad's 0) resets. Inside a terminal these keys stay the program's, and the
++     View menu stays the way to zoom there.
++   - **macOS:** ⌘+Shift+= zooms in anywhere, a terminal included, because no ⌘ key reaches a terminal program (`reachesPastTerminal`).
++     ⌘=, ⌘- and ⌘0 stay the menu's native accelerators.
++   - A key the page handles is not passed on (`preventDefault`). A browser never sees any of this.
++3. **What it costs.**
++   - A remote page can call a third shell command. The worst a compromised hub could do with it (T55 already gives such a hub the
++     page) is zoom the window in or out within 50–300 %, at most 20 steps a second. The person resets it with the menu or ⌘0.
++   - An app built before this one has no such command. Its page's zoom keys do nothing there, as before.
++   - The keys and the command are checked by unit tests (`apps/web/src/net/desktopZoom.test.ts`, the shell's `main.rs` and `zoom.rs`).
++     Whether ⌘+Shift+= reaches the page next to the native ⌘= item in the built app is a follow-up for a person at a Mac.
+diff --git a/docs/backlog/follow-ups.md b/docs/backlog/follow-ups.md
+index caf439c14..b9aba5b25 100644
+--- a/docs/backlog/follow-ups.md
++++ b/docs/backlog/follow-ups.md
+@@ -84,11 +84,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
+   one machine, the hub across a WAN, `scripts/browser-harness.mjs`'s remote mode with `scripts/perf-relay.mjs` or `perf-panes.mjs`)
+   when a second machine far enough away is free; the estimate `2 × RTT + ~1 ms` passes the 16 ms budget beyond about 7 ms of round
+   trip, and the direct path is built if the measured echo does.
+-- **Desktop zoom shortcuts** (t-967, 2026-12-04, **decision**). Windows/Linux need a shortcut that leaves terminal keys alone;
+-  the page would have to tell the shell whether a terminal has focus, under [ADR-0048](../adr/0048-desktop-app-is-a-thin-tauri-shell.md)
+-  (the remote page currently has one command). The macOS `Cmd+Shift+=` alias is also deferred: the native menu API gives each item
+-  one accelerator. macOS has `Cmd+=`, `Cmd+-` and `Cmd+0`; Windows/Linux have the View menu items. Options and a recommendation:
+-  [desktop decisions](../reviews/2026-12-06-desktop-decisions.md).
+ - **Real clicks on the desktop app's links** (t-832 desktop audit, 2026-12-03, **human**, release checklist). The links, the plugin
+   frame, the preview and **Open Agora in the browser** were run in the built app on every system, with the page's own clicks
+   (t-2886: macOS 1de54f3c7, Windows b54af6bec, Linux 7fc579ec9; reviews
+@@ -97,6 +92,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
+   [Linux](../reviews/2026-12-05-desktop-linux.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-06-t-2886)): every
+   row ok. Left for a person at the machine: on Linux, L1 to L4 of the [checklist](../reviews/2026-12-04-desktop-links-checklist.md)
+   and B1/B2 with real clicks; on Windows, B2 with the fixed page and B1 in the dark theme.
++- **⌘+Shift+= in the built macOS app** (t-967, 2026-12-06, mac/agent-40). [ADR-0048 Amendment C](../adr/0048-desktop-app-is-a-thin-tauri-shell.md)
++  is checked by unit tests only. In a built app on a Mac, press ⌘+Shift+= in a terminal and outside one: the window zooms one step
++  each time, and ⌘=, ⌘- and ⌘0 still work. The driver's page evals timed out in every app built after fbdfc971c on the Mac
++  (a rebuild without the change too), so this was not done by the driver; the cause of that timeout is not known.
+ - **Pane moves and a file drop with a real mouse on macOS** (t-3078, mac/agent-40). In the desktop app at an unlocked Mac: a pane's
+   name to another's edge and into its middle, a tab's × click, and a Finder file on a Shell pasting its quoted path. The page part
+   passes there in Chrome and WebKit (`scripts/e2e-pane-move.mjs`); Windows is seen working (`docs/design/file-drop.md`).
+diff --git a/apps/web/src/net/desktopZoom.ts b/apps/web/src/net/desktopZoom.ts
+new file mode 100644
+index 000000000..b73e6eae3
+--- /dev/null
++++ b/apps/web/src/net/desktopZoom.ts
+@@ -0,0 +1,63 @@
++// ADR-0048 Amendment C (t-967): in the desktop app the page's zoom keys ask the shell to zoom (`page_zoom`), because a native Ctrl
++// accelerator would take Ctrl+- (undo) from terminal programs. Windows and Linux: Ctrl+=, Ctrl+- and Ctrl+0 (and the keypad's +, - and 0)
++// while no terminal has the keyboard. macOS: ⌘+Shift+= anywhere (no ⌘ key reaches a terminal program); ⌘=, ⌘- and ⌘0 stay the menu's
++// native accelerators. Outside the app nothing listens: a browser zooms on its own.
++import { whereOf } from '../keys/registry';
++import { shellInvoke } from './desktopNotify';
++
++export type ZoomStep = 'in' | 'out' | 'reset';
++
++/** The parts of a key event the zoom keys read. */
++export interface ZoomKey {
++  code: string;
++  ctrlKey: boolean;
++  metaKey: boolean;
++  altKey: boolean;
++  shiftKey: boolean;
++}
++
++const STEPS: Record<string, ZoomStep> = {
++  Equal: 'in',
++  NumpadAdd: 'in',
++  Minus: 'out',
++  NumpadSubtract: 'out',
++  Digit0: 'reset',
++  Numpad0: 'reset',
++};
++
++/**
++ * The zoom step a key asks for, or nothing. `inTerminal`: a terminal has the keyboard. Read from the physical key (`code`), so the
++ * keyboard layout's own characters do not matter.
++ */
++export function zoomStep(e: ZoomKey, mac: boolean, inTerminal: boolean): ZoomStep | undefined {
++  if (e.altKey) return undefined;
++  if (mac) {
++    // Only the alias the native menu cannot carry: ⌘+Shift+= (shown as ⌘+ by other apps).
++    return e.metaKey && !e.ctrlKey && e.shiftKey && (e.code === 'Equal' || e.code === 'NumpadAdd') ? 'in' : undefined;
++  }
++  if (inTerminal || !e.ctrlKey || e.metaKey) return undefined;
++  const step = STEPS[e.code];
++  // Shift is allowed only on the zoom-in key (Ctrl++ is Ctrl+Shift+= on most layouts); Ctrl+Shift+- and Ctrl+Shift+0 stay free.
++  if (e.shiftKey && step !== 'in') return undefined;
++  return step;
++}
++
++/** Starts listening for the zoom keys inside the desktop app; returns how to stop. Does nothing in a browser. */
++export function installDesktopZoom(
++  mac: boolean,
++  w: (Pick<Window, 'addEventListener' | 'removeEventListener'> & object) | undefined = typeof window !== 'undefined' ? window : undefined,
++): () => void {
++  const invoke = shellInvoke(w);
++  if (!w || !invoke) return () => {};
++  const on = (e: KeyboardEvent) => {
++    if (e.defaultPrevented) return;
++    const step = zoomStep(e, mac, whereOf(e.target) === 'terminal');
++    if (!step) return;
++    e.preventDefault();
++    // `refused` (an app older than the command, or not the hub's page) and `busy` (a held key faster than the shell takes steps) need
++    // no word: the window just does not zoom on that press.
++    invoke('page_zoom', { step }).catch(() => {});
++  };
++  w.addEventListener('keydown', on);
++  return () => w.removeEventListener('keydown', on);
++}
+diff --git a/apps/web/src/net/desktopZoom.test.ts b/apps/web/src/net/desktopZoom.test.ts
+new file mode 100644
+index 000000000..578b45d78
+--- /dev/null
++++ b/apps/web/src/net/desktopZoom.test.ts
+@@ -0,0 +1,93 @@
++// The desktop app's zoom keys (net/desktopZoom.ts, ADR-0048 Amendment C): which keys ask the shell to zoom, and that a terminal keeps
++// its Control keys.
++import { describe, expect, it, vi } from 'vitest';
++import { installDesktopZoom, zoomStep, type ZoomKey } from './desktopZoom';
++
++const key = (code: string, mods: Partial<Omit<ZoomKey, 'code'>> = {}): ZoomKey => ({
++  code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods,
++});
++
++describe('the zoom keys on Windows and Linux', () => {
++  it('Ctrl+=, Ctrl++ and the keypad zoom in; Ctrl+- and the keypad zoom out; Ctrl+0 and the keypad reset', () => {
++    expect(zoomStep(key('Equal', { ctrlKey: true }), false, false)).toBe('in');
++    expect(zoomStep(key('Equal', { ctrlKey: true, shiftKey: true }), false, false)).toBe('in');
++    expect(zoomStep(key('NumpadAdd', { ctrlKey: true }), false, false)).toBe('in');
++    expect(zoomStep(key('Minus', { ctrlKey: true }), false, false)).toBe('out');
++    expect(zoomStep(key('NumpadSubtract', { ctrlKey: true }), false, false)).toBe('out');
++    expect(zoomStep(key('Digit0', { ctrlKey: true }), false, false)).toBe('reset');
++    expect(zoomStep(key('Numpad0', { ctrlKey: true }), false, false)).toBe('reset');
++  });
++
++  it('leaves every key to a terminal that has the keyboard (Ctrl+- is undo in shells and editors)', () => {
++    for (const code of ['Equal', 'Minus', 'Digit0', 'NumpadAdd']) expect(zoomStep(key(code, { ctrlKey: true }), false, true)).toBeUndefined();
++  });
++
++  it('takes no other key: no Control, Alt or Meta with it, Shift only on zoom in, and other keys', () => {
++    expect(zoomStep(key('Equal'), false, false)).toBeUndefined();
++    expect(zoomStep(key('Equal', { ctrlKey: true, altKey: true }), false, false)).toBeUndefined();
++    expect(zoomStep(key('Equal', { ctrlKey: true, metaKey: true }), false, false)).toBeUndefined();
++    expect(zoomStep(key('Minus', { ctrlKey: true, shiftKey: true }), false, false)).toBeUndefined();
++    expect(zoomStep(key('Digit0', { ctrlKey: true, shiftKey: true }), false, false)).toBeUndefined();
++    expect(zoomStep(key('KeyK', { ctrlKey: true }), false, false)).toBeUndefined();
++  });
++});
++
++describe('the zoom key on macOS', () => {
++  it('⌘+Shift+= zooms in, in a terminal too; ⌘=, ⌘- and ⌘0 stay the native menu\'s', () => {
++    expect(zoomStep(key('Equal', { metaKey: true, shiftKey: true }), true, false)).toBe('in');
++    expect(zoomStep(key('Equal', { metaKey: true, shiftKey: true }), true, true)).toBe('in');
++    expect(zoomStep(key('Equal', { metaKey: true }), true, false)).toBeUndefined();
++    expect(zoomStep(key('Minus', { metaKey: true }), true, false)).toBeUndefined();
++    expect(zoomStep(key('Digit0', { metaKey: true }), true, false)).toBeUndefined();
++    // Control keys belong to terminal programs on a Mac too.
++    expect(zoomStep(key('Equal', { ctrlKey: true }), true, false)).toBeUndefined();
++  });
++});
++
++type Listener = (e: KeyboardEvent) => void;
++const fakeWindow = (invoke?: (cmd: string, args: Record<string, unknown>) => Promise<unknown>) => {
++  const listeners = new Set<Listener>();
++  return {
++    ...(invoke ? { isTauri: true, __TAURI_INTERNALS__: { invoke } } : {}),
++    addEventListener: (_: string, l: Listener) => { listeners.add(l); },
++    removeEventListener: (_: string, l: Listener) => { listeners.delete(l); },
++    press(k: ZoomKey, target: unknown = null) {
++      const e = { ...k, target, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
++      for (const l of listeners) l(e as unknown as KeyboardEvent);
++      return e;
++    },
++    listeners,
++  };
++};
++
++describe('listening in the app', () => {
++  it('asks the shell for the step and keeps the key from the page', () => {
++    const invoke = vi.fn(async () => undefined);
++    const w = fakeWindow(invoke);
++    const stop = installDesktopZoom(false, w as never);
++    const e = w.press(key('Minus', { ctrlKey: true }));
++    expect(e.defaultPrevented).toBe(true);
++    expect(invoke).toHaveBeenCalledWith('page_zoom', { step: 'out' });
++    stop();
++    expect(w.listeners.size).toBe(0);
++  });
++
++  it('lets a terminal keep the key and asks nothing', () => {
++    const invoke = vi.fn(async () => undefined);
++    const w = fakeWindow(invoke);
++    installDesktopZoom(false, w as never);
++    const terminal = { closest: (s: string) => (s === '.xterm' ? {} : null), tagName: 'TEXTAREA', getAttribute: () => null };
++    const e = w.press(key('Minus', { ctrlKey: true }), terminal);
++    expect(e.defaultPrevented).toBe(false);
++    expect(invoke).not.toHaveBeenCalled();
++  });
++
++  it('does nothing in a browser, and a refused or busy step is quiet', async () => {
++    const w = fakeWindow();
++    installDesktopZoom(false, w as never);
++    expect(w.listeners.size).toBe(0);
++    const refusing = fakeWindow(async () => { throw 'refused'; });
++    installDesktopZoom(false, refusing as never);
++    expect(() => refusing.press(key('Equal', { ctrlKey: true }))).not.toThrow();
++  });
++});
+diff --git a/changelog.d/desktop-zoom-keys.md b/changelog.d/desktop-zoom-keys.md
+new file mode 100644
+index 000000000..e86207d35
+--- /dev/null
++++ b/changelog.d/desktop-zoom-keys.md
+@@ -0,0 +1,3 @@
++- The desktop app zooms with **Ctrl+=**, **Ctrl+-** and **Ctrl+0** (and the keypad's +, - and 0) on Windows and Linux while no
++  terminal has the keyboard, so Ctrl+- stays undo in terminal programs; on macOS **⌘+Shift+=** zooms in too, next to ⌘=, ⌘- and ⌘0
++  (t-967).
