@@ -8,7 +8,7 @@ import { ATTENTION_DWELL_MS, attentionPrefs } from '../net/attention';
 import type { ApprovalModel } from '../net/view';
 import { CampusOverview } from './CampusOverview';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
-import { askWaited, OfficeAsk, withChanges, officeAskLayout, requestsByAgent } from './OfficeAsk';
+import { askWaited, inAttentionOrder, needsWaited, OfficeAsk, withChanges, officeAskLayout, requestsByAgent } from './OfficeAsk';
 import type { campusOverview } from './overview';
 
 // t-2950 (Office round 2, gap 6): a request is answered in the Office with the window's own card, through the panels' own resolve.
@@ -185,9 +185,11 @@ describe('Campus "Needs you" rows', () => {
     const one = ask();
     act(() => root.render(<CampusOverview overview={overview([row('n1/a1', 'codex · mint'), row('n1/a2', 'claude · plum')])} projects={[]}
       changes={[]} names={new Map()} locations={new Map()} now={0} ask={(id) => (id === one.agentId ? <OfficeAsk approval={one} agent={agent} /> : undefined)}
-      asks={(id) => (id === one.agentId ? 'wants to run a command' : undefined)} onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />));
+      asks={(id) => (id === one.agentId ? { words: 'wants to run a command', waited: '3 min' } : undefined)} onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />));
     const rows = [...host.querySelectorAll('.office-needs-row')].map((item) => [...item.querySelectorAll('small')].map((small) => small.textContent));
-    expect(rows).toEqual([['wants to run a command', 'laptop · proj'], ['laptop · proj']]);
+    expect(rows).toEqual([['wants to run a command', 'laptop · proj· 3 min'], ['laptop · proj']]);
+    // The place shortens first; the wait is its own part that does not.
+    expect(host.querySelector('.office-needs-place .office-needs-waited')?.textContent).toBe('· 3 min');
   });
 
   it('offer no Answer for a row whose agent has no pending request the window holds', () => {
@@ -338,6 +340,22 @@ describe('work that stopped, on Campus (audit round 4 Gap 17)', () => {
     act(() => root.render(<CampusOverview overview={{ ...stuck, stalled: [] }} projects={[]} changes={[]} names={new Map()} locations={new Map()}
       now={now} onProject={() => {}} onVisit={onVisit} onBoard={() => {}} />));
     expect(host.querySelector('.office-stalled')).toBeNull();
+  });
+});
+
+// Office round 5: Campus's "Needs you" in the window's order, each row with how long it has waited.
+describe('the order and the wait of the "Needs you" rows', () => {
+  const at = (agent: string) => ({ location: { machine: 'm', floor: 'f', agent }, name: agent });
+  it('puts the rows in the window\'s attention order, an agent named twice at its first place, the rest after in their own order', () => {
+    const rows = [at('a'), at('b'), at('c'), at('d')];
+    expect(inAttentionOrder(rows, ['c', 'a', 'c']).map((row) => row.name)).toEqual(['c', 'a', 'b', 'd']);
+    expect(inAttentionOrder(rows, []).map((row) => row.name)).toEqual(['a', 'b', 'c', 'd']);
+  });
+  it('adds the wait from a minute on, and nothing when the time is unknown', () => {
+    const now = 10_000_000;
+    expect(needsWaited(now - 30_000, now)).toBeUndefined();
+    expect(needsWaited(now - 3 * 60_000, now)).toBe('3 min');
+    expect(needsWaited(undefined, now)).toBeUndefined();
   });
 });
 

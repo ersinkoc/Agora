@@ -1,0 +1,1 @@
+- 3D Office: Campus lists "Needs you" in the same order as the window (the request that runs out first, then the longest wait), and each row says how long its agent has waited (`laptop · proj · 3 min`).

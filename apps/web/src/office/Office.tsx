@@ -11,13 +11,14 @@ import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
 import { boardKey as projectBoardKey, messageFor, type ApprovalModel } from '../net/view';
 import { agoShort } from '../net/time';
+import { attentionList } from '../net/fleet';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
 import { agentDoing, floorChangedFiles, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
-import { askWaited, withChanges, OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
+import { askWaited, inAttentionOrder, needsWaited, withChanges, OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
 import { Traffic } from './Traffic';
@@ -307,6 +308,11 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const skipMemory = useSkipMemory();
   const asking = useMemo(() => requestsByAgent(approvals, isDismissedUnknown), [approvals, skipMemory]);
   const tiles = useMemo(() => new Map(fleet.map((entry) => [entry.id, entry])), [fleet]);
+  // Office round 5: Campus's "Needs you" in the window's own order, the request that runs out first, then who has waited longest.
+  const campus = useMemo(() => {
+    const order = attentionList(approvals, fleet).flatMap((item) => item.kind === 'approval' ? [item.approval.agentId] : item.kind === 'agent' ? [item.agent.id] : []);
+    return { ...overview, needsYou: inAttentionOrder(overview.needsYou, order) };
+  }, [overview, approvals, fleet]);
   // The line under an agent's name at its desk: what it asks you, else what it does, else how long it has been in its state (from a
   // minute on, so the line changes at most once a minute).
   const sinceLine = (entry: OfficeAgent) => {
@@ -347,7 +353,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   // the Office covering the window or not, the notice above them, a card's request or status, a card gone (answered, or an unknown switch
   // dismissed); and nothing answers while the link is down.
   const guard = useAnswerGuard(approvals.map((approval) => approval.id), (status) => officeAskLayout({
-    whole: whole ?? false, pane, closeUp: agentAsks?.map((approval) => approval.id).join(' '), answering, rows: overview.needsYou.map((entry) => entry.location.agent ?? ''),
+    whole: whole ?? false, pane, closeUp: agentAsks?.map((approval) => approval.id).join(' '), answering, rows: campus.needsYou.map((entry) => entry.location.agent ?? ''),
     notice, recalls: recalling.map((cue) => [cue.id, cue.phase, cue.task ?? '']), route: !!route, unavailable,
     requests: [...asking.values()].flat().map((approval) => [requestShown(approval, requestAgent(approval.agentId)), status(approval.id)]),
   }), link !== 'live');
@@ -669,10 +675,16 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
             live={link === 'live'} loadHistory={loadHistory} board={repositoryBoard} onReport={reportRepository}
             onInvestigated={followInvestigation} onBoard={openProjectBoard}
             onProject={(id) => { setRepository(undefined); setInvestigation(undefined); setProjectId(id); }} />
-          : pane === 'campus' ? <CampusOverview overview={overview} projects={projects} project={project}
+          : pane === 'campus' ? <CampusOverview overview={campus} projects={projects} project={project}
             route={route} changes={campusFeed} names={names} locations={changeLocations} now={now} sinceOf={(id) => tiles.get(id)?.since}
             ask={(agentId) => { const list = asking.get(agentId); return list ? <>{list.map(askCard)}</> : undefined; }}
-            asks={(agentId) => { const first = asking.get(agentId)?.[0]; return first && t(`office-asks-${askKind(first)}`); }}
+            asks={(agentId) => {
+              const list = asking.get(agentId);
+              if (!list?.[0]) return undefined;
+              // How long it has waited, as its close-up says: its first request's own time, else since it began to need you.
+              const asked = list.reduce<number | undefined>((first, ask) => (ask.requestedAtMs && (!first || ask.requestedAtMs < first) ? ask.requestedAtMs : first), undefined);
+              return { words: t(`office-asks-${askKind(list[0])}`), waited: needsWaited(asked ?? tiles.get(agentId)?.since, now) };
+            }}
             requestIds={(agentId) => asking.get(agentId)?.map((approval) => approval.id) ?? []}
             answering={answering} onAnswering={setAnswering} onHandOff={onHandOff} notice={askNotice} canAnswer={!!onResolve} footer={githubRow} onProject={(id) => {
               setProjectId(id);

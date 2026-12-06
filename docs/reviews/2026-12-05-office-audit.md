@@ -671,3 +671,9 @@ Round 4's leftovers and what its runs showed, each built and pushed on its own.
   the list right above. The feed now leaves out an agent's turn to needs-you and its requests while "Needs you" lists it; they come back
   as history once it leaves the list (`changes.ts` `notListed`), and the rows go to the work and the messages
   (`2026-12-06-r5-just-now-dark.png`, `2026-12-06-r5-just-now-light.png`).
+- **"Needs you" kept no order and no wait.** Campus listed the agents that ask by building and floor, so with more than four the ones
+  shown first were not the ones that had waited longest, and no row said for how long. The rows now follow the window's own order
+  (`attentionList`: the request that runs out first, then the longest wait), and the place line ends in the wait from a minute on
+  (`laptop · proj · 3 min`, the close-up's time: the first request's own, else since the agent began to need you). That line is one line
+  whose place shortens first, so the minutes never change a row's height and move no card (T44); a new order changes the guard's key
+  (`2026-12-06-r5-needs-wait-dark.png`, `2026-12-06-r5-needs-wait-light.png`).

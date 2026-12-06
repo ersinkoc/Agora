@@ -4,6 +4,7 @@ import type { AnswerGuard, AnswerResult } from '../components/useAnswerGuard';
 import { t } from '../i18n';
 import { agoShort } from '../net/time';
 import type { ApprovalModel } from '../net/view';
+import type { OfficeSelection } from './model';
 
 /** How the window answers a request: the panels' own `resolve` (it signs and sends; nothing in the Office does). */
 export type OfficeResolve = (a: ApprovalModel, approved: boolean, choice?: StartChoice, always?: boolean) => AnswerResult;
@@ -63,4 +64,20 @@ export function withChanges(line: string | undefined, files = 0): string | undef
   if (files <= 0) return line;
   const changed = t('office-files-short', { count: files });
   return line ? `${line} · ${changed}` : changed;
+}
+
+/** Office round 5: Campus's "Needs you" rows in the window's own order (`attentionList`'s agent ids): the request that runs out first, then
+ *  the agent that has needed you longest. A row whose agent the order does not hold keeps its place after those it does. */
+export function inAttentionOrder<T extends { location: OfficeSelection }>(rows: readonly T[], order: readonly string[]): T[] {
+  const rank = new Map<string, number>();
+  order.forEach((id, index) => { if (!rank.has(id)) rank.set(id, index); });
+  const at = (row: T) => rank.get(row.location.agent ?? '') ?? order.length;
+  return rows.map((row, index) => ({ row, index })).sort((x, y) => at(x.row) - at(y.row) || x.index - y.index).map(({ row }) => row);
+}
+
+/** Office round 5: how long a "Needs you" row's agent has waited, from a minute on (`3 min`); none before, or when the time is unknown. The
+ *  row draws it after what the agent asks, on one line whose words shorten first, so the minutes never move the cards under it (T44). */
+export function needsWaited(since: number | undefined, now: number): string | undefined {
+  if (!since || now - since < 60_000) return undefined;
+  return agoShort(Math.min(since, now), now);
 }

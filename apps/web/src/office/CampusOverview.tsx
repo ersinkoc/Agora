@@ -25,9 +25,11 @@ export function CampusOverview({ overview, projects, project, route, changes, na
   sinceOf?: (agentId: string) => number | undefined;
   /** t-2950: the window's own card for an agent's pending request, if it has one; a "Needs you" row opens it in place. */
   ask?: (agentId: string) => ReactNode | undefined;
-  /** Office round 5: what an agent's first pending request asks, in a few words (`wants to run a command`), for its "Needs you" row. It
-   *  changes only with the requests, which the answer guard's key already holds (T44). */
-  asks?: (agentId: string) => string | undefined;
+  /** Office round 5: what an agent's first pending request asks, in a few words (`wants to run a command`), and how long it has waited
+   *  (`3 min`, from a minute on), for its "Needs you" row. The words change only with the requests, which the answer guard's key already
+   *  holds; the wait ends the place's line, which is one line whose place shortens first, so the minutes never move the cards under it
+   *  (T44). */
+  asks?: (agentId: string) => { words: string; waited?: string } | undefined;
   /** t-3145: the ids of the requests `ask` draws for an agent, so the window knows which of its "Needs you" this list shows. */
   requestIds?: (agentId: string) => readonly string[];
   /** The agent whose request is open under its row (the Office keeps it: its answer guard follows it). */
@@ -107,7 +109,8 @@ export function CampusOverview({ overview, projects, project, route, changes, na
           <div className="office-needs-head">
             <button type="button" className="office-row" onClick={() => onVisit(location)}>
               <span className="office-dot" aria-hidden="true" data-state="needs-you" />
-              <span>{visible(name)}{what && <small className="office-needs-ask">{what}</small>}<small>{visible(machine)} · {visible(floor)}</small></span><Icon name="chevron" />
+              <span>{visible(name)}{what && <small className="office-needs-ask">{what.words}</small>}<small className="office-needs-place"><span>{visible(machine)} · {visible(floor)}</span>{what?.waited
+                && <span className="office-needs-waited">· {what.waited}</span>}</small></span><Icon name="chevron" />
             </button>
             {card && (onHandOff ? <button type="button" className="kit-btn kit-btn--sm office-button" data-office-answer=""
               aria-label={t('office-answer-for', { name: visible(name) })} onClick={() => onHandOff(id)}>{t('office-answer')}</button>

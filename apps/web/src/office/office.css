@@ -205,9 +205,13 @@
 .office-ask .approval-req { margin: 0; }
 .office-ask-notice { margin: 0 0 var(--space-2); color: var(--danger); font-size: var(--text-12); overflow-wrap: anywhere; }
 .office-needs-row { display: grid; gap: var(--space-1); }
-/* Office round 5: what the agent asks, in full ink above where it is, so the requests read apart before one is opened. */
+/* Office round 5: what the agent asks, in full ink above where it is, so the requests read apart before one is opened; how long it has
+   waited ends the place's line, one line whose place shortens first, so the minutes never move the cards under it (T44). */
 .office-needs-row .office-row small.office-needs-ask { color: var(--text); }
-.office-needs-head { display: flex; align-items: stretch; gap: var(--space-1); }
+.office-needs-row .office-row small.office-needs-place { display: flex; white-space: nowrap; }
+.office-needs-place > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.office-needs-waited { flex: none; padding-inline-start: 0.25em; }
+.office-needs-head { display: flex; align-items: stretch; gap: var(--space-1); min-width: 0; }
 .office-needs-head > .office-row { flex: 1; min-width: 0; }
 .office-needs-head > .office-button { flex: none; align-self: center; }
 /* t-3145: a rail too narrow for a name beside Answer (a tablet's, about 230 px) puts Answer under the row, full width, instead of
