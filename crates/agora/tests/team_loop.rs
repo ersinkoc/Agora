@@ -103,9 +103,12 @@ fn a_leader_set_on_the_node_reaches_the_hubs_snapshot_and_a_restart_unbinds_its_
     git(&repo, &["commit", "-q", "-m", "init"]);
     let manifests = dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
-    let launch = serde_json::to_string(&vec![fake_agent_bin::path_buf()
-        .to_string_lossy()
-        .into_owned()])
+    // The probe writes `probe-<pid>.json` once its program runs, so the test can tell a start that ran from one that failed at once.
+    let launch = serde_json::to_string(&vec![
+        fake_agent_bin::path_buf().to_string_lossy().into_owned(),
+        "--probe-directory".into(),
+        dir.join("probe-{pid}.json").to_string_lossy().into_owned(),
+    ])
     .unwrap();
     std::fs::write(
         manifests.join("probe.toml"),
@@ -136,11 +139,40 @@ fn a_leader_set_on_the_node_reaches_the_hubs_snapshot_and_a_restart_unbinds_its_
         panic!("not started");
     };
     let key = format!("alpha/{}", started.agent_id);
-    // The agent as the owner's window sees it: its project, its first run and its live run.
+    // t-3167: the role is bound to the run the node runs the agent under when the set arrives, so the agent must keep running. The
+    // probe used to be the fake agent with no arguments, which prints its usage and exits at once: the supervisor started it again
+    // and again under new runs, and the set passed only when it beat the supervisor's look at the ended run (3 of 42 runs failed on
+    // gmktec). A start through `systemd-run --user --scope` can also fail at once on a busy machine. So wait until the program runs
+    // (its probe file names a live process), and until the owner's snapshot shows the run the supervisor runs it under now.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !std::fs::read_dir(&dir).unwrap().flatten().any(|e| {
+        e.file_name()
+            .to_str()
+            .and_then(|n| {
+                n.strip_prefix("probe-")?
+                    .strip_suffix(".json")?
+                    .parse()
+                    .ok()
+            })
+            .is_some_and(agora_platform::process_exists)
+    }) {
+        assert!(Instant::now() < deadline, "the probe never ran");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let live = || {
+        let sup = node.supervisor.lock().unwrap();
+        sup.list()
+            .into_iter()
+            .find(|v| v.id.as_str() == started.agent_id)
+            .and_then(|v| v.run_id)
+    };
+    // The agent as the owner's window sees it: its project, its first run and the run it runs under now.
     let seen = until(&hub, &node.events, |s| {
-        s.agents
-            .iter()
-            .any(|a| a.agent_id == key && a.first_run_id.len() == 16 && a.run_id.len() == 16)
+        s.agents.iter().any(|a| {
+            a.agent_id == key
+                && a.first_run_id.len() == 16
+                && live().is_some_and(|run| a.run_id == run)
+        })
     });
     let agent = seen
         .agents
