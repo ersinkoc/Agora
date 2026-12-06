@@ -260,7 +260,10 @@ mod tests {
     const KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     fn key_from_file(content: &[u8]) -> Option<String> {
-        let d = std::env::temp_dir().join(format!("agora-root-key-{}", std::process::id()));
+        // A folder per call: tests run at once, and each removes its own when done (before, `agora-root-key-*` was left behind).
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let d = std::env::temp_dir().join(format!("agora-root-key-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let file = d.join(format!("key-{}", content.len()));
         std::fs::write(&file, content).unwrap();
@@ -269,7 +272,7 @@ mod tests {
             ..Opts::default()
         };
         let got = root_key(&o, &d);
-        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_dir_all(&d);
         got
     }
 
