@@ -3355,11 +3355,15 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   commit or the branch missing in the target's checkout fetches once and looks again; the owner's and the leader's transfers alike.
   The fetch is refused when the checkout's own config (scope `local` or `worktree`, which an agent may write) sets `core.sshCommand`,
   `core.gitProxy`, `core.askPass`, `core.alternateRefsCommand`, or any `credential.*`, `url.*`, `http.*`, `protocol.*`, `fetch.*`,
-  `transfer.*` or `bundle.*` key (`fetch.bundleURI` would copy in a file before connecting), and the fetch itself sets
-  `fetch.bundleURI` empty. It
+  `transfer.*` or `bundle.*` key (`fetch.bundleURI` would copy in a file before connecting). A key the checkout gains after that
+  check runs no program (t-3596): the fetch sets `fetch.bundleURI` and `core.alternateRefsCommand` empty with `-c`, runs ssh through
+  `GIT_SSH_COMMAND` set to the person's own `core.sshCommand` (system, global or command-line scope, else `GIT_SSH`, else `ssh`),
+  empties the credential helper list and adds back the system and global helpers (`GIT_CONFIG_COUNT`; a git without it does not
+  fetch), and passes `--upload-pack=git-upload-pack` and an empty `--refmap`. It
   fetches from the branch's configured remote (`branch.<branch>.remote`), else the checkout's only remote (none, several, `.`, or a
-  name that is not a plain remote name: no fetch), by that remote's URL, so no `remote.<name>.*` setting applies and no
-  remote-tracking branch moves; over `https` and `ssh` only (`GIT_ALLOW_PROTOCOL`, which overrides every `protocol.*` setting); with
+  name that is not a plain remote name: no fetch), by that remote's URL, which must hold a `/` (git reads a legacy
+  `.git/remotes/<name>` or `.git/branches/<name>` file only for a name without one). git still applies `remote.<URL>.*` keys to a
+  fetch by that URL, so any such key, in any scope, refuses it; no remote-tracking branch moves; over `https` and `ssh` only (`GIT_ALLOW_PROTOCOL`, which overrides every `protocol.*` setting); with
   no tags, submodules, hooks, automatic maintenance, `FETCH_HEAD`, pruning or prompt; within 3 s, after which its whole process tree
   is stopped. The branch goes only into `refs/agora/checkpoint/<task id in hex>/branch` (a checkpoint with no branch fetches its
   commits into `…/commit-<n>`), which counts as the branch for that look only, so the person's own refs never move; the private refs
