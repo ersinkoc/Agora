@@ -74,14 +74,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   history, a full resync can send NodeOnline for the process that is already running. The hub clears that run's fences. The events
   skipped by the resync are outside replay.
 
-- **ADR-0147 notices still skip narrow Codex and framed WrongStack panes** (w2, 2026-12-03).
-  Codex 0.174 confirms a full single line in the framed composer at 100 and 120 columns (`2b3cbb2a6`). At 80 columns, the
-  [wrapped capture](../../manifests/agents/fixtures/codex/wrapped_framed@80x24.screen) shows the 93-character notice needs a second
-  row. The one-row reader still skips it before typing. WrongStack 1.7.35 leaves the terminal cursor at the far edge when its input
-  box is empty, so the one-row preflight sees no space even in wider panes. Replays at 80, 100 and 120 columns also show each
-  continuation carries box borders and sidebar characters (scratch evidence in `.temp_files/narrow-0147/wrongstack-{before-input,typed}@{80,100,120}x24.screen`).
-  Supporting the framed box needs an engine design for reading the whole input across rows and measuring the input area independently
-  of the terminal cursor before pasting. Keep the existing skip until that path can confirm the whole notice.
 - **A removed browser trusted again by hand acts, while the window tells it it never can** (mac/agent-40, t-937 RM-36, 0.3.52,
   2026-12-03). The owner removes browser B in the window. Then, on a machine, the owner runs `agora node trust <B's id> <B's old key>`
   by hand. B, still signed in with that key, starts agents from the window and answers approvals on that machine, and it survives a

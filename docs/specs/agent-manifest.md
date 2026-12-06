@@ -336,7 +336,12 @@ footer anchored to the lines right under the box (not anywhere on screen); the n
 require (`contains` in the rule, `all` or `any`; compared ignoring case and with every run of whitespace as one space, see
 `mesh-tools.md`; a marker given only as a regex is not checked against the prompt), and the top-level
 `input_box` is a multi-line regex over `bottom_non_empty_lines(12)` whose first capture group is the box's text: before pressing
-Enter on a helper's first prompt the node needs both, with the box holding exactly that prompt. The `typed.screen` fixtures are
+Enter on a helper's first prompt the node needs both, with the box holding exactly that prompt. Engine 23 (`min_engine = 23`) supports
+two additional composer shapes. A pattern with a multiline first capture can name a single-line alternative `agora_plain`. The node
+keeps the width check when the ready screen matches that alternative. A bordered composer can name `agora_frame_top` and
+`agora_frame_bottom` through their right corners, `agora_frame_rows` for every intervening row, and `agora_frame_prompt` for the prompt
+marker in its first row. The node requires matching border columns, reads the whole interior before typing, and compares all its rows
+before pressing Enter. The `typed.screen` fixtures are
 constructed from the captured idle screens with text in the box (a capture of that moment is not kept); the test checks that
 `[[typed]]` matches them and nothing else and that `input_box` reads exactly the typed text.
 

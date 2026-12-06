@@ -51,6 +51,7 @@ dependencies = [
  "sha2",
  "tar",
  "toml",
+ "unicode-width 0.2.3",
 ]
 
 [[package]]

@@ -2,11 +2,11 @@ kind = "codex"
 display_name = "Codex"
 # ADR-0123: who serves its models.
 provider = "openai"
-version = "2026.12.05.3"
-min_engine = 21
+version = "2026.12.06.1"
+min_engine = 23
 # ADR-0057: before Enter, the last `› ` row (the input box) must hold the typed prompt (and only it), above the shortcuts footer and
 # with no dialog. A prompt long enough to wrap does not match, so it is left for the user rather than sent half-checked.
-input_box = '^›[^\S\n]+([^\n]*?)[^\S\n]*$'
+input_box = '^─{20,}\n›[^\S\n]+([^\n]*?(?:\n {2}\S[^\n]*)*)[^\S\n]*\n─{20,}$|^›[^\S\n]+(?P<agora_plain>[^\n]*?)[^\S\n]*$'
 
 [process]
 names = ["codex"]
@@ -312,9 +312,9 @@ id = "typed_framed_prompt_box"
 state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
-# Codex 0.174 hides its shortcuts when the composer holds text. Require the frame around the prompt and the status line
-# beneath it, followed only by the optional warning. A wrapped prompt still cannot be confirmed by this one-line reader.
-regex = '^─{20,}\n›[^\S\n]+\S[^\n]*\n─{20,}\n {2}\S[^\n]* · [^\n]+(?:\n[^\S\n]*⚠ [0-9]+ warnings? · f2 to view)?\z'
+# Codex 0.174 hides shortcuts when the composer holds text. Continuations are indented inside the same frame. A status line and its
+# optional warning follow the frame when enabled. The unframed composer below still reads only one line.
+regex = '^─{20,}\n›[^\S\n]+\S[^\n]*(?:\n {2}\S[^\n]*)*\n─{20,}(?:\n {2}\S[^\n]* · [^\n]+(?:\n[^\S\n]*⚠ [0-9]+ warnings? · f2 to view)?)?\z'
 not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "t trust all" }, { regex = '^›[^\S\n]+[0-9]+\. ' }]
 
 [[typed]]

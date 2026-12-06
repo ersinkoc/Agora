@@ -140,8 +140,10 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
                 && !in_shell_only;
             let typed_text = match name.split('@').next() {
                 Some("typed") => Some("write the tests"),
-                Some("typed_framed" | "typed_unframed" | "typed_shell") => Some(MESH_NOTICE),
-                Some("typed_shell_manual") => Some(CURRENT_NOTICE),
+                Some("typed_framed" | "typed_unframed" | "typed_shell" | "wrapped_framed") => {
+                    Some(MESH_NOTICE)
+                }
+                Some("typed_shell_manual" | "typed_wrapped") => Some(CURRENT_NOTICE),
                 _ => None,
             };
             assert_eq!(
@@ -152,12 +154,17 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
             );
             if let Some(text) = typed_text {
                 let pattern = manifest.input_box.as_deref().expect("input_box");
-                assert_eq!(
-                    Detector::input_box(pattern, &term).as_deref(),
-                    Some(text),
-                    "{}\n{screen}",
-                    f.display()
-                );
+                let captured = Detector::input_box(pattern, &term).expect("the input box");
+                if name.starts_with("typed_wrapped@") || name.starts_with("wrapped_framed@") {
+                    assert_eq!(
+                        without_spacing(&captured),
+                        without_spacing(text),
+                        "{}\n{screen}",
+                        f.display()
+                    );
+                } else {
+                    assert_eq!(captured, text, "{}\n{screen}", f.display());
+                }
             }
             assert_eq!(
                 ready.detect(&term).is_some(),
@@ -171,6 +178,76 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
         kinds += 1;
     }
     assert!(kinds >= 1);
+}
+
+fn without_spacing(text: &str) -> String {
+    text.chars().filter(|ch| !ch.is_whitespace()).collect()
+}
+
+#[test]
+fn wrongstack_reads_every_character_up_to_the_borders_and_ignores_the_sidebar() {
+    let root = root();
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root.join("wrongstack.toml")).unwrap()).unwrap();
+    let pattern = manifest.input_box.as_deref().unwrap();
+    let path = root.join("fixtures/wrongstack/typed_wrapped@80x24.screen");
+    let captured = std::fs::read_to_string(&path).unwrap();
+    let rows: Vec<_> = captured.lines().collect();
+    let inspect = |continuation: &str| {
+        let screen = [rows[0], rows[1], continuation, rows[3], rows[4]].join("\r\n");
+        let mut term = AlacrittyTerminal::new(screen_size(&path));
+        term.feed(screen.as_bytes());
+        Detector::input_box(pattern, &term)
+    };
+    let with_sidebar = format!("{}  │ session │", rows[2]);
+    assert_eq!(
+        without_spacing(&inspect(&with_sidebar).unwrap()),
+        without_spacing(CURRENT_NOTICE)
+    );
+    let edited = with_sidebar.replacen("tool. ", "tool.│", 1);
+    assert_eq!(
+        without_spacing(&inspect(&edited).unwrap()),
+        format!("{}│", without_spacing(CURRENT_NOTICE))
+    );
+    let wide_edit = with_sidebar.replacen("hem", "界m", 1);
+    assert_eq!(
+        without_spacing(&inspect(&wide_edit).unwrap()),
+        without_spacing(&CURRENT_NOTICE.replace("them", "t界m"))
+    );
+
+    // A sidebar border cannot stand in for the box's own right edge.
+    let broken = with_sidebar.replacen("│  │ session", "   │ session", 1);
+    assert!(inspect(&broken).is_none());
+}
+
+#[test]
+fn only_the_framed_codex_composer_can_confirm_wrapped_text() {
+    let root = root();
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root.join("codex.toml")).unwrap()).unwrap();
+    let pattern = manifest.input_box.as_deref().unwrap();
+    let typed = Detector::typed(&manifest);
+    let path = root.join("fixtures/codex/typed_wrapped@80x24.screen");
+    let capture = std::fs::read_to_string(&path).unwrap();
+    let mut term = AlacrittyTerminal::new(screen_size(&path));
+    term.feed(capture.as_bytes());
+    assert!(Detector::input_box_uses_multiline_alternative(
+        pattern,
+        &Detector::input_box_text(&term)
+    ));
+
+    let unframed = capture
+        .lines()
+        .filter(|line| !line.starts_with('─'))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    let mut term = AlacrittyTerminal::new(screen_size(&path));
+    term.feed(unframed.as_bytes());
+    assert!(!Detector::input_box_uses_multiline_alternative(
+        pattern,
+        &Detector::input_box_text(&term)
+    ));
+    assert!(typed.detect(&term).is_none());
 }
 
 #[test]

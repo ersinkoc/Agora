@@ -19,7 +19,7 @@ use serde::Deserialize;
 /// 20: `[skills] layout = "codex_plugin_cache"` with `{plugin_id}` in its flag (ADR-0122 Amendment B, t-2316).
 /// 21: `[hooks] windows_shell = "powershell"`, hooks given as arguments on Windows (ADR-0118 step 5, t-2569).
 /// 22: `[mcp] shared_in_config`, the mesh server and the shared servers in one file outside the worktree (ADR-0122 Amendment C, t-2318).
-pub const ENGINE_VERSION: u32 = 22;
+pub const ENGINE_VERSION: u32 = 23;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -650,6 +650,7 @@ pub struct Manifest {
     pub typed: Vec<Rule>,
     /// ADR-0057: a regex over `bottom_non_empty_lines(12)` (multi-line) whose first capture group is the input box's text. Enter is pressed
     /// only when it holds exactly the typed prompt (whitespace ignored, so a wrapped line still counts).
+    /// Engine 23 also supports named captures for a one-line alternative or for a bordered composer with several rows.
     pub input_box: Option<String>,
     /// ADR-0059: `[[launch.option]]`s, in the order the start window lists them.
     #[serde(default)]
@@ -1510,7 +1511,23 @@ impl Manifest {
             }
         }
         if let Some(re) = &self.input_box {
-            let ok = crate::rules::compile(re).is_ok_and(|r| r.captures_len() >= 2);
+            let ok = crate::rules::compile(re).is_ok_and(|r| {
+                let names: Vec<_> = r.capture_names().flatten().collect();
+                let frame = [
+                    "agora_frame_top",
+                    "agora_frame_bottom",
+                    "agora_frame_prompt",
+                    "agora_frame_rows",
+                ];
+                let borders = frame.iter().filter(|name| names.contains(name)).count();
+                let plain = names.contains(&"agora_plain");
+                r.captures_len() >= 2
+                    && if plain {
+                        self.min_engine >= 23 && borders == 0
+                    } else {
+                        borders == 0 || (self.min_engine >= 23 && borders == frame.len())
+                    }
+            });
             if !ok {
                 return Err(invalid("input_box"));
             }

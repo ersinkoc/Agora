@@ -21,6 +21,8 @@ serde = { version = "1", features = ["derive"] }
 # Screen rules are regular expressions from manifests; the crate guarantees linear-time matching, so a
 # community manifest cannot hang the node with a pathological pattern.
 regex = "1"
+# Composer borders are located by display column, including when a draft contains wide characters.
+unicode-width = "0.2"
 # Adapter protocol messages are JSON-RPC (docs/specs/adapter-protocol.md); serde_json parses them.
 serde_json = "1"
 

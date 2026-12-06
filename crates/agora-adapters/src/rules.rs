@@ -5,6 +5,7 @@
 //! snapshot of the screen's bottom rows per check, taken with `bottom_lines`.
 
 use regex::{Regex, RegexBuilder};
+use unicode_width::UnicodeWidthChar;
 
 use agora_core::AgentState;
 use agora_vt::Terminal;
@@ -535,6 +536,9 @@ impl Detector {
     /// such as `(?s)`) matches a text that holds a line break, asked of the compiled regex. False for a capture that cannot cross a line
     /// (`[^\n]*?`, `.*` without `s`) and for a pattern whose capture cannot be found or compiled: one line, the stricter reading.
     pub fn input_box_spans_lines(pattern: &str) -> bool {
+        if Self::input_box_is_framed(pattern) || Self::input_box_has_plain_alternative(pattern) {
+            return true;
+        }
         let Some(inner) = first_capture(pattern) else {
             return false;
         };
@@ -546,12 +550,36 @@ impl Detector {
             .is_ok_and(|re| re.is_match("a\nb"))
     }
 
+    /// An alternative for a one-line composer in a kind that can also draw a multiline composer.
+    pub fn input_box_has_plain_alternative(pattern: &str) -> bool {
+        pattern.contains("(?P<agora_plain>") || pattern.contains("(?<agora_plain>")
+    }
+
+    /// A ready screen matches the multiline arm of an input box that also has a single-line arm.
+    pub fn input_box_uses_multiline_alternative(pattern: &str, text: &str) -> bool {
+        compile(pattern).is_ok_and(|re| {
+            re.captures_iter(text)
+                .last()
+                .is_some_and(|c| c.get(1).is_some() && c.name("agora_plain").is_none())
+        })
+    }
+
+    /// The pattern describes a bordered composer whose full interior must also be checked before typing.
+    pub fn input_box_is_framed(pattern: &str) -> bool {
+        pattern.contains("(?P<agora_frame_rows>") || pattern.contains("(?<agora_frame_rows>")
+    }
+
     /// [`Self::input_box`] on text read before ([`Self::input_box_text`]).
     pub fn input_box_in(pattern: &str, text: &str) -> Option<String> {
         let re = compile(pattern).ok()?;
-        re.captures_iter(text)
-            .last()
-            .and_then(|c| c.get(1).map(|m| m.as_str().to_string()))
+        let captured = re.captures_iter(text).last()?;
+        if Self::input_box_is_framed(pattern) {
+            return framed_input_box(&captured);
+        }
+        captured
+            .name("agora_plain")
+            .or_else(|| captured.get(1))
+            .map(|m| m.as_str().to_string())
     }
 
     /// The state the highest-priority matching rule reports, or `None` when no rule matches or the first match is a hold rule (ADR-0117:
@@ -656,6 +684,37 @@ impl Detector {
     }
 }
 
+fn framed_input_box(captures: &regex::Captures<'_>) -> Option<String> {
+    let columns = |s: &str| s.chars().try_fold(0, |col, ch| Some(col + ch.width()?));
+    let top = columns(captures.name("agora_frame_top")?.as_str())?;
+    let bottom = columns(captures.name("agora_frame_bottom")?.as_str())?;
+    let prompt = captures.name("agora_frame_prompt")?.as_str();
+    if top != bottom {
+        return None;
+    }
+    let edge = top.checked_sub(1)?;
+    let mut rows = captures.name("agora_frame_rows")?.as_str().lines();
+    let first = framed_input_row(rows.next()?, edge)?.trim();
+    let mut text = first.strip_prefix(prompt)?.trim_start().to_owned();
+    for row in rows {
+        text.push('\n');
+        text.push_str(framed_input_row(row, edge)?.trim());
+    }
+    Some(text)
+}
+
+/// Keep every character inside the border, even a literal `│` in the draft. Anything drawn to its right belongs to another panel.
+fn framed_input_row(row: &str, edge: usize) -> Option<&str> {
+    let mut col = 0;
+    for (byte, ch) in row.char_indices() {
+        if col == edge {
+            return row[..byte].strip_prefix('│').filter(|_| ch == '│');
+        }
+        col += ch.width()?;
+    }
+    None
+}
+
 fn compile_rule(r: &Rule, anchors: &[Anchor]) -> Option<CompiledRule> {
     let list = |v: &[Condition]| v.iter().map(Matcher::from).collect::<Option<Vec<_>>>();
     Some(CompiledRule {
@@ -702,10 +761,8 @@ mod input_box_lines_tests {
         assert!(Detector::input_box_spans_lines(&manifest_box(
             "claude-code.toml"
         )));
-        assert!(!Detector::input_box_spans_lines(&manifest_box(
-            "codex.toml"
-        )));
-        assert!(!Detector::input_box_spans_lines(&manifest_box(
+        assert!(Detector::input_box_spans_lines(&manifest_box("codex.toml")));
+        assert!(Detector::input_box_spans_lines(&manifest_box(
             "wrongstack.toml"
         )));
         for multi in [

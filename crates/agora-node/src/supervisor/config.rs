@@ -739,8 +739,8 @@ impl Supervisor {
     /// ADR-0147 (review F2): how many characters a kind whose `input_box` reads one line only can show in its box now, measured from
     /// the screen: the columns from the cursor (at the start of the empty box when it is ready) to the right edge, less the box's right
     /// border (the characters drawn up to the edge) and one column for the cursor. `None` when there is no such limit: the kind's
-    /// `input_box` reads several lines ([`Detector::input_box_spans_lines`]), or it has none, or the agent has no terminal. A text longer than this would wrap, the
-    /// rule would never see exactly it in the box, and it would stay there unsent.
+    /// current composer has a multiline reader, so this one-line limit does not apply. A live one-line composer with an input-box
+    /// pattern always returns a limit, even if the screen does not match it. `None` also covers a missing agent, terminal or pattern.
     pub fn box_room(&self, id: &AgentId) -> Option<usize> {
         let e = self.agents.get(id)?;
         let term = e.terminal.as_ref()?;
@@ -750,20 +750,24 @@ impl Supervisor {
             .manifest
             .input_box
             .as_deref()?;
-        if Detector::input_box_spans_lines(pattern) {
+        let multiline = Detector::input_box_spans_lines(pattern);
+        if multiline && !Detector::input_box_has_plain_alternative(pattern) {
             return None;
         }
-        Some(term.inspect(|t| {
+        let (room, screen) = term.inspect(|t| {
             let (cols, cursor) = (t.size().cols, t.cursor());
             let border = (0..cols)
                 .rev()
                 .take_while(|&c| t.cell(cursor.row, c).is_some_and(|cell| cell.ch != ' '))
                 .count();
-            usize::from(cols)
+            let room = usize::from(cols)
                 .saturating_sub(usize::from(cursor.col))
                 .saturating_sub(border)
-                .saturating_sub(1)
-        }))
+                .saturating_sub(1);
+            (room, multiline.then(|| Detector::input_box_text(t)))
+        });
+        (!screen.is_some_and(|s| Detector::input_box_uses_multiline_alternative(pattern, &s)))
+            .then_some(room)
     }
 
     /// ADR-0057: a fresh look at a terminal agent's live screen, run on its bottom lines now (never the paced detection's last result):
@@ -775,26 +779,31 @@ impl Supervisor {
         let kind = self.kinds.get(&e.agent.kind)?;
         let squash = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
         let needle = squash(text);
+        let pattern = kind.manifest.input_box.as_deref();
+        let framed = pattern.is_some_and(Detector::input_box_is_framed);
         // ADR-0117 step 4: the screen is read under the terminal's lock, the rules matched after it is let go.
-        // The typed text is read only when there is text to look for, as before.
-        let (state, ready, typed) = term.inspect(|t| {
+        // A bordered composer also needs its entire interior checked before typing.
+        let (state, ready, typed, input) = term.inspect(|t| {
             (
                 kind.detector.read(t),
                 kind.ready.read(t),
-                (!needle.is_empty()).then(|| (kind.typed.read(t), Detector::input_box_text(t))),
+                (!needle.is_empty()).then(|| kind.typed.read(t)),
+                (framed || !needle.is_empty()).then(|| Detector::input_box_text(t)),
             )
         });
+        let captured = input
+            .as_deref()
+            .and_then(|input| Detector::input_box_in(pattern?, input));
         Some(ScreenCheck {
             state: kind.detector.decide(&state).map(|d| d.state),
-            ready: kind.ready.decide(&ready).is_some(),
-            shows: typed.is_some_and(|(typed, in_box)| {
-                kind.typed.decide(&typed).is_some()
-                    && kind
-                        .manifest
-                        .input_box
+            ready: kind.ready.decide(&ready).is_some()
+                && (!framed
+                    || captured
                         .as_deref()
-                        .and_then(|p| Detector::input_box_in(p, &in_box))
-                        .is_some_and(|got| squash(&got) == needle)
+                        .is_some_and(|text| text.trim().is_empty())),
+            shows: typed.is_some_and(|typed| {
+                kind.typed.decide(&typed).is_some()
+                    && captured.as_deref().is_some_and(|got| squash(got) == needle)
             }),
         })
     }

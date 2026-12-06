@@ -168,14 +168,17 @@ impl Supervisor {
             .input_box
             .as_deref()
             .ok_or(BoundTerminalState::Unsupported)?;
+        // A composer that wraps one logical line still does not accept a bound paste containing literal newlines or tabs.
+        let accepts_line_breaks = Detector::input_box_spans_lines(pattern)
+            && !Detector::input_box_has_plain_alternative(pattern)
+            && !Detector::input_box_is_framed(pattern);
         // A manifest must be able to verify both its ready composer and its echo after the paste.
         if kind.manifest.ready.is_empty()
             || kind.manifest.typed.is_empty()
             || self.terminal_detects(id) != Some(true)
             || crate::spawn::carries_marker(text, &self.typed_markers(&entry.agent.kind))
-            || (!Detector::input_box_spans_lines(pattern)
-                && (text.contains(['\n', '\t'])
-                    || self.box_room(id).is_none_or(|room| text.len() > room)))
+            || (!accepts_line_breaks && text.contains(['\n', '\t']))
+            || self.box_room(id).is_some_and(|room| text.len() > room)
         {
             return Err(BoundTerminalState::Unsupported);
         }
