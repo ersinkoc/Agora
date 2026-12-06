@@ -196,6 +196,16 @@
 .office-needs-head { display: flex; align-items: stretch; gap: var(--space-1); }
 .office-needs-head > .office-row { flex: 1; min-width: 0; }
 .office-needs-head > .office-button { flex: none; align-self: center; }
+/* t-3145: a rail too narrow for a name beside Answer (a tablet's, about 230 px) puts Answer under the row, full width, instead of
+   folding the name over three lines. */
+.office-inspector { container: office-rail / inline-size; }
+@container office-rail (max-width: 16rem) {
+  .office-needs-head { flex-wrap: wrap; }
+  .office-needs-head > .office-row, .office-needs-head > .office-button { flex: 1 1 100%; }
+}
+/* t-3145: the window's "N things need you" banner is fixed over the bottom corner, the rail's; room under the rail's last row lets it
+   scroll clear of the banner (a tablet's rail, and the narrow layout's Answer buttons). */
+:root:has(.attention-banner) .office-inspector { padding-block-end: calc(var(--tap) + var(--space-4) * 3); }
 .office-link { display: inline-block; margin-bottom: var(--space-2); color: var(--accent); text-decoration: underline; font-size: var(--text-12); }
 
 .office-board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
