@@ -852,6 +852,7 @@ mod tests {
                 state,
                 ready,
                 shows,
+                scrolled: false,
             })
         };
         let cases = [
@@ -916,6 +917,7 @@ mod tests {
                             state: Some(AgentState::Idle),
                             ready: false,
                             shows: false,
+                            scrolled: false,
                         })));
                         audit(path, 1_796_000_000_000 + i, &agent, 1, outcome);
                     }

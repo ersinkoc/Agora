@@ -656,6 +656,10 @@ pub struct Manifest {
     /// shows a text of more than 800 UTF-16 code units as `[Pasted text #1]`). Older engines ignore it, and such a text is then never
     /// confirmed in the box: it is left there for the person. See [`Manifest::box_holds`].
     pub paste_fold: Option<PasteFold>,
+    /// t-3275: how the input box shows a text taller than it can: scrolled to its last rows, with how many rows are above them in its
+    /// top rule (Claude Code: `─── ↑ 4 more ───`, the `❯` row gone). Older engines ignore it, and such a text is then never confirmed
+    /// in the box. See [`Manifest::scrolled_box_holds`].
+    pub box_scroll: Option<BoxScroll>,
     /// ADR-0059: `[[launch.option]]`s, in the order the start window lists them.
     #[serde(default)]
     pub launch: Launch,
@@ -697,6 +701,20 @@ pub struct PasteFold {
     pub over: usize,
     pub placeholder: String,
 }
+
+/// t-3275 `[box_scroll]`: a box scrolled to the last rows of its text. `marker` is a regex the whole of its top rule matches, whose first
+/// capture is the number of rows above the ones shown; the rows follow it, each indented by `indent` spaces, down to a plain rule (`─`
+/// only). The box wraps its text at the terminal's width less `inset` columns.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoxScroll {
+    pub marker: String,
+    pub indent: usize,
+    pub inset: usize,
+}
+
+/// The widest `[box_scroll] indent` and `inset` a manifest may set.
+pub const MAX_BOX_SCROLL_COLUMNS: usize = 16;
 
 /// The longest dotted path a `[sessions]` names, the most `title_skip` prefixes and the longest one.
 pub const MAX_SESSIONS_PATH: usize = 128;
@@ -935,6 +953,39 @@ pub struct SandboxNeeds {
 }
 
 /// A regex matching the whole of a text, not a part of it.
+/// t-3275: `text` wrapped greedily at `width` columns on its single spaces, the way Claude Code's box wraps a typed text, or `None` when
+/// that is in doubt: a character that is not exactly one column wide, a word wider than `width`, two spaces together, a space at an end.
+fn word_wrap(text: &str, width: usize) -> Option<Vec<String>> {
+    use unicode_width::UnicodeWidthChar;
+    if text.is_empty()
+        || text.starts_with(' ')
+        || text.ends_with(' ')
+        || text.contains("  ")
+        || !text.chars().all(|c| c == ' ' || c.width() == Some(1))
+    {
+        return None;
+    }
+    let mut rows: Vec<String> = Vec::new();
+    let mut row = String::new();
+    for word in text.split(' ') {
+        let len = word.chars().count();
+        if len > width {
+            return None;
+        }
+        if row.is_empty() {
+            row.push_str(word);
+        } else if row.chars().count() + 1 + len <= width {
+            row.push(' ');
+            row.push_str(word);
+        } else {
+            rows.push(std::mem::take(&mut row));
+            row.push_str(word);
+        }
+    }
+    rows.push(row);
+    Some(rows)
+}
+
 fn whole(pattern: &str) -> String {
     format!(r"\A(?:{pattern})\z")
 }
@@ -1042,6 +1093,66 @@ impl Manifest {
                 && crate::rules::compile(&whole(&fold.placeholder))
                     .is_ok_and(|r| r.is_match(got.trim()))
         })
+    }
+
+    /// t-3275: the bottom-most scrolled box (`[box_scroll]`) in `screen`, the startup check's deep read of the live bottom: the byte offset
+    /// of its top rule in `screen`, the rows it says are above, and the rows it shows (without their indent and trailing blanks). `None`
+    /// without `[box_scroll]`, or when the bottom-most box rule is not such a box (a box after it, a row not indented, no plain rule).
+    pub fn scrolled_box<'a>(&self, screen: &'a str) -> Option<(usize, usize, Vec<&'a str>)> {
+        let scroll = self.box_scroll.as_ref()?;
+        let marker = crate::rules::compile(&whole(&scroll.marker)).ok()?;
+        let plain = |line: &str| line.chars().count() >= 20 && line.chars().all(|c| c == '─');
+        let mut lines = Vec::new();
+        let mut at = 0;
+        for line in screen.split('\n') {
+            lines.push((at, line));
+            at += line.len() + 1;
+        }
+        // The lowest scrolled box's marker, and the plain rule that closes it.
+        let top = lines.iter().rposition(|(_, l)| marker.is_match(l))?;
+        let bottom = top + 1 + lines[top + 1..].iter().position(|(_, l)| plain(l))?;
+        // Nothing below the box's closing rule may open another box: the box read is the bottom-most one.
+        if lines[bottom + 1..]
+            .iter()
+            .any(|(_, l)| plain(l) || marker.is_match(l))
+        {
+            return None;
+        }
+        let above = marker
+            .captures(lines[top].1)?
+            .get(1)?
+            .as_str()
+            .parse::<usize>()
+            .ok()?;
+        let indent = " ".repeat(scroll.indent);
+        let shown = lines[top + 1..bottom]
+            .iter()
+            .map(|(_, l)| l.strip_prefix(indent.as_str()).map(str::trim_end))
+            .collect::<Option<Vec<_>>>()?;
+        Some((lines[top].0, above, shown))
+    }
+
+    /// t-3275: whether a scrolled box ([`Self::scrolled_box`]) holds `text` typed at once on a terminal `cols` wide: the rows it shows are
+    /// exactly the last rows of the node's own word wrap of `text` (line breaks and tabs typed as spaces) at `cols` less `inset`, and the
+    /// rows it says are above are exactly the rest. A text whose wrap is in any doubt (a character not one column wide, a word wider than
+    /// the box, two spaces together, a space at an end) is never held: it stays in the box for the person, as before.
+    pub fn scrolled_box_holds(&self, above: usize, shown: &[&str], text: &str, cols: u16) -> bool {
+        let Some(scroll) = &self.box_scroll else {
+            return false;
+        };
+        let Some(width) = usize::from(cols)
+            .checked_sub(scroll.inset)
+            .filter(|w| *w > 0)
+        else {
+            return false;
+        };
+        let Some(rows) = word_wrap(&text.replace(['\n', '\t'], " "), width) else {
+            return false;
+        };
+        above > 0
+            && !shown.is_empty()
+            && above + shown.len() == rows.len()
+            && rows[above..].iter().zip(shown).all(|(row, got)| row == got)
     }
 
     /// ADR-0094: the program names a plain terminal's foreground program is matched against for this kind: its `[process] names`, or,
@@ -1582,6 +1693,17 @@ impl Manifest {
                 return Err(invalid("paste_fold"));
             }
         }
+        if let Some(scroll) = &self.box_scroll {
+            // It stands in for `input_box` on a scrolled box; its marker must read the row count and never match an empty row.
+            let ok = self.input_box.is_some()
+                && scroll.indent <= MAX_BOX_SCROLL_COLUMNS
+                && (1..=MAX_BOX_SCROLL_COLUMNS).contains(&scroll.inset)
+                && crate::rules::compile(&whole(&scroll.marker))
+                    .is_ok_and(|r| !r.is_match("") && r.captures_len() >= 2);
+            if !ok {
+                return Err(invalid("box_scroll"));
+            }
+        }
         self.validate_launch()?;
         self.validate_anchors()?;
         self.validate_hooks()?;
@@ -1600,6 +1722,7 @@ impl Manifest {
         let regexes = self.anchor.len()
             + usize::from(self.input_box.is_some())
             + usize::from(self.paste_fold.is_some())
+            + usize::from(self.box_scroll.is_some())
             + [&self.rules, &self.ready, &self.typed]
                 .iter()
                 .flat_map(|list| list.iter())

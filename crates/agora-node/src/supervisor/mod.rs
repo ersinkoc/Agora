@@ -1125,6 +1125,9 @@ pub struct ScreenCheck {
     /// The `[[typed]]` rules match and the input box (`input_box`) holds exactly the text asked about and nothing else (whitespace
     /// ignored, so a wrapped line still counts). Keys someone else typed into the box make it false.
     pub shows: bool,
+    /// t-3275: `shows` holds for a box scrolled past its first rows (`[box_scroll]`), whose prompt row is gone, so the kind's state rules
+    /// may read no state at all. Only then may Enter follow an unknown state; every other box still needs the idle state.
+    pub scrolled: bool,
 }
 
 /// An agent driven through an L3 adapter process instead of a terminal.

@@ -532,6 +532,19 @@ impl Detector {
         term.bottom_non_empty_lines(12).join("\n")
     }
 
+    /// t-3275: the startup check's deeper read of the live bottom (never the viewport): every non-empty row of the screen's height, so
+    /// a box taller than [`Self::input_box_text`]'s twelve rows is read whole. Per-frame detection keeps its own regions.
+    pub fn input_box_text_deep(term: &dyn Terminal) -> String {
+        term.bottom_non_empty_lines(usize::from(term.size().rows))
+            .join("\n")
+    }
+
+    /// t-3275: where the bottom-most `input_box` match in `text` starts (its top rule), with the text it captures, as [`Self::input_box_in`].
+    pub fn input_box_span(pattern: &str, text: &str) -> Option<(usize, String)> {
+        let start = compile(pattern).ok()?.find_iter(text).last()?.start();
+        Some((start, Self::input_box_in(pattern, &text[start..])?))
+    }
+
     /// ADR-0147: whether an `input_box` pattern reads a box of several lines: its first capture group (with the pattern's leading flags,
     /// such as `(?s)`) matches a text that holds a line break, asked of the compiled regex. False for a capture that cannot cross a line
     /// (`[^\n]*?`, `.*` without `s`) and for a pattern whose capture cannot be found or compiled: one line, the stricter reading.
@@ -616,6 +629,41 @@ impl Detector {
                 continue;
             };
             if rule.matches(text) {
+                if rule.hold {
+                    return None;
+                }
+                return Some(Detection {
+                    state: rule.state,
+                    rule_id: rule.id.clone(),
+                });
+            }
+        }
+        None
+    }
+}
+
+impl Detector {
+    /// t-3275: the state the highest-priority `[[ready]]` or `[[typed]]` rule reports on a box found in the startup check's deep read:
+    /// its own text and its `all`/`any` conditions read only `input` (the box, from its top rule down), so text above it (an old box,
+    /// earlier output) cannot satisfy them; its `not` conditions read all of `screen`, the safer side. Only for rules read from the
+    /// bottom of the screen; a rule with another region does not match here.
+    pub fn decide_box(&self, input: &str, screen: &str) -> Option<Detection> {
+        let (input, screen) = (
+            RegionText::new(Some(input.to_owned())),
+            RegionText::new(Some(screen.to_owned())),
+        );
+        for rule in &self.rules {
+            if !matches!(
+                rule.region,
+                Region::BottomLines(_) | Region::BottomNonEmptyLines(_)
+            ) {
+                continue;
+            }
+            if rule.own.as_ref().is_none_or(|m| m.is_match(&input))
+                && rule.all.iter().all(|m| m.is_match(&input))
+                && (rule.any.is_empty() || rule.any.iter().any(|m| m.is_match(&input)))
+                && !rule.not.iter().any(|m| m.is_match(&screen))
+            {
                 if rule.hold {
                     return None;
                 }

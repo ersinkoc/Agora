@@ -358,6 +358,22 @@ key and nothing sent; `typed_pasted.text` is the text typed). Without the table,
 `reason = typed`), and it stays in the box for the person. Enter on Claude Code's placeholder submits the whole text, wrapped in
 `<pasted_content>` tags. The run-bound reviewed input of ADR-0153 does not take a placeholder: its box must show exactly the text.
 
+The startup check (ADR-0145, never ADR-0153's exact one) also reads the live bottom over the screen's whole height, not only the twelve
+rows `input_box` and the rules read per frame (t-3275): a box taller than those rows is read whole there, and when the per-frame rules read
+no state, the state rules (`bottom_lines` and `bottom_non_empty_lines` ones) read it from its top rule down. The box read is the bottom-most
+one, a `[[typed]]` rule must match from its top rule down (its `not` conditions over the whole read), and it must hold the text as above.
+`[box_scroll]` (t-3275, optional; older engines ignore it) is for a kind whose box scrolls a text taller than it can show to its last
+rows: `marker` is a regex the whole of the box's top rule then matches, its first capture the number of wrapped rows above the ones
+shown; the rows follow it, each indented by `indent` (0 to 16) spaces, down to a plain rule (`─` only, at least 20); the box wraps at the
+terminal's width less `inset` (1 to 16) columns. The marker must compile, have a capture and not match empty text, and the manifest needs
+`input_box` (`box_scroll` otherwise). Such a box holds the text only when its rows are exactly the last rows of the node's own greedy word
+wrap of the text (line breaks and tabs typed as spaces) and the count in its rule is exactly the rest; a text whose wrap is in any doubt
+(a character not one column wide, a word wider than the box, two spaces together, a space at an end) is never held, and it stays in the
+box. The rows above are never read: only text typed into the box between the ready look and the node's own write could hide there. The
+state rules may read nothing on such a box (its prompt row is gone): only for it may Enter follow an unknown state, two looks in a row.
+Claude Code draws `─── ↑ N more ───` and indents its rows two columns, wrapping at the width less four (`scrolled_*.screen`, captures of
+Claude Code 2.1.337 with a placeholder API key; `scrolled_*.text` are the texts typed); its `typed_scrolled_box` rule reads that box.
+
 Every `[[typed]]` rule must need a regex to match (#1150): its own `regex`, or a `regex` in `all`, not empty. A regex only in `any`
 does not count (a phrase beside it can match instead), nor one only in `not` (it only excludes); a rule without one is refused as
 `typed[i].regex`, and a manifest file with such a rule is not loaded. Why: phrases are found with whitespace collapsed, so a prompt that

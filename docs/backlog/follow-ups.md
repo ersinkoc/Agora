@@ -141,11 +141,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `GIT_HUB_DELIVERY_STATE_OBSERVED` as "the requested issue state was observed" and `check_action_id` as "for one unknown issue
   transition". Since 19829557b both also cover a comment or review attributed to its attempt (protocol.md has the text). agora-ac:
   same meaning widened, no new capability; correct the two comments.
-- **A first message taller than Claude Code's box ends as `typed`** (ADR-0145, t-602, t-3219, 2026-12-06): a text Claude Code does not
-  fold (800 UTF-16 code units or fewer; a longer one is folded and confirmed by its placeholder, `[paste_fold]`) but that wraps to more
-  rows than the box shows is drawn with `↑ N more` in the box's top rule, so `input_box` never sees it whole and no Enter is sent: a
-  790-character text at 80x24, and Helper's own 474 characters at 50x24 (Claude Code 2.1.337). Options: type such a text so that the
-  kind folds it, or keep first messages under what the pane can show; neither is built.
 - **Old project ids that held a remote's query** (G008, t-575, 2026-12-01): until 26e6aa54's release, a remote with a token in its query
   (`?private_token=…`) made it part of the project id, which reached the hub, its append-only event log and every window. Entries
   written before keep the old id and there is no scrub; the changelog tells the owner to revoke such a token. Whether the hub should

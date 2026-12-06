@@ -85,4 +85,13 @@ The exact match stays for every other text, and a shorter text never stands behi
 Enter on the placeholder submits the whole text, wrapped in `<pasted_content>` tags; a second paste, or text typed beside it, shows as
 its own placeholder or text, so it is refused. ADR-0153's reviewed input keeps the exact match. A text that is not folded but is taller
 than the rows the box shows (Claude Code draws `↑ N more` in its top rule: a 790-character text at 80x24, Helper's own 474 characters
-at 50x24) still ends as `reason = typed` ([follow-ups](../backlog/follow-ups.md)).
+at 50x24) still ended as `reason = typed`; the note below covers it.
+
+2026-12-06 (t-3275, agora-ac's design review): the startup check reads the live bottom over the screen's whole height, so a box taller
+than the twelve rows read per frame is read whole (Helper's 474 characters at 50x40 fill eleven rows): the state rules read it from its top
+rule down, where its prompt row is, so it is idle by the rules and never by an unknown state. A kind's `[box_scroll]` says
+how its box shows a text scrolled to its last rows (Claude Code's `─── ↑ N more ───`). A scrolled box holds the text only when its rows
+are exactly the last rows of the node's own wrap of it and its count exactly the rest; any doubt about the wrap leaves the text typed.
+Only for such a box may Enter follow an unknown state, since its prompt row, which the state rules read, is gone. The rows above are never
+read: the residual is text typed into the box by whoever has the keys between the ready look and the node's write, and whoever has the
+keys can press Enter anyway (threat-model T95).

@@ -794,35 +794,87 @@ impl Supervisor {
         let framed = pattern.is_some_and(Detector::input_box_is_framed);
         // ADR-0117 step 4: the screen is read under the terminal's lock, the rules matched after it is let go.
         // A bordered composer also needs its entire interior checked before typing.
-        let (state, ready, typed, input) = term.inspect(|t| {
+        let (state, ready, typed, input, deep) = term.inspect(|t| {
             (
                 kind.detector.read(t),
                 kind.ready.read(t),
                 (!needle.is_empty()).then(|| kind.typed.read(t)),
                 (framed || !needle.is_empty()).then(|| Detector::input_box_text(t)),
+                // t-3275: the screen check (never the exact one) also reads the whole height of the live bottom, for a box taller
+                // than the twelve rows read above.
+                (folded && !needle.is_empty())
+                    .then(|| (Detector::input_box_text_deep(t), t.size().cols)),
             )
         });
         let captured = input
             .as_deref()
             .and_then(|input| Detector::input_box_in(pattern?, input));
+        let shows = typed.is_some_and(|typed| {
+            kind.typed.decide(&typed).is_some()
+                && captured.as_deref().is_some_and(|got| {
+                    if folded {
+                        kind.manifest.box_holds(got, text)
+                    } else {
+                        squash(got) == needle
+                    }
+                })
+        });
+        let (deep_shows, scrolled, deep_state) = match (&deep, shows) {
+            (Some((screen, cols)), false) => Self::deep_box(kind, pattern, screen, *cols, text),
+            _ => (false, false, None),
+        };
         Some(ScreenCheck {
-            state: kind.detector.decide(&state).map(|d| d.state),
+            // t-3275: when the box was read whole from the deep read, so was its prompt row, which the state rules read there.
+            state: kind
+                .detector
+                .decide(&state)
+                .map(|d| d.state)
+                .or(deep_state.filter(|_| deep_shows)),
             ready: kind.ready.decide(&ready).is_some()
                 && (!framed
                     || captured
                         .as_deref()
                         .is_some_and(|text| text.trim().is_empty())),
-            shows: typed.is_some_and(|typed| {
-                kind.typed.decide(&typed).is_some()
-                    && captured.as_deref().is_some_and(|got| {
-                        if folded {
-                            kind.manifest.box_holds(got, text)
-                        } else {
-                            squash(got) == needle
-                        }
-                    })
-            }),
+            shows: shows || deep_shows,
+            scrolled,
         })
+    }
+
+    /// t-3275: whether the bottom-most box in the deep read of the live bottom holds `text`: `(shows, scrolled, state)`. A `[[typed]]`
+    /// rule must match from that box's top rule down (its `not` conditions over the whole read), and the box must hold the text: an
+    /// ordinary box as [`agora_adapters::Manifest::box_holds`] says, a scrolled one (`[box_scroll]`) as
+    /// [`agora_adapters::Manifest::scrolled_box_holds`] says. `scrolled` is true only for the latter. `state` is what the kind's state
+    /// rules read on an ordinary box from its top rule down (its prompt row is there); a scrolled box has none to read.
+    fn deep_box(
+        kind: &KindEntry,
+        pattern: Option<&str>,
+        screen: &str,
+        cols: u16,
+        text: &str,
+    ) -> (bool, bool, Option<AgentState>) {
+        let typed = |from: usize| kind.typed.decide_box(&screen[from..], screen).is_some();
+        let ordinary = pattern.and_then(|p| Detector::input_box_span(p, screen));
+        match (ordinary, kind.manifest.scrolled_box(screen)) {
+            // The lower box is the one read: an ordinary box under an old scrolled one, or a scrolled box under an old ordinary one.
+            (Some((at, got)), scrolled)
+                if scrolled.as_ref().is_none_or(|(top, _, _)| *top < at) =>
+            {
+                (
+                    typed(at) && kind.manifest.box_holds(&got, text),
+                    false,
+                    kind.detector
+                        .decide_box(&screen[at..], screen)
+                        .map(|d| d.state),
+                )
+            }
+            (_, Some((top, above, shown))) => {
+                let held =
+                    typed(top) && kind.manifest.scrolled_box_holds(above, &shown, text, cols);
+                (held, held, None)
+            }
+            // No box at all (an ordinary box always takes the first arm when no scrolled one is there).
+            _ => (false, false, None),
+        }
     }
 
     /// ADR-0145: how an `AgentPrompt` for `id` is delivered now. `Gated` only for a terminal agent of a kind with `[[ready]]`,

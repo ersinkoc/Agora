@@ -155,9 +155,12 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
                 Some("typed_pasted" | "typed_pasted_after_text") => Some(PASTED),
                 _ => None,
             };
+            // t-3275: a box scrolled to its last rows matches its own typed rule here; whether it holds the text is read from the
+            // whole height (`claude_a_box_taller_than_the_read_is_read_whole_and_a_scrolled_one_only_by_its_exact_wrap`).
+            let scrolled = name.starts_with("scrolled_");
             assert_eq!(
                 typed.detect(&term).is_some(),
-                typed_text.is_some(),
+                typed_text.is_some() || scrolled,
                 "{}: typed rules\n{screen}",
                 f.display()
             );
@@ -299,6 +302,101 @@ fn claude_shell_footer_without_a_mode_requires_the_same_ready_and_typed_shapes()
 /// `⏸ manual mode on` (`ready_manual.screen` and `typed_manual.screen` are the real 2.1.319 frames); later versions put the effort
 /// hint on the footer line instead of above the box. Nothing else counts: no bare mode line under an empty box, no shortcuts hint
 /// under typed text, and never with a dialog's `Esc to cancel` on screen.
+/// t-3275: real Claude Code 2.1.337 frames of a first message taller than the box. On 24 rows the box scrolls to its last rows (`↑ N
+/// more` in its top rule, the `❯` row gone); on 40 rows a box of eleven rows is whole but taller than the twelve rows the per-frame
+/// rules read. The startup check reads the screen's whole height: an ordinary box there holds the text as before; a scrolled one only
+/// when its rows are exactly the last rows of the text's wrap and its count exactly the rest. Never one under a dialog, one with a box
+/// below it, or one whose count is off by one.
+#[test]
+fn claude_a_box_taller_than_the_read_is_read_whole_and_a_scrolled_one_only_by_its_exact_wrap() {
+    let dir = root().join("fixtures/claude-code");
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root().join("claude-code.toml")).unwrap())
+            .unwrap();
+    let typed = Detector::typed(&manifest);
+    let text = |name: &str| std::fs::read_to_string(dir.join(format!("{name}.text"))).unwrap();
+    let (t790, helper) = (text("scrolled_t790"), text("scrolled_helper"));
+    let screen = |file: &str, extra: &[u8], edit: Option<(&str, &str)>| {
+        let path = dir.join(file);
+        let mut raw = std::fs::read(&path).unwrap();
+        if let Some((from, to)) = edit {
+            let s = String::from_utf8(raw).unwrap();
+            assert!(s.contains(from), "{file}: {from}");
+            raw = s.replacen(from, to, 1).into_bytes();
+        }
+        let size = screen_size(&path);
+        let mut term = AlacrittyTerminal::new(size);
+        term.feed(&raw);
+        term.feed(extra);
+        (Detector::input_box_text_deep(&term), size.cols)
+    };
+    // What the startup check reads of a scrolled box: whether its typed rule matches from its marked rule down, and whether it holds.
+    let scrolled = |deep: &str, cols: u16, text: &str| {
+        let Some((top, above, shown)) = manifest.scrolled_box(deep) else {
+            return (false, false);
+        };
+        (
+            typed.decide_box(&deep[top..], deep).is_some(),
+            manifest.scrolled_box_holds(above, &shown, text, cols),
+        )
+    };
+    for (file, text, above) in [
+        ("scrolled_t790@80x24.screen", &t790, "↑ 4 more"),
+        ("scrolled_t790@50x24.screen", &t790, "↑ 13 more"),
+        ("scrolled_helper@50x24.screen", &helper, "↑ 4 more"),
+    ] {
+        let (deep, cols) = screen(file, b"", None);
+        assert_eq!(scrolled(&deep, cols, text), (true, true), "{file}\n{deep}");
+        // Not another text, nor the right rows under a count off by one either way.
+        assert!(!scrolled(&deep, cols, &format!("{text} x")).1, "{file}");
+        assert!(
+            !scrolled(&deep, cols, &text.replacen(' ', "  ", 1)).1,
+            "{file}"
+        );
+        // The residual (threat model T95): a change only in the rows scrolled out of sight, with the same count, cannot be seen.
+        let head = format!("Z{}", &text[1..]);
+        assert!(scrolled(&deep, cols, &head).1, "{file}");
+        // A character not one column wide puts the wrap in doubt, even out of sight: never held.
+        let wide = format!("日{}", &text[1..]);
+        assert!(!scrolled(&deep, cols, &wide).1, "{file}");
+        let n: usize = above[4..above.len() - 5].parse().unwrap();
+        for wrong in [n + 1, n - 1] {
+            let (deep, cols) = screen(file, b"", Some((above, &format!("↑ {wrong} more"))));
+            assert!(!scrolled(&deep, cols, text).1, "{file}: {wrong}");
+        }
+        // A dialog over the box: its typed rule refuses the screen.
+        let (deep, cols) = screen(file, b"\r\nEsc to cancel", None);
+        assert!(!scrolled(&deep, cols, text).0, "{file}");
+        // An old scrolled box above a fresh empty one: the box read is the bottom one, and the old one holds nothing.
+        let rule = "─".repeat(usize::from(cols));
+        let fresh =
+            format!("\r\n{rule}\r\n❯ \r\n{rule}\r\n  ⏵⏵ accept edits on (shift+tab to cycle)");
+        let (deep, _) = screen(file, fresh.as_bytes(), None);
+        assert!(manifest.scrolled_box(&deep).is_none(), "{file}\n{deep}");
+    }
+    // A whole box of eleven rows on 40 rows: the per-frame read sees neither its top rule nor its prompt row, the deep read the box.
+    let (deep, _) = screen("tall_helper@50x40.screen", b"", None);
+    let pattern = manifest.input_box.as_deref().unwrap();
+    let (at, got) = Detector::input_box_span(pattern, &deep).unwrap();
+    assert!(manifest.box_holds(&got, &helper), "{got}");
+    assert!(typed.decide_box(&deep[at..], &deep).is_some(), "{deep}");
+    assert!(manifest.scrolled_box(&deep).is_none());
+    // Its prompt row is there, so the state rules read a real idle from its top rule down (agora-ac: no unknown state for it).
+    let state = Detector::new(&manifest);
+    assert_eq!(
+        state.decide_box(&deep[at..], &deep).map(|d| d.state),
+        Some(agora_core::AgentState::Idle)
+    );
+    // A dialog's line above the box: the state rules, reading from the box down, do not see it, but the typed rules' `not` does.
+    let dialog = format!("{}Do you want to proceed?\n{}", &deep[..at], &deep[at..]);
+    let (at, got) = Detector::input_box_span(pattern, &dialog).unwrap();
+    assert!(manifest.box_holds(&got, &helper));
+    assert!(
+        typed.decide_box(&dialog[at..], &dialog).is_none(),
+        "{dialog}"
+    );
+}
+
 #[test]
 fn claude_manual_mode_without_a_shell_is_ready_and_confirms_typed_text() {
     let manifest =

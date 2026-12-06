@@ -155,7 +155,9 @@ fn prompt_step(seen: Seen, typed: Option<Duration>, waited: Duration, agreed: &m
             if c.state == Some(AgentState::Blocked) {
                 return Step::GiveUp;
             }
-            if c.state == Some(AgentState::Idle) && c.shows {
+            // t-3275: a box scrolled past its prompt row may leave the state rules nothing to read; only that box may go on unknown.
+            let idle = c.state == Some(AgentState::Idle) || (c.state.is_none() && c.scrolled);
+            if idle && c.shows {
                 agreed.typed += 1;
                 return if agreed.typed >= LOOKS {
                     Step::Enter
@@ -2052,11 +2054,156 @@ mod tests {
         assert_eq!(left, 0, "the unwritten prompt was given up");
     }
 
+    /// t-3275: the startup check over real Claude Code 2.1.337 frames of a first message taller than its box, printed by a program in
+    /// a terminal of the frame's size with the shipped manifest. On 40 rows the box is whole but taller than the per-frame read: the
+    /// check reads it from its top rule down, holds the text and reads a real idle there. On 24 rows it is scrolled: it holds the text
+    /// only by its exact wrap, says so (`scrolled`) and reads no state. The exact check (an approved prompt) never takes either, nor
+    /// does either take another text.
+    #[test]
+    fn the_startup_check_reads_a_tall_box_whole_and_a_scrolled_one_only_by_its_exact_wrap() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let on_path = |p: &str| {
+            std::env::var_os("PATH").is_some_and(|path| {
+                std::env::split_paths(&path)
+                    .any(|d| d.join(p).is_file() || d.join(format!("{p}.exe")).is_file())
+            })
+        };
+        if !on_path("sh") || !on_path("git") || !on_path("cat") {
+            crate::log_line!("skipped: no `sh`, `git` or `cat` on PATH");
+            return;
+        }
+        use crate::supervisor::{NodeLimits, RestartPolicy, StartRequest, SupervisorConfig};
+        let agents =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../manifests/agents");
+        let shipped = std::fs::read_to_string(agents.join("claude-code.toml")).unwrap();
+        let fixtures = agents.join("fixtures/claude-code");
+        let text = std::fs::read_to_string(fixtures.join("scrolled_helper.text")).unwrap();
+        let dir = std::env::temp_dir().join(format!("agora-spawn-tall-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["commit", "-q", "--allow-empty", "-m", "init"][..],
+        ] {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .status()
+                .is_ok_and(|s| s.success());
+            assert!(ok, "git {args:?}");
+        }
+        for (frame, rows, state, scrolled) in [
+            (
+                "tall_helper@50x40.screen",
+                40,
+                Some(AgentState::Idle),
+                false,
+            ),
+            ("scrolled_helper@50x24.screen", 24, None, true),
+        ] {
+            let mut sup = Supervisor::new(SupervisorConfig {
+                node: agora_core::NodeId::new("n"),
+                restart: RestartPolicy::default(),
+                terminal: crate::terminal::TerminalOptions {
+                    size: agora_vt::Size { cols: 50, rows },
+                    ..Default::default()
+                },
+                limits: NodeLimits::default(),
+            });
+            let mut manifest = agora_adapters::Manifest::parse(&shipped).unwrap();
+            let path = fixtures.join(frame);
+            manifest.process.launch = vec![
+                "sh".into(),
+                "-c".into(),
+                "stty -echo; cat \"$0\"; exec sleep 600".into(),
+                path.to_string_lossy().into_owned(),
+            ];
+            sup.register(manifest);
+            let id = sup
+                .start(
+                    &StartRequest {
+                        kind: "claude-code".into(),
+                        checkout: repo.clone(),
+                        worktree_root: dir.join("worktrees"),
+                        name: format!("tall-{rows}"),
+                        base: None,
+                    },
+                    Instant::now(),
+                )
+                .unwrap();
+            let end = Instant::now() + Duration::from_secs(10);
+            let check = loop {
+                let check = sup.screen_check(&id, &text);
+                if check.as_ref().is_some_and(|c| c.shows) || Instant::now() >= end {
+                    break check;
+                }
+                std::thread::sleep(LOOK_EVERY);
+            };
+            let exact = sup.screen_check_exact(&id, &text);
+            let other = sup.screen_check(&id, &format!("{text} x"));
+            let _ = sup.stop(&id);
+            let check = check.expect("a terminal agent");
+            assert!(check.shows, "{frame}: the box never held the text");
+            assert_eq!((check.state, check.scrolled), (state, scrolled), "{frame}");
+            assert!(!exact.is_some_and(|c| c.shows), "{frame}: the exact check");
+            assert!(!other.is_some_and(|c| c.shows), "{frame}: another text");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn output_is_cut_from_the_top_at_a_line() {
         let lines: Vec<String> = (0..10).map(|i| format!("line {i}")).collect();
         let cut = tail_within(lines, 20);
         assert_eq!(cut, vec!["line 8", "line 9"]);
+    }
+
+    /// t-3275: a box scrolled past its prompt row may leave the state rules nothing to read. Only such a box (the check says `scrolled`,
+    /// which it says only when the rows are exactly the text's last rows) may go on an unknown state, two looks in a row as ever; an
+    /// unknown state with any other box, and a blocked or working one with a scrolled box, never gets Enter.
+    #[test]
+    fn only_a_scrolled_box_that_holds_the_text_takes_enter_on_an_unknown_state() {
+        let screen = |state, shows, scrolled| {
+            Seen::Screen(ScreenCheck {
+                state,
+                ready: false,
+                shows,
+                scrolled,
+            })
+        };
+        let late = Some(ENTER_AFTER.max(TYPE_SETTLE));
+        let mut a = Agreed::default();
+        assert_eq!(
+            prompt_step(screen(None, true, true), late, Duration::ZERO, &mut a),
+            Step::Wait
+        );
+        assert_eq!(
+            prompt_step(screen(None, true, true), late, Duration::ZERO, &mut a),
+            Step::Enter
+        );
+        for (state, shows, scrolled) in [
+            (None, true, false),
+            (None, false, false),
+            (Some(AgentState::Working), true, true),
+            (Some(AgentState::Blocked), true, true),
+        ] {
+            let mut a = Agreed::default();
+            for _ in 0..3 {
+                assert_ne!(
+                    prompt_step(screen(state, shows, scrolled), late, Duration::ZERO, &mut a),
+                    Step::Enter,
+                    "{state:?} {shows} {scrolled}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -2067,6 +2214,7 @@ mod tests {
                 state,
                 ready,
                 shows,
+                scrolled: false,
             })
         };
         let idle = Some(AgentState::Idle);
