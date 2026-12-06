@@ -688,6 +688,12 @@ impl Node {
             events.set_quota_routes(Arc::clone(&quota_routes_hub));
         }
         let ctx = ctx.shared();
+        // ADR-0155 slice 2 (t-2128): a leader's `task_give` is carried out through this control context, under `team.leader_give`.
+        mesh.set_leader_gives(Arc::new(super::leader_give::ControlGives {
+            ctx: Arc::downgrade(&ctx),
+            policy: policy.leader_give,
+            rates: std::sync::Mutex::new(super::leader_give::Rates::default()),
+        }));
         // t-606 review: pending sign-ins whose time is over end on the supervision tick, not on a sleeping thread each.
         let sign_ins_tick = ctx.sign_ins.clone();
         // ADR-0060: `resume = auto` brings back, without anyone asking, the interrupted agents of the kinds and folders the owner listed

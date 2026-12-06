@@ -162,6 +162,8 @@ pub(super) struct Links<'a> {
     /// ADR-0155: whether this node writes teams, and who each agent is in its ledger.
     pub(super) team_writer: &'a AtomicBool,
     pub(super) identities: Option<Arc<dyn AgentIdentities>>,
+    /// ADR-0155 slice 2: who carries out a leader's `task_give`.
+    pub(super) leader_gives: Option<Arc<dyn LeaderGives>>,
 }
 
 impl Links<'_> {
@@ -681,7 +683,34 @@ pub(super) fn route(
     } else {
         None
     };
+    // ADR-0155 slice 2: `task_give` for the leader the grant in force names, while it carries `give` and has not expired (a call checks the
+    // calling run again). Only where a give can be carried out.
+    let leader_give = links.leader_gives.is_some()
+        && identity.as_ref().is_some_and(|me| {
+            project.as_deref().is_some_and(|p| {
+                links
+                    .local_boards
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .and_then(|b| b.team(p).grant().cloned())
+                    .is_some_and(|g| {
+                        g.leader == *me
+                            && g.actions.contains(&agora_core::team::GrantAction::Give)
+                            && now_ms() < g.expires_at_ms
+                    })
+            })
+        });
     s.conn.set_team(team, identity);
+    s.conn.set_leader_give(leader_give);
+    if let Some(msg) = leader_give_reply(
+        &s.conn,
+        text,
+        links,
+        team.then_some(project.as_deref()).flatten(),
+    ) {
+        return Step::Reply(msg);
+    }
     s.conn
         .set_subtasks(local_review || links.subtasks_offered());
     // ADR-0155: a project on the node's board for its team keeps the pickup a one-machine project has (listed, answered `not_shared`

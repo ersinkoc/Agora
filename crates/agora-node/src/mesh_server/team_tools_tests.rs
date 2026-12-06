@@ -438,3 +438,216 @@ fn a_team_goes_with_its_board_only_to_a_hub_that_agreed_on_teams() {
     drop(server);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The runs the supervisor runs agents under: a under 0xa1, b under 0xb1, c under 0xc1, or another run when `moved`.
+struct Runs(std::sync::atomic::AtomicBool);
+impl TakeNextGate for Runs {
+    fn run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
+        self.reporting_run(agent)
+    }
+    fn reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
+        if self.0.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok([0x99; 16]);
+        }
+        match agent.as_str() {
+            "a" => Ok([0xa1; 16]),
+            "b" => Ok([0xb1; 16]),
+            "c" => Ok([0xc1; 16]),
+            _ => Err("unknown_run"),
+        }
+    }
+}
+
+/// A supervisor that is busy for a moment.
+struct Busy;
+impl TakeNextGate for Busy {
+    fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+        Err("supervisor_busy")
+    }
+    fn reporting_run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+        Err("supervisor_busy")
+    }
+}
+
+/// Records each give it is asked to carry out, and answers `answer`.
+struct Gives(
+    Mutex<Vec<(String, String, String, String)>>,
+    Option<agora_protocol::Error>,
+);
+impl LeaderGives for Gives {
+    fn give(&self, g: &LeaderGive<'_>) -> Result<Value, agora_protocol::Error> {
+        self.0.lock().unwrap().push((
+            g.project.to_string(),
+            g.task_id.to_string(),
+            g.agent.as_str().to_string(),
+            g.leader.as_str().to_string(),
+        ));
+        match &self.1 {
+            Some(e) => Err(e.clone()),
+            None => Ok(json!({"given": true})),
+        }
+    }
+}
+
+/// ADR-0155 slice 2 (t-2128 S3): `task_give` is listed to the leader a grant in force names (with `give`, not expired) and carried out
+/// only for a call from the grant's bound run; anyone else is `team.not_leader`, an expired grant `team.grant_expired`, and the control
+/// layer's own refusal reaches the leader as it is.
+#[test]
+fn only_the_grants_leader_from_its_bound_run_gives_and_only_while_the_grant_says_so() {
+    use crate::mesh_server::team_writer::{TeamCommand, TeamRequest};
+    use agora_core::team::{GrantAction, LeaderGrant, Role};
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("team-give-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    server.open_local_boards(&dir, "n", &std::collections::BTreeSet::new());
+    server.set_team_writer(true);
+    server.set_agent_identities(Arc::new(Ledger(
+        [("a", [1; 16]), ("b", [2; 16]), ("c", [3; 16])]
+            .into_iter()
+            .collect(),
+    )));
+    let moved = Arc::new(Runs(std::sync::atomic::AtomicBool::new(false)));
+    server.set_take_next_gate(Arc::clone(&moved) as Arc<dyn TakeNextGate>);
+    let gives = Arc::new(Gives(Mutex::new(Vec::new()), None));
+    server.set_leader_gives(Arc::clone(&gives) as Arc<dyn LeaderGives>);
+    let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
+    let mut b = Client::new(&server.register(agent("b", "p")).unwrap());
+    let who = |name: &str, first: u8| agora_core::team::AgentIdentity {
+        node: agora_core::NodeId::new("n"),
+        agent: AgentId::new(name),
+        first_run: agora_core::RunId::new([first; 16]),
+    };
+    let role = |expected: u64, name: &str, first: u8, run: u8, role: Role| TeamRequest {
+        project: "p".into(),
+        expected,
+        identity: who(name, first),
+        command: TeamCommand::SetRole {
+            role: Some(role),
+            run: Some(agora_mesh::broker::team::ProvenRun {
+                identity: who(name, first),
+                run: agora_core::RunId::new([run; 16]),
+            }),
+        },
+    };
+    server
+        .change_team(&role(0, "a", 1, 0xa1, Role::Leader), |_| true)
+        .unwrap();
+    server
+        .change_team(&role(1, "b", 2, 0xb1, Role::Developer), |_| true)
+        .unwrap();
+    let listed = |c: &mut Client| c.listed().0.iter().any(|n| n == "task_give");
+    let give = |c: &mut Client, task: &str, to: &str| {
+        c.rpc(
+            "tools/call",
+            json!({"name": "task_give", "arguments": {"task_id": task, "agent": to}}),
+        )
+    };
+    let code = |v: &Value| {
+        agora_mesh::mcp::tool_result_value(&v["result"])
+            .and_then(|e| {
+                e["error"]["code"]
+                    .as_str()
+                    .or(e["code"].as_str())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_default()
+    };
+    // No grant yet: not listed, and a call is the caller not being a leader with a grant.
+    assert!(!listed(&mut a));
+    assert_eq!(code(&give(&mut a, "t-1", "b")), "team.not_leader");
+    let grant = |version: u64, actions: &[GrantAction], expires: u64| TeamRequest {
+        project: "p".into(),
+        expected: version - 1,
+        identity: who("a", 1),
+        command: TeamCommand::GrantSet {
+            grant: LeaderGrant {
+                leader: who("a", 1),
+                bound_run: agora_core::RunId::new([0xa1; 16]),
+                version,
+                actions: actions.iter().copied().collect(),
+                include_skip_permissions: false,
+                expires_at_ms: expires,
+                statement: Vec::new(),
+            },
+        },
+    };
+    let later = now_ms() + 3_600_000;
+    server
+        .change_team(
+            &grant(3, &[GrantAction::Create, GrantAction::Give], later),
+            |_| true,
+        )
+        .unwrap();
+    assert!(listed(&mut a), "the leader the grant names");
+    assert!(!listed(&mut b), "not another agent of the project");
+    // The leader's give is carried out, once, as asked.
+    let done = give(&mut a, "t-1", "b");
+    assert_eq!(
+        agora_mesh::mcp::tool_result_value(&done["result"]),
+        Some(json!({"given": true})),
+        "{done}"
+    );
+    assert_eq!(
+        gives.0.lock().unwrap().as_slice(),
+        &[("p".into(), "t-1".into(), "b".into(), "a".into())]
+    );
+    // Another agent, the leader under another run, and words that are not a task or an agent of this machine: nothing is given.
+    assert_eq!(code(&give(&mut b, "t-1", "a")), "team.not_leader");
+    moved.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(code(&give(&mut a, "t-1", "b")), "team.not_leader");
+    moved.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        code(&give(&mut a, "t-1", "m/b")),
+        "protocol.invalid_message"
+    );
+    let no_task = a.rpc(
+        "tools/call",
+        json!({"name": "task_give", "arguments": {"agent": "b"}}),
+    );
+    assert_eq!(code(&no_task), "protocol.invalid_message");
+    assert_eq!(gives.0.lock().unwrap().len(), 1);
+    // A grant without `give`: not listed, refused.
+    server
+        .change_team(&grant(4, &[GrantAction::Create], later), |_| true)
+        .unwrap();
+    assert!(!listed(&mut a));
+    assert_eq!(code(&give(&mut a, "t-1", "b")), "team.not_leader");
+    // An expired grant: not listed, refused as expired.
+    server
+        .change_team(&grant(5, &[GrantAction::Give], 1), |_| true)
+        .unwrap();
+    assert!(!listed(&mut a));
+    assert_eq!(code(&give(&mut a, "t-1", "b")), "team.grant_expired");
+    assert_eq!(gives.0.lock().unwrap().len(), 1);
+    drop((a, b, server));
+    let _ = std::fs::remove_dir_all(dir);
+
+    // The control layer's refusal reaches the leader unchanged.
+    let dir = std::env::temp_dir().join(format!("team-give-refused-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    server.open_local_boards(&dir, "n", &std::collections::BTreeSet::new());
+    server.set_team_writer(true);
+    server.set_agent_identities(Arc::new(Ledger([("a", [1; 16])].into_iter().collect())));
+    server.set_take_next_gate(Arc::new(Runs(std::sync::atomic::AtomicBool::new(false))));
+    let refused = agora_protocol::Error::new(agora_protocol::ErrorCode::TeamGrantRefused)
+        .with("project_id", "p")
+        .with("reason", "policy");
+    server.set_leader_gives(Arc::new(Gives(Mutex::new(Vec::new()), Some(refused))));
+    let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
+    server
+        .change_team(&role(0, "a", 1, 0xa1, Role::Leader), |_| true)
+        .unwrap();
+    server
+        .change_team(&grant(2, &[GrantAction::Give], later), |_| true)
+        .unwrap();
+    assert_eq!(code(&give(&mut a, "t-1", "b")), "team.grant_refused");
+    // A supervisor busy for a moment is a retry, never a refusal that reads as final.
+    server.set_take_next_gate(Arc::new(Busy));
+    assert_eq!(code(&give(&mut a, "t-1", "b")), "board.unavailable");
+    drop((a, server));
+    let _ = std::fs::remove_dir_all(dir);
+}

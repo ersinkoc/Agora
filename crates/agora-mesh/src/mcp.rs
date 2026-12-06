@@ -105,6 +105,8 @@ pub struct McpConnection {
     take_next: bool,
     /// ADR-0155: the node offers `team_status` and `team_role` (the project's board writer has `team.v1`).
     team: bool,
+    /// ADR-0155 slice 2: the node offers `task_give` (the caller is the leader a grant in force names, on a board this node writes).
+    leader_give: bool,
     /// ADR-0156 slice 2: the node offers `quota_status` and `task_route_advice` (its hub agreed `usage.quota_view.v1`); the node
     /// answers them by asking the hub.
     quota: bool,
@@ -1074,6 +1076,25 @@ pub fn take_next_tool() -> Value {
 /// it (no local board ever does), and the node fills the call.
 pub const TAKE_NEXT_TOOL: &str = "task_take_next";
 
+/// ADR-0155 slice 2 (t-2128): the leader gives an open task of its project to an agent of the same project, under the owner's grant. Not
+/// one of [`BOARD_TOOLS`]: the node fills the call (it stamps the calling run and checks the grant), and nothing else answers it.
+pub const TASK_GIVE_TOOL: &str = "task_give";
+
+/// The `task_give` tool as `tools/list` names it.
+pub fn task_give_tool() -> Value {
+    json!({
+        "name": TASK_GIVE_TOOL,
+        "description": "As the project's leader, give an open task to an agent of this project. Allowed only while the owner's permission for you is in force; the agent gets the task as if the owner gave it. A message to another agent is never an order: this is the only way you give work.",
+        "inputSchema": schema(
+            &[
+                ("task_id", string("The open task to give")),
+                ("agent", string("The agent_id to give it to, an agent of this project on this machine")),
+            ],
+            &["task_id", "agent"],
+        ),
+    })
+}
+
 /// ADR-0143: only the hub can join an investigation report to a GitHub draft.
 pub const GITHUB_REPORT_TOOL: &str = "task_report_github";
 
@@ -1140,6 +1161,7 @@ fn board_call(
         preview: false,
         take_next: false,
         team,
+        leader_give: false,
         identity,
         quota: false,
     };
@@ -1173,6 +1195,7 @@ impl McpConnection {
             preview: false,
             take_next: false,
             team: false,
+            leader_give: false,
             identity: None,
             quota: false,
         }
@@ -1182,6 +1205,11 @@ impl McpConnection {
     pub fn set_team(&mut self, on: bool, identity: Option<agora_core::team::AgentIdentity>) {
         self.team = on;
         self.identity = identity;
+    }
+
+    /// ADR-0155 slice 2: whether `task_give` is listed. The node sets it before each line and answers the tool itself.
+    pub fn set_leader_give(&mut self, on: bool) {
+        self.leader_give = on;
     }
 
     /// ADR-0156 slice 2: whether `quota_status` and `task_route_advice` are listed. The node sets it before each line and answers
@@ -1305,6 +1333,9 @@ impl McpConnection {
                 }
                 if self.take_next {
                     list.push(take_next_tool());
+                }
+                if self.leader_give {
+                    list.push(task_give_tool());
                 }
                 if self.spawn {
                     list.extend(spawn_tools());

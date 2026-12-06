@@ -25,6 +25,7 @@ use crate::supervisor::{
 use crate::terminal::TerminalOptions;
 
 mod events;
+mod leader_give;
 mod node;
 mod policy;
 mod workers;

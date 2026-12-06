@@ -919,3 +919,105 @@ pub(super) fn machines_reply(
         result: agora_mesh::mcp::ok_tool_result(&answer),
     })
 }
+
+/// ADR-0155 slice 2 (t-2128): a leader's `task_give` on a project whose team this node writes (`project`: the caller's, `None` when this
+/// node does not write its team). The calling run, from the supervisor, must be the grant's bound run, and the grant must carry `give`
+/// and not have expired; the node's control layer then does the rest ([`LeaderGives`]). `None` when the line is not a `task_give`.
+pub(super) fn leader_give_reply(
+    conn: &McpConnection,
+    line: &str,
+    links: &Links<'_>,
+    project: Option<&str>,
+) -> Option<Message> {
+    use agora_protocol::{Error, ErrorCode};
+    if !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    if method != "tools/call"
+        || params.get("name").and_then(Value::as_str) != Some(agora_mesh::mcp::TASK_GIVE_TOOL)
+    {
+        return None;
+    }
+    let reply = |result: Value| Message::Response {
+        id: id.clone(),
+        result,
+    };
+    let refuse = |e: Error| reply(agora_mesh::mcp::protocol_error_result(&e));
+    let not_leader = |p: &str| refuse(Error::new(ErrorCode::TeamNotLeader).with("project_id", p));
+    let (Some(project), Some(gives)) = (project, links.leader_gives.as_ref()) else {
+        return Some(not_leader(project.unwrap_or_default()));
+    };
+    let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+    let word = |k: &str| {
+        args.get(k)
+            .and_then(Value::as_str)
+            .filter(|w| !w.is_empty() && w.len() <= 256 && !w.chars().any(char::is_control))
+    };
+    let Some(task_id) = word("task_id") else {
+        return Some(refuse(
+            Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "task_id"),
+        ));
+    };
+    let Some(agent) = word("agent").filter(|a| !a.contains('/')) else {
+        return Some(refuse(
+            Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "agent"),
+        ));
+    };
+    // The calling run as the supervisor runs it now: the stamp a leader call carries (ADR-0155 point 4). `reporting_run`: the run alone (a
+    // leader that acts without asking is still the leader; whom it may give to is checked by the control layer), without blocking.
+    let gate = links
+        .take_next
+        .gate
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let run = match gate.map(|g| g.reporting_run(conn.agent())) {
+        Some(Ok(run)) => run,
+        // The supervisor is busy for a moment: try again, not a refusal that reads as final (agora-ac's nit).
+        Some(Err("supervisor_busy")) => {
+            return Some(refuse(
+                Error::new(ErrorCode::BoardUnavailable).with("project_id", project),
+            ))
+        }
+        _ => return Some(not_leader(project)),
+    };
+    let team = links
+        .local_boards
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|b| b.team(project))
+        .unwrap_or_default();
+    let now = now_ms();
+    let grant = match team.grant_for(
+        &agora_core::RunId::new(run),
+        agora_core::team::GrantAction::Give,
+        now,
+    ) {
+        Ok(g) => g.clone(),
+        Err(agora_core::team::GrantRefusal::Expired) => {
+            return Some(refuse(
+                Error::new(ErrorCode::TeamGrantExpired).with("project_id", project),
+            ))
+        }
+        Err(_) => return Some(not_leader(project)),
+    };
+    let agent = AgentId::new(agent);
+    Some(
+        match gives.give(&LeaderGive {
+            project,
+            task_id,
+            agent: &agent,
+            leader: conn.agent(),
+            grant: &grant,
+            now_ms: now,
+        }) {
+            Ok(v) => reply(agora_mesh::mcp::ok_tool_result(&v)),
+            Err(e) => refuse(e),
+        },
+    )
+}

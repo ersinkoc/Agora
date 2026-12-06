@@ -709,6 +709,28 @@ pub trait AgentIdentities: Send + Sync {
 
 type IdentitiesSlot = Mutex<Option<Arc<dyn AgentIdentities>>>;
 
+/// ADR-0155 slice 2 (t-2128): a leader's `task_give` the mesh found to come from the grant's bound run, with `give` in force: what the node
+/// does with it (`LeaderGives::give`).
+pub struct LeaderGive<'a> {
+    pub project: &'a str,
+    pub task_id: &'a str,
+    /// The agent given the task, on this machine.
+    pub agent: &'a AgentId,
+    /// The leader, the caller.
+    pub leader: &'a AgentId,
+    pub grant: &'a agora_core::team::LeaderGrant,
+    pub now_ms: u64,
+}
+
+/// ADR-0155 slice 2: who carries out a leader's give (the node's control layer): it checks again what only it can (the owner's signature
+/// without renewing any trust, the machine's policy and rates, a target that acts without asking), then gives the task as a person's
+/// Give does. `Ok` is the tool's result.
+pub trait LeaderGives: Send + Sync {
+    fn give(&self, give: &LeaderGive<'_>) -> Result<Value, agora_protocol::Error>;
+}
+
+type LeaderGivesSlot = Mutex<Option<Arc<dyn LeaderGives>>>;
+
 /// ADR-0088: who raises `PreviewSuggested` for an agent's `preview_suggest` (the node, with its limits). `Err` is a stable code.
 pub trait PreviewSuggest: Send + Sync {
     fn suggest(
@@ -1022,6 +1044,8 @@ pub struct MeshServer {
     preview_suggest: Arc<SuggestSlot>,
     /// ADR-0155: the node's record of who each agent is, for the team tools.
     identities: Arc<IdentitiesSlot>,
+    /// ADR-0155 slice 2: who carries out a leader's `task_give`; without it the tool is not listed.
+    leader_gives: Arc<LeaderGivesSlot>,
     /// Whether messages may cross to and from other nodes (node policy `mesh.remote`, ADR-0031).
     remote_allowed: Arc<AtomicBool>,
     remote: Arc<RemoteSlot>,

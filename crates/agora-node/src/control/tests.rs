@@ -302,13 +302,7 @@ mod idempotency_tests {
     fn the_leaders_grant_is_a_missing_capability_until_this_node_takes_it() {
         let dir = forget_dir("team-grant-off");
         let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
-        let n = Forgetting::new(
-            "team-grant-off",
-            bare_supervisor(),
-            Vec::new(),
-            ledger,
-            dir,
-        );
+        let n = Forgetting::new("team-grant-off", bare_supervisor(), Vec::new(), ledger, dir);
         for change in [
             v1::team_grant_set::Change::Grant(v1::TeamGrant::default()),
             v1::team_grant_set::Change::End(true),

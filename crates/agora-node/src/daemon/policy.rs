@@ -25,6 +25,11 @@ pub struct Policy {
     /// false`, default false). Only `true` (or `on`) turns it on; any other value, and an unreadable file, keep it off and a value it
     /// does not understand is a line not understood: the hub can never widen it, and a typo never does.
     pub quota_share_to_projects: bool,
+    /// ADR-0155 slice 2 (t-2128): whether this machine takes tasks a project's leader gives under the owner's grant
+    /// (`team.leader_give = off | same_machine | other_machines`, default `same_machine`): `off` refuses every leader give,
+    /// `same_machine` only those of a leader on this machine, `other_machines` those of a leader on another machine too. A value it does
+    /// not understand, and an unreadable file, are `off`: the hub can never widen it, and a typo never does.
+    pub leader_give: LeaderGive,
     /// ADR-0028 Amendment A: a single approval decision must be signed over `agora-approval-v2`, which binds the action and the detail
     /// the person read (`approvals.signed_detail = required`; `optional`, the default, also takes `agora-approval-v1`). Any other value,
     /// and an unreadable file, require it: a typo never widens.
@@ -140,6 +145,7 @@ impl Default for Policy {
             local_review_projects: Default::default(),
             take_next: false,
             quota_share_to_projects: false,
+            leader_give: LeaderGive::SameMachine,
             signed_detail_required: false,
             tell_idle: crate::mesh_notice::TellIdle::All,
             signed_commands: crate::grants::SignedCommands::default(),
@@ -253,6 +259,8 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             p.self_report = false;
             // ...and may switch off the notices of waiting messages (ADR-0147).
             p.tell_idle = crate::mesh_notice::TellIdle::Off;
+            // ...and may refuse a leader's gives (ADR-0155 slice 2).
+            p.leader_give = LeaderGive::Off;
             // ...and may deny preview ports (ADR-0088 decision 3).
             p.preview_ports.deny_all = true;
             // ...and may confine any agent (ADR-0047 decision 1, maintainer 2026-11-30): no agent starts, rather than one unconfined.
@@ -303,6 +311,17 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                     }
                 },
                 "mesh.take_next" => p.take_next = v.trim() == "true",
+                "team.leader_give" => {
+                    p.leader_give = match unquote(v) {
+                        "off" => LeaderGive::Off,
+                        "same_machine" => LeaderGive::SameMachine,
+                        "other_machines" => LeaderGive::OtherMachines,
+                        _ => {
+                            p.problems.push(line.chars().take(80).collect());
+                            LeaderGive::Off
+                        }
+                    }
+                }
                 // ADR-0156 decision 1: anything but on or off keeps it off (a typo never widens) and is a line not understood.
                 "quota.share_to_projects" => match unquote(v) {
                     "true" | "on" => p.quota_share_to_projects = true,
@@ -597,4 +616,12 @@ mod quota_share_tests {
         assert_eq!(typo.problems.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// ADR-0155 slice 2: `team.leader_give`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaderGive {
+    Off,
+    SameMachine,
+    OtherMachines,
 }

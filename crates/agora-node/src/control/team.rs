@@ -178,6 +178,61 @@ fn grant_set(
     })
 }
 
+/// ADR-0155 slice 2 (t-2128 S3): a leader's give on this node, after the mesh found the calling run is the grant's bound run with `give` in
+/// force: the stored grant is checked again (the owner's device still vouches for it, without renewing its trust), an agent that acts
+/// without asking takes it only when the grant says so, and then it is given as a person's Give is (`TaskDispatch`, the same claim,
+/// delivery and `TaskDispatched`), `by_user` naming the leader (`leader:<agent_id>`).
+pub(crate) fn leader_task_dispatch(
+    ctx: &ControlContext,
+    give: &crate::mesh_server::LeaderGive<'_>,
+) -> Result<serde_json::Value, Error> {
+    let refused = |reason: &str| {
+        Error::new(ErrorCode::TeamGrantRefused)
+            .with("project_id", give.project)
+            .with("reason", reason)
+    };
+    let wire = <v1::TeamGrant as prost::Message>::decode(give.grant.statement.as_slice())
+        .map_err(|_| refused("signature"))?;
+    ctx.local_review_grants
+        .as_ref()
+        .ok_or_else(|| refused("signature"))?
+        .team_grant_vouched(&wire, give.now_ms)
+        .map_err(|_| refused("signature"))?;
+    if !give.grant.include_skip_permissions && ctx.sup().skips_permissions_now(give.agent) {
+        return Err(refused("skip_permissions"));
+    }
+    // The grant is this node's board's: the give is made there or not at all (agora-ac's F1). While a hand-over freezes the board, or once
+    // the project is shared, a leader action is `team.joining`; the bound dispatch checks the board again under its lock.
+    if !ctx
+        .mesh
+        .as_ref()
+        .is_some_and(|m| m.team_board_writable(give.project))
+    {
+        return Err(Error::new(ErrorCode::TeamJoining).with("project_id", give.project));
+    }
+    let ok = super::actions::task_dispatch(
+        ctx,
+        &v1::TaskDispatch {
+            project_id: give.project.to_string(),
+            task_id: give.task_id.to_string(),
+            agent_id: give.agent.as_str().to_string(),
+            by_user: format!("leader:{}", give.leader.as_str()),
+            local_board_node_id: ctx.node_id.clone(),
+            ..Default::default()
+        },
+    )?;
+    let r = match ok.result {
+        Some(Ok_::TaskDispatch(r)) => r,
+        _ => v1::TaskDispatchResult::default(),
+    };
+    Ok(serde_json::json!({
+        "task_id": give.task_id,
+        "agent": give.agent.as_str(),
+        "queued": r.queued,
+        "queue_len": r.queue_len,
+    }))
+}
+
 fn named(
     ctx: &ControlContext,
     project: &str,
@@ -256,13 +311,18 @@ mod tests {
     /// A node `n` with projects `p` and `q`, a ledger and a mesh with the team writer on; agents a (first run 1) and b (first run 2)
     /// started in `p`, c (first run 3) in `q`, all registered with the broker.
     fn node(tag: &str) -> Node {
+        node_with(tag, &BTreeSet::new())
+    }
+
+    /// [`node`], with `review` the projects whose board has Review on (a board the hub can take in a hand-over).
+    fn node_with(tag: &str, review: &BTreeSet<String>) -> Node {
         let dir = std::env::temp_dir().join(format!("agora-team-cmd-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("data")).unwrap();
         let mesh = Arc::new(
             crate::mesh_server::MeshServer::new(&dir.join("m"), Limits::default()).unwrap(),
         );
-        mesh.open_local_boards(&dir.join("data"), "n", &BTreeSet::new());
+        mesh.open_local_boards(&dir.join("data"), "n", review);
         mesh.set_team_writer(true);
         let ledger = Arc::new(crate::ledger::Ledger::in_memory());
         for (agent, project, first) in [("a", P, 1), ("b", P, 2), ("c", "q", 3)] {
@@ -1113,6 +1173,79 @@ mod tests {
             (
                 "protocol.capability_missing".into(),
                 agora_protocol::handshake::TEAM_LEADER_GIVE_V1.into()
+            )
+        );
+    }
+
+    /// ADR-0155 slice 2 (t-2128 S3): the control layer re-checks a stored grant before a leader's give: a statement the owner's device
+    /// does not vouch for is refused (`team.grant_refused`, `signature`); one it vouches for goes on to the same give as a person's,
+    /// which here finds no running agent to give it to.
+    #[test]
+    fn a_leaders_give_is_refused_unless_the_owners_device_still_vouches_for_the_grant() {
+        // A Review board, which the hub can take in a hand-over.
+        let n = node_with("leader-give", &[P.to_string()].into_iter().collect());
+        // The project on this node's board, with a as its leader.
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        let now = crate::grants::now_ms();
+        let statement = |key: &ring::signature::EcdsaKeyPair| {
+            let Cmd::TeamGrantSet(v1::TeamGrantSet {
+                change: Some(v1::team_grant_set::Change::Grant(g)),
+                ..
+            }) = grant_with(key, "dev-1", P, 1, who("a", 1), &RUN_A, NONCE, now)
+            else {
+                unreachable!()
+            };
+            crate::mesh_server::team_writer::grant_of(&g).unwrap()
+        };
+        let give = |grant: &agora_core::team::LeaderGrant| {
+            leader_task_dispatch(
+                &n.ctx,
+                &crate::mesh_server::LeaderGive {
+                    project: P,
+                    task_id: "t-1",
+                    agent: &AgentId::new("b"),
+                    leader: &AgentId::new("a"),
+                    grant,
+                    now_ms: now,
+                },
+            )
+        };
+        let forged = give(&statement(&device_key(None))).unwrap_err();
+        assert_eq!(
+            (forged.code.as_str(), forged.params.get("reason")),
+            (
+                "team.grant_refused",
+                Some(&agora_protocol::ParamValue::Str("signature".into()))
+            )
+        );
+        let vouched = give(&statement(&n.owner)).unwrap_err();
+        assert_eq!(
+            vouched.code.as_str(),
+            "mesh.recipient_unknown",
+            "{vouched:?}"
+        );
+        // While a hand-over to the hub freezes the board, a leader's give is `team.joining`, never made on the hub's board (agora-ac's
+        // F1); nothing is claimed.
+        n.mesh.set_remote_allowed(true);
+        n.mesh
+            .hub_welcomed(&[agora_protocol::handshake::TEAM_V1.to_string()]);
+        n.mesh
+            .prepare_local_promotion(
+                &v1::BoardJoinV2 {
+                    project_id: P.into(),
+                    transfer_id: vec![1; 16],
+                },
+                [9; 32],
+                |_: &mut String, _: usize| {},
+            )
+            .unwrap();
+        let joining = give(&statement(&n.owner)).unwrap_err();
+        assert_eq!(
+            (joining.code.as_str(), joining.params.get("project_id")),
+            (
+                "team.joining",
+                Some(&agora_protocol::ParamValue::Str(P.into()))
             )
         );
     }

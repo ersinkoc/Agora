@@ -58,7 +58,7 @@ impl PreparedTransfer {
 }
 
 impl LocalBoards {
-    pub(super) fn board_state(&self, project: &str) -> LocalTaskBoardState {
+    pub(in crate::mesh_server) fn board_state(&self, project: &str) -> LocalTaskBoardState {
         self.transfer_states
             .get(project)
             .map_or(LocalTaskBoardState::Writable, |&(state, _)| state)

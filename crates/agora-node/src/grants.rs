@@ -1066,6 +1066,39 @@ impl Grants {
         Ok(())
     }
 
+    /// ADR-0155 slice 2: checks a grant this node took earlier again at a leader action: the owner's own trusted device, not limited, still
+    /// vouches for its signed bytes. A check, not a use: no device's trust is renewed (t-2128 review, C1), and the signing time is not
+    /// held to a window (the grant was taken when it was fresh; its expiry is checked by the caller).
+    pub fn team_grant_vouched(
+        &self,
+        g: &agora_protocol::v1::TeamGrant,
+        now: u64,
+    ) -> Result<(), Error> {
+        let bad =
+            || Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "team_grant");
+        let device = g.signer_device_id.as_str();
+        if device.is_empty()
+            || device.len() > 4096
+            || device.contains('\0')
+            || g.signature.len() != 64
+        {
+            return Err(bad());
+        }
+        let file = self.owner_file.as_deref().ok_or_else(bad)?;
+        crate::device_trust::DeviceTrust::new(&self.node_id, file)
+            .verify_owner_action(
+                device,
+                &agora_protocol::team_grant::message_of(g),
+                &g.signature,
+                now,
+            )
+            .map_err(|_| bad())?;
+        if self.limits.is_limited(device) {
+            return Err(bad());
+        }
+        Ok(())
+    }
+
     /// ADR-0088: checks a `PreviewOpen` the hub routed here: a device this node trusts signed exactly this open (this node, this port,
     /// this lifetime) under `preview-action-v1`, the signature is unexpired and at most 5 minutes ahead, and its nonce is new (kept,
     /// on disk, until the signature's expiry). The signing device's id, which the forward names as its creator. A device the owner

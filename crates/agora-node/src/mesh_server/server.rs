@@ -48,6 +48,7 @@ impl MeshServer {
             state_reports: Arc::new(Mutex::new(None)),
             preview_suggest: Arc::new(Mutex::new(None)),
             identities: Arc::new(Mutex::new(None)),
+            leader_gives: Arc::new(Mutex::new(None)),
             remote_allowed: Arc::new(AtomicBool::new(true)),
             remote,
             subtasks_agreed: Arc::new(AtomicBool::new(false)),
@@ -402,6 +403,12 @@ impl MeshServer {
     /// they still list the team, and say the caller's identity is not known.
     pub fn set_agent_identities(&self, identities: Arc<dyn AgentIdentities>) {
         *self.identities.lock().unwrap_or_else(|e| e.into_inner()) = Some(identities);
+    }
+
+    /// ADR-0155 slice 2: who carries out a leader's `task_give` (the node's control layer). Connections made after this list it for the
+    /// leader a grant in force names.
+    pub fn set_leader_gives(&self, gives: Arc<dyn LeaderGives>) {
+        *self.leader_gives.lock().unwrap_or_else(|e| e.into_inner()) = Some(gives);
     }
 
     /// ADR-0057: who answers the spawn tools. Connections made after this list them.
@@ -1713,6 +1720,7 @@ impl MeshServer {
             let report_slot = Arc::clone(&self.state_reports);
             let suggest_slot = Arc::clone(&self.preview_suggest);
             let identities_slot = Arc::clone(&self.identities);
+            let gives_slot = Arc::clone(&self.leader_gives);
             let team_writer = Arc::clone(&self.team_writer);
             let (mesh, stop, agent, remote, allowed, shares, helpers, fleet, renewals) = (
                 Arc::clone(&self.mesh),
@@ -1789,6 +1797,10 @@ impl MeshServer {
                                     .unwrap_or_else(|e| e.into_inner())
                                     .clone();
                                 let team_writer = Arc::clone(&team_writer);
+                                let leader_gives = gives_slot
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .clone();
                                 if let Ok(h) = std::thread::Builder::new()
                                     .name("agora-mesh-conn".into())
                                     .spawn(move || {
@@ -1813,6 +1825,7 @@ impl MeshServer {
                                                 typed: &typed,
                                                 team_writer: &team_writer,
                                                 identities,
+                                                leader_gives,
                                             },
                                             &stop,
                                         )

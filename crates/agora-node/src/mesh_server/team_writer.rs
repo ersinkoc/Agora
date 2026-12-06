@@ -65,6 +65,22 @@ impl MeshServer {
             .unwrap_or_default()
     }
 
+    /// ADR-0155 slice 2 (t-2128 S3, agora-ac's F1): whether this node's board writes the project's team now and may take a leader's action
+    /// on it: on the board, writable (not frozen or promoted by a hand-over), and not shared. Otherwise a leader action answers
+    /// `team.joining` (ADR-0155 point 8).
+    pub(crate) fn team_board_writable(&self, project: &str) -> bool {
+        !self.is_shared(project)
+            && self
+                .local_boards
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|b| {
+                    b.has_project(project)
+                        && b.board_state(project) == v1::LocalTaskBoardState::Writable
+                })
+    }
+
     /// The hub said the project is shared.
     #[cfg(test)]
     pub(crate) fn mark_shared_for_test(&self, project: &str) {

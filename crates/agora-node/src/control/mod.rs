@@ -51,6 +51,7 @@ mod team;
 
 pub(crate) use actions::preview_changed;
 use actions::*;
+pub(crate) use team::leader_task_dispatch;
 // Only the supervisor's tests call it from outside.
 #[cfg(test)]
 pub(crate) use actions::record_always_answer;
