@@ -88,7 +88,7 @@ let VARIANT = 'labels';
 
 const ACT = [['home', 'Home', 'Home'], ['bell', 'Needs you', 'Needs you', '3', true], ['agents', 'Agents', 'Agents', '10'], ['board', 'Board', 'Board', '7'],
   ['chat', 'Team chat', 'Team chat', '8'], ['diff', 'Changes', 'Changes', '14'], ['gauge', 'Usage', 'Usage'], ['machine', 'Machines', 'Machines'], ['office', 'Office', 'Office']];
-const actbar = (here) => `<nav class="act" aria-label="Places">${ACT.map(([icon, name, short, n, needs]) => `<a title="${name}" ${name === here ? 'aria-current="page"' : ''}>${I(icon)}<em>${short}</em>${n ? `<span class="n ${needs ? 'n--needs' : ''}">${n}</span>` : ''}</a>`).join('')}
+const actbar = (here) => `<nav class="act" aria-label="Places">${ACT.map(([icon, name, short, n, needs]) => `<a title="${name}" ${name === here ? 'aria-current="page"' : ''}>${I(icon)}<em>${short}</em>${n && !NOCOUNT.has(FRAME) && !(needs && FRAME === 'needsEmpty') ? `<span class="n ${needs ? 'n--needs' : ''}">${n}</span>` : ''}</a>`).join('')}
   <a class="foot" title="Settings" ${here === 'Settings' ? 'aria-current="page"' : ''}>${I('settings')}<em>Settings</em></a></nav>`;
 let FRAME = '';
 const CRUMBS = {
@@ -100,9 +100,10 @@ const CRUMBS = {
 };
 const crumbs = (here) => { const c = CRUMBS[FRAME] || [here]; return `<nav class="crumbs" aria-label="Where you are">${c.map((x, i) => i === c.length - 1 ? `<b>${x}</b>` : `<a>${x}</a>${I('chevr')}`).join('')}</nav>`; };
 const OFFLINE = new Set(['offline']);
-const statusbar = () => OFFLINE.has(FRAME) ? `<footer class="status" aria-label="Now"><a><span class="dot" style="background:var(--state-idle)"></span>Reconnecting… since 12:04 · what you see is as of then</a><span class="sep"></span></footer>` : `<footer class="status" aria-label="Now"><a>${'<span class="dot"></span>'}3 of 4 machines online</a><a class="warn" style="font-weight:500">${I('warn')}team-max 84 % · resets 12:08</a>${FRAME === 'board' ? '<a>Handing on “Port the parser”… checking studio-mac</a>' : ''}<span class="sep"></span></footer>`;
+const NOCOUNT = new Set(['homeFirstRun', 'loading']);
+const statusbar = () => FRAME === 'homeFirstRun' ? `<footer class="status" aria-label="Now"><a><span class="dot" style="background:var(--state-idle)"></span>No machine yet</a><span class="sep"></span></footer>` : FRAME === 'loading' ? `<footer class="status" aria-label="Now"><a>Connecting to your Agora…</a><span class="sep"></span></footer>` : OFFLINE.has(FRAME) ? `<footer class="status" aria-label="Now"><a><span class="dot" style="background:var(--state-idle)"></span>Reconnecting… since 12:04 · what you see is as of then</a><span class="sep"></span></footer>` : `<footer class="status" aria-label="Now"><a>${'<span class="dot"></span>'}3 of 4 machines online</a><a class="warn" style="font-weight:500">${I('warn')}team-max 84 % · resets 12:08</a>${FRAME === 'board' ? '<a>Handing on “Port the parser”… checking studio-mac</a>' : ''}<span class="sep"></span></footer>`;
 const topbar = (here) => `<header class="bar"><span class="mark">A</span>${crumbs(here)}<span class="field search">${I('search')}Search agents, tasks, files, or run a command<kbd>Ctrl K</kbd></span>${OFFLINE.has(FRAME) ? '<span class="chip-off" role="status">Offline</span><span class="btn btn--sm">Retry</span>' : ''}<span class="btn btn--ghost muted">${I('lock')}Lock</span></header>`;
-const shell = (here, side, main, extra = '') => `<div class="win ${extra}" data-variant="${VARIANT}">${topbar(here)}<div class="body">${actbar(here)}<aside class="side">${side}</aside><main class="main">${main}</main></div>${statusbar()}</div>`;
+const shell = (here, side, main, extra = '') => `<div class="win ${extra} ${OFFLINE.has(FRAME) ? 'is-offline' : ''}" data-variant="${VARIANT}">${topbar(here)}<div class="body">${actbar(here)}<aside class="side">${side}</aside><main class="main">${main}</main></div>${statusbar()}</div>`;
 const sideHead = (title, action = '') => `<header><h3>${title}</h3>${action}</header>`;
 // Empty-state illustrations: line drawings in the icon set's style, currentColor plus tokens, no raster (agent-191, 2026-12-07).
 const ILL = {
@@ -114,13 +115,14 @@ const ILL = {
 const pshell = (title, tab, main, dock = '') => `<div class="phone"><header class="bar"><span class="mark">A</span><b style="font-size:var(--text-16)">${title}</b><span class="btn btn--ghost muted" style="margin-inline-start:auto">${I('search')}</span></header>
   <main class="main">${main}</main>${dock}
   <nav class="ptabs" aria-label="Places">${[['home', 'Home'], ['bell', 'Needs you', '3'], ['agents', 'Agents'], ['board', 'Board'], ['more', 'More']].map(([i, n, c]) => `<a ${n === tab ? 'aria-current="page"' : ''}>${c ? `<span class="dot">${c}</span>` : ''}${I(i)}${n}</a>`).join('')}</nav></div>`;
+const setPage = (name, sub, body) => shell('Settings', setSide(name), `<div class="ptitle shead"><h3>${name}</h3><span class="muted small">${sub}</span></div>${body}`);
 const SET_GROUPS = [['This window', ['Appearance', 'Notifications', 'Terminal', 'Keyboard']], ['Agents', ['Agents', 'Helpers', 'Shared with agents', 'Plugins']], ['Security', ['Sign-in and lock', 'Devices and trust']], ['', ['Advanced']]];
 const setSide = (here) => sideHead('Settings') + `<div class="list">${SET_GROUPS.map(([g, items]) => (g ? `<div class="sgrp">${g}</div>` : '<div class="sgrp"></div>') + items.map((x) => `<div class="li" ${x === here ? 'aria-current="true"' : ''}><span class="two"><b>${x}</b></span>${x === 'Devices and trust' ? '<span class="warn small">1 waiting</span>' : ''}</div>`).join('')).join('')}</div>`;
 const grp = (label, count = '', dot = '') => `<div class="grp">${dot}${label}<span class="c">${count}</span></div>`;
 const sd = (s) => `<span class="sd sd--${s}"></span>`;
 const agentLi = ([k, s, doing, m, p], cur, sub) => `<div class="li" ${cur ? 'aria-current="true"' : ''}>${av(k)}<span class="two"><b>${nm(k)}</b><span>${sub ?? doing}</span></span>${sd(s)}</div>`;
 
-const ask = (k, what, code, where, ago, primary = true) => `<div class="ask"><span class="chip tone-needs">${I('pencil')}</span>
+const ask = (k, what, code, where, ago, primary = true) => `<div class="ask"><span class="chip tone-needs">${I(/command/.test(what) ? 'term' : /address/.test(what) ? 'globe' : 'pencil')}</span>
   <div style="min-width:0"><b>${nm(k)} ${what}</b><div class="muted small">${where} · asked ${ago}</div><div style="margin-top:4px"><code>${code}</code></div></div>
   <div class="row acts"><span class="btn">Review</span><span class="btn">Deny</span><span class="btn ${primary ? 'btn--primary' : ''}">Allow</span></div></div>`;
 const agentCard = ([k, s, line, m, p]) => `<div class="card"><div class="row">${av(k)}<b class="grow trunc">${nm(k)}</b>${badge(s)}</div>

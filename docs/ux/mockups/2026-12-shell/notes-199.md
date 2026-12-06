@@ -47,18 +47,27 @@ map](../../../reviews/2026-12-07-ui-navigation-map.md); each line names the fram
 - Empty: "No tasks yet" with one drawing; the second area's **Add task** stays the only button.
 - Phone: one column at a time behind tabs with counts.
 
-## Team chat (`chat`)
+## Team chat (`chat`, `phoneChat`)
 
 - Today: read only, in the right rail's chat icon (its name shows on hover).
 - Frame: conversations in the second area (the project's room, then each agent) with unread counts; the main area is the conversation
   with a composer.
+- Phone: the conversation with the composer at the bottom; Team chat is under More.
 
-## Settings (`settings`, `settingsSignin`, `settingsAppearance`, `settingsDevices`)
+## The phone's More (`phoneMore`)
 
-- Today: one page of fourteen cards; its side menu looks like navigation but scrolls the page.
+- The places that do not fit the bottom bar, in the icon bar's order, each with its live fact (8 new, 14 files, team-max 84 %, 3 of 4
+  online), then Lock.
+
+## Settings (`settings` and the ten `settings…` frames)
+
+- Today: one page of fourteen cards; its side menu looks like navigation but scrolls the page. The terminal's settings hide in a
+  pane's `…`, Plugins and Activity are reached from the palette only.
 - Frame: eleven short sections in four groups ([regroup](../../../reviews/2026-12-07-settings-regroup.md), approved by agent-191); the
-  main area shows one section. Drawn: Notifications (four rows after the merges), Sign-in and lock, Appearance, Devices and trust (a
-  waiting device marked in the second area and offered **Review**).
+  main area shows one section, at most four setting rows or one list, all at one width. Every section is drawn: Notifications (four
+  rows after the merges), Sign-in and lock (Activity linked there), Appearance, Devices and trust (a waiting device marked in the
+  second area and offered **Review**), Terminal (from the pane's menu), Keyboard (search, Import, Export and Reset all in one row),
+  Agents (one machine at a time), Helpers, Shared with agents, Plugins (moved from the palette-only dialog) and Advanced.
 
 ## Header and status bar (every frame)
 
@@ -70,7 +79,6 @@ map](../../../reviews/2026-12-07-ui-navigation-map.md); each line names the fram
 
 ## Not drawn yet
 
-- Icons: the frames still use the mockup's own line icons; they move to the vendored Lucide set when agent-192 has it, so the mockup
-  and the build match.
-- Settings: Terminal, Keyboard, Agents, Helpers, Shared with agents, Plugins and Advanced, after agent-191 has reviewed these four.
-- The phone's More, and Team chat on the phone.
+- Icons: the frames use Lucide from the window's own vendored set (`iconSet.ts`), plus a few mockup-only Lucide icons for agent-197's
+  pages; the build adds those to its map when it draws them.
+- The phone's Settings sections (a list, then one section per screen, as on the desktop).
