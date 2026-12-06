@@ -29,7 +29,7 @@ import type { PairingUi } from './components/Pairing';
 import { StateBadge } from './components/StateBadge';
 import { KitGallery } from './components/kit/KitGallery';
 import { PolishGallery } from './components/PolishGallery';
-import { AgentAvatar, StatusMark } from './components/kit';
+import { AgentAvatar, Button, StatusMark } from './components/kit';
 import type { ApprovalModel, MachineModel, MessageModel } from './net/view';
 import { demoSettingsDevices, demoSettingsKinds, demoSettingsMachines, demoSettingsNow, demoSettingsTrustedOn, demoSharedProjects, demoSharedSource } from './fixtures';
 import { ScreenPasswordSettings } from './components/Locks';
@@ -46,6 +46,8 @@ import { DevicePage } from './pages/DevicePage';
 import { SignInCard } from './pages/SignIn';
 import { BoardRecoverContext, BoardRecoverNotice } from './components/BoardRecover';
 import type { BoardRecoverApi } from './net/boardRecover';
+import { ProjectQuotaDialog } from './components/ProjectQuota';
+import type { ProjectQuota, ProjectQuotaAccess } from './net/projectQuota';
 
 // The pages live in `pages/`; their old import path stays.
 export { AuditPage } from './pages/AuditPage';
@@ -152,6 +154,20 @@ function FinishedUnseenDemo() {
  * copies. Nothing is sent anywhere. */
 const DEMO_RECORD = new TextEncoder().encode('{"next":2,"tasks":[{"id":"t-1","fields":[256]}]}');
 const DEMO_RECORD_SHA = '7d1a54127b222502f5b79b5fb0803061152a44f92b37e23c6527baf665d4da9a';
+// ADR-0156 slice 1 (t-2286): a project's plan limit settings kept in memory, as the owner opens them from a project's ⋯ menu; nothing is sent.
+function ProjectQuotaDemo() {
+  const [open, setOpen] = useState(false);
+  const [kept, setKept] = useState<ProjectQuota>({ share: false, routes: ['team-max'], signedBy: '', signedAt: 0 });
+  const access: ProjectQuotaAccess = {
+    get: async () => kept,
+    set: async (_p, share, routes) => { const now = { share, routes: [...routes].sort(), signedBy: 'web-demo', signedAt: kept.signedAt + 1 }; setKept(now); return now; },
+  };
+  return <div data-project-quota-gallery>
+    <Button onClick={() => setOpen(true)}>{t('project-quota-menu')}</Button>
+    {open && <ProjectQuotaDialog access={access} projectId="github.com/acme/shop" name="shop" onClose={() => setOpen(false)} />}
+  </div>;
+}
+
 const demoRecover: BoardRecoverApi = {
   status: async () => ({ totalBytes: 2048, sha256: DEMO_RECORD_SHA }),
   download: async () => ({ kind: 'done', bytes: DEMO_RECORD, sha256: DEMO_RECORD_SHA }),
@@ -229,6 +245,7 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
       <div data-board-recover-gallery className="max-w-3xl rounded-m border border-line bg-surface-raised">
         <BoardRecoverContext.Provider value={demoRecover}><BoardRecoverNotice projectId="github.com/acme/shop" project="shop" /></BoardRecoverContext.Provider>
       </div>
+      <ProjectQuotaDemo />
       {/* t-606: an ACP agent waiting to be signed in on its machine, as the owner's window shows it. */}
       <SignInRequest inline machine="laptop" agentName="Claude Agent" onSignIn={async () => ({})} onLater={() => {}}
         request={{ node: 'laptop', agentId: 'agent-7', kind: 'claude-acp', projectId: 'demo-login', expiresAtMs: 0, methods: [

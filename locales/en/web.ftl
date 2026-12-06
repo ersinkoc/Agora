@@ -2245,6 +2245,29 @@ project-add = Add a project
 project-add-folder = Folder
 project-pin-on-add = Pin it to the top
 project-add-note = It is added to your list. Nothing on the machine changes, and no agent starts.
+# ADR-0156 slice 1 (t-2286): a project's plan limit settings, for the owner of the whole hub.
+project-quota-menu = Plan limits…
+project-quota-title = Plan limits for { $name }
+project-quota-loading = Reading this project's settings…
+project-quota-share = Share plan limits with this project's agents
+project-quota-share-note = Its agents can then plan around how much of each machine's plan is used. Off by default.
+project-quota-disclosure-title = Who sees what once this is on
+project-quota-disclosure = This project's agents, and every member of this project, will see how much of each of its machines' plans is used, including use by your other projects on those machines. They never see an account, an email or a plan name. Each machine shares only if its own settings allow it.
+project-quota-routes = Routes its work may use
+project-quota-routes-placeholder = team-max laptop/claude-code
+project-quota-routes-note = Plan limit groups (team-max) or a machine and its agent kind (laptop/claude-code), separated by spaces. Empty: only those its running agents already use.
+project-quota-routes-wrong = { $count ->
+    [one] { $list } is not a route.
+   *[other] These are not routes: { $list }.
+}
+project-quota-routes-too-many = At most { $max } routes.
+project-quota-save = Save
+project-quota-done = Done
+project-quota-saved = Saved. The hub keeps this setting.
+project-quota-failed = The hub did not take the change. Nothing was changed.
+project-quota-failed-untrusted = The hub does not know this browser as one of your devices, so it could not check the change. Nothing was changed.
+project-quota-failed-changed = These settings were changed somewhere else since you opened them, so nothing was saved. This now shows what is in force; make your change again.
+project-quota-failed-forbidden = Only the owner of this Agora can change plan limit settings.
 project-add-confirm = Add project
 project-start-usual = Start { $kind } in { $project } on { $machine }
 project-start-instead = Start { $kind } in { $project } on { $machine } ({ $usual } is offline)
@@ -3214,9 +3237,6 @@ office-empty-building = No project floors on this machine
 office-directory = Directory
 office-open-machine = Open machine
 office-open-agent = Open agent
-# t-2950: a "Needs you" row in the Office opens the request's own card in place.
-office-answer = Answer
-office-answer-for = Answer { $name }'s request
 office-board = Project board
 office-recent = Recent messages
 office-just-now = Just now

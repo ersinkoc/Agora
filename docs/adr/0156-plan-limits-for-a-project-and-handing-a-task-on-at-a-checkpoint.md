@@ -328,3 +328,21 @@ These narrow how the accepted decisions are built; none widens what an agent may
    `QuotaRouteObserved` blank: its number used, its body never stored or shown. The node sends route rows only while the connected hub's
    Welcome lists `usage.quota_routes.v1`, and queues none otherwise. Hubs of 0.3.56 refuse it; a row the node logged under an agreeing
    hub and then resends to such a hub is left to the node-side guard for gated arms (t-2547).
+12. **The CLI as built** (t-2286, 2026-12-06). The decision's `agora quota routes set PROJECT ROUTE...` is built as
+   `agora quota project PROJECT --share on|off [--route ROUTE]... [--no-routes]` (one signed setting carries both `quota.share` and
+   `quota.routes`, so one command sets them together); `agora quota project PROJECT` reads them. With neither `--route` nor `--no-routes`
+   the routes in force are read first and signed again, so turning sharing off and on never drops them (the read and the signed write
+   are back to back, so only a sub-second race with another owner window remains). `agora quota group set|clear`
+   is as decided. Like `agora team`, it runs on the hub's machine with the hub folder's token and signs with that machine's terminal key
+   (`tui-device.p8`), which must be one of the owner's devices; turning sharing on prints decision 1's disclosure. `agora quota show`
+   comes with slice 2's view.
+13. **The window as built** (t-2286, 2026-12-06). **Plan limits…** in a project's ⋯ menu (the owner of the whole hub, while the hub
+   offers `quota.share.v1`) opens **Share plan limits with this project's agents** (off by default) and the routes its work may use. Turning
+   it on shows decision 1's disclosure before anything is saved; Save signs the whole setting with this browser's device key, and the hub
+   answers what it now keeps. The routes in force are read first and sent again unless the owner changes them. The hub keeps the last
+   owner word (a newer `signed_at_ms` wins; only an older or equal one is refused), so the window reads again on Save and, if the
+   settings changed since the dialog read them, shows the ones in force and signs nothing (agora-ac's review): a client-side
+   compare-and-set that leaves a sub-second race between that read and the write. The Usage panel's group label
+   and the window's group commands wait: in slice 1 a group reaches a window only on a named account's `run` reading (note 10), and the
+   hub's record of the group words a machine took (t-2870) has no read yet. They come with slice 2 (t-2155): an owner-only read of those
+   words per machine, and the owner picks an account from the machine's `AgentAccounts`. Screens: `docs/ux/screens/project-quota-*.png`.

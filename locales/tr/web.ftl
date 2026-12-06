@@ -2181,6 +2181,29 @@ project-add = Proje ekle
 project-add-folder = Klasör
 project-pin-on-add = En üste sabitle
 project-add-note = Listenize eklenir. Makinede hiçbir şey değişmez ve hiçbir ajan başlamaz.
+# ADR-0156 slice 1 (t-2286): a project's plan limit settings, for the owner of the whole hub. Needs a native read.
+project-quota-menu = Plan limitleri…
+project-quota-title = { $name } için plan limitleri
+project-quota-loading = Bu projenin ayarları okunuyor…
+project-quota-share = Plan limitlerini bu projenin ajanlarıyla paylaş
+project-quota-share-note = Ajanları böylece her makinenin planının ne kadarının kullanıldığına göre plan yapabilir. Varsayılan olarak kapalı.
+project-quota-disclosure-title = Bu açılınca kim neyi görür
+project-quota-disclosure = Bu projenin ajanları ve projenin her üyesi, makinelerinin her birinin planının ne kadarının kullanıldığını görür; diğer projelerinizin o makinelerdeki kullanımı da buna dahildir. Hiçbir zaman bir hesap, e-posta ya da plan adı görmezler. Her makine yalnızca kendi ayarları izin veriyorsa paylaşır.
+project-quota-routes = İşinin kullanabileceği yollar
+project-quota-routes-placeholder = team-max laptop/claude-code
+project-quota-routes-note = Plan limiti grupları (team-max) ya da bir makine ve ajan türü (laptop/claude-code), boşlukla ayrılmış. Boş: yalnızca çalışan ajanlarının zaten kullandıkları.
+project-quota-routes-wrong = { $count ->
+    [one] { $list } bir yol değil.
+   *[other] Bunlar yol değil: { $list }.
+}
+project-quota-routes-too-many = En fazla { $max } yol.
+project-quota-save = Kaydet
+project-quota-done = Tamam
+project-quota-saved = Kaydedildi. Hub bu ayarı tutuyor.
+project-quota-failed = Hub değişikliği almadı. Hiçbir şey değiştirilmedi.
+project-quota-failed-untrusted = Hub bu tarayıcıyı cihazlarınızdan biri olarak tanımıyor, bu yüzden değişikliği doğrulayamadı. Hiçbir şey değiştirilmedi.
+project-quota-failed-changed = Bu ayarlar siz açtıktan sonra başka bir yerde değiştirildi, bu yüzden hiçbir şey kaydedilmedi. Burada şimdi geçerli olanlar görünüyor; değişikliğinizi yeniden yapın.
+project-quota-failed-forbidden = Plan limiti ayarlarını yalnızca bu Agora'nın sahibi değiştirebilir.
 project-add-confirm = Projeyi ekle
 project-start-usual = { $project } içinde { $machine } üzerinde { $kind } başlat
 project-start-instead = { $project } içinde { $machine } üzerinde { $kind } başlat ({ $usual } çevrim dışı)
@@ -3104,9 +3127,6 @@ office-empty-building = Bu makinede proje katı yok
 office-directory = Rehber
 office-open-machine = Makineyi aç
 office-open-agent = Ajanı aç
-# t-2950: a "Needs you" row in the Office opens the request's own card in place.
-office-answer = Yanıtla
-office-answer-for = { $name } isteğini yanıtla
 office-board = Proje panosu
 office-recent = Son mesajlar
 office-just-now = Az önce
