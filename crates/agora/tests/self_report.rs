@@ -49,6 +49,10 @@ impl Drop for Rig {
             let _ = n.kill();
             let _ = n.wait();
         }
+        if let Some(d) = &self._dir {
+            remove_agent_temps(d.path());
+        }
+        remove_agent_temps(&self.repo);
         let _ = std::fs::remove_dir_all(&self.home);
         // A confined rig's folder holds the project and the agent's program beside the home: it goes too (before, every run left
         // `srep-*` folders in the target's temp folder). When it is the test's own folder, the SocketDir leaves it to the test.
@@ -523,4 +527,27 @@ fn the_report_command_is_silent_and_succeeds_on_no_socket_a_dead_one_and_a_refus
         "the endpoint read: {line}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Removes the private temp folder the node made for each agent that worked in a folder under `root` (`agent_temp`, in the system
+/// temp folder). The node removes one only when it removes that worktree itself, which a test that deletes its whole folder never
+/// lets it do, so every run left `agora-agent-*` folders behind. Only the folders named for this test's own worktrees are touched.
+fn remove_agent_temps(root: &Path) {
+    let mut todo = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = todo.pop() {
+        for d in [Some(dir.clone()), std::fs::canonicalize(&dir).ok()]
+            .into_iter()
+            .flatten()
+        {
+            let _ = std::fs::remove_dir_all(agora_node::sandbox::agent_temp(&d));
+        }
+        if depth == 6 {
+            continue;
+        }
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                todo.push((e.path(), depth + 1));
+            }
+        }
+    }
 }
