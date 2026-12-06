@@ -28,6 +28,7 @@ use serde_json::{json, Value};
 use crate::lease_renewal::{self, Outcome as RenewOutcome, Renewals};
 
 mod connection;
+pub(crate) mod hub_team;
 mod leases;
 mod local_board;
 mod replies;
@@ -1138,6 +1139,9 @@ pub struct MeshServer {
     team_writer: Arc<AtomicBool>,
     /// ADR-0155 (t-2931 slice 3d-3): whether the connected hub agreed on `team.v1`; only then does a board join carry a team.
     hub_teams: Arc<AtomicBool>,
+    /// ADR-0155 slice 2 (t-2128 S7b): the hub's team statements of shared projects as this node keeps them, set once at startup and
+    /// taken only on the hub link. Unset: a statement is a missing capability.
+    hub_statements: std::sync::OnceLock<Arc<hub_team::HubTeams>>,
     /// Where the local board lives and whose it is, from startup: a team adoption starts the board there if the node has none (ADR-0155).
     local_board_at: Mutex<Option<(PathBuf, String)>>,
     /// Serializes live deltas and restatements. The timestamp is the next full retry after a log error.

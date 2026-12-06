@@ -12,6 +12,12 @@
 //! the owner's signature with a device the owner registered on this hub and did not revoke. That check is the hub's own: every machine
 //! still checks the grant with the owner devices it trusts before it acts on it (S8), and never leans on this one. The hub ends a grant
 //! past its expiry by itself (`end_expired_grants`), as a statement with `grant_ended`.
+//!
+//! t-2128 S7b: the hub states a shared project's team, whole and with the grant in force, to each machine that agreed
+//! `team.leader_give.v1` and has an agent or a checkout of the project in the hub's view (`CommandRequest.team_statement`): at its
+//! Welcome, after each stored change, when a board is loaded or joined, and when such a machine starts an agent or finds a checkout of
+//! the project. The machine keeps it with the versions it saw (C2) and checks the grant itself; its answer changes nothing here (a
+//! machine of an older version answers a missing capability). A board the hub has only stored is not stated until it is loaded.
 
 use agora_core::team::{
     AgentIdentity, LeaderGrant, Role, TeamApplied, TeamChange, TeamError, TeamState,
@@ -323,7 +329,71 @@ impl Hub {
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
         }
         self.tell_team_changed(g, &applied.changed);
+        self.carry_team_statement(g, project, None);
         Ok(crate::board::teams::project_team(spelled, &after))
+    }
+
+    /// t-2128 S7b: `project`'s team as the hub states it to a machine: whole (`full`), at its current version, with the grant in force.
+    /// `None` for a board not loaded here, or a team at version 0.
+    fn team_statement_of(&self, project: &str) -> Option<v1::TeamChanged> {
+        if !self.boards.has(project) {
+            return None;
+        }
+        let team = self.boards.team(project);
+        if team.version() == 0 {
+            return None;
+        }
+        let whole = crate::board::teams::project_team(project, &team);
+        Some(v1::TeamChanged {
+            project_id: project.to_string(),
+            local_board_node_id: String::new(),
+            team_version: whole.team_version,
+            upserted: whole.members,
+            full: true,
+            grant: whole.grant,
+            ..Default::default()
+        })
+    }
+
+    /// t-2128 S7b: sends `project`'s statement to each machine that keeps it (`only`: to that machine alone, if it is one): an agent or
+    /// a checkout of the project in the view, and `team.leader_give.v1` agreed on its connection. Nothing waits for the answers.
+    pub(super) fn carry_team_statement(&self, g: &Inner, project: &str, only: Option<&str>) {
+        let Some(statement) = self.team_statement_of(project) else {
+            return;
+        };
+        let mut nodes = std::collections::BTreeSet::new();
+        for (node, checkout_project, _) in g.view.checkouts.values() {
+            if agora_core::same_project(checkout_project, project) {
+                nodes.insert(node.as_str());
+            }
+        }
+        for agent in g.view.agents.values() {
+            if agora_core::same_project(&agent.project_id, project) {
+                nodes.insert(agent.node_id.as_str());
+            }
+        }
+        for node in nodes {
+            if only.is_some_and(|o| o != node)
+                || !self
+                    .router()
+                    .has_capability(node, agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
+            {
+                continue;
+            }
+            let request = CommandRequest {
+                command: Some(C::TeamStatement(statement.clone())),
+                ..Default::default()
+            };
+            let _ = self.router().send(node, request);
+        }
+    }
+
+    /// t-2128 S7b: at `node`'s Welcome, the statement of each loaded shared board's team it keeps.
+    pub(crate) fn give_team_statements(&self, node: &str) {
+        let g = self.lock();
+        for project in self.boards.loaded_projects() {
+            self.carry_team_statement(&g, &project, Some(node));
+        }
     }
 
     /// ADR-0155 decision 6 (t-3156): after a stored change to a shared board's team, each identity whose role or binding changed is told
@@ -371,12 +441,16 @@ impl Hub {
     /// live is unbound, as its own version after the installed one (an agent that ended during the freeze).
     pub(super) fn sweep_joined_team(&self, g: &mut Inner, project: &str, now_ms: u64) {
         self.sweep_teams(g, vec![project.to_string()], |_| true, false, now_ms);
+        // t-2128 S7b: the machines learn the team the hub now writes.
+        self.carry_team_statement(g, project, None);
     }
 
     /// t-3156 (t-2931 slice 3c's follow-up): a board this hub only stored saw no live facts; when it is loaded, each binding of its team
     /// to a run the view does not show live is unbound, as after any live fact. Not under a join: that join decides the team.
     pub(super) fn sweep_restored_team(&self, g: &mut Inner, project: &str, now_ms: u64) {
         self.sweep_teams(g, vec![project.to_string()], |_| true, true, now_ms);
+        // t-2128 S7b: a board stated to no machine while it was only stored is stated now.
+        self.carry_team_statement(g, project, None);
     }
 
     /// ADR-0155 slice 2 (t-2128 S7a, agora-ac's answer 2): each loaded shared board whose leader grant reached its expiry at `now_ms`
@@ -430,6 +504,7 @@ impl Hub {
                 continue;
             }
             self.tell_team_changed(&g, &applied.changed);
+            self.carry_team_statement(&g, &project, None);
         }
     }
 
@@ -498,6 +573,7 @@ impl Hub {
             }
             // An agent whose old run's binding went is told only if it runs again under the same identity.
             self.tell_team_changed(g, &applied.changed);
+            self.carry_team_statement(g, &project, None);
         }
     }
 }

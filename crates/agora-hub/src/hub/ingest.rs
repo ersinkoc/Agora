@@ -100,6 +100,16 @@ impl Hub {
                         self.remember_task_notice_parent(verified);
                     }
                 }
+                // t-2128 S7b: a machine that starts an agent of a project, or finds a checkout of it, now keeps the shared team's statement.
+                let keeps_statement: Option<(String, String)> = match &event.body {
+                    Some(Body::AgentStarted(a)) => {
+                        Some((event.producer_id.clone(), a.project_id.clone()))
+                    }
+                    Some(Body::CheckoutDiscovered(c)) => {
+                        Some((event.producer_id.clone(), c.project_id.clone()))
+                    }
+                    _ => None,
+                };
                 // ADR-0155 (t-2931 slice 3c): the facts after which a run may have ended, and whose.
                 let run_fact: Option<(String, Option<String>)> = match &event.body {
                     Some(Body::AgentStarted(a)) => {
@@ -160,6 +170,10 @@ impl Hub {
                 // ADR-0155 (t-2931 slice 3c): a run that ended unbinds its role on a shared board's team.
                 if let Some((node, agent)) = run_fact.as_ref() {
                     self.sweep_shared_runs(g, node, agent.as_deref(), at_ms);
+                }
+                if let Some((node, project)) = keeps_statement {
+                    let project = agora_core::fold_project_id(&project).into_owned();
+                    self.carry_team_statement(g, &project, Some(&node));
                 }
                 if let Some((who, action, node, outcome, at_ms)) = audit {
                     let _ = crate::audit::Audit::new(self.store())

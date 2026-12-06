@@ -69,6 +69,7 @@ impl MeshServer {
             local_board_records: AtomicBool::new(false),
             team_writer: Arc::new(AtomicBool::new(local_board::TEAM_WRITER)),
             hub_teams: Arc::new(AtomicBool::new(false)),
+            hub_statements: std::sync::OnceLock::new(),
             local_board_at: Mutex::new(None),
             local_board_events: Mutex::new(None),
             dir: dir.to_path_buf(),

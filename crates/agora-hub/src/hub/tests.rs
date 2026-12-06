@@ -956,6 +956,161 @@ mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-2128 S7b: the hub states a shared project's team, whole and with the grant in force, to each machine that agreed
+    /// `team.leader_give.v1` and has an agent or a checkout of the project: after each stored change, at its Welcome, and when a machine
+    /// finds its first checkout of the project. A machine without the capability, or without the project, gets none.
+    #[test]
+    fn the_hub_states_a_shared_team_to_the_machines_that_keep_it() {
+        use agora_protocol::v1 as v;
+        let dir = std::env::temp_dir().join(format!("hub-team-statement-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let support = support();
+        let real = crate::server::now_ms();
+        let now = real + crate::board::JOIN_WAIT_MS + 100;
+        let event = |node: &str, seq, body| {
+            Event {
+                producer_id: node.into(),
+                seq,
+                at_ms: seq,
+                body: Some(body),
+            }
+            .encode_to_vec()
+        };
+        let checkout = |node: &str| {
+            Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                checkout_id: format!("c-{node}"),
+                node_id: node.into(),
+                project_id: "p".into(),
+                path: "/project".into(),
+            })
+        };
+        // What the hub stated to a machine since the last look: (version, members, grant version) of each statement.
+        let stated = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>| {
+            let mut got = Vec::new();
+            while let Ok(sent) = rx.try_recv() {
+                if let crate::router::ToNode::Command { request, .. } = sent {
+                    if let Some(v::command_request::Command::TeamStatement(c)) = request.command {
+                        assert!(c.full && c.local_board_node_id.is_empty() && c.project_id == "p");
+                        got.push((
+                            c.team_version,
+                            c.upserted.len(),
+                            c.grant.map(|g| g.team_version),
+                        ));
+                    }
+                }
+            }
+            got
+        };
+        let gives = vec![agora_protocol::handshake::TEAM_LEADER_GIVE_V1.to_string()];
+        let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+        let (_l1, mut rx1) = hub.router().register("n1");
+        let (_l2, mut rx2) = hub.router().register_with_capabilities("n2", gives.clone());
+        let (_l3, mut rx3) = hub.router().register_with_capabilities("n3", gives);
+        let (mut n1, mut n2, mut n3) = (
+            open_session(&hub, &support, "n1"),
+            open_session(&hub, &support, "n2"),
+            open_session(&hub, &support, "n3"),
+        );
+        hub.ingest(&mut n1, &online("n1", 1)).unwrap();
+        hub.ingest(&mut n1, &event("n1", 2, checkout("n1")))
+            .unwrap();
+        hub.ingest(&mut n2, &online("n2", 1)).unwrap();
+        hub.ingest(&mut n2, &event("n2", 2, checkout("n2")))
+            .unwrap();
+        hub.ingest(&mut n3, &online("n3", 1)).unwrap();
+        let mut started = Event::decode(agent("n2", 3, "lead").as_slice()).unwrap();
+        if let Some(Body::AgentStarted(a)) = &mut started.body {
+            a.first_run_id = vec![1; 16];
+            a.run_id = vec![2; 16];
+        }
+        hub.ingest(&mut n2, &started.encode_to_vec()).unwrap();
+        let list = v::BoardCall {
+            from_agent: "lead".into(),
+            project_id: "p".into(),
+            tool: "task_list".into(),
+            arguments_json: "{}".into(),
+            ..Default::default()
+        };
+        let _ = hub.board_call("n2", &list, now);
+        assert!(hub.boards.has("p"), "the shared board");
+        assert_eq!(
+            stated(&mut rx2),
+            Vec::new(),
+            "a team at version 0 is not stated"
+        );
+        let lead = v::TeamAgentIdentity {
+            node_id: "n2".into(),
+            agent_id: "lead".into(),
+            first_run_id: vec![1; 16],
+        };
+        let role = v::CommandRequest {
+            command: Some(v::command_request::Command::TeamRoleSet(v::TeamRoleSet {
+                project_id: "p".into(),
+                expected_team_version: 0,
+                agent: Some(lead.clone()),
+                expected_run_id: vec![2; 16],
+                change: Some(v::team_role_set::Change::Role(v::TeamRole::Leader as i32)),
+            })),
+            ..Default::default()
+        };
+        hub.shared_team_command(&role, "owner", now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stated(&mut rx2), vec![(1, 1, None)]);
+        assert_eq!(stated(&mut rx1), Vec::new(), "no team.leader_give.v1");
+        assert_eq!(stated(&mut rx3), Vec::new(), "nothing of the project");
+        // The owner's grant: stated with it.
+        let key = crate::devices::tests::Key::new();
+        crate::devices::Devices::new(hub.store())
+            .register("owner", &key.register("d1", "phone", real), real)
+            .unwrap();
+        let mut g = v::TeamGrant {
+            project_id: "p".into(),
+            leader: Some(lead),
+            bound_run_id: vec![2; 16],
+            team_version: 2,
+            actions: vec!["give".into()],
+            issued_at_ms: real,
+            expires_at_ms: real + agora_protocol::team_grant::DEFAULT_GRANT_MS,
+            nonce: "0123456789abcdef0123456789abcdef".into(),
+            signer_device_id: "d1".into(),
+            ..Default::default()
+        };
+        g.signature = key.sign(&agora_protocol::team_grant::message_of(&g));
+        let grant = v::CommandRequest {
+            command: Some(v::command_request::Command::TeamGrantSet(v::TeamGrantSet {
+                project_id: "p".into(),
+                expected_team_version: 1,
+                change: Some(v::team_grant_set::Change::Grant(g)),
+            })),
+            ..Default::default()
+        };
+        hub.shared_team_command(&grant, "owner", now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stated(&mut rx2), vec![(2, 1, Some(2))]);
+        // At a Welcome: again, to that machine only.
+        hub.give_team_statements("n2");
+        hub.give_team_statements("n3");
+        hub.give_team_statements("n1");
+        assert_eq!(stated(&mut rx2), vec![(2, 1, Some(2))]);
+        assert_eq!(
+            (stated(&mut rx1), stated(&mut rx3)),
+            (Vec::new(), Vec::new())
+        );
+        // A machine that finds a checkout of the project keeps it from then on.
+        hub.ingest(&mut n3, &event("n3", 2, checkout("n3")))
+            .unwrap();
+        assert_eq!(stated(&mut rx3), vec![(2, 1, Some(2))]);
+        // The grant's expiry: stated without it.
+        hub.end_expired_grants(real + agora_protocol::team_grant::DEFAULT_GRANT_MS);
+        assert_eq!(stated(&mut rx2), vec![(3, 1, None)]);
+        assert_eq!(stated(&mut rx3), vec![(3, 1, None)]);
+        assert_eq!(stated(&mut rx1), Vec::new());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// t-3156 (ADR-0155 decision 6, t-2931 follow-ups): a change to a shared board's team tells each changed agent with the fixed team
     /// notice (a `hub`/`team` post to its machine) while the hub's view shows it running under its first run, and no agent that is not
     /// running; a board the hub only stored, whose bound run ended meanwhile, is swept when it is loaded.

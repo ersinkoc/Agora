@@ -344,27 +344,63 @@ mod idempotency_tests {
         );
     }
 
-    /// ADR-0155 slice 2 supplement (t-2128 schema step): this node keeps no hub team statement yet: it is the missing capability
-    /// `team.leader_give.v1`, before any idempotency match.
+    /// ADR-0155 slice 2 supplement (t-2128 schema step; S7b, agora-ac's F1): the hub's team statement is never taken from the local
+    /// socket, only on the hub link: it answers the missing capability `team.statement.local`, before any idempotency match, and keeps
+    /// nothing, while the same statement through the mesh (the uplink's path) is taken.
     #[test]
-    fn a_team_statement_is_a_missing_capability_until_this_node_keeps_one() {
-        let dir = forget_dir("statement-off");
+    fn a_team_statement_from_the_local_socket_is_refused_and_keeps_nothing() {
+        struct Nobody;
+        impl crate::approvals::Verifier for Nobody {
+            fn verify(&self, _: &str, _: &[u8], _: &[u8]) -> bool {
+                false
+            }
+        }
+        let dir = forget_dir("statement-local");
         let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
-        let n = Forgetting::new("statement-off", bare_supervisor(), Vec::new(), ledger, dir);
-        let cmd = Cmd::TeamStatement(v1::TeamChanged {
-            project_id: "p".into(),
+        let data = dir.join("data");
+        let mut n = Forgetting::new(
+            "statement-local",
+            bare_supervisor(),
+            Vec::new(),
+            ledger,
+            dir,
+        );
+        let mesh = Arc::new(
+            crate::mesh_server::MeshServer::new(
+                &data.join("m"),
+                agora_mesh::broker::Limits::default(),
+            )
+            .unwrap(),
+        );
+        let approvals = Arc::new(crate::approvals::NodeApprovals::new("n", Box::new(Nobody)));
+        let grants =
+            crate::grants::Grants::new("n", approvals, crate::grants::SignedCommands::default())
+                .with_owner_file(data.join(crate::approvals::TRUSTED_DEVICES_FILE));
+        mesh.set_hub_statements(Arc::new(crate::mesh_server::hub_team::HubTeams::open(
+            &data,
+            Arc::new(grants),
+            ["q"],
+        )));
+        n.ctx.mesh = Some(Arc::clone(&mesh));
+        let change = v1::TeamChanged {
+            project_id: "q".into(),
             team_version: 3,
             full: true,
             ..Default::default()
-        });
-        let e = execute(&n.ctx, &cmd).unwrap_err();
+        };
+        let e = execute(&n.ctx, &Cmd::TeamStatement(change.clone())).unwrap_err();
         assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing);
         assert_eq!(
             e.params.get("capability"),
             Some(&agora_protocol::ParamValue::Str(
-                agora_protocol::handshake::TEAM_LEADER_GIVE_V1.into()
+                "team.statement.local".into()
             ))
         );
+        let kept = mesh.hub_statements().unwrap();
+        assert_eq!(kept.kept("q"), None, "the local socket kept nothing");
+        assert!(!data.join("hub-teams.json").exists());
+        mesh.take_team_statement(&change).unwrap();
+        assert_eq!(kept.kept("q").map(|k| k.team_version), Some(3));
     }
 
     /// ADR-0155 slice 2 (t-2128 schema step): this node takes no leader's grant yet: a grant and an end are both the missing capability

@@ -103,8 +103,10 @@ grant ended at that version). For a one-machine project, the node is the writer 
     on by a node; the leader proven from the view); stored with the board as the signed bytes; stated with `grant`/`grant_ended`; the
     hub's copy and the owner's snapshot hold it; the serving hub's 5 s sweep ends an expired grant (agora-ac's answer 2: expiry both
     at the hub's tick and at use, and by the receiving node's clock).
-  - **S7b:** `team_statement` to nodes that agreed `team.leader_give.v1` and have an agent or checkout in the project, at Welcome and on
-    each change; the node applies C1, and C2 per project on its disk across restarts (agora-ac's addition c).
+  - **S7b, built:** `team_statement` to nodes that agreed `team.leader_give.v1` and have an agent or checkout in the project, at Welcome,
+    on each stored change, at a board's join or load, and to a node announcing its first agent or checkout there; the node applies C1,
+    and C2 per project in `hub-teams.json` across restarts (agora-ac's addition c). A grant refused only for its signature still ends
+    the grant it replaced. Protocol spec: "The machines keep the hub's statement".
   - **S7c:** the leader's `task_give` on a shared project as a `BoardCall` stamped `from_run_id`; the hub refuses an expired or ended
     grant at use and gives with `leader_give`.
   - S8 adds the receiving node's rates per grant (agora-ac's addition a); the threat model gains the residual that a shared project's

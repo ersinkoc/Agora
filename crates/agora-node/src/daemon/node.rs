@@ -711,6 +711,13 @@ impl Node {
         if let Some(g) = &quota_groups {
             ctx = ctx.with_quota_groups(Arc::clone(g));
         }
+        // ADR-0155 slice 2 (t-2128 S7b): the hub's team statements of shared projects, kept in the data folder across restarts and
+        // taken only on the hub link (the uplink answers them through the mesh).
+        mesh.set_hub_statements(Arc::new(crate::mesh_server::hub_team::HubTeams::open(
+            &cfg.data_dir,
+            Arc::clone(&grants),
+            ctx.projects.iter().map(|p| p.id.as_str()),
+        )));
         // ADR-0156 slice 1: whether the connected hub agreed on `usage.quota_routes.v1`. The hub link offers the capability and records
         // the hub's answer only on a machine that shares its plan limits; elsewhere it stays 0 and no route row goes out.
         let quota_routes_hub = Arc::new(crate::quota_routes::HubAgreement::default());

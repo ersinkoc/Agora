@@ -3205,14 +3205,31 @@ make it the only thing that gives a leader anything.
   carries it (`TeamChanged.grant`), the hub's copy keeps it, and the snapshot's `ProjectTeam.grant` holds it for the owner's full
   window only. Every 5 s the serving hub ends a grant whose expiry it reached, at the next version (`grant_ended`); a renewal states only
   its new grant, never `grant_ended`. A grant a machine handed over with its board (`BoardJoinV2Result.team`) is not taken: the owner
-  grants again on the shared board. Nothing reaches a machine yet (S7b), and the leader gives nothing on a shared board yet (S7c, S8), so
-  the hub does not offer `team.leader_give.v1` to windows yet and the window offers no grant for the shared board (`agora team grant`
-  can send one).
+  grants again on the shared board. The leader gives nothing on a shared board yet (S7c, S8), so the hub does not offer
+  `team.leader_give.v1` to windows yet and the window offers no grant for the shared board (`agora team grant` can send one).
+- **The machines keep the hub's statement** (t-2128 S7b): the hub sends `CommandRequest.team_statement`, a full `TeamChanged` of a
+  shared project's team (no writer, the grant in force), to every node that agreed `team.leader_give.v1` and has an agent or a checkout
+  of the project in the hub's view: at its Welcome, after each stored change (a role, a grant, its end at expiry, a sweep), when the
+  board is joined or loaded, and to a node that announces its first agent or checkout there. It waits for no answer. A board the hub
+  stored but has not loaded, and a team at version 0, are not stated. A node takes one only for a project of its own whose team its own
+  board does not write (`protocol.invalid_message` `field` `project_id` otherwise; `full`, `local_board_node_id`, `team_version`,
+  `removed`, `upserted` for a statement that is not full, names a writer, is at version 0, removes members, or names members that do
+  not hold). It is the hub's word, so the node takes it only on the hub link: its local control socket answers
+  `protocol.capability_missing` `team.statement.local`, as for `MeshPost`.
+  It keeps per project, in `hub-teams.json` in its data folder and on disk before it answers `empty`, the highest team version it took
+  (a lower one is `team.grant_refused` `reason` `version`), the newest grant version it saw, the last version it saw no grant in force,
+  and the grant in force as the owner's signed bytes. A grant is kept only when its project is the statement's, its shape holds, it
+  names the statement's leader bound to its run, its version is at most the statement's, at least the newest grant version and above
+  the last end, the same bytes as a grant kept at that version, and one of the owner's devices this machine trusts vouches for it
+  (which renews no trust). A grant refused only for its signature moves the newest grant version to its own, so the grant it replaced
+  does not come back; any other grant not kept counts as no grant at that version. The statement is taken either way. Expiry is
+  judged at each use (S7c, S8). A file the node cannot read takes nothing (`internal` `incident_id` `hub_teams.unreadable`, said in
+  its log); at most 1024 projects (`board.full`). Nothing on the node acts on the kept grant yet (S8).
 - Golden fixtures: `schema/fixtures/team-grant/` (`TeamGrant`, `TeamGrantSet` grant and end, `CommandRequest.team_grant_set`).
 - **Schema supplement** (t-2128, the maintainer's approval 2026-12-06, `docs/reviews/2026-12-06-t2128-schema-supplement.md`), inert
-  until t-2128 S7/S8. The hub fills `ProjectTeam.grant` and `TeamChanged.grant`/`grant_ended` for a shared board from S7a on; every side
-  still answers `team_statement` with `protocol.capability_missing`
-  `team.leader_give.v1`:
+  until t-2128 S7/S8. The hub fills `ProjectTeam.grant` and `TeamChanged.grant`/`grant_ended` for a shared board from S7a on, and sends
+  `team_statement` to the machines from S7b on (a node that keeps no statements answers `protocol.capability_missing`
+  `team.leader_give.v1`):
   - `ProjectTeam.grant` (5): the grant in force, absent when there is none. Scoped like `AgentSnapshot.first_run_id`: its signature,
     nonce and signer device id go only to the owner's windows, and it is never in an agent's `team_status` or `team_role` answer.
     From this step on, the hub clears `TeamChanged.grant` in the events it sends any window but the owner's full one. The snapshot's

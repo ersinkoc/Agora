@@ -228,6 +228,8 @@ where
     }
     // ADR-0108: the forgets owed to it, oldest first (a node without `agent.forget.local` is never sent one; they wait).
     give_forgets(hub, node_id, hub.forgets().pending(node_id));
+    // t-2128 S7b: each loaded shared board's team statement it keeps (only on a connection that agreed `team.leader_give.v1`).
+    hub.give_team_statements(node_id);
     // #1150: board notices made while it was away (a merge of an older hub's boards that renamed its agent's task or dropped its lease).
     for n in hub.take_owed_notices(node_id) {
         board_notice(hub, &n);

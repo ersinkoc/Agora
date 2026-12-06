@@ -33,6 +33,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `Hub::end_expired_grants` puts the board back and logs "not stored after its grant expired" at each sweep while the store refuses,
   with no bound. Say it once per project until a store succeeds, or back off. The hub still refuses a leader action under that grant
   at use (S7c), and every machine checks its expiry itself.
+- **A machine refuses a shared team's statements after the hub lost versions** (t-2128 S7b, 2026-12-06): a node keeps the highest
+  team version of a shared project in `hub-teams.json` and refuses a lower statement (`team.grant_refused` `reason` `version`), so a
+  hub restored from an older store, or a takeover that lost the last changes, gets refusals until a change moves its version past the
+  kept one, and the node keeps the old grant's numbers meanwhile (it trusts no grant that cannot pass them). Say it in the hub's log and
+  the window, or give the owner a way to reset a project's kept numbers on the node; the fail-closed direction stays.
 - **The window does not say a node's project is missing** (t-3228 follow-up, mac, 2026-12-06): a node whose `--project` /
   `node_projects` folder is not a checkout it can open (moved, deleted, its `.git` gone, no commit yet) now starts without it, refuses
   agents there (`project.not_found`), and says so in its log, at `agora node run` and in `agora doctor` (`node-project-missing`). The

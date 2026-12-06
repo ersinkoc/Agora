@@ -1,0 +1,636 @@
+//! ADR-0155 slice 2 (t-2128 S7b): the team statements of the projects the hub's shared board writes, as this node keeps them.
+//!
+//! The hub sends `CommandRequest.team_statement` (a full `TeamChanged`, no writer) at each Welcome that agreed `team.leader_give.v1` and
+//! after each change, to the machines with an agent or a checkout in the project. It is the hub's word, so it is taken only where the
+//! hub's commands enter (the uplink, [`MeshServer::take_team_statement`]); the local control socket refuses it (`team.statement.local`,
+//! agora-ac's F1, as for `MeshPost`), since any process of this node's user could otherwise move the kept numbers. This node takes one
+//! only for a project of its own whose team it does not write, and keeps per project, on disk before it answers (agora-ac's C2, t-2128 review):
+//!
+//! - the highest team version it took: a statement below it is refused (`team.grant_refused` `reason` `version`);
+//! - the newest grant version it saw, and the last version at which it saw no grant in force (`last_end`): a grant is taken only at or
+//!   above the first and above the second, so neither a restatement nor a stamped give (S8) brings an ended grant back. A grant kept at a
+//!   version is replaced at that version only by the same signed bytes;
+//! - the grant in force, as the owner's signed bytes, taken only when its project is the statement's, its shape holds (actions, the 24 h
+//!   cap), it names the statement's leader bound to its run at or before the statement's version, and one of the owner's devices this
+//!   node trusts still vouches for it (`Grants::team_grant_vouched`, which renews no trust: C1).
+//!
+//! A grant not taken is not kept, and the statement is still taken (its version and that no other grant is in force). A grant refused
+//! only for its signature (a device this machine does not trust) moves the newest grant version to its own and `last_end` just below it,
+//! so the grant it replaced cannot come back while it can still be taken once that device is trusted; any other grant not taken counts
+//! as no grant at that version. Expiry is not judged here: the grant is checked at each use by this machine's clock (S7c, S8).
+//!
+//! The file is `hub-teams.json` in the data folder. A missing file is a fresh node; a file this node cannot read keeps nothing and takes
+//! no statement (the numbers it held are lost, so no grant can be trusted again until the owner removes the file), said in the log.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use agora_core::team::{LeaderGrant, TeamMember, TeamState};
+use agora_protocol::error::{Error, ErrorCode};
+use agora_protocol::v1;
+use serde::{Deserialize, Serialize};
+
+const FILE: &str = "hub-teams.json";
+
+/// The most projects whose statements one node keeps (a hub cannot grow the file without bound).
+pub(crate) const MAX_PROJECTS: usize = 1024;
+
+/// The most members one statement names (the writers' own cap).
+const MAX_MEMBERS: usize = 256;
+
+/// The most bytes one kept grant statement holds.
+const MAX_STATEMENT: usize = 16 * 1024;
+
+/// One project's statement as kept.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Kept {
+    pub team_version: u64,
+    pub newest_grant: u64,
+    pub last_end: u64,
+    /// The grant in force: the owner's signed `TeamGrant`, hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Saved {
+    projects: BTreeMap<String, Kept>,
+}
+
+/// The hub's team statements this node kept (`None` in `projects`: the file could not be read; nothing is taken).
+pub(crate) struct HubTeams {
+    file: PathBuf,
+    grants: Arc<crate::grants::Grants>,
+    /// This node's projects (folded ids): a statement of any other project is refused.
+    ours: BTreeSet<String>,
+    projects: Mutex<Option<BTreeMap<String, Kept>>>,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // read by `grant_in_force` (S7c, S8 use it)
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || text.len() > 2 * MAX_STATEMENT {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+fn invalid(field: &str) -> Error {
+    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
+}
+
+/// The statement's members as the core keeps them (`None`: one is malformed, or two name one identity).
+fn members_of(
+    change: &v1::TeamChanged,
+) -> Option<Vec<(agora_core::team::AgentIdentity, TeamMember)>> {
+    use crate::mesh_server::team_writer::{identity_of, role_of, run_of};
+    if change.upserted.len() > MAX_MEMBERS {
+        return None;
+    }
+    change
+        .upserted
+        .iter()
+        .map(|m| {
+            let wire = m.agent.as_ref()?;
+            if wire.node_id.is_empty()
+                || wire.agent_id.is_empty()
+                || wire.node_id.chars().any(char::is_control)
+                || wire.agent_id.chars().any(char::is_control)
+            {
+                return None;
+            }
+            let binding = match m.bound_run_id.len() {
+                0 => None,
+                _ => Some(run_of(&m.bound_run_id)?),
+            };
+            Some((
+                identity_of(wire)?,
+                TeamMember {
+                    role: role_of(m.role)?,
+                    binding,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// Why a statement's grant is not taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotTaken {
+    /// No device this machine trusts as the owner's vouches for it (it may later).
+    Signature,
+    /// Anything else: it can never hold at this version.
+    Invalid,
+}
+
+impl HubTeams {
+    /// Reads what this node kept in `data_dir`; `ours` are this node's projects.
+    pub(crate) fn open<'a>(
+        data_dir: &Path,
+        grants: Arc<crate::grants::Grants>,
+        ours: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        let file = data_dir.join(FILE);
+        let projects = match std::fs::read(&file) {
+            Ok(bytes) => match serde_json::from_slice::<Saved>(&bytes) {
+                Ok(s) if s.projects.len() <= MAX_PROJECTS => Some(s.projects),
+                Ok(_) => {
+                    crate::log_line!(
+                        "{}: too many projects; no team statement is taken until it is removed",
+                        file.display()
+                    );
+                    None
+                }
+                Err(e) => {
+                    crate::log_line!(
+                        "{}: not read ({e}); no team statement is taken until it is removed",
+                        file.display()
+                    );
+                    None
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeMap::new()),
+            Err(e) => {
+                crate::log_line!(
+                    "{}: not read ({e}); no team statement is taken until it is removed",
+                    file.display()
+                );
+                None
+            }
+        };
+        Self {
+            file,
+            grants,
+            ours: ours
+                .into_iter()
+                .map(|p| agora_core::fold_project_id(p).into_owned())
+                .collect(),
+            projects: Mutex::new(projects),
+        }
+    }
+
+    /// What this node kept of `project`'s statements (folded id).
+    #[cfg_attr(not(test), allow(dead_code))] // the kept numbers, read by tests until S8 checks a stamped give against them
+    pub(crate) fn kept(&self, project: &str) -> Option<Kept> {
+        self.projects
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()?
+            .get(agora_core::fold_project_id(project).as_ref())
+            .cloned()
+    }
+
+    /// The grant in force for `project` as kept, with the team version of the statement it came with (expired or not: the caller
+    /// checks its expiry by this machine's clock).
+    #[cfg_attr(not(test), allow(dead_code))] // S7c and S8 act on it; tests read it until then
+    pub(crate) fn grant_in_force(&self, project: &str) -> Option<(u64, LeaderGrant)> {
+        let kept = self.kept(project)?;
+        let bytes = unhex(kept.grant.as_deref()?)?;
+        let wire: v1::TeamGrant = prost::Message::decode(bytes.as_slice()).ok()?;
+        Some((
+            kept.team_version,
+            crate::mesh_server::team_writer::grant_of(&wire)?,
+        ))
+    }
+
+    /// The grant's own rules and the statement's team: `Err` says whether only the owner's signature was missing.
+    fn grant_holds(
+        &self,
+        project: &str,
+        change: &v1::TeamChanged,
+        g: &v1::TeamGrant,
+        kept: &Kept,
+        now_ms: u64,
+    ) -> Result<String, NotTaken> {
+        use agora_protocol::team_grant::{actions_ok, lifetime_ok};
+        let bytes = prost::Message::encode_to_vec(g);
+        if g.project_id != project
+            || !actions_ok(&g.actions)
+            || !lifetime_ok(g.issued_at_ms, g.expires_at_ms)
+            || bytes.len() > MAX_STATEMENT
+            || g.team_version == 0
+            || g.team_version > change.team_version
+            || g.team_version <= kept.last_end
+            || g.team_version < kept.newest_grant
+        {
+            return Err(NotTaken::Invalid);
+        }
+        let statement = hex(&bytes);
+        // One grant per version: the same signed bytes again, never another grant at the version of the one kept.
+        if g.team_version == kept.newest_grant
+            && kept.grant.as_ref().is_some_and(|k| *k != statement)
+        {
+            return Err(NotTaken::Invalid);
+        }
+        let grant = crate::mesh_server::team_writer::grant_of(g).ok_or(NotTaken::Invalid)?;
+        let members = members_of(change).ok_or(NotTaken::Invalid)?;
+        TeamState::restore_with_grant(change.team_version, members, Some(grant))
+            .map_err(|_| NotTaken::Invalid)?;
+        self.grants
+            .team_grant_vouched(g, now_ms)
+            .map_err(|_| NotTaken::Signature)?;
+        Ok(statement)
+    }
+
+    /// Takes the hub's statement of `project`'s team (folded id; `project` is one of this node's and its team is not written here: the
+    /// caller checked), kept on disk before it returns. `Ok` also when its grant was not taken.
+    pub(crate) fn take(&self, change: &v1::TeamChanged, now_ms: u64) -> Result<(), Error> {
+        let project = agora_core::fold_project_id(&change.project_id).into_owned();
+        if !change.full {
+            return Err(invalid("full"));
+        }
+        if !change.local_board_node_id.is_empty() {
+            return Err(invalid("local_board_node_id"));
+        }
+        if change.team_version == 0 {
+            return Err(invalid("team_version"));
+        }
+        if !change.removed.is_empty() {
+            return Err(invalid("removed"));
+        }
+        let members = members_of(change).ok_or_else(|| invalid("upserted"))?;
+        TeamState::restore(change.team_version, members).map_err(|_| invalid("upserted"))?;
+        let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(projects) = guard.as_mut() else {
+            return Err(Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.unreadable"));
+        };
+        if !projects.contains_key(&project) && projects.len() >= MAX_PROJECTS {
+            return Err(Error::new(ErrorCode::BoardFull).with("project_id", project.as_str()));
+        }
+        let before = projects.get(&project).cloned().unwrap_or_default();
+        if change.team_version < before.team_version {
+            return Err(Error::new(ErrorCode::TeamGrantRefused)
+                .with("project_id", project.as_str())
+                .with("reason", "version"));
+        }
+        let mut after = Kept {
+            team_version: change.team_version,
+            ..before.clone()
+        };
+        match change.grant.as_deref() {
+            None => {
+                after.grant = None;
+                after.last_end = after.last_end.max(change.team_version);
+            }
+            Some(g) => match self.grant_holds(&project, change, g, &before, now_ms) {
+                Ok(statement) => {
+                    after.newest_grant = after.newest_grant.max(g.team_version);
+                    after.grant = Some(statement);
+                }
+                Err(NotTaken::Signature) => {
+                    after.grant = None;
+                    after.newest_grant = after.newest_grant.max(g.team_version);
+                    after.last_end = after.last_end.max(g.team_version.saturating_sub(1));
+                }
+                Err(NotTaken::Invalid) => {
+                    after.grant = None;
+                    after.last_end = after.last_end.max(change.team_version);
+                }
+            },
+        }
+        if after == before {
+            return Ok(());
+        }
+        let mut next = projects.clone();
+        next.insert(project.clone(), after);
+        let bytes = serde_json::to_vec(&Saved {
+            projects: next.clone(),
+        })
+        .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.encode"))?;
+        agora_platform::write_private_durable(&self.file, &bytes).map_err(|e| {
+            crate::log_line!("{}: not written ({e})", self.file.display());
+            Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.write")
+        })?;
+        *projects = next;
+        Ok(())
+    }
+}
+
+impl super::MeshServer {
+    /// Sets where this node keeps the hub's team statements (once, at startup; a later call changes nothing).
+    pub(crate) fn set_hub_statements(&self, teams: Arc<HubTeams>) {
+        let _ = self.hub_statements.set(teams);
+    }
+
+    /// The hub's team statements this node keeps (`None`: it keeps none, and refuses them as a missing capability).
+    #[cfg_attr(not(test), allow(dead_code))] // S7c and S8 read the kept grant; tests read it until then
+    pub(crate) fn hub_statements(&self) -> Option<&Arc<HubTeams>> {
+        self.hub_statements.get()
+    }
+
+    /// `CommandRequest.team_statement` from the hub, answered by the uplink only: taken for a project of this node whose team the hub's
+    /// shared board writes, not this node's own board.
+    pub(crate) fn take_team_statement(
+        &self,
+        change: &v1::TeamChanged,
+    ) -> Result<v1::CommandOk, Error> {
+        let teams = self.hub_statements.get().ok_or_else(|| {
+            Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
+        })?;
+        let project = agora_core::fold_project_id(&change.project_id);
+        // A project whose team this node's own board writes takes no statement from the hub.
+        if project.is_empty()
+            || !teams.ours.contains(project.as_ref())
+            || self.team_board_writable(&project)
+        {
+            return Err(invalid("project_id"));
+        }
+        teams.take(change, crate::grants::now_ms())?;
+        Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::Empty(v1::Empty {})),
+        })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+
+    struct Nobody;
+    impl crate::approvals::Verifier for Nobody {
+        fn verify(&self, _device: &str, _message: &[u8], _signature: &[u8]) -> bool {
+            false
+        }
+    }
+
+    struct Dir(PathBuf);
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn dir(tag: &str) -> Dir {
+        let d = std::env::temp_dir().join(format!("agora-hub-teams-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Dir(d)
+    }
+
+    fn key() -> EcdsaKeyPair {
+        let rng = ring::rand::SystemRandom::new();
+        let alg = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(alg, &rng).unwrap();
+        EcdsaKeyPair::from_pkcs8(alg, pkcs8.as_ref(), &rng).unwrap()
+    }
+
+    fn trust(dir: &Path, id: &str, key: &EcdsaKeyPair) {
+        let file = dir.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        crate::device_trust::confirm(&file, id, key.public_key().as_ref(), true).unwrap();
+    }
+
+    fn teams(dir: &Path) -> HubTeams {
+        let approvals = Arc::new(crate::approvals::NodeApprovals::new("n", Box::new(Nobody)));
+        let grants =
+            crate::grants::Grants::new("n", approvals, crate::grants::SignedCommands::default())
+                .with_owner_file(dir.join(crate::approvals::TRUSTED_DEVICES_FILE));
+        HubTeams::open(dir, Arc::new(grants), ["p"])
+    }
+
+    fn lead() -> v1::TeamAgentIdentity {
+        v1::TeamAgentIdentity {
+            node_id: "n2".into(),
+            agent_id: "lead".into(),
+            first_run_id: vec![1; 16],
+        }
+    }
+
+    const NOW: u64 = 1_800_000_000_000;
+
+    /// A grant to `lead` bound to run `bound`, made at `version`, signed by `key` as `device`.
+    fn grant(
+        key: &EcdsaKeyPair,
+        device: &str,
+        project: &str,
+        version: u64,
+        bound: u8,
+    ) -> v1::TeamGrant {
+        let mut g = v1::TeamGrant {
+            project_id: project.into(),
+            leader: Some(lead()),
+            bound_run_id: vec![bound; 16],
+            team_version: version,
+            actions: vec!["create".into(), "give".into()],
+            issued_at_ms: NOW,
+            expires_at_ms: NOW + agora_protocol::team_grant::DEFAULT_GRANT_MS,
+            nonce: "0123456789abcdef0123456789abcdef".into(),
+            signer_device_id: device.into(),
+            ..Default::default()
+        };
+        g.signature = key
+            .sign(
+                &ring::rand::SystemRandom::new(),
+                &agora_protocol::team_grant::message_of(&g),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        g
+    }
+
+    /// The hub's statement at `version`: the leader bound to run 2, with `grant`.
+    fn statement(version: u64, grant: Option<v1::TeamGrant>) -> v1::TeamChanged {
+        v1::TeamChanged {
+            project_id: "p".into(),
+            team_version: version,
+            upserted: vec![v1::TeamMember {
+                agent: Some(lead()),
+                role: v1::TeamRole::Leader as i32,
+                bound_run_id: vec![2; 16],
+            }],
+            full: true,
+            grant: grant.map(Box::new),
+            ..Default::default()
+        }
+    }
+
+    fn numbers(t: &HubTeams) -> (u64, u64, u64, Option<u64>) {
+        let k = t.kept("p").unwrap();
+        (
+            k.team_version,
+            k.newest_grant,
+            k.last_end,
+            t.grant_in_force("p").map(|(_, g)| g.version),
+        )
+    }
+
+    /// A statement and its grant, signed by a device this node trusts as the owner's, are kept on disk and come back after a restart;
+    /// one below the kept version is refused, and a grant that ended (a statement without it) never comes back.
+    #[test]
+    fn a_statement_is_kept_on_disk_and_an_ended_grant_never_comes_back() {
+        let d = dir("kept");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        let a = grant(&owner, "d1", "p", 2, 2);
+        t.take(&statement(2, Some(a.clone())), NOW).unwrap();
+        assert_eq!(numbers(&t), (2, 2, 0, Some(2)));
+        // A restatement of the same grant is taken again, unchanged.
+        t.take(&statement(2, Some(a.clone())), NOW).unwrap();
+        let again = teams(&d.0);
+        assert_eq!(numbers(&again), (2, 2, 0, Some(2)), "kept across a restart");
+        let e = again.take(&statement(1, None), NOW).unwrap_err();
+        assert_eq!(e.code, ErrorCode::TeamGrantRefused);
+        // Ended at 3: the old grant is not taken at any later version, a new one is.
+        again.take(&statement(3, None), NOW).unwrap();
+        assert_eq!(numbers(&again), (3, 2, 3, None));
+        again.take(&statement(4, Some(a)), NOW).unwrap();
+        assert_eq!(numbers(&again), (4, 2, 4, None));
+        again
+            .take(&statement(5, Some(grant(&owner, "d1", "p", 5, 2))), NOW)
+            .unwrap();
+        assert_eq!(numbers(&again), (5, 5, 4, Some(5)));
+        assert_eq!(numbers(&teams(&d.0)), (5, 5, 4, Some(5)));
+    }
+
+    /// A grant is not taken when it names another project, a run the leader is not bound to, a version past its statement's, another
+    /// grant at the kept grant's version, or bytes changed after the signature; the statement is.
+    #[test]
+    fn a_grant_that_does_not_hold_is_not_taken() {
+        let d = dir("bad");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        t.take(&statement(2, Some(grant(&owner, "d1", "q", 2, 2))), NOW)
+            .unwrap();
+        assert_eq!(numbers(&t), (2, 0, 2, None), "another project's grant");
+        t.take(&statement(3, Some(grant(&owner, "d1", "p", 3, 9))), NOW)
+            .unwrap();
+        assert_eq!(numbers(&t), (3, 0, 3, None), "another run");
+        t.take(&statement(4, Some(grant(&owner, "d1", "p", 5, 2))), NOW)
+            .unwrap();
+        assert_eq!(numbers(&t), (4, 0, 4, None), "made after its statement");
+        let mut forged = grant(&owner, "d1", "p", 5, 2);
+        forged.include_skip_permissions = true;
+        t.take(&statement(5, Some(forged)), NOW).unwrap();
+        assert_eq!(t.grant_in_force("p"), None, "changed after its signature");
+        t.take(&statement(6, Some(grant(&owner, "d1", "p", 6, 2))), NOW)
+            .unwrap();
+        assert_eq!(numbers(&t).3, Some(6));
+        // Another grant signed at the version of the one kept.
+        let mut other = grant(&owner, "d1", "p", 6, 2);
+        other.actions = vec!["give".into()];
+        other.signature = owner
+            .sign(
+                &ring::rand::SystemRandom::new(),
+                &agora_protocol::team_grant::message_of(&other),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        t.take(&statement(6, Some(other)), NOW).unwrap();
+        assert_eq!(numbers(&t), (6, 6, 6, None));
+    }
+
+    /// A renewal signed by a device this machine does not trust ends the grant it replaced here (it cannot come back), and is taken once
+    /// that device is trusted.
+    #[test]
+    fn a_renewal_by_a_device_not_trusted_here_ends_the_old_grant_and_waits() {
+        let d = dir("renewal");
+        let (owner, phone) = (key(), key());
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        let a = grant(&owner, "d1", "p", 2, 2);
+        t.take(&statement(2, Some(a.clone())), NOW).unwrap();
+        let b = grant(&phone, "d2", "p", 5, 2);
+        t.take(&statement(5, Some(b.clone())), NOW).unwrap();
+        assert_eq!(numbers(&t), (5, 5, 4, None));
+        t.take(&statement(6, Some(a)), NOW).unwrap();
+        assert_eq!(numbers(&t).3, None, "the replaced grant does not come back");
+        trust(&d.0, "d2", &phone);
+        t.take(&statement(7, Some(b)), NOW).unwrap();
+        assert_eq!(numbers(&t), (7, 5, 7, None), "a later end still holds");
+        let d2 = dir("renewal-2");
+        trust(&d2.0, "d1", &owner);
+        let t2 = teams(&d2.0);
+        t2.take(&statement(2, Some(grant(&owner, "d1", "p", 2, 2))), NOW)
+            .unwrap();
+        let b = grant(&phone, "d2", "p", 5, 2);
+        t2.take(&statement(5, Some(b.clone())), NOW).unwrap();
+        trust(&d2.0, "d2", &phone);
+        t2.take(&statement(5, Some(b)), NOW).unwrap();
+        assert_eq!(numbers(&t2), (5, 5, 4, Some(5)), "taken once trusted");
+    }
+
+    /// A file this node cannot read takes nothing; a statement it cannot write changes nothing; a malformed statement is refused.
+    #[test]
+    fn an_unreadable_file_takes_nothing_and_a_failed_write_changes_nothing() {
+        let d = dir("damaged");
+        std::fs::write(d.0.join(FILE), b"{not json").unwrap();
+        let t = teams(&d.0);
+        let e = t.take(&statement(1, None), NOW).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Internal);
+        assert_eq!(t.kept("p"), None);
+        assert_eq!(
+            std::fs::read(d.0.join(FILE)).unwrap(),
+            b"{not json",
+            "never written over"
+        );
+        let d = dir("unwritable");
+        let t = teams(&d.0);
+        std::fs::remove_dir_all(&d.0).unwrap();
+        assert!(t.take(&statement(1, None), NOW).is_err());
+        assert_eq!(t.kept("p"), None);
+        std::fs::create_dir_all(&d.0).unwrap();
+        let t = teams(&d.0);
+        for bad in [
+            v1::TeamChanged {
+                full: false,
+                ..statement(1, None)
+            },
+            v1::TeamChanged {
+                local_board_node_id: "n1".into(),
+                ..statement(1, None)
+            },
+            v1::TeamChanged {
+                team_version: 0,
+                ..statement(1, None)
+            },
+            v1::TeamChanged {
+                upserted: vec![v1::TeamMember::default()],
+                ..statement(1, None)
+            },
+        ] {
+            assert_eq!(
+                t.take(&bad, NOW).unwrap_err().code,
+                ErrorCode::ProtocolInvalidMessage
+            );
+        }
+        assert_eq!(t.kept("p"), None);
+    }
+
+    /// The uplink's path (agora-ac's F1): a mesh that keeps no statements answers the missing capability, and a project that is not one
+    /// of this node's is refused; neither keeps anything.
+    #[test]
+    fn the_mesh_takes_a_statement_only_for_a_project_of_this_node() {
+        let d = dir("mesh");
+        let mesh =
+            super::super::MeshServer::new(&d.0.join("m"), agora_mesh::broker::Limits::default())
+                .unwrap();
+        let e = mesh.take_team_statement(&statement(3, None)).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing);
+        mesh.set_hub_statements(Arc::new(teams(&d.0)));
+        let mut other = statement(3, None);
+        other.project_id = "elsewhere".into();
+        let e = mesh.take_team_statement(&other).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ProtocolInvalidMessage);
+        assert_eq!(
+            e.params.get("field"),
+            Some(&agora_protocol::ParamValue::Str("project_id".into()))
+        );
+        let kept = mesh.hub_statements().unwrap();
+        assert_eq!(kept.kept("elsewhere"), None);
+        mesh.take_team_statement(&statement(3, None)).unwrap();
+        assert_eq!(kept.kept("p").map(|k| k.team_version), Some(3));
+    }
+}

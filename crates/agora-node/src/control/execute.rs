@@ -498,10 +498,10 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         // ADR-0156 slice 3 (t-3205 S8b): the hub's look at a checkpoint in the checkout of an agent of this node, before it hands a
         // shared-board task on to it. Read only.
         Cmd::TaskCheckpointProbe(p) => super::transfer::task_checkpoint_probe(ctx, p),
-        // ADR-0155 slice 2 supplement (t-2128 schema step): schema only; this node keeps no hub team statement yet.
-        Cmd::TeamStatement(_) => Err(capability_missing(
-            agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
-        )),
+        // ADR-0155 slice 2 (t-2128 S7b, agora-ac's F1, threat model T118): the hub's statement of a shared project's team is taken
+        // only where the hub's commands enter (the uplink, `MeshServer::take_team_statement`). From the local socket any process of
+        // this node's user could move the versions this node keeps, so it is refused here, as `MeshPost` is.
+        Cmd::TeamStatement(_) => Err(capability_missing("team.statement.local")),
         // ADR-0156 slice 1 (t-2154): the owner's signed quota groups, checked and kept only while this machine's
         // `quota.share_to_projects` is on (a missing capability otherwise). The same word with a fresh nonce answers `empty` again; a byte-identical retry gets `empty` only through its idempotency key (its nonce is spent).
         Cmd::QuotaGroupSet(q) => {

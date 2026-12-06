@@ -1839,6 +1839,18 @@ where
                         });
                         continue;
                     }
+                    // ADR-0155 slice 2 (t-2128 S7b, agora-ac's F1): the hub's statement of a shared project's team is taken here only;
+                    // the local control socket refuses it (`team.statement.local`), as it refuses a `MeshPost`.
+                    if matches!(
+                        &req.command,
+                        Some(command_request::Command::TeamStatement(_))
+                    ) {
+                        let (mesh, tx) = (mesh.clone(), answers_tx.clone());
+                        tokio::task::spawn_blocking(move || {
+                            let _ = tx.send(team_statement_answer(mesh.as_deref(), req));
+                        });
+                        continue;
+                    }
                     if matches!(
                         &req.command,
                         Some(
@@ -2520,6 +2532,32 @@ fn mesh_post_answer(
             Ok(ok) => {
                 command_response::Result::Ok(agora_protocol::v1::CommandOk { result: Some(ok) })
             }
+            Err(e) => command_response::Result::Err(e.to_info()),
+        }),
+    }
+}
+
+/// The hub's `CommandRequest.team_statement` (ADR-0155 slice 2, t-2128 S7b): kept by the mesh with the versions this node saw. A node
+/// without a mesh keeps none (the missing capability `team.leader_give.v1`, which it never offered).
+fn team_statement_answer(
+    mesh: Option<&crate::mesh_server::MeshServer>,
+    req: CommandRequest,
+) -> CommandResponse {
+    use agora_protocol::{Error, ErrorCode};
+    let result = match (req.command.as_ref(), mesh) {
+        (Some(command_request::Command::TeamStatement(change)), Some(mesh)) => {
+            mesh.take_team_statement(change)
+        }
+        (Some(command_request::Command::TeamStatement(_)), None) => {
+            Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::TEAM_LEADER_GIVE_V1))
+        }
+        _ => Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "command")),
+    };
+    CommandResponse {
+        request_id: req.request_id.clone(),
+        result: Some(match result {
+            Ok(ok) => command_response::Result::Ok(ok),
             Err(e) => command_response::Result::Err(e.to_info()),
         }),
     }
