@@ -271,11 +271,12 @@ impl EventSink {
         let _ = self.shared.set(shared);
     }
 
-    /// The shared items `agent` was given at its launch.
+    /// The shared items `agent` was given at its launch, then those in its scope it was not given, each with why (ADR-0122 Amendment B
+    /// decision 7).
     pub(super) fn shared_given(&self, agent: &str) -> Vec<v1::SharedItemRef> {
         self.shared
             .get()
-            .map(|s| s.given(agent))
+            .map(|s| s.started_with(agent))
             .unwrap_or_default()
     }
 

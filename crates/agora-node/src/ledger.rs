@@ -1453,11 +1453,12 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                 .take(8)
                 .map(|s| (s.id.clone(), s.value.clone()))
                 .collect();
-            // ADR-0122 decision 7: what this run was given; a take-up says it again from here.
+            // ADR-0122 decision 7: what this run was given; a take-up says it again from here. An item it was not given (Amendment B
+            // decision 7) is not kept: a take-up must never say it as given.
             e.shared_items = a
                 .shared_items
                 .iter()
-                .filter(|i| shared_ref_ok(&i.name, &i.item_hash))
+                .filter(|i| i.not_given_code.is_empty() && shared_ref_ok(&i.name, &i.item_hash))
                 .take(MAX_KEPT_SHARED)
                 .map(|i| (i.name.clone(), i.item_hash.clone()))
                 .collect();
@@ -2119,6 +2120,11 @@ mod tests {
             item("x".repeat(65), "h3"),
             item("empty".into(), ""),
             item("long".into(), &"a".repeat(129)),
+            // ADR-0122 Amendment B decision 7: an item it was not given is never kept, so a take-up cannot say it as given.
+            v1::SharedItemRef {
+                not_given_code: "skills_not_loaded".into(),
+                ..item("review".into(), "h4")
+            },
         ];
         items.extend((0..40).map(|i| item(format!("s{i}"), "h")));
         l.observe(

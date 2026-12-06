@@ -286,6 +286,9 @@ pub struct SharedItems {
     out: Mutex<Vec<Body>>,
     /// ADR-0122 step 3b: what each running agent was given at its launch (`AgentStarted.shared_items`).
     given: Mutex<BTreeMap<String, Vec<v1::SharedItemRef>>>,
+    /// ADR-0122 Amendment B decision 7: the skills in each running agent's scope that its launch did not give, each with why
+    /// (`SharedItemRef.not_given_code`). Kept apart from `given`, which is what the agent has (and what a restart keeps).
+    not_given: Mutex<BTreeMap<String, Vec<v1::SharedItemRef>>>,
     /// ADR-0122 Amendment A: the launches still to be asked for, by launch id: (agent, item). Each id is spent by its first ask.
     launches: Mutex<BTreeMap<String, Launch>>,
     /// Reads one of this node's secrets (ADR-0084's store); without it no server that names a secret is given.
@@ -831,6 +834,7 @@ impl SharedItems {
             from_link: Arc::new(Mutex::new(Vec::new())),
             out: Mutex::new(Vec::new()),
             given: Mutex::new(BTreeMap::new()),
+            not_given: Mutex::new(BTreeMap::new()),
             launches: Mutex::new(BTreeMap::new()),
             secret: Mutex::new(None),
             launcher: agora_platform::own_program().unwrap_or_else(|_| PathBuf::from("agora")),
@@ -1045,6 +1049,7 @@ impl SharedItems {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(agent.to_string(), given);
+        self.forget_not_given(agent);
         servers
     }
 
@@ -1069,6 +1074,8 @@ impl SharedItems {
             .unwrap_or_else(|e| e.into_inner())
             .entry(agent.to_string())
             .or_default();
+        // Each launch says anew which skills it did not give.
+        self.forget_not_given(agent);
         let dir = self.skills_dir_for(agent, layout);
         let mut skills = Vec::new();
         let mut words = Vec::new();
@@ -1078,10 +1085,12 @@ impl SharedItems {
             };
             if !skill_header_ok(&sk) {
                 self.say_refused(&w, "share.refused", "skill_header");
+                self.not_give(agent, &w, "skill_header");
                 continue;
             }
             if !skill_policy_ok(layout, &sk) {
                 self.say_refused(&w, "share.refused", "skill_policy_file");
+                self.not_give(agent, &w, "skill_policy_file");
                 continue;
             }
             skills.push((w.name.clone(), sk));
@@ -1096,6 +1105,7 @@ impl SharedItems {
             self.remove_skills(agent);
             for w in &words {
                 self.say_refused(w, "share.refused", "skills_not_loaded");
+                self.not_give(agent, w, "skills_not_loaded");
             }
             return Vec::new();
         }
@@ -1108,6 +1118,7 @@ impl SharedItems {
             self.remove_skills(agent);
             for w in &words {
                 self.say_refused(w, "share.refused", "skill_not_written");
+                self.not_give(agent, w, "skill_not_written");
             }
             return Vec::new();
         }
@@ -1147,6 +1158,27 @@ impl SharedItems {
     /// What `agent` was given is forgotten, before a launch that gives it no server.
     pub fn forget_given(&self, agent: &str) {
         self.given
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(agent);
+        self.forget_not_given(agent);
+    }
+
+    /// ADR-0122 Amendment B decision 7: `w`, in `agent`'s scope, was not given to it at this launch, for `reason` (a `share.refused`
+    /// reason); its start says so. One entry per item.
+    fn not_give(&self, agent: &str, w: &ShareItemSigned, reason: &str) {
+        let mut all = self.not_given.lock().unwrap_or_else(|e| e.into_inner());
+        let list = all.entry(agent.to_string()).or_default();
+        list.retain(|i| i.name != w.name);
+        list.push(v1::SharedItemRef {
+            name: w.name.clone(),
+            item_hash: w.item_hash.clone(),
+            not_given_code: reason.to_string(),
+        });
+    }
+
+    fn forget_not_given(&self, agent: &str) {
+        self.not_given
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(agent);
@@ -1309,7 +1341,7 @@ impl SharedItems {
         ok
     }
 
-    /// What `agent` was given at its launch (`AgentStarted.shared_items`); nothing for an agent started without shared items.
+    /// What `agent` was given at its launch; nothing for an agent started without shared items.
     pub fn given(&self, agent: &str) -> Vec<v1::SharedItemRef> {
         self.given
             .lock()
@@ -1317,6 +1349,26 @@ impl SharedItems {
             .get(agent)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// `AgentStarted.shared_items`: what `agent` was given at its launch, then the skills in its scope it was not given, each with why
+    /// (ADR-0122 Amendment B decision 7; the node's uplink leaves those out on a link to a hub that did not agree on
+    /// `share.items.not_given`).
+    pub fn started_with(&self, agent: &str) -> Vec<v1::SharedItemRef> {
+        let mut items = self.given(agent);
+        let not_given = self
+            .not_given
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(agent)
+            .cloned()
+            .unwrap_or_default();
+        let extra: Vec<_> = not_given
+            .into_iter()
+            .filter(|n| !items.iter().any(|i| i.name == n.name))
+            .collect();
+        items.extend(extra);
+        items
     }
 
     /// The file of the shared servers an agent was given (outside its worktree, readable by this user only).
@@ -2104,6 +2156,7 @@ impl SharedItems {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(agent);
+        self.forget_not_given(agent);
     }
 
     /// Facts to record since the last call.
@@ -2957,6 +3010,15 @@ mod tests {
             Body::ShareItemRefused(r) if r.reason == "skill_not_written"
         )));
         assert!(!d.join("data").join(DIR).join("skills").exists());
+        // Amendment B decision 7: its start names the skill it was not given, with why; what it was given stays empty.
+        let started = |s: &SharedItems| -> Vec<(String, String)> {
+            s.started_with("agent-1")
+                .into_iter()
+                .map(|i| (i.name, i.not_given_code))
+                .collect()
+        };
+        assert_eq!(started(&s), [("review".into(), "skill_not_written".into())]);
+        assert!(s.given("agent-1").is_empty());
 
         let home = d.join("codex");
         s.set_codex_home(Some(home.clone()));
@@ -2981,8 +3043,12 @@ mod tests {
         )));
         assert!(!plugin.exists());
         assert!(s.codex_written().is_empty());
+        // Each launch says anew why: the earlier reason is gone.
+        assert_eq!(started(&s), [("review".into(), "skills_not_loaded".into())]);
         let given = s.skills_for("agent-1", "p", "codex", codex, true);
         assert_eq!(given.len(), 1);
+        // Given now: named as given, with no reason left.
+        assert_eq!(started(&s), [("review".into(), String::new())]);
         let version = skills_root_on_disk(&plugin, codex).expect("one version");
         assert!(version
             .join("skills")

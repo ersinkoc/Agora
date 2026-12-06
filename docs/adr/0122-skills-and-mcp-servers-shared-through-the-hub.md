@@ -320,9 +320,19 @@ list with and without a reason, removal at each end, cleanup at start and prunin
 - Decision 7, schema step (t-2316): `SharedItemRef.not_given_code` (3, empty when given) and the capability
   `share.items.not_given`, offered by nobody yet (reserved on both sides in `hubcli.rs`). Golden fixtures in
   `schema/fixtures/shared-item-not-given/`, checked by `crates/agora-protocol/tests/shared_item_not_given.rs` (a given item encodes
-  to the bytes of before). Next: the build step (the node sends the items an agent was not given on a link that agreed on it, the hub
-  keeps them in the agent's snapshot, the window says why in words). The hub's snapshot rebuilds each ref from its name and hash
-  (`crates/agora-hub/src/server/client.rs`) and must keep `not_given_code` there too, or a not-given item would show as given.
+  to the bytes of before).
+- Decision 7, build step (t-2316): the node offers `share.items.not_given` and the hub agrees on it. An agent's start lists what it
+  was given, then each skill of its scope its launch refused, with the reason (`SharedItems::started_with`; each launch says it anew,
+  and a run taken up after a node restart says only what it was given, since the ledger keeps given items only). The node's uplink
+  sends a hub that did not agree the start without them (`gated_events::for_link`). The hub keeps the code in the agent's snapshot
+  (`projection.rs`, `server/client.rs`), and leaves out an item whose code is not a plain reason word. Tests: `gated_events.rs`
+  `an_agent_start_names_its_items_not_given_only_on_a_link_that_agreed`, `shared_items.rs` (the Codex test's started-with list),
+  `ledger.rs` `shared_items_are_kept_across_a_reopen`, `projection.rs`
+  `the_snapshot_says_which_shared_items_each_agent_started_with`. A start held without its items not given and resent whole after
+  the hub agreed (or the reverse) is one event to the hub's resend check (`session.rs` `same_resend`, through
+  `gated_events::without_items_not_given`; test `an_agent_start_held_without_its_items_not_given_and_resent_whole_is_one_event`).
+  The window counts them apart on the agent's shared chip ("1 not given") and says why in Settings' refusal words (fd55abc47).
+  Not yet: `kind_takes_no_skills` (a kind with no `[skills]`) is not listed.
 
 **Open question (with a proposed answer).** One plugin per agent, rather than one per set of skills shared by agents with the same
 scope: yes, simpler removal, and the cache holds a few small folders. (Codex's `--no-daemon`, so a launch never depends on Codex's

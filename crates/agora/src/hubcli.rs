@@ -26,11 +26,10 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 #[cfg(test)]
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
-/// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0122 Amendment B decision 7 (t-2316):
-/// `share.items.not_given` leaves with the build step in which a node sends the items an agent was not given and the hub keeps them.
-/// (ADR-0155's `team.v1` left with t-2125 slice 2b-3b.)
+/// Named by the protocol ahead of its writer, and offered by neither side yet. None now: ADR-0155's `team.v1` left with t-2125 slice
+/// 2b-3b, and ADR-0122 Amendment B decision 7's `share.items.not_given` with t-2316's build step.
 #[cfg(test)]
-const RESERVED_ON_BOTH_SIDES: &[&str] = &[agora_protocol::handshake::SHARE_ITEMS_NOT_GIVEN];
+const RESERVED_ON_BOTH_SIDES: &[&str] = &[];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
 /// yet. None now: ADR-0156 slice 1's `usage.quota_routes.v1` is agreed on since t-2809 (it is in `HUB_CAPABILITIES`).
@@ -42,6 +41,9 @@ const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// `directory.list` was missing once, #378); `the_hub_agrees_on_every_capability_a_node_offers` checks it. A capability added here
 /// that no node offers (only the hub or clients use it) is not covered by that check: give it a test of its own.
 const HUB_CAPABILITIES: &[&str] = &[
+    // ADR-0122 Amendment B decision 7: an agent's start may name the items it was not given (`SharedItemRef.not_given_code`); the hub
+    // keeps them in the agent's snapshot with the code, and the window says why.
+    agora_protocol::handshake::SHARE_ITEMS_NOT_GIVEN,
     // ADR-0086 Amendment B (t-947): the owner's standby grants (`StandbyGrantDraft`, `StandbyGrantSet`).
     agora_protocol::handshake::HUB_STANDBY_V1,
     agora_protocol::handshake::HUB_REPLICA_V1,

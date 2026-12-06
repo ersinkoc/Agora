@@ -12,12 +12,17 @@
 //! later link, and on one link the agreement does not change, so a resend is stripped the same way and has the same bytes.
 //!
 //! A new event arm that an older hub would refuse goes in [`GATED`] with its capability, in the step that adds it to the schema.
+//!
+//! One field is gated inside an ungated arm the same way (ADR-0122 Amendment B decision 7): an `AgentStarted` names the items an agent
+//! was not given (`SharedItemRef.not_given_code`) only on a link that agreed on `share.items.not_given`; any other hub gets it without
+//! them, since an older hub or window would show them as given.
 
 use std::borrow::Cow;
 
 use prost::Message;
 
 use crate::handshake;
+use crate::v1::event::Body;
 use crate::v1::Event;
 
 /// Each gated arm of `Event.body`: its field number and the capability both sides must have agreed on for its body to be sent.
@@ -30,15 +35,25 @@ pub const GATED: &[(u32, &str)] = &[
     (126, handshake::QUOTA_ROUTES_V1),
 ];
 
+/// `Event.body`'s `AgentStarted` arm, whose items not given go only on a link that agreed on [`handshake::SHARE_ITEMS_NOT_GIVEN`].
+const AGENT_STARTED: u32 = 30;
+
 /// The capability `payload`'s body needs, read from its top-level keys without decoding it; `None` for an ungated arm, no body, or
 /// bytes that do not parse (sent as they are: the node encoded them itself).
 pub fn needed_capability(payload: &[u8]) -> Option<&'static str> {
+    let tag = first_tag(payload, |tag| GATED.iter().any(|(t, _)| *t == tag))?;
+    GATED.iter().find(|(t, _)| *t == tag).map(|(_, cap)| *cap)
+}
+
+/// The first top-level field number of `payload` that `wanted` picks, read from its keys without decoding it; `None` when there is
+/// none or the bytes do not parse.
+fn first_tag(payload: &[u8], wanted: impl Fn(u32) -> bool) -> Option<u32> {
     let mut at = 0;
     while at < payload.len() {
         let key = varint(payload, &mut at)?;
         let tag = u32::try_from(key >> 3).ok()?;
-        if let Some((_, cap)) = GATED.iter().find(|(t, _)| *t == tag) {
-            return Some(cap);
+        if wanted(tag) {
+            return Some(tag);
         }
         let skip = match key & 7 {
             0 => {
@@ -56,17 +71,45 @@ pub fn needed_capability(payload: &[u8]) -> Option<&'static str> {
 }
 
 /// `payload` as a link that agreed on `agreed` may carry it: unchanged, or, for a gated arm whose capability is not agreed, the same
-/// event without its body.
+/// event without its body; an `AgentStarted` on a link that did not agree on `share.items.not_given` goes without the items its agent
+/// was not given (unchanged, not even copied, when it names none).
 pub fn for_link<'a, S: AsRef<str>>(payload: &'a [u8], agreed: &[S]) -> Cow<'a, [u8]> {
+    let has = |cap: &str| agreed.iter().any(|a| a.as_ref() == cap);
     match needed_capability(payload) {
-        Some(cap) if !agreed.iter().any(|a| a.as_ref() == cap) => match Event::decode(payload) {
+        Some(cap) if !has(cap) => match Event::decode(payload) {
             Ok(mut ev) => {
                 ev.body = None;
                 Cow::Owned(ev.encode_to_vec())
             }
             Err(_) => Cow::Borrowed(payload),
         },
-        _ => Cow::Borrowed(payload),
+        Some(_) => Cow::Borrowed(payload),
+        None if !has(handshake::SHARE_ITEMS_NOT_GIVEN) => without_items_not_given(payload),
+        None => Cow::Borrowed(payload),
+    }
+}
+
+/// ADR-0122 Amendment B decision 7: an agent start without the shared items its node did not give it (`not_given_code` set), as a
+/// link that did not agree on `share.items.not_given` gets it; any other event, or a start that names none, unchanged (borrowed). The
+/// hub's resend check (`same_resend`) uses it too, so a start held without them and resent whole after an update is one event.
+pub fn without_items_not_given(payload: &[u8]) -> Cow<'_, [u8]> {
+    if first_tag(payload, |tag| tag == AGENT_STARTED).is_none() {
+        return Cow::Borrowed(payload);
+    }
+    match Event::decode(payload) {
+        Ok(mut ev) => match ev.body.as_mut() {
+            Some(Body::AgentStarted(started))
+                if started
+                    .shared_items
+                    .iter()
+                    .any(|i| !i.not_given_code.is_empty()) =>
+            {
+                started.shared_items.retain(|i| i.not_given_code.is_empty());
+                Cow::Owned(ev.encode_to_vec())
+            }
+            _ => Cow::Borrowed(payload),
+        },
+        Err(_) => Cow::Borrowed(payload),
     }
 }
 
@@ -156,6 +199,42 @@ mod tests {
             // Agreed: the same bytes, not even copied.
             assert!(matches!(for_link(&full, &[cap]), Cow::Borrowed(b) if b == full.as_slice()));
         }
+    }
+
+    /// ADR-0122 Amendment B decision 7: an agent's start goes whole to a hub that agreed on `share.items.not_given`; any other hub gets
+    /// it without the items the agent was not given, numbered as it was, and a start that names none is passed on untouched.
+    #[test]
+    fn an_agent_start_names_its_items_not_given_only_on_a_link_that_agreed() {
+        let item = |name: &str, code: &str| v1::SharedItemRef {
+            name: name.into(),
+            item_hash: "ab".repeat(32),
+            not_given_code: code.into(),
+        };
+        let start = |items: Vec<v1::SharedItemRef>| {
+            event(Some(Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-3".into(),
+                kind: "codex".into(),
+                shared_items: items,
+                ..Default::default()
+            })))
+        };
+        let full =
+            start(vec![item("lint", ""), item("review", "skills_not_loaded")]).encode_to_vec();
+        let agreed = [handshake::SHARE_ITEMS_NOT_GIVEN];
+        assert!(matches!(for_link(&full, &agreed), Cow::Borrowed(b) if b == full.as_slice()));
+        let older = [handshake::TEAM_V1];
+        let sent = for_link(&full, &older);
+        assert_eq!(
+            Event::decode(sent.as_ref()).unwrap(),
+            start(vec![item("lint", "")])
+        );
+        // A start whose items were all given, or that names none, is the same bytes on any link.
+        for given in [start(vec![item("lint", "")]), start(Vec::new())] {
+            let bytes = given.encode_to_vec();
+            assert!(matches!(for_link(&bytes, &older), Cow::Borrowed(b) if b == bytes.as_slice()));
+        }
+        // The hub's resend check reads the gated arms only: an agent's start is not one of them.
+        assert_eq!(needed_capability(&full), None);
     }
 
     #[test]

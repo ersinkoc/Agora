@@ -101,6 +101,9 @@ pub const CAPABILITIES: &[&str] = &[
     // ADR-0095 Amendment A (t-2315): a `TaskDispatch` bound to this node's local board (`local_board_node_id`) is claimed on that board
     // only, and refused when it is frozen, promoted or missing.
     agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
+    // ADR-0122 Amendment B decision 7: an agent's start names the skills in its scope it was not given, each with why; to a hub that
+    // did not agree, the uplink sends the start without them.
+    agora_protocol::handshake::SHARE_ITEMS_NOT_GIVEN,
 ];
 
 /// #915: the longest a mesh post or board call waits for the hub's answer on one connection before its sender is told `node.timeout`.

@@ -2495,8 +2495,12 @@ a node refuses such an item it is given.
 - **Items not given** (ADR-0122 Amendment B decision 7, t-2316): `SharedItemRef.not_given_code` (3) is empty for an item the agent
   was given. Set, the item is in the agent's scope but was not given, and the code says why, as a `share.refused` reason
   (`skills_not_loaded`, `skill_policy_file`, `kind_takes_no_skills`, ...); `item_hash` is then the version that was not given. A node
-  sends such a ref only on a link that negotiated `share.items.not_given`, since an older hub or window would show it as given; offered
-  by nobody yet. Golden fixtures: `schema/fixtures/shared-item-not-given/`.
+  sends such a ref only on a link that negotiated `share.items.not_given`, since an older hub or window would show it as given: its
+  uplink sends any other hub the start without them (`agora_protocol::gated_events::for_link`), numbered as it was. A node lists what
+  its agent was given first, then the skills of its scope that its launch refused (`skill_header`, `skill_policy_file`,
+  `skills_not_loaded`, `skill_not_written`); a run taken up after a node restart says only what it was given. The hub keeps a code of
+  at most 64 lowercase letters, digits, `_` and `.` in the agent's snapshot and leaves out an item with any other code, never showing it
+  as given. Golden fixtures: `schema/fixtures/shared-item-not-given/`.
 - **Content hash:** SHA-256 (lowercase hex) of `agora-share-item-content-v1`, NUL, then F(kind) F(name) and, for `mcp_server`,
   F(command) F(list(args)) F(pairs(env sorted by name)) F(url) F(pairs(headers sorted by name)); for `skill`, F(description)
   F(pairs(files sorted by path: path and the SHA-256 hex of its content))). F, list and pairs as in ADR-0059/0066.

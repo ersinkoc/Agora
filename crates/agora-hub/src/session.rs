@@ -313,6 +313,16 @@ fn same_resend(row: &[u8], raw: &[u8]) -> bool {
     {
         return true;
     }
+    // t-2316 (ADR-0122 Amendment B decision 7): a node sends an agent start without the items it did not give the agent to a hub that
+    // did not agree `share.items.not_given`, and keeps it whole in its log. Held without them and resent whole after this hub agreed
+    // (or held whole and resent without them, by a hub that no longer agrees), at the same producer, number and time, it is the same
+    // event; a start with another set of given items is not.
+    let bare = agora_protocol::gated_events::without_items_not_given;
+    if matches!(bare(raw), std::borrow::Cow::Owned(b) if b == row)
+        || matches!(bare(row), std::borrow::Cow::Owned(b) if b == raw)
+    {
+        return true;
+    }
     let Ok(mut ev) = Event::decode(raw) else {
         return false;
     };
@@ -989,6 +999,53 @@ pub(crate) mod tests {
         );
         assert!(!same_resend(&at(7, 100, None), &resources));
         assert!(!same_resend(&resources, &at(7, 100, None)));
+    }
+
+    /// t-2316: an agent start held without its items not given and the same start resent whole (and the reverse) at the same producer,
+    /// number and time are one event; a start whose given items differ, or at another number, is not.
+    #[test]
+    fn an_agent_start_held_without_its_items_not_given_and_resent_whole_is_one_event() {
+        use agora_protocol::v1::{AgentStarted, SharedItemRef};
+        let item = |name: &str, code: &str| SharedItemRef {
+            name: name.into(),
+            item_hash: format!("h-{name}"),
+            not_given_code: code.into(),
+        };
+        let at = |seq: u64, items: Vec<SharedItemRef>| {
+            Event {
+                producer_id: "n".into(),
+                seq,
+                at_ms: 100,
+                body: Some(Body::AgentStarted(AgentStarted {
+                    agent_id: "agent-3".into(),
+                    kind: "codex".into(),
+                    shared_items: items,
+                    ..Default::default()
+                })),
+            }
+            .encode_to_vec()
+        };
+        let whole = at(7, vec![item("db", ""), item("review", "skills_not_loaded")]);
+        let stripped = at(7, vec![item("db", "")]);
+        assert!(
+            same_resend(&stripped, &whole),
+            "held stripped, resent whole"
+        );
+        assert!(
+            same_resend(&whole, &stripped),
+            "held whole, resent stripped"
+        );
+        assert!(
+            !same_resend(&at(7, vec![item("docs", "")]), &whole),
+            "another given item"
+        );
+        assert!(!same_resend(&at(7, vec![]), &whole), "a given item missing");
+        assert!(
+            !same_resend(&at(8, vec![item("db", "")]), &whole),
+            "another number"
+        );
+        // A start that names nothing not given stays byte-exact.
+        assert!(!same_resend(&at(7, vec![]), &stripped));
     }
 
     #[test]

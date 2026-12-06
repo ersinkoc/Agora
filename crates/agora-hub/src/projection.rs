@@ -201,6 +201,15 @@ const MAX_COMMANDS: usize = 100;
 /// ADR-0122 (open question 4): at most this many shared items are given to one agent, so at most this many are kept for it.
 pub const MAX_SHARED_ITEMS: usize = 32;
 
+/// ADR-0122 Amendment B decision 7: a `SharedItemRef.not_given_code` the hub keeps: empty (given), or a reason word of at most 64
+/// lowercase letters, digits, `_` and `.`, as `share.refused` reasons are.
+fn not_given_code_ok(code: &str) -> bool {
+    code.len() <= 64
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentView {
     pub(crate) run_id: Option<[u8; 16]>,
@@ -251,9 +260,10 @@ pub struct AgentView {
     /// ADR-0094: the kind of the program a person runs by hand in this plain terminal (`AgentRunsInside`); empty when none. Only a
     /// running agent has one (a node sends it for its `shell` agents); cleared by its next `AgentStarted`, its end, its interruption and its node's start.
     pub runs_inside: String,
-    /// ADR-0122: the shared items it was started with (`AgentStarted.shared_items`), `(name, item hash)`, at most
-    /// [`MAX_SHARED_ITEMS`]. Replaced by its next `AgentStarted`; kept after it ends, since it says what that run had.
-    pub shared_items: Vec<(String, String)>,
+    /// ADR-0122: the shared items it was started with (`AgentStarted.shared_items`), `(name, item hash, not given code)`, at most
+    /// [`MAX_SHARED_ITEMS`]. The code is empty for an item it was given; set, the item was in its scope but not given, and says why
+    /// (Amendment B decision 7). Replaced by its next `AgentStarted`; kept after it ends, since it says what that run had.
+    pub shared_items: Vec<(String, String, String)>,
     /// ADR-0147 Amendment A: the last `AgentUnreadChanged` of its running process, the count of Team chat items waiting unread and
     /// when the oldest arrived (0 with a count of 0). Cleared by its `AgentStarted`, `AgentExited` and `AgentInterrupted`; kept while
     /// its machine is offline, as its other last-known state.
@@ -1493,11 +1503,19 @@ impl View {
                         account_id: account_word(&e.account_id),
                         always_allowed: Vec::new(),
                         runs_inside: String::new(),
+                        // An item whose code is not a plain reason word is left out rather than shown as given.
                         shared_items: e
                             .shared_items
                             .iter()
+                            .filter(|i| not_given_code_ok(&i.not_given_code))
                             .take(MAX_SHARED_ITEMS)
-                            .map(|i| (i.name.clone(), i.item_hash.clone()))
+                            .map(|i| {
+                                (
+                                    i.name.clone(),
+                                    i.item_hash.clone(),
+                                    i.not_given_code.clone(),
+                                )
+                            })
                             .collect(),
                         unread_messages: 0,
                         unread_since_ms: 0,
@@ -2561,6 +2579,23 @@ mod tests {
         }
         v.apply(&ev("n1", 2, again));
         assert_eq!(items(&v), vec![item(7)]);
+        // Amendment B decision 7: an item not given keeps its reason; one whose reason is not a plain word is left out, never shown
+        // as given.
+        let not_given = |n: usize, code: &str| v1::SharedItemRef {
+            not_given_code: code.into(),
+            ..item(n)
+        };
+        let mut third = started("a");
+        if let Body::AgentStarted(s) = &mut third {
+            s.shared_items = vec![
+                item(1),
+                not_given(2, "skills_not_loaded"),
+                not_given(3, "Not Loaded\n"),
+                not_given(4, &"x".repeat(65)),
+            ];
+        }
+        v.apply(&ev("n1", 3, third));
+        assert_eq!(items(&v), vec![item(1), not_given(2, "skills_not_loaded")]);
     }
 
     /// ADR-0123: the snapshot says the model and effort of every agent, one way for every kind: a terminal agent's from its launch
