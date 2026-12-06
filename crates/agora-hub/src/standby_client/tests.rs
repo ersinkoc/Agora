@@ -337,7 +337,7 @@ async fn a_copy_keeps_the_streamed_head_and_proves_its_last_event() {
     until("the new events", || acked_past(&acked, end)).await;
     // The head came with the events (the welcome's was older), kept once the frame was committed.
     until("the streamed head", || {
-        head_of(&copy_dir) == u64::try_from(end).unwrap()
+        head_of(&copy_dir) >= u64::try_from(end).unwrap()
     })
     .await;
     serving.abort();
@@ -348,7 +348,12 @@ async fn a_copy_keeps_the_streamed_head_and_proves_its_last_event() {
     let mut copy = Copy::open(&copy_dir, plain_rename()).unwrap();
     copy.set_head_on_stream(true);
     let hello = copy.hello().unwrap();
-    assert_eq!(hello.after_pos, u64::try_from(end).unwrap());
+    // The ack came after the commit, so the copy holds `end`; the hub may have added an event of its own since `end` was read.
+    assert_eq!(
+        hello.after_pos,
+        u64::try_from(max(&copy_db, "SELECT MAX(pos) FROM events")).unwrap()
+    );
+    assert!(hello.after_pos >= u64::try_from(end).unwrap());
     let reader = crate::store::open_reader(&hub_db).unwrap();
     let own = crate::replica::last_event_hash(
         crate::replica::event_at(&reader, hello.after_pos).unwrap(),
@@ -366,8 +371,8 @@ async fn a_copy_keeps_the_streamed_head_and_proves_its_last_event() {
     let end = max(&hub_db, "SELECT MAX(pos) FROM events");
     until("the event after", || acked_past(&acked, end)).await;
     assert!(!marked(&copy_dir), "an older hub: the interim");
-    assert_eq!(head_of(&copy_dir), u64::try_from(end).unwrap());
-    assert_eq!(max(&copy_db, "SELECT MAX(pos) FROM events"), end);
+    assert!(head_of(&copy_dir) >= u64::try_from(end).unwrap());
+    assert!(max(&copy_db, "SELECT MAX(pos) FROM events") >= end);
     serving.abort();
     let (copy, _) = following.await.unwrap();
     drop(copy);
