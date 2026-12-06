@@ -293,8 +293,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     - an untracked nested repository (`nest/.git` naming another Git folder) still makes `status`/`ls-files --others` open that
       folder's `HEAD`. The answer is only whether `nest/` is listed as one entry, a yes/no on "is there a repository there", never
       its contents;
-    - the index read and hash on every status poll (+2.8 ms per poll for 4.6k files on blackview) still needs a Windows number
-      (WHITE).
+    - the index read and hash on every status poll: +2.8 ms per poll for 4.6k files on blackview. On WHITE (2026-12-06, debug
+      build, a static clone of this repository, 5.5k files, 636 KB index) the check takes a median of 1.9 ms per call, so about
+      3.8 ms per poll. That is about 1% of `status()` itself, whose median is 296-343 ms there (two git processes). Rounds with and
+      without the check differ only by that noise, in both directions.
   - What a refused folder loses: a folder whose `.git` names a Git folder outside it (a submodule, a separate git dir), a linked
     worktree `git_dirs` cannot verify (a moved worktree with a stale back-pointer), or a Git folder with links inside (an old `repo`
     layout) is no longer read by the node at all: no changes, no log or status, and it cannot be added as a project
