@@ -3227,6 +3227,7 @@ office-waiting-for = { $time } bekliyor
 # t-2951: the floor's Labels control, and the "+N" for the names it leaves out (it opens Places).
 office-labels = Etiketler
 office-labels-all = Tümü
+office-labels-busiest = En meşgul { $count }
 office-labels-none = Hiçbiri
 office-labels-more = { $count ->
     [one] Bir ajan daha: Rehber'de göster

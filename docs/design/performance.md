@@ -676,6 +676,10 @@ whose cost grows with the canvas: a 0.28 MP canvas over the window gave 81 long 
 stays under 3 ms. On real GPUs (white's RTX 5080, mac's Apple GPU) the frame interval holds at 16.8 ms; a whole-window run there is the
 number to keep.
 
+The floor's Labels choice "All" (t-3116) draws every desk's label, at most `DESK_LIMIT` (9), through the same placement and leader
+pass as "Busiest 4". `perf-office.mjs` with `AGORA_PERF_FLOOR=1` on blackview (whole window, 1136×863), base "Busiest 4" vs head "All":
+6 agents p95 1.60 / 1.60 ms, max 2.10 / 2.20 ms; 40 agents p95 1.80 / 1.80 ms, max 1.90 / 1.90 ms; no callback over 8 ms.
+
 The campus refresh (t-651) keeps scenery instanced and uses beveled figures only at floor scale.
 The oak texture is a 56 KiB asset fetched when the 3D view opens and shared by its floor batches.
 

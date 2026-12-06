@@ -3,7 +3,7 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
-import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, officeLabels, projectChips, officeActivity, officePlan, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
+import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
   ({ id, name, online, os: 'linux', agentsRunning: 0, lastSeenMs: 1 });
@@ -138,14 +138,17 @@ describe('what a place and a desk say', () => {
     const agent = (id: string, state: OfficeAgent['state']): OfficeAgent => ({ id, name: id, state });
     const agents = [agent('a', 'idle'), agent('b', 'working'), agent('c', 'needs-you'), agent('d', 'finished'),
       agent('e', 'working'), agent('f', 'idle')];
-    const all = officeLabels(agents, 'all', 4);
+    const all = officeLabels(agents, 'busiest', 4);
     expect(all.shown.map((entry) => entry.id)).toEqual(['c', 'b', 'e', 'a']);
     expect(all.more).toBe(2);
-    expect(officeLabels(agents, 'all', 6)).toEqual({ shown: [agents[2], agents[1], agents[4], agents[0], agents[5], agents[3]], more: 0 });
+    expect(officeLabels(agents, 'busiest', 6)).toEqual({ shown: [agents[2], agents[1], agents[4], agents[0], agents[5], agents[3]], more: 0 });
     expect(officeLabels(agents, 'needs-you', 4).shown.map((entry) => entry.id)).toEqual(['c']);
     expect(officeLabels(agents, 'needs-you', 4).more).toBe(0);
     expect(officeLabels(agents, 'none')).toEqual({ shown: [], more: 0 });
-    expect(officeLabels(agents, 'all', 0)).toEqual({ shown: [], more: 6 });
+    // t-3116: All draws every desk's label in the same order, whatever the cap; a label mode saved before it ("all") stays the busiest four.
+    expect(officeLabels(agents, 'every', 4)).toEqual({ shown: [agents[2], agents[1], agents[4], agents[0], agents[5], agents[3]], more: 0 });
+    expect(['all', 'every', 'needs-you', 'none', 'busiest', null, 'x'].map(labelModeFrom)).toEqual(['busiest', 'every', 'needs-you', 'none', 'busiest', 'busiest', 'busiest']);
+    expect(officeLabels(agents, 'busiest', 0)).toEqual({ shown: [], more: 6 });
   });
 
   it('targets the first agent that needs you, on a live machine, floor by floor', () => {

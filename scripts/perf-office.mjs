@@ -30,6 +30,8 @@ try {
     if (!id) throw new Error('The approval fixture agent did not start');
     run(['agent', 'prompt', id, 'ask']);
   }
+  // AGORA_PERF_LABELS=<busiest|every|needs-you|none>: the floor's Labels choice (t-3116; a base before t-3116 knows "all" for its cap).
+  if (process.env.AGORA_PERF_LABELS) await page.addInitScript((mode) => localStorage.setItem('agora.office.labels', mode), process.env.AGORA_PERF_LABELS);
   // Every animation frame callback timed, and long tasks counted, from the first script on the page.
   await page.addInitScript(() => {
     const w = window;

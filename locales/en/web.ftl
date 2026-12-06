@@ -3341,6 +3341,7 @@ office-waiting-for = Waiting { $time }
 # t-2951: the floor's Labels control, and the "+N" for the names it leaves out (it opens Places).
 office-labels = Labels
 office-labels-all = All
+office-labels-busiest = Busiest { $count }
 office-labels-none = None
 office-labels-more = { $count ->
     [one] One more agent: show it in Places

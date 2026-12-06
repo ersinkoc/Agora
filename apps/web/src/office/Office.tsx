@@ -10,7 +10,7 @@ import { visible } from '../net/hidden';
 import { boardKey as projectBoardKey, messageFor, type ApprovalModel } from '../net/view';
 import { agoShort } from '../net/time';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
-import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts } from './model';
+import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
@@ -43,12 +43,15 @@ function BoardTag({ point, tasks, onOpen }: { point: string; tasks: OfficeFloor[
 }
 
 // `chip`: the place's "N need you" chip says that count, so the tally leaves it out (one count per agent, t-2951).
-function Tally({ counts, chip }: { counts: StateCounts; chip?: boolean }) {
+// `words`: a campus with room for them (TALLY_WORDS_LIMIT buildings or fewer, t-3116) writes "2 working" after a mark, not a bare 2.
+const TALLY_WORDS_LIMIT = 4;
+function Tally({ counts, chip, words }: { counts: StateCounts; chip?: boolean; words?: boolean }) {
   const parts = [['needs-you', chip ? 0 : counts.needsYou], ['working', counts.working], ['idle', counts.resting]] as const;
-  return <span className="office-tally">
+  return <span className="office-tally" data-words={words ? '' : undefined}>
     {parts.filter(([, count]) => count > 0).map(([state, count]) => (
       <span key={state} className={`state state--${state}`} title={t(`office-tally-${state}`, { count })}>
-        <Mark state={state} /><span aria-hidden="true">{count}</span><span className="sr-only">{t(`office-tally-${state}`, { count })}</span>
+        <Mark state={state} /><span aria-hidden="true">{words && state !== 'needs-you' ? t(`office-campus-${state}`, { count }) : count}</span>
+        <span className="sr-only">{t(`office-tally-${state}`, { count })}</span>
       </span>
     ))}
   </span>;
@@ -115,7 +118,7 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
   const [fullscreen, setFullscreen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [labelMode, setLabelMode] = useState<LabelMode>(() => {
-    try { const saved = localStorage.getItem('agora.office.labels'); return saved === 'needs-you' || saved === 'none' ? saved : 'all'; } catch { return 'all'; }
+    try { return labelModeFrom(localStorage.getItem('agora.office.labels')); } catch { return 'busiest'; }
   });
   const focusTimer = useRef<number | undefined>(undefined);
   const shell = useRef<HTMLDivElement>(null);
@@ -413,10 +416,11 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
                   const chips = projectChips(buildingProjects(entry));
                   const seen = lastSeen(entry);
                   const changed = lastChanges.get(entry.id);
+                  const words = sceneBuildings.length <= TALLY_WORDS_LIMIT;
                   return <Fragment key={entry.id}>
                     <button type="button" className="office-tag office-building-tag" data-point={officeKey(entry.id)} hidden
                       data-online={entry.online} data-changed={changed !== undefined && now - changed < 60_000 ? 'true' : undefined}
-                      data-sig={JSON.stringify([entry.online, counts, chips, seen, changed ?? 0])}
+                      data-sig={JSON.stringify([entry.online, counts, chips, seen, changed ?? 0, words])}
                       onClick={() => enterMachine(entry, scopedCampus)}>
                       <span className="office-dot" data-online={entry.online} aria-hidden="true" />
                       <span className="office-building-body">
@@ -433,7 +437,7 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
                         {!entry.online && <small className="office-tag-note office-offline-note">
                           {chips.shown.length ? t('machine-offline') : t('office-offline-agents', { count: counts.total })}{seen && <> · {seen}</>}</small>}
                       </span>
-                      {entry.online && <Tally counts={counts} chip={counts.needsYou > 0} />}
+                      {entry.online && <Tally counts={counts} chip={counts.needsYou > 0} words={words} />}
                     </button>
                     {entry.online && <NeedsYouChip point={officeKey(entry.id)} count={counts.needsYou} onFocus={() => focusNeedsYou(entry)} />}
                   </Fragment>;
@@ -513,7 +517,8 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
               {floor && !walking && !route && <label className="office-label-mode">
                 <span>{t('office-labels')}</span>
                 <select aria-label={t('office-labels')} value={labelMode} onChange={(event) => setLabelMode(event.target.value as LabelMode)}>
-                  <option value="all">{t('office-labels-all')}</option>
+                  <option value="busiest">{t('office-labels-busiest', { count: LABEL_LIMIT })}</option>
+                  <option value="every">{t('office-labels-all')}</option>
                   <option value="needs-you">{t('state-needs-you')}</option>
                   <option value="none">{t('office-labels-none')}</option>
                 </select>

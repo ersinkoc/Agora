@@ -217,13 +217,21 @@ export function buildingProjects(building: OfficeBuilding): BuildingProject[] {
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
-/** Which desk labels a floor shows: needs you first, then working, then the rest; a cap keeps a full floor readable and says how many
- *  labels it left out. The Labels control picks all of them, only the agents that need you, or none (the rail still lists everyone). */
-export type LabelMode = 'all' | 'needs-you' | 'none';
+/** Which desk labels a floor shows: needs you first, then working, then the rest. The Labels control picks the busiest four (the
+ *  default: a cap keeps a full floor readable and says how many labels it left out), every desk's (t-3116: a floor draws at most
+ *  DESK_LIMIT desks, so "All" is bounded too), only the agents that need you (capped like the busiest), or none (the rail still lists
+ *  everyone). */
+export type LabelMode = 'busiest' | 'every' | 'needs-you' | 'none';
 export const LABEL_LIMIT = 4;
+
+/** The Labels control's saved choice. Before t-3116 the capped mode was saved as "all", so that word still means the busiest four. */
+export function labelModeFrom(saved: string | null): LabelMode {
+  return saved === 'every' || saved === 'needs-you' || saved === 'none' ? saved : 'busiest';
+}
 
 export function officeLabels(agents: readonly OfficeAgent[], mode: LabelMode, limit = LABEL_LIMIT): { shown: OfficeAgent[]; more: number } {
   if (mode === 'none') return { shown: [], more: 0 };
+  if (mode === 'every') limit = agents.length;
   const eligible = mode === 'needs-you' ? agents.filter((agent) => agent.state === 'needs-you') : agents;
   const rank = (agent: OfficeAgent) => agent.state === 'needs-you' ? 0 : agent.state === 'working' ? 1 : agent.state === 'idle' ? 2 : 3;
   const sorted = [...eligible].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
