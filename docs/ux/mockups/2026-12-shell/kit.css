@@ -66,7 +66,7 @@
   .box th { color: var(--text-muted); font-weight: 600; font-size: var(--text-12); border-top: 0; }
 
   /* ---- the kit as drawn here: chip, badge, card, row, button, empty state ---- */
-  svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
   .btn { height: 30px; padding: 0 var(--space-3); border-radius: var(--radius-s); border: 1px solid var(--border-strong); background: var(--surface-1); color: var(--text); font: inherit; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   .btn--primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
   .btn--ghost { border-color: transparent; background: transparent; }
@@ -211,3 +211,17 @@
   .ptabs a[aria-current] { color: var(--accent); font-weight: 600; }
   .ptabs .dot { position: absolute; top: 8px; inset-inline-start: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 11px; font-weight: 700; display: grid; place-items: center; color: var(--surface-0); background: var(--state-needs-you); }
   .phones { display: flex; gap: var(--space-6); flex-wrap: wrap; }
+
+  /* States (t-3703): empty-state illustrations, skeletons, offline, motion notes */
+  .empty { display: grid; justify-items: center; text-align: center; gap: var(--space-2); padding: 72px var(--space-4); }
+  .empty h3 { margin: var(--space-2) 0 0; font-size: var(--text-16); }
+  .empty p { margin: 0; color: var(--text-muted); max-width: 420px; }
+  .ill { width: 120px; height: 90px; color: var(--text-muted); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .ill .acc { stroke: var(--accent); }
+  .ill .soft { stroke: var(--border); }
+  .skel { height: 10px; border-radius: 999px; background: var(--surface-2); }
+  .skel--w60 { width: 60%; } .skel--w40 { width: 40%; } .skel--w80 { width: 80%; }
+  .stale { opacity: .55; }
+  .mnote { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px dashed var(--border); border-radius: var(--radius-s); color: var(--text-muted); font-size: var(--text-12); }
+  .chip-off { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-muted); font-size: var(--text-12); white-space: nowrap; }
+  .codechip { font: var(--text-12) var(--font-mono); padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); }

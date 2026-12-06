@@ -39,12 +39,14 @@
     <div class="box"><table>
       <tr><th>Rule today</th><th>This layout</th><th></th></tr>
       <tr><td>Navigation at most two levels (project → agent)</td><td>Kept as place → item: the icon bar picks a place, the second area picks an item (an agent, a project's board, a conversation, a settings section), the main area shows it.</td><td><span class="badge b-finished"><i></i>Keeps</span></td></tr>
-      <tr><td>Machines are a filter, not a level</td><td>Kept: Machines is one of Agents' four tabs (a grouping of the same list) and a filter elsewhere, never a level of its own.</td><td><span class="badge b-finished"><i></i>Keeps</span></td></tr>
+      <tr><td>Machines are a filter, not a level</td><td><b>Changes:</b> Machines is a place (one row per machine: its details and what runs there), still two levels (place → machine); elsewhere a machine stays a filter and one of Agents' four tabs.</td><td><span class="badge b-needs"><i></i>Changes</span></td></tr>
       <tr><td>At most two visible side panels</td><td>Kept in number: the icon bar (a bar, not a panel) and the second area. The right rail and the right-side panels go.</td><td><span class="badge b-finished"><i></i>Keeps</span></td></tr>
       <tr><td>At most one primary action per screen</td><td>Kept: each second area has at most one (Start an agent, Add task); Home's top request has Allow.</td><td><span class="badge b-finished"><i></i>Keeps</span></td></tr>
       <tr><td>Glance (Home) is the attention strip and the fleet, nothing else</td><td><b>Changes:</b> Home's main area stays the requests and the fleet, but the icon bar and a second area sit beside it on every place.</td><td><span class="badge b-needs"><i></i>Changes</span></td></tr>
+      <tr><td>The hub is invisible ("Your Agora")</td><td><b>Changes</b> (the maintainer's wish): the Machines place shows each machine's role, <b>Hub</b>, <b>Standby</b> (takes over if the hub stops) or <b>Machine</b>; "Your Agora" stays the name of the whole.</td><td><span class="badge b-needs"><i></i>Changes</span></td></tr>
+      <tr><td>The status line counts agents and what needs you</td><td><b>Changes:</b> the status bar shows live facts only (machines online, a plan near its limit, work in progress), each opening its place; the icon bar has the counts. Plugin segments as before (ADR-0114 C3).</td><td><span class="badge b-needs"><i></i>Changes</span></td></tr>
       <tr><td>The attention strip lists everything that needs you</td><td><b>Changes in form:</b> the Needs you place holds the requests; Home shows the oldest as one card; every other surface shows a count or a dot.</td><td><span class="badge b-needs"><i></i>Changes</span></td></tr>
-    </table><p class="muted small" style="margin:0">Two rows change, so the build waits for a Proposed ADR-0024 amendment, drafted after the maintainer has seen this page.</p></div>
+    </table><p class="muted small" style="margin:0">These changes are <a href="../../../adr/0024-simplicity-and-visual-quality.md">ADR-0024 Amendment A</a> (accepted by the maintainer, 2026-12-07); the build is pushed after the 0.3.58 tag, one place per slice.</p></div>
   </section>
 
   <section class="sec">
@@ -65,7 +67,7 @@
     <h4>Usage</h4>
     <div class="pair"><div class="today"><h3>(c) Where Usage and plan limits live</h3><span class="n">Today: two places, two names</span><ol><li>Usage: the right rail's gauge, shown only when there is data</li><li>Plan limits: a project row's hidden "…" → Plan limits…</li><li>The view says "route" and shows agents by id</li></ol></div><div class="frames" data-frame="usage"></div></div>
     <h4>Office</h4><div class="frames" data-frame="office"></div>
-    <h4>Settings</h4><div class="frames" data-frame="settings"></div><div class="frames" data-frame="settingsSignin"></div>
+    <h4>Settings</h4><div class="frames" data-frame="settings"></div><div class="frames" data-frame="settingsSignin"></div><div class="frames" data-frame="settingsAppearance"></div><div class="frames" data-frame="settingsDevices"></div>
     <h4>Start an agent</h4>
     <div class="pair"><div class="today"><h3>(d) Start an agent</h3><span class="n">Today: an icon-only + in the agent list</span><ol><li>The + beside "Agents" (name on hover), a project row's + on hover, or the palette</li><li>The Start window: machine, folder, kind, Start</li></ol></div><div class="frames" data-frame="start"></div></div>
   </section>
@@ -75,10 +77,23 @@
     <p>A phone has no room for the icon bar and the second area side by side: its bottom bar holds the first places, More holds the
       rest in the same order, and a place opens as its second area (a list) and then its main area (a screen).</p>
     <div class="phones" data-frame="phone"></div>
+    <h4>Needs you, Agents and Board on the phone</h4>
+    <div class="phones" data-frame="phoneNeeds"></div><div class="phones" data-frame="phoneAgents"></div><div class="phones" data-frame="phoneBoard"></div>
   </section>
 
   <section class="sec">
-    <h2>3. The three top fixes, before and after</h2>
+    <h2>3. Empty, loading and offline</h2>
+    <p>Each empty place says what it is for and offers the one next step; a line drawing in the icons' style, never a raster. Loading shows
+      the shape of what comes, and an unreachable Agora never hides what was there: it greys it and says since when.</p>
+    <h4>First run: no machine yet</h4><div class="frames" data-frame="homeFirstRun"></div>
+    <h4>Nothing needs you</h4><div class="frames" data-frame="needsEmpty"></div>
+    <h4>A project with no tasks</h4><div class="frames" data-frame="boardEmpty"></div>
+    <h4>Loading</h4><div class="frames" data-frame="loading"></div>
+    <h4>Your Agora is unreachable</h4><div class="frames" data-frame="offline"></div>
+  </section>
+
+  <section class="sec">
+    <h2>4. The three top fixes, before and after</h2>
     <p>Before is today's shape, redrawn with the same tokens; after is the proposal.</p>
     <h4>One home for a request</h4><div class="ba" data-frame="fixNeeds"></div>
     <h4>Usage as one place (accounts and projects)</h4><div class="ba" data-frame="fixUsage"></div>
@@ -184,6 +199,40 @@ const FRAMES = {
     ${FLEET.slice(1, 6).map(agentCard).join('')}</main>
     <nav class="ptabs" aria-label="Places"><a aria-current="page">${I('home')}Home</a><a><span class="dot">3</span>${I('bell')}Needs you</a><a>${I('agents')}Agents</a><a>${I('board')}Board</a><a>${I('more')}More</a></nav></div>`,
 
+  homeFirstRun: () => shell('Home', sideHead('Home') + grp('Projects') + `<div class="list"><div class="li"><span class="two"><span>None yet</span></span></div></div>`,
+    `<div class="empty">${ILL.machine}<h3>Connect your first machine</h3><p>A machine runs your agents. It shows here as soon as it joins.</p>
+      <div class="card" style="text-align:start;gap:10px;width:640px;margin-top:var(--space-3)"><div class="row"><span class="tag">1</span><span class="grow small muted">On the machine where Agora started</span><span class="codechip">agora hub code</span></div>
+      <div class="row"><span class="tag">2</span><span class="grow small muted">On the machine to add</span><span class="codechip">agora node enroll --hub wss://… --code XXXX-XXXX</span></div></div>
+      <span class="btn btn--primary" style="margin-top:var(--space-3)">${I('plus')}Allow a new machine to join</span><span class="mnote">Motion: none; the machine's row slides in when it joins</span></div>`),
+
+  needsEmpty: () => shell('Needs you', sideHead('Needs you') + `<div class="list"><div class="li"><span class="two"><span>Nothing waiting</span></span></div></div>`,
+    `<div class="empty">${ILL.calm}<h3>All calm. Nothing needs you.</h3><p>A request shows here the moment an agent asks.</p><span class="mnote">Motion: a new request arrives with one gentle pulse of the icon bar's count, never a loop</span></div>`),
+
+  boardEmpty: () => shell('Board', sideHead('Board', `<span class="btn btn--primary btn--sm">${I('plus')}Add task</span>`) + grp('Projects') + `<div class="list">${[...PROJECTS, 'mobile-app'].map((p, i) => `<div class="li" ${p === 'mobile-app' ? 'aria-current="true"' : ''}>${I('folder')}<span class="two"><b>${p}</b><span>${[12, 6, 4, 3, 0][i]} tasks</span></span></div>`).join('')}</div>`,
+    `<div class="ptitle"><h3>mobile-app</h3><span class="muted">no tasks</span></div><div class="empty" style="padding-top:40px">${ILL.board}<h3>No tasks yet</h3><p>Add one above, or let the project's leader add them.</p></div>`),
+
+  loading: () => shell('Agents', sideHead('Agents', `<span class="btn btn--primary btn--sm">${I('plus')}Start</span>`) + `<div class="stabs">${['Machines', 'Projects', 'Agents', 'States'].map((x, i) => `<span ${i === 1 ? 'aria-current="true"' : ''}>${x}</span>`).join('')}</div><div class="list" style="gap:14px;padding:12px">${[80, 60, 80, 40, 60, 80].map((w) => `<div style="display:grid;gap:6px"><div class="skel skel--w${w}"></div><div class="skel skel--w40" style="opacity:.6"></div></div>`).join('')}</div>`,
+    `<div class="card" style="gap:12px;padding:20px">${[60, 80, 40, 80, 60].map((w) => `<div class="skel skel--w${w}"></div>`).join('')}</div><span class="mnote">Motion: the skeleton shimmers once a second; a still grey under reduced motion. Shown only after 300 ms, so a fast load never flashes it</span>`),
+
+  offline: () => shell('Agents', `<div class="stale">${agentsSide('Projects', 'sky')}</div>`, `<div class="stale">${agentHead('sky', 'laptop · shop-api')}</div><div class="card" style="gap:6px"><div class="row">${ILL.offline.replace('class="ill"', 'class="ill" style="width:64px;height:48px"')}<span class="grow"><b>Not connected to your Agora</b><div class="muted small">The agents keep running on their machines. What you see is as of 12:04.</div></span><span class="btn">Retry</span></div></div><div class="term stale">${TERM}</div>`),
+
+  phoneNeeds: () => pshell('Needs you', 'Needs you', `${['amber', 'rose', 'amber2'].map((k, i) => ask(k, ['wants to change a file', 'wants to run a command', 'wants to open a web address'][i], ['Edit src/auth.rs · +12 −3', 'npm run migrate', 'https://registry.npmjs.org'][i], ['laptop', 'studio-mac', 'studio-mac'][i], ['8 min', '3 min', '1 min'][i] + ' ago', i === 0)).join('')}`),
+
+  phoneAgents: () => pshell('Agents', 'Agents', `<div class="stabs" style="margin:0">${['Machines', 'Projects', 'Agents', 'States'].map((x, i) => `<span ${i === 1 ? 'aria-current="true"' : ''}>${x}</span>`).join('')}</div><span class="field filter" style="margin:0">${I('search')}Filter</span><div class="list" style="padding:0">${PROJECTS.slice(0, 2).map((p) => { const a = FLEET.filter((x) => x[4] === p); return grp(`${I('folder')}${p}`, a.length) + a.map((x) => agentLi(x, false, `${x[2]} · ${x[3]}`)).join(''); }).join('')}</div>`),
+
+  phoneBoard: () => pshell('Board', 'Board', `<div class="row"><b class="grow">shop-api</b><span class="btn btn--sm">${I('plus')}Add task</span></div><div class="stabs" style="margin:0;grid-template-columns:repeat(4,1fr)">${['Backlog 4', 'Doing 4', 'Review 2', 'Done 2'].map((x, i) => `<span ${i === 1 ? 'aria-current="true"' : ''}>${x}</span>`).join('')}</div>
+    ${[['Port the parser to the new API', 'sky'], ['Fix the flaky checkout test', 'teal'], ['Move sessions to cookies', 'amber'], ['Profile the order list', 'violet2']].map(([t, h]) => `<div class="card" style="gap:8px"><b>${t}</b><span class="row small">${av(h)}${nm(h)}<span class="muted" style="margin-inline-start:auto">${I('term')}</span></span></div>`).join('')}`),
+
+  settingsAppearance: () => shell('Settings', setSide('Appearance'), `<div class="ptitle shead"><h3>Appearance</h3><span class="muted small">How this window looks. Kept in this browser unless you keep themes on your devices.</span></div><div class="set card">
+    <div class="setrow"><span class="grow"><b>Theme</b><div class="muted small">System follows your computer</div></span><div class="seg"><span aria-checked="true">System</span><span>Dark</span><span>Light</span></div><span class="btn">Choose a theme…</span><span class="btn btn--ghost">Edit theme</span></div>
+    <div class="setrow"><span class="grow"><b>Language</b></span><div class="seg"><span aria-checked="true">Browser default</span><span>English</span><span>Türkçe</span></div></div>
+    <div class="setrow"><span class="grow"><b>Keep my themes the same on my devices</b><div class="muted small">Your themes, packs and choice, through your Agora</div></span><span class="toggle"></span></div></div>`),
+
+  settingsDevices: () => shell('Settings', setSide('Devices and trust'), `<div class="ptitle shead"><h3>Devices and trust</h3><span class="muted small">This browser, and the other devices that may act for you.</span></div>
+    <div class="set card"><div class="setrow"><span class="grow"><b>This device</b><div class="muted small">Firefox on Linux · fingerprint <code>91c2-9a46-6de1-76e1</code></div></span><span class="badge b-finished"><i></i>Trusted on 3 of 4 machines</span></div>
+    <div class="setrow"><span class="grow"><b>Not trusted yet on win-desk</b><div class="muted small">Another device of yours can approve this one</div></span><span class="btn">Ask another device to approve</span></div></div>
+    <h4 style="margin:var(--space-2) 0 0">Your other devices</h4><div class="card" style="gap:2px">${[['Chrome on macOS', 'used 2 days ago', 'Trusted on 4 machines', 'b-finished'], ['Terminal client on build-server', 'used 1 hour ago', 'Trusted on 4 machines', 'b-finished'], ['Safari on iOS', 'asked 5 min ago', 'Waiting for your approval', 'b-needs']].map(([n, m, b, c]) => `<div class="li">${I('machine')}<span class="two"><b>${n}</b><span>${m}</span></span><span class="badge ${c}"><i></i>${b}</span>${c === 'b-needs' ? '<span class="btn btn--sm btn--primary">Review</span>' : '<span class="btn btn--sm btn--ghost">Remove</span>'}</div>`).join('')}</div>`),
+
   fixNeeds: () => `<div><p class="flabel">Before: the same request in six places at once</p><div class="card" style="gap:8px">
       <div class="grid3"><div class="card" style="background:var(--tint-needs)"><b style="font-size:var(--text-20)">1</b><span class="small" style="color:var(--state-needs-you)">Needs you</span></div><div class="card"><b style="font-size:var(--text-20)">2</b><span class="small muted">Working</span></div><div class="card"><b style="font-size:var(--text-20)">2</b><span class="small muted">Finished</span></div></div>
       ${ask('amber', 'wants to change a file', 'Edit src/auth.rs · +12 −3', 'laptop', '8 min ago')}
@@ -216,6 +265,7 @@ const FRAMES = {
       <div class="row"><span class="btn">${I('hand')}Hand on…</span><span class="small muted">or "Needs a hub update to hand on here" in place of the button</span></div></div></div>`,
 };
 
+Object.assign(CRUMBS, { homeFirstRun: ['Home'], needsEmpty: ['Needs you'], boardEmpty: ['Board', 'mobile-app'], loading: ['Agents'], offline: ['Agents', 'shop-api', 'claude · sky'], settingsAppearance: ['Settings', 'Appearance'], settingsDevices: ['Settings', 'Devices and trust'] });
 boot();
 </script>
 </body>
