@@ -398,6 +398,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **ADR-0155 slice 3: a stored shared board's team is swept only once the board is loaded** (t-2931 slice 3c, 2026-12-06). The hub
   unbinds a run that ended on live facts for the boards it holds in memory; a board kept only in the store keeps a binding to an ended
   run until it is loaded and the agent's next fact comes. Sweep a board's team against the view when `restore_board` loads it.
+- **The leader's grant end to end through a real hub** (t-2128, agora-ac's review of S5a and S5b, 2026-12-06): no test yet drives
+  `agora team grant` through a running hub to the leader's node (the grant in force, `task_give` listed to the leader, a give
+  delivered, `end` → no longer listed). Done means a section in `scripts/e2e-team.mjs`, whose harness then needs a terminal key the
+  leader's machine trusts as one of the owner's devices.
 - **`agora team`: the end-to-end test against the real writer** (t-2158, d29032ff8, 2026-12-05). The CLI sends TeamRoleSet and
   TeamUnbind with an empty target node (`writer_target()` in `crates/agora/src/teamcmd.rs`), so the hub has to route them to the
   writer itself (agent-188's hub slice of t-2125). Its tests stop at the `team.v1` fence. When that hub slice is on main: update the

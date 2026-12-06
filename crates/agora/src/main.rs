@@ -204,6 +204,7 @@ mod supervise;
 mod tailscale;
 mod takeovercmd;
 mod teamcmd;
+mod teamgrant;
 mod themecmd;
 mod trustcli;
 mod tuicmd;
@@ -424,6 +425,11 @@ pub(crate) struct Opts {
     share: Option<String>,
     routes: Vec<String>,
     no_routes: bool,
+    /// ADR-0155 slice 2 (t-2128 S5b): `agora team grant PROJECT_ID [--hours N] [--actions LIST] [--include-skip-permissions]`
+    /// ([`teamgrant`]).
+    hours: Option<u64>,
+    actions: Option<String>,
+    include_skip_permissions: bool,
     untrust: bool,
     positional: Vec<String>,
 }
@@ -536,6 +542,9 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--share" => o.share = Some(it.next()?.clone()),
             "--route" => o.routes.push(it.next()?.clone()),
             "--no-routes" => o.no_routes = true,
+            "--hours" => o.hours = Some(parse_uint(it.next()?)?),
+            "--actions" => o.actions = Some(it.next()?.clone()),
+            "--include-skip-permissions" => o.include_skip_permissions = true,
             s if s.starts_with("--") => return None,
             _ => o.positional.push(a.clone()),
         }
@@ -707,6 +716,8 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["team", op @ ("show" | "lead" | "role" | "unbind")] => {
             Box::new(move |say, o| teamcmd::team(say, o, op))
         }
+        // ADR-0155 slice 2 (t-2128 S5b): the owner's grant to the project's leader, signed by this machine's terminal key.
+        ["team", "grant"] => Box::new(teamgrant::grant),
         // ADR-0156 slice 1 (t-2286): the owner's quota groups and a project's quota settings, signed by this machine's terminal key.
         ["quota", word @ ("group" | "project")] => {
             Box::new(move |say, o| quotacmd::quota(say, o, word))

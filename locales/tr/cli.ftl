@@ -61,6 +61,7 @@ cli-usage =
       agora hub releases add SÜRÜM [--channel stable|preview] [--release-url URL] [--release-key DOSYA] | list | remove SÜRÜM [--hub-dir DİZİN]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
       agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]
+      agora team grant PROJECT_ID [--hours N] [--actions create,give,take_back_stale] [--include-skip-permissions] | grant PROJECT_ID end [--hub-dir DIR]
       agora quota project PROJECT_ID [--share on|off [--route ROUTE]... [--no-routes]] | group set MACHINE KIND GROUP [--account ID] | group clear MACHINE KIND [--account ID] [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace]
@@ -1385,3 +1386,12 @@ cli-quota-project-signed = { $device } cihazı ayarladı.
 cli-quota-project-never-set = Bunu henüz kimse ayarlamadı.
 cli-quota-project-disclosure = Bundan sonra bu projenin ajanları ve projenin her üyesi, makinelerinin her birinin planının ne kadarının kullanıldığını görür; diğer projelerinizin o makinelerdeki kullanımı da buna dahildir. Her makine yalnızca kendi quota.share_to_projects ayarı açıksa paylaşır.
 cli-quota-machine-not-sharing = { $machine } grubu almadı: bağlı değil ya da plan limitlerini projelerle paylaşmıyor (kendi quota.share_to_projects ayarı kapalı). Hiçbir şey değiştirilmedi.
+
+# ADR-0155 slice 2 (t-2128 S5b): `agora team grant`, the owner's grant to a project's leader. Needs a native read.
+cli-team-grant-done = { $agent }, { $project } projesinde { $hours } saat boyunca görev verebilir (takım sürümü { $version }).
+cli-team-grant-ended = { $project } projesinin lideri artık görev veremez (takım sürümü { $version }).
+cli-team-grant-no-leader = { $project } projesinde şu an çalışan bir lider yok, bu yüzden bu izin verilecek kimse yok. `agora team lead PROJECT_ID MACHINE/AGENT_ID` ile bir lider seçin ve lider yeniden başladıktan sonra izni yeniden verin.
+cli-team-grant-bad-hours = Liderin izni 1 ile 24 saat arası sürer.
+cli-team-grant-bad-actions = { $actions } bir liderin yapabilecekleri listesi değil. create, give ve take_back_stale kullanın, virgülle ayırarak.
+cli-team-grant-no-key = Bu makinenin terminal anahtarı yok (tui-device.p8). Bu makineden sahip olarak bir kez `agora tui` ile oturum açın, sonra yeniden deneyin.
+cli-team-grant-skip-disclosure = Lider, sizin onayınızı sormadan çalışan ajanlara da görev verebilir.

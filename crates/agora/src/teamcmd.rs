@@ -100,7 +100,7 @@ fn writer_target(_team: Option<&v1::ProjectTeam>) -> String {
 }
 
 /// The running hub, as its owner (the hub folder's owner token, as `agora pair` reads it).
-fn connect(say: &Say, o: &Opts) -> Result<Session, ExitCode> {
+pub(crate) fn connect(say: &Say, o: &Opts) -> Result<Session, ExitCode> {
     let dir = hub_dir(o);
     let file = |name: &str, max: u64| {
         agora_platform::read_small_regular_file_no_follow(&dir.join(name), max)
@@ -134,7 +134,7 @@ fn reason(e: &ClientError) -> &'static str {
 }
 
 /// The hub's first snapshot (its `Welcome`, which says what it supports, comes before it).
-fn first_snapshot(session: &mut Session) -> Option<v1::Snapshot> {
+pub(crate) fn first_snapshot(session: &mut Session) -> Option<v1::Snapshot> {
     let start = Instant::now();
     loop {
         let left = WAIT.checked_sub(start.elapsed())?;
@@ -241,7 +241,7 @@ pub(crate) fn team(say: &Say, o: &Opts, op: &str) -> ExitCode {
 
 /// The sentence for a writer's refusal of a team change (the node's or the hub's writer), by its stable code and field, as the window
 /// words it; `None` for a code the CLI words like any other.
-fn refusal(e: &v1::ErrorInfo) -> Option<&'static str> {
+pub(crate) fn refusal(e: &v1::ErrorInfo) -> Option<&'static str> {
     let field = match e.params.get("field").and_then(|v| v.value.as_ref()) {
         Some(Value::Str(field)) => field.as_str(),
         _ => "",

@@ -61,6 +61,7 @@ cli-usage =
       agora hub releases add VERSION [--channel stable|preview] [--release-url URL] [--release-key FILE] | list | remove VERSION [--hub-dir DIR]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
       agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]
+      agora team grant PROJECT_ID [--hours N] [--actions create,give,take_back_stale] [--include-skip-permissions] | grant PROJECT_ID end [--hub-dir DIR]
       agora quota project PROJECT_ID [--share on|off [--route ROUTE]... [--no-routes]] | group set MACHINE KIND GROUP [--account ID] | group clear MACHINE KIND [--account ID] [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint FP]... [--include-others] [--replace]
@@ -1407,3 +1408,12 @@ cli-quota-project-signed = Set by device { $device }.
 cli-quota-project-never-set = Nobody has set this yet.
 cli-quota-project-disclosure = From now on this project's agents, and every member of this project, see how much of each of its machines' plans is used, including use by your other projects on those machines. Each machine shares only if its own quota.share_to_projects is on.
 cli-quota-machine-not-sharing = { $machine } did not take the group: it is not connected, or it does not share plan limits with projects (its own quota.share_to_projects setting is off). Nothing was changed.
+
+# ADR-0155 slice 2 (t-2128 S5b): `agora team grant`, the owner's grant to a project's leader.
+cli-team-grant-done = { $agent } may give tasks in { $project } for { $hours } hours (team version { $version }).
+cli-team-grant-ended = The leader of { $project } may no longer give tasks (team version { $version }).
+cli-team-grant-no-leader = { $project } has no leader running now, so there is nobody to give this to. Choose one with `agora team lead PROJECT_ID MACHINE/AGENT_ID`, and give it again after a leader restarts.
+cli-team-grant-bad-hours = The leader's permission lasts 1 to 24 hours.
+cli-team-grant-bad-actions = { $actions } is not a list of what a leader may do. Use create, give and take_back_stale, separated by commas.
+cli-team-grant-no-key = This machine has no terminal key (tui-device.p8). Sign in once with `agora tui` from this machine as the owner, then try again.
+cli-team-grant-skip-disclosure = The leader may also give tasks to agents that act without asking for your OK.

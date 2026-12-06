@@ -54,6 +54,21 @@ Every change carries the team version it read. If the team changed in between (i
 change is refused with its error code and nothing is changed. Run `agora team show` and try again. A change is never retried by
 itself.
 
+## Let the leader give tasks
+
+```
+agora team grant github.com/acme/shop#9f1c2d
+agora team grant github.com/acme/shop#9f1c2d --hours 8 --actions create,give,take_back_stale
+agora team grant github.com/acme/shop#9f1c2d end
+```
+
+- A leader gives nothing until the owner lets it. `grant` gives the project's current leader, while it runs under its run now, the
+  right to give open tasks of the project to its agents (`task_give`) and to create tasks, for 4 hours (`--hours`, at most 24).
+  `--actions` chooses what it may do; `--include-skip-permissions` also lets it give to agents that act without asking.
+- It is signed with this machine's terminal key, which must be one of your own devices on the leader's machine; that machine checks it,
+  and its own `team.leader_give` policy says whether it takes a leader's gives at all.
+- A new leader, a restart of the leader, or `end` ends it. Give it again after a leader restarts.
+
 ## Exit codes
 
 | Code | Meaning |
