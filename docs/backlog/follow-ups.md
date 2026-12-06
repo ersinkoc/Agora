@@ -468,6 +468,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **`agora-hub`'s `server::replica::tests::standbys_are_one_per_machine_and_four_in_all`** (agent-197, 2026-12-06, blackview, load
+  ~14): it failed once in a full `cargo test -p agora-hub` with `left: (2, 12) right: (2, 11)` at `replica/tests.rs:191`
+  (`welcome_of`): a frame of kind 12 came before the expected `REPLICA_WELCOME` (11). It passed 3 of 3 alone. It looks like ordering
+  under load, not the state-time change it was gating (10e8c1171 touches no replica code). Fix with a proof: let the test skip or
+  wait past frames sent before the welcome, if the protocol allows them.
 - **`agora-node`'s `git::tests::a_capped_read_keeps_only_that_much_output_and_still_reports_real_failures` needs a git checkout**
   (t-3219, 2026-12-06): it runs `git log` in its own crate folder, so in a `git archive` export it fails with `NotARepository`. It passes
   in a checkout. Make it use a repository of its own (as the other git tests do), so an export's gate is green.
