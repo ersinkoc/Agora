@@ -76,7 +76,9 @@ The maintainer's rule: one line of history, no review queue.
     folder carries every local commit in it.
   - Other agents' uncommitted files block `git pull --rebase`: sync with `git fetch && git merge --ff-only origin/main` before you commit,
     then commit and push at once.
-  - Builds share the folder's `target/`, so cargo runs one at a time on a machine by itself.
+  - Builds share the folder's `target/`, so cargo runs one at a time on a machine by itself. On blackview, at most two cargo runs may go
+    at once (the maintainer, 2026-12-07): each one in its own target directory, `nice 19`, `ionice -c3`, `-j4`. The shared `target/`
+    still takes one run at a time, and a benchmark or performance window still runs alone.
 - **No open issues.** The plan is `docs/backlog/roadmap.md`; leftovers, suspected bugs and flaky tests go in
   `docs/backlog/follow-ups.md`, and an item is removed in the commit that fixes it.
 - **Each machine does its share; agent-113 coordinates (the maintainer, 2026-12-03).** blackview is the main machine and takes most
