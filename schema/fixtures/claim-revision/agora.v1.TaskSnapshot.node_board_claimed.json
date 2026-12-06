@@ -1,0 +1,8 @@
+{
+  "taskId": "t-7",
+  "projectId": "project-fixture",
+  "title": "write the parser",
+  "claimedByAgentId": "node-fixture/agent-1",
+  "localBoardNodeId": "node-fixture",
+  "claimRevision": "12"
+}

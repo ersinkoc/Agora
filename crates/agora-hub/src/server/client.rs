@@ -623,6 +623,8 @@ fn fitted_window_snapshot(
         // ADR-0156 slice 3 (t-3205): carried from the hub board's build step (S8).
         checkpoint: None,
         last_transfer: None,
+        // ADR-0156 slice 3 (t-3205 S6b): a node board's only; the shared board's hand-on comes with S8.
+        claim_revision: 0,
     }) {
         let size = element_size(8, task.encoded_len());
         if size <= MAX_INLINE_ITEM && size <= remaining {
@@ -1229,6 +1231,8 @@ fn fit_local_boards(
                 // events), so nothing is blanked here.
                 checkpoint: row.checkpoint.clone(),
                 last_transfer: row.last_transfer.clone(),
+                // ADR-0156 slice 3 (t-3205 S6b): the card's claim revision, which a Take back or a hand-on names.
+                claim_revision: row.claim_revision,
                 ..Default::default()
             };
             let size = element_size(8, task.encoded_len());
@@ -2224,6 +2228,61 @@ mod local_board_snapshot_tests {
         overflow.clear();
         fit_local_boards(&elsewhere, 9, &mut room(), &mut snapshot, &mut overflow);
         assert!(card(&snapshot).is_none() && overflow.is_empty());
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S6b): a node board's card carries its claim revision in a window's snapshot, inline and as the board's
+    /// own row in the overflow, so a window can name it in a Take back or a hand-on; an open card's is 0.
+    #[test]
+    fn a_node_boards_card_carries_its_claim_revision() {
+        let mut view = View::default();
+        view.checkouts
+            .insert("a".into(), ("a".into(), "p".into(), "/project".into()));
+        for (seq, task, claimer, revision) in [(1, "t-1", "a/x", 12), (2, "t-2", "", 0)] {
+            view.apply(&v1::Event {
+                producer_id: "a".into(),
+                seq,
+                body: Some(Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                    project_id: "p".into(),
+                    revision: seq,
+                    task: Some(Task::Upsert(v1::LocalTaskBoardRow {
+                        task_id: task.into(),
+                        title: "Parser".into(),
+                        claimed_by_agent_id: claimer.into(),
+                        claim_revision: revision,
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            });
+        }
+        let revision = |snapshot: &v1::Snapshot, task: &str| {
+            snapshot
+                .tasks
+                .iter()
+                .find(|t| t.local_board_node_id == "a" && t.task_id == task)
+                .map(|t| t.claim_revision)
+        };
+        let owner = snapshot_of(&view, 9);
+        assert_eq!(
+            (revision(&owner, "t-1"), revision(&owner, "t-2")),
+            (Some(12), Some(0))
+        );
+        let granted =
+            crate::scope::Scope::from_view(["a/p".into()].into(), &view).filter_view(&view);
+        let mut snapshot = v1::Snapshot::default();
+        let mut overflow = Vec::new();
+        let mut room = usize::MAX;
+        fit_local_boards(&granted, 9, &mut room, &mut snapshot, &mut overflow);
+        assert_eq!(revision(&snapshot, "t-1"), Some(12));
+        let mut snapshot = v1::Snapshot::default();
+        overflow.clear();
+        fit_local_boards(&granted, 9, &mut 0, &mut snapshot, &mut overflow);
+        assert!(overflow.iter().any(|e| matches!(
+            e.body.as_ref(),
+            Some(Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged { task: Some(Task::Upsert(row)), .. }))
+            if row.task_id == "t-1" && row.claim_revision == 12
+        )));
     }
 
     /// t-2887: a kept legacy refresh goes only to a window that has not read past it and is like the window it was built for.

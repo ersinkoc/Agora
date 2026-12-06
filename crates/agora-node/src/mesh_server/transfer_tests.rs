@@ -385,9 +385,12 @@ fn a_take_back_ends_the_claim_at_its_revision_only() {
     let holder = AgentId::new("b");
     b.checkpoint(5);
     let given_at = b.revision();
+    // t-3205 S6b: the public row says the claim's revision while the card is claimed, which a window's Take back and hand-on name.
+    assert_eq!(last_row(&b.server, &b.task).claim_revision, given_at);
     let moved = b.transfer(6, given_at, &holder, 0xb1, Ok(())).unwrap();
     let revision = b.revision();
     assert_eq!(revision, moved.claim_revision);
+    assert_eq!(last_row(&b.server, &b.task).claim_revision, revision);
     let invalid = |f: &str| Some((ErrorCode::ProtocolInvalidMessage, f.to_owned()));
     assert_eq!(
         field(b.server.take_back_bound("p", &b.task, revision + 1)),
@@ -413,6 +416,7 @@ fn a_take_back_ends_the_claim_at_its_revision_only() {
     assert_eq!(b.owner(), None, "open again");
     let row = last_row(&b.server, &b.task);
     assert!(row.claimed_by_agent_id.is_empty() && row.anchor.is_none() && row.checkpoint.is_none());
+    assert_eq!(row.claim_revision, 0, "an open card has no claim revision");
     assert_eq!(
         row.last_transfer.map(|t| t.claim_revision),
         Some(moved.claim_revision),

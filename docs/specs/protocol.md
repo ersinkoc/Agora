@@ -3263,6 +3263,12 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   `task_checkpoint`, `task_complete` and `task_release` on the task are refused. Answered with an empty success, as the shared board's
   Take back is. A retry after it went through is refused: the card is open (`task_state`) or claimed again (`claim_revision`). A node of
   0.3.57 offers `task.transfer.v1` but refuses a Take back with `protocol.capability_missing` `task.take_back`.
+- **A node board's claim revision** (S6b, a schema step): `LocalTaskBoardRow.claim_revision` (11) and `TaskSnapshot.claim_revision`
+  (17), the claim's revision while the card is claimed, 0 when it is open, in Review or done, or was claimed before claim revisions
+  were kept (the same 0 a Take back or transfer refuses). The node fills it in every row it sends; the hub carries it into the
+  window's card, inline or as the board's own row in the overflow, where the row goes (no new blanking: it is a fencing number and
+  grants nothing); a hub or node of 0.3.57 leaves it 0. A window or the CLI names it in the owner's Take back and hand-on. The shared
+  board's card leaves it 0 (its hand-on comes with S8).
 - **The leader's `task_transfer`** (S7, a mesh tool, no new message): on a project whose tasks a node's own board writes, the leader
   the grant in force names may hand a claimed task on at its holder's checkpoint to another agent of the project on that node, while
   the grant holds `move_on_quota` (never a default action) and has not expired. The node checks the calling run is the grant's bound
@@ -3275,8 +3281,8 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   the grant ends before it is typed, it is dropped and the task given back, open, and the leader gets `team.not_leader`. A first call
   names the task and the target, and may name its own `transfer_id` (32 hex) and `claim_revision`; the node picks an id when none is
   named and moves from the card's claim revision now, and the answer carries both (`transfer_id`, `from_claim_revision`). A repeat
-  with the same `transfer_id` replays its first answer while the target runs the same run (naming `claim_revision` too, once rows show
-  it, S6b). A plain repeat after a lost answer is refused once the task has moved (`mesh.recipient_unknown` while the target
+  with the same `transfer_id` and `claim_revision` (the card's, `claim_revision` on the row since S6b) replays its first answer while
+  the target runs the same run. A plain repeat after a lost answer is refused once the task has moved (`mesh.recipient_unknown` while the target
   holds it, `field` `claim_revision` once it is open again), so nothing moves twice. The shared board's leader transfer waits for the hub's grants (S11).
   A node offers `team.move_on_quota.v1` while its mesh writes teams on its own boards, beside `team.leader_give.v1` (S7b, the lead's
   call): `task.transfer.v1` cannot tell, because a node of 0.3.57 offers it without the leader's transfer. The hub publishes both

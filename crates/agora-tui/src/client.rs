@@ -459,6 +459,8 @@ impl Seen {
                         // ADR-0156 slice 3 (t-3205 S9): `agora task checkpoint` and the board read them from here.
                         checkpoint: row.checkpoint.clone(),
                         last_transfer: row.last_transfer.clone(),
+                        // ADR-0156 slice 3 (t-3205 S6b): `agora task take-back` and `transfer` read the claim from here.
+                        claim_revision: row.claim_revision,
                         ..Default::default()
                     },
                 );
@@ -3909,6 +3911,8 @@ mod same_process_tests {
                                     claim_revision: 2,
                                     ..Default::default()
                                 }),
+                                // t-3205 S6b: the card's claim revision, which `agora task take-back` names.
+                                claim_revision: if writer == "alpha" { 3 } else { 0 },
                                 ..Default::default()
                             })),
                         })),
@@ -3952,6 +3956,10 @@ mod same_process_tests {
             Some(2)
         );
         assert!(merged.tasks[2].checkpoint.is_none() && merged.tasks[2].last_transfer.is_none());
+        assert_eq!(
+            (alpha.claim_revision, merged.tasks[2].claim_revision),
+            (3, 0)
+        );
         seen.snapshot_at(8);
         assert!(seen.local_task_overflow.is_empty() && seen.local_board_overflow.is_empty());
     }

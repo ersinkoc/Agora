@@ -271,6 +271,12 @@ impl Row {
                 .and_then(|bytes| TaskAnchor::decode(bytes.as_slice()).ok()),
             checkpoint: self.checkpoint.as_ref().map(|c| c.public(writer)),
             last_transfer: self.last_transfer.as_ref().map(|t| t.public(writer)),
+            // ADR-0156 slice 3 (t-3205 S6b): what the owner's Take back and transfer name; a card claimed before revisions were kept
+            // says 0 (not known), as transfer_view does.
+            claim_revision: match self.state {
+                State::Claimed => self.assignment_revision.unwrap_or(0),
+                _ => 0,
+            },
         }
     }
 
