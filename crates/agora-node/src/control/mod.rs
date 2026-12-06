@@ -114,6 +114,9 @@ pub struct ControlContext {
     directories: Mutex<crate::directory::Bindings>,
     /// Where the agent manifests live; read again before agents are listed or started.
     manifests_dir: Option<PathBuf>,
+    /// ADR-0117 Amendment A: `<AGORA_HOME>` when the owner's `manifests.updates` is on, so each reload checks the kept detection-rule
+    /// list again (one that ran out since leaves the built-in rules); `None`: off.
+    rule_updates: Option<PathBuf>,
     /// ADR-0057: agents that start agents; decisions on their requests come through `ApprovalResolve`.
     spawn: Option<Arc<crate::spawn::Spawner>>,
     /// Set after an agent starts: the node's Git watcher then checks its folder at once instead of on its next round.
@@ -215,6 +218,7 @@ impl ControlContext {
             chat,
             names: AtomicU64::new(0),
             manifests_dir: None,
+            rule_updates: None,
             spawn: None,
             git_wake: None,
             ledger: None,
@@ -398,13 +402,24 @@ impl ControlContext {
         self
     }
 
+    /// ADR-0117 Amendment A: the `<AGORA_HOME>` whose kept detection-rule list each reload checks again (`None`: the policy is off).
+    #[must_use]
+    pub fn with_rule_updates(mut self, home: Option<PathBuf>) -> Self {
+        self.rule_updates = home;
+        self
+    }
+
     /// Registers manifests added or changed since the node started (a kind whose file was deleted stays until restart). A file
     /// that does not parse is skipped; `agora doctor` names it.
     fn reload_manifests(&self) {
         let Some(dir) = &self.manifests_dir else {
             return;
         };
-        let (found, _) = crate::daemon::load_manifests(dir);
+        let rules = self
+            .rule_updates
+            .as_ref()
+            .map(|home| crate::manifests::rule_updates::kept(true, home, crate::grants::now_ms()));
+        let (found, _) = crate::daemon::load_manifests(dir, rules.as_ref().and_then(|k| k.list()));
         let mut sup = self.sup();
         for l in found {
             sup.register_loaded(l);

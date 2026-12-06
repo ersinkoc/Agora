@@ -244,6 +244,7 @@ doctor-manifests = { $detail ->
 doctor-agent-installed = { $detail } ({ $from ->
         [built-in] built in
         [registry] from the ACP registry, untested
+        [update] built in, with updated screen rules
        *[folder] from the manifests folder
     }): `{ $program }` is found{ $by ->
         [agora] , installed by Agora (version { $version })
@@ -253,11 +254,13 @@ doctor-agent-installed = { $detail } ({ $from ->
 doctor-agent-missing = { $detail } ({ $from ->
         [built-in] built in
         [registry] from the ACP registry, untested
+        [update] built in, with updated screen rules
        *[folder] from the manifests folder
     }): this machine cannot find `{ $program }` in its PATH. Install it there, or start the node from a terminal where `{ $program }` runs.
 doctor-agent-outside-path = { $detail } ({ $from ->
         [built-in] built in
         [registry] from the ACP registry, untested
+        [update] built in, with updated screen rules
        *[folder] from the manifests folder
     }): `{ $program }` is in `{ $folder }`, outside Agora's PATH. { $os ->
         [windows] Sign out of Windows and sign back in, or restart Agora from a terminal where `{ $program }` runs.
@@ -304,6 +307,7 @@ doctor-store-alias = `{ $program }` on your PATH is the Microsoft Store app ({ $
 doctor-agent-broken = { $detail } ({ $from ->
         [built-in] built in
         [registry] from the ACP registry, untested
+        [update] built in, with updated screen rules
        *[folder] from the manifests folder
     }): `{ $program }` is there but this account may not run it. Make the file executable, or reinstall it.
 doctor-agent-unsafe = { $detail }: `{ $program }` was installed by Agora, but its folder or file is not safe (another user could change it), so it is not used: using the one on your PATH, if there is one. Reinstall it with `agora agent install`, or make the install folders yours alone.
@@ -336,6 +340,15 @@ doctor-agent-list-expiring = The signed list of agents to install that came with
 doctor-agent-list-expired = The signed list of agents to install that came with Agora has run out, so `agora agent install` offers nothing from it. Update Agora (`agora update`) to get a newer list.
 doctor-agent-list-refused = The signed list of agents to install that came with Agora cannot be used ({ $detail }), so `agora agent install` offers nothing from it. If you changed `release-key` in Agora's folder, put it back; otherwise update Agora (`agora update`) to get a new list.
 doctor-agent-list-record = The signed list of agents to install that came with Agora is not used ({ $detail }): the record of the newest such list this machine accepted, { $path }, is ahead of it or cannot be read. If you did not expect this, find out what changed that file first. To start again, remove { $path } and run `agora update`: the list it then takes is accepted as the first one.
+doctor-rules-list = The signed update of how Agora reads agents' screens is in use and good for { $detail ->
+    [one] 1 more day
+   *[other] { $detail } more days
+}.
+doctor-rules-list-none = Updates of how Agora reads agents' screens are on (`manifests.updates = on`), but none is kept yet, so the built-in rules are used.
+doctor-rules-list-expired = The signed update of how Agora reads agents' screens has run out, so the built-in rules are used. Update Agora (`agora update`) to get a newer one.
+doctor-rules-list-refused = The signed update of how Agora reads agents' screens cannot be used ({ $detail }), so the built-in rules are used. If you changed `release-key` in Agora's folder, put it back; otherwise update Agora (`agora update`) to get a new one.
+doctor-rules-list-record = The signed update of how Agora reads agents' screens is not used ({ $detail }): the record of the newest one this machine accepted, { $path }, is ahead of it or cannot be read. If you did not expect this, find out what changed that file first. To start again, remove { $path } and run `agora update`.
+doctor-rules-list-entry = The signed update of how Agora reads agents' screens has rules for { $detail } that this program cannot use ({ $code }), so { $detail } keeps its built-in rules.
 doctor-manifest-invalid = The agent description { $detail } could not be read.
 doctor-node-project-missing = The node's project folder { $detail } is not a git checkout with a commit, so the node runs without it and no agent starts there. Put the folder back (or make its first commit), or remove it from `node_projects` in this machine's machine.toml.
 doctor-manifest-parse = The agent description { $detail } is not used: it is not valid TOML, or a field in it has the wrong name or type.
@@ -1300,6 +1313,7 @@ cli-github-forget-failed = The record of GitHub actions could not be read or wri
 cli-explain-header = Agent kind { $kind } ({ $source ->
         [built-in] built in
         [registry] from the ACP registry
+        [update] built in, with updated screen rules
        *[folder] from the manifests folder
     }), screen replayed at { $cols }x{ $rows }.
 cli-explain-region = What the rules read in { $region }:

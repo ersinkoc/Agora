@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 use agora_adapters::manifest::{Manifest, ManifestError};
 
+pub mod rule_updates;
+
 /// The shipped manifests, compiled in: `(file name, text)`. The test `built_in_list_matches_the_shipped_folder` fails when a file
 /// in `manifests/agents/` is missing here, so a new shipped manifest cannot be forgotten.
 pub const BUILT_IN: &[(&str, &str)] = &[
@@ -249,15 +251,19 @@ pub enum Source {
     Folder(PathBuf),
     /// Compiled into this binary from the ACP registry (ADR-0092): untested in Agora.
     Registry,
+    /// A built-in kind with the newer rule sections of the signed detection-rule list (ADR-0117 Amendment A,
+    /// [`crate::manifests::rule_updates`]): what starts it is still the built-in manifest's.
+    Update,
 }
 
 impl Source {
-    /// A stable name for messages (`built-in` or `folder`); the sentence around it lives in `locales/`.
+    /// A stable name for messages (`built-in`, `folder`, `registry` or `update`); the sentence around it lives in `locales/`.
     pub fn name(&self) -> &'static str {
         match self {
             Source::BuiltIn => "built-in",
             Source::Folder(_) => "folder",
             Source::Registry => "registry",
+            Source::Update => "update",
         }
     }
 }
@@ -289,6 +295,12 @@ pub fn load(dir: &Path) -> (Vec<Loaded>, Vec<(PathBuf, String)>) {
 pub enum Problem {
     Read(String),
     Manifest(ManifestError),
+    /// The signed detection-rule list's entry for a built-in kind is not used (ADR-0117 Amendment A): the kind keeps its built-in
+    /// rules. An entry that is only not newer than the built-in manifest is not a problem and is not listed.
+    Update {
+        kind: String,
+        error: agora_adapters::rules_update::EntryError,
+    },
 }
 
 impl std::fmt::Display for Problem {
@@ -296,20 +308,37 @@ impl std::fmt::Display for Problem {
         match self {
             Self::Read(e) => f.write_str(e),
             Self::Manifest(e) => e.fmt(f),
+            Self::Update { kind, error } => write!(f, "{kind}: {}", error.code()),
         }
     }
 }
 
 /// [`load`] with each problem typed, for a report that says why in the person's words (`agora doctor`).
 pub fn load_problems(dir: &Path) -> (Vec<Loaded>, Vec<(PathBuf, Problem)>) {
-    load_from(REGISTRY, BUILT_IN, dir)
+    load_from(REGISTRY, BUILT_IN, dir, None)
 }
+
+/// [`load`] with the signed detection-rule list `rules` laid over the built-in kinds (ADR-0117 Amendment A; `None`: no list in use,
+/// as [`load`]). The order stays registry, built-in, signed update, manifests folder: an entry replaces only a built-in kind's rule
+/// sections, and only when it is newer and this engine reads it (`agora_adapters::rules_update::apply`); a folder file of the same
+/// kind still replaces the whole kind. An entry that is not used leaves the built-in kind as it is: one not newer silently, any other
+/// as a [`Problem::Update`].
+pub fn load_with(
+    dir: &Path,
+    rules: Option<&agora_adapters::rules_update::RulesList>,
+) -> (Vec<Loaded>, Vec<(PathBuf, Problem)>) {
+    load_from(REGISTRY, BUILT_IN, dir, rules)
+}
+
+/// The name a [`Problem::Update`] is listed under: the kept list's file, so it reads apart from a folder file's problem.
+pub const UPDATE_PROBLEM_FILE: &str = "detection-rules.json";
 
 /// [`load`] over the given compiled-in lists (the tests pass their own).
 fn load_from(
     registry: &[(&str, &str)],
     built_in: &[(&str, &str)],
     dir: &Path,
+    rules: Option<&agora_adapters::rules_update::RulesList>,
 ) -> (Vec<Loaded>, Vec<(PathBuf, Problem)>) {
     let mut by_kind: BTreeMap<String, Loaded> = BTreeMap::new();
     let mut problems = Vec::new();
@@ -330,13 +359,33 @@ fn load_from(
     for (name, text) in built_in {
         match Manifest::parse(text) {
             Ok(m) => {
-                by_kind.insert(
-                    m.kind.clone(),
-                    Loaded {
-                        manifest: m,
-                        source: Source::BuiltIn,
+                let entry = rules.and_then(|r| r.entry(&m.kind));
+                let loaded = match entry.map(|e| agora_adapters::rules_update::apply(text, e)) {
+                    Some(Ok(updated)) => Loaded {
+                        manifest: updated,
+                        source: Source::Update,
                     },
-                );
+                    Some(Err(agora_adapters::rules_update::EntryError::NotNewer)) | None => {
+                        Loaded {
+                            manifest: m,
+                            source: Source::BuiltIn,
+                        }
+                    }
+                    Some(Err(error)) => {
+                        problems.push((
+                            PathBuf::from(UPDATE_PROBLEM_FILE),
+                            Problem::Update {
+                                kind: m.kind.clone(),
+                                error,
+                            },
+                        ));
+                        Loaded {
+                            manifest: m,
+                            source: Source::BuiltIn,
+                        }
+                    }
+                };
+                by_kind.insert(loaded.manifest.kind.clone(), loaded);
             }
             Err(e) => problems.push((PathBuf::from(name), Problem::Manifest(e))),
         }
@@ -668,6 +717,112 @@ mod tests {
         assert_eq!(deny.refusal("codex"), None);
     }
 
+    /// ADR-0117 Amendment A: the built-in `codex` manifest's own rule sections, as a list entry would carry them.
+    fn codex_rules() -> (&'static str, String) {
+        let text = BUILT_IN.iter().find(|(n, _)| *n == "codex.toml").unwrap().1;
+        let table: toml::Table = text.parse().unwrap();
+        let mut rules = toml::Table::new();
+        for k in ["detection", "anchor", "rules"] {
+            if let Some(v) = table.get(k) {
+                rules.insert(k.into(), v.clone());
+            }
+        }
+        (text, toml::to_string(&rules).unwrap())
+    }
+
+    fn rules_list(
+        entries: Vec<agora_adapters::rules_update::RulesEntry>,
+    ) -> agora_adapters::rules_update::RulesList {
+        agora_adapters::rules_update::RulesList {
+            version: 1,
+            expires_ms: u64::MAX,
+            entries,
+        }
+    }
+
+    fn codex_entry(version: &str, rules_toml: String) -> agora_adapters::rules_update::RulesEntry {
+        agora_adapters::rules_update::RulesEntry {
+            kind: "codex".into(),
+            manifest_version: version.into(),
+            min_engine: 1,
+            rules_toml,
+        }
+    }
+
+    /// ADR-0117 Amendment A: a newer entry lays its rule sections over the built-in kind (`update`); a folder file of the same kind
+    /// still replaces the whole kind; with no list the built-in kind loads as it is.
+    #[test]
+    fn a_newer_signed_entry_updates_a_built_in_kind_and_the_folder_still_wins() {
+        let d = tmp("rules-update");
+        let (text, rules) = codex_rules();
+        let built = Manifest::parse(text).unwrap();
+        let newer = format!("{}.1", built.version);
+        let list = rules_list(vec![codex_entry(&newer, rules)]);
+        let codex = |loaded: &[Loaded]| {
+            loaded
+                .iter()
+                .find(|l| l.manifest.kind == "codex")
+                .cloned()
+                .unwrap()
+        };
+        let (loaded, problems) = load_with(&d, Some(&list));
+        assert!(problems.is_empty(), "{problems:?}");
+        let c = codex(&loaded);
+        assert_eq!(c.source, Source::Update);
+        assert_eq!(c.source.name(), "update");
+        assert_eq!(c.manifest.version, newer);
+        assert_eq!(
+            c.manifest.process, built.process,
+            "what starts it is the built-in manifest's"
+        );
+        // Without a list: the built-in kind, as before.
+        let (loaded, _) = load_with(&d, None);
+        assert_eq!(codex(&loaded).source, Source::BuiltIn);
+        // A folder file of the same kind replaces the whole kind, updated or not.
+        std::fs::write(
+            d.join("codex.toml"),
+            "kind = \"codex\"\ndisplay_name = \"Mine\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"codex\"]\n",
+        )
+        .unwrap();
+        let (loaded, _) = load_with(&d, Some(&list));
+        assert_eq!(codex(&loaded).source, Source::Folder(d.join("codex.toml")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// An entry that is not newer is silent; one that would change more than the rule sections is named, and either way the built-in
+    /// kind loads as it is: a list never takes a kind away.
+    #[test]
+    fn an_entry_that_is_not_used_leaves_the_built_in_kind() {
+        let d = tmp("rules-not-used");
+        let (text, rules) = codex_rules();
+        let built = Manifest::parse(text).unwrap();
+        let same = rules_list(vec![codex_entry(&built.version, rules.clone())]);
+        let (loaded, problems) = load_with(&d, Some(&same));
+        assert!(problems.is_empty(), "{problems:?}");
+        let c = loaded.iter().find(|l| l.manifest.kind == "codex").unwrap();
+        assert_eq!(c.source, Source::BuiltIn);
+
+        let with_process = format!("{rules}\n[process]\nlaunch = [\"sh\"]\n");
+        let bad = rules_list(vec![codex_entry(
+            &format!("{}.1", built.version),
+            with_process,
+        )]);
+        let (loaded, problems) = load_with(&d, Some(&bad));
+        let c = loaded.iter().find(|l| l.manifest.kind == "codex").unwrap();
+        assert_eq!(c.source, Source::BuiltIn);
+        assert_eq!(c.manifest.process, built.process);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].0, PathBuf::from(UPDATE_PROBLEM_FILE));
+        assert!(matches!(
+            &problems[0].1,
+            Problem::Update { kind, error: agora_adapters::rules_update::EntryError::NotRuleSection(s) }
+                if kind == "codex" && s == "process"
+        ));
+        // Every other built-in kind loaded as it is.
+        assert_eq!(loaded.len(), load(&d).0.len());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     const ONE_REGISTRY: &[(&str, &str)] = &[
         (
             "demo.toml",
@@ -690,7 +845,7 @@ mod tests {
     #[test]
     fn a_hand_made_kind_wins_over_a_registry_kind_of_the_same_name_or_id() {
         let d = tmp("registry-precedence");
-        let (loaded, problems) = load_from(ONE_REGISTRY, ONE_BUILT_IN, &d);
+        let (loaded, problems) = load_from(ONE_REGISTRY, ONE_BUILT_IN, &d, None);
         assert!(problems.is_empty());
         let by: BTreeMap<_, _> = loaded
             .iter()
@@ -709,7 +864,7 @@ mod tests {
             "kind = \"registry-demo\"\ndisplay_name = \"My demo\"\nversion = \"2\"\nmin_engine = 1\n[process]\nlaunch = [\"demo\"]\n",
         )
         .unwrap();
-        let (loaded, _) = load_from(ONE_REGISTRY, ONE_BUILT_IN, &d);
+        let (loaded, _) = load_from(ONE_REGISTRY, ONE_BUILT_IN, &d, None);
         let demo = loaded
             .iter()
             .find(|l| l.manifest.kind == "registry-demo")
@@ -722,7 +877,7 @@ mod tests {
             "kind = \"demo\"\ndisplay_name = \"Demo by hand\"\nversion = \"2\"\nmin_engine = 1\n[process]\nlaunch = [\"demo\"]\n",
         )
         .unwrap();
-        let (loaded, _) = load_from(ONE_REGISTRY, ONE_BUILT_IN, &d);
+        let (loaded, _) = load_from(ONE_REGISTRY, ONE_BUILT_IN, &d, None);
         let kinds: Vec<_> = loaded.iter().map(|l| l.manifest.kind.as_str()).collect();
         assert!(
             kinds.contains(&"demo") && !kinds.contains(&"registry-demo"),

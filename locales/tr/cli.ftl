@@ -240,6 +240,7 @@ doctor-manifests = { $detail ->
 doctor-agent-installed = { $detail } ({ $from ->
         [built-in] yerleşik
         [registry] ACP kayıt defterinden, denenmedi
+        [update] yerleşik, güncellenmiş ekran kurallarıyla
        *[folder] tanımlar klasöründen
     }): `{ $program }` bulundu{ $by ->
         [agora] , Agora kurdu (sürüm { $version })
@@ -249,11 +250,13 @@ doctor-agent-installed = { $detail } ({ $from ->
 doctor-agent-missing = { $detail } ({ $from ->
         [built-in] yerleşik
         [registry] ACP kayıt defterinden, denenmedi
+        [update] yerleşik, güncellenmiş ekran kurallarıyla
        *[folder] tanımlar klasöründen
     }): bu makine `{ $program }` programını PATH içinde bulamıyor. Programı oraya kurun ya da düğümü `{ $program }` komutunun çalıştığı bir terminalden başlatın.
 doctor-agent-outside-path = { $detail } ({ $from ->
         [built-in] yerleşik
         [registry] ACP kayıt defterinden, denenmedi
+        [update] yerleşik, güncellenmiş ekran kurallarıyla
        *[folder] tanımlar klasöründen
     }): `{ $program }` programı Agora'nın PATH dışında kalan `{ $folder }` klasöründe. { $os ->
         [windows] Windows oturumunu kapatıp tekrar açın veya Agora'yı `{ $program }` programının çalıştığı bir terminalden yeniden başlatın.
@@ -266,6 +269,7 @@ doctor-agent-install-dir-refused = { $detail }: kurulum klasörü { $dir } aranm
 doctor-agent-broken = { $detail } ({ $from ->
         [built-in] yerleşik
         [registry] ACP kayıt defterinden, denenmedi
+        [update] yerleşik, güncellenmiş ekran kurallarıyla
        *[folder] tanımlar klasöründen
     }): `{ $program }` orada ama bu hesap onu çalıştıramıyor. Dosyayı çalıştırılabilir yapın ya da yeniden kurun.
 doctor-policy-path-dropped = Node politikasındaki "{ $detail }" satırı node'un kullanamayacağı bir yol içeriyor (göreli, ".." ya da ev klasörü olmayan "~"); ajanlar bu yol olmadan başlar. Tam bir yol ya da "~/" ile başlayan bir yol yazın.
@@ -1028,6 +1032,15 @@ doctor-agent-list-expiring = Agora ile gelen imzalı kurulabilir ajan listesinin
 doctor-agent-list-expired = Agora ile gelen imzalı kurulabilir ajan listesinin süresi doldu, bu yüzden `agora agent install` bu listeden hiçbir şey sunmuyor. Daha yeni bir liste için Agora'yı güncelleyin (`agora update`).
 doctor-agent-list-refused = Agora ile gelen imzalı kurulabilir ajan listesi kullanılamıyor ({ $detail }), bu yüzden `agora agent install` bu listeden hiçbir şey sunmuyor. Agora'nın klasöründeki `release-key` dosyasını değiştirdiyseniz geri koyun; değiştirmediyseniz yeni bir liste için Agora'yı güncelleyin (`agora update`).
 doctor-agent-list-record = Agora ile gelen imzalı kurulabilir ajan listesi kullanılmıyor ({ $detail }): bu makinenin kabul ettiği en yeni listenin kaydı, { $path }, ondan ileride ya da okunamıyor. Bunu beklemiyorsanız önce o dosyayı neyin değiştirdiğini bulun. Baştan başlamak için { $path } dosyasını silip `agora update` çalıştırın: o zaman aldığı liste ilk liste olarak kabul edilir.
+doctor-rules-list = Agora'nın ajan ekranlarını okuma kurallarının imzalı güncellemesi kullanılıyor ve { $detail ->
+    [one] 1 gün daha
+   *[other] { $detail } gün daha
+} geçerli.
+doctor-rules-list-none = Agora'nın ajan ekranlarını okuma kurallarının güncellemeleri açık (`manifests.updates = on`), ama henüz hiçbiri saklanmadı, bu yüzden yerleşik kurallar kullanılıyor.
+doctor-rules-list-expired = Agora'nın ajan ekranlarını okuma kurallarının imzalı güncellemesinin süresi doldu, bu yüzden yerleşik kurallar kullanılıyor. Daha yenisi için Agora'yı güncelleyin (`agora update`).
+doctor-rules-list-refused = Agora'nın ajan ekranlarını okuma kurallarının imzalı güncellemesi kullanılamıyor ({ $detail }), bu yüzden yerleşik kurallar kullanılıyor. Agora'nın klasöründeki `release-key` dosyasını değiştirdiyseniz geri koyun; değiştirmediyseniz yenisi için Agora'yı güncelleyin (`agora update`).
+doctor-rules-list-record = Agora'nın ajan ekranlarını okuma kurallarının imzalı güncellemesi kullanılmıyor ({ $detail }): bu makinenin kabul ettiği en yenisinin kaydı, { $path }, ondan ileride ya da okunamıyor. Bunu beklemiyorsanız önce o dosyayı neyin değiştirdiğini bulun. Baştan başlamak için { $path } dosyasını silip `agora update` çalıştırın.
+doctor-rules-list-entry = Agora'nın ajan ekranlarını okuma kurallarının imzalı güncellemesinde { $detail } için bu programın kullanamadığı kurallar var ({ $code }), bu yüzden { $detail } yerleşik kurallarını koruyor.
 doctor-credential-malformed =Politikadaki "credentials.{ $detail }" satırı bozuk (virgülle ayrılmış düz adlar, değer yok): { $detail } türüne hiçbir şey geçirilmez.
 cli-account-none = Bu makinede hiç ajan hesabı yok.
 cli-account-line = { $id }  { $kind }  { $label }{ $chosen ->
@@ -1279,6 +1292,7 @@ cli-github-forget-failed = GitHub eylemlerinin kaydı okunamadı ya da yazılama
 cli-explain-header = Ajan türü { $kind } ({ $source ->
         [built-in] yerleşik
         [registry] ACP kayıt defterinden
+        [update] yerleşik, güncellenmiş ekran kurallarıyla
        *[folder] manifest klasöründen
     }), ekran { $cols }x{ $rows } boyutunda yeniden oynatıldı.
 cli-explain-region = Kuralların { $region } bölgesinde okuduğu:

@@ -696,12 +696,26 @@ pub(super) fn restate_unread(
 /// The node's agent kinds: the built-in manifests, then every `*.toml` in `dir` (a file there replaces the built-in kind of the same
 /// name or adds one; see `crate::manifests`), and each file that could not be read or parsed with the reason.
 /// The node reads them at start and again before it lists or starts agents, so a manifest added later is seen without a restart.
-pub fn load_manifests(dir: &Path) -> (Vec<crate::manifests::Loaded>, Vec<(PathBuf, String)>) {
-    let (loaded, problems) = crate::manifests::load(dir);
+/// `rules` is the signed detection-rule list in use (`crate::manifests::rule_updates::kept`, ADR-0117 Amendment A), laid over the built-in kinds.
+pub fn load_manifests(
+    dir: &Path,
+    rules: Option<&agora_adapters::rules_update::RulesList>,
+) -> (Vec<crate::manifests::Loaded>, Vec<(PathBuf, String)>) {
+    let (loaded, problems) = crate::manifests::load_with(dir, rules);
     // A file that is not loaded says so, and why (the field it breaks, G005's limits among them), so a kind does not just vanish.
     for (file, why) in &problems {
-        crate::log_line!("manifests: {} is not loaded: {why}", file.display());
+        match why {
+            crate::manifests::Problem::Update { kind, error } => crate::log_line!(
+                "manifests: the signed detection-rule list's entry for {kind} is not used ({}); its built-in rules stay",
+                error.code()
+            ),
+            _ => crate::log_line!("manifests: {} is not loaded: {why}", file.display()),
+        }
     }
+    let problems: Vec<(PathBuf, String)> = problems
+        .into_iter()
+        .map(|(p, why)| (p, why.to_string()))
+        .collect();
     for (kind, file) in crate::manifests::shadowing(&loaded) {
         crate::log_line!(
             "manifests: {} replaces the built-in kind {kind}; newer built-in features of it (such as plan limits) are not used",

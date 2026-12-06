@@ -177,9 +177,12 @@ Date: 2026-12-06
 Built: S1 (2026-12-06, t-3594): `agora_adapters::rules_update` opens the list (`verify_rules_list`: the release key under
 `agora-detection-rules`, size, shape, expiry, at most a day ahead, the record) and lays one entry over a built-in manifest's text
 (`apply`: only the rule sections, only when newer and readable by this engine, then checked as any manifest);
-`crates/agora-adapters/tests/rules_update.rs`. Left: S2, the node's layer, its policy and `agora doctor`; S3, the release side
-(the list's assembly, the fixture replay, signing, `agora update` and `agora hub releases add` keeping it); S4, the hub's offer
-(its schema step).
+`crates/agora-adapters/tests/rules_update.rs`. S2 (t-3619): the node keeps a list it was handed and reads it again at each
+manifest load, only under its own `manifests.updates = on` (`agora_node::manifests::rule_updates`, `agent_install::keep_rules_list` and
+`kept_rules_list`, its own record `agents/detection-rules-state.json`), and lays it over the built-in kinds as the source `update`
+(`manifests::load_with`); `agora doctor` (`rules-list-*`) and `agora agent explain` say so. Left: S3, the release side (the list's
+assembly, the fixture replay, signing, `agora update` and `agora hub releases add` keeping it) and the threat model's T6 row; S4,
+the hub's offer (its schema step).
 
 Decision 6 was written before [ADR-0142](0142-installing-an-agent-from-the-window-protocol.md) Amendment B. Decision 6 opens the rule
 list with `registry::open_signed` (raw Ed25519) under a key the owner places in `<AGORA_HOME>/rules-root-key`, and the node fetches it

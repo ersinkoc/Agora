@@ -30,6 +30,11 @@ pub struct Policy {
     /// value, and an unreadable file, keep it off and a value it does not understand is a line not understood: the hub can never widen
     /// it, and a typo never does.
     pub checkpoint_fetch: bool,
+    /// ADR-0117 Amendment A (step 6, S2): whether this machine keeps the signed detection-rule list a release or its hub brings, and
+    /// lays its newer rule sections over the built-in kinds (`manifests.updates = on | off`, default off). Only `on` (or `true`) turns
+    /// it on; any other value, and an unreadable file, keep it off and a value it does not understand is a line not understood: the
+    /// hub can never widen it, and a typo never does. `crate::manifests::rule_updates` is the one place that reads it.
+    pub manifest_updates: bool,
     /// ADR-0155 slice 2 (t-2128): whether this machine takes tasks a project's leader gives under the owner's grant
     /// (`team.leader_give = off | same_machine | other_machines`, default `same_machine`): `off` refuses every leader give,
     /// `same_machine` only those of a leader on this machine, `other_machines` those of a leader on another machine too. A value it does
@@ -151,6 +156,7 @@ impl Default for Policy {
             take_next: false,
             quota_share_to_projects: false,
             checkpoint_fetch: false,
+            manifest_updates: false,
             leader_give: LeaderGive::SameMachine,
             signed_detail_required: false,
             tell_idle: crate::mesh_notice::TellIdle::All,
@@ -343,6 +349,15 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                     "false" | "off" => p.checkpoint_fetch = false,
                     _ => {
                         p.checkpoint_fetch = false;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                // ADR-0117 Amendment A: anything but on or off keeps it off (a typo never widens) and is a line not understood.
+                "manifests.updates" => match unquote(v) {
+                    "true" | "on" => p.manifest_updates = true,
+                    "false" | "off" => p.manifest_updates = false,
+                    _ => {
+                        p.manifest_updates = false;
                         p.problems.push(line.chars().take(80).collect());
                     }
                 },
@@ -649,6 +664,27 @@ mod quota_share_tests {
         assert!(!read("task.checkpoint_fetch = off\n").checkpoint_fetch);
         let typo = read("task.checkpoint_fetch = no\n");
         assert!(!typo.checkpoint_fetch);
+        assert_eq!(typo.problems.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0117 Amendment A: `manifests.updates` is off unless the line says `on` or `true`; a typo keeps it off and is a line not
+    /// understood, and a missing file keeps it off.
+    #[test]
+    fn manifest_updates_are_off_unless_the_owner_says_so() {
+        let dir = std::env::temp_dir().join(format!("agora-rules-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |text: &str| {
+            let f = dir.join("policy");
+            std::fs::write(&f, text).unwrap();
+            read_policy(&f)
+        };
+        assert!(!read_policy(&dir.join("absent")).manifest_updates);
+        assert!(read("manifests.updates = on\n").manifest_updates);
+        assert!(read("manifests.updates = \"true\"\n").manifest_updates);
+        assert!(!read("manifests.updates = off\n").manifest_updates);
+        let typo = read("manifests.updates = yes\n");
+        assert!(!typo.manifest_updates);
         assert_eq!(typo.problems.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }

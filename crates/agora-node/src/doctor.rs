@@ -358,13 +358,18 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
     });
 
     out.extend(policy_read_at_start(&policy_file, &inputs.socket, running));
+    // ADR-0117 Amendment A: the signed detection-rule list, as the node reads it (only under `manifests.updates`).
+    let rules =
+        crate::manifests::rule_updates::kept(policy.manifest_updates, &inputs.agora_home, now_ms());
     out.extend(manifests(
         &inputs.manifests_dir,
         &inputs.agora_home,
         &policy.registry,
         // The node's own paths as far as they are known here: its data and manifests folders (`protected_path_reachable` too).
         &[inputs.data_dir.clone(), inputs.manifests_dir.clone()],
+        rules.list(),
     ));
+    out.extend(rule_list_checks(&rules, &inputs.agora_home, now_ms()));
     out.extend(credential_checks(
         &inputs.manifests_dir,
         &crate::credentials::SecretStore::in_data(&inputs.data_dir),
@@ -921,8 +926,9 @@ fn manifests(
     home: &Path,
     registry_policy: &crate::manifests::RegistryPolicy,
     node_paths: &[PathBuf],
+    rules: Option<&agora_adapters::rules_update::RulesList>,
 ) -> Vec<Check> {
-    let (loaded, problems) = crate::manifests::load_problems(dir);
+    let (loaded, problems) = crate::manifests::load_with(dir, rules);
     let mut out = vec![check("manifests", Status::Ok, loaded.len().to_string())];
     let (mut registry, mut registry_ready, mut denied) = (0usize, 0usize, 0usize);
     for l in loaded {
@@ -1046,6 +1052,12 @@ fn manifests(
                 ];
                 c
             }
+            // ADR-0117 Amendment A: the list's entry for a built-in kind is not used; the kind keeps its built-in rules.
+            crate::manifests::Problem::Update { kind, error } => {
+                let mut c = check("rules-list-entry", Status::Warn, kind);
+                c.args = vec![("code", error.code().to_string())];
+                c
+            }
         });
     }
     out.extend(older_than_built_in(dir));
@@ -1167,6 +1179,41 @@ pub fn agent_list_checks(home: &Path, now_ms: u64) -> Vec<Check> {
         }
         Err(e) => check("agent-list-refused", Status::Warn, e.detail),
     }]
+}
+
+/// ADR-0117 Amendment A: the signed detection-rule list as the node uses it (`kept`, from [`crate::manifests::rule_updates::kept`]), only when
+/// the owner's `manifests.updates` is on. `rules-list` with the days left; `rules-list-none` when none is kept yet; a warning when it
+/// ran out (`rules-list-expired`), when its record is ahead of it or cannot be read (`rules-list-record`, with the record's path), or
+/// when it does not open (`rules-list-refused`, its detail word). Never a failure: the built-in rules stay in force.
+pub fn rule_list_checks(
+    kept: &crate::manifests::rule_updates::Kept,
+    home: &Path,
+    now_ms: u64,
+) -> Vec<Check> {
+    use crate::manifests::rule_updates::Kept;
+    use agora_adapters::agent_install as inst;
+    const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+    match kept {
+        Kept::Off => Vec::new(),
+        Kept::NoList => vec![check("rules-list-none", Status::Ok, "")],
+        Kept::List(list) => vec![check(
+            "rules-list",
+            Status::Ok,
+            (list.expires_ms.saturating_sub(now_ms) / DAY_MS).to_string(),
+        )],
+        Kept::Refused(e) if e.detail == "expired" => {
+            vec![check("rules-list-expired", Status::Warn, "")]
+        }
+        Kept::Refused(e) if e.detail == "rollback" || e.detail == inst::LIST_STATE_UNREADABLE => {
+            let mut c = check("rules-list-record", Status::Warn, e.detail.clone());
+            c.args = vec![(
+                "path",
+                inst::rules_list_state_path(home).display().to_string(),
+            )];
+            vec![c]
+        }
+        Kept::Refused(e) => vec![check("rules-list-refused", Status::Warn, e.detail.clone())],
+    }
 }
 
 /// True when nothing failed (warnings are fine): the exit status of `agora doctor`.
@@ -1509,14 +1556,14 @@ mod tests {
             off: true,
             ..Default::default()
         };
-        let checks_off = manifests(&d.join("manifests"), &none_home(), &off, &[]);
+        let checks_off = manifests(&d.join("manifests"), &none_home(), &off, &[], None);
         assert_eq!(find(&checks_off, "registry-off").len(), 1);
         assert!(find(&checks_off, "registry-kinds").is_empty());
         let deny = crate::manifests::RegistryPolicy {
             off: false,
             deny: ["registry-gemini".to_string(), "registry-goose".to_string()].into(),
         };
-        let checks_deny = manifests(&d.join("manifests"), &none_home(), &deny, &[]);
+        let checks_deny = manifests(&d.join("manifests"), &none_home(), &deny, &[], None);
         assert_eq!(find(&checks_deny, "registry-denied")[0].detail, "2");
         assert_eq!(
             find(&checks_deny, "registry-kinds")[0]
@@ -1813,7 +1860,7 @@ mod tests {
             "kind = \"mine\"\ndisplay_name = \"M\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"mine\"]\n",
         )
         .unwrap();
-        let checks = manifests(&dir, &none_home(), &Default::default(), &[]);
+        let checks = manifests(&dir, &none_home(), &Default::default(), &[], None);
         let older = find(&checks, "manifest-older");
         assert_eq!(older.len(), 1, "{checks:?}");
         assert_eq!(older[0].detail, "claude-code");
@@ -1828,7 +1875,7 @@ mod tests {
         // A newer folder copy is not warned about.
         std::fs::write(dir.join("claude-code.toml"), with("2099.01.01.1")).unwrap();
         assert!(find(
-            &manifests(&dir, &none_home(), &Default::default(), &[]),
+            &manifests(&dir, &none_home(), &Default::default(), &[], None),
             "manifest-older"
         )
         .is_empty());
@@ -1879,7 +1926,7 @@ mod tests {
         )
         .unwrap();
         std::fs::create_dir_all(m.join("f.toml")).unwrap();
-        let checks = manifests(&m, &none_home(), &Default::default(), &[]);
+        let checks = manifests(&m, &none_home(), &Default::default(), &[], None);
         assert_eq!(checks[0].id, "manifests");
         assert_eq!(
             checks[0].detail,
@@ -1937,17 +1984,17 @@ mod tests {
         std::fs::write(m.join("a.toml"), &text).unwrap();
         let of = |checks: &[Check]| checks.iter().find(|c| c.detail == "demo").unwrap().id;
         assert_eq!(
-            of(&manifests(&m, &none_home(), &Default::default(), &[])),
+            of(&manifests(&m, &none_home(), &Default::default(), &[], None)),
             "agent-broken"
         );
         agora_platform::set_executable(&prog, true).unwrap();
         assert_eq!(
-            of(&manifests(&m, &none_home(), &Default::default(), &[])),
+            of(&manifests(&m, &none_home(), &Default::default(), &[], None)),
             "agent-installed"
         );
         std::fs::remove_file(&prog).unwrap();
         assert_eq!(
-            of(&manifests(&m, &none_home(), &Default::default(), &[])),
+            of(&manifests(&m, &none_home(), &Default::default(), &[], None)),
             "agent-missing"
         );
         let _ = std::fs::remove_dir_all(&d);
@@ -1967,11 +2014,11 @@ mod tests {
         let of = |checks: Vec<Check>| checks.into_iter().find(|c| c.detail == "demo").unwrap();
         // Nothing installed and nothing on PATH.
         assert_eq!(
-            of(manifests(&m, &home, &Default::default(), &[])).id,
+            of(manifests(&m, &home, &Default::default(), &[], None)).id,
             "agent-missing"
         );
         installed_layout(&home, "1.2.3", "installed-by-agora-xyz");
-        let c = of(manifests(&m, &home, &Default::default(), &[]));
+        let c = of(manifests(&m, &home, &Default::default(), &[], None));
         assert_eq!(c.id, "agent-installed");
         assert!(c.args.contains(&("by", "agora".to_string())));
         assert!(c.args.contains(&("version", "1.2.3".to_string())));
@@ -1992,7 +2039,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let dir = home.join("agents");
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
-            let checks = manifests(&m, &home, &Default::default(), &[]);
+            let checks = manifests(&m, &home, &Default::default(), &[], None);
             assert_eq!(of(checks.clone()).id, "agent-missing");
             assert_eq!(find(&checks, "agent-unsafe").len(), 1);
             assert_eq!(
@@ -2011,7 +2058,7 @@ mod tests {
             MANIFEST.replace("LAUNCH", &own.display().to_string().replace('\\', "/")),
         )
         .unwrap();
-        let c = of(manifests(&m, &home, &Default::default(), &[]));
+        let c = of(manifests(&m, &home, &Default::default(), &[], None));
         assert_eq!(c.id, "agent-installed");
         assert!(c.args.contains(&("by", "you".to_string())));
         let _ = std::fs::remove_dir_all(&d);
@@ -2496,5 +2543,57 @@ mod tests {
         );
         assert!(kind(&c, "credential-malformed", "codex"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// ADR-0117 Amendment A: what doctor says about the signed detection-rule list: nothing with the policy off, the days left, and a
+    /// warning naming why one is not used (the record's path when the record is the reason). Never a failure.
+    #[test]
+    fn the_rule_list_is_named_only_under_the_policy_and_never_fails() {
+        use crate::manifests::rule_updates::Kept;
+        use agora_adapters::agent_install::{Code, InstallError, LIST_STATE_UNREADABLE};
+        let home = PathBuf::from("/agora-home");
+        let day = 24 * 60 * 60 * 1000;
+        let refused = |d: &str| {
+            Kept::Refused(InstallError {
+                code: Code::IndexInvalid,
+                detail: d.into(),
+            })
+        };
+        assert!(rule_list_checks(&Kept::Off, &home, 0).is_empty());
+        let none = rule_list_checks(&Kept::NoList, &home, 0);
+        assert_eq!(
+            (none[0].id, none[0].status),
+            ("rules-list-none", Status::Ok)
+        );
+        let list = Kept::List(agora_adapters::rules_update::RulesList {
+            version: 1,
+            expires_ms: 40 * day,
+            entries: Vec::new(),
+        });
+        let ok = rule_list_checks(&list, &home, 10 * day);
+        assert_eq!((ok[0].id, ok[0].detail.as_str()), ("rules-list", "30"));
+        let expired = rule_list_checks(&refused("expired"), &home, 0);
+        assert_eq!(expired[0].id, "rules-list-expired");
+        for d in ["rollback", LIST_STATE_UNREADABLE] {
+            let r = rule_list_checks(&refused(d), &home, 0);
+            assert_eq!((r[0].id, r[0].detail.as_str()), ("rules-list-record", d));
+            assert_eq!(
+                r[0].args,
+                vec![(
+                    "path",
+                    agora_adapters::agent_install::rules_list_state_path(&home)
+                        .display()
+                        .to_string()
+                )]
+            );
+        }
+        let r = rule_list_checks(&refused("release_key"), &home, 0);
+        assert_eq!(
+            (r[0].id, r[0].detail.as_str()),
+            ("rules-list-refused", "release_key")
+        );
+        for kept in [Kept::NoList, list, refused("signature")] {
+            assert!(healthy(&rule_list_checks(&kept, &home, 0)));
+        }
     }
 }

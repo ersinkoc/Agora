@@ -53,7 +53,21 @@ pub(crate) fn explain(say: &Say, o: &Opts) -> ExitCode {
         .unwrap_or_else(|| home().join("manifests"));
     // A folder file that cannot be read is skipped by the node too, so the kind falls back to the built-in one (or is unknown): say
     // so first, or the report would explain a manifest other than the one being fixed.
-    let (loaded, problems) = agora_node::manifests::load(&dir);
+    // ADR-0117 Amendment A: the rules the node uses, so with `manifests.updates = on` a kept signed list's newer rule sections too.
+    let policy = agora_node::daemon::read_policy(
+        &o.data
+            .clone()
+            .unwrap_or_else(|| home().join("data"))
+            .join(agora_node::daemon::POLICY_FILE),
+    );
+    let rules = agora_node::manifests::rule_updates::kept(
+        policy.manifest_updates,
+        &home(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+    );
+    let (loaded, problems) = agora_node::manifests::load_with(&dir, rules.list());
     for (path, reason) in &problems {
         say.err(
             key!("cli-explain-manifest-problem"),
@@ -62,7 +76,7 @@ pub(crate) fn explain(say: &Say, o: &Opts) -> ExitCode {
                     "path",
                     diagnostic_inline(&path.display().to_string()).into(),
                 ),
-                ("reason", diagnostic(reason).into()),
+                ("reason", diagnostic(&reason.to_string()).into()),
             ],
         );
     }

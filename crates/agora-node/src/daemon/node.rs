@@ -189,7 +189,16 @@ impl Node {
         sup.set_skip_permissions(owner.skip_permissions);
         sup.set_self_report(owner.self_report);
         sup.set_registry_policy(read_policy(&cfg.data_dir.join(POLICY_FILE)).registry);
-        let (found, manifest_problems) = load_manifests(&cfg.manifests_dir);
+        // ADR-0117 Amendment A: the signed detection-rule list, read only under the owner's `manifests.updates`; one that is refused
+        // is said once here and leaves the built-in rules.
+        let rule_home = agora_adapters::package::agora_home();
+        let rules = crate::manifests::rule_updates::kept(
+            owner.manifest_updates,
+            &rule_home,
+            crate::grants::now_ms(),
+        );
+        crate::manifests::rule_updates::log_refused(&rules);
+        let (found, manifest_problems) = load_manifests(&cfg.manifests_dir, rules.list());
         for l in found {
             sup.register_loaded(l);
         }
@@ -656,6 +665,11 @@ impl Node {
             Arc::clone(&chat),
         )
         .with_manifests_dir(cfg.manifests_dir.clone())
+        .with_rule_updates(
+            policy
+                .manifest_updates
+                .then(agora_adapters::package::agora_home),
+        )
         .with_default_login(cfg.data_dir.clone(), Arc::clone(&grants))
         .with_local_review_grants(Arc::clone(&grants))
         .with_reply_files(Arc::clone(&reply_files))

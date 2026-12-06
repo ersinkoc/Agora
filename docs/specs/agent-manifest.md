@@ -23,6 +23,22 @@ shell) or, when the manifest names a path, exists there. On Windows, a bare name
 levels, looked up where the standard library looks and never in the agent's project folder; it is installed when that file
 exists. A found file without the owner's execute bit is "broken" (`agent-broken`, ADR-0087 rung 1): there, but starting it would fail. Doctor runs nothing and reads nothing from the program, and shows no agent version because no manifest has a version command yet. A new shipped manifest must be added to `BUILT_IN`; a test fails until it is.
 
+**Updated detection rules (ADR-0117 Amendment A).** A machine whose policy file says `manifests.updates = on` (off by default; any
+other value keeps it off and is a line not understood; the node reads the line when it starts, so a change takes a node restart)
+takes newer detection rules for a built-in kind without a new program. They
+come in the signed detection-rule list: an SSHSIG by the release key under `agora-detection-rules`, checked under the machine's
+pinned release key and its own record of the newest list it accepted (`<AGORA_HOME>/agents/detection-rules-state.json`), and kept
+in `<AGORA_HOME>/detection-rules.json` only when it opens. With the policy off nothing is kept or read. The node checks the kept
+list again each time it reads its manifests. From a usable list it takes, for each built-in kind with an entry, only `[detection]`,
+`[[anchor]]` and `[[rules]]`, and only when the entry's `manifest_version` is newer than the built-in one and this engine reads it
+(`agora_adapters::rules_update::apply`). The order is registry, built-in, signed update, manifests folder, so a folder file of the
+same kind still replaces the whole kind. A list that expired, does not open or whose record is ahead of it leaves the built-in rules
+in force and never stops a kind from loading: the node says so once at start and `agora doctor` names why (`rules-list-*`). An
+entry for a built-in kind that is not used, other than one that is only not newer, is named too (`rules-list-entry`); an entry for
+a kind that is not built in (a registry or folder kind, or none) is ignored. `agora doctor` and
+`agora agent explain` show a kind with updated rules as "built in, with updated screen rules". How a release and the hub bring the
+list is step 6 S3 and S4.
+
 **The ACP registry's kinds (ADR-0092).** Under the built-in kinds the binary also carries the converted agents of the ACP registry,
 `manifests/agents/registry/*.toml` (`agora-node::manifests::REGISTRY`), each of kind `registry-<registry id>`. They load first, so a
 built-in or folder file of the same `kind` replaces one, and a registry kind whose id is the name of a hand-made kind (built in or

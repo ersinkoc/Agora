@@ -1032,6 +1032,12 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("agent-list-expired", _) => key!("doctor-agent-list-expired"),
         ("agent-list-refused", _) => key!("doctor-agent-list-refused"),
         ("agent-list-record", _) => key!("doctor-agent-list-record"),
+        ("rules-list", _) => key!("doctor-rules-list"),
+        ("rules-list-none", _) => key!("doctor-rules-list-none"),
+        ("rules-list-expired", _) => key!("doctor-rules-list-expired"),
+        ("rules-list-refused", _) => key!("doctor-rules-list-refused"),
+        ("rules-list-record", _) => key!("doctor-rules-list-record"),
+        ("rules-list-entry", _) => key!("doctor-rules-list-entry"),
         ("credential", _) => key!("doctor-credential"),
         ("credential-none", _) => key!("doctor-credential-none"),
         ("credential-unlisted", _) => key!("doctor-credential-unlisted"),
@@ -1090,6 +1096,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
                 | "holder-old"
                 | "agent-list"
                 | "agent-list-expiring"
+                | "rules-list"
                 | "registry-kinds"
                 | "registry-denied"
                 | "runner-folders-left",
