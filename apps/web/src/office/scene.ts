@@ -28,6 +28,8 @@ export const CAMPUS_LIMIT = 12;
 export const FLOOR_LIMIT = 4;
 // t-3145: room kept above the campus for a building's tag stack, in CSS px.
 const CAMPUS_TAG_ROOM = 96;
+// On a narrow stage the farthest building's tags are pushed up over the nearer ones' (placeLabels): one more row of room.
+const CAMPUS_TAG_ROW = 56;
 export const DESK_LIMIT = 9;
 const MAX_FLIGHTS = 12;
 const FLIGHT_MS = 2200;
@@ -135,6 +137,7 @@ export class OfficeScene {
   private frame = new Box3();
   private campusFrames: Box3[] = [];
   private atHome = true;
+  private insets = { top: 0, bottom: 0 };
   private plan = false;
   private labels = new Map<string, Vector3>();
   // Each label's width and height once it was first shown (placeLabels), until the next rebuild or until what it says changes: a label
@@ -831,9 +834,13 @@ export class OfficeScene {
     let distance = picked ? 6.3 : 10;
     if (this.repositoryVisible && this.campusFrames.length) {
       // t-3145: the campus tags (a building's name, and over it "N need you") stand above the roofs; a short canvas keeps
-      // CAMPUS_TAG_ROOM px for them at the top, instead of letting them pile there over each other.
-      const roof = Math.tan(this.camera.fov * Math.PI / 360) * Math.max(0.4, Math.min(0.79, 1 - 2 * CAMPUS_TAG_ROOM / Math.max(1, this.height)));
-      ({ target, distance } = fitCampus(this.campusFrames, target, view, right, up, vertical * this.camera.aspect, vertical, roof));
+      // CAMPUS_TAG_ROOM px for them at the top, instead of letting them pile there over each other. On a narrow stage the title card
+      // and the controls cover the canvas's top and bottom (`setInsets`): the campus and its tags go between them.
+      const half = Math.tan(this.camera.fov * Math.PI / 360);
+      // The roofs may go low (to 0.05 of the half height above centre) so the tags clear the card; the ground keeps 0.3 below.
+      const bound = (px: number, least: number) => half * Math.max(least, Math.min(0.79, 1 - 2 * px / Math.max(1, this.height)));
+      ({ target, distance } = fitCampus(this.campusFrames, target, view, right, up, vertical * this.camera.aspect,
+        bound(this.insets.bottom, 0.3), bound(CAMPUS_TAG_ROOM + (this.insets.top > 0 ? CAMPUS_TAG_ROW + this.insets.top : 0), 0.05)));
     } else if (!picked && !this.frame.isEmpty()) {
       // Fit the architecture and labels to the actual pane, including a narrow pane beside other panels.
       for (const x of [this.frame.min.x, this.frame.max.x]) {
@@ -853,6 +860,14 @@ export class OfficeScene {
     this.controls.update();
     this.invalidate();
   };
+
+  /** t-3145: how far the title card reaches down over the canvas, and the controls up, in CSS px (0 where they leave the campus alone,
+   *  as on a wide stage). The campus is framed between them the next time the camera is at home. */
+  setInsets(top: number, bottom: number) {
+    if (Math.abs(top - this.insets.top) < 1 && Math.abs(bottom - this.insets.bottom) < 1) return;
+    this.insets = { top, bottom };
+    if (this.atHome) this.reset();
+  }
 
   setPlan(plan: boolean) {
     if (this.plan === plan) return;
@@ -1247,7 +1262,21 @@ export class OfficeScene {
       // A label stays whole inside the viewport, so a close-up's tag never hangs off an edge (its leader still finds the anchor).
       if (label.w > 0) {
         label.x = Math.min(Math.max(label.x, label.w / 2 + 4), Math.max(label.w / 2 + 4, this.width - label.w / 2 - 4));
-        label.y = Math.min(Math.max(label.y, label.h / 2 + 4), Math.max(label.h / 2 + 4, this.height - label.h / 2 - 4));
+        // t-3145: and below the stage's top bar where it covers the canvas (a narrow stage; 0 elsewhere).
+        const top = this.insets.top + label.h / 2 + 4;
+        const clamped = label.y < top;
+        label.y = Math.min(Math.max(label.y, top), Math.max(top, this.height - label.h / 2 - 4));
+        // Held down at the top, it may land on a label placed already: then it goes beside that one (right, else left) where it fits,
+        // else just under it, and on under the next one it meets (a few steps at most), not over it.
+        for (let step = 0; clamped && step < 8; step++) {
+          const hit = placed.find((o) => Math.abs(o.x - label.x) * 2 < o.w + label.w && Math.abs(o.y - label.y) * 2 < o.h + label.h);
+          if (!hit) break;
+          const right = hit.x + (hit.w + label.w) / 2 + 4;
+          const left = hit.x - (hit.w + label.w) / 2 - 4;
+          if (step === 0 && right + label.w / 2 + 4 <= this.width) label.x = right;
+          else if (step === 0 && left - label.w / 2 - 4 >= 0) label.x = left;
+          else label.y = Math.min(hit.y + (hit.h + label.h) / 2 + 2, Math.max(top, this.height - label.h / 2 - 4));
+        }
       }
       placed.push(label);
       label.element.style.transform = `translate(${label.x.toFixed(1)}px,${label.y.toFixed(1)}px) translate(-50%, -50%)`;

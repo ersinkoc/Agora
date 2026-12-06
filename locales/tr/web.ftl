@@ -3125,6 +3125,8 @@ office-machine = Bina
 office-floor = Kat
 office-all-floors = Tüm katlar
 office-reset = Kamerayı sıfırla
+# t-3145: on a narrow stage the camera controls are one menu.
+office-view-menu = Görünüm
 office-fullscreen = Tam ekran
 office-exit-fullscreen = Tam ekrandan çık
 office-loading = Ofis açılıyor…

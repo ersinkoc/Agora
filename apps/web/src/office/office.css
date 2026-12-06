@@ -91,11 +91,23 @@
 .office [data-state='finished'] { --office-status: var(--state-finished); }
 .office [data-state='idle'] { --office-status: var(--state-idle); }
 
-.office-title {
+/* t-3145: the stage's top: the title card at the start and the breadcrumb at the end, side by side; on a narrow stage the breadcrumb goes
+   under the card (below), so it never covers the card's legend. Gaps let drags reach the canvas. */
+.office-top {
   position: absolute;
   top: var(--space-4);
-  inset-inline-start: var(--space-4);
+  inset-inline: var(--space-4);
   z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.office-title {
+  flex: none;
+  max-width: 100%;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-m);
@@ -284,11 +296,9 @@
 .office-section-heading h3 { margin: 0; }
 
 .office-breadcrumb {
-  position: absolute;
-  top: var(--space-4);
-  inset-inline: auto var(--space-4);
-  z-index: 2;
   display: flex;
+  margin-inline-start: auto;
+  pointer-events: auto;
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
@@ -337,7 +347,9 @@
   .office-search { grid-column: 1 / -1; }
 }
 @container office-stage (max-width: 36rem) {
-  .office-breadcrumb { inset-inline: var(--space-4); top: 4.55rem; max-width: 100%; justify-content: flex-start; }
+  .office-top { flex-direction: column; align-items: stretch; }
+  .office-title { align-self: flex-start; }
+  .office-breadcrumb { margin-inline-start: 0; max-width: 100%; justify-content: flex-start; }
 }
 
 .office-walk-hud { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
@@ -484,6 +496,16 @@
 .office-narrow-only { display: none; }
 @container office-stage (max-width: 28rem) {
   .office-narrow-only { display: inline; }
+  button.office-narrow-only { display: inline-flex; }
+  /* The title card on one line, its legend a "?" until opened (its words stay for a screen reader); the scene keeps the card's height
+     and the controls' free (OfficeScene.setInsets). */
+  .office-title { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-2); }
+  .office-title h2 { font-size: var(--text-16); }
+  .office-title p { padding-top: 0; }
+  .office-legend { margin-block-start: 0; }
+  .office-legend summary { min-inline-size: var(--tap); min-block-size: var(--tap); justify-content: center; }
+  .office-legend summary::before { margin-inline-end: 0; }
+  .office-legend:not([open]) .office-legend-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .office-wide-only, .office-building-tag .office-project-chips, .office-building-tag .office-change-note { display: none; }
 }
 .office-tally { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); font-variant-numeric: tabular-nums; }

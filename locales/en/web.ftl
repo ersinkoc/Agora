@@ -3227,6 +3227,8 @@ office-machine = Building
 office-floor = Floor
 office-all-floors = All floors
 office-reset = Reset camera
+# t-3145: on a narrow stage the camera controls are one menu.
+office-view-menu = View
 office-fullscreen = Full screen
 office-exit-fullscreen = Exit full screen
 office-loading = Opening the office…

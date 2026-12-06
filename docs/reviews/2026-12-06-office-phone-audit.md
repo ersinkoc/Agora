@@ -67,16 +67,28 @@ Found and fixed:
    Seven tags, pairs that overlap and whether laptop is tappable: 390×490 went from 10/no to 1/yes; 360×451 from 11/no to 1/no.
    The tablet stage (536×971) and the desktop (1136×847) stayed at 0/yes.
 
-Still open, ranked:
+Then fixed (t-3145, three items that had been left open):
 
-7. **At 360 the furthest building's tag is still under the title card.** The card is pointer-events-free, but it is drawn over the
-   tag, and the label pass does not know the card is there. A fix needs the scene to keep the card's height free at the top: the
-   Office measures the card, and the scene treats it as an inset in `placeLabels` and the fit. That is a render-loop change, so it
-   needs perf-office. A one-line title card was tried and was worse: wider, it covered the tag completely.
-8. **The narrow stage's bottom is all controls.** The hint and four buttons (Reset camera, Top view, Full screen, Pause motion) take
-   about 130 of the 450 px. Icon buttons with their words as names, on one row, would give the scene that room back.
-9. **The floor's breadcrumb on touch** (tablet, narrow): its 44 px buttons sit over the title card's lower edge, and the "›"
-   between them is half hidden. It is legible, but cramped.
+7. **At 360 the furthest building's tag was still under the title card.** The Office now measures what covers the canvas on a narrow
+   stage (the title card with the breadcrumb at the top, the hint and controls at the bottom) and gives it to the scene as insets
+   (`OfficeScene.setInsets`). The campus fit keeps that room free, and `placeLabels` holds a tag below the top inset. A tag held there
+   goes beside the one it would cover, or under it, never over it. The title card is one line on a narrow stage, and its legend is a
+   44 px "?". Seven tags, overlapping pairs, tags under the title and whether laptop is tappable: 390×490 went from 1/3/yes to 0/0/yes;
+   360×451 from 1/4/no to 0/0/yes. The tablet stage (536×971) and the desktop (1136×847) stayed at 0/0/yes. Insets are 0 there, so
+   nothing moves
+   ([dark](../ux/screens/office-audit/2026-12-06-t3145-narrow-campus-inset-dark.png),
+   [light](../ux/screens/office-audit/2026-12-06-t3145-narrow-campus-inset-light.png)).
+8. **The narrow stage's bottom was all controls.** Below a 28rem stage the four camera buttons are one View menu (Reset camera, Top
+   view or Perspective, Full screen, Pause or Play motion). A tap on an item runs it and closes the menu
+   ([menu](../ux/screens/office-audit/2026-12-06-t3145-narrow-view-menu-light.png)).
+9. **The floor's breadcrumb on touch.** The title card and the breadcrumb are now one bar at the top. Below a 36rem stage the breadcrumb
+   is its own row under the card, not over its edge
+   ([tablet](../ux/screens/office-audit/2026-12-06-t3145-tablet-floor-light.png),
+   [narrow](../ux/screens/office-audit/2026-12-06-t3145-narrow-floor-dark.png)). On a full floor at 360 the lowest tag can still touch
+   the hint line: about 200 px are left between the two bars for six tags. The tags no longer cover each other.
+
+Also seen, older than this round and not changed: on a 360 stage, scrolled so that the first "Answer" in Needs you sits behind the
+window's "N things need you" banner, that Answer is covered until the rail scrolls (item 5 gives the room to do so).
 
 ## For the maintainer
 

@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTouch } from '../terminal/KeyBar';
+import { Menu, type MenuItem } from '../layout/Menu';
 import { BoardView } from '../components/BoardView';
 import { Icon } from '../components/Icon';
 import { askKind } from '../components/ApprovalRequest';
@@ -76,7 +77,7 @@ function NeedsYouChip({ point, count, onFocus }: { point: string; count: number;
 // What each picture means, and what each state looks like: the office's legend.
 function Legend() {
   return <details className="office-legend">
-    <summary>{t('office-legend')}</summary>
+    <summary><span className="office-legend-words">{t('office-legend')}</span></summary>
     <dl>
       <div><dt>{t('office-legend-building')}</dt><dd>{t('office-legend-building-means')}</dd></div>
       <div><dt>{t('office-legend-floor')}</dt><dd>{t('office-legend-floor-means')}</dd></div>
@@ -133,6 +134,8 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
   const host = useRef<HTMLDivElement>(null);
   const labels = useRef<HTMLDivElement>(null);
   const engine = useRef<OfficeScene | null>(null);
+  const topBar = useRef<HTMLDivElement>(null);
+  const hud = useRef<HTMLDivElement>(null);
   const previous = useRef(new Set<string>());
   const booted = useRef(false);
 
@@ -247,6 +250,16 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
   const labelPlan = floor && !agent ? officeLabels(labelAgents, labelMode) : undefined;
   const currentFloorKey = building && floor ? officeKey(building.id, floor.id) : undefined;
   const walking = !!currentFloorKey && currentFloorKey === walkKey && !route && !unavailable;
+  // The camera's own controls: buttons on a wide stage, one View menu on a narrow one (t-3145), the same words and actions.
+  const viewActions: { key: string; label: string; pressed?: boolean; run: () => void }[] = [
+    { key: 'reset', label: t(walking ? 'office-walk-reset' : 'office-reset'), run: () => engine.current?.reset() },
+    ...(!walking ? [{ key: 'plan', label: t(plan ? 'office-camera-perspective' : 'office-camera-plan'), pressed: plan, run: () => setPlan(!plan) }] : []),
+    ...(currentFloorKey && !route ? [{ key: 'walk', label: t(walking ? 'office-walk-exit' : 'office-walk-enter'), pressed: walking,
+      run: () => setWalkKey(walking ? undefined : currentFloorKey) }] : []),
+    ...(document.fullscreenEnabled ? [{ key: 'fullscreen', label: t(fullscreen ? 'office-exit-fullscreen' : 'office-fullscreen'), pressed: fullscreen,
+      run: () => { const change = fullscreen ? document.exitFullscreen() : shell.current?.requestFullscreen(); void change?.catch(() => undefined); } }] : []),
+    { key: 'motion', label: t(paused ? 'office-play' : 'office-pause'), pressed: paused, run: () => setPaused(!paused) },
+  ];
   const aimedAgent = walkTarget?.kind === 'agent' ? agents.get(walkTarget.id) : undefined;
   const prompt = walkTarget?.kind === 'board' ? t('office-open-board')
     : aimedAgent ? t('office-walk-inspect-agent', { name: visible(aimedAgent.name) }) : undefined;
@@ -369,6 +382,25 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
       scene.dispose();
       engine.current = null;
     };
+  }, [hasBuildings, unavailable, visit, leaveWalk, openSceneBoard, showRepository]);
+
+  // t-3145: on a narrow stage (the compact one of office.css, 28rem) the title card and the controls cover much of the canvas; the
+  // scene frames the campus between them. Measured when any of the three changes size, never per frame.
+  useEffect(() => {
+    const stage = host.current;
+    if (!stage || unavailable || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const box = stage.getBoundingClientRect();
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const narrow = box.width <= 28 * rem;
+      const top = narrow && topBar.current ? Math.max(0, topBar.current.getBoundingClientRect().bottom - box.top) : 0;
+      const bottom = narrow && hud.current ? Math.max(0, box.bottom - hud.current.getBoundingClientRect().top) : 0;
+      engine.current?.setInsets(top, bottom);
+    };
+    const observer = new ResizeObserver(measure);
+    for (const element of [stage, topBar.current, hud.current]) if (element) observer.observe(element);
+    measure();
+    return () => observer.disconnect();
   }, [hasBuildings, unavailable, visit, leaveWalk, openSceneBoard, showRepository]);
 
   useEffect(() => {
@@ -502,6 +534,8 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
             {unavailable && <p className="office-fallback" role="status">{t('office-unavailable')}</p>}
           </div>
 
+          {/* t-3145: the title card and the breadcrumb share the stage's top (office.css), measured together for the scene's inset. */}
+          <div className="office-top" ref={topBar}>
           <div className="office-title">
             <h2>{t('office-title')}</h2>
             {scopedCampus && <strong dir="auto" className="office-campus-scope">{visible(project.name)}</strong>}
@@ -523,9 +557,10 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
               {agent && <span aria-current="location">{visible(agent.name)}</span>}
             </>}
           </nav>}
+          </div>
           {walking && <WalkHud label={prompt} press={(input, active) => engine.current?.walkPad(input, active)}
             nudge={(input) => engine.current?.walkNudge(input)} inspect={() => engine.current?.inspect()} />}
-          {!unavailable && <div className="office-hud">
+          {!unavailable && <div className="office-hud" ref={hud}>
             <p>{t(walking ? 'office-walk-help' : hint ?? (touch ? 'office-controls-touch' : 'office-controls'))}</p>
             <div className="office-actions">
               {floor && !walking && !route && <label className="office-label-mode">
@@ -537,17 +572,11 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
                   <option value="none">{t('office-labels-none')}</option>
                 </select>
               </label>}
-              <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => engine.current?.reset()}>{t(walking ? 'office-walk-reset' : 'office-reset')}</button>
-              {!walking && <button type="button" className="kit-btn kit-btn--sm office-button" aria-pressed={plan} onClick={() => setPlan(!plan)}>
-                {t(plan ? 'office-camera-perspective' : 'office-camera-plan')}
-              </button>}
-              {currentFloorKey && !route && <button type="button" className="kit-btn kit-btn--sm office-button" aria-pressed={walking}
-                onClick={() => setWalkKey(walking ? undefined : currentFloorKey)}>{t(walking ? 'office-walk-exit' : 'office-walk-enter')}</button>}
-              {document.fullscreenEnabled && <button type="button" className="kit-btn kit-btn--sm office-button" aria-pressed={fullscreen} onClick={() => {
-                const change = fullscreen ? document.exitFullscreen() : shell.current?.requestFullscreen();
-                void change?.catch(() => undefined);
-              }}>{t(fullscreen ? 'office-exit-fullscreen' : 'office-fullscreen')}</button>}
-              <button type="button" className="kit-btn kit-btn--sm office-button office-motion" aria-pressed={paused} onClick={() => setPaused(!paused)}>{t(paused ? 'office-play' : 'office-pause')}</button>
+              {viewActions.map((action) => <button key={action.key} type="button" className={`kit-btn kit-btn--sm office-button office-wide-only${action.key === 'motion' ? ' office-motion' : ''}`}
+                aria-pressed={action.pressed} onClick={action.run}>{action.label}</button>)}
+              {/* t-3145: a narrow stage folds the camera's buttons into one menu, so they leave the campus room. */}
+              <Menu label={t('office-view-menu')} className="kit-btn kit-btn--sm office-button office-narrow-only" align="end"
+                items={() => viewActions.map((action): MenuItem => ({ label: action.label, run: action.run }))}>{t('office-view-menu')}</Menu>
             </div>
           </div>}
         </div>
