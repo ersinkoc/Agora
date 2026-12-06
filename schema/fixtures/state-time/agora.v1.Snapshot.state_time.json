@@ -1,0 +1,30 @@
+{
+  "pos": "62",
+  "agents": [
+    {
+      "agentId": "node-fixture/agent-1",
+      "nodeId": "node-fixture",
+      "projectId": "project-fixture",
+      "state": "AGENT_STATE_BLOCKED",
+      "running": true,
+      "stateSinceMs": "1796479700000"
+    },
+    {
+      "agentId": "node-fixture/agent-2",
+      "nodeId": "node-fixture",
+      "projectId": "project-fixture",
+      "state": "AGENT_STATE_IDLE",
+      "running": true
+    }
+  ],
+  "approvals": [
+    {
+      "approvalId": "approval-1",
+      "agentId": "node-fixture/agent-1",
+      "action": "run",
+      "detail": "cargo test",
+      "expiresAtMs": "1796480300000",
+      "requestedAtMs": "1796479700000"
+    }
+  ]
+}

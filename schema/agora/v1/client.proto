@@ -173,6 +173,10 @@ message AgentSnapshot {
   TeamRole team_role = 60;
   // ADR-0155: the proven ledger identity, in the unscoped owner's snapshot only.
   bytes first_run_id = 61;
+  // Office state-time supplement (docs/reviews/2026-12-06-office-state-time-schema-supplement.md): `Event.at_ms` (the producer's
+  // clock) of the event that put the agent in its current `state`. An `AgentStateChanged` that repeats the state or only flips
+  // `reported` keeps it. 0 when unknown (an agent restored from before this field, or a hub that does not fill it). Same scope as `state`.
+  uint64 state_since_ms = 62;
 }
 
 message TerminalSnapshot {
@@ -195,6 +199,8 @@ message ApprovalSnapshot {
   string always_option_id = 8;
   // ADR-0028 Amendment A: `ApprovalRequested.signed_detail`, relayed as the node said it.
   bool signed_detail = 9;
+  // Office state-time supplement: `Event.at_ms` of the `ApprovalRequested` (the producer's clock); 0 when unknown.
+  uint64 requested_at_ms = 10;
 }
 
 message TaskSnapshot {

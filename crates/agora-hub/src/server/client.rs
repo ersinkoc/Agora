@@ -526,6 +526,8 @@ fn fitted_window_snapshot(
                 always_label: a.always_label.clone(),
                 always_option_id: a.always_option_id.clone(),
                 signed_detail: a.signed_detail,
+                // The Office state-time supplement (10): the `ApprovalRequested` event's time.
+                requested_at_ms: a.requested_at_ms,
             })
             .collect(),
         tasks: Vec::new(),
