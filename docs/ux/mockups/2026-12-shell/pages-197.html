@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<!-- t-3703 mockup, docs only (not product code): agent-197's pages of the UI redesign (Machines, Changes, Files, Usage, Office,
+     Preview; the dialogs follow in dialogs.html), drawn in the window shell that index.html (agent-199) shares through kit.css and
+     shell.js. Self-contained like index.html: nothing is loaded from outside this folder. The icons this page adds to the shared sprite
+     are Lucide path data (ISC licence), until the vendored Lucide subset replaces the whole sprite. Demo data with generic names, the
+     same fleet as index.html. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Machines, Changes, Files, Usage, Office and Preview (UI polish round, 2026-12)</title>
+<link rel="stylesheet" href="kit.css">
+<style>
+  /* ---- pages-197: this page's own rules (all values from the tokens above) ---- */
+  .note { font-size: var(--text-12); color: var(--text-muted); display: flex; gap: 6px; align-items: baseline; }
+  .note b { color: var(--text); font-weight: 600; }
+  .motion { font-size: var(--text-12); color: var(--accent); }
+  .gap { border: 1px dashed var(--line-needs); border-radius: var(--radius-m); padding: var(--space-3) var(--space-4); background: var(--surface-1); display: grid; gap: 4px; }
+  .gap h3 { margin: 0; font-size: var(--text-14); color: var(--state-needs-you); }
+  .gap ul { margin: 0; padding-inline-start: 20px; color: var(--text-muted); display: grid; gap: 2px; }
+  .badge--hub { color: var(--accent); background: var(--tint-accent); }
+  .badge--standby { color: var(--state-working); background: var(--tint-working); }
+  .badge--plain { color: var(--text-muted); background: var(--surface-2); }
+  .toolbar { display: flex; align-items: center; gap: var(--space-2); }
+  .toolbar .field { width: 240px; color: var(--text-muted); }
+  .sum { display: flex; flex-wrap: wrap; gap: 4px var(--space-3); color: var(--text-muted); font-size: var(--text-12); }
+  .sum b { color: var(--text); font-weight: 600; }
+
+  /* Machines: one machine per full-width row; details left, what runs there right; the right half wraps under on a narrow window. */
+  .mlist { container-type: inline-size; display: grid; gap: var(--space-2); }
+  .mrow { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) auto; gap: var(--space-2) var(--space-4); align-items: start;
+    border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); padding: var(--space-3) var(--space-4); }
+  .mrow--hub { border-color: var(--line-accent); }
+  .mrow--away { background: var(--surface-0); }
+  .mrow--away .mleft > *:not(.mhead), .mrow--away .mright { opacity: .72; }
+  @container (max-width: 900px) {
+    .mrow { grid-template-columns: minmax(0, 1fr) auto; }
+    .mrow .mright { grid-column: 1 / -1; grid-row: 2; border-top: 1px solid var(--border); padding-top: var(--space-2); }
+  }
+  .mleft, .mright { display: grid; gap: 6px; min-width: 0; }
+  .mhead { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+  .mhead b { font-size: var(--text-14); }
+  .ostile { width: 32px; height: 32px; border-radius: var(--radius-s); display: grid; place-items: center; background: var(--surface-2); color: var(--text-muted); flex: none; }
+  .mfacts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-2); color: var(--text-muted); font-size: var(--text-12); }
+  .mfacts .sep::before { content: '·'; }
+  .ok { color: var(--state-finished); display: inline-flex; align-items: center; gap: 3px; }
+  .ok svg.i { width: 13px; height: 13px; }
+  .gauges { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+  .gauge { display: grid; gap: 3px; min-width: 0; }
+  .gauge .row { font-size: var(--text-12); color: var(--text-muted); gap: 4px; }
+  .gauge .row b { color: var(--text); font-weight: 600; margin-inline-start: auto; white-space: nowrap; }
+  .gauge svg.i { width: 13px; height: 13px; }
+  .meter--danger > span { background: var(--danger); }
+  .meter--calm > span { background: var(--state-finished); }
+  .health { display: flex; flex-wrap: wrap; gap: 4px var(--space-3); align-items: center; font-size: var(--text-12); padding: 6px var(--space-2); border-radius: var(--radius-s); background: var(--tint-accent); }
+  .health > span { display: inline-flex; align-items: center; gap: 4px; }
+  .health svg.i { width: 13px; height: 13px; color: var(--accent); }
+  .health--standby { background: var(--tint-working); }
+  .health--standby svg.i { color: var(--state-working); }
+  .mright .lab { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--space-2); align-items: start; font-size: var(--text-12); }
+  .mright .lab > span:first-child { color: var(--text-muted); padding-top: 3px; display: inline-flex; gap: 4px; align-items: center; }
+  .mright .lab svg.i { width: 13px; height: 13px; }
+  .wrap { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+  .ag { display: inline-flex; align-items: center; gap: 5px; padding: 1px 6px 1px 1px; border-radius: var(--radius-s); background: var(--surface-2); font-size: var(--text-12); max-width: 180px; }
+  .ag .av { width: 20px; height: 20px; font-size: 11px; }
+  .ag .sd { width: 7px; height: 7px; }
+  .mcount { font-size: var(--text-12); color: var(--text); }
+  .mcount .muted { margin-inline-start: 2px; }
+  .mold { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-12); color: var(--text-muted); padding: var(--space-2) var(--space-4); border: 1px dashed var(--border-strong); border-radius: var(--radius-m); }
+  .narrow { width: 900px; }
+  .narrow .body { grid-template-columns: var(--act-w) minmax(0, 1fr); }
+  .narrow .side { display: none; }
+  .sd--working { animation: none; }
+
+  /* Changes: read where the change is, the diff in the main area (no dialog), the files beside it. */
+  .chg { display: grid; grid-template-columns: 236px minmax(0, 1fr); border: 1px solid var(--border); border-radius: var(--radius-m); overflow: hidden; background: var(--surface-1); height: 676px; }
+  .ftree { border-inline-end: 1px solid var(--border); display: grid; align-content: start; gap: 1px; padding: var(--space-2); background: var(--surface-1); }
+  .ftree .field { margin-bottom: 6px; height: 28px; color: var(--text-muted); }
+  .fl { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 6px; border-radius: var(--radius-xs); font-size: var(--text-12); min-width: 0; }
+  .fl[aria-current] { background: var(--tint-accent); }
+  .fl .mono { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-12); }
+  .fl.dir { color: var(--text-muted); font-weight: 600; }
+  .fl.dir svg.i { width: 13px; height: 13px; }
+  .st { width: 14px; font: 700 11px var(--font-mono); text-align: center; flex: none; }
+  .st--M { color: var(--state-working); } .st--A { color: var(--state-finished); } .st--R { color: var(--agent-violet); } .st--D { color: var(--danger); }
+  .cnt { font: var(--text-12) var(--font-mono); white-space: nowrap; }
+  .cnt .p { color: var(--state-finished); } .cnt .m { color: var(--danger); }
+  .dv { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; }
+  .dvhead { display: flex; align-items: center; gap: var(--space-2); padding: 6px var(--space-3); border-bottom: 1px solid var(--border); font-size: var(--text-12); }
+  .dvhead .mono { font-size: var(--text-13); font-weight: 600; }
+  .code { font: var(--text-12)/1.65 var(--font-mono); overflow: hidden; background: var(--surface-0); }
+  .code div { display: grid; grid-template-columns: 40px 40px 16px minmax(0, 1fr); white-space: pre; }
+  .code div > span:nth-child(-n+2) { color: var(--text-muted); text-align: end; padding-inline-end: 8px; opacity: .7; }
+  .code div > span:nth-child(3) { color: var(--text-muted); }
+  .code .add { background: var(--tint-finished); } .code .add > span:nth-child(3) { color: var(--state-finished); }
+  .code .del { background: var(--tint-danger); } .code .del > span:nth-child(3) { color: var(--danger); }
+  .code .hunk { background: var(--surface-2); color: var(--text-muted); grid-template-columns: 1fr; padding-inline-start: 12px; }
+  .code .gapline { grid-template-columns: 1fr; padding-inline-start: 12px; color: var(--accent); background: var(--surface-1); }
+  .code .add .w { background: color-mix(in oklab, var(--state-finished) 30%, transparent); border-radius: 2px; }
+  .code .del .w { background: color-mix(in oklab, var(--danger) 30%, transparent); border-radius: 2px; }
+  .seg2 { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-s); padding: 2px; gap: 2px; background: var(--surface-0); }
+  .seg2 span { padding: 2px 10px; border-radius: 6px; font-size: var(--text-12); color: var(--text-muted); }
+  .seg2 span[aria-pressed='true'] { background: var(--surface-2); color: var(--text); font-weight: 600; }
+  .inote { display: flex; align-items: center; gap: 6px; font-size: var(--text-12); color: var(--text-muted); }
+  .inote svg.i { width: 13px; height: 13px; }
+
+  /* Files: one place for an agent's folder: the tree left; a file to read or a folder's list right. */
+  .ahead { border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); padding: var(--space-2) var(--space-3); display: flex; align-items: center; gap: var(--space-3); }
+  .ahead .acts { margin-inline-start: auto; display: flex; gap: 2px; }
+  .ahead .acts .btn[aria-current] { background: var(--tint-accent); color: var(--accent); border-color: transparent; font-weight: 600; }
+  .fv { display: grid; grid-template-columns: 248px minmax(0, 1fr); border: 1px solid var(--border); border-radius: var(--radius-m); overflow: hidden; background: var(--surface-1); height: 700px; }
+  .fv .ftree { padding: var(--space-2); }
+  .fl .chev { width: 13px; height: 13px; color: var(--text-muted); flex: none; }
+  .fl .ind { width: 14px; flex: none; }
+  .fl .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--state-working); flex: none; }
+  .ftabs { display: flex; align-items: stretch; border-bottom: 1px solid var(--border); font-size: var(--text-12); background: var(--surface-1); }
+  .ftabs span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-inline-end: 1px solid var(--border); color: var(--text-muted); }
+  .ftabs span[aria-current] { color: var(--text); background: var(--surface-0); box-shadow: inset 0 2px 0 var(--accent); }
+  .ftabs svg.i { width: 12px; height: 12px; }
+  .reader { font: var(--text-12)/1.65 var(--font-mono); background: var(--surface-0); overflow: hidden; }
+  .reader div { display: grid; grid-template-columns: 40px 4px minmax(0, 1fr); gap: 8px; white-space: pre; }
+  .reader div > span:first-child { color: var(--text-muted); text-align: end; opacity: .7; }
+  .reader .m-add > span:nth-child(2) { background: var(--state-finished); }
+  .reader .m-mod > span:nth-child(2) { background: var(--state-working); }
+  .reader mark { background: var(--tint-accent); color: inherit; border-radius: 2px; box-shadow: 0 0 0 1px var(--line-accent); }
+  .reader .kw { color: var(--accent); } .reader .cm { color: var(--text-muted); font-style: italic; } .reader .ty { color: var(--agent-teal); } .reader .st { color: var(--agent-amber); width: auto; font: inherit; text-align: start; }
+  .flist { width: 100%; border-collapse: collapse; font-size: var(--text-13); }
+  .flist th { text-align: start; font-size: var(--text-12); color: var(--text-muted); font-weight: 600; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+  .flist td { padding: 5px 12px; border-bottom: 1px solid var(--border); }
+  .flist td:first-child { display: flex; align-items: center; gap: 8px; }
+  .flist td svg.i { width: 15px; height: 15px; color: var(--text-muted); }
+  .flist tr[aria-selected='true'] td { background: var(--tint-accent); }
+  .flist .num { text-align: end; font-family: var(--font-mono); font-size: var(--text-12); color: var(--text-muted); }
+
+  /* Usage: plans first (what can still be used), then where the tokens went; no machine gauges (those live on Machines). */
+  .ptable { width: 100%; border-collapse: collapse; }
+  .ptable th { text-align: start; font-size: var(--text-12); color: var(--text-muted); font-weight: 600; padding: 6px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .ptable td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .ptable tr:last-child td { border-bottom: 0; }
+  .ptable tr[aria-selected='true'] td { background: var(--tint-accent); }
+  .wcell { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; min-width: 150px; }
+  .wcell .meter { grid-column: 1 / -1; }
+  .wcell b { font-variant-numeric: tabular-nums; }
+  .avs { display: inline-flex; }
+  .avs .av { width: 22px; height: 22px; font-size: 11px; margin-inline-end: -4px; box-shadow: 0 0 0 2px var(--surface-1), inset 0 0 0 1px color-mix(in oklab, var(--a) 45%, var(--surface-1)); }
+  .bars { display: grid; gap: 8px; }
+  .bar2 { display: grid; grid-template-columns: 96px minmax(0, 1fr) 64px 56px; gap: var(--space-3); align-items: center; font-size: var(--text-12); }
+  .bar2 .track { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; display: flex; }
+  .bar2 .track span { height: 100%; }
+  .bar2 .num { text-align: end; font-variant-numeric: tabular-nums; }
+  .twocol { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-3); align-items: start; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pick { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); font-size: var(--text-12); }
+  .pick[aria-checked='true'] { border-color: var(--accent); background: var(--tint-accent); color: var(--accent); font-weight: 600; }
+  .pick svg.i { width: 12px; height: 12px; }
+
+  /* Office: the scene owns the main area; the places tree is the second area; one small tool cluster. */
+  .scene { position: relative; height: 760px; border: 1px solid var(--border); border-radius: var(--radius-m); overflow: hidden;
+    background: radial-gradient(120% 90% at 50% 40%, var(--surface-1), var(--surface-0)); }
+  .iso { position: absolute; left: 50%; top: 47%; width: 560px; height: 560px; margin: -280px 0 0 -280px; transform: rotateX(58deg) rotateZ(-42deg); transform-style: preserve-3d;
+    background: color-mix(in oklab, var(--text) 5%, var(--surface-1)); border: 2px solid var(--border-strong); border-radius: 6px;
+    box-shadow: 0 0 0 10px color-mix(in oklab, var(--text) 3%, var(--surface-0)); }
+  .iso .zone { position: absolute; border: 1px dashed var(--border-strong); border-radius: 4px; }
+  .iso .dk { position: absolute; width: 64px; height: 40px; border-radius: 3px; background: var(--surface-2); border: 1px solid var(--border-strong); box-shadow: 4px 4px 0 color-mix(in oklab, var(--text) 10%, transparent); }
+  .iso .dk::after { content: ''; position: absolute; left: 22px; top: 44px; width: 20px; height: 20px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px var(--surface-1); }
+  .iso .wall { position: absolute; left: 0; top: 0; width: 100%; height: 14px; background: var(--surface-2); border-bottom: 1px solid var(--border-strong); }
+  .iso .boardw { position: absolute; left: 320px; top: 18px; width: 200px; height: 26px; border-radius: 3px; background: var(--surface-raised); border: 1px solid var(--border-strong); display: flex; gap: 4px; padding: 4px; }
+  .iso .boardw span { flex: 1; border-radius: 2px; background: var(--tint-accent); }
+  .tagx { position: absolute; display: grid; gap: 1px; padding: 5px 9px; border-radius: var(--radius-s); background: var(--surface-raised); border: 1px solid var(--border); box-shadow: var(--shadow-pop); font-size: var(--text-12); max-width: 230px; z-index: 1; }
+  .tagx b { font-size: var(--text-13); display: flex; gap: 6px; align-items: center; }
+  .tagx .sub { color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tagx--needs { border-color: var(--line-needs); background: var(--tint-needs); padding: 8px 10px; max-width: 270px; }
+  .tagx--needs .sub { color: var(--state-needs-you); }
+  .tagx--quiet { box-shadow: none; padding: 3px 8px; opacity: .9; }
+  .tagx::after { content: ''; position: absolute; left: 18px; bottom: -6px; width: 10px; height: 10px; background: inherit; border-inline-end: 1px solid var(--border); border-bottom: 1px solid var(--border); transform: rotate(45deg); }
+  .tagx--needs::after { border-color: var(--line-needs); }
+  .ov { position: absolute; display: flex; align-items: center; gap: var(--space-2); }
+  .ov--tl { top: 12px; inset-inline-start: 12px; } .ov--br { bottom: 12px; inset-inline-end: 12px; } .ov--tr { top: 12px; inset-inline-end: 12px; }
+  .glass { background: color-mix(in oklab, var(--surface-1) 88%, transparent); border: 1px solid var(--border); border-radius: var(--radius-m); padding: 6px 10px; backdrop-filter: blur(6px); }
+  .tools { display: flex; gap: 2px; padding: 3px; }
+  .tools .btn { height: 30px; width: 32px; padding: 0; justify-content: center; }
+  .tree .li { min-height: 30px; }
+  .tree .ind { width: 16px; flex: none; }
+  .pips { display: inline-flex; gap: 6px; font-size: var(--text-12); align-items: center; }
+  .pips span { display: inline-flex; gap: 3px; align-items: center; }
+  .pips .sd { width: 7px; height: 7px; }
+
+  /* Preview: an agent's app in its header's Preview tab; one browser strip; Select an element as the one primary action. */
+  .pv { display: grid; grid-template-rows: auto minmax(0, 1fr); border: 1px solid var(--border); border-radius: var(--radius-m); overflow: hidden; height: 720px; background: var(--surface-1); }
+  .pvbar { display: flex; align-items: center; gap: var(--space-2); padding: 6px var(--space-2); border-bottom: 1px solid var(--border); }
+  .pvbar .addr { flex: 1; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--radius-s); background: var(--surface-0); border: 1px solid var(--border); font-size: var(--text-12); min-width: 0; }
+  .pvstage { position: relative; background: var(--surface-0); display: grid; place-items: start center; padding: var(--space-4); overflow: hidden; }
+  .app { width: 100%; max-width: 900px; height: 100%; border-radius: var(--radius-s); background: #ffffff; color: #1d1d24; box-shadow: 0 1px 3px rgb(0 0 0 / .2); font: 13px/1.5 system-ui, sans-serif; overflow: hidden; }
+  .app header { display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-bottom: 1px solid #e6e6ec; }
+  .app header b { font-size: 15px; }
+  .app table { width: 100%; border-collapse: collapse; }
+  .app td, .app th { text-align: start; padding: 8px 18px; border-bottom: 1px solid #efeff3; }
+  .app th { font-size: 12px; color: #6b6b78; font-weight: 600; }
+  .app .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; background: #eef2ff; color: #3730a3; }
+  .app .btnx { padding: 4px 10px; border-radius: 6px; background: #111; color: #fff; font-size: 12px; margin-inline-start: auto; }
+  .picked { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; position: relative; }
+  .pickname { position: absolute; top: -24px; left: -2px; font: 11px var(--font-mono); padding: 2px 6px; border-radius: 4px; background: var(--accent); color: var(--on-accent); white-space: nowrap; }
+  .fb { position: absolute; width: 360px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-m); box-shadow: var(--shadow-pop); padding: var(--space-3); display: grid; gap: var(--space-2); }
+  .fb textarea { font: inherit; resize: none; height: 64px; border-radius: var(--radius-s); border: 1px solid var(--border-strong); background: var(--surface-0); color: var(--text); padding: 6px 8px; }
+  .illus { color: var(--text-muted); }
+  .toggle--off { width: 28px; height: 16px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .toggle--off::after { width: 12px; height: 12px; inset-inline-end: auto; inset-inline-start: 2px; background: var(--text-muted); }
+  .illus .ac { color: var(--accent); }
+</style>
+</head>
+<body data-theme="dark">
+<div class="page">
+  <header>
+    <h1>Machines, Changes, Files, Usage, Office, Preview and the dialogs</h1>
+    <p>agent-197's part of the UI redesign (t-3703), inside the window shell of <a href="index.html">index.html</a> (agent-199; <code>kit.css</code> and <code>shell.js</code> are shared): for each
+      page what is wrong today, read from the code and the shots, then the redesigned frame in both themes at a real load (4 machines,
+      10 agents, 4 projects). Icons come from one line set (Lucide); a <span class="motion">motion</span> note marks each animated part,
+      and every animation stops under <code>prefers-reduced-motion</code>. A <span style="color:var(--state-needs-you)">dashed amber box</span>
+      lists what the window does not know yet and so needs data before the frame can be built. Nothing here is built.</p>
+    <div class="row" style="gap:16px;flex-wrap:wrap">
+      <div class="switch" role="group" aria-label="Theme"><button type="button" data-theme-set="dark" aria-pressed="true">Dark</button><button type="button" data-theme-set="light" aria-pressed="false">Light</button><button type="button" data-theme-set="both" aria-pressed="false">Both</button></div>
+      <div class="switch" role="group" aria-label="Icon bar"><button type="button" data-variant-set="labels" aria-pressed="true">Icons with labels</button><button type="button" data-variant-set="icons" aria-pressed="false">Icons only</button></div>
+    </div>
+  </header>
+
+  <section class="sec" id="machines">
+    <h2>Machines</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>NetworkView.tsx</code>, <code>#/machines</code>)</h3>
+      <span class="n">A page of its own, reached from a title-bar icon (name on hover), the status line and the palette</span>
+      <ol>
+        <li>Cards in a grid of uneven heights: a machine with four agents is twice as tall as its neighbour, so the eye zigzags.</li>
+        <li>The hub is a strip of counts above the cards, not a machine: the machine that runs it is one card among the others, and nothing says which.</li>
+        <li>The standby says itself only in a sentence inside its card ("Following … since …"); a separate warning box sits under the strip.</li>
+        <li>Up to six lines of prose per card: updates by itself, take-over, following, frame colour swatches, the memory "share" meter, the offline callouts.</li>
+        <li>The memory meter is this machine's share of the memory Agora uses on all machines: a number nobody asks for.</li>
+        <li>Frame colour, a device preference, is a row of swatches on every card (it belongs in Settings → Appearance).</li>
+        <li>Start here, New terminal and a "…" on every card; Update hides in the "…"; Add a machine is drawn twice (head and a last card).</li>
+        <li>No filter; long-gone machines sit in a "details" box at the foot.</li>
+      </ol></div>
+      <div class="frames" data-frame="machines"></div></div>
+    <p class="note"><b>Rules of the row.</b> Left, the machine: OS, how long it has been online, the version (a tick when it is the
+      hub's; else an Update button on the row; with two or more to update, one "Update all (n)" beside the title), CPU, memory and the
+      disk that runs lowest. Right, what runs there:
+      projects, agents (avatar, name, state dot; each opens the agent), terminals and helpers as counts. The hub row comes first with a
+      Hub badge and its health; the standby second with a Standby badge and how it follows; the others say Machine, online ones before
+      offline ones. One primary action: Add a machine. Start here, New terminal, Clean up, Copy id and Forget live in the row's
+      "…".</p>
+    <p class="note"><span class="motion">Motion:</span> a gauge moves to a new value in 200 ms (standard easing); an agent's working dot
+      breathes slowly (2 s, opacity only); a machine that comes online fades its row in 200 ms; nothing moves under reduced motion.</p>
+    <h4>A narrow window (900 px): what runs there wraps under the details</h4>
+    <div class="frames" data-frame="machinesNarrow"></div>
+    <div class="gap"><h3>Needs data before it can be built</h3><ul>
+      <li><b>Online since:</b> the window knows when it last heard from a machine, not since when it has been up (a node start time in its snapshot).</li>
+      <li><b>Hub health:</b> the epoch, whether a standby is attached and when it last synced reach the window only as each standby's own "following" state; the hub row needs them from the hub (ADR-0086).</li>
+      <li><b>Helpers per machine:</b> counted from the agents' parent links, which the window has; no data step.</li>
+    </ul></div>
+  </section>
+
+  <section class="sec" id="changes">
+    <h2>Changes (and the Diff dialog)</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>ChangesView.tsx</code> in <code>DiffDialog</code>, the rail's Changes list in <code>Inspector.tsx</code>)</h3>
+      <span class="n">The rail's diff icon → an agent's row → a dialog over the whole window; shots <code>docs/screenshots/changes/*</code></span>
+      <ol>
+        <li>The diff is a dialog: the window behind it is dead while it is open, and the agent, machine, folder and branch are said again in its title.</li>
+        <li>The list is per agent only, each row's sub-line the whole workspace path cut at the end ("/home/…/.c…"): two rows read alike, and a project's changes across machines are not in one place.</li>
+        <li>A line of status filter chips (All 3 · Changed 1 · Added 1 · Renamed 1) for a list of three files.</li>
+        <li>Side by side tints the old half of a changed line amber, the colour that means "needs you".</li>
+        <li>Up to four full-width prose bars above a file (cut off, hidden characters, line endings, stale), and a footer row only for "j k next and previous file".</li>
+      </ol></div>
+      <div class="frames" data-frame="changes"></div></div>
+    <p class="note"><b>Rules.</b> The second area lists what is uncommitted by project, one row per workspace: the agent (or a folder
+      icon for a shared folder), the machine and the branch, never the path; counts as a tag. The main area is the diff, where the person
+      reads, with the files on its left and a filter only past 12 files. Unified is the default at this width; Side by side is one
+      press. Changes is for reading: no primary action; the header's ghost buttons go to the agent (Terminal) and to its Files. The
+      notices become one short line with an icon under the file's head (the long text on hover and for screen readers); j / k stay
+      as keys, said in the help, not in a row of their own. <b>Diff dialog:</b> it goes; everything that opened it (a Needs-you card's
+      Review, an agent header's Changes) opens this place with the workspace chosen.</p>
+    <p class="note"><span class="motion">Motion:</span> choosing a file scrolls the diff to it in 200 ms (standard easing); a workspace
+      whose count changes pulses its tag once (320 ms, emphasis); nothing else moves.</p>
+  </section>
+
+  <section class="sec" id="files">
+    <h2>Files (and the File manager)</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>FilesView.tsx</code> in <code>FilesDialog</code>, <code>FileManager.tsx</code>)</h3>
+      <span class="n">Tools → Open Files beside (needs an agent in focus), or Open the File manager beside; shots <code>docs/screenshots/files/*</code></span>
+      <ol>
+        <li>Two names and two panels for one job, both read only: "Files" (a code reader with change marks) and "File manager" (a folder list with kinds and sizes).</li>
+        <li>Files opens as a dialog that says the agent, machine, folder and branch again; its list is flat full paths, not folders.</li>
+        <li>The File manager shows Rename, Move, Delete and Upload switched off, with a sentence why: four dead controls on every visit.</li>
+        <li>"Agent terminal" there has three different sentences for why it cannot open (a sub-folder, an ended agent, a chat).</li>
+      </ol></div>
+      <div class="frames" data-frame="files"></div></div>
+    <p class="note"><b>Rules.</b> One place, <b>Files</b>, an agent's header tab beside Terminal, Conversation and Changes (a project's
+      folder opens the same from the board). Left, the folder tree with a dot on folders that hold changes and M / A beside changed
+      files, a filter and a <i>Changed only</i> switch. Right, a file opens as a tab to read (find with Ctrl F, the change marks in the
+      gutter); a folder opens as the File manager's list (name, kind, size), which is where today's File manager goes. Download and
+      Copy path are ghost buttons; no primary action (it is for reading); controls the window cannot use are left out, not shown
+      switched off.</p>
+    <h4>A folder chosen: its list</h4>
+    <div class="frames" data-frame="filesFolder"></div>
+    <p class="note"><span class="motion">Motion:</span> a folder opens its children in 120 ms (height and opacity); a new tab slides in
+      120 ms; nothing in the reader moves.</p>
+  </section>
+
+  <section class="sec" id="usage">
+    <h2>Usage</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>UsagePanel.tsx</code>, <code>ProjectQuotaView.tsx</code>, <code>Quota.tsx</code>)</h3>
+      <span class="n">The rail's gauge (only while there is data), Tools → Usage, and a project row's hidden "…" → Plan limits</span>
+      <ol>
+        <li>One narrow rail panel stacks six blocks: machines' CPU, memory and disk (again, as on Machines), three total tiles, by machine, by project, subscription accounts, plan limits.</li>
+        <li>What a person wants first, how much of each plan is left and when it resets, is the last block.</li>
+        <li>Plan limits per project are a separate dialog with three columns of prose and the internal word "route" ("Routes it may use", "On route team-max").</li>
+        <li>Agents are listed by id (laptop/agent-1), tokens and time as bare numbers with no scale.</li>
+        <li>The place itself comes and goes with the data.</li>
+      </ol></div>
+      <div class="frames" data-frame="usage"></div></div>
+    <p class="note"><b>Rules.</b> <b>Usage</b> is always in the icon bar. Its second area lists <b>Plans</b> (one per account the
+      machines are signed in with, its tightest window as the figure, amber from 80 %) and <b>Projects</b>. The main area opens on
+      <i>All plans</i>: one row per plan with its windows as meters, reset times, the agents on it as avatars and the machines it is
+      signed in on; under it, where the tokens went by project (since each agent started, as today), one bar each split by agent colour. A project shows the plans it
+      may use (a chip picker, saved at once) and its agents. "Route" becomes <b>plan</b>. No money, as today. No primary action: the
+      one change (which plans a project may use) is a chip press.</p>
+    <h4>A project chosen</h4>
+    <div class="frames" data-frame="usageProject"></div>
+    <p class="note"><span class="motion">Motion:</span> a meter eases to a new reading in 320 ms; crossing 80 % turns it amber with
+      one 320 ms colour change, no blink; a chip's check draws in 120 ms.</p>
+  </section>
+
+  <section class="sec" id="office">
+    <h2>Office</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>office/Office.tsx</code>, <code>WalkHud.tsx</code>, <code>PlaceSearch.tsx</code>)</h3>
+      <span class="n">A page of its own (Map | 3D Office, "Back to the window"); shots <code>docs/ux/screens/office-*</code>, audit <code>docs/reviews/2026-12-05-office-audit.md</code></span>
+      <ol>
+        <li>Three names (Map and 3D Office, Map, 3D Office) and a page that leaves the window.</li>
+        <li>Where you are is said three times: the crumb buttons over the scene, the Building and Floor drop-downs, and the Places tab.</li>
+        <li>A right rail repeats the scene: its agent list, a mini board, Needs-you and Idle filter chips, Campus / Places / Traffic tabs.</li>
+        <li>A needs-you tag is the same size and weight as an idle one; tags crowd one corner, with "+2" bubbles.</li>
+        <li>Eight controls and a hint sentence in the bottom bar (Labels, Reset camera, Top view, Walk inside, Full screen, Pause motion, "Click to inspect · Drag to orbit…").</li>
+      </ol></div>
+      <div class="frames" data-frame="office"></div></div>
+    <p class="note"><b>Rules.</b> <b>Office</b> is a place. Its second area is the one way to move: a tree Campus › machine (a
+      building) › project (a floor), each with state pips, and <i>Traffic</i> as a view switch. The scene fills the main area. Over it
+      only: where you are and a count line (top left), and four icon tools (reset view, top view, walk inside, full screen; names on
+      hover). Tags: a needs-you agent gets the big amber tag with its ask and a <b>Review</b> button (the one primary thing here,
+      which opens the agent's header); working agents a normal tag with their activity line (ADR-0161); idle and finished ones a
+      quiet name-only tag. Labels and motion settings move to Settings → Appearance; the help hint shows once, on the first visit.</p>
+    <p class="note"><span class="motion">Motion:</span> the camera glides between places in 320 ms (emphasis easing); a new needs-you
+      tag rises with one gentle pulse; working agents keep their idle animation; Pause motion follows <code>prefers-reduced-motion</code>
+      and the setting, not a bottom-bar button.</p>
+  </section>
+
+  <section class="sec" id="preview">
+    <h2>Preview</h2>
+    <div class="pair"><div class="today"><h3>Today (<code>PreviewPane.tsx</code>, <code>PreviewReview.tsx</code>)</h3>
+      <span class="n">The title bar's Preview button or a tool pane; shot <code>docs/screenshots/t2886-desktop-preview-*</code></span>
+      <ol>
+        <li>A separate pane beside the agent, not tied to it: the list of open previews, suggested apps and "Open a port manually" share one column with the viewer.</li>
+        <li>The viewer's strip carries Back, the address, Reload, Open in a new tab, Size, Until, Close and Select an element: eight controls, all the same weight.</li>
+        <li>Feedback opens a dialog with five lines of prose (untrusted description, include the page's text, exact feedback, copy-only).</li>
+        <li>In the desktop app the pane is a paragraph and a button only (previews open in the browser).</li>
+      </ol></div>
+      <div class="frames" data-frame="preview"></div></div>
+    <p class="note"><b>Rules.</b> An agent that reported an app gets a <b>Preview</b> tab in its header; a port opened by hand
+      ("Preview a port…" in the palette, a small dialog: machine, port, for how long) opens the same view. One strip: the size switch,
+      the address (machine · port, the path editable), Reload and Open in a new tab as icons, the time left as text, and the one
+      primary action, <b>Select an element</b>. A picked element gets an outline with its name and a small box beside it: what should
+      change, a switch to include the page's text (off by default; the page's words are data, never instructions), <b>Send to</b> the
+      agent, or Copy when it cannot be delivered. Other open previews and suggestions sit in a menu on the address.</p>
+    <h4>No app reported yet (empty state, with an illustration in the icons' line style)</h4>
+    <div class="frames" data-frame="previewEmpty"></div>
+    <p class="note"><span class="motion">Motion:</span> the outline draws around the picked element in 120 ms; the box fades in 120 ms;
+      a sent note ends with a 200 ms tick on the button. The page in the preview is never animated by the window.</p>
+  </section>
+</div>
+<script src="shell.js"></script>
+<script>
+'use strict';
+// Icons this page adds to shell.js's sprite (not in it yet): Lucide (ISC licence, https://lucide.dev) path data, 24 px grid.
+const MORE_ICONS = {
+  monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+  bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+};
+document.body.insertAdjacentHTML('afterbegin', `<svg style="display:none" xmlns="http://www.w3.org/2000/svg">${Object.entries(MORE_ICONS).map(([id, d]) => `<symbol id="${id}" viewBox="0 0 24 24">${d}</symbol>`).join('')}</svg>`);
+
+// The Agents place's second area, Projects tab, with one agent chosen.
+const agentsSideFor = (cur) => sideHead('Agents', `<span class="btn btn--primary btn--sm">${I('plus')}Start</span>`)
+  + `<div class="stabs" role="tablist"><span>Machines</span><span aria-current="true">Projects</span><span>Agents</span><span>States</span></div><span class="field filter">${I('search')}Filter</span><div class="list">`
+  + ['shop-api', 'web-app', 'docs-site', 'infra'].map((p) => { const a = FLEET.filter((x) => x[4] === p); return grp(`${I('folder')}${p}`, a.length) + a.map(([k, s, doing, m]) => `<div class="li" ${k === cur ? 'aria-current="true"' : ''}>${av(k)}<span class="two"><b>${nm(k)}</b><span>${doing} · ${m}</span></span>${sd(s)}</div>`).join(''); }).join('') + '</div>';
+
+// ---- Machines ----
+// role, icon, os, since, version (update to), cpu [busy %, cores], memory [used, total GB], lowest disk [free GB, total GB, mount], projects, terminals, health
+const MACH = [
+  { id: 'build-server', role: 'hub', icon: 'server', os: 'Ubuntu 24.04 · x86-64', since: 'up 6 days', ver: '0.3.58', cpu: [34, 16], mem: [21, 64], disk: [412, 1000, '/'], projects: ['shop-api', 'infra'], terms: 2,
+    health: [['hash', 'Epoch 7'], ['shield', 'Standby laptop attached'], ['sync', 'Last sync 2 s ago']] },
+  { id: 'laptop', role: 'standby', icon: 'laptop', os: 'Ubuntu 24.04 · x86-64', since: 'up 3 h', ver: '0.3.58', cpu: [61, 12], mem: [27, 32], disk: [38, 512, '/'], projects: ['shop-api', 'docs-site'], terms: 3,
+    health: [['shield', 'Up to date with the hub'], ['sync', 'Since 08:14']] },
+  { id: 'studio-mac', role: 'machine', icon: 'laptop', os: 'macOS 15.2 · arm64', since: 'up 2 days', ver: '0.3.57', upd: '0.3.58', cpu: [18, 10], mem: [14, 32], disk: [620, 1000, '/'], projects: ['web-app'], terms: 1 },
+  { id: 'win-desk', role: 'machine', icon: 'monitor', os: 'Windows 11 · x86-64', away: 'Offline since 9:10', ver: '0.3.56', projects: ['infra'], terms: 0 },
+];
+const helpers = { 'build-server': 1, laptop: 0, 'studio-mac': 2, 'win-desk': 0 };
+const ROLE = { hub: ['badge--hub', 'network', 'Hub'], standby: ['badge--standby', 'shield', 'Standby'], machine: ['badge--plain', '', 'Machine'] };
+const meter = (pct, tone) => `<div class="meter ${tone}"><span style="width:${pct}%"></span></div>`;
+function gauges(m) {
+  const memPct = Math.round(m.mem[0] / m.mem[1] * 100);
+  const diskUsed = Math.round((1 - m.disk[0] / m.disk[1]) * 100);
+  const diskTone = m.disk[0] / m.disk[1] < 0.1 ? 'meter--warn' : '';
+  return `<div class="gauges">
+    <div class="gauge"><div class="row">${I('cpu')}CPU<b>${m.cpu[0]} %</b></div>${meter(m.cpu[0], m.cpu[0] > 85 ? 'meter--warn' : '')}<span class="small muted">${m.cpu[1]} cores</span></div>
+    <div class="gauge"><div class="row">${I('memory')}Memory<b>${m.mem[0]} / ${m.mem[1]} GB</b></div>${meter(memPct, memPct > 85 ? 'meter--warn' : '')}<span class="small muted">${m.mem[1] - m.mem[0]} GB free</span></div>
+    <div class="gauge"><div class="row">${I('disk')}Disk<b ${diskTone ? 'style="color:var(--state-needs-you)"' : ''}>${m.disk[0]} GB free</b></div>${meter(diskUsed, diskTone)}<span class="small ${diskTone ? 'warn' : 'muted'}">${diskTone ? `${I('warn')}Low: ${Math.round(m.disk[0] / m.disk[1] * 100)} % left` : `of ${m.disk[1] >= 1000 ? (m.disk[1] / 1000) + ' TB' : m.disk[1] + ' GB'}`}</span></div>
+  </div>`;
+}
+function machineRow(m) {
+  const [cls, ricon, rname] = ROLE[m.role];
+  const agents = FLEET.filter((x) => x[3] === m.id);
+  const version = m.away ? `<span>${m.ver}</span>` : m.upd ? `<span>${m.ver}</span><span class="btn btn--sm">${I('download')}Update to ${m.upd}</span>` : `<span class="ok">${m.ver} ${I('check')}</span>`;
+  const left = `<div class="mleft">
+    <div class="mhead"><span class="ostile">${I(m.icon)}</span><div style="display:grid;min-width:0"><div class="row"><b class="trunc">${m.id}</b><span class="badge ${cls}">${ricon ? I(ricon) : ''}${rname}</span></div>
+      <div class="mfacts">${m.away ? `<span class="row" style="gap:4px">${sd('off')}${m.away}</span>` : `<span class="row" style="gap:4px">${sd('finished')}Online · ${m.since}</span>`}<span class="sep"></span><span>${m.os}</span><span class="sep"></span>${version}</div></div></div>
+    ${m.health ? `<div class="health ${m.role === 'standby' ? 'health--standby' : ''}">${m.health.map(([ic, t]) => `<span>${I(ic)}${t}</span>`).join('')}</div>` : ''}
+    ${m.cpu ? gauges(m) : `<div class="small muted row" style="gap:6px">${I('clock')}1 agent kept running there; it reports when the machine is back</div>`}
+  </div>`;
+  const right = `<div class="mright">
+    <div class="lab"><span>${I('folder')}Projects</span><div class="wrap">${m.projects.map((p) => `<span class="tag">${p}</span>`).join('')}</div></div>
+    <div class="lab"><span>${I('agents')}Agents</span><div class="wrap">${agents.map(([k, s]) => `<span class="ag" title="${nm(k)}">${av(k)}<span class="trunc">${nm(k)}</span>${sd(m.away ? 'off' : s)}</span>`).join('') || '<span class="muted" style="padding-top:3px">None</span>'}</div></div>
+    <div class="lab"><span>${I('term')}Running</span><div class="wrap mcount" style="padding-top:3px;gap:var(--space-3)"><span>${m.terms}&nbsp;<span class="muted">terminal${m.terms === 1 ? '' : 's'}</span></span><span>${helpers[m.id]}&nbsp;<span class="muted">helper${helpers[m.id] === 1 ? '' : 's'}</span></span></div></div>
+  </div>`;
+  return `<article class="mrow ${m.role === 'hub' ? 'mrow--hub' : ''} ${m.away ? 'mrow--away' : ''}">${left}${right}<span class="btn btn--ghost btn--sm" title="More for ${m.id}: Start an agent here, New terminal, Clean up workspaces, Copy id, Forget">${I('more')}</span></article>`;
+}
+const machinesMain = () => `<div class="ptitle"><h3>Machines</h3><div class="sum"><span><b>4</b> machines</span><span><b>3</b> online</span><span><b>10</b> agents</span><span class="warn">${I('warn')}1 disk low</span></div>
+</div>
+  <div class="mlist">${MACH.map(machineRow).join('')}
+    <div class="mold">${I('archive')}<span class="grow">2 old machines, not seen for 30 days</span><span class="btn btn--sm btn--ghost">Show</span></div></div>`;
+const machinesSide = () => sideHead('Machines', `<span class="btn btn--primary btn--sm">${I('plus')}Add</span>`)
+  + `<div class="stabs" role="tablist"><span aria-current="true">All</span><span>Online</span><span>Offline</span><span>Roles</span></div>`
+  + `<span class="field filter">${I('search')}Filter</span><div class="list"><div class="li" aria-current="true">${I('network')}<span class="two"><b>All machines</b><span>4 · 3 online</span></span></div>`
+  + MACH.map((m) => `<div class="li">${I(m.icon)}<span class="two"><b>${m.id}</b><span>${m.away ? m.away : FLEET.filter((x) => x[3] === m.id).length + ' agents'}${m.role !== 'machine' ? ' · ' + ROLE[m.role][2] : ''}</span></span>${sd(m.away ? 'off' : 'finished')}</div>`).join('') + '</div>';
+
+
+// ---- Changes ----
+const CHG = [['shop-api', [['sky', 'laptop · work/parser', 3, 86, 18, true], ['amber', 'laptop · fix/session', 4, 31, 9]]],
+  ['web-app', [['rose', 'studio-mac · fix/login', 3, 15, 4], ['violet2', 'studio-mac · perf/diff', 1, 12, 2]]],
+  ['docs-site', [['violet', 'laptop · main', 3, 40, 0]]]];
+const cnt = (p, m) => `<span class="cnt"><span class="p">+${p}</span> <span class="m">−${m}</span></span>`;
+const changesSide = () => sideHead('Changes') + `<span class="field filter">${I('search')}Filter</span><div class="list">`
+  + CHG.map(([p, rows]) => grp(`${I('folder')}${p}`, rows.reduce((n, r) => n + r[2], 0) + ' files') + rows.map(([k, w, n, a, d, cur]) => `<div class="li" ${cur ? 'aria-current="true"' : ''}>${av(k)}<span class="two"><b>${nm(k)}</b><span>${w}</span></span><span class="tag">${n}</span></div>`).join('')).join('')
+  + grp(`${I('folder')}infra`) + `<div class="li"><span class="two"><span class="row" style="gap:4px">${I('check')}Clean</span></span></div></div>`;
+const L = (o, n, s, t) => `<div class="${s === '+' ? 'add' : s === '-' ? 'del' : ''}"><span>${o}</span><span>${n}</span><span>${s === ' ' ? '' : s === '-' ? '−' : s}</span><span>${t}</span></div>`;
+const changesMain = () => `<div class="head">${av('sky')}<div style="min-width:0"><b>${nm('sky')}</b><div class="muted small row" style="gap:6px">${I('laptop')}laptop<span>·</span>${I('folder')}shop-api<span>·</span><span class="mono">work/parser</span></div></div>
+    <span class="tag">3 files</span>${cnt(86, 18)}
+    <div class="acts"><span class="seg2"><span aria-pressed="true">Unified</span><span>Side by side</span></span><span class="btn btn--ghost">${I('term')}Terminal</span><span class="btn btn--ghost">${I('folder')}Files</span></div></div>
+  <div class="chg"><div class="ftree">
+      <div class="fl dir">${I('folder')}src</div>
+      <div class="fl" aria-current="true"><span class="st st--M">M</span><span class="mono">lex.rs</span>${cnt(18, 6)}</div>
+      <div class="fl"><span class="st st--M">M</span><span class="mono">parse.rs</span>${cnt(41, 12)}</div>
+      <div class="fl dir">${I('folder')}src/parse</div>
+      <div class="fl"><span class="st st--A">A</span><span class="mono">tests.rs</span>${cnt(27, 0)}</div>
+      <div class="inote" style="margin-top:auto;padding:8px 6px 0">${I('check')}All 3 files read</div>
+    </div>
+    <div class="dv"><div class="dvhead"><span class="st st--M">M</span><span class="mono">src/lex.rs</span>${cnt(18, 6)}<span class="inote" style="margin-inline-start:var(--space-3)">${I('warn')}Hidden characters shown as codes</span>
+      <span style="margin-inline-start:auto" class="row"><span class="btn btn--ghost btn--sm">Whole file</span><span class="btn btn--ghost btn--sm" title="Previous file (k)">↑</span><span class="btn btn--ghost btn--sm" title="Next file (j)">↓</span></span></div>
+      <div class="code">
+        <div class="hunk">@@ −12,9 +12,11 @@ impl Token</div>
+        ${L(12, 12, ' ', '/// Where the token sits in its source.')}${L(13, 13, ' ', 'pub fn span(&amp;self) -&gt; Span {')}
+        <div class="del"><span>14</span><span></span><span>−</span><span>    Span::<span class="w">line(self.line)</span></span></div>
+        <div class="add"><span></span><span>14</span><span>+</span><span>    Span::<span class="w">new(self.start, self.end)</span></span></div>
+        ${L(15, 15, ' ', '}')}${L(16, 16, ' ', '')}
+        <div class="add"><span></span><span>17</span><span>+</span><span>/// The first byte of the token, for error positions.</span></div>
+        <div class="add"><span></span><span>18</span><span>+</span><span>pub fn start(&amp;self) -&gt; usize { self.start }</span></div>
+        ${L(17, 19, ' ', '')}${L(18, 20, ' ', 'pub fn is_eof(&amp;self) -&gt; bool {')}
+        <div class="gapline">⋯ 23 unchanged lines</div>
+        <div class="hunk">@@ −44,14 +46,18 @@ fn lex_number</div>
+        ${L(44, 46, ' ', 'fn lex_number(src: &amp;str, at: usize) -&gt; Result&lt;Token, LexError&gt; {')}${L(45, 47, ' ', '    let digits = src[at..].bytes().take_while(u8::is_ascii_digit).count();')}
+        <div class="del"><span>46</span><span></span><span>−</span><span>    if digits == 0 { return Err(LexError::<span class="w">at_line(line)</span>); }</span></div>
+        <div class="add"><span></span><span>48</span><span>+</span><span>    if digits == 0 { return Err(LexError::<span class="w">at(at)</span>); }</span></div>
+        ${L(47, 49, ' ', '    let end = at + digits;')}
+        <div class="del"><span>48</span><span></span><span>−</span><span>    Ok(Token::number(<span class="w">line</span>, &amp;src[at..end]))</span></div>
+        <div class="add"><span></span><span>50</span><span>+</span><span>    Ok(Token::number(<span class="w">at, end</span>, &amp;src[at..end]))</span></div>
+        ${L(49, 51, ' ', '}')}${L(50, 52, ' ', '')}${L(51, 53, ' ', '#[cfg(test)]')}${L(52, 54, ' ', 'mod tests {')}
+        <div class="add"><span></span><span>55</span><span>+</span><span>    #[test]</span></div>
+        <div class="add"><span></span><span>56</span><span>+</span><span>    fn an_error_points_at_the_token() {</span></div>
+        <div class="add"><span></span><span>57</span><span>+</span><span>        assert_eq!(lex("12 x").unwrap_err().at, 3);</span></div>
+        <div class="add"><span></span><span>58</span><span>+</span><span>    }</span></div>
+        ${L(53, 59, ' ', '    use super::*;')}
+      </div></div></div>`;
+
+// ---- Files ----
+const ahead = (k, place, tab) => `<div class="ahead">${av(k)}<div style="min-width:0"><b>${nm(k)}</b><div class="muted small">${place}</div></div><span class="badge b-working"><i></i>Working</span>
+  <div class="acts">${[['term', 'Terminal'], ['chat', 'Conversation'], ['folder', 'Files'], ['diff', 'Changes']].map(([i, n]) => `<span class="btn btn--ghost" ${n === tab ? 'aria-current="true"' : ''}>${I(i)}${n}</span>`).join('')}<span class="btn btn--ghost">${I('more')}</span></div></div>`;
+const TREE = (open) => [
+  [0, 'd', 'docs', false], [0, 'd', 'src', true, true], [1, 'd', 'parse', true, true], [2, 'f', 'tests.rs', 'A'], [1, 'f', 'lex.rs', 'M'], [1, 'f', 'lib.rs'], [1, 'f', 'parse.rs', 'M'], [1, 'f', 'span.rs'],
+  [0, 'd', 'tests', false], [0, 'f', '.gitignore'], [0, 'f', 'Cargo.lock'], [0, 'f', 'Cargo.toml'], [0, 'f', 'README.md'],
+].map(([lvl, kind, name, a, dot]) => {
+  const cur = name === open;
+  const pad = '<span class="ind"></span>'.repeat(lvl);
+  if (kind === 'd') return `<div class="fl ${cur ? '' : 'dir'}" ${cur ? 'aria-current="true"' : ''} style="font-weight:600">${pad}<svg class="i chev" viewBox="0 0 24 24" style="stroke-width:2">${a ? '<path d="m6 9 6 6 6-6"/>' : '<path d="m9 18 6-6-6-6"/>'}</svg>${I('folder')}<span class="mono" style="font-weight:600">${name}</span>${dot ? '<span class="dot" title="Holds changed files"></span>' : ''}</div>`;
+  return `<div class="fl" ${cur ? 'aria-current="true"' : ''}>${pad}<span class="ind"></span><span class="mono">${name}</span>${a ? `<span class="st st--${a}">${a}</span>` : ''}</div>`;
+}).join('');
+const filesTree = (open) => `<div class="ftree"><span class="field" style="height:28px;margin-bottom:6px">${I('search')}Filter</span>
+  <div class="row small muted" style="justify-content:space-between;padding:0 4px 6px"><span>shop-api</span><span class="row" style="gap:6px">Changed only<span class="toggle toggle--off"></span></span></div>${TREE(open)}</div>`;
+const R = (n, m, html) => `<div class="${m ? 'm-' + m : ''}"><span>${n}</span><span></span><span>${html}</span></div>`;
+const filesMain = () => `${ahead('sky', 'laptop · shop-api · work/parser', 'Files')}
+  <div class="fv">${filesTree('lex.rs')}
+    <div class="dv" style="grid-template-rows:auto auto minmax(0,1fr)">
+      <div class="ftabs"><span aria-current="true"><span class="st st--M">M</span>lex.rs${I('x')}</span><span><span class="st st--A">A</span>tests.rs${I('x')}</span></div>
+      <div class="dvhead"><span class="muted mono">src /</span><span class="mono">lex.rs</span><span class="muted">212 lines · 6.4 KB · 2 changes</span>
+        <span style="margin-inline-start:auto" class="row"><span class="field" style="height:26px;width:200px">${I('search')}<span style="color:var(--text)">token</span><span class="muted small" style="margin-inline-start:auto">2 of 9</span></span><span class="btn btn--ghost btn--sm">${I('download')}Download</span><span class="btn btn--ghost btn--sm">Copy path</span></span></div>
+      <div class="reader">
+        ${R(1, '', '<span class="kw">use</span> crate::span::Span;')}${R(2, '', '')}
+        ${R(3, '', '<span class="cm">/// One <mark>token</mark> of the source, with where it starts and ends.</span>')}
+        ${R(4, '', '<span class="kw">pub struct</span> <span class="ty">Token</span> {')}${R(5, '', '    <span class="kw">pub</span> kind: <span class="ty">Kind</span>,')}${R(6, '', '    start: <span class="ty">usize</span>,')}${R(7, '', '    end: <span class="ty">usize</span>,')}${R(8, '', '}')}${R(9, '', '')}
+        ${R(10, '', '<span class="kw">impl</span> <span class="ty">Token</span> {')}${R(11, '', '    <span class="cm">/// Where the <mark>token</mark> sits in its source.</span>')}
+        ${R(12, '', '    <span class="kw">pub fn</span> span(&amp;self) -&gt; <span class="ty">Span</span> {')}${R(13, 'mod', '        Span::new(self.start, self.end)')}${R(14, '', '    }')}${R(15, '', '')}
+        ${R(16, 'add', '    <span class="cm">/// The first byte of the token, for error positions.</span>')}${R(17, 'add', '    <span class="kw">pub fn</span> start(&amp;self) -&gt; <span class="ty">usize</span> { self.start }')}
+        ${R(18, '', '')}${R(19, '', '    <span class="kw">pub fn</span> is_eof(&amp;self) -&gt; <span class="ty">bool</span> {')}${R(20, '', '        <span class="kw">matches!</span>(self.kind, <span class="ty">Kind</span>::Eof)')}${R(21, '', '    }')}${R(22, '', '}')}${R(23, '', '')}
+        ${R(24, '', '<span class="kw">pub fn</span> lex(src: &amp;<span class="ty">str</span>) -&gt; <span class="ty">Result</span>&lt;<span class="ty">Vec</span>&lt;<span class="ty">Token</span>&gt;, <span class="ty">LexError</span>&gt; {')}
+        ${R(25, '', '    <span class="kw">let mut</span> out = <span class="ty">Vec</span>::new();')}${R(26, '', '    <span class="kw">let mut</span> at = 0;')}${R(27, '', '    <span class="kw">while</span> at &lt; src.len() {')}
+        ${R(28, '', '        <span class="kw">let</span> t = next(src, at)?;')}${R(29, '', '        at = t.end;')}${R(30, '', '        out.push(t);')}${R(31, '', '    }')}${R(32, '', '    <span class="kw">Ok</span>(out)')}${R(33, '', '}')}
+      </div></div></div>`;
+const FROWS = [['folder', 'parse', 'Folder', '3 items'], ['file', 'lex.rs', 'Code', '6.4 KB', 'M'], ['file', 'lib.rs', 'Code', '1.1 KB'], ['file', 'parse.rs', 'Code', '14.8 KB', 'M'], ['file', 'span.rs', 'Code', '2.0 KB']];
+const filesFolderMain = () => `${ahead('sky', 'laptop · shop-api · work/parser', 'Files')}
+  <div class="fv" style="height:420px">${filesTree('src')}
+    <div class="dv" style="grid-template-rows:auto minmax(0,1fr)"><div class="dvhead"><span class="muted mono">shop-api /</span><span class="mono">src</span><span class="muted">5 items</span><span style="margin-inline-start:auto" class="row"><span class="btn btn--ghost btn--sm">Copy path</span></span></div>
+      <table class="flist"><tr><th>Name</th><th>Kind</th><th style="text-align:end">Size</th></tr>${FROWS.map(([i, n, k, s, c], x) => `<tr ${x === 1 ? 'aria-selected="true"' : ''}><td>${I(i)}<span class="mono">${n}</span>${c ? `<span class="st st--${c}">${c}</span>` : ''}</td><td class="muted">${k}</td><td class="num">${s}</td></tr>`).join('')}</table></div></div>`;
+
+// ---- Usage ----
+// [account, tool, machines, 5 h %, resets, 7 d %, resets, agents]
+const PLANS = [['team-max', 'claude', 'laptop, build-server', 84, '12:08', 41, 'Tue 10:38', ['amber', 'sky', 'violet', 'teal2']],
+  ['work', 'codex', 'studio-mac', 91, '11:40', 63, 'Mon 09:00', ['amber2', 'violet2']],
+  ['solo', 'claude', 'build-server', 22, '13:55', 9, 'Thu 18:20', ['teal', 'slate']],
+  ['ops', 'opencode', 'studio-mac, laptop', 12, '14:30', 4, 'Fri 08:00', ['rose', 'mint']],
+  ['desk', 'opencode', 'win-desk · offline', null, '', null, '', []]];
+const wcell = (pct, reset) => pct === null ? '<span class="muted small">Not seen since 9:10</span>'
+  : `<div class="wcell"><b class="${pct >= 80 ? 'warn' : ''}">${pct >= 80 ? I('warn') : ''}${pct} %</b><span class="muted small">resets ${reset}</span>${meter(pct, pct >= 80 ? 'meter--warn' : '')}</div>`;
+const usageSide = (cur) => sideHead('Usage') + `<span class="field filter">${I('search')}Filter</span><div class="list">`
+  + `<div class="li" ${cur === 'all' ? 'aria-current="true"' : ''}>${I('gauge')}<span class="two"><b>All plans</b><span>5 plans · 2 above 80 %</span></span></div>`
+  + grp('Plans') + PLANS.map(([n, tool, m, p]) => `<div class="li">${I('gauge')}<span class="two"><b>${n}</b><span>${tool} · ${m}</span></span>${p === null ? '<span class="small muted">—</span>' : p >= 80 ? `<span class="warn small">${p} %</span>` : `<span class="small muted">${p} %</span>`}</div>`).join('')
+  + grp('Projects') + [['shop-api', 'team-max, solo'], ['web-app', 'work, ops'], ['docs-site', 'team-max, ops'], ['infra', 'solo, desk']].map(([p, s]) => `<div class="li" ${cur === p ? 'aria-current="true"' : ''}>${I('folder')}<span class="two"><b>${p}</b><span>${s}</span></span></div>`).join('') + '</div>';
+// tokens since each agent started, by project, split by agent
+const TOK = [['shop-api', 4.2, [['amber', 1.6], ['sky', 1.4], ['teal', 1.2]]], ['web-app', 2.9, [['rose', 1.1], ['violet2', 1.0], ['amber2', 0.8]]], ['docs-site', 0.8, [['violet', 0.5], ['mint', 0.3]]], ['infra', 0.1, [['slate', 0.06], ['teal2', 0.04]]]];
+const tokBars = () => `<div class="bars">${TOK.map(([p, tot, parts]) => `<div class="bar2"><span class="trunc">${p}</span><span class="track">${parts.map(([k, v]) => `<span title="${nm(k)} · ${v} M" style="width:${v / 4.2 * 100}%;background:var(--agent-${AG[k][2]})"></span>`).join('')}</span><span class="num">${tot} M</span><span class="num muted">${['11 h', '7 h', '3 h', '20 min'][TOK.findIndex((x) => x[0] === p)]}</span></div>`).join('')}
+  <div class="bar2 muted"><span></span><span class="small">Each colour is one agent; hover names it</span><span class="num">tokens</span><span class="num">working</span></div></div>`;
+const usageMain = () => `<div class="ptitle"><h3>All plans</h3><span class="muted">What the tools last reported · 2 min ago</span></div>
+  <div class="card" style="padding:0 var(--space-2)"><table class="ptable"><tr><th>Plan</th><th>5 hours</th><th>7 days</th><th>Agents on it</th><th>Signed in on</th></tr>
+    ${PLANS.map(([n, tool, m, p5, r5, p7, r7, ags]) => `<tr><td><b>${n}</b> <span class="tag">${tool}</span></td><td>${wcell(p5, r5)}</td><td>${wcell(p7, r7)}</td><td>${ags.length ? `<span class="avs">${ags.map(av).join('')}</span> <span class="muted small" style="margin-inline-start:8px">${ags.length}</span>` : '<span class="muted small">None</span>'}</td><td class="small ${m.includes('offline') ? 'muted' : ''}">${m}</td></tr>`).join('')}</table></div>
+  <div class="twocol"><div class="card"><div class="row"><h4 class="grow">${I('folder')}Tokens by project</h4><span class="muted small">since each agent started</span></div>${tokBars()}</div>
+    <div class="card"><h4>${I('agents')}Fullest context</h4>${[['sky', 88], ['amber', 71], ['rose', 64], ['teal', 38]].map(([k, p]) => `<div class="row small">${av(k)}<span class="grow trunc">${nm(k)}</span><span style="width:110px">${meter(p, p >= 80 ? 'meter--warn' : '')}</span><b style="width:40px;text-align:end" class="${p >= 80 ? 'warn' : ''}">${p} %</b></div>`).join('')}</div></div>`;
+const usageProjectMain = () => `<div class="ptitle"><h3>shop-api</h3><span class="muted">3 agents · 4.2 M tokens since its agents started</span></div>
+  <div class="card"><div class="row"><b class="grow">Plans it may use</b><span class="muted small">Agents of shop-api start only on these</span></div>
+    <div class="chips">${PLANS.map(([n, tool]) => `<span class="pick" role="checkbox" aria-checked="${n === 'team-max' || n === 'solo'}">${n === 'team-max' || n === 'solo' ? I('check') : ''}${n} · ${tool}</span>`).join('')}</div></div>
+  <div class="grid3" style="grid-template-columns:repeat(2,minmax(0,1fr))">${PLANS.filter((p) => p[0] === 'team-max' || p[0] === 'solo').map(([n, tool, m, p5, r5, p7, r7]) => `<div class="card"><div class="row"><b class="grow">${n}</b><span class="tag">${tool}</span>${p5 >= 80 ? `<span class="warn small">${I('warn')}Little left</span>` : '<span class="small" style="color:var(--state-finished)">Ready</span>'}</div>
+    <div class="row small"><span class="muted" style="width:60px">5 hours</span><span class="grow">${meter(p5, p5 >= 80 ? 'meter--warn' : '')}</span><b style="width:44px;text-align:end">${p5} %</b><span class="muted" style="width:90px">resets ${r5}</span></div>
+    <div class="row small"><span class="muted" style="width:60px">7 days</span><span class="grow">${meter(p7, '')}</span><b style="width:44px;text-align:end">${p7} %</b><span class="muted" style="width:90px">resets ${r7}</span></div></div>`).join('')}</div>
+  <div class="card" style="gap:2px"><h4>${I('agents')}Its agents</h4>${[['amber', 'team-max', 'laptop', 1.6, 71], ['sky', 'team-max', 'laptop', 1.4, 88], ['teal', 'solo', 'build-server', 1.2, 38]].map(([k, plan, m, tk, ctx]) => `<div class="li">${av(k)}<span class="two"><b>${nm(k)}</b><span>${m} · on ${plan}</span></span><span class="small muted" style="width:70px;text-align:end">${tk} M tokens</span><span style="width:90px">${meter(ctx, ctx >= 80 ? 'meter--warn' : '')}</span><span class="small ${ctx >= 80 ? 'warn' : 'muted'}" style="width:76px">context ${ctx} %</span></div>`).join('')}</div>`;
+
+// ---- Office ----
+const officeSide = () => sideHead('Office') + `<div class="stabs" style="grid-template-columns:1fr 1fr"><span aria-current="true">Places</span><span>Traffic</span></div><span class="field filter">${I('search')}Find a place or agent</span><div class="list tree">`
+  + `<div class="li">${I('office')}<span class="two"><b>Campus</b><span>4 buildings · 10 agents</span></span></div>`
+  + [['laptop', 'laptop', [['shop-api', 'amber,sky', 1, 1], ['docs-site', 'violet,mint', 0, 1]]], ['build-server', 'server', [['shop-api', 'teal', 0, 1], ['infra', 'slate', 0, 0]]], ['studio-mac', 'laptop', [['web-app', 'rose,amber2,violet2', 2, 1]]], ['win-desk', 'monitor', [['infra', 'teal2', 0, 0]]]]
+    .map(([m, ic, floors]) => `<div class="li"><span class="ind"></span>${I(ic)}<span class="two"><b>${m}</b>${m === 'win-desk' ? '<span>offline since 9:10</span>' : ''}</span>${pips(floors.reduce((n, f) => n + f[2], 0), floors.reduce((n, f) => n + f[3], 0))}</div>`
+      + floors.map(([p, ags, n, w]) => `<div class="li" ${m === 'studio-mac' ? 'aria-current="true"' : ''}><span class="ind"></span><span class="ind"></span>${I('folder')}<span class="two"><b>${p}</b><span>${ags.split(',').length} agent${ags.split(',').length === 1 ? '' : 's'}</span></span>${pips(n, w)}</div>`).join('')).join('') + '</div>';
+function pips(n, w) { return `<span class="pips">${n ? `<span style="color:var(--state-needs-you)">${sd('needs')}${n}</span>` : ''}${w ? `<span class="muted">${sd('working')}${w}</span>` : ''}</span>`; }
+const officeMain = () => `<div class="scene">
+    <div class="iso"><div class="wall"></div><div class="boardw"><span></span><span></span><span></span><span></span></div>
+      <div class="zone" style="left:30px;top:70px;width:250px;height:200px"></div><div class="zone" style="left:310px;top:300px;width:220px;height:220px"></div>
+      <div class="dk" style="left:60px;top:100px;--c:var(--state-needs-you)"></div><div class="dk" style="left:180px;top:100px;--c:var(--state-needs-you)"></div>
+      <div class="dk" style="left:60px;top:200px;--c:var(--state-working)"></div><div class="dk" style="left:180px;top:200px;--c:var(--state-idle)"></div>
+      <div class="dk" style="left:340px;top:330px;--c:var(--state-idle)"></div><div class="dk" style="left:440px;top:330px;--c:var(--state-idle)"></div></div>
+    <div class="tagx tagx--needs" style="left:300px;top:150px"><b>${av('rose')}${nm('rose')}</b><span class="sub">${I('term')} wants to run <span class="mono">npm run build</span> · 3 min</span><span class="row" style="margin-top:4px"><span class="btn btn--sm btn--primary">Review</span></span></div>
+    <div class="tagx tagx--needs" style="left:600px;top:110px"><b>${av('amber2')}${nm('amber2')}</b><span class="sub">wants to open a web address · 1 min</span><span class="row" style="margin-top:4px"><span class="btn btn--sm">Review</span></span></div>
+    <div class="tagx" style="left:250px;top:360px"><b>${av('violet2')}${nm('violet2')}${sd('working')}</b><span class="sub">Reading src/diff/rows.tsx</span></div>
+    <div class="tagx tagx--quiet" style="left:690px;top:400px"><b>${I('board')}Board · 2 doing · 1 review</b></div>
+    <div class="ov ov--tl"><div class="glass small">web-app on studio-mac · <b>3 agents</b> · <span style="color:var(--state-needs-you)">2 need you</span> · 1 working</div></div>
+    <div class="ov ov--br"><div class="glass tools">${[['sync', 'Reset view'], ['board', 'Top view'], ['agents', 'Walk inside'], ['monitor', 'Full screen']].map(([i, n]) => `<span class="btn btn--ghost" title="${n}">${I(i)}</span>`).join('')}</div></div>
+  </div>`;
+
+// ---- Preview ----
+const pvbar = () => `<div class="pvbar"><span class="seg2"><span aria-pressed="true">Full</span><span>Tablet</span><span>Phone</span></span>
+  <span class="addr">${I('laptop')}<span class="muted">studio-mac · port 5173</span><span class="mono">/orders?week=49</span><span style="margin-inline-start:auto" class="muted">${I('chevr')}</span></span>
+  <span class="btn btn--ghost btn--sm" title="Reload">${I('sync')}</span><span class="btn btn--ghost btn--sm" title="Open in a new tab">${I('external')}</span><span class="small muted">until 18:00</span>
+  <span class="btn btn--primary btn--sm">${I('pointer')}Select an element</span></div>`;
+const ORD = [['#1042', 'M. Okafor', '3 items', 'Paid', '€84.00'], ['#1041', 'J. Lind', '1 item', 'Packed', '€19.50'], ['#1040', 'A. Silva', '5 items', 'Paid', '€212.10'], ['#1039', 'K. Tan', '2 items', 'Sent', '€40.00'], ['#1038', 'R. Haddad', '4 items', 'Sent', '€97.25'], ['#1037', 'E. Novak', '1 item', 'Refunded', '€12.00']];
+const previewMain = () => `${ahead('violet2', 'studio-mac · web-app · perf/diff', 'Preview').replace('<span class="btn btn--ghost">' + I('more') + '</span>', '<span class="btn btn--ghost" aria-current="true">' + I('eye') + 'Preview</span><span class="btn btn--ghost">' + I('more') + '</span>')}
+  <div class="pv">${pvbar()}<div class="pvstage"><div class="app"><header><b>Orders</b><span class="pill">Week 49</span><span class="btnx">Export</span></header>
+    <table><tr><th>Order</th><th>Customer</th><th>Items</th><th>Status</th><th style="text-align:end">Total</th></tr>
+    ${ORD.map(([o, c, i, s, t], x) => `<tr><td>${o}</td><td>${c}</td><td>${i}</td><td>${s}</td><td style="text-align:end">${x === 2 ? `<span class="picked">${t}<span class="pickname">td.total</span></span>` : t}</td></tr>`).join('')}</table></div>
+    <div class="fb" style="right:150px;top:400px"><div class="row"><b class="grow">${I('pointer')}td.total · €212.10</b><span class="btn btn--ghost btn--sm">${I('x')}</span></div>
+      <textarea>Totals should line up on the decimal point and use the tabular figures.</textarea>
+      <div class="row small"><span class="toggle toggle--off"></span><span class="grow muted">Include the page's text</span></div>
+      <div class="row" style="justify-content:end"><span class="btn btn--sm btn--ghost">Copy</span><span class="btn btn--sm btn--primary">${I('send')}Send to ${nm('violet2')}</span></div></div>
+  </div></div>`;
+const ILLUS = `<svg class="illus" width="168" height="112" viewBox="0 0 168 112" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <rect x="14" y="12" width="140" height="88" rx="10"/><path d="M14 30h140"/><circle cx="26" cy="21" r="2"/><circle cx="34" cy="21" r="2"/><circle cx="42" cy="21" r="2"/>
+  <rect x="30" y="44" width="52" height="8" rx="4" opacity=".5"/><rect x="30" y="60" width="74" height="8" rx="4" opacity=".5"/><rect x="30" y="76" width="40" height="8" rx="4" opacity=".5"/>
+  <g class="ac"><path d="M112 52l10 28 4-11 11-4z"/><path d="M126 69l9 9"/></g></svg>`;
+const previewEmptyMain = () => `${ahead('sky', 'laptop · shop-api · work/parser', 'Preview').replace('<span class="btn btn--ghost">' + I('more') + '</span>', '<span class="btn btn--ghost" aria-current="true">' + I('eye') + 'Preview</span><span class="btn btn--ghost">' + I('more') + '</span>')}
+  <div class="card" style="height:330px;place-content:center"><div class="empty">${ILLUS}<b style="color:var(--text);font-size:var(--text-16)">No app to preview yet</b><span>When ${nm('sky')} starts an app, it appears here.</span><span class="btn">${I('plus')}Preview a port…</span></div></div>`;
+
+const FRAMES = {
+  machines: () => shell('Machines', machinesSide(), machinesMain()),
+  machinesNarrow: () => shell('Machines', '', machinesMain(), 'narrow'),
+  changes: () => shell('Changes', changesSide(), changesMain()),
+  usage: () => shell('Usage', usageSide('all'), usageMain()),
+  usageProject: () => shell('Usage', usageSide('shop-api'), usageProjectMain()),
+  office: () => shell('Office', officeSide(), officeMain()),
+  preview: () => shell('Agents', agentsSideFor('violet2'), previewMain()),
+  previewEmpty: () => `<div style="height:520px;overflow:hidden;border-radius:10px">${shell('Agents', agentsSideFor('sky'), previewEmptyMain())}</div>`,
+  files: () => shell('Agents', agentsSideFor('sky'), filesMain()),
+  filesFolder: () => `<div style="height:560px;overflow:hidden;border-radius:10px">${shell('Agents', agentsSideFor('sky'), filesFolderMain())}</div>`,
+};
+
+Object.assign(CRUMBS, {
+  machines: ['Machines'], machinesNarrow: ['Machines'], changes: ['Changes', 'shop-api', 'claude · sky'], files: ['Agents', 'shop-api', 'claude · sky', 'Files'],
+  filesFolder: ['Agents', 'shop-api', 'claude · sky', 'Files'], usage: ['Usage', 'All plans'], usageProject: ['Usage', 'shop-api'],
+  office: ['Office', 'studio-mac', 'web-app'], preview: ['Agents', 'web-app', 'codex · violet', 'Preview'], previewEmpty: ['Agents', 'shop-api', 'claude · sky', 'Preview'],
+});
+boot();
+</script>
+</body>
+</html>
