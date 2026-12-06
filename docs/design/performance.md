@@ -552,6 +552,26 @@ value but not lower it again unless `RLIMIT_NICE` allows it (`ulimit -e` is 0 he
 `SCHED_BATCH` can be left but does little, and the nice-10 run above showed the typed pane's own thread suffering. Windows and macOS can
 lower and restore; Linux, where it matters most here, cannot.
 
+**Holding the other terminals back while a person types (t-3175, 2026-12-06).** The one lever left on the node is to make the other
+terminals produce less while a person types: a terminal's actor that stops reading backs up its pseudo-terminal, so the program
+itself slows. Temporary variants, a release build of eb77a09ed on blackview, `perf-panes.mjs 16`, interleaved, nothing else building;
+key → echo drawn while five flood, p50/p95 ms (quiet: p50 3.3, p95 19–35):
+
+- stock 31/69–81 (3 runs), the floods at 173–185 MB/s;
+- the node holding the others until the echo is out (cap 50 ms) 29–34/71–83, and the page holding the other panes' writes until the
+  echo is drawn (cap 50 ms) 30–35/65–82: no change;
+- the node pausing the others for 250 ms after each key 19.8–19.9/20.0–20.2: the budget's level, but the floods deliver nothing while a
+  person types (one key about every 60 ms re-arms the pause, as any typing faster than four keys a second would);
+- a throttle (the others sleep as long as they work in the 250 ms after a key) 42–46/57–60 at 73–79 MB/s, holding until the echo is
+  out plus 35 ms (cap 100) 35/56 at 90–91 MB/s: about half the rate, a better p95, a worse p50, the budget missed;
+- at a usual rate (each flood about 2 MB/s, 10–11 MB/s together, CPU "some" about 5 %) stock is 41–51/66–72 and the time is the page's
+  drawing (back → drawn p50 30–36, p95 57–69); only the pause helps (19.8/33.7), the page holding writes gives 33–38/62.
+
+Rates count the floods' bytes from the first key to the last flood's end, typing in batches of 20 keys, so they are approximate to
+about 1.3 s. Only stopping the other terminals meets the budget, and that stops programs that may be someone else's; whether the node
+may do that is [ADR-0159](../adr/0159-a-typed-terminal-may-hold-back-the-others.md) (Proposed, recommending no node policy and a
+client-side next step).
+
 **On Windows at 125 % and 150 % (2026-12-01, mesh task t-393).** The same script on WHITE (Windows 11 Pro 10.0.26300, Ryzen 9 9950X3D,
 32 logical CPUs), a debug build of `main` at baf8f362 (window credits on), headless Chromium 1248 (Playwright 1.64), 1440x900 CSS
 pixels at a device scale factor of 1.25 and 1.5 (`PERF_SCALE`). Other agents ran on the machine meanwhile (38–59 % CPU). The Shell

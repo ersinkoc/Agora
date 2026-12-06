@@ -17,6 +17,12 @@ or roadmap line) and its line here is removed in the same commit.
   Traffic. Options: keep it out; (a) a read-only Office; (b) an Office whose Answer hands off to the phone's agent screen and dock;
   (c) the full request card in the Office, a second answer surface beside the dock (risky: T44, a review, a threat-model line).
   Recommendation: (b), or keep it out. Unblocks: the Office's "where" and "who works" on a phone.
+- **[ADR-0159](../adr/0159-a-typed-terminal-may-hold-back-the-others.md): a terminal a person types in may hold back the node's
+  other terminals** (t-3175, agent-188; the lead agent-191 chose an ADR). Only pausing the other terminals while a person types meets
+  the echo budget with five floods running, and that stops programs that may be someone else's, in every window that shows them.
+  Options: (a) pause the typing person's own other terminals; (b) throttle them to about half their rate (misses the budget); (c) no
+  node policy, take the next step in the browser. Recommendation: (c). Unblocks: closing or redirecting the follow-up "Input behind
+  other panes' output".
 
 
 Decided 2026-12-04: ADR-0154 (pick an earlier session at start) accepted by the maintainer, option (a).

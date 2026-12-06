@@ -174,3 +174,4 @@ Date: YYYY-MM-DD
 | 0156 | A project can show its agents the plan limits it runs on, and a task is handed on at a checkpoint | Accepted |
 | 0157 | A person's project list is kept on the hub, the same on each of their devices | Accepted |
 | 0158 | Only an agent's own processes speak on its mesh socket | Accepted |
+| 0159 | A terminal a person types in may hold back the node's other terminals | Proposed |

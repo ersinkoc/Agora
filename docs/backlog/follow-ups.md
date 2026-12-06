@@ -146,7 +146,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   not help. Trimming what the node adds (batching what waits behind a piece) helped
   the bench and not the real path (t-569, not kept); a lower priority for quiet terminals cannot be undone on Linux without
   `RLIMIT_NICE`. Left as today's single-machine stress limit (performance.md); reopen if a faster emulator or a node on another machine
-  than the browser changes the numbers.
+  than the browser changes the numbers. Holding the other terminals back while a person types (t-3175, performance.md): only a pause
+  meets the budget (p50/p95 19.9/20.1 ms against stock 31/76), and it stops the other programs while the person types; a throttle to
+  about half their rate gives 35–46/56–60. At a usual rate (10–11 MB/s together) stock is 41–51/66–72, spent on the page's drawing.
+  Whether the node may pause other terminals is [ADR-0159](../adr/0159-a-typed-terminal-may-hold-back-the-others.md) (Proposed);
+  next, if it is declined: measure in a browser with a GPU and try a lower draw rate for the panes not typed in.
 - **Renderer stalls on Windows with several panes flooding** (design/performance.md "Many panes in a real browser", the Windows
   part, 2026-12-01): in headless Chromium on WHITE, four or six panes flooding give 4–8 main-thread stalls of 400–500 ms (frames
   p95 ~450 ms) that land on whatever runs (a minor GC, paint, layerize, an input event), and the echo while five panes flood is
