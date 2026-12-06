@@ -509,9 +509,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `AgentExited` then `ApprovalResolved {approved: false}` then a new `AgentStarted`): the parent exits, so its waiting start is withdrawn
   (ADR-0057, `daemon/node.rs`, a crash the supervisor restarts included), so the decision finds no request and is refused; product as
   built. Why the parent exited is still open; not reproduced in 63 runs (loaded whole file, 8 single runs in parallel). On a failed
-  decision the test now prints the node's events for the request and the parent (its exit code, a restart) and what still waits. If
-  the exit code is 0, the candidate is the fake probe ending on a stdin read error (`read_line` fails on a non-UTF-8 byte): read stdin
-  as bytes there.
+  decision the test now prints the node's events for the request and the parent (its exit code, a restart) and what still waits. The
+  named candidate is fixed (t-3688): the fake probe ended with success on a byte of its input that is not UTF-8 (`read_line` into a
+  `String`), and now reads its input as bytes (`agora-fake-agent` `tests/cli.rs`
+  `the_probe_stays_up_on_input_that_is_not_utf8`, red before the fix). Nothing in this test is known to type such a byte to the
+  parent, so the flake's cause is not proven: if it fails again, the exit code it prints says whether the probe still ended on its own
+  (0: the end of its input or a read error) or was ended.
 - `crates/agora/tests/front_door.rs:1356` `a_stop_that_reaches_the_node_twice_at_once_still_stops_it_cleanly` (blackview,
   2026-12-05, agent-113): failed once in a `cargo test --workspace` run beside the local-ci browser steps (machine loaded, about
   1 GB free memory), on 471f726f8 plus t-2305; 3 of 3 alone, and the full local-ci workspace run on 789db3b82 passed it. Cause

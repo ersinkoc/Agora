@@ -38,8 +38,11 @@ fn main() -> ExitCode {
         {
             return ExitCode::from(1);
         }
-        let mut line = String::new();
-        while std::io::stdin().read_line(&mut line).is_ok_and(|n| n != 0) {
+        // Read as bytes, so any input keeps it up until its end (t-3688): `read_line` failed on a byte that is not UTF-8, and the probe
+        // then ended with success, a parent that exits on its own.
+        let mut line = Vec::new();
+        let mut input = io::stdin().lock();
+        while io::BufRead::read_until(&mut input, b'\n', &mut line).is_ok_and(|n| n != 0) {
             line.clear();
         }
         return ExitCode::SUCCESS;
