@@ -1,0 +1,1 @@
+- An idle Claude Code agent can receive inbox notices while a shell runs in the background in its default permission mode (ADR-0147).

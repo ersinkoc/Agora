@@ -10,6 +10,8 @@ use agora_vt::{AlacrittyTerminal, Size, Terminal};
 
 const MESH_NOTICE: &str =
     "[Agora] 1 new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool.";
+const CURRENT_NOTICE: &str =
+    "[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool.";
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../manifests/agents")
@@ -133,11 +135,13 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
             let empty_box = (name == "idle"
                 || name == "answered"
                 || name == "ready_shell"
+                || name == "ready_shell_manual"
                 || name.starts_with("ready_framed@"))
                 && !in_shell_only;
             let typed_text = match name.split('@').next() {
                 Some("typed") => Some("write the tests"),
                 Some("typed_framed" | "typed_unframed" | "typed_shell") => Some(MESH_NOTICE),
+                Some("typed_shell_manual") => Some(CURRENT_NOTICE),
                 _ => None,
             };
             assert_eq!(
@@ -167,6 +171,33 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
         kinds += 1;
     }
     assert!(kinds >= 1);
+}
+
+#[test]
+fn claude_shell_footer_without_a_mode_requires_the_same_ready_and_typed_shapes() {
+    let root = root();
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root.join("claude-code.toml")).unwrap()).unwrap();
+    let ready = Detector::ready(&manifest);
+    let typed = Detector::typed(&manifest);
+    let pattern = manifest.input_box.as_deref().unwrap();
+    for (name, empty) in [("ready_shell_manual", true), ("typed_shell_manual", false)] {
+        let path = root.join(format!("fixtures/claude-code/{name}.screen"));
+        let capture = std::fs::read_to_string(&path).unwrap();
+        let modelled = capture.replace("⏸ manual mode on · ", "");
+        assert_ne!(modelled, capture);
+        let mut term = AlacrittyTerminal::new(screen_size(&path));
+        term.feed(modelled.as_bytes());
+        assert_eq!(ready.detect(&term).is_some(), empty);
+        assert_eq!(typed.detect(&term).is_some(), !empty);
+        assert_eq!(
+            Detector::input_box(pattern, &term).as_deref(),
+            Some(if empty { "" } else { CURRENT_NOTICE })
+        );
+        term.feed(b"\r\nEsc to cancel");
+        assert!(ready.detect(&term).is_none());
+        assert!(typed.detect(&term).is_none());
+    }
 }
 
 #[test]
