@@ -2,8 +2,6 @@
 //! trusts the owner's terminal key as the owner's, and is allowed; its standby then keeps a copy that follows the hub, listens on no
 //! port, keeps its copy when the hub refuses it without a signed withdrawal, deletes it on the owner's signed withdrawal, makes it
 //! again when allowed again, and deletes it when the machine itself is revoked.
-// Unix only: the fake `systemctl` stands in for the login service; Windows needs a fake for its logon task (docs/backlog/follow-ups.md).
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::{BufRead, BufReader};
@@ -25,7 +23,75 @@ impl Drop for Proc {
 fn agora(home: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(AGORA);
     c.args(args).env("AGORA_HOME", home).env("AGORA_LANG", "en");
+    no_login_service(&mut c, home);
     c
+}
+
+/// Every command, the hub's and `Drop`'s included, runs with no login service anywhere, beside its scratch home (t-3488): a fake
+/// `systemctl` first on `PATH` that knows no unit (Linux), and a fake Task Scheduler program, `AGORA_SCHTASKS` (taken by debug builds,
+/// Windows), that lists no task and refuses every change. The real systemctl and the real Task Scheduler (where this machine's own
+/// `agora-node` task may be registered) are never reached. Each call of the fake scheduler is logged; see [`scheduler_left_alone`].
+fn no_login_service(c: &mut Command, home: &Path) {
+    let fake = fake_bin(home);
+    let ctl = fake.join("systemctl");
+    if !ctl.exists() {
+        std::fs::write(
+            &ctl,
+            "#!/bin/sh
+echo not-found
+exit 1
+",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&ctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let scheduler = fake.join("schtasks.cmd");
+    if !scheduler.exists() {
+        // `/query /fo csv /nh` (the task list) answers with no task; `/query /tn <name> /xml` and every change fail.
+        std::fs::write(
+            &scheduler,
+            "@echo off
+echo %*>>\"%~dp0schtasks.log\"
+if /i \"%~1\"==\"/query\" if /i \"%~2\"==\"/fo\" exit /b 0
+exit /b 1
+",
+        )
+        .unwrap();
+    }
+    let path = std::env::join_paths(std::iter::once(fake.clone()).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    c.env("PATH", path).env("AGORA_SCHTASKS", &scheduler);
+}
+
+/// The folder of the fake login service programs: beside the scratch homes, which all share one parent.
+fn fake_bin(home: &Path) -> PathBuf {
+    let fake = home.parent().unwrap().join("fake-bin");
+    std::fs::create_dir_all(&fake).unwrap();
+    fake
+}
+
+/// The fake scheduler was asked for nothing but its task list and task files: no task was made, run, ended or deleted. Returns how
+/// often it was asked (on Windows; elsewhere it is never run).
+fn scheduler_left_alone(home: &Path) -> usize {
+    let log = std::fs::read_to_string(fake_bin(home).join("schtasks.log")).unwrap_or_default();
+    for call in log.lines() {
+        let verb = call
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        assert_eq!(
+            verb, "/query",
+            "the scheduler was asked to change a task: {call}"
+        );
+    }
+    log.lines().count()
 }
 
 fn run(home: &Path, args: &[&str]) -> String {
@@ -391,6 +457,9 @@ fn a_standby_follows_the_hub_and_deletes_its_copy_only_when_it_must() {
     });
     assert!(copy.exists(), "kept on a revocation");
     drop(standby);
+    scheduler_left_alone(&s.laptop);
+    // The hub ends before its folder goes: Windows deletes no file a process still has open.
+    drop(s.hub);
     let _ = std::fs::remove_dir_all(&s.root);
 }
 
@@ -455,30 +524,16 @@ fn standby_cost() {
         println!("STANDBY_COST the standby itself: {t} ticks since its start, RSS {rss} kB");
     }
     drop(standby);
+    scheduler_left_alone(&s.laptop);
+    // The hub ends before its folder goes: Windows deletes no file a process still has open.
+    drop(s.hub);
     let _ = std::fs::remove_dir_all(&s.root);
 }
 
-/// Commands run as the standby machine with no login service anywhere: a scratch `HOME` and `XDG_CONFIG_HOME`, and a fake `systemctl`
-/// first on `PATH` that knows no unit. The real systemctl and the user's own services are never reached.
+/// Commands run as the standby machine with no login service anywhere ([`no_login_service`]), and a scratch `HOME` and
+/// `XDG_CONFIG_HOME`: the user's own services are never reached.
 fn isolated(s: &Setup, args: &[&str]) -> (bool, String) {
-    let fake = s.root.join("fake-bin");
-    std::fs::create_dir_all(&fake).unwrap();
-    let ctl = fake.join("systemctl");
-    if !ctl.exists() {
-        std::fs::write(&ctl, "#!/bin/sh\necho not-found\nexit 1\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&ctl, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-    }
-    let path = format!(
-        "{}:{}",
-        fake.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
     let out = agora(&s.laptop, args)
-        .env("PATH", path)
         .env("HOME", s.root.join("fake-home"))
         .env("XDG_CONFIG_HOME", s.root.join("fake-config"))
         .env("AGORA_STANDBY_RETRY_MS", "300")
@@ -618,5 +673,13 @@ fn the_standby_is_a_role_of_the_machine() {
         !out.status.success() && text.contains("runs the hub itself"),
         "{text}"
     );
+    // `enable` asked whether a login service is registered: on Windows the fake answered, never the real Task Scheduler.
+    let asked = scheduler_left_alone(&s.laptop);
+    assert!(
+        !cfg!(windows) || asked > 0,
+        "the fake scheduler was never asked"
+    );
+    // The hub ends before its folder goes: Windows deletes no file a process still has open.
+    drop(s.hub);
     let _ = std::fs::remove_dir_all(&s.root);
 }

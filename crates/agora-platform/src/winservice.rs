@@ -63,8 +63,23 @@ pub(crate) fn desktop_notify(title: &str, body: &str) -> io::Result<()> {
     }
 }
 
+/// The program behind every task call: `schtasks.exe` under `%SystemRoot%\System32`. A test seam, in debug builds only: `AGORA_SCHTASKS`
+/// naming a program by its full path replaces it, so the standby e2e tests reach a fake and never this machine's Task Scheduler (t-3488).
+/// A release build ignores it.
+fn schtasks_program() -> PathBuf {
+    schtasks_from(cfg!(debug_assertions), std::env::var_os("AGORA_SCHTASKS"))
+}
+
+/// See [`schtasks_program`]: `given` is taken only where the seam is on and it is a full path.
+fn schtasks_from(seam: bool, given: Option<OsString>) -> PathBuf {
+    match given.map(PathBuf::from) {
+        Some(p) if seam && p.is_absolute() => p,
+        _ => system32("schtasks.exe"),
+    }
+}
+
 fn schtasks(args: &[&std::ffi::OsStr]) -> io::Result<Output> {
-    Command::new(system32("schtasks.exe"))
+    Command::new(schtasks_program())
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -335,6 +350,22 @@ mod tests {
             restart_supervisor_on_failure: false,
             keep_children_on_stop: false,
         }
+    }
+
+    #[test]
+    fn only_a_debug_build_takes_another_scheduler_program_and_only_by_its_full_path() {
+        let real = system32("schtasks.exe");
+        let fake = OsString::from(r"D:\scratch\fake-bin\schtasks.cmd");
+        assert_eq!(schtasks_from(true, None), real);
+        assert_eq!(
+            schtasks_from(true, Some(fake.clone())),
+            PathBuf::from(&fake)
+        );
+        // A relative name could be any program in whatever folder Agora runs from.
+        assert_eq!(schtasks_from(true, Some("schtasks.cmd".into())), real);
+        assert_eq!(schtasks_from(true, Some(r"fake-bin\x.cmd".into())), real);
+        // A release build always runs the real one.
+        assert_eq!(schtasks_from(false, Some(fake)), real);
     }
 
     #[test]
