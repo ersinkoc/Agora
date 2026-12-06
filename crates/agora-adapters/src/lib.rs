@@ -15,6 +15,7 @@ pub mod registry;
 pub mod registry_convert;
 pub mod reply;
 pub mod rules;
+pub mod rules_update;
 pub mod text;
 pub mod usage;
 

@@ -174,7 +174,12 @@ Constraints that shape the answer:
 
 Status: Accepted (the maintainer, 2026-12-06, to agent-191: "hepsine evet", option A in [decisions](../backlog/decisions.md), 3e0eb580f)
 Date: 2026-12-06
-Built: nothing yet (step 6; its plan goes to agent-191 before any code).
+Built: S1 (2026-12-06, t-3594): `agora_adapters::rules_update` opens the list (`verify_rules_list`: the release key under
+`agora-detection-rules`, size, shape, expiry, at most a day ahead, the record) and lays one entry over a built-in manifest's text
+(`apply`: only the rule sections, only when newer and readable by this engine, then checked as any manifest);
+`crates/agora-adapters/tests/rules_update.rs`. Left: S2, the node's layer, its policy and `agora doctor`; S3, the release side
+(the list's assembly, the fixture replay, signing, `agora update` and `agora hub releases add` keeping it); S4, the hub's offer
+(its schema step).
 
 Decision 6 was written before [ADR-0142](0142-installing-an-agent-from-the-window-protocol.md) Amendment B. Decision 6 opens the rule
 list with `registry::open_signed` (raw Ed25519) under a key the owner places in `<AGORA_HOME>/rules-root-key`, and the node fetches it

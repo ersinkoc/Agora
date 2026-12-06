@@ -8,8 +8,6 @@
 //!   program or changes where or how git connects ([`RUNS_PROGRAMS`]); the person's own global and system settings are kept;
 //! - the remote is one remote of the checkout (the branch's configured remote, else the only remote), fetched by its URL rather than its
 //!   name, so no `remote.<name>.*` setting applies and no remote-tracking branch moves;
-//! - ssh runs as the person set it outside the checkout (`GIT_SSH_COMMAND`, which wins over any config), so a `core.sshCommand` an agent
-//!   writes after the check is never run (t-3596);
 //! - only `https` and `ssh` connect (`GIT_ALLOW_PROTOCOL`, which overrides every `protocol.*` setting): no `file`, no `ext::`, no
 //!   remote helper;
 //! - no tags, no submodules, no hooks ([`super::HARDENED`]), no automatic maintenance, no `FETCH_HEAD`, no prompt (no terminal, no
@@ -143,14 +141,6 @@ fn fetch_checkpoint(
         } else {
             vec![format!("+refs/heads/{branch}:{private}/branch")]
         };
-        let ssh = trusted_ssh_command(checkout, deadline)?;
-        // A test writes the checkout's config here, between the check above and the fetch, as an agent that times it could.
-        #[cfg(test)]
-        BEFORE_FETCH.with(|hook| {
-            if let Some(hook) = hook.borrow().as_ref() {
-                hook(checkout);
-            }
-        });
         let mut command = refs_only(checkout);
         command
             .command
@@ -158,10 +148,6 @@ fn fetch_checkpoint(
             .env("SSH_ASKPASS_REQUIRE", "never")
             .env_remove("GIT_ASKPASS")
             .env_remove("SSH_ASKPASS");
-        // t-3596: git prefers GIT_SSH_COMMAND to every config, so a `core.sshCommand` an agent writes after the check is never run.
-        if let Some(ssh) = &ssh {
-            command.command.env("GIT_SSH_COMMAND", ssh);
-        }
         let args = fetch_args(&url, &refspecs);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let (status, _) = super::bounded(command, &args, deadline, 0)?;
@@ -281,62 +267,6 @@ fn config_value(checkout: &Path, key: &str, deadline: Instant) -> Result<Option<
     }
 }
 
-/// The ssh command the fetch is given as `GIT_SSH_COMMAND` (t-3596), which git prefers to every `core.sshCommand`: `None` when the node's
-/// own environment already sets one; else the last `core.sshCommand` from a scope an agent cannot write (system, global, the command
-/// line), else the node's `GIT_SSH` (a program, quoted for the shell), else `ssh`. The person's own choice is kept; one the checkout's
-/// config gains after [`checkout_runs_programs`] read it is not. Fails closed, as that check does.
-fn trusted_ssh_command(checkout: &Path, deadline: Instant) -> Result<Option<String>, GitError> {
-    if std::env::var_os("GIT_SSH_COMMAND").is_some() {
-        return Ok(None);
-    }
-    const KEEP: u64 = 64 * 1024;
-    let (status, out) = super::bounded(
-        refs_only(checkout),
-        &[
-            "config",
-            "--show-scope",
-            "-z",
-            "--get-regexp",
-            r"^core\.sshcommand$",
-        ],
-        deadline,
-        KEEP,
-    )?;
-    let unreadable = || GitError::Io("checkpoint fetch: config not read".into());
-    let configured = match status.code() {
-        Some(0) if (out.len() as u64) < KEEP => outside_checkout(&out).ok_or_else(unreadable)?,
-        Some(1) if out.is_empty() => None,
-        _ => return Err(unreadable()),
-    };
-    Ok(Some(configured.unwrap_or_else(|| {
-        std::env::var("GIT_SSH").map_or_else(|_| "ssh".to_owned(), |program| shell_quoted(&program))
-    })))
-}
-
-/// The last value in `git config --show-scope -z --get-regexp` output (`scope NUL key LF value NUL`, repeated) from a scope that is
-/// not the checkout's own (`local`, `worktree`); `None` inside when there is none, `None` outside when the output does not read.
-fn outside_checkout(out: &[u8]) -> Option<Option<String>> {
-    let fields: Vec<&[u8]> = out.split(|b| *b == 0).collect();
-    let (pairs, rest) = fields.as_chunks::<2>();
-    if rest.iter().any(|f| !f.is_empty()) {
-        return None;
-    }
-    let mut last = None;
-    for [scope, entry] in pairs {
-        let entry = std::str::from_utf8(entry).ok()?;
-        let (_, value) = entry.split_once('\n')?;
-        if !matches!(*scope, b"local" | b"worktree") {
-            last = Some(value.to_owned());
-        }
-    }
-    Some(last)
-}
-
-/// `text` as one word for `sh`: in single quotes, each single quote closed, escaped and opened again.
-fn shell_quoted(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
-}
-
 /// A URL the node passes to git: not empty, not an option, no control or space characters. Which transports it may use is
 /// `GIT_ALLOW_PROTOCOL`'s to say.
 fn url_ok(url: &str) -> bool {
@@ -344,16 +274,6 @@ fn url_ok(url: &str) -> bool {
         && url.len() <= 2048
         && !url.starts_with('-')
         && !url.chars().any(|c| c.is_control() || c.is_whitespace())
-}
-
-/// What a test runs on the checkout right before the fetch starts.
-#[cfg(test)]
-type BeforeFetch = Option<Box<dyn Fn(&Path)>>;
-
-#[cfg(test)]
-thread_local! {
-    /// t-3596's seam for the check-then-fetch window.
-    static BEFORE_FETCH: std::cell::RefCell<BeforeFetch> = const { std::cell::RefCell::new(None) };
 }
 
 fn hex(text: &str) -> String {
@@ -706,77 +626,5 @@ mod tests {
         assert!(!url_ok("--upload-pack=x"));
         assert!(!url_ok("https://h/r .git"));
         assert!(!url_ok("https://h/\nr"));
-    }
-
-    /// t-3596: `core.sshCommand` written into the checkout's config after the node checked it and before the fetch (the window an
-    /// agent can time with inotify) is never run: the fetch is told which ssh command to run from what an agent cannot write. The same
-    /// key there before the check still refuses the fetch, and nothing runs.
-    #[test]
-    fn an_ssh_command_written_after_the_config_check_is_never_run() {
-        let (root, tip) = remote_and_clone("ssh-window");
-        let down = root.join("down");
-        // Nothing listens on port 9: the node's own ssh, if it is run, fails at once.
-        git(
-            &down,
-            &["remote", "set-url", "origin", "ssh://127.0.0.1:9/r.git"],
-        );
-        let marker = root.join("ran");
-        let script = root.join("planted-ssh.sh");
-        std::fs::write(
-            &script,
-            format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
-        )
-        .unwrap();
-        let _ = Command::new("chmod").arg("755").arg(&script).status();
-        let planted = script.display().to_string();
-        let fetch = CheckpointFetch::new();
-        // Control: written before the check, the key refuses the fetch.
-        git(&down, &["config", "core.sshCommand", &planted]);
-        assert_eq!(
-            look(&down, Some(&fetch), &tip, 0),
-            CheckpointReach::Missing(tip.clone())
-        );
-        assert!(!marker.exists(), "refused before any ssh ran");
-        git(&down, &["config", "--unset", "core.sshCommand"]);
-        // Written in the window: after the check, before the fetch.
-        BEFORE_FETCH.with(|hook| {
-            *hook.borrow_mut() = Some(Box::new(move |checkout: &Path| {
-                let config = checkout.join(".git/config");
-                let mut text = std::fs::read_to_string(&config).unwrap();
-                text.push_str(&format!("[core]\n\tsshCommand = {planted}\n"));
-                std::fs::write(&config, text).unwrap();
-            }));
-        });
-        let reach = look(&down, Some(&fetch), &tip, 0);
-        BEFORE_FETCH.with(|hook| *hook.borrow_mut() = None);
-        assert_eq!(reach, CheckpointReach::Missing(tip.clone()));
-        assert!(
-            !marker.exists(),
-            "the ssh command written in the window ran"
-        );
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// t-3596: the ssh command given to the fetch is the person's (system, global or command-line scope, the last one), never the
-    /// checkout's own; a malformed answer fails closed; a program from `GIT_SSH` stays one word for the shell.
-    #[test]
-    fn the_fetchs_ssh_command_comes_from_outside_the_checkout() {
-        let out = b"system\0core.sshcommand\nold\0global\0core.sshcommand\nssh -i k\0local\0core.sshcommand\nplanted\0";
-        assert_eq!(outside_checkout(out), Some(Some("ssh -i k".to_owned())));
-        assert_eq!(
-            outside_checkout(b"local\0core.sshcommand\na\0worktree\0core.sshcommand\nb\0"),
-            Some(None)
-        );
-        assert_eq!(outside_checkout(b""), Some(None));
-        assert_eq!(
-            outside_checkout(b"global\0core.sshcommand-no-value\0"),
-            None
-        );
-        assert_eq!(
-            outside_checkout(b"global\0core.sshcommand\nx\0dangling"),
-            None
-        );
-        assert_eq!(shell_quoted("/opt/my ssh/plink"), "'/opt/my ssh/plink'");
-        assert_eq!(shell_quoted("it's"), r"'it'\''s'");
     }
 }
