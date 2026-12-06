@@ -2,6 +2,7 @@
 Status: Accepted
 Date: 2026-11-26
 Accepted: 2026-11-27 (maintainer approval in chat).
+Amended: 2026-12-06 (Amendment A: decision 6's list is signed, shipped and offered as ADR-0142 Amendment B's first-party agent list).
 
 Touches ADR-0006 (append-only: manifest engine 7, no protocol message), ADR-0018, ADR-0019 and ADR-0044 (signed lists, the release
 key), ADR-0022 and `docs/design/performance.md` (detection is a hot path), ADR-0057 (`[[ready]]`/`[[typed]]` gate typing a prompt),
@@ -139,7 +140,8 @@ Constraints that shape the answer:
    different states (the file order would decide silently). `agora agent explain` already prints the order.
 
 6. **Signed rule updates, off by default (engine 7, last).** A node may take newer detection rules for a built-in kind from a signed
-   list, without a release:
+   list, without a release. ([Amendment A](#amendment-a-the-rule-list-is-signed-shipped-and-offered-as-the-first-party-agent-list-2026-12-06)
+   replaces its envelope, key and fetch; the rest stands.)
    - **Envelope and key.** The same envelope and check as the agent-package list (`registry::open_signed`: Ed25519 over the payload
      bytes, `now < expires_ms`, `version >= last seen`). No key is built into the binary today: the agent-package list is opened under
      a root key the owner places (`<AGORA_HOME>/agent-list-root-key` or `--root-key`, 64 hex characters, `crates/agora/src/agentcmd.rs`),
@@ -167,6 +169,68 @@ Constraints that shape the answer:
 7. **Docs.** `docs/specs/agent-manifest.md` gets `[detection]`, `hold`, `[[anchor]]` and its regions, `progress` (if built), the
    tie-break test and the update list; `min_engine` notes say engine 7; `docs/design/performance.md` gets the detection benchmark; the
    threat model's T6 row covers the update list and hold rules.
+
+## Amendment A: the rule list is signed, shipped and offered as the first-party agent list (2026-12-06)
+
+Status: Accepted (the maintainer, 2026-12-06, to agent-191: "hepsine evet", option A in [decisions](../backlog/decisions.md), 3e0eb580f)
+Date: 2026-12-06
+Built: nothing yet (step 6; its plan goes to agent-191 before any code).
+
+Decision 6 was written before [ADR-0142](0142-installing-an-agent-from-the-window-protocol.md) Amendment B. Decision 6 opens the rule
+list with `registry::open_signed` (raw Ed25519) under a key the owner places in `<AGORA_HOME>/rules-root-key`, and the node fetches it
+from a URL. Since then, Amendment B has made the first-party agent list an SSHSIG by the release key under its own namespace. The list
+is a file of each release, kept by `agora update` and `agora hub releases add` and offered by the hub. Amendment B rejected a fetch by
+the node from a URL. So a release step that signs a list exists, in another envelope
+([status, 2026-12-06](../reviews/2026-12-06-m6-2-detection-status.md)). Decision 6 changes in these points; the rest of it stands.
+
+1. **Envelope and key.** A release publishes the list as two files beside its manifest, `agora-detection-rules.json` (the payload) and
+   `agora-detection-rules.json.sig`. The second is an SSHSIG by the release key under the namespace `agora-detection-rules`
+   (`ssh-keygen -Y sign -n agora-detection-rules`). Signatures never cross: a release manifest's, a file's or the agent list's never
+   passes for the rule list, nor the rule list's for them. The node checks it under its pinned release key: `<AGORA_HOME>/release-key`,
+   else the key the program carries. A pin file that is not a key refuses the list, never falling back to the built-in key. This is
+   the same check as the first-party agent list. There is no `rules-root-key` file, no raw Ed25519 envelope and no new key.
+2. **Payload and version.** The payload stays as decision 6 gives it: `{version, expires_ms, kinds: [{kind, manifest_version, min_engine,
+   rules_toml}]}`, at most 64 kinds and 256 KiB. Unknown fields, a duplicate kind or the same key twice refuse the list. `version` is
+   the release's `published_ms`. The node keeps its own record of the newest version it accepted, which only goes up, and refuses a
+   list older than that record. It also refuses a list dated more than one day ahead of its clock, and one past `expires_ms`. These
+   are the rules of the agent list's `first-party-list-state.json`, in a separate record.
+3. **Delivery, as Amendment B.**
+   - (A) **In the release.** The release workflow signs the list with the manifest, after the fixture replay below. `agora update` and
+     `agora hub releases add` keep it beside the manifest under the same rules as the agent list. A release without the list is
+     still kept after a clean HTTP 404 for the list.
+   - (B) **From the hub.** The hub offers the newest list it kept to its nodes. The node checks it itself and never takes it on the
+     hub's word.
+   - The node's own fetch from a configured URL ("Who fetches", default the release site) is dropped, as Amendment B dropped it for
+     the agent list.
+   - A list from the release the machine runs changes nothing: the built-in manifests are that release's, and an entry applies only
+     where its `manifest_version` is newer. The list is used on a machine whose program is older than the newest release its hub
+     kept. That machine takes the newer rules without a new program, which is what "without a release" in decision 6 means now.
+   - (B) needs an additive protocol field, as `ReleaseEntry.agent_list` and `agent_list_sig` (8, 9) are for the agent list. That is
+     its own schema step, with its own OK, after (A).
+4. **Unchanged.**
+   - **Off by default.** A node keeps and applies a list only when its own policy says `manifests.updates = on`. The hub cannot turn
+     this on. It can withhold a list or offer an older one, which the version record refuses.
+   - **Scope.** Only rule sections (`[detection]`, `[[anchor]]`, `[[rules]]`). A list applies only where an entry is newer and its
+     `min_engine` is supported. Each entry is validated like a manifest. An entry that fails is skipped and named by `agora doctor`.
+   - **Order and fallback.** The order is registry, built-in, signed update, manifests folder. An expired or unverifiable list leaves
+     the built-in rules in force.
+   - **Release side.** The release replays every shipped fixture against the updated rules before signing. Until that replay exists,
+     nothing is signed, kept or offered.
+5. **Security.** This changes the root, not the power.
+   - **Release key.** The release key could already replace the program, so it gains nothing by also signing rules. The namespace
+     keeps its signatures from crossing.
+   - **The hub and mirrors.** A compromised hub or mirror can withhold or delay a list. It cannot forge, change or roll one back.
+   - **Owner.** The owner no longer places a second key.
+   - **Threat model.** The T6 row covers the list when step 6 is built (decision 7).
+6. **Verification.** These replace the "Signed updates" bullet.
+   - Fixtures are signed with a test SSH key under the namespace `agora-detection-rules`.
+   - A valid list replaces a kind's rule sections.
+   - An entry with `[process]` refuses that entry.
+   - A list below the record is refused, and so is one more than a day ahead.
+   - An expired list leaves the built-in rules.
+   - A list signed under `agora-agent-list`, `agora-release-manifest` or `file` is refused.
+   - With the policy off, nothing is kept or applied.
+   - A list offered by the hub that is below the record is refused.
 
 ## Performance
 
@@ -217,7 +281,8 @@ Constraints that shape the answer:
 3. Hold rules (decision 2) with the three call sites and `explain`.
 4. Anchored regions (decision 3) and the per-tick row snapshot, with the benchmark result.
 5. Progress region (decision 4): the evidence capture first; build only if the sequence is seen.
-6. Signed rule updates (decision 6), after a release step that signs a list exists.
+6. Signed rule updates (decision 6, as Amendment A), after a release step that signs a list exists: (A) in the release first, then (B)
+   the hub offering it with its schema step.
 
 Ship each step in its own commit. The first of steps 2 to 5 raises `ENGINE_VERSION` to 7.
 
