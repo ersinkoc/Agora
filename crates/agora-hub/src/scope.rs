@@ -56,9 +56,19 @@ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
 /// scoped windows) gets it empty. ADR-0155 (t-2980): so is `AgentStarted.first_run_id`, the identity a team names, as the owner's
 /// snapshot shows it (`AgentSnapshot.first_run_id`, 61): without it that window could not choose an agent started, or give a role to
 /// a run resumed, after its snapshot. ADR-0155 slice 2 supplement (t-2128, agora-ac F2): so is the grant a team change carries
-/// (`TeamChanged.grant`: its signature, nonce and signer device id are the owner's alone). `None` when nothing needs to change.
+/// (`TeamChanged.grant`: its signature, nonce and signer device id are the owner's alone). ADR-0157 Amendment A (agora-ac F1): so are
+/// the folders a machine could not open (`NodeOnline.missing_projects`), as the snapshot holds them for the owner's full window only:
+/// they can name the machine's user and projects outside a scoped window's grant, and have no short form. `None` when nothing needs
+/// to change.
 pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
     match &ev.body {
+        Some(Body::NodeOnline(start)) if !owner_window && !start.missing_projects.is_empty() => {
+            let mut shown = ev.clone();
+            if let Some(Body::NodeOnline(start)) = &mut shown.body {
+                start.missing_projects.clear();
+            }
+            Some(shown)
+        }
         Some(Body::TeamChanged(c)) if !owner_window && c.grant.is_some() => {
             let mut shown = ev.clone();
             if let Some(Body::TeamChanged(c)) = &mut shown.body {
@@ -870,6 +880,53 @@ mod tests {
             assert!(matches!(shown.body, Some(Body::NodeOnline(n))
                 if n.retained_agent_runs.is_empty() && n.binary == expected_binary));
         }
+    }
+
+    /// ADR-0157 Amendment A (agora-ac F1): the folders a machine could not open reach the owner's full window whole and nobody else:
+    /// not a member or viewer, and not an owner's device limited to some projects, the same as the snapshot.
+    #[test]
+    fn missing_project_folders_reach_the_owners_full_window_only() {
+        let folders = vec![
+            "/home/eda/gone".to_string(),
+            "/home/eda/no-commit".to_string(),
+        ];
+        let event = ev(
+            "n1",
+            Body::NodeOnline(v1::NodeOnline {
+                node_id: "n1".into(),
+                missing_projects: folders.clone(),
+                ..Default::default()
+            }),
+        );
+        // What a window is sent, as the hub's event path chains the two (`server::commands`, `send_event`).
+        let sent = |owner: bool, owner_window: bool| {
+            let shown = redact_startup(&event, owner);
+            redact_account(shown.as_ref().unwrap_or(&event), owner_window)
+                .or(shown)
+                .unwrap_or_else(|| event.clone())
+        };
+        let folders_in = |e: Event| match e.body {
+            Some(Body::NodeOnline(n)) if n.node_id == "n1" => n.missing_projects,
+            other => panic!("a node start, not {other:?}"),
+        };
+        assert_eq!(
+            folders_in(sent(true, true)),
+            folders,
+            "the owner's full window"
+        );
+        assert!(
+            folders_in(sent(true, false)).is_empty(),
+            "an owner's scoped device"
+        );
+        assert!(
+            folders_in(sent(false, false)).is_empty(),
+            "a member or viewer"
+        );
+        assert!(
+            redact_account(&event, true).is_none(),
+            "nothing to change for the full window"
+        );
+        assert!(matches!(&event.body, Some(Body::NodeOnline(n)) if n.missing_projects == folders));
     }
 
     /// ADR-0039 Amendment D: the process run is the hub's evidence only, even for the owner and when nothing else needs hiding.
@@ -2012,6 +2069,7 @@ mod tests {
             ev(
                 "n2",
                 Body::NodeOnline(v1::NodeOnline {
+                    missing_projects: Vec::new(),
                     release_target: String::new(),
                     update_channel: String::new(),
                     update_auto: String::new(),
@@ -2028,6 +2086,7 @@ mod tests {
             ev(
                 "n1",
                 Body::NodeOnline(v1::NodeOnline {
+                    missing_projects: Vec::new(),
                     release_target: String::new(),
                     update_channel: String::new(),
                     update_auto: String::new(),
@@ -2079,6 +2138,7 @@ mod tests {
             ev(
                 "n1",
                 Body::NodeOnline(v1::NodeOnline {
+                    missing_projects: Vec::new(),
                     release_target: String::new(),
                     update_channel: String::new(),
                     update_auto: String::new(),

@@ -1,0 +1,9 @@
+{
+  "nodeId": "laptop",
+  "hostname": "laptop",
+  "online": true,
+  "missingProjects": [
+    "/Users/fixture/code/moved-away",
+    "/Users/fixture/code/no-commit-yet"
+  ]
+}

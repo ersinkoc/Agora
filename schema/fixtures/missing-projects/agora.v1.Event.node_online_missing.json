@@ -1,0 +1,14 @@
+{
+  "producerId": "laptop",
+  "seq": "3",
+  "nodeOnline": {
+    "nodeId": "laptop",
+    "hostname": "laptop",
+    "os": "macos",
+    "build": "0.3.58",
+    "missingProjects": [
+      "/Users/fixture/code/moved-away",
+      "/Users/fixture/code/no-commit-yet"
+    ]
+  }
+}

@@ -374,6 +374,8 @@ fn fitted_window_snapshot(
                     .map(|(_, names)| v1::NodeCapabilities {
                         names: names.clone(),
                     }),
+                // ADR-0157 Amendment A: the owner's full window only; the hub keeps no list before the build step, so empty for everyone.
+                missing_projects: Vec::new(),
             })
             .collect(),
         checkouts: view

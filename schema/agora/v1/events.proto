@@ -161,6 +161,12 @@ message NodeOnline {
   // id, time or agent. Evidence for the hub only (whether a repeated `NodeOnline` is a resync or a restart): never sent to a window,
   // never in a snapshot. Empty from an older node.
   string process_run_id = 11;
+  // ADR-0157 Amendment A: the folders this node was told are its projects (`--project`, `node_projects`) but could not open at this
+  // start (not a git checkout with a commit), as it was given them and in that order; at most 64 entries of at most 4,096 bytes (the
+  // hub drops a longer entry and the rest past 64). Replaced at each start and resync, never otherwise. Only the owner's full window
+  // receives it; the hub clears it for every other window, an owner's device limited to some projects too. Empty from an older node:
+  // none missing.
+  repeated string missing_projects = 12;
 }
 
 message RetainedAgentRun {

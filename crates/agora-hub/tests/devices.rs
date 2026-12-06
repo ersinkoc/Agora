@@ -408,6 +408,7 @@ async fn a_client_registers_lists_and_asks_and_the_hub_carries_endorsements_only
     // What a node says it trusts reaches the snapshot.
     for (seq, body) in [
         Body::NodeOnline(v1::NodeOnline {
+            missing_projects: Vec::new(),
             release_target: String::new(),
             update_channel: String::new(),
             update_auto: String::new(),

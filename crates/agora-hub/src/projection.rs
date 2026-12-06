@@ -2768,6 +2768,7 @@ mod tests {
     fn a_node_cannot_place_things_on_or_change_the_numbers_of_another_node() {
         let online = |id: &str| {
             Body::NodeOnline(NodeOnline {
+                missing_projects: Vec::new(),
                 release_target: String::new(),
                 update_channel: String::new(),
                 update_auto: String::new(),
@@ -2843,6 +2844,7 @@ mod tests {
     fn a_stored_forged_start_goodbye_or_forget_changes_nothing_on_another_node() {
         let online = |id: &str| {
             Body::NodeOnline(NodeOnline {
+                missing_projects: Vec::new(),
                 release_target: String::new(),
                 update_channel: String::new(),
                 update_auto: String::new(),
@@ -2945,6 +2947,7 @@ mod tests {
         // ADR-0069: `NodeOnline.binary` is what the snapshot gives windows that connect later; a later start replaces it.
         let online = |binary: &str| {
             Body::NodeOnline(NodeOnline {
+                missing_projects: Vec::new(),
                 release_target: String::new(),
                 update_channel: String::new(),
                 update_auto: String::new(),
@@ -3042,6 +3045,7 @@ mod tests {
     #[test]
     fn an_interrupted_agent_stays_closed_until_it_starts_again_and_one_never_seen_is_listed() {
         let online = Body::NodeOnline(NodeOnline {
+            missing_projects: Vec::new(),
             release_target: String::new(),
             update_channel: String::new(),
             update_auto: String::new(),
@@ -3347,6 +3351,7 @@ mod tests {
 
     fn node_online(node: &str) -> Body {
         Body::NodeOnline(NodeOnline {
+            missing_projects: Vec::new(),
             release_target: String::new(),
             update_channel: String::new(),
             update_auto: String::new(),
@@ -3500,6 +3505,7 @@ mod tests {
             "n1",
             1,
             Body::NodeOnline(NodeOnline {
+                missing_projects: Vec::new(),
                 release_target: String::new(),
                 update_channel: String::new(),
                 update_auto: String::new(),
@@ -3541,6 +3547,7 @@ mod tests {
     fn a_node_that_starts_again_has_lost_its_agents_and_waiting_approvals() {
         let online = || {
             Body::NodeOnline(NodeOnline {
+                missing_projects: Vec::new(),
                 release_target: String::new(),
                 update_channel: String::new(),
                 update_auto: String::new(),
@@ -3582,6 +3589,7 @@ mod tests {
     fn a_resync_announcement_ends_what_went_away_and_keeps_what_still_runs() {
         let online = || {
             Body::NodeOnline(NodeOnline {
+                missing_projects: Vec::new(),
                 release_target: String::new(),
                 update_channel: String::new(),
                 update_auto: String::new(),
@@ -3939,6 +3947,7 @@ mod tests {
     #[test]
     fn a_kept_agent_taken_up_after_its_node_restarts_keeps_its_counters() {
         let online = Body::NodeOnline(NodeOnline {
+            missing_projects: Vec::new(),
             release_target: String::new(),
             update_channel: String::new(),
             update_auto: String::new(),

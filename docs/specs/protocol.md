@@ -138,6 +138,16 @@ missing or malformed one (an older node) and the first one seen keep them, live 
 only once the hub has acknowledged the process's last `NodeOnline`, so an import's retirement always follows that start. Windows
 never receive the run, and snapshots do not hold it.
 
+Under ADR-0157 Amendment A, `NodeOnline.missing_projects` (12) lists the folders the node was told are its projects (`--project`,
+`node_projects`) but could not open at that start (not a git checkout with a commit), as it was given them and in that order: at most
+64 entries of at most 4,096 bytes each, and the hub drops a longer entry and the rest past 64. It is replaced at each start and each
+resync, never otherwise, and `NodeSnapshot.missing_projects` (28) is the hub's copy from the node's latest start. A folder may name
+the machine's user and projects outside a window's grant, so only the owner's full window receives either: the hub clears the
+event's list for every other window, an owner's device limited to some projects included (`redact_account`, live and replayed
+alike), and leaves the snapshot's empty there, with no short form. No capability: an older node sends nothing, an older
+hub drops it and an older window ignores it, which all read as none missing. Schema step only so far: no node fills it yet. Golden
+fixtures: `schema/fixtures/missing-projects/`.
+
 SSH stdio transport (ADR-0011): `agora node stdio` copies the node's local-socket frames to stdin/stdout, so a person or a
 tool can reach a node with `ssh host agora node stdio` and no open port. Frames are exactly those of the local control
 socket, so whoever speaks them has the owner's own authority there (the routed-command checks, grants included, apply to the

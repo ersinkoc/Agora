@@ -227,6 +227,7 @@ mod hub_tests {
             seq,
             at_ms: seq,
             body: Some(Body::NodeOnline(NodeOnline {
+                missing_projects: Vec::new(),
                 release_target: String::new(),
                 update_channel: String::new(),
                 update_auto: String::new(),
@@ -2132,6 +2133,7 @@ mod hub_tests {
         };
         let started = |node: &str| {
             Body::NodeOnline(NodeOnline {
+                missing_projects: Vec::new(),
                 release_target: String::new(),
                 update_channel: String::new(),
                 update_auto: String::new(),

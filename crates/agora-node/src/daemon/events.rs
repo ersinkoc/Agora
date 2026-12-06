@@ -1175,6 +1175,8 @@ impl EventSink {
             update_auto: auto.0,
             update_auto_off: auto.1,
             process_run_id: self.process_run_id.clone(),
+            // ADR-0157 Amendment A: the node's build step fills it from the folders it could not open.
+            missing_projects: Vec::new(),
         }));
     }
 

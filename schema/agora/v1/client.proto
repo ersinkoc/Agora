@@ -78,6 +78,9 @@ message NodeSnapshot {
   // hub serves it no conversation now), and since when (0: not known); the owner's full snapshot only, never set for anyone else.
   StandbyFollowing standby_following = 26;
   uint64 standby_following_since_ms = 27;
+  // ADR-0157 Amendment A: `NodeOnline.missing_projects` of this node's latest start; the owner's full snapshot only, never set for
+  // anyone else. Empty: none missing, or not known (an older node or hub).
+  repeated string missing_projects = 28;
 }
 
 message CheckoutSnapshot {

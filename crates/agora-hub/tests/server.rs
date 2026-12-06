@@ -68,6 +68,7 @@ fn event(node: &str, seq: u64, body: Body) -> Vec<u8> {
 
 fn online(node: &str) -> Body {
     Body::NodeOnline(v1::NodeOnline {
+        missing_projects: Vec::new(),
         release_target: String::new(),
         update_channel: String::new(),
         update_auto: String::new(),
@@ -2554,6 +2555,7 @@ async fn a_member_never_receives_another_projects_snapshot_events_or_commands() 
     // ADR-0069: the machine's executable is off its PATH, in a folder named after its user.
     let online_at = |path: &str| {
         Body::NodeOnline(v1::NodeOnline {
+            missing_projects: Vec::new(),
             release_target: String::new(),
             update_channel: String::new(),
             update_auto: String::new(),
