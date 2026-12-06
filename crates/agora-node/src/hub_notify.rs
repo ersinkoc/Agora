@@ -98,12 +98,12 @@ pub async fn notify_once(
     ) else {
         return Outcome::Unreachable;
     };
-    // As every other dial of the hub (`dial::connect_bounded`): a loopback name tries IPv4 first and each of its addresses at most
+    // As every other dial of the hub (`connect_hub_tcp`): the addresses of a name on this machine are tried at once, each for at most
     // `LOOPBACK_ATTEMPT`. Resolver order (`::1` first) cost every proof-only attempt about two seconds on Windows, where a refused
     // connection to `::1` is retried that long before `127.0.0.1` is tried (measured on WHITE).
     let tcp = match tokio::time::timeout(
         READ_WITHIN,
-        agora_protocol::dial::connect_bounded(host_port.as_str()),
+        crate::uplink_client::connect_hub_tcp(host_port.as_str()),
     )
     .await
     {

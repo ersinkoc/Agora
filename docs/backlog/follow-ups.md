@@ -343,6 +343,19 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **`scripts/e2e-hub-restart.mjs` is still just over its 3 s limit on WHITE (t-3387).** After t-3387 a node on the hub's machine is
+  back in a median of about 2 s (it was 20-25 s), but the worst round of 8 is 3.1-3.5 s (two Chrome runs, debug build). What is
+  left is the redial cycle on Windows, where a refused connection is given up only at `LOOPBACK_ATTEMPT`: `localhost` 0.5 s, the
+  host name 1 s (11 addresses on WHITE, two rounds of `TOGETHER_AT_MOST` = 8), then the wait of up to 1.5 s. Not changed on
+  purpose: the redial waits are shared by every platform and by hub load (agent-113). Candidates if it matters: raise
+  `TOGETHER_AT_MOST` to 16, or dial the record's addresses together with the link URL when all of them are this machine's.
+  The desktop tunnel's own copy of the dial (`crates/agora-desktop-tunnel/src/lib.rs` `dial`, kept so the desktop shell does not
+  link `agora-protocol`) is unchanged: a loopback name one address after the other, IPv4 first, with no bound and no race.
+- **The window is slower to be live when the nodes come back at once after a hub restart (t-3387, hub/window).** In
+  `e2e-hub-restart.mjs` on WHITE, "the window live in" was 3.7-5.6 s in several rounds once the nodes came back within about 2 s,
+  and about 1 s in the rounds of a control run of the binary from before t-3387 where the nodes came back 20 s later (1.8 and 3.1 s
+  in its rounds where they came back at once). Not measured further:
+  find whether the hub's work for two returning nodes holds the window's subscription back.
 - **A CA before a takeover already overwritten is not repaired (t-2260).** Before the fix, a node that pinned the same takeover
   record more than once (it pins at every offer, and `reconcile` may pin from a CA read before an offer) wrote the new CA over
   `ca.pem.before-<epoch>`. The fix stops new overwrites; a link folder that already holds the new CA there keeps failing the
@@ -473,6 +486,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **`agora-node`'s `git::tests::a_checkpoint_is_reachable_only_with_every_commit_and_its_branch`** (WHITE, 2026-12-06, t-3387's
+  full `cargo test -p agora-node`): it failed once at `git.rs:5152` (the `checkpoint_reach(...).expect("reach")` of the test's own
+  repository); it passed alone right after. Probably a `git` child that was slow under the full run's load (Windows). Fix with a
+  proof if it shows again: print the error `checkpoint_reach` returned.
 - WHITE only, in a full parallel run (t-2154, 2026-12-05): in `cargo test -p agora-hub -p agora-node -p agora`,
   `start_attach_stop_from_the_command_line` (`crates/agora/tests/cli.rs`) lost the first letter of its typed `stty size` (the shell ran
   `tty size`). It passes alone, 3 of 3. It looks like timing under load (a key sent before the shell reads input), not a code change;

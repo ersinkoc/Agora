@@ -79,11 +79,18 @@
   each wait shortened by up to a fifth at random) while the hub has been away for less than 5 minutes (`REDIAL_FAST_FOR`): a
   hub that restarts is reached within about 1.5 s of listening again. After that the waits double up to 30 s. A connection the hub
   accepted and kept for 2 s starts the schedule over; one it dropped sooner does not, so a hub that accepts and drops at once is
-  not dialled every half second. Each address of a loopback hub name is given up after 0.5 s and counts as refused
-  (`agora_protocol::dial::connect_bounded`, `LOOPBACK_ATTEMPT`): on Windows a refused connection to `127.0.0.1` with no listener
-  takes about 2 s (SYN retransmits), which made a redial cycle 2 s + 1.5 s. Other names keep the system's connect timeout
-  (bounded by the 25 s dial deadline). (Before, the waits doubled to 30 s and only a connection that lasted 30 s started them over: a
-  new agent reached the window up to 30 s after a hub restart, `scripts/e2e-hub-restart.mjs`.)
+  not dialled every half second. The addresses of a hub name that are all on this machine (loopback, or the machine's own
+  interface addresses, which the node passes: `agora_protocol::dial::connect_bounded_own`) are tried at once, up to 8 at a time
+  (`TOGETHER_AT_MOST`), each given up after 0.5 s (`LOOPBACK_ATTEMPT`) and counted as refused; the first connection is kept and the
+  others are dropped before TLS. On Windows a refused connection with no listener takes about 2 s (SYN retransmits), which made a
+  redial cycle 2 s + 1.5 s for `127.0.0.1`, and (t-3387) about 22 s for the host name a hub record names, which resolves to every
+  interface address (11 on WHITE), while the hub listened on loopback only: a node on the hub's machine came back 20-25 s after a
+  restart. On WHITE a redial is now about 0.5 s for `localhost`, 1 s for the host name (two rounds of 8) and the wait. A hub on all
+  interfaces dialled by its host name gets up to 8 connections from such a node at once and keeps one: each of the others holds one
+  opening slot of its source address (`OPENING_PER_ADDRESS`) until its TLS accept fails, at once, and is neither logged nor
+  audited. Other names are tried one by one with the system's connect timeout (bounded by the 25 s dial deadline). (Before, the
+  waits doubled to 30 s and only a connection that lasted 30 s started them over: a new agent reached the window up to 30 s after a
+  hub restart, `scripts/e2e-hub-restart.mjs`.)
 - **The window** pings the hub every 15 s over the same `PING`/`PONG` while its socket is open and starts over when nothing at
   all comes back within 10 s (`PING_EVERY_MS`, `PONG_WITHIN_MS`); "Retry now" and waking up (online, visible, focus) ping a live
   link at once, and also pings right after it subscribes: the hub's `PONG` comes after whatever the subscription owed, so a

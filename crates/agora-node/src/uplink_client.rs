@@ -1070,14 +1070,26 @@ async fn talk_at(
     }
 }
 
+/// The TCP connection of every dial of the hub (`dial::connect_bounded_own`): each address of a name whose addresses are all on
+/// this machine (loopback, or one of its own interface addresses) is given up after `dial::LOOPBACK_ATTEMPT` and counts as
+/// refused. t-3387: a hub record names this machine's host name, which resolves to every interface address; a hub listening on
+/// loopback only refuses each, and on Windows each refusal took about 2 s, so a node on the hub's machine spent about 22 s per
+/// walk of them after a hub restart. When the system will not list its interfaces, only loopback names are bounded, as before.
+pub(crate) async fn connect_hub_tcp(addr: &str) -> std::io::Result<TcpStream> {
+    let own: Vec<std::net::IpAddr> = agora_platform::interface_addresses()
+        .map(|v| v.into_iter().map(|a| a.ip).collect())
+        .unwrap_or_default();
+    agora_protocol::dial::connect_bounded_own(addr, &own).await
+}
+
 /// One dial of the hub at `url`: TCP, then TLS against the pinned CA and the name in `url`.
 async fn dial_hub(link: &HubLink, url: &str) -> Result<Dialled, LinkError> {
     let (tls, host, addr) = split_url(url)?;
     // A dial that hangs (a hub that froze or went away mid-handshake) is given up after the silence deadline and tried again, so
-    // a node never waits forever on a connection that will not finish. Each address of a loopback name is given up after half a
-    // second (`dial::connect_bounded`): on Windows a refused one would otherwise take two seconds of every redial.
+    // a node never waits forever on a connection that will not finish. Each address of a name on this machine is given up after
+    // half a second (`connect_hub_tcp`): on Windows a refused one would otherwise take two seconds of every redial.
     let dial = async {
-        let tcp = agora_protocol::dial::connect_bounded(&addr)
+        let tcp = connect_hub_tcp(&addr)
             .await
             .map_err(|e| LinkError::Transport(e.to_string()))?;
         // Keystrokes and echoes are small frames; do not let Nagle's algorithm hold them back.
@@ -3261,7 +3273,7 @@ pub async fn open_conn(
         return Err(LinkError::Bad(format!("{what} needs wss://")));
     }
     let open = async {
-        let tcp = agora_protocol::dial::connect_bounded(&addr)
+        let tcp = connect_hub_tcp(&addr)
             .await
             .map_err(|e| LinkError::Transport(e.to_string()))?;
         let name = ServerName::try_from(host).map_err(|e| LinkError::Bad(e.to_string()))?;
@@ -3457,7 +3469,7 @@ pub fn enroll(
         // Given up after the silence deadline, as the uplink's own dial is: a hub that took the connection and then says nothing
         // must not hold enrollment forever.
         let open = async {
-            let tcp = agora_protocol::dial::connect_bounded(&addr)
+            let tcp = connect_hub_tcp(&addr)
                 .await
                 .map_err(|e| LinkError::Transport(e.to_string()))?;
             let name = ServerName::try_from(host).map_err(|e| bad(&e))?;
@@ -3513,6 +3525,50 @@ pub fn enroll(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// t-3387: with the hub listening on loopback only, one of this machine's own interface addresses on the hub's port is given up
+    /// within `LOOPBACK_ATTEMPT`, as a loopback one is (on Windows a refused connection otherwise takes about 2 s). Nothing listens
+    /// beyond loopback here, so the test never asks for a firewall rule.
+    #[tokio::test]
+    async fn an_own_interface_address_is_given_up_as_fast_as_loopback() {
+        let Some(ip) = agora_platform::interface_addresses()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|a| a.up && !a.loopback && !a.transient && a.ip.is_ipv4())
+            .map(|a| a.ip)
+        else {
+            return; // A machine with no up IPv4 interface beside loopback: nothing to dial.
+        };
+        let hub = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = hub.local_addr().unwrap().port();
+        assert!(connect_hub_tcp(&format!("127.0.0.1:{port}")).await.is_ok());
+        let addr = std::net::SocketAddr::new(ip, port).to_string();
+        let started = std::time::Instant::now();
+        assert!(connect_hub_tcp(&addr).await.is_err());
+        assert!(
+            started.elapsed() < agora_protocol::dial::LOOPBACK_ATTEMPT * 3,
+            "{:?}",
+            started.elapsed()
+        );
+        // The host name, as a hub record names it: every interface address at once (11 on WHITE), so the whole walk takes about
+        // one `LOOPBACK_ATTEMPT`, not one per address. Timed only where the name resolves quickly (no slow resolver in the way).
+        let Some(host) = agora_platform::hostname() else {
+            return;
+        };
+        let name = format!("{host}:{port}");
+        let resolving = std::time::Instant::now();
+        let resolved = tokio::net::lookup_host(name.as_str()).await.is_ok();
+        if !resolved || resolving.elapsed() > std::time::Duration::from_millis(200) {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let _ = connect_hub_tcp(&name).await;
+        assert!(
+            started.elapsed() < agora_protocol::dial::LOOPBACK_ATTEMPT * 3,
+            "{:?}",
+            started.elapsed()
+        );
+    }
 
     /// ADR-0039 Amendment D: a legacy `BoardJoin` is answered only once the hub acknowledged this run's latest `NodeOnline`, and not
     /// at all when the link closed first.

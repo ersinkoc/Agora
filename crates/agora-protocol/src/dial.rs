@@ -5,13 +5,20 @@
 //! a refused connection to `::1` is retried for about two seconds before the next address is tried, so dialing `localhost` in
 //! resolver order wastes that time on every connection. When every resolved address is loopback, IPv4 is tried first; IPv6 stays
 //! as the fallback, so a hub that listens only on `::1` is still reached. Any other name keeps the resolver's order.
+//!
+//! [`connect_bounded`] and [`connect_bounded_own`] go further for a name whose addresses are all on this machine (loopback, or the
+//! machine's own interface addresses the caller lists): they try every address at once, each for at most [`LOOPBACK_ATTEMPT`], and
+//! keep the first connection (t-3387), so neither a refused `::1` nor a host name with one address per interface costs a wait per
+//! address. The synchronous [`connect_timeout`] keeps the one-by-one order.
 
 use std::io;
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 /// The order to try `addrs` in: unchanged, unless every address is loopback, then IPv4 before IPv6 (each family keeps its own
-/// order).
+/// order). Used one by one by [`connect_timeout`] and [`connect`], and by [`connect_bounded_own`] for a name it does not bound; a
+/// name it bounds is tried all at once, and this order only says which attempts start first when there are more than
+/// [`TOGETHER_AT_MOST`].
 pub fn order(mut addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
     if !addrs.is_empty() && addrs.iter().all(|a| a.ip().is_loopback()) {
         // A stable sort: `false` (IPv4) before `true` (IPv6).
@@ -28,7 +35,19 @@ pub const LOOPBACK_ATTEMPT: Duration = Duration::from_millis(500);
 /// The limit for each attempt on `addrs` in [`connect_bounded`]: [`LOOPBACK_ATTEMPT`] when every address is loopback (the same
 /// rule as [`order`]), none otherwise (the operating system's own connect timeout, as before).
 pub fn attempt_limit(addrs: &[SocketAddr]) -> Option<Duration> {
-    (!addrs.is_empty() && addrs.iter().all(|a| a.ip().is_loopback())).then_some(LOOPBACK_ATTEMPT)
+    attempt_limit_own(addrs, &[])
+}
+
+/// [`attempt_limit`], where an address in `own` (this machine's own interface addresses, which the caller lists: this crate has
+/// no platform code) counts as loopback. t-3387: a hub's record names this machine's host name, which resolves to every interface
+/// address; with a hub listening on loopback only, each of them is refused, and on Windows each refusal took about two seconds, so
+/// a node on the same machine spent about 22 s per walk of them while the hub was already back.
+pub fn attempt_limit_own(addrs: &[SocketAddr], own: &[IpAddr]) -> Option<Duration> {
+    (!addrs.is_empty()
+        && addrs
+            .iter()
+            .all(|a| a.ip().is_loopback() || own.contains(&a.ip())))
+    .then_some(LOOPBACK_ATTEMPT)
 }
 
 fn no_address() -> io::Error {
@@ -63,24 +82,73 @@ pub async fn connect(host_port: &str) -> io::Result<tokio::net::TcpStream> {
     Err(last)
 }
 
-/// [`connect`], but each address of a loopback name is given up after [`LOOPBACK_ATTEMPT`] (see [`attempt_limit`]) and counts as
-/// refused; other names are not bounded here. For a client that dials again on its own schedule (the node's uplink).
+/// [`connect`], but the addresses of a loopback name are tried at once, each given up after [`LOOPBACK_ATTEMPT`] (see
+/// [`attempt_limit`]) and counted as refused; other names are not bounded here. For a client that dials again on its own schedule
+/// (the node's uplink).
 #[cfg(feature = "dial")]
 pub async fn connect_bounded(host_port: &str) -> io::Result<tokio::net::TcpStream> {
+    connect_bounded_own(host_port, &[]).await
+}
+
+/// [`connect_bounded`], where a name whose every address is loopback or in `own` (this machine's own interface addresses) is
+/// bounded the same way ([`attempt_limit_own`]) and its addresses tried at once.
+#[cfg(feature = "dial")]
+pub async fn connect_bounded_own(
+    host_port: &str,
+    own: &[IpAddr],
+) -> io::Result<tokio::net::TcpStream> {
     let addrs = order(tokio::net::lookup_host(host_port).await?.collect());
-    let limit = attempt_limit(&addrs);
+    // Only a name whose every address is on this machine is tried at once: never another machine's.
+    if let Some(limit) = attempt_limit_own(&addrs, own) {
+        return connect_together(addrs, limit).await;
+    }
     let mut last = no_address();
     for addr in addrs {
-        let attempt = tokio::net::TcpStream::connect(addr);
-        let r = match limit {
-            Some(limit) => tokio::time::timeout(limit, attempt)
-                .await
-                .unwrap_or_else(|_| Err(io::Error::from(io::ErrorKind::TimedOut))),
-            None => attempt.await,
-        };
-        match r {
+        match tokio::net::TcpStream::connect(addr).await {
             Ok(s) => return Ok(s),
             Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+/// The most attempts [`connect_together`] runs at once: as many as a hub record holds addresses, at most 16.
+pub const TOGETHER_AT_MOST: usize = if crate::hub_record::MAX_ADDRESSES < 16 {
+    crate::hub_record::MAX_ADDRESSES
+} else {
+    16
+};
+
+/// t-3387: the addresses of a name on this machine tried at once ([`TOGETHER_AT_MOST`] at a time, the next starting as one fails),
+/// each for at most `limit`; the first connection is kept. One after the other, a refused address cost `limit` each on Windows: 1 s
+/// for `localhost` (`::1` and `127.0.0.1`), and about 6 s for a host name with an address per interface (11 on WHITE) while the hub
+/// listened on loopback only. The error is the last attempt's to end.
+#[cfg(feature = "dial")]
+async fn connect_together(
+    addrs: Vec<SocketAddr>,
+    limit: Duration,
+) -> io::Result<tokio::net::TcpStream> {
+    let attempt = |addr| async move {
+        tokio::time::timeout(limit, tokio::net::TcpStream::connect(addr))
+            .await
+            .unwrap_or_else(|_| Err(io::Error::from(io::ErrorKind::TimedOut)))
+    };
+    let mut waiting = addrs.into_iter();
+    let mut attempts = tokio::task::JoinSet::new();
+    for addr in waiting.by_ref().take(TOGETHER_AT_MOST) {
+        attempts.spawn(attempt(addr));
+    }
+    let mut last = no_address();
+    while let Some(r) = attempts.join_next().await {
+        match r {
+            // Returning drops `attempts`: every other attempt is cancelled, and a connection one of them already opened (finished but
+            // not yet joined) is dropped with it, so exactly one connection is kept. TLS and the pinned CA run on that one only.
+            Ok(Ok(s)) => return Ok(s),
+            Ok(Err(e)) => last = e,
+            Err(e) => last = io::Error::other(e),
+        }
+        if let Some(addr) = waiting.next() {
+            attempts.spawn(attempt(addr));
         }
     }
     Err(last)
@@ -252,6 +320,126 @@ mod tests {
         assert_eq!(attempt_limit(&[a("[::1]:443"), a("192.0.2.1:443")]), None);
         assert_eq!(attempt_limit(&[]), None);
         assert!(LOOPBACK_ATTEMPT <= Duration::from_millis(500));
+    }
+
+    #[test]
+    fn this_machines_own_addresses_get_the_short_attempt_limit_too() {
+        let own: Vec<IpAddr> = vec!["192.168.1.20".parse().unwrap(), "fd00::5".parse().unwrap()];
+        // t-3387: the host name resolving to every interface address of this machine.
+        assert_eq!(
+            attempt_limit_own(&[a("192.168.1.20:7443"), a("[fd00::5]:7443")], &own),
+            Some(LOOPBACK_ATTEMPT)
+        );
+        assert_eq!(
+            attempt_limit_own(&[a("127.0.0.1:7443"), a("192.168.1.20:7443")], &own),
+            Some(LOOPBACK_ATTEMPT)
+        );
+        // Another machine's address keeps the system's timeout, alone or beside an own one.
+        assert_eq!(attempt_limit_own(&[a("192.168.1.21:7443")], &own), None);
+        assert_eq!(
+            attempt_limit_own(&[a("192.168.1.20:7443"), a("192.168.1.21:7443")], &own),
+            None
+        );
+        assert_eq!(attempt_limit_own(&[], &own), None);
+        // Without an own list it is `attempt_limit`.
+        assert_eq!(attempt_limit_own(&[a("192.168.1.20:7443")], &[]), None);
+    }
+
+    #[cfg(feature = "dial")]
+    #[tokio::test]
+    async fn addresses_tried_together_reach_the_one_that_listens_and_fail_fast_without_one() {
+        // t-3387: the listener is last, behind an address where nobody listens; the attempts run at once, so it is reached at once.
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let nobody = free.local_addr().unwrap();
+        drop(free);
+        let started = std::time::Instant::now();
+        let s = connect_together(
+            vec![nobody, a(&format!("127.0.0.1:{port}"))],
+            LOOPBACK_ATTEMPT,
+        )
+        .await
+        .unwrap();
+        assert_eq!(s.peer_addr().unwrap().port(), port);
+        assert!(
+            started.elapsed() < LOOPBACK_ATTEMPT,
+            "{:?}",
+            started.elapsed()
+        );
+        drop((s, l));
+        let started = std::time::Instant::now();
+        let gone = a(&format!("127.0.0.1:{port}"));
+        assert!(connect_together(vec![nobody, gone], LOOPBACK_ATTEMPT)
+            .await
+            .is_err());
+        assert!(
+            started.elapsed() < LOOPBACK_ATTEMPT * 3,
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(connect_together(Vec::new(), LOOPBACK_ATTEMPT)
+            .await
+            .is_err());
+    }
+
+    #[cfg(feature = "dial")]
+    #[tokio::test]
+    async fn more_addresses_than_run_at_once_still_reach_the_last() {
+        // `TOGETHER_AT_MOST` attempts at a time, the next starting as one fails: the listener after them is still reached, within
+        // about two attempts' time, not one per address.
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut addrs: Vec<SocketAddr> = (0..TOGETHER_AT_MOST + 2)
+            .map(|_| {
+                let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                free.local_addr().unwrap()
+            })
+            .collect();
+        addrs.push(l.local_addr().unwrap());
+        let started = std::time::Instant::now();
+        let s = connect_together(addrs, LOOPBACK_ATTEMPT).await.unwrap();
+        assert_eq!(s.peer_addr().unwrap(), l.local_addr().unwrap());
+        assert!(
+            started.elapsed() < LOOPBACK_ATTEMPT * 3,
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[cfg(feature = "dial")]
+    #[tokio::test]
+    async fn two_listeners_tried_together_keep_exactly_one_connection() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let one = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let two = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (a1, a2) = (one.local_addr().unwrap(), two.local_addr().unwrap());
+        let mut s = connect_together(vec![a1, a2], LOOPBACK_ATTEMPT)
+            .await
+            .unwrap();
+        let (kept, other) = if s.peer_addr().unwrap() == a1 {
+            (one, two)
+        } else {
+            (two, one)
+        };
+        // The kept connection works.
+        s.write_all(b"x").await.unwrap();
+        let (mut c, _) = kept.accept().await.unwrap();
+        let mut b = [0u8; 1];
+        c.read_exact(&mut b).await.unwrap();
+        assert_eq!(&b, b"x");
+        // The other attempt's connection, if the system had opened it, was dropped: it reads its end (or a reset), never stays open.
+        if let Ok(Ok((mut o, _))) =
+            tokio::time::timeout(Duration::from_millis(500), other.accept()).await
+        {
+            let r = tokio::time::timeout(Duration::from_secs(5), o.read(&mut b))
+                .await
+                .expect("the dropped connection is closed");
+            assert!(matches!(r, Ok(0) | Err(_)), "{r:?}");
+        }
+        // The kept one is still open.
+        s.write_all(b"y").await.unwrap();
+        c.read_exact(&mut b).await.unwrap();
+        assert_eq!(&b, b"y");
     }
 
     #[cfg(feature = "dial")]
