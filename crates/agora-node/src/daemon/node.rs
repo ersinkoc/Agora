@@ -313,6 +313,8 @@ impl Node {
                     .map(|v| (id, session, v))
             })
             .collect();
+        // ADR-0157 Amendment A: the project folders it could not open, said from its start's `NodeOnline` on.
+        events.set_missing_projects(&missing_projects);
         // ADR-0019 Amendment A (t-645): the channel it follows, said only when it takes updates from its hub.
         events.set_update_channel(if !crate::updates::supervised_for_updates() {
             ""

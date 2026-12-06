@@ -379,6 +379,51 @@ mod announce_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0157 Amendment A: `NodeOnline` says the project folders the node could not open, as given and in order, within the caps
+    /// (the first 64; an empty or over-long one dropped); none before they are set, and each start says them again.
+    #[test]
+    fn node_online_says_the_project_folders_it_could_not_open() {
+        let dir = std::env::temp_dir().join(format!("agora-online-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = EventSink::open(&dir, "n1").unwrap();
+        let online = |s: &EventSink, mark: u64| {
+            said(s, mark)
+                .into_iter()
+                .find_map(|b| match b {
+                    Body::NodeOnline(o) => Some(o.missing_projects),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let mark = s.next_seq() - 1;
+        s.node_online("n1");
+        assert!(online(&s, mark).is_empty(), "none before they are set");
+
+        let long = format!("/{}", "a".repeat(agora_protocol::MAX_MISSING_PROJECT_BYTES));
+        let mut folders = vec![
+            std::path::PathBuf::from("/home/eda/gone"),
+            std::path::PathBuf::from(&long),
+            std::path::PathBuf::from("/home/eda/no-commit"),
+        ];
+        folders.extend((0..70).map(|i| std::path::PathBuf::from(format!("/p/{i}"))));
+        s.set_missing_projects(&folders);
+        let mark = s.next_seq() - 1;
+        s.node_online("n1");
+        let said = online(&s, mark);
+        assert_eq!(said[..2], ["/home/eda/gone", "/home/eda/no-commit"]);
+        assert!(
+            said.iter().all(|f| f != &long),
+            "an over-long folder is dropped"
+        );
+        // The first 64 given, less the one dropped; the rest past 64 never.
+        assert_eq!(said.len(), agora_protocol::MAX_MISSING_PROJECTS - 1);
+        assert_eq!(said.last().map(String::as_str), Some("/p/60"));
+        let mark = s.next_seq() - 1;
+        s.node_online("n1");
+        assert_eq!(online(&s, mark), said, "each start says them again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ADR-0019 Amendment A (t-645): `NodeOnline` names the release target this build runs and, once the node takes updates from its
     /// hub, the channel it follows; before that, no channel.
     #[test]

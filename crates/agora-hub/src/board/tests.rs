@@ -459,6 +459,7 @@ mod board_tests {
                     forgotten: false,
                     machine: Default::default(),
                     capabilities: None,
+                    missing_projects: Vec::new(),
                 },
             );
             v.checkouts

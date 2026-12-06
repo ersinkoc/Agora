@@ -117,6 +117,7 @@ impl EventSink {
             trusted: Mutex::new(None),
             update_channel: Mutex::new(String::new()),
             update_auto: Mutex::new((String::new(), String::new())),
+            missing_projects: Mutex::new(Vec::new()),
             github: Mutex::new(Default::default()),
             github_thread: std::sync::OnceLock::new(),
             github_pending: Mutex::new(Default::default()),
@@ -1175,14 +1176,32 @@ impl EventSink {
             update_auto: auto.0,
             update_auto_off: auto.1,
             process_run_id: self.process_run_id.clone(),
-            // ADR-0157 Amendment A: the node's build step fills it from the folders it could not open.
-            missing_projects: Vec::new(),
+            // ADR-0157 Amendment A: the project folders it could not open at this start.
+            missing_projects: self
+                .missing_projects
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
         }));
     }
 
     /// ADR-0039 Amendment D: this process's run ID, as every `NodeOnline` it records carries it.
     pub fn process_run_id(&self) -> &str {
         &self.process_run_id
+    }
+
+    /// ADR-0157 Amendment A: the project folders this node was given but could not open at its start, said in each `NodeOnline` from
+    /// the next on, as given and in that order, within [`agora_protocol::missing_projects_kept`]'s caps. A folder whose name is not
+    /// UTF-8 is said with its unreadable bytes replaced.
+    pub fn set_missing_projects(&self, folders: &[std::path::PathBuf]) {
+        let names: Vec<String> = folders
+            .iter()
+            .map(|f| f.to_string_lossy().into_owned())
+            .collect();
+        *self
+            .missing_projects
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = agora_protocol::missing_projects_kept(&names);
     }
 
     /// ADR-0019 Amendment A (t-645): the update channel this node says it follows from its next `NodeOnline` on (empty: it takes no

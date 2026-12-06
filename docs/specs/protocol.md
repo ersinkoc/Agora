@@ -145,8 +145,9 @@ resync, never otherwise, and `NodeSnapshot.missing_projects` (28) is the hub's c
 the machine's user and projects outside a window's grant, so only the owner's full window receives either: the hub clears the
 event's list for every other window, an owner's device limited to some projects included (`redact_account`, live and replayed
 alike), and leaves the snapshot's empty there, with no short form. No capability: an older node sends nothing, an older
-hub drops it and an older window ignores it, which all read as none missing. Schema step only so far: no node fills it yet. Golden
-fixtures: `schema/fixtures/missing-projects/`.
+hub drops it and an older window ignores it, which all read as none missing. The node fills it at each start, and the hub keeps it
+within the caps (`agora_protocol::missing_projects_kept`), in the event it sends the owner's full window too. Golden fixtures:
+`schema/fixtures/missing-projects/`.
 
 SSH stdio transport (ADR-0011): `agora node stdio` copies the node's local-socket frames to stdin/stdout, so a person or a
 tool can reach a node with `ssh host agora node stdio` and no open port. Frames are exactly those of the local control

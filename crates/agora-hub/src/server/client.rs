@@ -374,8 +374,12 @@ fn fitted_window_snapshot(
                     .map(|(_, names)| v1::NodeCapabilities {
                         names: names.clone(),
                     }),
-                // ADR-0157 Amendment A: the owner's full window only; the hub keeps no list before the build step, so empty for everyone.
-                missing_projects: Vec::new(),
+                // ADR-0157 Amendment A: the owner's full window only (a scoped window's cut never holds it: `Scope::filter_view`).
+                missing_projects: if owner {
+                    n.missing_projects.clone()
+                } else {
+                    Vec::new()
+                },
             })
             .collect(),
         checkouts: view
@@ -2452,6 +2456,66 @@ mod standby_snapshot_tests {
         };
         assert_eq!(shown(true), Some(grant("laptop", false, 2)));
         assert_eq!(shown(false), None);
+    }
+
+    /// ADR-0157 Amendment A: the folders a machine could not open are in the owner's full snapshot only, within their caps, and each
+    /// start replaces them: a start that names none clears them.
+    #[test]
+    fn missing_project_folders_are_in_the_owners_full_snapshot_only() {
+        let start = |seq: u64, folders: Vec<String>| v1::Event {
+            producer_id: "laptop".into(),
+            seq,
+            at_ms: seq,
+            body: Some(Body::NodeOnline(v1::NodeOnline {
+                node_id: "laptop".into(),
+                missing_projects: folders,
+                ..Default::default()
+            })),
+        };
+        let mut view = View::default();
+        let mut given: Vec<String> = vec!["/home/eda/gone".into(), "x".repeat(5000)];
+        given.extend((0..70).map(|i| format!("/p/{i}")));
+        view.apply(&start(1, given.clone()));
+        view.apply(&v1::Event {
+            producer_id: "laptop".into(),
+            seq: 2,
+            at_ms: 2,
+            body: Some(Body::CheckoutDiscovered(v1::CheckoutDiscovered {
+                checkout_id: "c1".into(),
+                node_id: "laptop".into(),
+                project_id: "p".into(),
+                path: "/home/eda/p".into(),
+            })),
+        });
+        let folders = |snapshot: v1::Snapshot| {
+            snapshot
+                .nodes
+                .into_iter()
+                .find(|n| n.node_id == "laptop")
+                .unwrap()
+                .missing_projects
+        };
+        let kept = folders(snapshot_for_client(&view, 0, true));
+        assert_eq!(kept, agora_protocol::missing_projects_kept(&given));
+        assert_eq!(kept.first().map(String::as_str), Some("/home/eda/gone"));
+        assert_eq!(kept.len(), agora_protocol::MAX_MISSING_PROJECTS - 1);
+        assert!(
+            folders(snapshot_for_client(&view, 0, false)).is_empty(),
+            "a member or viewer"
+        );
+        // A scoped window (an owner's device limited to some projects too) gets its cut with `owner` set, and no folders.
+        let scoped =
+            crate::scope::Scope::from_view(["laptop/p".into()].into(), &view).filter_view(&view);
+        assert!(
+            folders(snapshot_for_client(&scoped, 0, true)).is_empty(),
+            "a scoped window"
+        );
+
+        view.apply(&start(3, Vec::new()));
+        assert!(
+            folders(snapshot_for_client(&view, 0, true)).is_empty(),
+            "the next start replaces them"
+        );
     }
 
     /// ADR-0086 step 4 (t-947 4d-4): how a standby machine follows, and since when, is in the owner's snapshot only; one recorded as

@@ -35,6 +35,22 @@ pub const MAX_RETAINED_AGENT_RUNS: usize = 1024;
 /// ADR-0124: maximum byte length of a retained run's node-local agent ID.
 pub const MAX_RETAINED_AGENT_ID_BYTES: usize = 256;
 
+/// ADR-0157 Amendment A: the most folders `NodeOnline.missing_projects` lists, and the longest one, in bytes.
+pub const MAX_MISSING_PROJECTS: usize = 64;
+pub const MAX_MISSING_PROJECT_BYTES: usize = 4096;
+
+/// ADR-0157 Amendment A: a machine's missing project folders as a peer keeps them: the first [`MAX_MISSING_PROJECTS`] in order, of
+/// which an empty one or one longer than [`MAX_MISSING_PROJECT_BYTES`] is dropped.
+pub fn missing_projects_kept<S: AsRef<str>>(folders: &[S]) -> Vec<String> {
+    folders
+        .iter()
+        .take(MAX_MISSING_PROJECTS)
+        .map(AsRef::as_ref)
+        .filter(|f| !f.is_empty() && f.len() <= MAX_MISSING_PROJECT_BYTES)
+        .map(str::to_string)
+        .collect()
+}
+
 /// ADR-0074: the longest `MeshPost.message_id`, `reply_to` or `reply_to_node` the hub forwards (a node id is at most 64 bytes too).
 pub const MAX_MESH_MESSAGE_ID_BYTES: usize = 64;
 

@@ -239,6 +239,8 @@ pub struct EventSink {
     update_channel: Mutex<String>,
     /// ADR-0019 Amendment A decision 4 (t-645 step 4): `NodeOnline.update_auto` and `update_auto_off`.
     update_auto: Mutex<(String, String)>,
+    /// ADR-0157 Amendment A: `NodeOnline.missing_projects`, the project folders this node could not open at its start.
+    missing_projects: Mutex<Vec<String>>,
     /// GitHub summaries for reannouncements. The event log is only ever taken under this lock.
     github: Mutex<std::collections::BTreeMap<String, v1::GitHubStateReported>>,
     github_thread: std::sync::OnceLock<std::thread::Thread>,
@@ -801,7 +803,8 @@ pub struct Node {
     node_id: String,
     /// Manifests that could not be loaded, as `(path, reason)` for the log.
     pub manifest_problems: Vec<(PathBuf, String)>,
-    /// The `--project` folders that are not a git checkout the node can open, so it runs without them, for the log.
+    /// The `--project` folders that are not a git checkout the node can open, so it runs without them, for the log; each
+    /// `NodeOnline` says them too (ADR-0157 Amendment A).
     pub missing_projects: Vec<PathBuf>,
     /// Policy file lines the node did not understand (see [`Policy::problems`]), for the log: they forbid launch options that skip
     /// permissions until they are fixed.

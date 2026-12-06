@@ -61,6 +61,9 @@ pub struct NodeView {
     /// ADR-0132: the published capabilities of the link `generation` (`(generation, names)`); `None`: not known. Shown only while that
     /// link is the node's current one.
     pub capabilities: Option<(u64, Vec<String>)>,
+    /// ADR-0157 Amendment A: the project folders the node could not open at its latest start (`NodeOnline.missing_projects`, within
+    /// [`agora_protocol::missing_projects_kept`]'s caps); replaced at each start. Shown to the owner's full window only.
+    pub missing_projects: Vec<String>,
 }
 
 /// ADR-0132: the capabilities the hub publishes to windows, of those a node's link negotiated. A capability is added here when a client
@@ -157,6 +160,7 @@ impl NodeView {
             forgotten: false,
             machine: MachineView::default(),
             capabilities: None,
+            missing_projects: Vec::new(),
         }
     }
 }
@@ -1319,6 +1323,8 @@ impl View {
                     } else {
                         String::new()
                     };
+                // ADR-0157 Amendment A: replaced at each start (a resync's too), never otherwise.
+                n.missing_projects = agora_protocol::missing_projects_kept(&e.missing_projects);
                 n.online = true;
                 n.last_event_ms = n.last_event_ms.max(ev.at_ms);
             }

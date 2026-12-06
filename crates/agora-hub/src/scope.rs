@@ -58,14 +58,24 @@ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
 /// a run resumed, after its snapshot. ADR-0155 slice 2 supplement (t-2128, agora-ac F2): so is the grant a team change carries
 /// (`TeamChanged.grant`: its signature, nonce and signer device id are the owner's alone). ADR-0157 Amendment A (agora-ac F1): so are
 /// the folders a machine could not open (`NodeOnline.missing_projects`), as the snapshot holds them for the owner's full window only:
-/// they can name the machine's user and projects outside a scoped window's grant, and have no short form. `None` when nothing needs
-/// to change.
+/// they can name the machine's user and projects outside a scoped window's grant, and have no short form; the owner's full window
+/// gets them within [`agora_protocol::missing_projects_kept`]'s caps. `None` when nothing needs to change.
 pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
     match &ev.body {
-        Some(Body::NodeOnline(start)) if !owner_window && !start.missing_projects.is_empty() => {
+        // The owner's full window gets the list within its caps, as the snapshot keeps it.
+        Some(Body::NodeOnline(start))
+            if !start.missing_projects.is_empty()
+                && (!owner_window
+                    || agora_protocol::missing_projects_kept(&start.missing_projects)
+                        != start.missing_projects) =>
+        {
             let mut shown = ev.clone();
             if let Some(Body::NodeOnline(start)) = &mut shown.body {
-                start.missing_projects.clear();
+                start.missing_projects = if owner_window {
+                    agora_protocol::missing_projects_kept(&start.missing_projects)
+                } else {
+                    Vec::new()
+                };
             }
             Some(shown)
         }
@@ -419,6 +429,8 @@ impl Scope {
             if self.node_visible(k) {
                 let mut n = n.clone();
                 n.binary = short_binary(&n.binary);
+                // ADR-0157 Amendment A (agora-ac F1): the owner's full window only, never a scoped one, an owner's included.
+                n.missing_projects.clear();
                 out.nodes.insert(k.clone(), n);
             }
         }
@@ -927,6 +939,24 @@ mod tests {
             "nothing to change for the full window"
         );
         assert!(matches!(&event.body, Some(Body::NodeOnline(n)) if n.missing_projects == folders));
+
+        // A list past its caps reaches the full window as the snapshot keeps it: the first 64, an empty one left out.
+        let mut long: Vec<String> = (0..70).map(|i| format!("/p/{i}")).collect();
+        long.insert(1, String::new());
+        let event = ev(
+            "n1",
+            Body::NodeOnline(v1::NodeOnline {
+                node_id: "n1".into(),
+                missing_projects: long.clone(),
+                ..Default::default()
+            }),
+        );
+        let kept = folders_in(redact_account(&event, true).expect("capped"));
+        assert_eq!(kept, agora_protocol::missing_projects_kept(&long));
+        assert_eq!(
+            (kept.len(), kept.last().map(String::as_str)),
+            (63, Some("/p/62"))
+        );
     }
 
     /// ADR-0039 Amendment D: the process run is the hub's evidence only, even for the owner and when nothing else needs hiding.
