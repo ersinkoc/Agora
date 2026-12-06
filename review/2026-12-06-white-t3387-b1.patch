@@ -1,0 +1,420 @@
+diff --git a/changelog.d/3387-own-address-redial.md b/changelog.d/3387-own-address-redial.md
+new file mode 100644
+index 000000000..c55ed812c
+--- /dev/null
++++ b/changelog.d/3387-own-address-redial.md
+@@ -0,0 +1,2 @@
++- On Windows, a machine whose hub runs on the same machine is back within about 3 s of a hub restart, not 20-25 s: the machine's
++  own addresses, which the hub's name leads to, are tried at once and each given up after half a second (t-3387).
+diff --git a/crates/agora-node/src/hub_notify.rs b/crates/agora-node/src/hub_notify.rs
+index 805df845f..9255c8a22 100644
+--- a/crates/agora-node/src/hub_notify.rs
++++ b/crates/agora-node/src/hub_notify.rs
+@@ -98,12 +98,12 @@ pub async fn notify_once(
+     ) else {
+         return Outcome::Unreachable;
+     };
+-    // As every other dial of the hub (`dial::connect_bounded`): a loopback name tries IPv4 first and each of its addresses at most
++    // As every other dial of the hub (`connect_hub_tcp`): the addresses of a name on this machine are tried at once, each for at most
+     // `LOOPBACK_ATTEMPT`. Resolver order (`::1` first) cost every proof-only attempt about two seconds on Windows, where a refused
+     // connection to `::1` is retried that long before `127.0.0.1` is tried (measured on WHITE).
+     let tcp = match tokio::time::timeout(
+         READ_WITHIN,
+-        agora_protocol::dial::connect_bounded(host_port.as_str()),
++        crate::uplink_client::connect_hub_tcp(host_port.as_str()),
+     )
+     .await
+     {
+diff --git a/crates/agora-node/src/uplink_client.rs b/crates/agora-node/src/uplink_client.rs
+index 8bfe2c1b9..379fe1f34 100644
+--- a/crates/agora-node/src/uplink_client.rs
++++ b/crates/agora-node/src/uplink_client.rs
+@@ -1070,14 +1070,26 @@ async fn talk_at(
+     }
+ }
+ 
++/// The TCP connection of every dial of the hub (`dial::connect_bounded_own`): each address of a name whose addresses are all on
++/// this machine (loopback, or one of its own interface addresses) is given up after `dial::LOOPBACK_ATTEMPT` and counts as
++/// refused. t-3387: a hub record names this machine's host name, which resolves to every interface address; a hub listening on
++/// loopback only refuses each, and on Windows each refusal took about 2 s, so a node on the hub's machine spent about 22 s per
++/// walk of them after a hub restart. When the system will not list its interfaces, only loopback names are bounded, as before.
++pub(crate) async fn connect_hub_tcp(addr: &str) -> std::io::Result<TcpStream> {
++    let own: Vec<std::net::IpAddr> = agora_platform::interface_addresses()
++        .map(|v| v.into_iter().map(|a| a.ip).collect())
++        .unwrap_or_default();
++    agora_protocol::dial::connect_bounded_own(addr, &own).await
++}
++
+ /// One dial of the hub at `url`: TCP, then TLS against the pinned CA and the name in `url`.
+ async fn dial_hub(link: &HubLink, url: &str) -> Result<Dialled, LinkError> {
+     let (tls, host, addr) = split_url(url)?;
+     // A dial that hangs (a hub that froze or went away mid-handshake) is given up after the silence deadline and tried again, so
+-    // a node never waits forever on a connection that will not finish. Each address of a loopback name is given up after half a
+-    // second (`dial::connect_bounded`): on Windows a refused one would otherwise take two seconds of every redial.
++    // a node never waits forever on a connection that will not finish. Each address of a name on this machine is given up after
++    // half a second (`connect_hub_tcp`): on Windows a refused one would otherwise take two seconds of every redial.
+     let dial = async {
+-        let tcp = agora_protocol::dial::connect_bounded(&addr)
++        let tcp = connect_hub_tcp(&addr)
+             .await
+             .map_err(|e| LinkError::Transport(e.to_string()))?;
+         // Keystrokes and echoes are small frames; do not let Nagle's algorithm hold them back.
+@@ -3261,7 +3273,7 @@ pub async fn open_conn(
+         return Err(LinkError::Bad(format!("{what} needs wss://")));
+     }
+     let open = async {
+-        let tcp = agora_protocol::dial::connect_bounded(&addr)
++        let tcp = connect_hub_tcp(&addr)
+             .await
+             .map_err(|e| LinkError::Transport(e.to_string()))?;
+         let name = ServerName::try_from(host).map_err(|e| LinkError::Bad(e.to_string()))?;
+@@ -3457,7 +3469,7 @@ pub fn enroll(
+         // Given up after the silence deadline, as the uplink's own dial is: a hub that took the connection and then says nothing
+         // must not hold enrollment forever.
+         let open = async {
+-            let tcp = agora_protocol::dial::connect_bounded(&addr)
++            let tcp = connect_hub_tcp(&addr)
+                 .await
+                 .map_err(|e| LinkError::Transport(e.to_string()))?;
+             let name = ServerName::try_from(host).map_err(|e| bad(&e))?;
+@@ -3514,6 +3526,50 @@ pub fn enroll(
+ mod tests {
+     use super::*;
+ 
++    /// t-3387: with the hub listening on loopback only, one of this machine's own interface addresses on the hub's port is given up
++    /// within `LOOPBACK_ATTEMPT`, as a loopback one is (on Windows a refused connection otherwise takes about 2 s). Nothing listens
++    /// beyond loopback here, so the test never asks for a firewall rule.
++    #[tokio::test]
++    async fn an_own_interface_address_is_given_up_as_fast_as_loopback() {
++        let Some(ip) = agora_platform::interface_addresses()
++            .unwrap_or_default()
++            .into_iter()
++            .find(|a| a.up && !a.loopback && !a.transient && a.ip.is_ipv4())
++            .map(|a| a.ip)
++        else {
++            return; // A machine with no up IPv4 interface beside loopback: nothing to dial.
++        };
++        let hub = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++        let port = hub.local_addr().unwrap().port();
++        assert!(connect_hub_tcp(&format!("127.0.0.1:{port}")).await.is_ok());
++        let addr = std::net::SocketAddr::new(ip, port).to_string();
++        let started = std::time::Instant::now();
++        assert!(connect_hub_tcp(&addr).await.is_err());
++        assert!(
++            started.elapsed() < agora_protocol::dial::LOOPBACK_ATTEMPT * 3,
++            "{:?}",
++            started.elapsed()
++        );
++        // The host name, as a hub record names it: every interface address at once (11 on WHITE), so the whole walk takes about
++        // one `LOOPBACK_ATTEMPT`, not one per address. Timed only where the name resolves quickly (no slow resolver in the way).
++        let Some(host) = agora_platform::hostname() else {
++            return;
++        };
++        let name = format!("{host}:{port}");
++        let resolving = std::time::Instant::now();
++        let resolved = tokio::net::lookup_host(name.as_str()).await.is_ok();
++        if !resolved || resolving.elapsed() > std::time::Duration::from_millis(200) {
++            return;
++        }
++        let started = std::time::Instant::now();
++        let _ = connect_hub_tcp(&name).await;
++        assert!(
++            started.elapsed() < agora_protocol::dial::LOOPBACK_ATTEMPT * 3,
++            "{:?}",
++            started.elapsed()
++        );
++    }
++
+     /// ADR-0039 Amendment D: a legacy `BoardJoin` is answered only once the hub acknowledged this run's latest `NodeOnline`, and not
+     /// at all when the link closed first.
+     #[tokio::test]
+diff --git a/crates/agora-protocol/src/dial.rs b/crates/agora-protocol/src/dial.rs
+index 370a5421c..3f4e5b1b0 100644
+--- a/crates/agora-protocol/src/dial.rs
++++ b/crates/agora-protocol/src/dial.rs
+@@ -5,13 +5,20 @@
+ //! a refused connection to `::1` is retried for about two seconds before the next address is tried, so dialing `localhost` in
+ //! resolver order wastes that time on every connection. When every resolved address is loopback, IPv4 is tried first; IPv6 stays
+ //! as the fallback, so a hub that listens only on `::1` is still reached. Any other name keeps the resolver's order.
++//!
++//! [`connect_bounded`] and [`connect_bounded_own`] go further for a name whose addresses are all on this machine (loopback, or the
++//! machine's own interface addresses the caller lists): they try every address at once, each for at most [`LOOPBACK_ATTEMPT`], and
++//! keep the first connection (t-3387), so neither a refused `::1` nor a host name with one address per interface costs a wait per
++//! address. The synchronous [`connect_timeout`] keeps the one-by-one order.
+ 
+ use std::io;
+-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
++use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+ use std::time::Duration;
+ 
+ /// The order to try `addrs` in: unchanged, unless every address is loopback, then IPv4 before IPv6 (each family keeps its own
+-/// order).
++/// order). Used one by one by [`connect_timeout`] and [`connect`], and by [`connect_bounded_own`] for a name it does not bound; a
++/// name it bounds is tried all at once, and this order only says which attempts start first when there are more than
++/// [`TOGETHER_AT_MOST`].
+ pub fn order(mut addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+     if !addrs.is_empty() && addrs.iter().all(|a| a.ip().is_loopback()) {
+         // A stable sort: `false` (IPv4) before `true` (IPv6).
+@@ -28,7 +35,19 @@ pub const LOOPBACK_ATTEMPT: Duration = Duration::from_millis(500);
+ /// The limit for each attempt on `addrs` in [`connect_bounded`]: [`LOOPBACK_ATTEMPT`] when every address is loopback (the same
+ /// rule as [`order`]), none otherwise (the operating system's own connect timeout, as before).
+ pub fn attempt_limit(addrs: &[SocketAddr]) -> Option<Duration> {
+-    (!addrs.is_empty() && addrs.iter().all(|a| a.ip().is_loopback())).then_some(LOOPBACK_ATTEMPT)
++    attempt_limit_own(addrs, &[])
++}
++
++/// [`attempt_limit`], where an address in `own` (this machine's own interface addresses, which the caller lists: this crate has
++/// no platform code) counts as loopback. t-3387: a hub's record names this machine's host name, which resolves to every interface
++/// address; with a hub listening on loopback only, each of them is refused, and on Windows each refusal took about two seconds, so
++/// a node on the same machine spent about 22 s per walk of them while the hub was already back.
++pub fn attempt_limit_own(addrs: &[SocketAddr], own: &[IpAddr]) -> Option<Duration> {
++    (!addrs.is_empty()
++        && addrs
++            .iter()
++            .all(|a| a.ip().is_loopback() || own.contains(&a.ip())))
++    .then_some(LOOPBACK_ATTEMPT)
+ }
+ 
+ fn no_address() -> io::Error {
+@@ -63,22 +82,29 @@ pub async fn connect(host_port: &str) -> io::Result<tokio::net::TcpStream> {
+     Err(last)
+ }
+ 
+-/// [`connect`], but each address of a loopback name is given up after [`LOOPBACK_ATTEMPT`] (see [`attempt_limit`]) and counts as
+-/// refused; other names are not bounded here. For a client that dials again on its own schedule (the node's uplink).
++/// [`connect`], but the addresses of a loopback name are tried at once, each given up after [`LOOPBACK_ATTEMPT`] (see
++/// [`attempt_limit`]) and counted as refused; other names are not bounded here. For a client that dials again on its own schedule
++/// (the node's uplink).
+ #[cfg(feature = "dial")]
+ pub async fn connect_bounded(host_port: &str) -> io::Result<tokio::net::TcpStream> {
++    connect_bounded_own(host_port, &[]).await
++}
++
++/// [`connect_bounded`], where a name whose every address is loopback or in `own` (this machine's own interface addresses) is
++/// bounded the same way ([`attempt_limit_own`]) and its addresses tried at once.
++#[cfg(feature = "dial")]
++pub async fn connect_bounded_own(
++    host_port: &str,
++    own: &[IpAddr],
++) -> io::Result<tokio::net::TcpStream> {
+     let addrs = order(tokio::net::lookup_host(host_port).await?.collect());
+-    let limit = attempt_limit(&addrs);
++    // Only a name whose every address is on this machine is tried at once: never another machine's.
++    if let Some(limit) = attempt_limit_own(&addrs, own) {
++        return connect_together(addrs, limit).await;
++    }
+     let mut last = no_address();
+     for addr in addrs {
+-        let attempt = tokio::net::TcpStream::connect(addr);
+-        let r = match limit {
+-            Some(limit) => tokio::time::timeout(limit, attempt)
+-                .await
+-                .unwrap_or_else(|_| Err(io::Error::from(io::ErrorKind::TimedOut))),
+-            None => attempt.await,
+-        };
+-        match r {
++        match tokio::net::TcpStream::connect(addr).await {
+             Ok(s) => return Ok(s),
+             Err(e) => last = e,
+         }
+@@ -86,6 +112,48 @@ pub async fn connect_bounded(host_port: &str) -> io::Result<tokio::net::TcpStrea
+     Err(last)
+ }
+ 
++/// The most attempts [`connect_together`] runs at once: as many as a hub record holds addresses, at most 16.
++pub const TOGETHER_AT_MOST: usize = if crate::hub_record::MAX_ADDRESSES < 16 {
++    crate::hub_record::MAX_ADDRESSES
++} else {
++    16
++};
++
++/// t-3387: the addresses of a name on this machine tried at once ([`TOGETHER_AT_MOST`] at a time, the next starting as one fails),
++/// each for at most `limit`; the first connection is kept. One after the other, a refused address cost `limit` each on Windows: 1 s
++/// for `localhost` (`::1` and `127.0.0.1`), and about 6 s for a host name with an address per interface (11 on WHITE) while the hub
++/// listened on loopback only. The error is the last attempt's to end.
++#[cfg(feature = "dial")]
++async fn connect_together(
++    addrs: Vec<SocketAddr>,
++    limit: Duration,
++) -> io::Result<tokio::net::TcpStream> {
++    let attempt = |addr| async move {
++        tokio::time::timeout(limit, tokio::net::TcpStream::connect(addr))
++            .await
++            .unwrap_or_else(|_| Err(io::Error::from(io::ErrorKind::TimedOut)))
++    };
++    let mut waiting = addrs.into_iter();
++    let mut attempts = tokio::task::JoinSet::new();
++    for addr in waiting.by_ref().take(TOGETHER_AT_MOST) {
++        attempts.spawn(attempt(addr));
++    }
++    let mut last = no_address();
++    while let Some(r) = attempts.join_next().await {
++        match r {
++            // Returning drops `attempts`: every other attempt is cancelled, and a connection one of them already opened (finished but
++            // not yet joined) is dropped with it, so exactly one connection is kept. TLS and the pinned CA run on that one only.
++            Ok(Ok(s)) => return Ok(s),
++            Ok(Err(e)) => last = e,
++            Err(e) => last = io::Error::other(e),
++        }
++        if let Some(addr) = waiting.next() {
++            attempts.spawn(attempt(addr));
++        }
++    }
++    Err(last)
++}
++
+ /// t-966, RFC 6874: the URL form of a `host:port` as the system writes it (a `SocketAddr`'s text, or an address of a hub record): a
+ /// scoped IPv6 address `[v6%zone]` writes its zone delimiter `%25`. Anything without a zone comes back unchanged. The inverse for
+ /// dialling is [`url_ipv6_host`]. Give it the raw form only: text already in URL form would be encoded twice.
+@@ -254,6 +322,126 @@ mod tests {
+         assert!(LOOPBACK_ATTEMPT <= Duration::from_millis(500));
+     }
+ 
++    #[test]
++    fn this_machines_own_addresses_get_the_short_attempt_limit_too() {
++        let own: Vec<IpAddr> = vec!["192.168.1.20".parse().unwrap(), "fd00::5".parse().unwrap()];
++        // t-3387: the host name resolving to every interface address of this machine.
++        assert_eq!(
++            attempt_limit_own(&[a("192.168.1.20:7443"), a("[fd00::5]:7443")], &own),
++            Some(LOOPBACK_ATTEMPT)
++        );
++        assert_eq!(
++            attempt_limit_own(&[a("127.0.0.1:7443"), a("192.168.1.20:7443")], &own),
++            Some(LOOPBACK_ATTEMPT)
++        );
++        // Another machine's address keeps the system's timeout, alone or beside an own one.
++        assert_eq!(attempt_limit_own(&[a("192.168.1.21:7443")], &own), None);
++        assert_eq!(
++            attempt_limit_own(&[a("192.168.1.20:7443"), a("192.168.1.21:7443")], &own),
++            None
++        );
++        assert_eq!(attempt_limit_own(&[], &own), None);
++        // Without an own list it is `attempt_limit`.
++        assert_eq!(attempt_limit_own(&[a("192.168.1.20:7443")], &[]), None);
++    }
++
++    #[cfg(feature = "dial")]
++    #[tokio::test]
++    async fn addresses_tried_together_reach_the_one_that_listens_and_fail_fast_without_one() {
++        // t-3387: the listener is last, behind an address where nobody listens; the attempts run at once, so it is reached at once.
++        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++        let port = l.local_addr().unwrap().port();
++        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++        let nobody = free.local_addr().unwrap();
++        drop(free);
++        let started = std::time::Instant::now();
++        let s = connect_together(
++            vec![nobody, a(&format!("127.0.0.1:{port}"))],
++            LOOPBACK_ATTEMPT,
++        )
++        .await
++        .unwrap();
++        assert_eq!(s.peer_addr().unwrap().port(), port);
++        assert!(
++            started.elapsed() < LOOPBACK_ATTEMPT,
++            "{:?}",
++            started.elapsed()
++        );
++        drop((s, l));
++        let started = std::time::Instant::now();
++        let gone = a(&format!("127.0.0.1:{port}"));
++        assert!(connect_together(vec![nobody, gone], LOOPBACK_ATTEMPT)
++            .await
++            .is_err());
++        assert!(
++            started.elapsed() < LOOPBACK_ATTEMPT * 3,
++            "{:?}",
++            started.elapsed()
++        );
++        assert!(connect_together(Vec::new(), LOOPBACK_ATTEMPT)
++            .await
++            .is_err());
++    }
++
++    #[cfg(feature = "dial")]
++    #[tokio::test]
++    async fn more_addresses_than_run_at_once_still_reach_the_last() {
++        // `TOGETHER_AT_MOST` attempts at a time, the next starting as one fails: the listener after them is still reached, within
++        // about two attempts' time, not one per address.
++        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++        let mut addrs: Vec<SocketAddr> = (0..TOGETHER_AT_MOST + 2)
++            .map(|_| {
++                let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++                free.local_addr().unwrap()
++            })
++            .collect();
++        addrs.push(l.local_addr().unwrap());
++        let started = std::time::Instant::now();
++        let s = connect_together(addrs, LOOPBACK_ATTEMPT).await.unwrap();
++        assert_eq!(s.peer_addr().unwrap(), l.local_addr().unwrap());
++        assert!(
++            started.elapsed() < LOOPBACK_ATTEMPT * 3,
++            "{:?}",
++            started.elapsed()
++        );
++    }
++
++    #[cfg(feature = "dial")]
++    #[tokio::test]
++    async fn two_listeners_tried_together_keep_exactly_one_connection() {
++        use tokio::io::{AsyncReadExt, AsyncWriteExt};
++        let one = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++        let two = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++        let (a1, a2) = (one.local_addr().unwrap(), two.local_addr().unwrap());
++        let mut s = connect_together(vec![a1, a2], LOOPBACK_ATTEMPT)
++            .await
++            .unwrap();
++        let (kept, other) = if s.peer_addr().unwrap() == a1 {
++            (one, two)
++        } else {
++            (two, one)
++        };
++        // The kept connection works.
++        s.write_all(b"x").await.unwrap();
++        let (mut c, _) = kept.accept().await.unwrap();
++        let mut b = [0u8; 1];
++        c.read_exact(&mut b).await.unwrap();
++        assert_eq!(&b, b"x");
++        // The other attempt's connection, if the system had opened it, was dropped: it reads its end (or a reset), never stays open.
++        if let Ok(Ok((mut o, _))) =
++            tokio::time::timeout(Duration::from_millis(500), other.accept()).await
++        {
++            let r = tokio::time::timeout(Duration::from_secs(5), o.read(&mut b))
++                .await
++                .expect("the dropped connection is closed");
++            assert!(matches!(r, Ok(0) | Err(_)), "{r:?}");
++        }
++        // The kept one is still open.
++        s.write_all(b"y").await.unwrap();
++        c.read_exact(&mut b).await.unwrap();
++        assert_eq!(&b, b"y");
++    }
++
+     #[cfg(feature = "dial")]
+     #[tokio::test]
+     async fn connect_bounded_reaches_a_listener_and_fails_fast_without_one() {
+diff --git a/docs/design/observability.md b/docs/design/observability.md
+index fa0f42e55..ec20c1c8a 100644
+--- a/docs/design/observability.md
++++ b/docs/design/observability.md
+@@ -79,10 +79,16 @@
+   each wait shortened by up to a fifth at random) while the hub has been away for less than 5 minutes (`REDIAL_FAST_FOR`): a
+   hub that restarts is reached within about 1.5 s of listening again. After that the waits double up to 30 s. A connection the hub
+   accepted and kept for 2 s starts the schedule over; one it dropped sooner does not, so a hub that accepts and drops at once is
+-  not dialled every half second. Each address of a loopback hub name is given up after 0.5 s and counts as refused
+-  (`agora_protocol::dial::connect_bounded`, `LOOPBACK_ATTEMPT`): on Windows a refused connection to `127.0.0.1` with no listener
+-  takes about 2 s (SYN retransmits), which made a redial cycle 2 s + 1.5 s. Other names keep the system's connect timeout
+-  (bounded by the 25 s dial deadline). (Before, the waits doubled to 30 s and only a connection that lasted 30 s started them over: a
++  not dialled every half second. The addresses of a hub name that are all on this machine (loopback, or the machine's own
++  interface addresses, which the node passes: `agora_protocol::dial::connect_bounded_own`) are tried at once, up to 8 at a time
++  (`TOGETHER_AT_MOST`), each given up after 0.5 s (`LOOPBACK_ATTEMPT`) and counted as refused; the first connection is kept and the
++  others are dropped before TLS. On Windows a refused connection with no listener takes about 2 s (SYN retransmits), which made a
++  redial cycle 2 s + 1.5 s for `127.0.0.1`, and (t-3387) about 22 s for the host name a hub record names, which resolves to every
++  interface address (11 on WHITE), while the hub listened on loopback only: a node on the hub's machine came back 20-25 s after a
++  restart. On WHITE a redial is now about 0.5 s for `localhost`, 1 s for the host name (two rounds of 8) and the wait. A hub on all
++  interfaces dialled by its host name gets up to 8 connections from such a node at once and keeps one: each of the others holds one
++  opening slot of its source address (`OPENING_PER_ADDRESS`) until its TLS accept fails, at once, and is neither logged nor
++  audited. Other names are tried one by one with the system's connect timeout (bounded by the 25 s dial deadline). (Before, the waits doubled to 30 s and only a connection that lasted 30 s started them over: a
+   new agent reached the window up to 30 s after a hub restart, `scripts/e2e-hub-restart.mjs`.)
+ - **The window** pings the hub every 15 s over the same `PING`/`PONG` while its socket is open and starts over when nothing at
+   all comes back within 10 s (`PING_EVERY_MS`, `PONG_WITHIN_MS`); "Retry now" and waking up (online, visible, focus) ping a live
