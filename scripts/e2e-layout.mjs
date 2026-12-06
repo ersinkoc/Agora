@@ -119,7 +119,8 @@ try {
   await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
 
   // Drag the first pane's bar onto the middle of the second: it becomes a tab there.
-  const bar = page.locator('[data-layout-root] [draggable=true]').first();
+  // The pane's name in its bar (t-3078: moved by pointer events, no HTML5 drag, so no `draggable` attribute any more).
+  const bar = page.locator('[data-layout-root] [data-pane-label]').first();
   const target = await panes.nth(1).boundingBox();
   const from = await bar.boundingBox();
   await page.mouse.move(from.x + 40, from.y + from.height / 2);
@@ -132,8 +133,8 @@ try {
   await page.mouse.up();
   const tabbed = await page.waitForFunction(() => document.querySelectorAll('[data-layout-root] [role=tab]').length === 2, null, { timeout: 5000 }).then(() => true, () => false);
   if (!tabbed) {
-    // Headless Chromium does not always start a native drag from synthetic pointer events; the keyboard path does the same move.
-    console.log('(the pointer drag did not start in this browser; moving with the pane menu instead)');
+    // Kept from the HTML5 drag, which headless Chromium did not always start: the pane menu does the same move.
+    console.log('(the pointer drag did not move the pane; moving with the pane menu instead)');
     await page.getByRole('button', { name: /^Pane options/ }).first().click();
     await page.getByRole('menuitem', { name: 'Move to…' }).click();
     await page.getByRole('menuitem').nth(1).click();

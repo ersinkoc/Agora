@@ -5,7 +5,9 @@
 //   M3  a click on a tab (no drag) only selects it;
 //   M4  Escape during a drag puts nothing anywhere;
 //   M5  a press that moves less than the threshold is a click, not a drag;
-//   M6  a tab released on the other tab of its group takes that tab's place.
+//   M6  a tab released on the other tab of its group takes that tab's place;
+//   M7  a mouse click on a tab's × closes the tab (a press on a control inside a tab starts no drag and holds no pointer);
+//   M8  a mouse click on the pane bar's × closes the pane.
 //
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run build)
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-pane-move.mjs   (E2E_ENGINE=webkit runs it in WebKit;
@@ -30,10 +32,11 @@ try {
   await page.goto(`${origin}/#/`);
   // The first load can be slow in WebKit (seen once on Windows): the setup waits longer than the checks.
   await page.waitForSelector('[data-layout-root]', { timeout: 60000 });
-  await page.evaluate((v) => localStorage.setItem('agora.workspace.v1', v), layout(split(pane('p1', 'fleet'), pane('p2', 'tasks'))));
+  await page.evaluate((v) => localStorage.setItem('agora.workspace.v1', v), layout(split(pane('p1', 'fleet'), pane('p2', 'tasks'), pane('p3', 'messages'))));
   await page.reload();
   await page.waitForSelector('#pane-p1', { timeout: 60000 });
   await page.waitForSelector('#pane-p2');
+  await page.waitForSelector('#pane-p3');
 
   const box = async (sel) => { const b = await page.locator(sel).first().boundingBox(); assert.ok(b, `no box for ${sel}`); return b; };
   const centre = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
@@ -65,6 +68,17 @@ try {
     }
     throw new Error(`no pane name over ${label(id)}`);
   };
+
+  // M8: a mouse click on the pane bar's × closes that pane (p3, the last of the row); the two others stay for the moves below.
+  const p3 = await box('#pane-p3');
+  const closers = await page.locator('[data-layout-root] button[aria-label="Close pane"]').all();
+  let closer;
+  for (const c of closers) { const b = await c.boundingBox(); if (b && b.x >= p3.x - 2 && b.x < p3.x + p3.width) closer = b; }
+  assert.ok(closer, 'no Close pane button over p3');
+  await page.mouse.click(centre(closer).x, centre(closer).y);
+  await page.waitForTimeout(300);
+  check((await page.locator('#pane-p3').count()) === 0 && (await page.locator('#pane-p1').count()) === 1 && (await page.locator('#pane-p2').count()) === 1,
+    'M8: a mouse click on p3\'s pane bar × closes it');
 
   // M1: p2's name to p1's start edge puts p2 first.
   check((await left('p1')) < (await left('p2')), 'p1 starts on the left of p2');
@@ -101,11 +115,22 @@ try {
   const after = await order();
   check(after.length === 2 && after[0] === second && after[1] === first, `M6: ${first} released on ${second} takes its place (${after.join(', ')})`);
 
+  // M7: a mouse click on a tab's × closes that tab (the press is the ×'s, not the start of a drag that holds the pointer on the tab).
+  const closeTab = page.locator('#tab-p1 button').first();
+  const x = centre(await closeTab.boundingBox());
+  await page.mouse.move(x.x, x.y);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  check((await page.locator('#tab-p1').count()) === 0 && (await page.locator('#pane-p1').count()) === 0 && (await page.locator('#pane-p2').count()) === 1,
+    'M7: a mouse click on tab-p1\'s × closes it');
+
+
   check(stack.errors.length === 0, `no page errors${stack.errors.length ? `: ${stack.errors[0]}` : ''}`);
 } catch (e) {
   check(false, e.message.split('\n')[0]);
 } finally {
   await stack?.close();
 }
-console.log(failed ? `${failed} failed` : 'PASS: panes move by pointer events: to an edge, into a group, reordered among tabs; a click selects, Escape and a small press move nothing.');
+console.log(failed ? `${failed} failed` : 'PASS: panes move by pointer events: to an edge, into a group, reordered among tabs; a click selects, Escape and a small press move nothing, and a mouse click on a × closes.');
 process.exit(failed ? 1 : 0);

@@ -188,6 +188,10 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
       afterDrag.current = false;
       if (e.button !== 0 || !movesPanes(e.pointerType)) return;
+      // A press on a control inside the tab or the name (a tab's ×, a mark that opens something) is that control's: held here, its
+      // release and click would go to this element instead, and a tab's × would close nothing.
+      const control = (e.target as Element).closest('button, a[href], input, select, textarea, [role=button], [role=menuitem]');
+      if (control && control !== e.currentTarget && e.currentTarget.contains(control)) return;
       // Text selected on the page would start the browser's own drag of it, which cancels the pointer (pointercancel) at the first move.
       window.getSelection()?.removeAllRanges();
       // Escape puts a dragged pane back where it was: heard from the press on, not from the drag's next drawing, which a quick key can
