@@ -125,6 +125,9 @@ would read cut short, is shown as its code. The code is the tooltip, and an unkn
 | `task.blocked` | `task_id`, `depends_on` | A dependency of the task is not done |
 | `task.not_owner` | `task_id` | Only the claiming agent may do this to the task |
 | `team.joining` | `project_id` | ADR-0155: the project's board is being handed from its node to the hub, so its team cannot change until the hub writes it; try again once the hand-over ends |
+| `team.not_leader` | `project_id` | ADR-0155 slice 2: the calling run is not the leader's bound run under a grant in force (never chosen, replaced, unbound, or the grant ended), or the grant does not carry this action |
+| `team.grant_expired` | `project_id` | ADR-0155 slice 2: the leader's grant passed its expiry; the owner renews it |
+| `team.grant_refused` | `project_id`, `reason` | ADR-0155 slice 2: the machine that would act on a leader's give refused it; `reason` is `policy` (its `team.leader_give`), `skip_permissions` (the target acts without asking and the grant does not include it), `version` (a grant or team version older than the machine kept) or `signature` (not an owner device it trusts) |
 | `lease.not_found` | `lease_id` | No such lease held by the caller |
 | `lease.invalid_path` | `path`, `limit`? | Empty path, one containing `..`, an absolute one, or one with a glob character (`*`, `?`; a lease names paths, a folder covering what is below it), or one with a component Windows reads two ways (ending in `.` or a space, a `:` stream, `~` and a digit, a reserved device name; t-581, `mesh-tools.md`: a real file named so is leased through its folder); with `limit`, a path over 1 KiB, `path` then its start (G020) |
 | `files.not_found` | `path` | |

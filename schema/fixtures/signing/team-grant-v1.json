@@ -1,0 +1,62 @@
+{
+  "about": "ADR-0155 slice 2 agora-team-grant-v1: what an owner device signs for the leader's grant. The bytes: agora-team-grant-v1, one NUL byte, then F(project_id) F(leader node_id) F(leader agent_id) F(first_run as 32 lowercase hex) F(bound_run as 32 lowercase hex) F(team_version) F(actions sorted, joined by ,) F(1|0 include_skip_permissions) F(issued_at_ms) F(expires_at_ms) F(nonce) F(signer_device_id), F(x) = decimal byte length of the UTF-8 text, `:`, x; numbers as canonical decimals. Written from the layout by a separate implementation (Python); checked by crates/agora-protocol/tests/team_grant_signing.rs.",
+  "cases": [
+    {
+      "name": "the default grant: give and create for four hours",
+      "project_id": "github.com/acme/shop",
+      "leader_node_id": "laptop",
+      "leader_agent_id": "agent-1",
+      "first_run_hex": "01010101010101010101010101010101",
+      "bound_run_hex": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "team_version": 7,
+      "actions": [
+        "create",
+        "give"
+      ],
+      "include_skip_permissions": false,
+      "issued_at_ms": 1796480000000,
+      "expires_at_ms": 1796494400000,
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signer_device_id": "web-0011223344556677",
+      "signed_hex": "61676f72612d7465616d2d6772616e742d76310032303a6769746875622e636f6d2f61636d652f73686f70363a6c6170746f70373a6167656e742d3133323a303130313031303130313031303130313031303130313031303130313031303133323a6131613161316131613161316131613161316131613161316131613161316131313a3731313a6372656174652c67697665313a3031333a3137393634383030303030303031333a3137393634393434303030303033323a303031313232333334343535363637373838393961616262636364646565666632303a7765622d30303131323233333434353536363737"
+    },
+    {
+      "name": "every action and skip-permissions agents, for the longest time",
+      "project_id": "#4dff497170647e532cf5cbd521a4a56f6126ed6e",
+      "leader_node_id": "Win-PC.2",
+      "leader_agent_id": "agent-12",
+      "first_run_hex": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+      "bound_run_hex": "ffffffffffffffffffffffffffffffff",
+      "team_version": 1,
+      "actions": [
+        "create",
+        "give",
+        "take_back_stale"
+      ],
+      "include_skip_permissions": true,
+      "issued_at_ms": 5,
+      "expires_at_ms": 86400005,
+      "nonce": "ffeeddccbbaa99887766554433221100",
+      "signer_device_id": "tui-ab12",
+      "signed_hex": "61676f72612d7465616d2d6772616e742d76310034313a2334646666343937313730363437653533326366356362643532316134613536663631323665643665383a57696e2d50432e32383a6167656e742d313233323a306630663066306630663066306630663066306630663066306630663066306633323a6666666666666666666666666666666666666666666666666666666666666666313a3132373a6372656174652c676976652c74616b655f6261636b5f7374616c65313a31313a35383a383634303030303533323a6666656564646363626261613939383837373636353534343333323231313030383a7475692d61623132"
+    },
+    {
+      "name": "a non-ASCII project id is counted in UTF-8 bytes",
+      "project_id": "gitlab.com/équipe/şehir",
+      "leader_node_id": "desk",
+      "leader_agent_id": "agent-3",
+      "first_run_hex": "00000000000000000000000000000000",
+      "bound_run_hex": "10101010101010101010101010101010",
+      "team_version": 18446744073709551615,
+      "actions": [
+        "give"
+      ],
+      "include_skip_permissions": false,
+      "issued_at_ms": 0,
+      "expires_at_ms": 60000,
+      "nonce": "0123456789abcdef0123456789abcdef",
+      "signer_device_id": "web-ffff",
+      "signed_hex": "61676f72612d7465616d2d6772616e742d76310032353a6769746c61622e636f6d2fc3a971756970652fc59f65686972343a6465736b373a6167656e742d3333323a303030303030303030303030303030303030303030303030303030303030303033323a313031303130313031303130313031303130313031303130313031303130313032303a3138343436373434303733373039353531363135343a67697665313a30313a30353a363030303033323a3031323334353637383961626364656630313233343536373839616263646566383a7765622d66666666"
+    }
+  ]
+}

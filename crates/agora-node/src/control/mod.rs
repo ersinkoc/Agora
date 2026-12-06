@@ -449,6 +449,7 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::AgentPromptBoundStatus(_) => "agent.prompt_bound_status",
         Cmd::TeamRoleSet(_) => "team.role_set",
         Cmd::TeamUnbind(_) => "team.unbind",
+        Cmd::TeamGrantSet(_) => "team.grant_set",
         Cmd::QuotaGroupSet(_) => "quota.group_set",
         Cmd::QuotaGroupClear(_) => "quota.group_clear",
         Cmd::ProjectQuotaSettingsSet(_) => "quota.project_settings_set",

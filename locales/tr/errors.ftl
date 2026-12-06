@@ -159,6 +159,14 @@ task-blocked = { $task_id } görevi { $depends_on } görevini bekliyor.
 task-not_owner = { $task_id } görevi başka bir ajana ait.
 # ADR-0155: needs a native read.
 team-joining = { $project_id } projesinin ekibi ortak panoya taşınıyor. Biraz sonra tekrar deneyin.
+team-not_leader = Bunu yalnızca { $project_id } projesinin lideri, sahibinin izniyle yapabilir.
+team-grant_expired = { $project_id } projesinde liderin izninin süresi doldu. Sahip izni yenileyebilir.
+team-grant_refused = { $reason ->
+    [policy] Bu makine { $project_id } projesinin liderinin verdiği görevleri almıyor.
+    [skip_permissions] { $project_id } projesinin lideri, sormadan çalışan bir ajana görev veremez.
+    [version] Liderin { $project_id } projesindeki izni bu makinenin bildiğinden eski, bu yüzden kullanılmadı.
+   *[other] Bu makine liderin { $project_id } projesindeki iznini doğrulayamadı, bu yüzden kullanılmadı.
+}
 lease-not_found = { $lease_id } kilidi bulunamadı.
 lease-invalid_path = { $path } kilitlenemez.
 files-not_found = { $path } bulunamadı.

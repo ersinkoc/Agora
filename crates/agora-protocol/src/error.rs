@@ -145,6 +145,14 @@ pub enum ErrorCode {
     TaskNotOwner,
     /// ADR-0155: the project's board is being handed to the hub, so its team waits for the hub to write it.
     TeamJoining,
+    /// ADR-0155 slice 2: the calling run is not the leader's bound run under a grant in force (never chosen, replaced, unbound, or the
+    /// grant ended), or the grant does not carry this action.
+    TeamNotLeader,
+    /// ADR-0155 slice 2: the leader's grant passed its expiry.
+    TeamGrantExpired,
+    /// ADR-0155 slice 2: the machine that would act on a leader's give refused it (its policy, a skip-permissions agent, a grant it cannot
+    /// check or one older than it knows); `reason` says which.
+    TeamGrantRefused,
     LeaseNotFound,
     LeaseInvalidPath,
     FilesNotFound,
@@ -366,6 +374,9 @@ impl ErrorCode {
         ErrorCode::TaskBlocked,
         ErrorCode::TaskNotOwner,
         ErrorCode::TeamJoining,
+        ErrorCode::TeamNotLeader,
+        ErrorCode::TeamGrantExpired,
+        ErrorCode::TeamGrantRefused,
         ErrorCode::LeaseNotFound,
         ErrorCode::LeaseInvalidPath,
         ErrorCode::FilesNotFound,
@@ -561,6 +572,9 @@ impl ErrorCode {
             ErrorCode::TaskBlocked => "task.blocked",
             ErrorCode::TaskNotOwner => "task.not_owner",
             ErrorCode::TeamJoining => "team.joining",
+            ErrorCode::TeamNotLeader => "team.not_leader",
+            ErrorCode::TeamGrantExpired => "team.grant_expired",
+            ErrorCode::TeamGrantRefused => "team.grant_refused",
             ErrorCode::LeaseNotFound => "lease.not_found",
             ErrorCode::LeaseInvalidPath => "lease.invalid_path",
             ErrorCode::FilesNotFound => "files.not_found",
@@ -767,6 +781,8 @@ impl ErrorCode {
             ErrorCode::TaskBlocked => &["task_id", "depends_on"],
             ErrorCode::TaskNotOwner => &["task_id"],
             ErrorCode::TeamJoining => &["project_id"],
+            ErrorCode::TeamNotLeader | ErrorCode::TeamGrantExpired => &["project_id"],
+            ErrorCode::TeamGrantRefused => &["project_id", "reason"],
             ErrorCode::LeaseNotFound => &["lease_id"],
             ErrorCode::LeaseInvalidPath => &["path"],
             ErrorCode::FilesNotFound => &["path"],

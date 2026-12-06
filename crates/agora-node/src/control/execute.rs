@@ -508,6 +508,10 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         }
         // ADR-0155: the owner's team commands, for a project this node alone writes (`capability_missing` until the writer is on).
         Cmd::TeamRoleSet(_) | Cmd::TeamUnbind(_) => super::team::team_command(ctx, cmd),
+        // ADR-0155 slice 2 (t-2128 schema step): schema only; this node takes no leader's grant yet (it offers no `team.leader_give.v1`).
+        Cmd::TeamGrantSet(_) => Err(capability_missing(
+            agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
+        )),
         // ADR-0156 slice 1 (t-2154): the owner's signed quota groups, checked and kept only while this machine's
         // `quota.share_to_projects` is on (a missing capability otherwise). The same word with a fresh nonce answers `empty` again; a byte-identical retry gets `empty` only through its idempotency key (its nonce is spent).
         Cmd::QuotaGroupSet(q) => {

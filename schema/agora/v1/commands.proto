@@ -229,6 +229,7 @@ message CommandRequest {
     // ADR-0154: a kind's earlier sessions in a folder; sent only to a node with the capability `agent.sessions.v1`.
     AgentSessions agent_sessions = 188;
     TeamRoleSet team_role_set = 189; // ADR-0155 slice 1, capability team.v1.
+    TeamGrantSet team_grant_set = 190; // ADR-0155 slice 2, capability team.leader_give.v1 (t-2128).
     TeamUnbind team_unbind = 191;
     // ADR-0156 slice 1 (quota.proto): the owner's signed quota groups (to the machine named) and project quota settings (the hub's).
     QuotaGroupSet quota_group_set = 192;

@@ -70,3 +70,44 @@ message TeamChanged {
   // window replaces that team at that version.
   bool full = 8;
 }
+
+// ADR-0155 slice 2 (t-2128): the owner's grant to the project's leader, signed by an owner device under `agora-team-grant-v1` (bytes in
+// docs/specs/protocol.md "The leader's grant", vectors in schema/fixtures/signing/team-grant-v1.json). It names one leader's bound run,
+// one project, the actions it gives, the team version of its own statement and an expiry; it is checked where each action takes effect
+// (the board's writer, and the node that types a leader's give into its agent). Capability `team.leader_give.v1` (node). A role grants
+// nothing; only this does, and only these actions.
+message TeamGrant {
+  // The project's folded id (ADR-0115), as the writer keeps the team.
+  string project_id = 1;
+  // The leader, as the writer knows it (its node's ledger identity).
+  TeamAgentIdentity leader = 2;
+  // The leader's bound run the grant is for: exactly 16 bytes. A new run of the same agent needs a new grant.
+  bytes bound_run_id = 3;
+  // The team version this grant's own statement makes (the expected version + 1). The grant stays in force at later versions until a
+  // statement ends it (Remove, a renewal, the leader changed or unbound).
+  uint64 team_version = 4;
+  // `give`, `create`, `take_back_stale` (ADR-0155 decision 3): at least one, sorted, without repeats. The window and the CLI default
+  // to `create` and `give`.
+  repeated string actions = 5;
+  // ADR-0155 decision 3: the leader may also give to an agent that acts without asking (ADR-0059). Off by default.
+  bool include_skip_permissions = 6;
+  // Milliseconds since the Unix epoch, the signing device's clock.
+  uint64 issued_at_ms = 7;
+  // At most 24 h after `issued_at_ms`; the window and the CLI default to 4 h.
+  uint64 expires_at_ms = 8;
+  // 32 lowercase hex characters, fresh for each signature.
+  string nonce = 9;
+  string signer_device_id = 10;
+  bytes signature = 11;
+}
+
+// client -> the project's team writer (the hub for a shared project, the node for one on its own board): issue or renew the leader's
+// grant, or end it, at the next team version. An end is not signed: it only narrows (an authenticated owner command, as a role change).
+message TeamGrantSet {
+  string project_id = 1;
+  uint64 expected_team_version = 2; // Exact current version.
+  oneof change {
+    TeamGrant grant = 3;
+    bool end = 4; // True ends the grant in force. False is invalid.
+  }
+}

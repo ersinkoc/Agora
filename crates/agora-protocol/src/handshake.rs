@@ -98,6 +98,10 @@ pub const QUOTA_ROUTES_V1: &str = "usage.quota_routes.v1";
 /// side offers it until the build steps.
 pub const QUOTA_VIEW_V1: &str = "usage.quota_view.v1";
 
+/// ADR-0155 slice 2 (t-2128): the node takes the owner's signed grant to a project's leader (`TeamGrantSet`) and the leader's gives under
+/// it (`task_give`). Named in the schema step; no side offers it until the build steps.
+pub const TEAM_LEADER_GIVE_V1: &str = "team.leader_give.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -135,6 +139,7 @@ pub const NAMED: &[&str] = &[
     QUOTA_SHARE_V1,
     QUOTA_ROUTES_V1,
     QUOTA_VIEW_V1,
+    TEAM_LEADER_GIVE_V1,
 ];
 
 /// What one side supports.

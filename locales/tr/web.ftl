@@ -920,6 +920,7 @@ audit-action-taskread = Görevin ayrıntılarına baktı
 audit-action-tasktakeback = Bir görevi ajandan geri aldı
 audit-action-teamroleset = Bir proje ekibindeki rolü değiştirdi
 audit-action-teamunbind = Bir ekip rolünün ajanın çalışmasıyla bağını kaldırdı
+audit-action-teamgrantset = Bir projede liderin iznini değiştirdi
 audit-action-quotagroupset = Bir makinenin plan sınırı grubunu ayarladı
 audit-action-quotagroupclear = Bir makinenin plan sınırı grubunu kaldırdı
 audit-action-projectquotasettingsset = Bir projenin plan sınırlarını paylaşıp paylaşmadığını değiştirdi

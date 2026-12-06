@@ -104,7 +104,7 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // ADR-0153: only the unscoped owner may submit or look up reviewed feedback.
             && (!matches!(c, C::AgentPromptBound(_) | C::AgentPromptBoundStatus(_)) || unscoped_owner)
             // ADR-0155: setting a project role is reserved for the owner.
-            && (!matches!(c, C::TeamRoleSet(_) | C::TeamUnbind(_)) || unscoped_owner)
+            && (!matches!(c, C::TeamRoleSet(_) | C::TeamUnbind(_) | C::TeamGrantSet(_)) || unscoped_owner)
             // ADR-0156: quota groups and a project's quota settings are the unscoped owner's (and signed by an owner device).
             && (!matches!(
                 c,
@@ -175,6 +175,10 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         // ADR-0155 (t-2125 slice 2b-1): a team command goes to the machine of the agent it names, which writes that project's
         // node-local board; [`team_target`] names it and refuses a machine that did not agree on `team.v1`.
         Some(C::TeamRoleSet(_) | C::TeamUnbind(_)) => Route::Forward,
+        // ADR-0155 slice 2 (t-2128 schema step): the schema ships before any writer takes the leader's grant.
+        Some(C::TeamGrantSet(_)) => {
+            Route::CapabilityMissing(agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
+        }
         // ADR-0156 slice 1 (t-2809): a project's quota settings are the hub's own; a quota group goes to the machine it names (which
         // checks the signature), and only to one that agreed on `usage.quota_routes.v1` (checked where it is forwarded).
         Some(C::ProjectQuotaSettingsSet(_) | C::ProjectQuotaSettingsGet(_)) if names_a_node => {
@@ -675,6 +679,38 @@ mod tests {
                 route(&access, Some(&holds), &req(&groups)),
                 Route::Forbidden { .. }
             ));
+        }
+    }
+
+    /// ADR-0155 slice 2 (t-2128 schema step): the leader's grant is the unscoped owner's, and no writer takes it yet, with or without a
+    /// machine named.
+    #[test]
+    fn the_leaders_grant_is_the_owners_and_unavailable_until_a_writer_takes_it() {
+        for change in [
+            v1::team_grant_set::Change::Grant(v1::TeamGrant::default()),
+            v1::team_grant_set::Change::End(true),
+        ] {
+            for target_node in ["", "laptop"] {
+                let req = CommandRequest {
+                    target_node: target_node.into(),
+                    command: Some(C::TeamGrantSet(v1::TeamGrantSet {
+                        project_id: "p".into(),
+                        expected_team_version: 3,
+                        change: Some(change.clone()),
+                    })),
+                    ..Default::default()
+                };
+                assert_eq!(
+                    route(&who(Role::Owner), None, &req),
+                    Route::CapabilityMissing(agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
+                );
+                for role in [Role::Member, Role::Viewer] {
+                    assert!(matches!(
+                        route(&who(role), None, &req),
+                        Route::Forbidden { .. }
+                    ));
+                }
+            }
         }
     }
 

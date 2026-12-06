@@ -296,6 +296,39 @@ mod idempotency_tests {
         }
     }
 
+    /// ADR-0155 slice 2 (t-2128 schema step): this node takes no leader's grant yet: a grant and an end are both the missing capability
+    /// `team.leader_give.v1`, before any signature is looked at.
+    #[test]
+    fn the_leaders_grant_is_a_missing_capability_until_this_node_takes_it() {
+        let dir = forget_dir("team-grant-off");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let n = Forgetting::new(
+            "team-grant-off",
+            bare_supervisor(),
+            Vec::new(),
+            ledger,
+            dir,
+        );
+        for change in [
+            v1::team_grant_set::Change::Grant(v1::TeamGrant::default()),
+            v1::team_grant_set::Change::End(true),
+        ] {
+            let cmd = Cmd::TeamGrantSet(v1::TeamGrantSet {
+                project_id: "p".into(),
+                expected_team_version: 1,
+                change: Some(change),
+            });
+            let e = execute(&n.ctx, &cmd).unwrap_err();
+            assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing, "{cmd:?}");
+            assert_eq!(
+                e.params.get("capability"),
+                Some(&agora_protocol::ParamValue::Str(
+                    agora_protocol::handshake::TEAM_LEADER_GIVE_V1.into()
+                ))
+            );
+        }
+    }
+
     /// ADR-0108: forgetting an interrupted agent removes both of its files, empties its ring and drops its Resume offer; a batch the
     /// writer had not written yet never brings the file back.
     /// ADR-0119 schema step: the cross-machine helper requests are named but not offered, so each is refused as `mesh.spawn.remote`.

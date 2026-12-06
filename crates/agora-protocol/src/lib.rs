@@ -17,6 +17,7 @@ pub mod jsonrpc;
 pub mod local_review;
 pub mod node_update;
 pub mod quota_share;
+pub mod team_grant;
 pub mod release;
 pub mod share;
 pub mod sign_in;

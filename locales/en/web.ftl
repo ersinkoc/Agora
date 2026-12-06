@@ -966,6 +966,7 @@ audit-action-taskread = Viewed task details
 audit-action-tasktakeback = Took a task back from an agent
 audit-action-teamroleset = Changed a role in a project team
 audit-action-teamunbind = Unlinked a team role from its agent's run
+audit-action-teamgrantset = Changed the leader's permission in a project
 audit-action-quotagroupset = Set a machine's plan limit group
 audit-action-quotagroupclear = Cleared a machine's plan limit group
 audit-action-projectquotasettingsset = Changed whether a project shares plan limits

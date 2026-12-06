@@ -27,9 +27,13 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0156 slice 2's `usage.quota_view.v1` leaves with
-/// t-2155's build step (the hub's view, advice and groups read; the node's tools and notice).
+/// t-2155's build step (the hub's view, advice and groups read; the node's tools and notice). ADR-0155 slice 2's `team.leader_give.v1`
+/// leaves with t-2128's build steps (the leader's grant and its gives).
 #[cfg(test)]
-const RESERVED_ON_BOTH_SIDES: &[&str] = &[agora_protocol::handshake::QUOTA_VIEW_V1];
+const RESERVED_ON_BOTH_SIDES: &[&str] = &[
+    agora_protocol::handshake::QUOTA_VIEW_V1,
+    agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
+];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
 /// yet. None now: ADR-0156 slice 1's `usage.quota_routes.v1` is agreed on since t-2809 (it is in `HUB_CAPABILITIES`).

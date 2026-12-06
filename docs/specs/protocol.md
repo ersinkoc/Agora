@@ -3059,3 +3059,36 @@ whose hub agreed `team.v1` and answered a `team_status`: a hub released with `te
 (`protocol.invalid_message`), and the node then sends neither on that link until its next Welcome. The caller's identity is the link certificate's node, `from_agent` and that node's `AgentStarted.first_run_id`
 for the agent in the same project; the call carries none. A project that is not shared answers `BoardResult.shared` false, as any
 board tool does. Neither tool changes the team.
+
+### The leader's grant (ADR-0155 slice 2)
+
+Schema step (t-2128), inert: nothing offers `team.leader_give.v1`, the hub answers `TeamGrantSet` with `protocol.capability_missing`
+(`capability`: `team.leader_give.v1`) to its unscoped owner and `auth.forbidden` to members and viewers, with or without a machine named,
+and a node refuses it the same way before any idempotency match. The build steps (t-2128 plan, `docs/reviews/2026-12-06-t2128-leader-grant-plan.md`)
+make it the only thing that gives a leader anything.
+
+- **`TeamGrantSet`** (`CommandRequest` 190), from the owner to the project's team writer: the project, the exact current team version, and
+  either a signed `grant` (issued or renewed at the next version) or `end` = true (the grant in force ends at the next version). An end
+  is not signed: it only narrows, and it is an authenticated owner command like a role change. Answered with the team (`CommandOk.team`).
+- **`TeamGrant`**: `project_id` (the folded id, ADR-0115, as the writer keeps the team), `leader` (the leader's `TeamAgentIdentity`),
+  `bound_run_id` (16 bytes: the leader's bound run; a new run needs a new grant), `team_version` (the version its own statement makes; it
+  stays in force at later versions until a statement ends it: Remove, a renewal, the leader changed or unbound), `actions` (`give`,
+  `create`, `take_back_stale`: at least one, sorted by their bytes, without repeats; the window and CLI default to `create` and `give`),
+  `include_skip_permissions` (the leader may also give to an agent that acts without asking; off by default), `issued_at_ms` and
+  `expires_at_ms` (at most 24 h apart; 4 h by default), `nonce` (32 lowercase hex, fresh), `signer_device_id`, `signature`.
+- **Signed bytes** (`agora-team-grant-v1`, `agora_protocol::team_grant`): `agora-team-grant-v1`, one NUL byte, then `F(project_id)
+  F(leader node_id) F(leader agent_id) F(first_run as 32 lowercase hex) F(bound_run as 32 lowercase hex) F(team_version) F(actions joined by
+  ",") F("1"|"0" include_skip_permissions) F(issued_at_ms) F(expires_at_ms) F(nonce) F(signer_device_id)`, where `F(x)` is the decimal byte
+  length of the UTF-8 text, `:`, then the text; numbers as canonical decimals. ES256 over those bytes. Vectors:
+  `schema/fixtures/signing/team-grant-v1.json` (written by a separate implementation; the window signs the same).
+- **Signer rule**: one of the owner's trusted devices, as for the widening actions a machine checks itself (`grants.rs`, as a quota
+  group's signature): a device limited to projects does not sign a grant. Checked by the writer when the grant is set (the owner's own
+  act, which alone may renew the device's trust), and again by every node that acts on a leader's give, against its own trusted devices
+  and without renewing anything (t-2128 review, C1).
+- **Where it is checked** (ADR-0155 point 4, built in t-2128's later steps): the writer applies a leader action only for the grant's
+  bound run, with the action in the grant, before its expiry, and while the grant is in force at the current version; a receiving node also
+  checks the 24 h cap and the times by its own clock, and keeps durably the highest team version, the newest grant version and the last end
+  version it saw per project, so an ended grant cannot come back (t-2128 review, C2).
+- **Error codes**: `team.not_leader`, `team.grant_expired`, `team.grant_refused` (`reason`: `policy`, `skip_permissions`, `version`,
+  `signature`); `docs/specs/error-codes.md`.
+- Golden fixtures: `schema/fixtures/team-grant/` (`TeamGrant`, `TeamGrantSet` grant and end, `CommandRequest.team_grant_set`).

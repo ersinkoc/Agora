@@ -152,6 +152,14 @@ task-reviewer_is_author = That agent worked on task { $reviews }, so it cannot r
 task-blocked = Task { $task_id } waits for { $depends_on }.
 task-not_owner = Task { $task_id } belongs to another agent.
 team-joining = The team of { $project_id } is moving to the shared board. Try again in a moment.
+team-not_leader = Only the leader of { $project_id }, with the owner's permission, can do this.
+team-grant_expired = The leader's permission in { $project_id } has expired. The owner can renew it.
+team-grant_refused = { $reason ->
+    [policy] This machine does not take tasks given by the leader of { $project_id }.
+    [skip_permissions] The leader of { $project_id } cannot give tasks to an agent that acts without asking.
+    [version] The leader's permission in { $project_id } is older than what this machine knows, so it was not used.
+   *[other] This machine could not check the leader's permission in { $project_id }, so it was not used.
+}
 lease-not_found = Lease { $lease_id } was not found.
 lease-invalid_path = { $path } cannot be locked.
 files-not_found = { $path } was not found.
