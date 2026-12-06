@@ -8,10 +8,11 @@ import { agentsWithoutGuide, guideItem, guideState } from '../net/guide';
 import type { CommandBody } from '../net/live';
 import { publishErrorKey, type SharedItem, type SharedSource } from '../net/share';
 import type { BoardModel } from '../net/view';
-import { TEAM_ROLES, teamBoard, teamKey, teamRows, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
+import { TEAM_ROLES, teamBoard, teamKey, teamRows, type TeamGrantV, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
 import { candidateOf, teamCandidates, teamRefusal, teamRequest, type TeamCandidate, type TeamChange } from '../net/teamActions';
 import { forgetRoleStart, noteRoleStart, rolePreset, roleStartRows, teamStartChoices, useRoleStarts, type RoleStartRow } from '../net/teamStart';
-import type { GrantRequest } from '../net/teamGrant';
+import { resetAtText } from '../net/quota';
+import { endGrant, permissionState, type GrantRequest, type PermissionState } from '../net/teamGrant';
 import { SIGN_IN_CARD } from '../net/signIn';
 import { readyStarted } from '../readyAgent/instruction';
 import { GiveContext } from './GiveTask';
@@ -105,8 +106,8 @@ function memberActions(row: TeamRow<AgentTileModel>, act: (change: TeamChange) =
 }
 
 /** Choose an agent (and, for Give a role, the role), then confirm. Only the confirm button sends. */
-function ChooseDialog({ leader, candidates, current, busy, error, onPick, onClose }: {
-  leader: boolean; candidates: readonly TeamCandidate[]; current?: string; busy: boolean; error?: string;
+function ChooseDialog({ leader, candidates, current, busy, error, endsPermission, onPick, onClose }: {
+  leader: boolean; candidates: readonly TeamCandidate[]; current?: string; busy: boolean; error?: string; endsPermission?: boolean;
   onPick: (candidate: TeamCandidate, role: TeamRoleName) => void; onClose: () => void;
 }) {
   const [chosen, setChosen] = useState<string>();
@@ -139,6 +140,7 @@ function ChooseDialog({ leader, candidates, current, busy, error, onPick, onClos
           {leader && pick && <p className="m-0 text-sm" data-team-confirm="">{current
             ? t('team-leader-confirm-change', { agent: visible(pick.agent.name), old: current })
             : t('team-leader-confirm', { agent: visible(pick.agent.name) })}</p>}
+          {leader && pick && endsPermission && <p className="m-0 text-xs text-muted" data-team-confirm-permission="">{t('team-permission-ends-on-change')}</p>}
           {error && <p role="alert" className="m-0 text-sm text-danger">{t(error)}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <Button disabled={busy} onClick={onClose}>{t('team-cancel')}</Button>
@@ -256,6 +258,42 @@ export function GuideSection({ source, projectId, agents }: { source: SharedSour
   </section>;
 }
 
+/** Re-renders when `atMs` passes, so a permission's end shows without another change to the team. */
+function useRenderAt(atMs: number | undefined): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (atMs === undefined || atMs <= now) return undefined;
+    // setTimeout holds at most 2^31 - 1 ms; a later end re-arms when that one fires.
+    const id = setTimeout(() => setNow(Date.now()), Math.min(atMs - now + 50, 2_147_483_647));
+    return () => clearTimeout(id);
+  }, [atMs, now]);
+  return now;
+}
+
+/** t-2128: what the leader may do, as the owner sees it under the leader, with Allow, Renew and Remove where they apply. */
+function LeaderPermission({ state, grant, now, busy, canAllow, onAllow, onRemove }: {
+  state: PermissionState; grant?: TeamGrantV; now: number; busy: boolean; canAllow: boolean; onAllow: () => void; onRemove?: () => void;
+}) {
+  const kept = state === 'in-force' || state === 'expired';
+  return <div className="grid min-w-0 gap-1.5 border-t border-line pt-2" data-team-permission={state}>
+    <h4 className="m-0 text-xs font-medium text-muted">{t('team-permission-heading')}</h4>
+    {state === 'none' && <p className="m-0 text-xs text-muted">{t('team-permission-none')}</p>}
+    {state === 'other-run' && <p className="m-0 text-xs text-muted">{t('team-permission-other-run')}</p>}
+    {state === 'expired' && <p className="m-0 text-xs text-ink">{t('team-permission-expired')}</p>}
+    {state === 'in-force' && grant && <>
+      <ul className="m-0 flex list-none flex-wrap gap-1 p-0">
+        {grant.actions.map((a) => <li key={a}><Tag>{t(`team-permission-action-${a}`)}</Tag></li>)}
+        {grant.includeSkipPermissions && <li><Tag>{t('team-permission-skip-on')}</Tag></li>}
+      </ul>
+      <p className="m-0 text-xs text-muted" data-team-permission-until="">{t('team-permission-until', { time: resetAtText(grant.expiresAtMs, now) })}</p>
+    </>}
+    <div className="flex flex-wrap justify-end gap-2">
+      {kept && onRemove && <Button size="sm" variant="ghost" disabled={busy} data-team-permission-remove="" onClick={onRemove}>{t('team-permission-remove')}</Button>}
+      {canAllow && <Button size="sm" disabled={busy} data-team-permission-open="" onClick={onAllow}>{t(kept ? 'team-permission-renew' : 'team-permission-give')}</Button>}
+    </div>
+  </div>;
+}
+
 function RoleAbout({ role }: { role: TeamRoleName }) {
   return <details className="group min-w-0 text-xs">
     <summary className="flex cursor-pointer list-none items-center gap-1 rounded-xs text-muted pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
@@ -298,7 +336,24 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   // t-2128: the leader's permission, for its current run, only where the writer keeps one and the leader runs now.
   const [allowing, setAllowing] = useState(false);
   const grants = act ? source?.grants : undefined;
-  const allowable = !!grants && !!send && grants.offered(target) && leader?.state === 'live' && !!leader.member.boundRun;
+  const offered = !!grants && !!send && !team?.stale && grants.offered(target);
+  const allowable = offered && leader?.state === 'live' && !!leader.member.boundRun;
+  const grant = team?.grant;
+  const now = useRenderAt(grant?.expiresAtMs);
+  const permission = permissionState(grant, leader?.member, now);
+  const renewing = permission === 'in-force' || permission === 'expired';
+  const removePermission = async () => {
+    if (!send) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await send({ node: target.writer?.id ?? '', body: { teamGrantSet: endGrant(team?.projectId ?? target.projectId, team?.version ?? '0') } });
+    } catch (e) {
+      setError(teamRefusal(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const allow = async (choice: PermissionChoice) => {
     const boundRun = leader?.member.boundRun;
     if (!grants || !send || !leader || !boundRun) return;
@@ -337,10 +392,9 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
       <h3 id={`team-leader-${board.projectId}`} className="m-0 text-sm font-semibold normal-case tracking-normal">{t('team-leader-heading')}</h3>
       {leader ? <ul className="m-0 grid list-none gap-2 p-0"><Member row={leader} machines={names} act={act && ((c) => { void act(c); })} /></ul>
         : <EmptyState icon="shared" title={t('team-no-leader-title')} line={t('team-no-leader-line')} />}
-      {act && <div className="flex flex-wrap justify-end gap-2">
-        {allowable && <Button size="sm" disabled={busy} data-team-permission-open="" onClick={() => { setError(undefined); setAllowing(true); }}>{t('team-permission-give')}</Button>}
-        <Button size="sm" disabled={busy} onClick={() => { setError(undefined); setAsk('leader'); }}>{t(leader ? 'team-change-leader' : 'team-choose-leader')}</Button>
-      </div>}
+      {act && <div className="flex flex-wrap justify-end gap-2"><Button size="sm" disabled={busy} onClick={() => { setError(undefined); setAsk('leader'); }}>{t(leader ? 'team-change-leader' : 'team-choose-leader')}</Button></div>}
+      {offered && leader && <LeaderPermission state={permission} grant={grant} now={now} busy={busy} canAllow={allowable}
+        onAllow={() => { setError(undefined); setAllowing(true); }} onRemove={() => { void removePermission(); }} />}
     </section>
     <section className="kit-card min-w-0 gap-2" aria-labelledby={`team-roles-${board.projectId}`}>
       <h3 id={`team-roles-${board.projectId}`} className="m-0 text-sm font-semibold normal-case tracking-normal">{t('team-roles-heading')}</h3>
@@ -362,9 +416,11 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
       {TEAM_ROLES.map((role) => <RoleAbout key={role} role={role} />)}
     </section>
     {act && ask && <ChooseDialog leader={ask === 'leader'} candidates={candidates} current={ask === 'leader' ? leaderName : undefined} busy={busy} error={error}
+      endsPermission={ask === 'leader' && permission === 'in-force'}
       onClose={() => { setAsk(undefined); setError(undefined); }}
       onPick={(c, role) => { void act({ kind: 'role', role, identity: c.identity, run: c.run }); }} />}
     {allowable && allowing && leaderName && <PermissionDialog leader={leaderName} busy={busy} error={error}
+      initial={renewing && grant ? { actions: grant.actions, includeSkipPermissions: grant.includeSkipPermissions } : undefined}
       onClose={() => { setAllowing(false); setError(undefined); }} onConfirm={(c) => { void allow(c); }} />}
     {canStart && starting === 'choose' && <StartRoleDialog onClose={() => setStarting(undefined)} onPick={setStarting} />}
     {canStart && starter && startChoices && startPreset && starting && starting !== 'choose' && <StartAgent projects={startChoices.projects} machines={startChoices.machines}

@@ -4,7 +4,8 @@
 // the filter by role. It also checks that nothing scrolls sideways on the phone and that the text uses no internal words.
 // Screenshots: docs/ux/screens/team-{dark,light}{,-narrow}.png, team-leader-{dark,light}{,-narrow}.png,
 // team-board-{dark,light}{,-narrow}.png, team-board-filter-{dark,light}.png, and (t-2126) team-start-{dark,light}{,-narrow}.png and
-// team-start-dialog-{dark,light}{,-narrow}.png: Start an agent with a role, and the agents started for a role waiting to be given it.
+// team-start-dialog-{dark,light}{,-narrow}.png: Start an agent with a role, and the agents started for a role waiting to be given it;
+// (t-2128) team-permission-{dark,light}{,-narrow}.png: Renew what the leader may do, over the Team box that shows it in force.
 //   cd apps/web && npm run build
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-team.mjs [dist] [outdir]
 import { createServer } from 'node:http';
@@ -69,6 +70,23 @@ try {
       console.log(dialogShot);
       await page.keyboard.press('Escape');
       await dialog.waitFor({ state: 'detached', timeout: 5000 });
+
+      // t-2128: what the leader may do, in force with its end, and Renew's dialog with it ticked.
+      const permission = box.locator('[data-team-permission]');
+      check(await permission.getAttribute('data-team-permission') === 'in-force', `${theme}${suffix}: the leader's permission is in force`);
+      check(/^Until /.test((await permission.locator('[data-team-permission-until]').textContent()) ?? ''), `${theme}${suffix}: the permission says until when`);
+      await box.locator('[data-team-permission-open]').click();
+      const renew = page.locator('[data-team-dialog="permission"]');
+      await renew.waitFor({ timeout: 5000 });
+      const ticked = await renew.locator('[data-team-permission-action]').evaluateAll((b) => b.filter((x) => x.checked).map((x) => x.getAttribute('data-team-permission-action')));
+      check(JSON.stringify(ticked) === JSON.stringify(['create', 'give']), `${theme}${suffix}: Renew starts from what the leader may do (${ticked})`);
+      check(!/\b(grant|binding|mesh|node|hub|run id)\b/i.test((await renew.textContent()) ?? ''), `${theme}${suffix}: no internal words in the permission dialog`);
+      check(await renew.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${theme}${suffix}: the permission dialog does not scroll sideways`);
+      const renewShot = join(out, `team-permission-${theme}${suffix}.png`);
+      await renew.screenshot({ path: renewShot });
+      console.log(renewShot);
+      await page.keyboard.press('Escape');
+      await renew.waitFor({ state: 'detached', timeout: 5000 });
 
       // t-2126: Start an agent with a role, and agents started from a role preset waiting for their role (starting, waiting to connect,
       // there to be given it).

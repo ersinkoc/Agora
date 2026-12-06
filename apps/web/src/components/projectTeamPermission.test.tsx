@@ -4,7 +4,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { agora } from '../gen/agora.js';
+import { agora } from '../gen/agora.js';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { CommandBody } from '../net/live';
@@ -84,6 +84,64 @@ describe('allowing the leader from the Team tab', () => {
     expect(open()).toBeNull();
     show({}, undefined, { ...team, members: [], stale: true });
     expect(open()).toBeNull();
+  });
+});
+
+describe('the permission in force', () => {
+  const now = Date.now();
+  const grant = { leader: team.members[0]!.identity, boundRun: hex(11), actions: ['create', 'give', 'move_on_quota'], includeSkipPermissions: true,
+    issuedAtMs: now - 60_000, expiresAtMs: now + 3_600_000 };
+  const state = () => document.querySelector<HTMLElement>('[data-team-permission]')?.dataset.teamPermission;
+
+  it('says the leader may do nothing until allowed', () => {
+    show();
+    expect(state()).toBe('none');
+    expect(document.querySelector('[data-team-permission]')?.textContent).toContain('A role alone allows nothing.');
+    expect(document.querySelector('[data-team-permission-remove]')).toBeNull();
+  });
+
+  it('lists what the leader may do and until when, renews with it, and removes it at the held version', async () => {
+    show({}, undefined, { ...team, grant });
+    expect(state()).toBe('in-force');
+    const text = document.querySelector('[data-team-permission]')?.textContent ?? '';
+    for (const words of ['Create tasks', 'Give open tasks to agents', 'Move a task when an agent\'s plan runs out', 'Also to agents that act without asking']) {
+      expect(text).toContain(words);
+    }
+    expect(document.querySelector('[data-team-permission-until]')?.textContent).toMatch(/^Until /);
+    expect(open()?.textContent).toBe('Renew');
+    await click(open());
+    // move_on_quota is shown, never offered: renewing keeps what the dialog offers.
+    const boxes = [...document.querySelectorAll<HTMLInputElement>('[data-team-permission-action]')];
+    expect(boxes.map((b) => [b.dataset.teamPermissionAction, b.checked])).toEqual([['create', true], ['give', true], ['take_back_stale', false]]);
+    expect(document.querySelector<HTMLInputElement>('[data-team-permission-skip]')?.checked).toBe(true);
+    await click(document.querySelector('[data-team-permission-confirm]'));
+    expect(signed[0]).toMatchObject({ actions: ['create', 'give'], includeSkipPermissions: true, heldVersion: '9007199254740993' });
+    await click(document.querySelector('[data-team-permission-remove]'));
+    const end = agora.v1.TeamGrantSet.decode(agora.v1.TeamGrantSet.encode(sent[1]!.body.teamGrantSet!).finish());
+    expect([sent[1]!.node, end.projectId, end.end, end.expectedTeamVersion.toString(), end.grant]).toEqual(['', 'p#folded', true, '9007199254740993', null]);
+  });
+
+  it('asks for a renewal once it expired, and for a new one when it names an earlier run', () => {
+    show({}, undefined, { ...team, grant: { ...grant, expiresAtMs: now - 1 } });
+    expect(state()).toBe('expired');
+    expect(open()?.textContent).toBe('Renew');
+    expect(document.querySelector('[data-team-permission-remove]')).not.toBeNull();
+    show({}, undefined, { ...team, grant: { ...grant, boundRun: hex(9) } });
+    expect(state()).toBe('other-run');
+    expect(open()?.textContent).toBe('Allow the leader…');
+    expect(document.querySelector('[data-team-permission-remove]')).toBeNull();
+  });
+
+  it('warns that choosing another leader ends it', async () => {
+    show({}, [agent('agent-1', 1, 11), agent('agent-5', 5, 15)], { ...team, grant });
+    await click([...document.querySelectorAll('button')].find((b) => b.textContent === 'Change leader'));
+    await click(document.querySelector('[data-team-candidate="m1/agent-5"]'));
+    expect(document.querySelector('[data-team-confirm-permission]')?.textContent).toBe('What the leader may do now ends with this change.');
+  });
+
+  it('is not shown to a window that cannot change it', () => {
+    show({ grants: undefined }, undefined, { ...team, grant });
+    expect(state()).toBeUndefined();
   });
 });
 

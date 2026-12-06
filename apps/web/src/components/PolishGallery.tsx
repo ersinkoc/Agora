@@ -149,7 +149,10 @@ const teamSample: TeamV = { projectId: 'auth', writer: '', version: '7', members
   { identity: { node: 'laptop', agent: 'a2', firstRun: teamHex(2) }, role: 'reviewer' },
   { identity: { node: 'build', agent: 'a3', firstRun: teamHex(3) }, role: 'developer', boundRun: teamHex(13) },
   { identity: { node: 'build', agent: 'a9', firstRun: teamHex(9) }, role: 'communications' },
-] };
+],
+// t-2128: the owner allowed the leader to create and give tasks, also to agents that act without asking, for three more hours.
+grant: { leader: { node: 'laptop', agent: 'a1', firstRun: teamHex(1) }, boundRun: teamHex(11), actions: ['create', 'give'], includeSkipPermissions: true,
+  issuedAtMs: Date.now() - 3_600_000, expiresAtMs: Date.now() + 3 * 3_600_000 } };
 const teamSource: TeamSource = {
   teams: new Map([[teamKey('auth', ''), teamSample]]),
   agents: [
@@ -161,6 +164,7 @@ const teamSource: TeamSource = {
   online: new Set(['laptop']),
   speaks: () => true,
   send: async () => {},
+  grants: { offered: () => true, sign: async () => undefined },
 };
 const teamBoard: BoardModel = { projectId: 'auth', project: 'auth-service', folders: [], tasks: [], leases: [] };
 // ADR-0155 point 11 (t-2983): Team's guide section with the guide shared, and an agent whose kind cannot load shared skills, named with
@@ -191,7 +195,7 @@ const startBoard: BoardModel = { projectId: 'auth-start', project: 'auth-service
 const startTeam: TeamV = { projectId: 'auth-start', writer: '', version: '3', members: [
   { identity: { node: 'laptop', agent: 'a1', firstRun: teamHex(1) }, role: 'leader', boundRun: teamHex(11) },
 ] };
-const startSource: TeamSource = { ...teamSource, teams: new Map([[teamKey('auth-start', ''), startTeam]]), agents: [
+const startSource: TeamSource = { ...teamSource, grants: undefined, teams: new Map([[teamKey('auth-start', ''), startTeam]]), agents: [
   chatAgent({ id: 'laptop/a1', projectId: 'auth-start', firstRunId: teamHex(1), runId: teamRun(11), state: 'working' }),
   chatAgent({ id: 'laptop/a5', projectId: 'auth-start', name: 'codex · teal', kind: 'codex', accent: 'var(--agent-teal)', firstRunId: teamHex(5), runId: teamRun(15) }),
   chatAgent({ id: 'laptop/a6', projectId: 'auth-start', name: 'claude · violet', accent: 'var(--agent-violet)', firstRunId: teamHex(6) }),

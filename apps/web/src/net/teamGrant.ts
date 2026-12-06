@@ -6,6 +6,7 @@
 import type { agora } from '../gen/agora.js';
 import type { Device } from './approval';
 import { freshNonce } from './quotaShare';
+import type { TeamGrantV, TeamMemberV } from './team';
 import { uint64 } from './teamActions';
 
 const enc = new TextEncoder();
@@ -136,3 +137,15 @@ export async function signGrant(device: Device, r: GrantRequest, nowMs = Date.no
 export const endGrant = (projectId: string, heldVersion: bigint | number | string): agora.v1.TeamGrantSet.$Properties =>
   ({ projectId, expectedTeamVersion: uint64(BigInt(heldVersion).toString()), end: true });
 
+
+/**
+ * How the leader's permission stands for the owner: `none`; `other-run` it names a run the leader's role is no longer tied to; `expired`
+ * its time has passed (the writer ends it when it sees that); `in-force` otherwise.
+ */
+export type PermissionState = 'none' | 'in-force' | 'expired' | 'other-run';
+
+export function permissionState(grant: TeamGrantV | undefined, leader: TeamMemberV | undefined, nowMs: number): PermissionState {
+  if (!grant || !leader) return 'none';
+  if (grant.boundRun !== leader.boundRun) return 'other-run';
+  return grant.expiresAtMs <= nowMs ? 'expired' : 'in-force';
+}

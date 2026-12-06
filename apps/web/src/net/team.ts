@@ -49,8 +49,16 @@ export interface TeamMemberV { identity: TeamIdentity; role: TeamRoleName; bound
  * One board's team. `writer` is the node of a local board, empty for the shared board. `version` is the uint64 team version as decimal
  * text: it goes back to the writer exactly (`expected_team_version`), and it can be above 2^53.
  */
+/**
+ * The owner's permission for the leader in force (ADR-0155 slice 2, `ProjectTeam.grant`): what the leader's bound run may do, until when.
+ * Only the owner's windows get it; any other window holds a team without one.
+ */
+export interface TeamGrantV { leader: TeamIdentity; boundRun: string; actions: string[]; includeSkipPermissions: boolean; issuedAtMs: number; expiresAtMs: number }
+
 export interface TeamV {
   projectId: string; writer: string; version: string; members: TeamMemberV[];
+  /** The leader's permission in force at `version`, as the writer states it; absent when none (or not shown to this window). */
+  grant?: TeamGrantV;
   /** A change came that was not the next version: this window missed one, so it does not know the members until the next snapshot. */
   stale?: boolean;
 }
@@ -93,6 +101,27 @@ function versionOf(x: { toString(): string } | number | null | undefined): bigin
   }
 }
 
+const msOf = (x: { toString(): string } | number | null | undefined): number | undefined => {
+  const v = x === null || x === undefined ? undefined : versionOf(x);
+  return v === undefined || v > BigInt(Number.MAX_SAFE_INTEGER) ? undefined : Number(v);
+};
+
+/** The leader's permission as the writer states it; `undefined` when it names no leader, bound run, action or end. */
+function grantOf(w: agora.v1.TeamGrant.$Properties | null | undefined): TeamGrantV | undefined {
+  if (!w) return undefined;
+  const leader = identityOf(w.leader);
+  const boundRun = runHex(w.boundRunId);
+  const issuedAtMs = msOf(w.issuedAtMs) ?? 0;
+  const expiresAtMs = msOf(w.expiresAtMs);
+  const actions = (w.actions ?? []).filter((a) => typeof a === 'string' && a !== '');
+  if (!leader || !boundRun || !expiresAtMs || actions.length === 0) return undefined;
+  return { leader, boundRun, actions, includeSkipPermissions: !!w.includeSkipPermissions, issuedAtMs, expiresAtMs };
+}
+
+/** A permission stays only while its leader is the team's leader: a leader change or removal ends it (the writer says so too). */
+const keptGrant = (grant: TeamGrantV | undefined, members: readonly TeamMemberV[]): TeamGrantV | undefined =>
+  grant && members.some((m) => m.role === 'leader' && sameIdentity(m.identity, grant.leader)) ? grant : undefined;
+
 function addMember(members: TeamMemberV[], m: TeamMemberV): void {
   const i = members.findIndex((o) => sameIdentity(o.identity, m.identity));
   if (i >= 0) members[i] = m;
@@ -108,7 +137,8 @@ export function teamOf(w: agora.v1.ProjectTeam.$Properties): TeamV | undefined {
     const m = memberOf(row);
     if (m) addMember(members, m);
   }
-  return { projectId: w.projectId, writer: w.localBoardNodeId ?? '', version: version.toString(), members };
+  const grant = keptGrant(grantOf(w.grant), members);
+  return { projectId: w.projectId, writer: w.localBoardNodeId ?? '', version: version.toString(), members, ...(grant ? { grant } : {}) };
 }
 
 /**
@@ -148,7 +178,9 @@ export function applyTeamChanged(teams: Map<string, TeamV>, producer: string, w:
       if (m) addMember(members, m);
     }
     const single = members.filter((m) => m.role === 'leader').length <= 1;
-    teams.set(key, { projectId: w.projectId, writer, version: version.toString(), members: single ? members : [], ...(single ? {} : { stale: true }) });
+    const grant = single ? keptGrant(grantOf(w.grant), members) : undefined;
+    teams.set(key, { projectId: w.projectId, writer, version: version.toString(), members: single ? members : [], ...(single ? {} : { stale: true }),
+      ...(grant ? { grant } : {}) });
     return true;
   }
   if (heldVersion >= version) return false;
@@ -167,7 +199,9 @@ export function applyTeamChanged(teams: Map<string, TeamV>, producer: string, w:
     teams.set(key, { projectId: w.projectId, writer, version: version.toString(), members: [], stale: true });
     return true;
   }
-  teams.set(key, { projectId: w.projectId, writer, version: version.toString(), members });
+  // The permission issued or renewed at this version replaces the one held; an end, or a change of leader, ends it.
+  const grant = w.grantEnded ? undefined : keptGrant(w.grant ? grantOf(w.grant) : held?.grant, members);
+  teams.set(key, { projectId: w.projectId, writer, version: version.toString(), members, ...(grant ? { grant } : {}) });
   return true;
 }
 
