@@ -6,7 +6,6 @@
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use agora_core::AgentId;
@@ -18,10 +17,39 @@ use agora_node::uplink::{Replay, Uplink, UplinkError};
 use agora_protocol::handshake::Support;
 use agora_protocol::v1::AgentState;
 
-fn tmp(name: &str) -> PathBuf {
+/// A test's folder, removed when the test ends (before, every run left `agora-link-*` folders in the temp folder). Bind it before what is
+/// started or opened in it, so that has ended by then.
+struct Tmp(std::path::PathBuf);
+
+impl std::ops::Deref for Tmp {
+    type Target = std::path::PathBuf;
+    fn deref(&self) -> &std::path::PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Tmp {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for Tmp {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.0.as_os_str()
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tmp(name: &str) -> Tmp {
     let d = std::env::temp_dir().join(format!("agora-link-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    d
+    Tmp(d)
 }
 
 fn support() -> Support {
@@ -101,7 +129,8 @@ fn connect(
 #[test]
 fn all_events_arrive_in_order_and_the_node_trims_its_buffer() {
     let store = SqliteStore::open_in_memory().unwrap();
-    let sink = node(&tmp("all"), "n1");
+    let all_dir = tmp("all");
+    let sink = node(&all_dir, "n1");
     let total = sink.next_seq() - 1;
     assert_eq!(connect(&store, &sink, "n1", None).unwrap() as u64, total);
     assert_eq!(store.acked("n1").unwrap(), total);
@@ -113,7 +142,8 @@ fn all_events_arrive_in_order_and_the_node_trims_its_buffer() {
 #[test]
 fn a_dropped_connection_resumes_without_duplicates_or_gaps() {
     let store = SqliteStore::open_in_memory().unwrap();
-    let sink = node(&tmp("drop"), "n1");
+    let drop_dir = tmp("drop");
+    let sink = node(&drop_dir, "n1");
     let total = sink.next_seq() - 1;
     assert_eq!(connect(&store, &sink, "n1", Some(3)).unwrap(), 3);
     // More happens while disconnected: nodes keep working without the hub.
@@ -176,7 +206,8 @@ fn a_hub_restored_from_an_older_backup_gets_the_gap_replayed() {
 /// and records the lost range.
 #[test]
 fn a_node_whose_cap_dropped_unacked_events_resyncs_and_delivers_its_newer_events() {
-    let sink = Arc::new(EventSink::open_with_cap(&tmp("f080"), "n1", 1200).unwrap());
+    let f080_dir = tmp("f080");
+    let sink = Arc::new(EventSink::open_with_cap(&f080_dir, "n1", 1200).unwrap());
     for i in 0..5 {
         sink.node_resources("n1", i, i, 0);
     }
@@ -268,7 +299,9 @@ fn a_gap_answer_for_lost_events_resyncs_once_mid_session() {
 #[test]
 fn two_machines_show_up_in_one_view() {
     let store = SqliteStore::open_in_memory().unwrap();
-    let (a, b) = (node(&tmp("ma"), "laptop"), node(&tmp("mb"), "server"));
+    let ma_dir = tmp("ma");
+    let mb_dir = tmp("mb");
+    let (a, b) = (node(&ma_dir, "laptop"), node(&mb_dir, "server"));
     connect(&store, &a, "laptop", None).unwrap();
     connect(&store, &b, "server", None).unwrap();
     let (view, _) = View::rebuild(&store).unwrap();
@@ -283,7 +316,8 @@ fn two_machines_show_up_in_one_view() {
 
 #[test]
 fn messages_out_of_order_are_refused_on_the_node_side_too() {
-    let sink = node(&tmp("order"), "n1");
+    let order_dir = tmp("order");
+    let sink = node(&order_dir, "n1");
     let mut up = Uplink::new(sink, "t", &[]);
     assert_eq!(up.next_batch(1).unwrap_err(), UplinkError::OutOfOrder);
     assert_eq!(up.resume().unwrap_err(), UplinkError::OutOfOrder);
@@ -304,7 +338,7 @@ fn messages_out_of_order_are_refused_on_the_node_side_too() {
 // agent is stopped and the size cap drops that before the hub sees it, so the node resynchronizes when it comes back.
 
 mod shared_board {
-    use super::{support, tmp};
+    use super::{support, tmp, Tmp};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
@@ -420,7 +454,7 @@ mod shared_board {
 
     pub struct Scene {
         node: Option<Node>,
-        dir: PathBuf,
+        dir: Tmp,
         /// The hub, with the board in memory; the node has not reconnected since it lost events.
         pub hub: Hub,
         pub project: String,
