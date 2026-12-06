@@ -1,7 +1,8 @@
 # Settings, header and status bar: inventory and regroup (t-3703)
 
-Date: 2026-12-07. Author: blackview/agent-199, for agent-191 and the maintainer. Status: **proposal**. Docs only: nothing here changes
-the product, and nothing is built before the 0.3.58 tag. Part of the [UI polish audit](2026-12-07-ui-polish-audit.md) and its [shell
+Date: 2026-12-07. Author: blackview/agent-199, for agent-191 and the maintainer. Status: **approved by agent-191 (2026-12-07)**, in
+[ADR-0024 Amendment A](../adr/0024-simplicity-and-visual-quality.md) (Proposed). Docs only: nothing here changes the product, and
+nothing is built before the 0.3.58 tag. Part of the [UI polish audit](2026-12-07-ui-polish-audit.md) and its [shell
 mockup](../ux/mockups/2026-12-shell/index.html).
 
 The maintainer's example of what is wrong: Settings is endless. Its side menu looks like navigation, but every entry scrolls one long
@@ -18,8 +19,7 @@ line's plugin segments).
 ## 1. Inventory
 
 Kinds: **S** a setting (one value), **L** a managed list (add, change, remove), **I** information, **A** an action. Kept: **B** this
-browser, **H** your Agora (the hub), **M** the machine. "Fate" is this proposal; every removal is a proposal for agent-191 and the
-maintainer, never a security row.
+browser, **H** your Agora (the hub), **M** the machine. "Fate" is what agent-191 approved; no security row is removed.
 
 ### On the Settings page today (`#/device/<section>`)
 
@@ -36,15 +36,15 @@ maintainer, never a security row.
 | | Notifications in the background (`:39`) and Include the agent and machine name (`:43`) | S | B | off (`net/attention.ts:19`: off, generic, named) | always | Notifications | merge into one row: Off / Without names / With names |
 | Sounds (`sounds`), `components/SoundSettings.tsx:31` | Play sounds | S | B | off (`net/sounds.ts:22`) | always | Notifications | keep |
 | | When an agent finishes; When an agent needs you (each with Play) | S | B | both on | sounds on | Notifications | merge with the app's two kinds into one "Tell me when" row |
-| | Volume: Quiet / Medium / Loud | S | B | Medium | sounds on | Notifications | **remove (proposal)**: the system's volume does it |
-| | Also while this window is in front | S | B | off | sounds on | Notifications | **remove (proposal)**: the default is right for almost everyone |
+| | Volume: Quiet / Medium / Loud | S | B | Medium | sounds on | Notifications | **remove**: the system's volume does it |
+| | Also while this window is in front | S | B | off | sounds on | Notifications | **remove**: the default is right for almost everyone |
 | App notifications (`app-notifications`), `components/AppNotifySettings.tsx:25` | Show notifications; when an agent finishes, needs you | S | B | off, both kinds on (`net/desktopNotify.ts:17`) | in the desktop app | Notifications | merge: in the app, "Notifications in the background" uses the app's |
 | Passkey (`passkeys`), `DevicePage.tsx:253` | Add a passkey (with the password where needed) | A | H | none | passkeys supported | Sign-in and lock | keep |
 | Screen password (`lock`), `components/Locks.tsx` | Current, new, again; Set or Change password | A | H | none | signed in to a hub | Sign-in and lock | keep; the three fields move into a dialog behind **Set password…** / **Change password…** |
 | | Lock this window when idle: Never / 5 / 10 / 30 / 60 min (`:70`) | S | B | Never (`net/idle.ts:2`) | signed in to a hub | Sign-in and lock | keep (security) |
 | Where you're signed in (`sessions`), `components/SignedIn.tsx:73` | Each browser, Sign out; reachable from the internet | L, I | H | | signed in to a hub | Sign-in and lock | keep (security) |
 | Your other devices (`devices`), `DevicePage.tsx:269` | Each device, its trust, Remove | L | H | | another device exists | Devices and trust | keep |
-| Machines (`machines`), `DevicePage.tsx:304` | Each machine, online, build, trusts this browser | I | | | always | Devices and trust (only "which machines trust this browser") | **move**: the list is the Agents place's Machines tab |
+| Machines (`machines`), `DevicePage.tsx:304` | Each machine, online, build, trusts this browser | I | | | always | Devices and trust (only "which machines trust this browser") | **move**: the list is the Machines place |
 | Agents (`agents`), `components/AgentsSettings.tsx` | Per machine: the agents it can start, Add an agent, Install from its list | L | M | | a machine lists its kinds | Agents | keep as its own section |
 | Helper (`helper`), `components/ReadyAgentSettings.tsx:148` | Ready agents: Add, Edit, Copy, Remove, Use for Helper | L | B | the built-in Helper | always | Helpers | keep as its own section |
 | Shared with agents (`shared`), `components/SharedSettings.tsx:187` | MCP servers and skills: Add, Change, Stop sharing; the Agora guide | L | H (signed) | | owner | Shared with agents | keep as its own section |
@@ -68,7 +68,7 @@ maintainer, never a security row.
 
 Board settings (Review, notices, pick-up), a project's GitHub, its Team and **Allow the leader**, its Workspaces: the Board place,
 under the project. Plan limits per project: the Usage place (fix 2 of the audit). One machine's page (update, forget, **Allow a new
-machine to join**, its colour): the Agents place, Machines tab, main area. None of these comes into Settings.
+machine to join**, its colour): the Machines place. None of these comes into Settings.
 
 ## 2. The new sections
 
@@ -94,13 +94,13 @@ app, Passkey where the browser has none, Sign-in and lock without a hub), as tod
 
 What goes:
 
-- **Volume** and **Also while this window is in front** (proposals): the defaults (Medium, off) serve nearly everyone, and the
-  system's volume covers the rest. A person who had changed them keeps their value until the stores are merged.
+- **Volume** and **Also while this window is in front**: the defaults (Medium, off) serve nearly everyone, and the system's volume
+  covers the rest. A person who had changed them keeps their value until the stores are merged.
 - **Include the agent and machine name** as its own row: it becomes the third choice of the background notifications row. Its warning
   (names come from agents and machines, and may show on a locked screen) stays as that choice's hint.
 - **App notifications** as its own card, and the two per-kind lists (sounds, app): one **Tell me when** row for both. This merges
   `agora.sounds.v1`'s and `agora.desktop-notify.v1`'s `finished` and `needsYou`; the build keeps each store readable and writes both.
-- **Machines** as a card: the list is the Agents place's Machines tab; Settings keeps only which machines trust this browser.
+- **Machines** as a card: the list is the Machines place; Settings keeps only which machines trust this browser.
 - The title bar's theme buttons: Settings → Appearance and the palette ("Theme: …") hold them.
 
 ### Old anchors and words that name a place
@@ -135,7 +135,7 @@ header needs no drag area.
 What leaves the header, and where it goes: the agent list's show button (clicking the place's icon again folds the second area, and
 Ctrl B does), **Preview** (the agent's pane, and the palette), **Tools ▾** (the icon bar's places and the palette), **Layout ▾** (the
 Agents place's main area, where the panes are), the theme buttons (Settings → Appearance and the palette), and the Office, Settings
-and Machines icons (the icon bar; Machines is the Agents place's Machines tab).
+and Machines icons (the icon bar, where Machines is now a place of its own).
 
 The phone keeps its own header: the place's name and the search button; **Lock** is under **More**.
 
@@ -147,8 +147,8 @@ shows (agents, Needs you, unread messages, changed files, tasks in progress).
 
 Start of the line, the window's own items, never cut:
 
-1. **Machines:** "3 of 4 machines online" with a dot ("4 machines online" when all are), → the Agents place's Machines tab. The icon
-   bar counts no machines.
+1. **Machines:** "3 of 4 machines online" with a dot ("4 machines online" when all are), → the Machines place. The icon bar counts no
+   machines.
 2. **A plan near its limit**, only while an account is at 80 % or more: "team-max 84 % · resets 12:08", → Usage with that account
    chosen. The icon bar shows only a mark there.
 3. **Work in progress the person started**, one at a time with "+N" for more: installing an agent, a machine updating, a hand-on
@@ -168,4 +168,5 @@ list and changes nothing for plugins.
    and status bar to every frame, in the next browser slot after the 0.3.58 gates.
 2. Agree the file split with agent-192, who builds the shell: Settings's second area and sections can be built in files of their own
    after the tag, one section per slice.
-3. The proposals marked above (two removals, two merges) wait for agent-191's or the maintainer's word before anything is built.
+3. agent-191 approved the regroup, the removals and the merges (2026-12-07); the build waits for the maintainer's word on ADR-0024
+   Amendment A and for the 0.3.58 tag.
