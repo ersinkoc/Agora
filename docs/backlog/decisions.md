@@ -21,7 +21,10 @@ Decided 2026-12-06 (to agent-191, the maintainer: "hepsine evet"): every recomme
   structured stream and sends it on change, at most every 2 s, as an additive event and snapshot field, with its schema.
 - ADR-0117 decision 6 (signed detection-rule updates), option A: the rule list follows ADR-0142 Amendment B (sshsig with the release
   key, namespace `agora-detection-rules`). Written as [ADR-0117](../adr/0117-screen-detection-confirms-idle-keeps-blocked-and-reads-anchored-regions.md)
-  Amendment A (t-3591); the hub's offer of it (B) is its own schema step.
+  Amendment A (t-3591). Its step S4, the hub's offer of the list, is a schema step for the maintainer's yes
+  ([the text](../reviews/2026-12-06-detection-rules-hub-offer-schema-supplement.md), sha256
+  a90a1807a24f708c2f0ad15a63fec1f316fe434983ed2f3dc32dd3023fd51faa): `ReleaseEntry` detection_rules 10, detection_rules_sig 11, as
+  agent_list 8/9. Queued behind ADR-0161's and ADR-0086 E's; recommendation: yes, after S1 to S3.
 
 Waiting (2026-12-06), deferred by the maintainer ("şimdilik beklet bakalım"):
 - Replication sends only the changed rows ([the text](../reviews/2026-12-06-replica-settings-delta-schema-supplement.md), sha256
