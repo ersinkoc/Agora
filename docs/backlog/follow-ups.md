@@ -388,6 +388,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **A git the node bounds stops only `git.exe` on Windows** (white/agent-85, 2026-12-07, 0.3.58 pre-cut; agora-ac). On Windows,
+  `git::bounded`'s deadline calls `agora_platform::kill_process_tree`, which there is only `child.kill()`: `own_process_group` and
+  `try_wait_group` act on Unix alone. What git started (`git-remote-https`, a credential helper such as Git Credential Manager, `sh`,
+  `ssh`) keeps running until the node's own job object ends it, so the checkpoint fetch's "one 3 s deadline that stops the whole process
+  tree" (and the look's) holds on Windows only through that job. Not checked: whether `bounded`'s pipe readers then also wait on
+  those children. Fix: start bounded git in a job of its own (kill-on-close) and close it at the deadline. Prove it with a fake helper
+  that sleeps, under the test seam that keeps the person's config out (`checkpoint_fetch::git_in`).
+- **The checkpoint fetch should set `GCM_INTERACTIVE=never`** (after the 0.3.58 tag; agora-ac, white/agent-85, 2026-12-07). The fetch
+  keeps the person's system and global credential helpers on purpose (stored credentials for a private https remote), and already
+  passes `credential.interactive=never` and `GIT_TERMINAL_PROMPT=0`. But Git Credential Manager's own `GCM_INTERACTIVE` beats the git
+  setting, so a person who set it to `always` could see a GCM window on a 401 during a background fetch (until the deadline). Add
+  `.env("GCM_INTERACTIVE", "never")` to the fetch command, with a test under the seam.
 - **`scripts/e2e-hub-restart.mjs` is still just over its 3 s limit on WHITE (t-3387).** After t-3387 a node on the hub's machine is
   back in a median of about 2 s (it was 20-25 s), but the worst round of 8 is 3.1-3.5 s (two Chrome runs, debug build). What is
   left is the redial cycle on Windows, where a refused connection is given up only at `LOOPBACK_ATTEMPT`: `localhost` 0.5 s, the
