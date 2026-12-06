@@ -710,8 +710,10 @@ Round 4's leftovers and what its runs showed, each built and pushed on its own.
   they stay kit buttons (Gap 14) (`2026-12-06-r5-traffic-actions-dark.png`, `2026-12-06-r5-traffic-actions-light.png`).
 - **"Just now" named a state, not the work.** A row for an agent that began to work said `Working · just now`, so the feed told who
   moved but not on what; the reader had to visit each agent. A state's row now says what the agent does in it, the line its desk tag
-  says (its task, or a chat agent's last words; a terminal's screen is never read), while that state is still its own: `Working · Fix
-  the login · just now` (`model.ts` `stateDoing`). A state it has since left, and a machine not reached, say only the state, as before.
+  says (the task it took; a terminal's screen is never read), while that state is still its own: `Working · Fix the login · just now`
+  (`model.ts` `stateDoing`). A state it has since left, and a machine not reached, say only the state, as before. A working agent
+  with no task says only its state too: the window holds no words of a chat or adapter agent (a tile's `preview`, which `agentDoing`
+  would read for one, is filled only in the demo), recorded in `docs/backlog/follow-ups.md`.
   A line that wraps moves its time (`· just now`) to the next line whole. The feed sits below every request card, so the longer line
   moves none of them (T44) (`2026-12-06-r5-just-now-work-dark.png`,
   `2026-12-06-r5-just-now-work-light.png`).

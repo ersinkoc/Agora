@@ -310,7 +310,8 @@ export function checkpointNote(task: Pick<BoardTaskModel, 'checkpoint'>, max = 1
 }
 
 /** What an agent's desk label says it is doing: the task it took on the project board, else (a chat agent) the first line of what it
- *  last said. A terminal's bottom line changes with every spinner frame, so a terminal agent gets none. At most `max` characters. */
+ *  last said, where its tile holds that (only the demo's tiles do: a live window has no chat agent's words, see follow-ups). A
+ *  terminal's bottom line changes with every spinner frame, so a terminal agent gets none. At most `max` characters. */
 export function agentDoing(
   agent: Pick<OfficeAgent, 'id'>, tasks: readonly BoardTaskModel[], tile?: Pick<AgentTileModel, 'terminal' | 'preview'>, max = 44,
 ): string | undefined {
@@ -322,9 +323,9 @@ export function agentDoing(
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
 
-/** Office round 5: what a "Just now" row about an agent's state says the agent does, the line its desk tag says (its task, or an ACP
- *  agent's last words), while that state is still its own and its machine is reached. None for a state it has left, an agent that
- *  needs you (its request says what it asks) or one the plan does not place. */
+/** Office round 5: what a "Just now" row about an agent's state says the agent does, the line its desk tag says (its task; a chat
+ *  agent's words only where its tile has them, which today is the demo's alone), while that state is still its own and its machine
+ *  is reached. None for a state it has left, an agent that needs you (its request says what it asks) or one the plan does not place. */
 export function stateDoing(
   buildings: readonly OfficeBuilding[], location: OfficeSelection | undefined, state: UiState | undefined,
   tile?: Pick<AgentTileModel, 'terminal' | 'preview'>, max = 60,

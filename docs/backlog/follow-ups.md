@@ -344,6 +344,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   writer itself (agent-188's hub slice of t-2125). Its tests stop at the `team.v1` fence. When that hub slice is on main: update the
   `writer_target()` comment, and add a test in `crates/agora/tests/team_cli.rs` that runs `lead`, `role`, `unbind` and `show` against
   a disposable hub and node with the writer on.
+- **The Office cannot say what a working agent without a task does** (agent-197, Office round 5, 2026-12-06; **decision**). Its desk
+  tag, Places row and "Just now" row say the task the agent took, else only "Working". A chat or adapter agent's own words would do
+  (`office/model.ts` `agentDoing` reads them from a tile's `preview`), but a live window's tile `preview` is always empty
+  (`net/view.ts` `tiles`); only the demo fills it. The words reach a window only through one agent's chat subscription, and subscribing
+  the Office to every agent's chat is a fan-out of agents × clients (ADR-0022). A short activity line from a structured source (a tool
+  call's title or a plan step, never a screen), cut for secrets as chat items are and rate-limited, would need a new message or
+  snapshot field: an ADR first.
 
 ## Windows (**win**)
 

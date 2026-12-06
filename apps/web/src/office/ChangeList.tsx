@@ -14,7 +14,8 @@ export function changeAgo(atMs: number, now: number): string {
 
 // "Just now" (t-2535): the last few things that changed, from rows the window already holds. A task's title, an agent's name and a
 // message are untrusted text; the words for a state or a column come from Fluent. Office round 5: a state's row says what the agent does
-// in it (`doing`, the line its desk tag says, untrusted too) while that state is still its own: "Working · Fix the login · 3 min".
+// in it (`doing`, the line its desk tag says: its task; untrusted too) while that state is still its own: "Working · Fix the login ·
+// 3 min".
 export function ChangeList({ changes, names, locations, now, onVisit, doing, limit = 4 }: {
   changes: readonly OfficeChange[];
   names: ReadonlyMap<string, string>;
