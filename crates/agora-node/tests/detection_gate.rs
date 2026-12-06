@@ -143,3 +143,119 @@ fn a_flickering_screen_is_said_idle_once_under_the_gate() {
     drop(node);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// ADR-0117 decision 1, "the pacer during a pending change": a terminal nobody looks at is checked at the hidden pace (500 ms and
+/// more), but while a move to idle waits for its confirmation it is checked at the visible floor (100 ms), so it settles within about
+/// `idle_confirm_ms` plus one check, as a visible one does. Driven through `Supervisor::tick` on a clock the test sets, once the
+/// screen shows the box: at the hidden pace the confirmation would need the check at 1000 ms.
+#[test]
+fn a_hidden_terminal_is_checked_at_the_visible_floor_while_its_idle_waits() {
+    use agora_core::{AgentState, NodeId};
+    use agora_node::supervisor::{RestartPolicy, StartRequest, Supervisor, SupervisorConfig};
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    private_home::init();
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("gate-hidden-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ][..],
+    ] {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(args)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+    let script = root.join("hidden.toml");
+    std::fs::write(
+        &script,
+        "[[frame]]\ntext = \"GATE-WORKING\"\ndelay_ms = 1500\n[[frame]]\ntext = \"GATE-BOX\"\ndelay_ms = 120000\n",
+    )
+    .unwrap();
+    let launch = serde_json::to_string(&vec![
+        fake(),
+        "--script".into(),
+        script.to_string_lossy().into_owned(),
+    ])
+    .unwrap();
+    let manifest = agora_adapters::Manifest::parse(&format!(
+        "kind = \"gated\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n\
+         [detection]\nidle_confirm_ms = 600\n\
+         [[rules]]\nid = \"working\"\nstate = \"working\"\npriority = 800\nregion = \"bottom_non_empty_lines(3)\"\ncontains = \"GATE-WORKING\"\n\
+         [[rules]]\nid = \"idle\"\nstate = \"idle\"\npriority = 100\nregion = \"bottom_non_empty_lines(3)\"\ncontains = \"GATE-BOX\"\n"
+    ))
+    .unwrap();
+    let mut sup = Supervisor::new(SupervisorConfig {
+        node: NodeId::new("n"),
+        restart: RestartPolicy::default(),
+        terminal: agora_node::terminal::TerminalOptions::default(),
+        limits: NodeLimits::default(),
+    });
+    sup.register(manifest);
+    let id = sup
+        .start(
+            &StartRequest {
+                kind: "gated".into(),
+                checkout: repo.clone(),
+                worktree_root: root.join("worktrees"),
+                name: "a".into(),
+                base: None,
+            },
+            Instant::now(),
+        )
+        .unwrap();
+    sup.set_visible(&id, false);
+    let state = |sup: &Supervisor| sup.list().into_iter().find(|a| a.id == id).map(|a| a.state);
+    // Working, on the real clock and at the hidden pace.
+    let until = Instant::now() + Duration::from_secs(20);
+    while state(&sup) != Some(AgentState::Working) {
+        assert!(Instant::now() < until, "never working: {:?}", state(&sup));
+        sup.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The box, read straight from the terminal: no check runs meanwhile, so the move to idle starts at the first tick below.
+    let screen = |sup: &Supervisor| {
+        sup.terminal(&id)
+            .unwrap()
+            .inspect(|t| t.bottom_non_empty_lines(3).join("\n"))
+    };
+    while !screen(&sup).contains("GATE-BOX") {
+        assert!(Instant::now() < until, "never the box: {}", screen(&sup));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The clock starts past the next check the last tick set (at most the hidden 500 ms after it), so the first tick below checks.
+    let t0 = Instant::now() + Duration::from_millis(600);
+    let mut idle_at = None;
+    for step in 0..=20u64 {
+        sup.tick(t0 + Duration::from_millis(step * 50));
+        if state(&sup) == Some(AgentState::Idle) {
+            idle_at = Some(step * 50);
+            break;
+        }
+    }
+    let idle_at = idle_at.expect("never idle within 1000 ms of the clock");
+    assert!(
+        (600..=800).contains(&idle_at),
+        "said idle {idle_at} ms after the box was first read: checked at the hidden pace, not the floor"
+    );
+    sup.stop(&id).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}

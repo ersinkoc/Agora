@@ -274,6 +274,9 @@ The maintainer resolved these questions on 2026-11-27.
    300 and 800 ms in their manifests (the maintainer's starting values, to be confirmed by the captures). **Engine note:** the engine
    was already at 7 (ADR-0122's `shared_flag`); `[detection]` needs no `min_engine` (an older engine ignores it), and hold rules
    (step 3) will raise `ENGINE_VERSION` to 8 and need `min_engine = 8`.
+   A hidden terminal is checked at the visible floor while its move to idle waits: it is said idle 600 to 800 ms after the first idle
+   reading, where the hidden pace would wait for the check at 1000 ms
+   (`detection_gate.rs` `a_hidden_terminal_is_checked_at_the_visible_floor_while_its_idle_waits`, t-3535).
 3. Step 3: hold rules are built (2026-11-28), not yet used by a shipped manifest. `RuleState::Hold` (`ENGINE_VERSION` 8; a manifest with
    one needs `min_engine = 8`, and a hold at or above any `blocked` rule's priority refuses it; not allowed in `[[ready]]`/`[[typed]]`).
    `Detector::detect` stops at a matching hold and answers "no opinion", which is what all three call sites already do for it: the
