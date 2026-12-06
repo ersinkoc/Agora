@@ -71,4 +71,36 @@ describe('campus camera', () => {
       }
     }
   });
+
+  // t-3145: a short canvas keeps room above the buildings for their tags; the bottom keeps its margin.
+  it.each([0.45, 1.65])('keeps room on top with aspect %s', (aspect) => {
+    const base = new Box3(new Vector3(-19, -1, -24), new Vector3(19, 0, 29));
+    const tower = new Box3(new Vector3(-16, 0, -14), new Vector3(-2, 15, -3));
+    const boxes = [base, tower];
+    const center = base.clone().union(tower).getCenter(new Vector3());
+    const view = new Vector3(0.64, 1.05, 1.16).normalize();
+    const right = new Vector3(0, 1, 0).cross(view).normalize();
+    const up = new Vector3().crossVectors(view, right);
+    const half = Math.tan(35 * Math.PI / 360);
+    const [padding, roof] = [0.79, 0.55];
+    const { target, distance } = fitCampus(boxes, center, view, right, up, half * padding * aspect, half * padding, half * roof);
+    const camera = new PerspectiveCamera(35, aspect, 0.1, 750);
+    camera.position.copy(target).addScaledVector(view, distance);
+    camera.lookAt(target);
+    camera.updateMatrixWorld();
+    let [highest, lowest] = [-Infinity, Infinity];
+    for (const { min, max } of boxes) {
+      for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
+        const projected = new Vector3(x, y, z).project(camera);
+        expect(Math.abs(projected.x)).toBeLessThanOrEqual(padding + 1e-8);
+        highest = Math.max(highest, projected.y);
+        lowest = Math.min(lowest, projected.y);
+      }
+    }
+    expect(highest).toBeLessThanOrEqual(roof + 1e-8);
+    expect(lowest).toBeGreaterThanOrEqual(-padding - 1e-8);
+    // The default (no slopeTop) is the old fit, unchanged.
+    expect(fitCampus(boxes, center, view, right, up, half * padding * aspect, half * padding))
+      .toEqual(fitCampus(boxes, center, view, right, up, half * padding * aspect, half * padding, half * padding));
+  });
 });

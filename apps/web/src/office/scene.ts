@@ -26,6 +26,8 @@ import oakUrl from './assets/oak.webp';
 
 export const CAMPUS_LIMIT = 12;
 export const FLOOR_LIMIT = 4;
+// t-3145: room kept above the campus for a building's tag stack, in CSS px.
+const CAMPUS_TAG_ROOM = 96;
 export const DESK_LIMIT = 9;
 const MAX_FLIGHTS = 12;
 const FLIGHT_MS = 2200;
@@ -828,7 +830,10 @@ export class OfficeScene {
     const vertical = Math.tan(this.camera.fov * Math.PI / 360) * 0.79;
     let distance = picked ? 6.3 : 10;
     if (this.repositoryVisible && this.campusFrames.length) {
-      ({ target, distance } = fitCampus(this.campusFrames, target, view, right, up, vertical * this.camera.aspect, vertical));
+      // t-3145: the campus tags (a building's name, and over it "N need you") stand above the roofs; a short canvas keeps
+      // CAMPUS_TAG_ROOM px for them at the top, instead of letting them pile there over each other.
+      const roof = Math.tan(this.camera.fov * Math.PI / 360) * Math.max(0.4, Math.min(0.79, 1 - 2 * CAMPUS_TAG_ROOM / Math.max(1, this.height)));
+      ({ target, distance } = fitCampus(this.campusFrames, target, view, right, up, vertical * this.camera.aspect, vertical, roof));
     } else if (!picked && !this.frame.isEmpty()) {
       // Fit the architecture and labels to the actual pane, including a narrow pane beside other panels.
       for (const x of [this.frame.min.x, this.frame.max.x]) {
@@ -901,6 +906,8 @@ export class OfficeScene {
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(this.width, this.height, false);
+    // A tag may draw compact or whole at the new size (office.css, t-3145): measured again on its next frame.
+    this.labelSizes = new WeakMap();
     if (this.atHome) this.reset();
     this.invalidate();
   };

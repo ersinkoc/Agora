@@ -479,6 +479,13 @@
 
 /* What a place holds, at a glance: the state shapes and counts of its agents (needs you first), or that the machine is offline. */
 .office-tag-name { overflow: hidden; text-overflow: ellipsis; }
+/* t-3145: a narrow stage (a pane or a window of about a phone's width) draws campus tags compact, so four buildings' tags fit over
+   the campus: a building's name and its counts, without its project chips or its last-change note; "N need you" as its mark and N. */
+.office-narrow-only { display: none; }
+@container office-stage (max-width: 28rem) {
+  .office-narrow-only { display: inline; }
+  .office-wide-only, .office-building-tag .office-project-chips, .office-building-tag .office-change-note { display: none; }
+}
 .office-tally { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); font-variant-numeric: tabular-nums; }
 .office-tally .state { gap: 0.2rem; font-size: var(--text-12); font-weight: 650; }
 .office-tally .state--idle { color: var(--text-muted); }

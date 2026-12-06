@@ -59,8 +59,10 @@ export function perimeterGardens({ lots, width, courtZ }: ReturnType<typeof camp
   return plots;
 }
 
-/** Fit separate volumes so a tall building does not reserve sky over the rest of the campus. */
-export function fitCampus(boxes: readonly Box3[], center: Vector3, view: Vector3, right: Vector3, up: Vector3, slopeX: number, slopeY: number) {
+/** Fit separate volumes so a tall building does not reserve sky over the rest of the campus. `slopeTop` (default `slopeY`) bounds the
+ *  upper edge on its own: a smaller one leaves room above the buildings for their tags (t-3145: a short canvas, a narrow pane's). */
+export function fitCampus(boxes: readonly Box3[], center: Vector3, view: Vector3, right: Vector3, up: Vector3, slopeX: number, slopeY: number,
+  slopeTop = slopeY) {
   let left = -Infinity;
   let rightEdge = -Infinity;
   let bottom = -Infinity;
@@ -73,17 +75,18 @@ export function fitCampus(boxes: readonly Box3[], center: Vector3, view: Vector3
           point.set(x, y, z).sub(center);
           const depth = point.dot(view);
           const horizontal = point.dot(right) / slopeX;
-          const vertical = point.dot(up) / slopeY;
           left = Math.max(left, depth - horizontal);
           rightEdge = Math.max(rightEdge, depth + horizontal);
-          bottom = Math.max(bottom, depth - vertical);
-          top = Math.max(top, depth + vertical);
+          bottom = Math.max(bottom, depth - point.dot(up) / slopeY);
+          top = Math.max(top, depth + point.dot(up) / slopeTop);
         }
       }
     }
   }
+  // The shift along `up` that puts the highest corner on the upper bound and the lowest on the lower one (equal slopes: the midpoint).
+  const shift = (top - bottom) / (1 / slopeTop + 1 / slopeY);
   const target = center.clone()
     .addScaledVector(right, (rightEdge - left) * slopeX / 2)
-    .addScaledVector(up, (top - bottom) * slopeY / 2);
-  return { target, distance: Math.max(10, (left + rightEdge) / 2, (bottom + top) / 2) };
+    .addScaledVector(up, shift);
+  return { target, distance: Math.max(10, (left + rightEdge) / 2, top - shift / slopeTop) };
 }

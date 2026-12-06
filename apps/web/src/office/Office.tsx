@@ -52,7 +52,9 @@ function Tally({ counts, chip, words }: { counts: StateCounts; chip?: boolean; w
   return <span className="office-tally" data-words={words ? '' : undefined}>
     {parts.filter(([, count]) => count > 0).map(([state, count]) => (
       <span key={state} className={`state state--${state}`} title={t(`office-tally-${state}`, { count })}>
-        <Mark state={state} /><span aria-hidden="true">{words && state !== 'needs-you' ? t(`office-campus-${state}`, { count }) : count}</span>
+        <Mark state={state} />{words && state !== 'needs-you'
+          ? <><span className="office-wide-only" aria-hidden="true">{t(`office-campus-${state}`, { count })}</span><span className="office-narrow-only" aria-hidden="true">{count}</span></>
+          : <span aria-hidden="true">{count}</span>}
         <span className="sr-only">{t(`office-tally-${state}`, { count })}</span>
       </span>
     ))}
@@ -62,10 +64,12 @@ function Tally({ counts, chip, words }: { counts: StateCounts; chip?: boolean; w
 // "N need you" on a machine or a floor tag: its own button, so a click flies to the first such desk instead of opening the place.
 function NeedsYouChip({ point, count, onFocus }: { point: string; count: number; onFocus: () => void }) {
   if (count === 0) return null;
+  // t-3145: a narrow stage shows the mark and the count only (office.css); the words stay the button's name.
+  const words = t('office-tally-needs-you', { count });
   return <button type="button" className="office-tag office-needs-chip" data-point={point} data-sig={`needs-you:${count}`} hidden
-    title={t('state-needs-you')} onClick={onFocus}>
+    title={t('state-needs-you')} aria-label={words} onClick={onFocus}>
     <Mark state="needs-you" />
-    <span>{t('office-tally-needs-you', { count })}</span>
+    <span className="office-wide-only" aria-hidden="true">{words}</span><span className="office-narrow-only" aria-hidden="true">{count}</span>
   </button>;
 }
 
