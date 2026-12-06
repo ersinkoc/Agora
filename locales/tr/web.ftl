@@ -3273,8 +3273,11 @@ office-agent = Ajan
 office-message-empty = Burada yakın zamanda mesaj yok
 office-messages-all = Tüm mesajlar
 office-messages-here = Bu konumdakiler
-office-visit-sender = Gönderene git
-office-visit-recipient = Alıcıya git
+# Office round 5: short, so a message's actions fit one row; the label says whom it visits.
+office-visit-sender = Gönderen
+office-visit-recipient = Alıcı
+office-visit-sender-for = Gönderene git: { $name }
+office-visit-recipient-for = Alıcıya git: { $name }
 office-show-route = Rotayı göster
 office-close-route = Rotayı kapat
 office-route-caption = Mesaj rotası

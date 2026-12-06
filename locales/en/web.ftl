@@ -3390,8 +3390,11 @@ office-agent = Agent
 office-message-empty = No recent messages here
 office-messages-all = All messages
 office-messages-here = At this location
-office-visit-sender = Visit sender
-office-visit-recipient = Visit recipient
+# Office round 5: short, so a message's actions fit one row; the label says whom it visits.
+office-visit-sender = Sender
+office-visit-recipient = Recipient
+office-visit-sender-for = Visit the sender, { $name }
+office-visit-recipient-for = Visit the recipient, { $name }
 office-show-route = Show route
 office-close-route = Close route
 office-route-caption = Message route

@@ -65,8 +65,11 @@ export function Traffic({ messages, agents, routes, selection, route, changes = 
           {(event || from || to) && <div className="office-message-actions">
             {event && <button type="button" className="kit-btn kit-btn--sm" aria-pressed={selected}
               onClick={() => onRoute(selected ? undefined : event)}>{t(selected ? 'office-close-route' : 'office-show-route')}</button>}
-            {from && <button type="button" className="kit-btn kit-btn--sm" onClick={() => onVisit(from.location)}>{t('office-visit-sender')}</button>}
-            {to && <button type="button" className="kit-btn kit-btn--sm" onClick={() => onVisit(to.location)}>{t('office-visit-recipient')}</button>}
+            {/* Office round 5: short words, so a message's actions are one row in the rail; the name is in the label and the title. */}
+            {from && <button type="button" className="kit-btn kit-btn--sm" onClick={() => onVisit(from.location)}
+              aria-label={t('office-visit-sender-for', { name: visible(message.from) })} title={t('office-visit-sender-for', { name: visible(message.from) })}>{t('office-visit-sender')}</button>}
+            {to && <button type="button" className="kit-btn kit-btn--sm" onClick={() => onVisit(to.location)}
+              aria-label={t('office-visit-recipient-for', { name: visible(message.to) })} title={t('office-visit-recipient-for', { name: visible(message.to) })}>{t('office-visit-recipient')}</button>}
           </div>}
         </li>;
       })}

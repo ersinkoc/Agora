@@ -704,3 +704,7 @@ Round 4's leftovers and what its runs showed, each built and pushed on its own.
   agent whose workspace another agent of the floor shares now leaves it out (`model.ts` `sharingWorkspace`), and the floor says it once
   above its agents (`1 file changed in the workspace its agents share`); an agent in a workspace of its own (a worktree) keeps its
   count, and the close-up still says it with Open changes (`2026-12-06-r5-shared-files-light.png`, `2026-12-06-r5-shared-files-dark.png`).
+- **Traffic's buttons outweighed its messages.** Each message carried `Show route`, `Visit sender` and `Visit recipient`, which
+  wrapped to two rows in the 1440-wide rail, so three messages filled it with buttons. They read `Show route`, `Sender` and
+  `Recipient` now and fit one row; each Visit button's label and title name whom it visits (`Visit the sender, acp-chat · mint`), and
+  they stay kit buttons (Gap 14) (`2026-12-06-r5-traffic-actions-dark.png`, `2026-12-06-r5-traffic-actions-light.png`).
