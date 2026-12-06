@@ -87,11 +87,12 @@ if command -v cargo-deny >/dev/null 2>&1; then
 else
   skip deny "cargo-deny not installed"
 fi
-base=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null)
+# The latest release by version, not by ancestry: a release tag sits on its release branch, off main (t-3354).
+base=$(git tag --list 'v*' --sort=-v:refname --no-contains HEAD | sed -n 1p)
 if [ -n "$base" ]; then
   step "schema-since-$base" scripts/check-schema.sh "$base"
 else
-  skip schema "no release tag before HEAD"
+  skip schema "no release tag outside HEAD"
 fi
 
 # 4. The browser scripts of ci.yml's web job, one by one, with the binaries built as CI builds them.
