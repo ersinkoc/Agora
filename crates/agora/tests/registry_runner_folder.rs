@@ -365,5 +365,29 @@ fn a_registry_package_runner_starts_outside_the_project_and_keeps_the_owners_con
         assert_eq!(get(&confined, "listed"), "yes", "{confined:?}");
         sup.stop(&id).unwrap();
     }
+    remove_agent_temps(&dir);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Removes the private temp folder the node made for each agent that worked in a folder under `root` (`agent_temp`, in the system
+/// temp folder). The node removes one only when it removes that worktree itself, which a test that deletes its whole folder never
+/// lets it do, so every run left `agora-agent-*` folders behind. Only the folders named for this test's own worktrees are touched.
+fn remove_agent_temps(root: &Path) {
+    let mut todo = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = todo.pop() {
+        for d in [Some(dir.clone()), std::fs::canonicalize(&dir).ok()]
+            .into_iter()
+            .flatten()
+        {
+            let _ = std::fs::remove_dir_all(agora_node::sandbox::agent_temp(&d));
+        }
+        if depth == 6 {
+            continue;
+        }
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                todo.push((e.path(), depth + 1));
+            }
+        }
+    }
 }
