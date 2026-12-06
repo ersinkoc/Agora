@@ -8,7 +8,7 @@ import { ATTENTION_DWELL_MS, attentionPrefs } from '../net/attention';
 import type { ApprovalModel } from '../net/view';
 import { CampusOverview } from './CampusOverview';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
-import { askWaited, inAttentionOrder, needsWaited, OfficeAsk, withChanges, officeAskLayout, requestsByAgent } from './OfficeAsk';
+import { askWaited, firstAskedAt, inAttentionOrder, needsWaited, OfficeAsk, withChanges, officeAskLayout, requestsByAgent } from './OfficeAsk';
 import type { campusOverview } from './overview';
 
 // t-2950 (Office round 2, gap 6): a request is answered in the Office with the window's own card, through the panels' own resolve.
@@ -356,6 +356,10 @@ describe('the order and the wait of the "Needs you" rows', () => {
     expect(needsWaited(now - 30_000, now)).toBeUndefined();
     expect(needsWaited(now - 3 * 60_000, now)).toBe('3 min');
     expect(needsWaited(undefined, now)).toBeUndefined();
+  });
+  it('takes the first request\'s own time, and none when no request has one', () => {
+    expect(firstAskedAt([{ requestedAtMs: 0 }, { requestedAtMs: 5_000 }, { requestedAtMs: 3_000 }])).toBe(3_000);
+    expect(firstAskedAt([{}, { requestedAtMs: 0 }])).toBeUndefined();
   });
 });
 

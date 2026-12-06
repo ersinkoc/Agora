@@ -677,3 +677,6 @@ Round 4's leftovers and what its runs showed, each built and pushed on its own.
   (`laptop · proj · 3 min`, the close-up's time: the first request's own, else since the agent began to need you). That line is one line
   whose place shortens first, so the minutes never change a row's height and move no card (T44); a new order changes the guard's key
   (`2026-12-06-r5-needs-wait-dark.png`, `2026-12-06-r5-needs-wait-light.png`).
+- **A desk tag says how long its agent has waited too** (`Needs you · wants to run a command · 3 min`), the same time as its Campus row,
+  so a floor shows who has waited longest. The floor's Places rows leave the time out: their one line beside the state would cut what
+  the agent asks first (`2026-12-06-r5-desk-wait-dark.png`).

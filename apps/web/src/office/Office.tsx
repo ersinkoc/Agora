@@ -18,7 +18,7 @@ import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey
 import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
-import { askWaited, inAttentionOrder, needsWaited, withChanges, OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
+import { askWaited, firstAskedAt, inAttentionOrder, needsWaited, withChanges, OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
 import { Traffic } from './Traffic';
@@ -328,9 +328,13 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     if (onBreak(entry, true)) return t('office-on-break');
     return undefined;
   };
-  const doing = (entry: OfficeAgent) => {
-    // Audit round 4 Gap 17: a stalled agent's line is its task and for how long it has been idle with it.
+  // Since when an agent's requests have waited: the first one's own time when the window knows it, else when it began to need you.
+  const askedSince = (id: string) => firstAskedAt(asking.get(id) ?? []) ?? tiles.get(id)?.since;
+  const doing = (entry: OfficeAgent, waited = true) => {
+    // Audit round 4 Gap 17: a stalled agent's line is its task and for how long it has been idle with it. Office round 5: on its desk tag
+    // an agent that asks says for how long it has waited, as its Campus row does (not in Places, whose narrow line would cut what it asks).
     const what = stalled(entry, true) ? [doingNow(entry), sinceLine(entry)].filter(Boolean).join(' · ') || undefined
+      : waited && entry.state === 'needs-you' && asking.has(entry.id) ? [doingNow(entry), needsWaited(askedSince(entry.id), now)].filter(Boolean).join(' · ')
       : doingNow(entry) ?? sinceLine(entry);
     // Audit round 4 Gap 16: what the work changed, after the line: the files with changes in the agent's workspace.
     return withChanges(what, tiles.get(entry.id)?.filesChanged);
@@ -340,9 +344,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const agentAsks = agent && building?.online && agent.state === 'needs-you' ? asking.get(agent.id) : undefined;
   const agentNow = agent && building?.online && !agentAsks ? doingNow(agent, 160) : undefined;
   const stalledFor = agent && building?.online && stalled(agent, true) ? sinceLine(agent) : undefined;
-  // Since when its requests have waited: the first one's own time when the window knows it, else when the agent's needs-you state began.
-  const firstAsked = agentAsks?.reduce<number | undefined>((first, ask) => (ask.requestedAtMs && (!first || ask.requestedAtMs < first) ? ask.requestedAtMs : first), undefined);
-  const waited = agentAsks && tile?.state === 'needs-you' ? askWaited(firstAsked ?? tile.since, now) : undefined;
+  const waited = agent && agentAsks && tile?.state === 'needs-you' ? askWaited(askedSince(agent.id), now) : undefined;
   // t-3326 (gap 18): the Team chat messages it has not read yet.
   const agentUnread = agent && building ? officeUnread(tile, building.online) : 0;
   // The request open under its Campus row (t-2950).
@@ -679,11 +681,9 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
             route={route} changes={campusFeed} names={names} locations={changeLocations} now={now} sinceOf={(id) => tiles.get(id)?.since}
             ask={(agentId) => { const list = asking.get(agentId); return list ? <>{list.map(askCard)}</> : undefined; }}
             asks={(agentId) => {
-              const list = asking.get(agentId);
-              if (!list?.[0]) return undefined;
-              // How long it has waited, as its close-up says: its first request's own time, else since it began to need you.
-              const asked = list.reduce<number | undefined>((first, ask) => (ask.requestedAtMs && (!first || ask.requestedAtMs < first) ? ask.requestedAtMs : first), undefined);
-              return { words: t(`office-asks-${askKind(list[0])}`), waited: needsWaited(asked ?? tiles.get(agentId)?.since, now) };
+              const first = asking.get(agentId)?.[0];
+              // How long it has waited, as its close-up says.
+              return first && { words: t(`office-asks-${askKind(first)}`), waited: needsWaited(askedSince(agentId), now) };
             }}
             requestIds={(agentId) => asking.get(agentId)?.map((approval) => approval.id) ?? []}
             answering={answering} onAnswering={setAnswering} onHandOff={onHandOff} notice={askNotice} canAnswer={!!onResolve} footer={githubRow} onProject={(id) => {
@@ -807,7 +807,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                 <ul className="office-list">
                   {floor.agents.map((entry) => {
                     // t-3115: the same line as the agent's desk tag (what it asks, does or last said, or its break), cut to one line.
-                    const line = building.online ? doing(entry) : undefined;
+                    const line = building.online ? doing(entry, false) : undefined;
                     // Audit round 4 Gap 17: a stalled agent's row says so first (its badge still says Idle, the state it reports).
                     const what = line && stalled(entry, building.online) ? `${t('office-stalled')} · ${line}` : line;
                     return <li key={entry.id}>

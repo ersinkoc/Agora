@@ -75,6 +75,11 @@ export function inAttentionOrder<T extends { location: OfficeSelection }>(rows: 
   return rows.map((row, index) => ({ row, index })).sort((x, y) => at(x.row) - at(y.row) || x.index - y.index).map(({ row }) => row);
 }
 
+/** When the first of an agent's requests was asked, by the requests' own times; none when the window knows none of them. */
+export function firstAskedAt(requests: readonly Pick<ApprovalModel, 'requestedAtMs'>[]): number | undefined {
+  return requests.reduce<number | undefined>((first, ask) => (ask.requestedAtMs && (!first || ask.requestedAtMs < first) ? ask.requestedAtMs : first), undefined);
+}
+
 /** Office round 5: how long a "Needs you" row's agent has waited, from a minute on (`3 min`); none before, or when the time is unknown. The
  *  row draws it after what the agent asks, on one line whose words shorten first, so the minutes never move the cards under it (T44). */
 export function needsWaited(since: number | undefined, now: number): string | undefined {
