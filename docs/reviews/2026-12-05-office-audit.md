@@ -502,3 +502,111 @@ the marks while the tag has room (`2 working · 2 idle`), keeping the marks alon
 - `docs/ux/screens/office-audit/2026-12-06-r3-agent-closeup-dark.png`
 - `docs/ux/screens/office-audit/2026-12-06-r3-traffic-dark.png`
 - `docs/ux/screens/office-audit/2026-12-06-r3-building-light.png`
+
+# Round 4 (2026-12-06, after the phone pass)
+
+## R4.1 What was run
+
+- **Web:** `apps/web` at 50dc5c693 (rounds 1 to 3, t-3114's waiting time and the phone Office), built from a `git archive` export,
+  so no uncommitted work in the shared folder was in it.
+- **Binaries:** the same 0.3.56 `agora` and `agora-fake-agent` copies as rounds 2 and 3.
+- **Screens:** `scripts/screenshots-office-states.mjs` (four machines, one offline, ten agents, a project board with tasks in
+  progress) in both themes, 1440×900; and a run with real work in it: two ACP chat agents on one project that wrote three files into
+  their workspace and sent each other three mesh messages, shown in the window and in every Office zoom (Campus, the floor, the
+  close-up, Traffic). The run also asked an agent for a lease (`mcp lease_acquire`); no lease reached the window's events, so leases
+  are not ranked below (R4.4). Committed screens are 1100 px wide (`docs/ux/screens/office-audit/2026-12-06-r4-*`).
+- **The question asked:** the maintainer's wish was "the live Office much better, alive with the fleet's real work". Rounds 1 to 3
+  made it say who needs the person and let them answer; this round looks for the work itself: what the agents changed, what they hold
+  and do not move, and what waits for them.
+
+## R4.2 What round 3 fixed, as seen on screen
+
+- **Campus puts the live picture first** (Gap 11): "Needs you" with Answer, then "Just now", "Project work", "Between buildings",
+  and GitHub last; the counters are one line (`3 of 4 buildings online · 3 working · 1 idle`) (`2026-12-06-r4-campus-dark.png`).
+- **The close-up says what the agent was doing** (Gap 12): under the card, `Waiting 3 min`, the task it holds and its last message.
+  In the states fixture, which the window reads from a snapshot, the wait is blank (`2026-12-06-r4-agent-dark`, not committed): the
+  snapshot carries no time yet, the gap the state-time supplement closes (below).
+- **Places rows carry the desk tag's second line** (Gap 13): `board-keeper · slate — Add the usage chart`, `codex · mint — wants to
+  run a command`; the chip reads `On a break 4` (`2026-12-06-r4-floor-light.png`).
+- **Traffic says where a message went** (Gap 14), its badge counts only what is new, and Visit sender and Visit recipient are buttons.
+- **Tags say their counts in words** (Gap 15): `2 working · 2 idle` on a campus tag; `Labels: Busiest 4` is the capped default and
+  `All` draws every tag.
+- **A reload keeps the ages** once the state-time supplement is on main (approved 5e4663ed5; schema step reviewed, build step in
+  review): the close-up's `Waiting 3 min`, the desk tags' time and the dated "Just now" rows.
+
+The Office now shows who needs the person and what each agent is doing. What it still leaves out is what the work *produced*, work
+that has *stopped*, and what is *waiting for* an agent.
+
+## R4.3 The next five gaps, ranked
+
+### Gap 16 — The Office never shows what the work changed
+
+**Evidence.** `2026-12-06-r4-window-dark.png`: after the two agents wrote three files, every window tile says `3 files changed` and
+the agent list says `±3`. In the Office (`2026-12-06-r4-floor-messages-dark.png`, `2026-12-06-r4-agent-closeup-light.png`) the same
+agents read `Idle · on a break in the garden`, and nothing at any zoom says that their workspace holds changes: the close-up lists
+Workspace, Branch and model, Places and the tags carry the state and task. In code, `filesChanged` (`office/model.ts`, the files with
+uncommitted changes in the agent's workspace) is read by the window's pane header and tiles (`layout/builtinPanels.tsx`) and by no
+file under `office/`. **Cost.** The one fact that says the fleet did real work, and what the person may want to look at or commit,
+is in the window and absent from the view meant to show the fleet's work. **Change.** In the close-up, a line `3 files changed in
+proj` (the workspace's changes, not the agent's: two agents in one workspace show the same count) with a button that opens the
+window's Changes for that agent, as the pane header's chip does. On a floor, the desk tag's second line ends in `· 3 files`, and the
+building rail's floor rows count the floor's changed workspaces. No new data: the window already holds the count.
+
+### Gap 17 — Work that stopped looks like rest
+
+**Evidence.** `2026-12-06-r4-floor-light.png`: the board counts `In progress 2` (`Add the usage chart`, `Update the install guide`),
+and the agent holding both, `board-keeper · slate`, is `Idle`. Its tag reads `Idle · Add the usage chart`, the same grey as the
+agents on a break, and Campus's "Just now" lists both tasks as `In progress · just now` (`2026-12-06-r4-campus-dark.png`). Nothing says
+that a task in progress has nobody working on it. **Cost.** A stalled task is the second thing a person watching a fleet needs to
+see (after a request): it is work that will not finish on its own, and the Office draws it as calm. **Change.** An agent that is idle
+while it holds a task in progress gets a `Stalled` mark on its tag and its Places row (`Stalled · Add the usage chart · 12 min`, the
+time from the state-time supplement), and Campus gets a "Stalled" group under "Needs you" with Open agent. A task that stays in
+progress with no holder running counts too. It builds after the state-time build step, which gives the minutes after a reload.
+
+### Gap 18 — Mail waiting for an agent is not in the Office
+
+**Evidence.** `2026-12-06-r4-window-dark.png`: `acp-chat · amber`'s tile says `3 unread` (amber), the three mesh messages it has not
+read (ADR-0147 Amendment A). In the Office, its close-up lists those messages under "Recent messages" and its tag says `Idle`: nothing
+says it has not read them (`2026-12-06-r4-agent-closeup-light.png`). `unreadMessages` is read by `components/AgentTile.tsx` and by
+nothing under `office/`. **Cost.** "Traffic" shows mail moving between agents but not whether it arrived; an idle agent with three
+unread messages is work waiting, and the person cannot see it to wake the agent. **Change.** A `3 unread` chip on the agent's tag and
+Places row, in the window's amber and words, and a line in the close-up (`3 messages not read yet`) with the window's own way to prompt
+the agent to read its inbox where the window offers it. On Campus, the building tag counts agents with unread mail only when there are
+any.
+
+### Gap 19 — On a phone, a close-up's Answer is under the fold
+
+**Evidence.** `2026-12-06-phone-office-answer-light.png` and `-dark.png` (the phone pass, `docs/reviews/2026-12-06-office-phone-audit.md`):
+at 360×780 a close-up's Answer sits below the scene and the agent's lines; a person who opened the Office to answer has to scroll for
+it, while Campus's rows show Answer at once. **Cost.** The phone Office's one action is the one a person must look for. **Change.**
+On the phone, put the close-up's Answer (and the agent's `Waiting 3 min`) in a bar at the bottom of the screen above the dock, as the
+agent screen's own Allow and Deny bar is, while the agent asks; nothing moves on the desktop.
+
+### Gap 20 — The floor's board tag is bare marks
+
+**Evidence.** `2026-12-06-r4-floor-light.png`: the board on the wall is tagged `Project board ▪3 ▪2 ▪0 ▪1`, four coloured squares and
+numbers. Their words (`3 to do, 2 in progress, 0 in review, 1 done`) are in the tag's `aria-label` (`BoardTag`, `Office.tsx`), but on
+screen only the colour says which is which, and the Places "Project board" columns below say it in words. Gap 15 gave the campus tags
+words; this tag was left out. **Cost.** The board is where the floor's work is, and its tag needs the legend to read. **Change.** The
+same rule as Gap 15: write `3 to do · 2 in progress · 1 done` while the tag has room (leaving out a column at 0), the marks alone
+when it does not.
+
+## R4.4 Smaller things
+
+- **Leases are not seen.** An agent's `lease_acquire` in the run reached neither the window's events nor any panel, so the Office's
+  use of `BoardModel.leases` (filled from mesh leases, `net/view.ts`) could not be checked. Rerun with a lease that the hub reports
+  before ranking "who holds which files" as a gap.
+- **Machine load is not in the Office.** The window's machine rows know CPU, memory and disk; the Office draws a machine as a building
+  with no sign of load. Not ranked without a screen that shows load mattering.
+- **Two agents with one name** (R3.4) still stands: `wrongstack · rose` and `claude-code · rose` on Campus's "Needs you" rows.
+- **The message route ellipsizes the recipient** on Campus (`acp-chat · mint → acp-chat · am…`); with two agents of one kind, the
+  colour word that tells them apart is the part cut.
+
+## R4.5 Files
+
+- `docs/ux/screens/office-audit/2026-12-06-r4-campus-dark.png`
+- `docs/ux/screens/office-audit/2026-12-06-r4-floor-light.png`
+- `docs/ux/screens/office-audit/2026-12-06-r4-floor-messages-dark.png`
+- `docs/ux/screens/office-audit/2026-12-06-r4-agent-closeup-light.png`
+- `docs/ux/screens/office-audit/2026-12-06-r4-window-dark.png`
+- `docs/ux/screens/office-audit/2026-12-06-phone-office-answer-light.png`, `-dark.png` (the phone pass)
