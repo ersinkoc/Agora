@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { assignMachineColours, knownMachineIds, machineColourVar, useMachineColours, type MachineColour } from '../net/machineColour';
 import { t } from '../i18n';
 import { agentKind, endedWithError, type AgentTileModel } from '../model';
@@ -8,7 +8,8 @@ import { shownState, StateMark } from '../components/StateBadge';
 import { NoAskBadge } from '../components/NoAskBadge';
 import { FinishedMark } from '../components/FinishedMark';
 import { type Action, type Place, type Workspace as WorkspaceState, displayRoot, visiblePanes } from './engine';
-import { type Divider, type Frame, type Rect, arrange, dragDelta, dropPlace } from './geometry';
+import { type Divider, type Frame, type Rect, arrange, dragDelta } from './geometry';
+import { frameAt, movesPanes, pastThreshold, placeIn } from './paneDrag';
 import { Menu, type MenuItem } from './Menu';
 import { TabStrip } from './TabStrip';
 import { type Bindings, agentOf } from './streams';
@@ -26,7 +27,6 @@ import { visible as visibleText } from '../net/hidden';
 const BAR = 'var(--pane-bar-height, 2.25rem)';
 const SPLIT = 'var(--pane-split, 1px)';
 const AT_END = 'var(--tabs-at-end, 0)';
-const DRAG_TYPE = 'application/x-agora-pane';
 const pct = (v: number) => `${(v * 100).toFixed(4)}%`;
 const edge = (v: number) => v < 0.9999;
 // A frame's box: logical insets, so a row reads from the right in a right-to-left language. The space between frames (`--pane-split`,
@@ -106,9 +106,18 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   const panelLabel = (panel: string) => panelName(panels, panel);
   const label = (p: Pane) => { const a = agentFor(p); return visibleText(a ? (panels.get(p.panel)?.kind === 'tool' ? t('layout-tool-of', { what: panelLabel(p.panel), name: a.name }) : a.name) : followOf(p) ? t(`layout-follow-${followOf(p)}`) : panelLabel(p.panel)); };
   const [drag, setDrag] = useState<string | undefined>();
-  const dragRaf = useRef<number | undefined>(undefined);
-  useEffect(() => () => { if (dragRaf.current !== undefined) cancelAnimationFrame(dragRaf.current); }, []);
   const [drop, setDrop] = useState<{ frame: string; place: Place } | undefined>();
+  // t-3078: the press that may become a pane drag (paneDrag.ts): the pane, where it was pressed, the pointer and the element holding it.
+  const press = useRef<{ pane: string; x: number; y: number; pointer: number; el: Element; moved: boolean; unhook: () => void } | undefined>(undefined);
+  // A drag ends with a click on the element it started from (the pointer was held there): that click selects nothing.
+  const afterDrag = useRef(false);
+  const endDrag = () => {
+    const pr = press.current;
+    press.current = undefined;
+    pr?.unhook();
+    if (pr?.el.hasPointerCapture(pr.pointer)) pr.el.releasePointerCapture(pr.pointer);
+    setDrag(undefined); setDrop(undefined);
+  };
   const single = all.length === 1;
   // A window with only Home (the fleet) or nothing in it shows Home without a pane bar (the registry's `lone`); any other panel alone
   // keeps the bar the window draws.
@@ -159,20 +168,66 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     </div>
   );
 
-  const dragProps = (p: Pane) => ({
-    draggable: !narrow && !ws.zoom,
-    onDragStart: (e: DragEvent) => {
-      e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData(DRAG_TYPE, p.id);
-      e.dataTransfer.setData('text/plain', label(p));
-      // The drop targets appear after the browser has taken its drag image (changing the page inside dragstart can cancel it).
-      if (dragRaf.current !== undefined) cancelAnimationFrame(dragRaf.current);
-      dragRaf.current = requestAnimationFrame(() => { dragRaf.current = undefined; setDrag(p.id); });
+  // The drop target under (`x`, `y`) while a pane is dragged: the frame there (from the layout, never from the drop targets drawn over
+  // it, which a fast move can outrun), the pane in front there and the place the pointer means in it.
+  const targetAt = (x: number, y: number) => {
+    const el = host.current;
+    if (!el) return undefined;
+    const rtl = getComputedStyle(el).direction === 'rtl';
+    const hit = frameAt(el.getBoundingClientRect(), frames, x, y, rtl);
+    if (!hit) return undefined;
+    const f = hit.frame;
+    const strip = f.tabs ? el.querySelector(`[data-bar-frame="${CSS.escape(f.key)}"]`)?.getBoundingClientRect().height ?? 0 : 0;
+    const place = placeIn({ ...hit, tabs: f.tabs, strip, stripAtEnd: document.documentElement.dataset.tabBar === 'bottom', rtl }, x, y);
+    return { frame: f.key, target: (f.panes[f.active] as Pane).id, place };
+  };
+
+  // t-3078: a tab or a pane's name moves its pane by the pointer (press, move past a few pixels, release over a frame), not by HTML5
+  // drag and drop, which the desktop app's native drop handler stops on Windows. A mouse or a pen only; a finger scrolls the tabs.
+  const dragProps = (p: Pane) => (narrow || ws.zoom ? {} : {
+    onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
+      afterDrag.current = false;
+      if (e.button !== 0 || !movesPanes(e.pointerType)) return;
+      // Text selected on the page would start the browser's own drag of it, which cancels the pointer (pointercancel) at the first move.
+      window.getSelection()?.removeAllRanges();
+      // Escape puts a dragged pane back where it was: heard from the press on, not from the drag's next drawing, which a quick key can
+      // come before.
+      const key = (k: KeyboardEvent) => { if (k.key === 'Escape' && press.current?.moved) { k.preventDefault(); k.stopPropagation(); endDrag(); } };
+      window.addEventListener('keydown', key, true);
+      press.current?.unhook();
+      press.current = { pane: p.id, x: e.clientX, y: e.clientY, pointer: e.pointerId, el: e.currentTarget, moved: false, unhook: () => window.removeEventListener('keydown', key, true) };
+      // Held by this element until release, so the move is followed over terminals and frames too.
+      e.currentTarget.setPointerCapture(e.pointerId);
     },
-    onDragEnd: () => {
-      if (dragRaf.current !== undefined) { cancelAnimationFrame(dragRaf.current); dragRaf.current = undefined; }
-      setDrag(undefined); setDrop(undefined);
+    onPointerMove: (e: ReactPointerEvent<HTMLElement>) => {
+      const pr = press.current;
+      if (!pr || pr.pointer !== e.pointerId) return;
+      if (!pr.moved) {
+        if (!pastThreshold(pr, { x: e.clientX, y: e.clientY })) return;
+        pr.moved = true;
+        setDrag(pr.pane);
+      }
+      const hit = targetAt(e.clientX, e.clientY);
+      setDrop((cur) => (hit ? (cur?.frame === hit.frame && cur.place === hit.place ? cur : { frame: hit.frame, place: hit.place }) : undefined));
     },
+    onPointerUp: (e: ReactPointerEvent<HTMLElement>) => {
+      const pr = press.current;
+      if (!pr || pr.pointer !== e.pointerId) return;
+      if (pr.moved) {
+        afterDrag.current = true;
+        const hit = targetAt(e.clientX, e.clientY);
+        // Released on a tab: it goes in that tab's place (reordering), else where the zone says.
+        const tab = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.getAttribute('role') === 'tab' && el.id.startsWith('tab-'));
+        if (hit) dispatch({ type: 'move', pane: pr.pane, target: tab ? tab.id.slice(4) : hit.target, place: tab ? 'center' : hit.place });
+      }
+      endDrag();
+    },
+    onPointerCancel: endDrag,
+    // Never the browser's own drag (of the name's text or icon): it would cancel the pointer, and the desktop app's native drop handler
+    // takes it on Windows.
+    onDragStart: (e: ReactMouseEvent) => e.preventDefault(),
+    onLostPointerCapture: () => { if (press.current) endDrag(); },
+    onClickCapture: (e: ReactMouseEvent) => { if (afterDrag.current) { afterDrag.current = false; e.preventDefault(); e.stopPropagation(); } },
   });
 
   // The tab list of a group: arrows (mirrored right to left) and Home/End move, Delete or Backspace closes the focused tab; only the
@@ -208,7 +263,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const a = agentFor(front);
     const ring = tiled && focused ? 'shadow-[inset_0_2px_0_var(--accent)]' : a?.state === 'needs-you' ? 'shadow-[inset_0_2px_0_var(--state-needs-you)]' : '';
     return (
-      <div key={`bar:${f.key}`} style={barBox(f.rect)} className={`pane-bar flex items-stretch border-b border-panebar-line bg-panebar text-panebar-ink ${ring}`}
+      <div key={`bar:${f.key}`} data-bar-frame={f.key} style={barBox(f.rect)} className={`pane-bar flex items-stretch border-b border-panebar-line bg-panebar text-panebar-ink ${ring}`}
         onPointerDownCapture={() => dispatch({ type: 'focus', pane: front.id })}>
         {machineIds.length > 1 && a?.machineId && frameColours.get(a.machineId) &&
           <span className="pane-bar__machine" data-machine-colour={frameColours.get(a.machineId)} title={t('pane-machine-colour', { machine: a.machine })}
@@ -235,7 +290,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
             })}
           </TabStrip>
         ) : (
-          <div className="@container flex min-w-0 flex-1 cursor-grab items-center gap-2 px-3 text-[0.8125rem]" title={t('layout-drag')} data-pane-label="" {...dragProps(front)}>
+          <div className="@container flex min-w-0 flex-1 cursor-grab select-none items-center gap-2 px-3 text-[0.8125rem]" title={t('layout-drag')} data-pane-label="" {...dragProps(front)}>
             {a ? <span className="flex flex-none" title={label(front)}><AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" /></span> : <Icon name="layout" className="size-3.5 flex-none text-muted" />}
             <PaneName text={label(front)} className="font-medium" />
             {a && <AgentNumber label={numbers.get(a.id)} />}
@@ -380,32 +435,12 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   const overlays = drag ? frames.map((f) => {
     const target = f.panes[f.active] as Pane;
     const over = drop?.frame === f.key ? drop.place : undefined;
-    const where = (e: DragEvent<HTMLDivElement>): Place => {
-      const r = e.currentTarget.getBoundingClientRect();
-      // Over a group's tab strip (at the top, or at the bottom when a theme puts it there): in among its tabs.
-      const strip = e.currentTarget.firstElementChild?.getBoundingClientRect().height ?? 0;
-      const atEnd = document.documentElement.dataset.tabBar === 'bottom';
-      if (f.tabs && (atEnd ? r.bottom - e.clientY : e.clientY - r.top) < strip) return 'center';
-      const rtl = getComputedStyle(e.currentTarget).direction === 'rtl';
-      const x = (e.clientX - r.left) / Math.max(1, r.width);
-      return dropPlace(rtl ? 1 - x : x, (e.clientY - r.top) / Math.max(1, r.height));
-    };
     const zone: Record<Place, CSSProperties> = {
       center: { inset: '25%' }, start: { insetBlock: 0, insetInlineStart: 0, width: '50%' }, end: { insetBlock: 0, insetInlineEnd: 0, width: '50%' },
       top: { insetInline: 0, top: 0, height: '50%' }, bottom: { insetInline: 0, bottom: 0, height: '50%' },
     };
     return (
-      <div key={`drop:${f.key}`} style={box(f.rect)} className="z-20" data-drop={target.id}
-        onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const place = where(e); if (over !== place) setDrop({ frame: f.key, place }); }}
-        onDragLeave={() => setDrop((cur) => (cur?.frame === f.key ? undefined : cur))}
-        onDrop={(e) => {
-          e.preventDefault();
-          const id = e.dataTransfer.getData(DRAG_TYPE) || drag;
-          // Dropped on a tab: it goes in that tab's place (reordering), else where the zone says.
-          const tab = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.getAttribute('role') === 'tab' && el.id.startsWith('tab-'));
-          dispatch({ type: 'move', pane: id, target: tab ? tab.id.slice(4) : target.id, place: tab ? 'center' : where(e) });
-          setDrag(undefined); setDrop(undefined);
-        }}>
+      <div key={`drop:${f.key}`} style={box(f.rect)} className="z-20 cursor-grabbing" data-drop={target.id}>
         {f.tabs && <div aria-hidden className="pointer-events-none" style={{ height: BAR }} />}
         {over && <div aria-hidden className="pointer-events-none absolute rounded-xs border-2 border-accent bg-accent/15" style={zone[over]} />}
       </div>
