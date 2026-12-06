@@ -12,6 +12,7 @@ import { agoShort } from '../net/time';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
 import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
+import { trafficKeys, unseenCount } from './traffic';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
 import { askWaited, OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
@@ -228,6 +229,12 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
   }) : []), [building, floor, lastChanges]);
   // Campus also lists the messages, dated by themselves, so a reload keeps them (t-2949).
   const campusFeed = useMemo(() => campusChanges(changes, messages, now), [changes, messages, now]);
+  // t-3115: Traffic's badge counts only what arrived since its pane was last open (what was listed when the Office opened counts as
+  // seen), and reads 0 while the pane is open.
+  const trafficItems = useMemo(() => trafficKeys(messages, changes), [messages, changes]);
+  const [trafficSeen, setTrafficSeen] = useState(() => new Set(trafficItems));
+  useEffect(() => { if (pane === 'traffic') setTrafficSeen(new Set(trafficItems)); }, [pane, trafficItems]);
+  const trafficNew = pane === 'traffic' ? 0 : unseenCount(trafficItems, trafficSeen);
   // Desk labels: needs you first, then working, then the rest; the Labels control and the cap keep a full floor readable.
   const labelAgents = floor ? floor.agents.slice(0, DESK_LIMIT).filter((entry) => !recalling.some((cue) => cue.id === entry.id)) : [];
   const labelPlan = floor && !agent ? officeLabels(labelAgents, labelMode) : undefined;
@@ -550,7 +557,7 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
               setRouteKey(undefined);
             }}><Icon name="folder" />{t('office-places')}</button>
             <button type="button" className="kit-btn kit-btn--sm" aria-pressed={pane === 'traffic'} onClick={() => { setPane('traffic'); setRepository(undefined); setInvestigation(undefined); }}>
-              <Icon name="chat" />{t('office-activity')}{messages.length + changes.length > 0 && <span className="office-numeric">{messages.length + changes.length}</span>}
+              <Icon name="chat" />{t('office-activity')}{trafficNew > 0 && <span className="office-numeric">{trafficNew}</span>}
             </button>
           </div>
           {pane === 'github' && githubRow}
@@ -682,13 +689,18 @@ export default function Office({ state, onOpen, onResolve, whole, loadHistory, o
                 </>}
                 {floor.agents.length === 0 && <p className="office-muted">{t('office-empty-floor')}</p>}
                 <ul className="office-list">
-                  {floor.agents.map((entry) => <li key={entry.id}>
-                    <button className="office-row" type="button" aria-pressed={entry.id === agent?.id} onClick={() => selectAgent(entry.id)}>
-                      <span className="office-dot" data-state={building.online ? entry.state : 'unknown'} />
-                      <span>{visible(entry.name)}{!building.online && <small>{lastKnown(entry)}</small>}</span>
-                      <StateBadge state={building.online ? entry.state : 'unknown'} />
-                    </button>
-                  </li>)}
+                  {floor.agents.map((entry) => {
+                    // t-3115: the same line as the agent's desk tag (what it asks, does or last said, or its break), cut to one line.
+                    const what = building.online ? doing(entry) : undefined;
+                    return <li key={entry.id}>
+                      <button className="office-row" type="button" aria-pressed={entry.id === agent?.id} onClick={() => selectAgent(entry.id)}>
+                        <span className="office-dot" data-state={building.online ? entry.state : 'unknown'} />
+                        <span>{visible(entry.name)}{!building.online ? <small>{lastKnown(entry)}</small>
+                          : what && <small className="truncate" dir="auto" title={visible(what)}>{visible(what)}</small>}</span>
+                        <StateBadge state={building.online ? entry.state : 'unknown'} />
+                      </button>
+                    </li>;
+                  })}
                 </ul>
               </>}
             </section>

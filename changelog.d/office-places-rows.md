@@ -1,0 +1,1 @@
+- Office: on a floor, each agent in Places says what it is doing under its name, as its desk label does, and the number on the Traffic tab counts only what arrived since Traffic was last open (t-3115).

@@ -134,7 +134,8 @@ delivery started the trip. Select an agent there or in the scene to follow their
 Drag to look elsewhere. **Reset camera** resumes following.
 
 Use **Places** to search across the campus. Press Enter to visit the first result, or use
-**Needs you** to find agents waiting for you and **On a break** to find agents resting in the garden. Click a floor or desk in the scene to inspect
+**Needs you** to find agents waiting for you and **On a break** to find agents resting in the garden. On a floor, each agent in the
+list says what it is doing under its name, as its desk label does. Click a floor or desk in the scene to inspect
 it. The location bar returns to the floor, building, or campus. **Top view** looks straight
 down. An agent's desk shows its workspace, branch, model and current assignments when
 available. **Open project board** opens the shared board for the selected floor.
@@ -146,7 +147,8 @@ prompt. Press **Esc** while the scene is focused or use **Leave walk** to return
 overview. Walking uses deliberate input and also works when ambient motion is paused.
 
 **Traffic** shows recent messages, each headed by where it went: **In laptop** for a message that
-stayed on one machine, **laptop → Studio** for one between machines. Filter to the current location, visit either endpoint,
+stayed on one machine, **laptop → Studio** for one between machines. The number on the **Traffic** tab counts what arrived since you last opened
+it. Filter to the current location, visit either endpoint,
 or select **Show route** to trace a direct message in the scene. The trace is an inspection
 of an existing message. It does not send anything. Close the route to return to the
 previous location.
