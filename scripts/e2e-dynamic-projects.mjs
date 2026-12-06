@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { root, startStack } from './browser-harness.mjs';
+import { relaySocket, root, startStack } from './browser-harness.mjs';
 
 async function mesh(bin, env, socket) {
   const child = spawn(bin, ['mesh', 'stdio', '--socket', socket], { env, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -49,8 +49,12 @@ try {
     writeFileSync(join(path, '.agent-project.json'), JSON.stringify({ project_id: '11111111-1111-4111-8111-111111111111' }));
   }
   stack = await startStack({ binary: process.env.AGORA_TEST_BINARY, web: process.env.AGORA_TEST_WEB });
-  const argv = [join(root, 'target/debug/agora-fake-agent'), '--probe-directory', 'probe-{pid}.json'];
-  writeFileSync(join(stack.home, 'manifests/board-fixture.toml'), `kind = "board-fixture"\ndisplay_name = "Board fixture"\nversion = "1"\nmin_engine = 1\n[process]\nlaunch = ${JSON.stringify(argv)}\n`);
+  // ADR-0158: the fixture relays the test's connections to its mesh socket from inside its own tree (`--relay`, `relaySocket`); the node
+  // names that socket in the MCP file it passes by `--mcp-config`. The program's `.exe` is named, as the node checks for the file.
+  const fake = join(root, `target/debug/agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
+  const argv = [fake, '--probe-directory', 'probe-{pid}.json', '--relay'];
+  const mcp = '[mcp]\nmethod = "cli_flag"\npath = ".agora-mcp.json"\nformat = "json"\nflag = ["--mcp-config", "{config_file}"]\n';
+  writeFileSync(join(stack.home, 'manifests/board-fixture.toml'), `kind = "board-fixture"\ndisplay_name = "Board fixture"\nversion = "1"\nmin_engine = 1\n[process]\nlaunch = ${JSON.stringify(argv)}\n${mcp}`);
   // Both nodes start with the harness's unrelated project, not either newly selected folder.
   const peer = await stack.addNode({ id: 'desktop', project: stack.proj });
   const start = (run, path, flags = []) => {
@@ -61,8 +65,8 @@ try {
   const localId = start(stack.run, paths[0]);
   const peerId = start(peer.run, paths[1]);
   await stack.page.waitForFunction(() => document.querySelectorAll('aside button[aria-pressed]').length === 2);
-  clients.push(await mesh(stack.bin, stack.env, join(stack.home, 'm', `${localId}.sock`)));
-  clients.push(await mesh(stack.bin, peer.env, join(peer.home, 'm', `${peerId}.sock`)));
+  clients.push(await mesh(stack.bin, stack.env, await relaySocket(stack.home, localId)));
+  clients.push(await mesh(stack.bin, peer.env, await relaySocket(peer.home, peerId)));
   const task = await clients[0].tool('task_create', { title: 'Task made on laptop', depends_on: [] });
   const localLease = await clients[0].tool('lease_acquire', { paths: ['README.md'], ttl_s: 120 });
   assert.equal(task.failed, false); assert.equal(localLease.failed, false);
@@ -88,7 +92,7 @@ try {
   assert.equal(stillHeld.value.error.code, 'lease.held');
   const released = await clients[0].tool('lease_release', { lease_id: localLease.value.lease_id });
   assert.equal(released.failed, false, JSON.stringify(released));
-  clients.push(await mesh(stack.bin, stack.env, join(stack.home, 'm', `${newId}.sock`)));
+  clients.push(await mesh(stack.bin, stack.env, await relaySocket(stack.home, newId)));
   const newTasks = await clients[2].tool('task_list', {});
   assert.equal(newTasks.failed, false);
   assert.deepEqual(newTasks.value, []);

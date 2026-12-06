@@ -5,10 +5,10 @@
 // back the node and the window reconnect by themselves, the window is still signed in and shows what happened meanwhile.
 // The reconnect times are printed, not checked. Only shells and agora-fake-agent are used. See browser-harness.mjs for prerequisites.
 import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync } from 'node:fs';
+import { copyFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { startStack } from './browser-harness.mjs';
+import { relaySocket, startStack } from './browser-harness.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
@@ -72,12 +72,15 @@ const sent = r =>!!r && !r.hang && !r.error && !r.isError && typeof r.value?.mes
 
 let stack;
 try {
-  stack = await startStack({ hostname: 'laptop-host' });
+  // ADR-0158: the agents' mesh sockets are reached through the fake agent's relay (`meshRelay`, `relaySocket`), so the Shell kind is the
+  // fake agent there. The shell typed into during the outage is a real one, a kind of this script's own.
+  stack = await startStack({ meshRelay: true, hostname: 'laptop-host' });
   const { page, run, bin, env, home, proj, work, origin, errors } = stack;
   page.setDefaultTimeout(15000);
+  writeFileSync(join(home, 'manifests/typed-shell.toml'), 'kind = "typed-shell"\ndisplay_name = "Typed shell"\nversion = "1"\nmin_engine = 1\n[process]\nlaunch = ["sh"]\n');
   const id = out => out.match(/agent-\d+/)?.[0];
   const list = () => run(['agent', 'list']).trim().split('\n').map(line => line.split('\t'));
-  const laptop = (agent, name, args, ms) => meshCall(bin, env, join(home, 'm', `${agent}.sock`), name, args, ms);
+  const laptop = async (agent, name, args, ms) => meshCall(bin, env, await relaySocket(home, agent), name, args, ms);
 
   // A portable project on both machines, so the desktop's agent is reachable from the laptop's.
   run(['project', 'init', '--cwd', proj]);
@@ -88,12 +91,13 @@ try {
   const shell = id(run(['agent', 'start', 'shell', '--cwd', proj]));
   const chat = id(run(['agent', 'start', 'fake-adapter', '--cwd', proj]));
   const doomed = id(run(['agent', 'start', 'shell', '--cwd', proj]));
+  const typed = id(run(['agent', 'start', 'typed-shell', '--cwd', proj]));
   const remote = id(desktop.run(['agent', 'start', 'fake-adapter', '--cwd', clone]));
-  check(!!(shell && chat && doomed && remote), `four agents started: laptop/${shell}, laptop/${chat}, laptop/${doomed}, desktop/${remote}`);
+  check(!!(shell && chat && doomed && typed && remote), `five agents started: laptop/${shell}, laptop/${chat}, laptop/${doomed}, laptop/${typed}, desktop/${remote}`);
   await step('the window shows both machines', () => page.goto(`${origin}/#/`).then(() =>
     page.waitForFunction(() => document.querySelectorAll('aside section[data-machine-id]').length === 2, null, { timeout: 30000 })));
   check(sent(await laptop(shell, 'send_message', { to: chat, body: 'before, same machine' })), 'a message on the laptop is delivered before the outage');
-  const deskBodies = async () => { const r = await meshCall(bin, desktop.env, join(desktop.home, 'm', `${remote}.sock`), 'inbox', {}); return Array.isArray(r.value) ? r.value.map(m => m.body) : []; };
+  const deskBodies = async () => { const r = await meshCall(bin, desktop.env, await relaySocket(desktop.home, remote), 'inbox', {}); return Array.isArray(r.value) ? r.value.map(m => m.body) : []; };
   check(sent(await laptop(shell, 'send_message', { to: `desktop/${remote}`, body: 'before, other machine' })), 'a message to the desktop is accepted before the outage');
   let arrived = false;
   for (let i = 0; i < 20 && !arrived; i++) { await wait(500); arrived = (await deskBodies()).includes('before, other machine'); }
@@ -105,11 +109,11 @@ try {
   await step('the window says the hub cannot be reached', () => page.getByText('Cannot reach your Agora').first().waitFor({ timeout: 20000 }));
 
   // 2. The laptop on its own.
-  check(list().filter(r => r[3] === 'running').length === 3, 'the laptop still runs its three agents');
+  check(list().filter(r => r[3] === 'running').length === 4, 'the laptop still runs its four agents');
   const late = await step('an agent starts while the hub is down', async () => id(run(['agent', 'start', 'shell', '--cwd', proj])));
   check(!!late, `an agent starts while the hub is down (${late})`);
   check(await step('stop', async () => { run(['agent', 'stop', doomed]); return true; }) === true, `an agent stops while the hub is down (${doomed})`);
-  check(await step('prompt', async () => { run(['agent', 'prompt', shell, 'echo TYPED-DURING-OUTAGE']); return true; }) === true, 'a shell is typed into while the hub is down');
+  check(await step('prompt', async () => { run(['agent', 'prompt', typed, 'echo TYPED-DURING-OUTAGE']); return true; }) === true, 'a shell is typed into while the hub is down');
   check(sent(await laptop(shell, 'send_message', { to: chat, body: 'during, same machine' })), 'a message between the laptop\'s own agents is delivered while the hub is down');
   const away = await laptop(shell, 'send_message', { to: `desktop/${remote}`, body: 'during, other machine' });
   check(!away.hang && !away.error, 'a message to the desktop does not hang or fail the call while the hub is down');
@@ -124,8 +128,8 @@ try {
 
   // 3. The hub comes back on the same data and port.
   await wait(Math.max(0, Number(process.env.HUB_DOWN_MS ?? 15000) - (Date.now() - down)));
-  const sender = meshClient(bin, env, join(home, 'm', `${shell}.sock`));
-  const receiver = meshClient(bin, desktop.env, join(desktop.home, 'm', `${remote}.sock`));
+  const sender = meshClient(bin, env, await relaySocket(home, shell));
+  const receiver = meshClient(bin, desktop.env, await relaySocket(desktop.home, remote));
   await sender.tool('agents_list', {});
   await receiver.tool('agents_list', {});
   stack.startHub();
@@ -167,7 +171,7 @@ try {
     await page.getByText('Finished').first().waitFor();
   });
   await step('the shell shows what was typed during the outage', async () => {
-    await page.goto(`${origin}/#/agent/${encodeURIComponent(`laptop/${shell}`)}`);
+    await page.goto(`${origin}/#/agent/${encodeURIComponent(`laptop/${typed}`)}`);
     await page.waitForFunction(() => /TYPED-DURING-OUTAGE/.test(document.querySelector('.xterm-rows')?.textContent ?? ''), null, { timeout: 20000 });
   });
   const bodies = await deskBodies();

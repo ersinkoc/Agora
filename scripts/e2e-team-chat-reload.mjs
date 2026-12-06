@@ -5,14 +5,13 @@
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run gen && npm run build)
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-team-chat-reload.mjs
 import { spawn } from 'node:child_process';
-import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { startStack } from './browser-harness.mjs';
+import { relaySocket, startStack } from './browser-harness.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
 
-// An MCP client on an agent's mesh socket, as the agent itself would use it.
+// An MCP client on an agent's mesh socket, as the agent itself would use it: through the fake agent's relay (ADR-0158, `meshRelay`).
 function mesh(bin, env, socket) {
   const child = spawn(bin, ['mesh', 'stdio', '--socket', socket], { env, stdio: ['pipe', 'pipe', 'ignore'] });
   const pending = new Map();
@@ -41,7 +40,7 @@ function mesh(bin, env, socket) {
 const body = 'sent before the reload';
 let stack, client;
 try {
-  stack = await startStack();
+  stack = await startStack({ meshRelay: true });
   const { page, run, bin, env, home, proj, origin } = stack;
   page.setDefaultTimeout(15000);
   const id = (out) => out.match(/agent-\d+/)?.[0];
@@ -50,7 +49,7 @@ try {
   check(!!(a && b), `two agents started: ${a}, ${b}`);
   await page.goto(`${origin}/#/`);
   await page.waitForFunction(() => document.querySelectorAll('aside button[aria-pressed]').length >= 2, null, { timeout: 30000 });
-  client = mesh(bin, env, join(home, 'm', `${a}.sock`));
+  client = mesh(bin, env, await relaySocket(home, a));
   await client.init();
   const sent = await client.tool('send_message', { to: b, body });
   check(!sent.error, `the message is accepted: ${sent.value}`);

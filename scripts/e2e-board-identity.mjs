@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { startStack } from './browser-harness.mjs';
+import { relaySocket, startStack } from './browser-harness.mjs';
 
 // An MCP client attached only to a shell in this disposable stack.
 async function mesh(bin, env, socket) {
@@ -52,7 +52,7 @@ try {
     execFileSync('git', ['-C', paths[i], 'commit', '-q', '--allow-empty', '-m', 'fixture'], { env: gitEnv });
     writeFileSync(join(paths[i], '.agent-project.json'), JSON.stringify({ project_id: ids[i % 2] }));
   }
-  stack = await startStack({ projects: paths.slice(0, 2), hostname: 'Same laptop', binary: process.env.AGORA_TEST_BINARY, ...(process.env.AGORA_TEST_EMBEDDED_WEB ? { web: '' } : {}) });
+  stack = await startStack({ meshRelay: true, projects: paths.slice(0, 2), hostname: 'Same laptop', binary: process.env.AGORA_TEST_BINARY, ...(process.env.AGORA_TEST_EMBEDDED_WEB ? { web: '' } : {}) });
   const { page, run, bin, env, home, errors } = stack;
   page.setDefaultTimeout(12000);
   const peer = await stack.addNode({ id: 'desktop', hostname: 'Same laptop', project: paths[2], projects: [paths[3]] });
@@ -66,7 +66,7 @@ try {
   paths.slice(2).forEach(path => start(peer.run, path));
   // Wait for the independent node/agent facts before the first shared-board tool call.
   await page.waitForFunction(() => document.querySelectorAll('aside button[aria-pressed]').length === 4);
-  for (const id of local) clients.push(await mesh(bin, env, join(home, 'm', `${id}.sock`)));
+  for (const id of local) clients.push(await mesh(bin, env, await relaySocket(home, id)));
   for (let i = 0; i < clients.length; i++) {
     await clients[i].tool('task_create', { title: `Project ${i ? 'B' : 'A'} task`, depends_on: [] });
     await clients[i].tool('lease_acquire', { paths: [`src/${i ? 'b' : 'a'}.txt`], ttl_s: 120, reason: 'fixture' });
@@ -89,7 +89,8 @@ try {
     await cards[i].click();
     await dialog.getByText(ownTask, { exact: true }).waitFor();
     assert.equal(await dialog.getByText(`Project ${i ? 'A' : 'B'} task`, { exact: true }).count(), 0);
-    // The first tab starts with focus. ArrowRight opens Workspaces and puts focus on its tab.
+    // The first tab (Tasks) starts with focus. ArrowRight twice, past Team (ADR-0155), opens Workspaces and puts focus on its tab.
+    await page.keyboard.press('ArrowRight');
     await page.keyboard.press('ArrowRight');
     const workspaces = dialog.getByRole('tab', { name: 'Workspaces' });
     assert.equal(await workspaces.getAttribute('aria-selected'), 'true');
@@ -100,6 +101,7 @@ try {
     if (i === 1) {
       await clients[i].tool('task_create', { title: 'Second B task', depends_on: [] });
       assert.equal(await workspaces.getAttribute('aria-selected'), 'true');
+      await page.keyboard.press('ArrowLeft');
       await page.keyboard.press('ArrowLeft');
       await dialog.getByText('Second B task', { exact: true }).waitFor();
     }

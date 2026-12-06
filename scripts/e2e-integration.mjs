@@ -6,7 +6,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { startStack, root } from './browser-harness.mjs';
+import { relaySocket, startStack, root } from './browser-harness.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
@@ -42,11 +42,13 @@ function mesh(bin, env, socket) {
 }
 
 const fake = join(root, `target/debug/agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
-const acpManifest = `kind = "fake-acp"\ndisplay_name = "Fake ACP agent"\nversion = "1"\nmin_engine = 1\n[structured]\nacp = { argv = [${JSON.stringify(fake)}, "--acp"] }\n`;
+// ADR-0158: the agents' mesh sockets are reached through the fake agent's relay (`meshRelay`, `relaySocket`); the ACP agent relays the
+// socket its session names (`--relay-session`).
+const acpManifest = `kind = "fake-acp"\ndisplay_name = "Fake ACP agent"\nversion = "1"\nmin_engine = 1\n[structured]\nacp = { argv = [${JSON.stringify(fake)}, "--acp", "--relay-session"] }\n`;
 const clients = [];
 let stack;
 try {
-  stack = await startStack({ hostname: 'laptop-host' });
+  stack = await startStack({ meshRelay: true, hostname: 'laptop-host' });
   const { page, run, bin, env, home, proj, work, origin, errors } = stack;
   page.setDefaultTimeout(15000);
   writeFileSync(join(home, 'manifests/fake-acp.toml'), acpManifest);
@@ -75,7 +77,7 @@ try {
   });
 
   // 2. A helper: the shell asks for a fake-acp helper in its own folder; the user allows it in the window.
-  const ms = mesh(bin, env, join(home, 'm', `${shell}.sock`)); clients.push(ms);
+  const ms = mesh(bin, env, await relaySocket(home, shell)); clients.push(ms);
   await ms.init();
   const asked = ms.tool('agent_start', { kind: 'fake-acp', prompt: 'help with the tests' }, 120000);
   await step('the helper request is answered in the window', async () => {
@@ -107,7 +109,7 @@ try {
   check(sockets(home).includes(`${chat}.sock`), 'the adapter agent in the worktree has its mesh endpoint');
 
   // 3. Messages between machines: the laptop's shell writes to the ACP agent on the desktop, which reads it from its own inbox.
-  const md = mesh(bin, desktop.env, join(desktop.home, 'm', `${acp}.sock`)); clients.push(md);
+  const md = mesh(bin, desktop.env, await relaySocket(desktop.home, acp)); clients.push(md);
   await md.init();
   const sent = await ms.tool('send_message', { to: `desktop/${acp}`, body: 'hello from the laptop' });
   check(!sent.error, `a message to the ACP agent on the other machine is accepted: ${JSON.stringify(sent.value)}`);
@@ -124,7 +126,7 @@ try {
   // 4. The shared board: project A is on both machines, so a task made on the laptop is seen from the desktop's clone.
   const mdA = await (async () => {
     const a = id(desktop.run(['agent', 'start', 'shell', '--cwd', copyA]));
-    const c = mesh(bin, desktop.env, join(desktop.home, 'm', `${a}.sock`)); clients.push(c);
+    const c = mesh(bin, desktop.env, await relaySocket(desktop.home, a)); clients.push(c);
     await c.init();
     return c;
   })();

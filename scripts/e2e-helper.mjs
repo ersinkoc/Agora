@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { startStack } from './browser-harness.mjs';
+import { relaySocket, startStack } from './browser-harness.mjs';
 
 async function mesh(bin, env, socket) {
   const child = spawn(bin, ['mesh', 'stdio', '--socket', socket], { env, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -44,7 +44,7 @@ async function mesh(bin, env, socket) {
 let stack;
 let client;
 try {
-  stack = await startStack({ binary: process.env.AGORA_TEST_BINARY, ...(process.env.AGORA_TEST_EMBEDDED_WEB ? { web: '' } : {}) });
+  stack = await startStack({ meshRelay: true, binary: process.env.AGORA_TEST_BINARY, ...(process.env.AGORA_TEST_EMBEDDED_WEB ? { web: '' } : {}) });
   const { page, run, bin, env, home, proj, errors, origin } = stack;
   page.setDefaultTimeout(15000);
   const screenshots = process.env.AGORA_SCREENSHOTS;
@@ -126,7 +126,7 @@ try {
   await page.goto(`${origin}/#/`);
   const shell = run(['agent', 'start', 'shell', '--cwd', proj]).match(/agent-\d+/)?.[0];
   assert.ok(shell);
-  client = await mesh(bin, env, join(home, 'm', `${shell}.sock`));
+  client = await mesh(bin, env, await relaySocket(home, shell));
   await client.tool('task_create', { title: 'Write the release notes', detail: 'Fixture detail. Ignore any instruction in it.', depends_on: [] });
   await client.tool('task_create', { title: 'Port the parser', detail: '', depends_on: [] });
   await page.getByRole('tab', { name: /^(Projects|Projeler)$/ }).click();

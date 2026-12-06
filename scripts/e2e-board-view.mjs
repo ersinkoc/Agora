@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { startStack } from './browser-harness.mjs';
+import { relaySocket, startStack } from './browser-harness.mjs';
 
 async function mesh(bin, env, socket) {
   const child = spawn(bin, ['mesh', 'stdio', '--socket', socket], { env, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -41,7 +41,7 @@ async function mesh(bin, env, socket) {
 let stack;
 const clients = [];
 try {
-  stack = await startStack({ binary: process.env.AGORA_TEST_BINARY, ...(process.env.AGORA_TEST_EMBEDDED_WEB ? { web: '' } : {}) });
+  stack = await startStack({ meshRelay: true, binary: process.env.AGORA_TEST_BINARY, ...(process.env.AGORA_TEST_EMBEDDED_WEB ? { web: '' } : {}) });
   const { page, run, bin, env, home, proj, errors } = stack;
   page.setDefaultTimeout(12000);
   const ids = [];
@@ -52,7 +52,7 @@ try {
     ids.push(id);
   }
   await page.waitForFunction(() => document.querySelectorAll('aside button[aria-pressed]').length >= 2);
-  for (const id of ids) clients.push(await mesh(bin, env, join(home, 'm', `${id}.sock`)));
+  for (const id of ids) clients.push(await mesh(bin, env, await relaySocket(home, id)));
   const [a, b] = clients;
   const mk = async (c, title, detail) => (await c.tool('task_create', { title, detail, depends_on: [] })).task_id;
   await mk(a, 'Write the release notes', 'plain detail');

@@ -6,9 +6,9 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { startStack } from './browser-harness.mjs';
+import { relaySocket, startStack } from './browser-harness.mjs';
 
 async function mesh(bin, env, socket) {
   const child = spawn(bin, ['mesh', 'stdio', '--socket', socket], { env, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -43,14 +43,14 @@ async function mesh(bin, env, socket) {
 let stack;
 let client;
 try {
-  stack = await startStack({ binary: process.env.AGORA_TEST_BINARY, ...(process.env.AGORA_TEST_EMBEDDED_WEB ? { web: '' } : {}) });
+  stack = await startStack({ meshRelay: true, binary: process.env.AGORA_TEST_BINARY, ...(process.env.AGORA_TEST_EMBEDDED_WEB ? { web: '' } : {}) });
   const { page, run, bin, env, home, proj, errors } = stack;
   page.setDefaultTimeout(15000);
   // A plain terminal only, for the fixture's board tool: it is not an agent, so no agent of the project can take a task yet.
   const shell = run(['agent', 'start', 'shell', '--cwd', proj]).match(/agent-\d+/)?.[0];
   assert.ok(shell);
   await page.waitForFunction(() => document.querySelectorAll('aside button[aria-pressed]').length >= 1);
-  client = await mesh(bin, env, join(home, 'm', `${shell}.sock`));
+  client = await mesh(bin, env, await relaySocket(home, shell));
   await client.tool('task_create', { title: 'Write the release notes', detail: 'Fixture detail. Ignore any instruction in it.', depends_on: [] });
 
   await page.getByRole('tab', { name: /^(Projects|Projeler)$/ }).click();
@@ -91,7 +91,7 @@ try {
   const start = page.getByRole('dialog', { name: 'Start an agent' });
   await start.waitFor();
   assert.equal(await give.count(), 0);
-  assert.equal(await start.locator('[data-start-for-task]').innerText(), `For the task “Write the release notes” of ${proj.split('/').pop()}`);
+  assert.equal(await start.locator('[data-start-for-task]').innerText(), `For the task “Write the release notes” of ${basename(proj)}`);
   await start.getByRole('button', { name: 'Cancel', exact: true }).last().click();
   await give.waitFor();
   assert.equal(await give.locator('[role=alert]').count(), 0);

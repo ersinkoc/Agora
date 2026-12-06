@@ -11,7 +11,7 @@
 // offered (it needs a second enrollment code).
 import { spawn, execFileSync } from 'node:child_process';
 import { connect, createServer } from 'node:net';
-import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -19,6 +19,19 @@ import { fileURLToPath } from 'node:url';
 
 // `fileURLToPath`, not `.pathname`: on Windows the latter is `/D:/...`, which `resolve` turns into `D:\D:\...`.
 export const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+// ADR-0158: only an agent's own processes speak on its mesh socket (`<home>/m/<agent>.sock`). With `startStack({ meshRelay: true })`
+// the fake agent carries a test's connections from inside the agent's tree, on `<home>/r/<agent>.sock`: a test runs
+// `agora mesh stdio --socket <that path>` as before (the bridge is the binary, which speaks the node's local sockets on every system).
+// Resolves to the path once the fake agent listens there (the bridge gives up at once when nothing does), or throws after 15 s.
+export async function relaySocket(home, agent) {
+  const path = join(home, 'r', `${agent}.sock`);
+  for (let i = 0; i < 150; i++) {
+    if (existsSync(path)) return path;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`no relay socket for ${agent} at ${path}: was the stack started with meshRelay?`);
+}
 
 // The explorer, the tab bar and the empty view each have a "Start an agent" button (#332), some only an icon with a label
 // and not all of them shown at once; any visible one opens the same window.
@@ -56,7 +69,7 @@ const stopChild = (c) => new Promise((resolve) => {
   c.kill();
 });
 
-export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine' } = {}) {
+export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine', meshRelay = false } = {}) {
   const bin = binary ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
   const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
@@ -101,12 +114,19 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
   };
   try {
     mkdirSync(join(home, 'manifests'), { recursive: true });
-    writeFileSync(join(home, 'manifests/shell.toml'), `kind = "shell"\ndisplay_name = "Shell"\nversion = "1"\nmin_engine = 1\n[process]\nlaunch = ${JSON.stringify(shellLaunch)}\n`);
+    // `meshRelay`: the Shell kind is the fake agent, which says `up` and waits, and relays each connection to its relay socket
+    // (`relaySocket`) to its mesh socket, which the node names in the MCP file it passes by `--mcp-config` (kept in the node's own folder,
+    // never in the project).
+    const upScript = join(work, 'up.toml');
+    if (meshRelay) writeFileSync(upScript, '[[frame]]\ntext = "up\\n"\ndelay_ms = 600000\n');
+    const shellArgv = meshRelay ? [fake, '--script', upScript, '--relay'] : shellLaunch;
+    const shellMcp = meshRelay ? '[mcp]\nmethod = "cli_flag"\npath = ".agora-mcp.json"\nformat = "json"\nflag = ["--mcp-config", "{config_file}"]\n' : '';
+    writeFileSync(join(home, 'manifests/shell.toml'), `kind = "shell"\ndisplay_name = "Shell"\nversion = "1"\nmin_engine = 1\n[process]\nlaunch = ${JSON.stringify(shellArgv)}\n${shellMcp}`);
     if (nodePolicy) {
       mkdirSync(join(home, 'data'), { recursive: true });
       writeFileSync(join(home, 'data/policy'), nodePolicy);
     }
-    writeFileSync(join(home, 'manifests/fake.toml'), `kind = "fake-adapter"\ndisplay_name = "Fake chat agent"\nversion = "1"\nmin_engine = 1\n[adapter]\ncommand = [${JSON.stringify(fake)}, "--adapter"]\n`);
+    writeFileSync(join(home, 'manifests/fake.toml'), `kind = "fake-adapter"\ndisplay_name = "Fake chat agent"\nversion = "1"\nmin_engine = 1\n[adapter]\ncommand = [${JSON.stringify(fake)}, "--adapter"${meshRelay ? ', "--relay-session"' : ''}]\n`);
     mkdirSync(proj);
     for (const a of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'init']]) execFileSync('git', ['-C', proj, ...a], { env });
     // The hub can be stopped and started again on the same data and port (outage scripts); `close` stops whichever runs.

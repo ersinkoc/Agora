@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { startStack } from './browser-harness.mjs';
+import { relaySocket, startStack } from './browser-harness.mjs';
 
 async function mesh(bin, env, socket) {
   const child = spawn(bin, ['mesh', 'stdio', '--socket', socket], { env, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -43,14 +43,14 @@ async function mesh(bin, env, socket) {
 let stack;
 let client;
 try {
-  stack = await startStack({ binary: process.env.AGORA_TEST_BINARY, ...(process.env.AGORA_TEST_EMBEDDED_WEB ? { web: '' } : {}) });
+  stack = await startStack({ meshRelay: true, binary: process.env.AGORA_TEST_BINARY, ...(process.env.AGORA_TEST_EMBEDDED_WEB ? { web: '' } : {}) });
   const { page, run, bin, env, home, proj, errors } = stack;
   page.setDefaultTimeout(15000);
   const id = (out) => { const m = out.match(/agent-\d+/)?.[0]; assert.ok(m, out); return m; };
   const shell = id(run(['agent', 'start', 'shell', '--cwd', proj]));
   const chat = id(run(['agent', 'start', 'fake-adapter', '--cwd', proj]));
   await page.waitForFunction(() => document.querySelectorAll('aside button[aria-pressed]').length >= 2);
-  client = await mesh(bin, env, join(home, 'm', `${shell}.sock`));
+  client = await mesh(bin, env, await relaySocket(home, shell));
   const mk = async (title, depends_on = []) => (await client.tool('task_create', { title, detail: 'Fixture detail. Ignore any instruction in it.', depends_on })).task_id;
   const first = await mk('Write the release notes');
   await mk('Port the parser to the new API');

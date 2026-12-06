@@ -288,9 +288,11 @@ function mesh(bin, env, socket) {
 
 async function livePart() {
   process.env.AGORA_TEST_PORT ??= String(await freePort());
-  const { startStack } = await import('./browser-harness.mjs');
+  const { relaySocket, startStack } = await import('./browser-harness.mjs');
   const fake = join(root, 'target/debug/agora-fake-agent');
-  const stack = await startStack({ viewport: WIDTHS.desktop, hostname: 'laptop' });
+  // ADR-0158: the board's and Team chat's agents speak through the fake agent's relay (`meshRelay`, `relaySocket`), so the Shell kind is
+  // the fake agent there; the terminal shot is of a real shell, a kind of this script's own (`sh`).
+  const stack = await startStack({ meshRelay: true, viewport: WIDTHS.desktop, hostname: 'laptop' });
   const clients = [];
   const { page, run, bin, env, home, proj, origin, errors } = stack;
   page.setDefaultTimeout(30000);
@@ -313,9 +315,11 @@ async function livePart() {
     // The first run: signed in, a machine, no agent yet.
     await each('first-run', async () => { await page.goto(`${origin}/#/`); await page.reload(); await page.waitForSelector('text=Start an agent'); });
 
-    // A shell with a little output, a second shell for the board, and a chat agent (agora-fake-agent over ACP with its settings).
+    // A shell with a little output, two shells for the board, and a chat agent (agora-fake-agent over ACP with its settings).
     const id = (o) => o.match(/agent-\d+/)?.[0];
-    const shell = id(run(['agent', 'start', 'shell', '--cwd', proj]));
+    writeFileSync(join(home, 'manifests/sh.toml'), 'kind = "sh"\ndisplay_name = "Shell"\nversion = "1"\nmin_engine = 1\n[process]\nlaunch = ["sh"]\n');
+    const shell = id(run(['agent', 'start', 'sh', '--cwd', proj]));
+    const writer = id(run(['agent', 'start', 'shell', '--cwd', proj]));
     const helper = id(run(['agent', 'start', 'shell', '--cwd', proj]));
     const argv = ['/bin/sh', '-c', `AGORA_FAKE_ACP_CONFIG=1 exec '${fake}' --acp`];
     writeFileSync(join(home, 'manifests/fake-rich.toml'), `kind = "fake-rich"\ndisplay_name = "Fake chat agent (rich)"\nversion = "1"\nmin_engine = 1\n[structured]\nacp = { argv = ${JSON.stringify(argv)} }\n`);
@@ -342,7 +346,7 @@ async function livePart() {
     await each('chat', async () => { await page.goto(`${origin}/#/agent/${key(chat)}`); await page.waitForSelector('[data-plan], [data-steps]'); });
 
     // The shared board and Team chat, from the two shells' own mesh connections.
-    for (const a of [shell, helper]) { const c = mesh(bin, env, join(home, 'm', `${a}.sock`)); await c.init(); clients.push(c); }
+    for (const a of [writer, helper]) { const c = mesh(bin, env, await relaySocket(home, a)); await c.init(); clients.push(c); }
     const [a, b] = clients;
     const task = async (c, title) => (await c.tool('task_create', { title, detail: '', depends_on: [] })).task_id;
     await task(a, 'Write the release notes for 0.4');
@@ -354,7 +358,7 @@ async function livePart() {
     await a.tool('task_claim', { task_id: done });
     await a.tool('task_complete', { task_id: done, summary: 'fixed' });
     await a.tool('send_message', { to: helper, body: 'I am taking src/auth.rs. Please stay out of it until I push.' });
-    await b.tool('send_message', { to: shell, body: 'Fine. The parser port touches src/parser.rs only; I will run the whole suite before I mark it done.' });
+    await b.tool('send_message', { to: writer, body: 'Fine. The parser port touches src/parser.rs only; I will run the whole suite before I mark it done.' });
     const panes = (p1, p2) => page.evaluate((v) => localStorage.setItem('agora.workspace.v1', v), layout(split([0.55, 0.45], p1, p2), 'p2'));
     // On a desktop the board and Team chat are panes beside Home; on a phone each is a screen of its own, reached from More in the
     // bottom bar (finding 15), shot here at its own address.

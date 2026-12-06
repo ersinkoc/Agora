@@ -6,7 +6,7 @@ import { cpSync } from 'node:fs';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { startStack } from './browser-harness.mjs';
+import { relaySocket, startStack } from './browser-harness.mjs';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -76,7 +76,8 @@ let stack;
 let receiver;
 const clients = [];
 try {
-  stack = await startStack({ binary: process.env.AGORA_TEST_BINARY });
+  // ADR-0158: the fake agents' mesh sockets are reached through their relay (`meshRelay`, `relaySocket`).
+  stack = await startStack({ meshRelay: true, binary: process.env.AGORA_TEST_BINARY });
   const { page, run, bin, env, addNode, home, work, proj, origin, stopHub, startHub, errors } = stack;
   page.setDefaultTimeout(25_000);
 
@@ -92,8 +93,8 @@ try {
   };
   const from = launch(run, proj);
   const to = launch(receiver.run, copy);
-  clients.push(await mesh(bin, env, join(home, 'm', `${from}.sock`)));
-  clients.push(await mesh(bin, receiver.env, join(receiver.home, 'm', `${to}.sock`)));
+  clients.push(await mesh(bin, env, await relaySocket(home, from)));
+  clients.push(await mesh(bin, receiver.env, await relaySocket(receiver.home, to)));
   const [giver, recipient] = clients;
 
   const title = 'Verify the durable task handoff';
