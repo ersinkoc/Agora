@@ -76,6 +76,11 @@ plus the theme editor as a phone screen).
 Settings page on demo data at `#/gallery/settings`, both themes, desktop and phone; the theme packs' three dialogs, `pack-*`, on a desktop). They are the contract for how the shared components look: a pull request that changes them updates the
 images with `--update`, and the diff shows in review.
 
+The rule (2026-12-06): the baselines are made and compared only in the pinned container (`scripts/visual/Dockerfile`: its fonts,
+fontconfig and Chromium; every page in the UTC zone and en-US), through `node scripts/visual-regression-docker.mjs` (`--update` to
+rewrite them). CI and `scripts/local-ci.sh` run the same container, so no machine's own fonts make a difference; never rewrite them with
+the script run directly. It needs Docker, on Linux or macOS.
+
 `grant-dark.png` and `grant-light.png` show the permission window a machine's `signed_commands` policy triggers (ADR-0041).
 - `adr59-start-dont-ask-confirm-{dark,light}.png`, `adr59-start-dont-ask-chosen-{dark,light}.png`: ADR-0059 start window, "Don't ask" asked about (Keep asking is the main button) and chosen; `adr59-no-ask-badge-tiles-{dark,light}.png`: the "Does not ask" badge on an agent's tile (gallery).
 

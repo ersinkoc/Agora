@@ -263,14 +263,14 @@ jobs:
       - name: With six panes in a 1200 x 800 window a chat's message box stays inside its pane
         run: node scripts/e2e-pane-composer.mjs
         timeout-minutes: 5
-      # The baselines come from the baseline machine's Chromium and fonts (blackview, the script's header): this runner's fonts differ, so
-      # every screen differs here. The gate is scripts/local-ci.sh on the baseline machine; here it only reports, with the differences
-      # kept as an artifact to look at.
-      - name: Screens against their baselines, informational here (the gate is local-ci on the baseline machine; scripts/visual-regression.mjs)
+      # The screens are compared in the pinned container the baselines are made in (scripts/visual/Dockerfile: its fonts, fontconfig and
+      # Chromium), so a difference here is a difference: this runner's own fonts made every screen differ by 0.5-10.6 %. Informational
+      # for its first by-hand run (t-3145); it becomes the gate once a run here has matched every screen.
+      - name: Screens against their baselines in the pinned container, informational for its first run (scripts/visual-regression-docker.mjs)
         id: visual
         continue-on-error: true
-        run: node scripts/visual-regression.mjs
-        timeout-minutes: 10
+        run: node scripts/visual-regression-docker.mjs
+        timeout-minutes: 20
       - name: Keep the visual differences
         if: always() && steps.visual.outcome == 'failure'
         uses: actions/upload-artifact@v4

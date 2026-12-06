@@ -1,12 +1,15 @@
 // Visual regression: the component gallery, Home (the demo window's fleet console), the window with one empty pane, a plugin's panel, the theme packs' dialogs, the sign-in page and the Settings page on demo data (#/gallery/settings), in both themes on a desktop and a phone viewport, compared with
 // the committed baselines in apps/web/visual/. A pull request that changes how a screen looks updates them on purpose.
 //
-//   cd apps/web && npm ci && npm run build
-//   PW_DIR=<dir with node_modules/playwright-core> node scripts/visual-regression.mjs            # compare, exit 1 on a difference
-//   PW_DIR=... node scripts/visual-regression.mjs --update                                       # rewrite the baselines
+// Run it through scripts/visual-regression-docker.mjs, which compares and rewrites in the pinned container (scripts/visual/Dockerfile):
+// a screen's pixels follow the fonts and the Chromium build, so the baselines are made and checked in that one setup, here and in CI.
 //
-// Differences are written to apps/web/visual/diff/ (ignored by git). Baselines come from headless Chromium on Linux with the
-// system font stack, so they are compared on that setup; another OS or font set will differ and should rewrite its own.
+//   cd apps/web && npm ci && npm run build
+//   node scripts/visual-regression-docker.mjs            # compare, exit 1 on a difference
+//   node scripts/visual-regression-docker.mjs --update   # rewrite the baselines
+//
+// Differences are written to apps/web/visual/diff/ (ignored by git). Run directly (PW_DIR=<dir with node_modules/playwright-core>), it
+// uses this machine's fonts and Chromium, which differ from the container's anywhere but by chance.
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -168,7 +171,8 @@ for (const p of pages) {
     if (p.only && p.only !== vname) continue;
     for (const scheme of ['dark', 'light']) {
       const name = `${p.name}-${vname}-${scheme}`;
-      const ctx = await browser.newContext({ viewport, colorScheme: scheme, reducedMotion: 'reduce', locale: 'en-US', ...p.context });
+      // The zone too: a page writes times in the browser's own (the gallery's "Resets … (GMT+2)" was the baseline machine's).
+      const ctx = await browser.newContext({ viewport, colorScheme: scheme, reducedMotion: 'reduce', locale: 'en-US', timezoneId: 'UTC', ...p.context });
       if (p.quiet) await ctx.addInitScript(() => { try { localStorage.setItem('agora.attention.mode', 'off'); } catch { /* captured as it is */ } });
       if (p.storage) await ctx.addInitScript((kv) => { try { for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v); } catch { /* captured as it is */ } }, p.storage);
       const page = await ctx.newPage();
