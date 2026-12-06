@@ -1,5 +1,5 @@
 # 0160. A confined agent starts without forking the node
-Status: Proposed
+Status: Accepted (option (c), the re-exec step `agora start-step`; the maintainer, 2026-12-06, to agent-191: "ADR-0160 da senin dediğin gibi olsun"). Option (a), the holder, stays a separate later decision.
 Date: 2026-12-06
 
 Proposed 2026-12-06 by agent-188 for card t-3314 (agent-191: "write the ADR-sized design you identified as a Proposed ADR: confined

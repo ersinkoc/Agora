@@ -7,13 +7,8 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
-- **[ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md): a confined agent starts without forking the
-  node** (t-3314, agent-188; t-2936's leftover). A confined start forks the node, and the child holds every descriptor of it until its
-  `exec`: 3.6 ms median, 7.1 p99 at today's node size, against 0.15 ms for a start with no step. Options: (a) the holder starts confined
-  agents (they then outlive the node); (b) a start helper bound to the node; (c) a re-exec step, `agora start-step`, started with
-  `posix_spawn` and handed the plan and descriptors on a socketpair (window 0.15 ms); (d) `posix_spawn` attributes (no Landlock);
-  (e) a `CLONE_VM` child in the node (unsafe); (f) nothing (confinement is off by default). Recommendation: (c), with (a) left as a
-  separate later decision. Unblocks: the follow-up "A confined start forks the whole node".
+Decided 2026-12-06 (to agent-191, "ADR-0160 da senin dediğin gibi olsun"): [ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md)
+option (c), a confined agent starts through the re-exec step `agora start-step`; option (a), the holder, is a separate later decision.
 Decided 2026-12-06 (to agent-191, the maintainer: "önerileri onaylıyorum"): every recommendation listed, as recommended.
 [ADR-0155](../adr/0155-project-leaders-roles-and-presets.md) slice 2 schema supplement (t-2128,
 [the text](../reviews/2026-12-06-t2128-schema-supplement.md), sha256 d233fa6c20e379878a46ad429d8cf1c935fe5b09327f66b491b7485deef6aa8f);
