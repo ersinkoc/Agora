@@ -100,6 +100,20 @@ impl Hub {
                         self.remember_task_notice_parent(verified);
                     }
                 }
+                // ADR-0155 (t-2931 slice 3c): the facts after which a run may have ended, and whose.
+                let run_fact: Option<(String, Option<String>)> = match &event.body {
+                    Some(Body::AgentStarted(a)) => {
+                        Some((event.producer_id.clone(), Some(a.agent_id.clone())))
+                    }
+                    Some(Body::AgentExited(a)) => {
+                        Some((event.producer_id.clone(), Some(a.agent_id.clone())))
+                    }
+                    Some(Body::AgentInterrupted(a)) => {
+                        Some((event.producer_id.clone(), Some(a.agent_id.clone())))
+                    }
+                    Some(Body::NodeOnline(_)) => Some((event.producer_id.clone(), None)),
+                    _ => None,
+                };
                 // ADR-0155 (the slice 2a-2 supplement's second line): a node's full statement that changed the hub's copy of a team is
                 // stated again by the hub, as its own, for the windows that understand it (`send_window_event`).
                 let team_before = match &event.body {
@@ -140,6 +154,10 @@ impl Hub {
                             }
                         }
                     }
+                }
+                // ADR-0155 (t-2931 slice 3c): a run that ended unbinds its role on a shared board's team.
+                if let Some((node, agent)) = run_fact.as_ref() {
+                    self.sweep_shared_runs(g, node, agent.as_deref(), at_ms);
                 }
                 if let Some((who, action, node, outcome, at_ms)) = audit {
                     let _ = crate::audit::Audit::new(self.store())

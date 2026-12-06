@@ -1,0 +1,278 @@
+//! ADR-0155 (t-2931 slice 3b): the hub writes the team of a project its shared board writes.
+//!
+//! The owner's `TeamRoleSet` and `TeamUnbind` for such a project are answered here instead of being forwarded to a machine (which
+//! refuses a shared project). The hub proves what the machine's ledger and supervisor prove for a node-local board from its own
+//! view: the named agent is the one its machine announced under that first run (`AgentStarted.first_run_id`, from that machine's
+//! authenticated connection only) and works in the project, and a bound run is the agent's live run. The change follows the same
+//! rules (`agora_mesh::broker::team`), is stored with the board and the hub's statement of it in one transaction, and only then
+//! answered.
+
+use agora_core::team::{AgentIdentity, Role, TeamError};
+use agora_core::{AgentId, NodeId, RunId};
+use agora_mesh::broker::team::{self as writer, ProvenRun, TeamRefusal};
+use agora_protocol::v1::{self, command_request::Command as C, CommandRequest};
+use agora_protocol::{Error, ErrorCode};
+
+use super::*;
+
+fn invalid(field: &str) -> Error {
+    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
+}
+
+/// The refusal as the window words it: which field of the command was wrong (the table the node uses for a local board).
+fn refusal(unbind: bool, refusal: TeamRefusal) -> Error {
+    let error = match refusal {
+        TeamRefusal::RunUnproven => return invalid("expected_run_id"),
+        TeamRefusal::Team(e) => e,
+    };
+    match error {
+        TeamError::StaleVersion { .. } | TeamError::VersionExhausted => invalid("team_version"),
+        TeamError::LeaderNeedsRun | TeamError::RunBoundElsewhere => invalid("expected_run_id"),
+        TeamError::NoRole | TeamError::NotBound if unbind => invalid("expected_bound_run_id"),
+        TeamError::NoRole
+        | TeamError::NotBound
+        | TeamError::InvalidChange
+        | TeamError::Unchanged
+        | TeamError::Inconsistent => invalid("change"),
+    }
+}
+
+fn role_of(value: i32) -> Option<Role> {
+    match v1::TeamRole::try_from(value).ok()? {
+        v1::TeamRole::Leader => Some(Role::Leader),
+        v1::TeamRole::Developer => Some(Role::Developer),
+        v1::TeamRole::Reviewer => Some(Role::Reviewer),
+        v1::TeamRole::Communications => Some(Role::Communications),
+        v1::TeamRole::BoardKeeper => Some(Role::BoardKeeper),
+        v1::TeamRole::Unspecified => None,
+    }
+}
+
+fn run_of(bytes: &[u8]) -> Option<RunId> {
+    Some(RunId::new(bytes.try_into().ok()?))
+}
+
+/// What the owner asks, checked for its shape.
+enum Ask {
+    Set {
+        role: Option<Role>,
+        run: Option<RunId>,
+    },
+    Unbind {
+        bound: RunId,
+    },
+}
+
+impl Hub {
+    /// `req`'s answer when it is a team command for a project this hub's shared board writes (one loaded, or stored), `None`
+    /// otherwise (it goes to the agent's machine, `dispatch::team_target`).
+    pub(crate) fn shared_team_command(
+        &self,
+        req: &CommandRequest,
+        now_ms: u64,
+    ) -> Option<Result<v1::ProjectTeam, Error>> {
+        let (project_id, expected, agent) = match req.command.as_ref()? {
+            C::TeamRoleSet(c) => (&c.project_id, c.expected_team_version, c.agent.as_ref()),
+            C::TeamUnbind(c) => (&c.project_id, c.expected_team_version, c.agent.as_ref()),
+            _ => return None,
+        };
+        let project = agora_core::fold_project_id(project_id).into_owned();
+        if project.is_empty() {
+            return None;
+        }
+        let mut g = self.lock();
+        let stored = self
+            .store
+            .setting(&format!("board.{project}"))
+            .ok()
+            .flatten()
+            .is_some();
+        if !self.boards.has(&project) && !stored {
+            return None;
+        }
+        let ask = match req.command.as_ref()? {
+            C::TeamRoleSet(c) => {
+                use v1::team_role_set::Change;
+                let run = match c.expected_run_id.len() {
+                    0 => None,
+                    _ => match run_of(&c.expected_run_id) {
+                        Some(run) => Some(run),
+                        None => return Some(Err(invalid("expected_run_id"))),
+                    },
+                };
+                match c.change {
+                    Some(Change::Role(r)) => match role_of(r) {
+                        Some(role) => Ask::Set {
+                            role: Some(role),
+                            run,
+                        },
+                        None => return Some(Err(invalid("change"))),
+                    },
+                    Some(Change::Clear(true)) if run.is_none() => Ask::Set {
+                        role: None,
+                        run: None,
+                    },
+                    Some(Change::Clear(true)) => return Some(Err(invalid("expected_run_id"))),
+                    _ => return Some(Err(invalid("change"))),
+                }
+            }
+            C::TeamUnbind(c) => match run_of(&c.expected_bound_run_id) {
+                Some(bound) => Ask::Unbind { bound },
+                None => return Some(Err(invalid("expected_bound_run_id"))),
+            },
+            _ => return None,
+        };
+        Some(self.shared_team_locked(&mut g, &project, project_id, expected, agent, ask, now_ms))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn shared_team_locked(
+        &self,
+        g: &mut Inner,
+        project: &str,
+        spelled: &str,
+        expected: u64,
+        agent: Option<&v1::TeamAgentIdentity>,
+        ask: Ask,
+        now_ms: u64,
+    ) -> Result<v1::ProjectTeam, Error> {
+        let unavailable = || Error::new(ErrorCode::BoardUnavailable).with("project_id", project);
+        if self.superseded().is_some() {
+            return Err(unavailable());
+        }
+        let wire = agent.ok_or_else(|| invalid("agent"))?;
+        if wire.node_id.is_empty()
+            || wire.agent_id.is_empty()
+            || !crate::projection::plain_agent_id(&wire.agent_id)
+        {
+            return Err(invalid("agent"));
+        }
+        let first = run_of(&wire.first_run_id).ok_or_else(|| invalid("first_run_id"))?;
+        // The agent as its own machine announced it: the view's key names the machine, never the command's word alone.
+        let key = crate::projection::qualified(&wire.node_id, &wire.agent_id);
+        let (first_run, running, live_run) = g
+            .view
+            .agents
+            .get(&key)
+            .filter(|a| {
+                a.node_id == wire.node_id && agora_core::same_project(&a.project_id, project)
+            })
+            .map(|a| (a.first_run, a.running, a.run_id))
+            .ok_or_else(|| invalid("agent"))?;
+        if first_run != Some(*first.as_bytes()) {
+            return Err(invalid("first_run_id"));
+        }
+        let identity = AgentIdentity {
+            node: NodeId::new(wire.node_id.as_str()),
+            agent: AgentId::new(wire.agent_id.as_str()),
+            first_run: first,
+        };
+        // A run binds only as the agent's live run.
+        let live = |run: RunId| running && live_run == Some(*run.as_bytes());
+        let proven = match &ask {
+            Ask::Set { run: Some(run), .. } if !live(*run) => {
+                return Err(invalid("expected_run_id"))
+            }
+            Ask::Set { run: Some(run), .. } => Some(ProvenRun {
+                identity: identity.clone(),
+                run: *run,
+            }),
+            _ => None,
+        };
+        let (key, notices) = self.restore_board(g, project, now_ms)?;
+        for notice in &notices {
+            crate::server::board_notice(self, notice);
+        }
+        if self.boards.joining(project, now_ms) {
+            return Err(Error::new(ErrorCode::TeamJoining).with("project_id", project));
+        }
+        let unbind = matches!(ask, Ask::Unbind { .. });
+        let checkpoint = self.boards.checkpoint(project);
+        let (before, after) = self
+            .boards
+            .change_team(project, |team| match &ask {
+                Ask::Set { role, .. } => {
+                    writer::set_role(team, expected, &identity, *role, proven.as_ref())
+                }
+                Ask::Unbind { bound } => writer::unbind(team, expected, &identity, bound),
+            })
+            .map_err(|e| refusal(unbind, e))?;
+        let statement = crate::board::teams::delta(project, &before, &after);
+        if let Err(e) = self.store_board(
+            g,
+            project,
+            &key,
+            vec![Body::TeamChanged(statement)],
+            (&[], None),
+            now_ms,
+        ) {
+            self.boards.restore(project, checkpoint);
+            crate::log_line!("team: shared board {project} not stored: {e:?}");
+            return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
+        }
+        Ok(crate::board::teams::project_team(spelled, &after))
+    }
+
+    /// ADR-0155 (t-2931 slice 3c): after a live fact of `node` (an agent's start, exit or interruption, or the machine starting again,
+    /// `agent` `None`), each binding on a shared board's team of that machine (and agent) whose run is no longer its live run is
+    /// cleared at the next version, stored with the hub's statement of it. Only on a live fact: a rebuild or a standby's replay
+    /// folds the statements already in the log and makes none. `run_ended` applies only while the binding still names that run.
+    pub(super) fn sweep_shared_runs(
+        &self,
+        g: &mut Inner,
+        node: &str,
+        agent: Option<&str>,
+        now_ms: u64,
+    ) {
+        // A hub that stepped down writes no board (as the other board writers); a skipped binding is unbound at a later fact.
+        if self.superseded().is_some() {
+            return;
+        }
+        let mut ended = Vec::new();
+        for project in self.boards.loaded_projects() {
+            // A board being joined takes its team at the join's version: nothing is written under it now.
+            if self.boards.joining(&project, now_ms) {
+                continue;
+            }
+            for (identity, member) in self.boards.team(&project).members() {
+                let Some(run) = member.binding else { continue };
+                if identity.node.as_str() != node
+                    || agent.is_some_and(|a| a != identity.agent.as_str())
+                {
+                    continue;
+                }
+                let key = crate::projection::qualified(node, identity.agent.as_str());
+                // A run the machine kept through its own restart (named in its `NodeOnline`, its `AgentStarted` still to come)
+                // counts as live: that start, or the agent's exit, decides it.
+                let live = g.view.agents.get(&key).is_some_and(|a| {
+                    a.run_id == Some(*run.as_bytes()) && (a.running || a.awaiting_restart_start)
+                });
+                if !live {
+                    ended.push((project.clone(), identity.clone(), run));
+                }
+            }
+        }
+        for (project, identity, run) in ended {
+            let checkpoint = self.boards.checkpoint(&project);
+            let Ok((before, after)) = self.boards.change_team(&project, |team| {
+                writer::run_ended(team, &identity, &run).ok_or(())
+            }) else {
+                continue;
+            };
+            let statement = crate::board::teams::delta(&project, &before, &after);
+            if let Err(e) = self.store_board(
+                g,
+                &project,
+                &format!("board.{project}"),
+                vec![Body::TeamChanged(statement)],
+                (&[], None),
+                now_ms,
+            ) {
+                self.boards.restore(&project, checkpoint);
+                crate::log_line!(
+                    "team: shared board {project} not stored after a run ended: {e:?}"
+                );
+            }
+        }
+    }
+}

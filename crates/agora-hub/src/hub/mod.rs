@@ -33,6 +33,7 @@ mod project_quota;
 mod stream;
 mod task_history;
 mod tasks;
+mod teams;
 
 /// Events a subscriber may have queued before it is considered too slow and dropped.
 pub const SUBSCRIBER_BUFFER: usize = 1024;

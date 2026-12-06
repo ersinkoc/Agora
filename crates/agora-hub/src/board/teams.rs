@@ -101,6 +101,101 @@ pub(crate) fn merged_team(boards: &[Value]) -> (Option<Value>, Vec<u64>) {
     (kept, teams.map(|(version, _)| version).collect())
 }
 
+fn wire_identity(identity: &AgentIdentity) -> agora_protocol::v1::TeamAgentIdentity {
+    agora_protocol::v1::TeamAgentIdentity {
+        node_id: identity.node.as_str().to_string(),
+        agent_id: identity.agent.as_str().to_string(),
+        first_run_id: identity.first_run.as_bytes().to_vec(),
+    }
+}
+
+fn wire_role(role: Role) -> agora_protocol::v1::TeamRole {
+    use agora_protocol::v1::TeamRole as W;
+    match role {
+        Role::Leader => W::Leader,
+        Role::Developer => W::Developer,
+        Role::Reviewer => W::Reviewer,
+        Role::Communications => W::Communications,
+        Role::BoardKeeper => W::BoardKeeper,
+    }
+}
+
+fn wire_member(identity: &AgentIdentity, member: &TeamMember) -> agora_protocol::v1::TeamMember {
+    agora_protocol::v1::TeamMember {
+        agent: Some(wire_identity(identity)),
+        role: wire_role(member.role) as i32,
+        bound_run_id: member
+            .binding
+            .map(|r| r.as_bytes().to_vec())
+            .unwrap_or_default(),
+    }
+}
+
+/// ADR-0155 (t-2931 slice 3b): a shared board's team as the protocol carries it (`CommandOk.team`, `Snapshot.team`): no writer.
+pub(crate) fn project_team(project: &str, team: &TeamState) -> agora_protocol::v1::ProjectTeam {
+    agora_protocol::v1::ProjectTeam {
+        project_id: project.to_string(),
+        local_board_node_id: String::new(),
+        team_version: team.version(),
+        members: team.members().map(|(i, m)| wire_member(i, m)).collect(),
+    }
+}
+
+/// ADR-0155 (t-2931 slice 3b): the hub's statement of a change to a shared board's team: the delta from `before` to `after` at
+/// `after`'s version (members new or changed, identities gone), no writer.
+pub(crate) fn delta(
+    project: &str,
+    before: &TeamState,
+    after: &TeamState,
+) -> agora_protocol::v1::TeamChanged {
+    agora_protocol::v1::TeamChanged {
+        project_id: project.to_string(),
+        local_board_node_id: String::new(),
+        team_version: after.version(),
+        upserted: after
+            .members()
+            .filter(|(i, m)| before.member(i) != Some(*m))
+            .map(|(i, m)| wire_member(i, m))
+            .collect(),
+        removed: before
+            .members()
+            .filter(|(i, _)| after.member(i).is_none())
+            .map(|(i, _)| wire_identity(i))
+            .collect(),
+        ..Default::default()
+    }
+}
+
+impl super::Boards {
+    /// ADR-0155 (t-2931 slice 3b): `change` on `project`'s team on this board, put in place when it spends a version; the team before
+    /// and after it. The caller stores the board, and puts its checkpoint back if that fails.
+    pub(crate) fn change_team<E>(
+        &self,
+        project: &str,
+        change: impl FnOnce(&mut TeamState) -> Result<agora_core::team::TeamApplied, E>,
+    ) -> Result<(TeamState, TeamState), E> {
+        let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let mesh = boards.entry(project.to_owned()).or_insert_with(|| {
+            agora_mesh::broker::Mesh::new(agora_mesh::broker::Limits::default())
+        });
+        let before = mesh.team(project);
+        let mut after = before.clone();
+        change(&mut after)?;
+        mesh.install_team(project, after.clone());
+        Ok((before, after))
+    }
+
+    /// `project`'s team on this board now.
+    pub(crate) fn team(&self, project: &str) -> TeamState {
+        self.by_project
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .map(|mesh| mesh.team(project))
+            .unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

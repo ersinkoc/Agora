@@ -405,21 +405,22 @@ fn fitted_window_snapshot(
                 running: a.running,
                 // ADR-0155 (field 60): its role in its project's team, matched on its first run (the owner's view) or else the
                 // live run bound to the role; unspecified without one, or where the window does not see that team.
-                team_role: view
-                    .teams
-                    .get(&(
-                        a.node_id.clone(),
-                        agora_core::fold_project_id(&a.project_id).into_owned(),
-                    ))
-                    .and_then(|team| {
-                        team.member_of(
-                            &a.node_id,
-                            id.split_once('/').map_or(id.as_str(), |(_, agent)| agent),
-                            a.first_run,
-                            a.run_id.filter(|_| a.running),
-                        )
-                    })
-                    .unwrap_or(v1::TeamRole::Unspecified as i32),
+                team_role: {
+                    let project = agora_core::fold_project_id(&a.project_id).into_owned();
+                    // Its machine's board's team, or else the hub's shared board's (no writer, t-2931).
+                    view.teams
+                        .get(&(a.node_id.clone(), project.clone()))
+                        .or_else(|| view.teams.get(&(String::new(), project)))
+                }
+                .and_then(|team| {
+                    team.member_of(
+                        &a.node_id,
+                        id.split_once('/').map_or(id.as_str(), |(_, agent)| agent),
+                        a.first_run,
+                        a.run_id.filter(|_| a.running),
+                    )
+                })
+                .unwrap_or(v1::TeamRole::Unspecified as i32),
                 // ADR-0155 (field 61): the identity a team names, the owner's only (a scoped window's view never holds it:
                 // `Scope::filter_view`).
                 first_run_id: if owner {

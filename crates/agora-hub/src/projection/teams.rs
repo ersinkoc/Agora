@@ -77,11 +77,14 @@ impl TeamView {
     }
 }
 
+/// `writer` empty: the hub's shared board, whose members may be on any machine (t-2931 slice 3c).
 fn identity(writer: &str, wire: Option<&TeamAgentIdentity>) -> Option<Identity> {
     let wire = wire?;
     let first: [u8; 16] = wire.first_run_id.as_slice().try_into().ok()?;
-    (wire.node_id == writer && super::plain_agent_id(&wire.agent_id))
-        .then(|| (wire.node_id.clone(), wire.agent_id.clone(), first))
+    (!wire.node_id.is_empty()
+        && (writer.is_empty() || wire.node_id == writer)
+        && super::plain_agent_id(&wire.agent_id))
+    .then(|| (wire.node_id.clone(), wire.agent_id.clone(), first))
 }
 
 fn member(writer: &str, wire: &TeamMember) -> Option<(Identity, Row)> {
@@ -156,8 +159,12 @@ fn next(writer: &str, held: Option<&TeamView>, change: &TeamChanged) -> Option<T
     Some(team)
 }
 
-/// Takes `change` from `writer` (the session checked that it names its producer as the writer) into the view's teams.
-pub(super) fn apply(view: &mut View, writer: &str, change: &TeamChanged) {
+/// Takes `change` from `producer` into the view's teams: a node's statement of its own board's team (the session checked that it
+/// names its producer as the writer), or the hub's statement of its shared board's team (no writer; t-2931 slice 3c). The hub's
+/// restatement of a node's team names that node and is not taken (the hub is never a writer).
+pub(super) fn apply(view: &mut View, producer: &str, change: &TeamChanged) {
+    let shared = producer == crate::ca::RESERVED_HUB_ID && change.local_board_node_id.is_empty();
+    let writer = if shared { "" } else { producer };
     if change.local_board_node_id != writer || change.project_id.is_empty() {
         return;
     }
@@ -328,5 +335,32 @@ mod tests {
         assert!(valid_team_change("n1", &second));
         apply(&mut v, "n1", &second);
         assert_eq!(team(&v), Some((1, vec!["a".into()])));
+    }
+
+    /// t-2931 slice 3c: the hub's statement of its shared board's team (no writer) is kept under no writer, with members of any
+    /// machine; a node cannot state one, and the hub's restatement of a node's team is not taken.
+    #[test]
+    fn the_hubs_statement_of_a_shared_team_is_kept_without_a_writer() {
+        let mut v = View::default();
+        let shared = |version: u64, upserted: Vec<TeamMember>| TeamChanged {
+            local_board_node_id: String::new(),
+            ..change(version, false, upserted, vec![])
+        };
+        let members = vec![
+            row("n1", "a", 1, TeamRole::Leader, &[]),
+            row("n2", "b", 2, TeamRole::Reviewer, &[]),
+        ];
+        apply(&mut v, "n1", &shared(1, members.clone()));
+        assert!(v.teams.is_empty(), "a node states no shared team");
+        apply(
+            &mut v,
+            crate::ca::RESERVED_HUB_ID,
+            &change(1, true, members.clone(), vec![]),
+        );
+        assert!(v.teams.is_empty(), "the hub's restatement of n1's team");
+        apply(&mut v, crate::ca::RESERVED_HUB_ID, &shared(1, members));
+        let t = v.teams.get(&(String::new(), "p".to_string())).unwrap();
+        assert_eq!((t.version, t.members.len()), (1, 2));
+        assert_eq!(t.wire("", "p").local_board_node_id, "");
     }
 }

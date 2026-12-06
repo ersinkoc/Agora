@@ -522,6 +522,185 @@ mod hub_tests {
         assert_eq!(queue.drafts[1].input.as_ref().unwrap().text, text);
     }
 
+    /// ADR-0155 (t-2931 slices 3b, 3c): the hub writes the team of a project its shared board writes. The named agent must be the one
+    /// its machine announced under that first run, in that project, and a bound run its live run; the change is stored with the board
+    /// and stated by the hub (no writer), so the view and the snapshot hold it. When the bound run ends the hub unbinds it at the
+    /// next version, once: a hub opened again on the same store states nothing more. A project the hub's board does not write is
+    /// left to the agent's machine.
+    #[test]
+    fn the_hub_writes_a_shared_projects_team_and_unbinds_a_run_that_ended() {
+        use agora_protocol::v1 as v;
+        let dir = std::env::temp_dir().join(format!("hub-shared-team-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hub.db");
+        let support = support();
+        let now = crate::server::now_ms() + crate::board::JOIN_WAIT_MS + 100;
+        let event = |node: &str, seq, body| {
+            Event {
+                producer_id: node.into(),
+                seq,
+                at_ms: seq,
+                body: Some(body),
+            }
+            .encode_to_vec()
+        };
+        let checkout = |node: &str| {
+            Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                checkout_id: "c".into(),
+                node_id: node.into(),
+                project_id: "p".into(),
+                path: "/project".into(),
+            })
+        };
+        let team_changes = |hub: &Hub| {
+            hub.store()
+                .events_after(0, 1000)
+                .unwrap()
+                .iter()
+                .filter(|row| {
+                    matches!(
+                        Event::decode(row.payload.as_slice()).unwrap().body,
+                        Some(Body::TeamChanged(_))
+                    )
+                })
+                .count()
+        };
+        {
+            let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+            let (mut n1, mut n2) = (
+                open_session(&hub, &support, "n1"),
+                open_session(&hub, &support, "n2"),
+            );
+            hub.ingest(&mut n1, &online("n1", 1)).unwrap();
+            hub.ingest(&mut n1, &event("n1", 2, checkout("n1")))
+                .unwrap();
+            hub.ingest(&mut n2, &online("n2", 1)).unwrap();
+            hub.ingest(&mut n2, &event("n2", 2, checkout("n2")))
+                .unwrap();
+            let mut started = Event::decode(agent("n2", 3, "lead").as_slice()).unwrap();
+            if let Some(Body::AgentStarted(a)) = &mut started.body {
+                a.first_run_id = vec![1; 16];
+                a.run_id = vec![2; 16];
+            }
+            hub.ingest(&mut n2, &started.encode_to_vec()).unwrap();
+            let list = v::BoardCall {
+                from_agent: "lead".into(),
+                project_id: "p".into(),
+                tool: "task_list".into(),
+                arguments_json: "{}".into(),
+                ..Default::default()
+            };
+            let _ = hub.board_call("n2", &list, now);
+            assert!(hub.boards.has("p"), "the shared board");
+            let who = |first: u8| v::TeamAgentIdentity {
+                node_id: "n2".into(),
+                agent_id: "lead".into(),
+                first_run_id: vec![first; 16],
+            };
+            let set = |project: &str, first: u8, run: u8| v::CommandRequest {
+                command: Some(v::command_request::Command::TeamRoleSet(v::TeamRoleSet {
+                    project_id: project.into(),
+                    expected_team_version: 0,
+                    agent: Some(who(first)),
+                    expected_run_id: vec![run; 16],
+                    change: Some(v::team_role_set::Change::Role(v::TeamRole::Leader as i32)),
+                })),
+                ..Default::default()
+            };
+            let field = |r: Option<Result<v::ProjectTeam, agora_protocol::Error>>| {
+                let e = r.expect("the hub answers").expect_err("refused");
+                match e.params.get("field") {
+                    Some(agora_protocol::ParamValue::Str(f)) => f.clone(),
+                    _ => panic!("{e:?}"),
+                }
+            };
+            assert!(
+                hub.shared_team_command(&set("q", 1, 2), now).is_none(),
+                "not the hub's board"
+            );
+            assert_eq!(
+                field(hub.shared_team_command(&set("p", 9, 2), now)),
+                "first_run_id"
+            );
+            assert_eq!(
+                field(hub.shared_team_command(&set("p", 1, 3), now)),
+                "expected_run_id"
+            );
+            let mut stranger = set("p", 1, 2);
+            if let Some(v::command_request::Command::TeamRoleSet(c)) = &mut stranger.command {
+                c.agent.as_mut().unwrap().node_id = "n1".into();
+            }
+            assert_eq!(field(hub.shared_team_command(&stranger, now)), "agent");
+            assert_eq!(team_changes(&hub), 0, "a refusal states nothing");
+            let team = hub
+                .shared_team_command(&set("p", 1, 2), now)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (team.team_version, team.local_board_node_id.as_str()),
+                (1, "")
+            );
+            assert_eq!(team.members[0].bound_run_id, vec![2; 16]);
+            let (view, pos) = hub.view();
+            let held = view
+                .teams
+                .get(&(String::new(), "p".to_string()))
+                .expect("the hub's copy");
+            assert_eq!(held.version, 1);
+            let snapshot = crate::server::snapshot_of(&view, pos);
+            assert_eq!(snapshot.team.len(), 1);
+            let lead = snapshot
+                .agents
+                .iter()
+                .find(|a| a.agent_id == "n2/lead")
+                .unwrap();
+            assert_eq!(lead.team_role(), v::TeamRole::Leader);
+            // The machine starts again keeping the agent (its `NodeOnline` names the run, its `AgentStarted` takes it up): the binding
+            // stays.
+            let mut kept = Event::decode(online("n2", 4).as_slice()).unwrap();
+            if let Some(Body::NodeOnline(o)) = &mut kept.body {
+                o.retained_agent_runs = vec![v::RetainedAgentRun {
+                    agent_id: "lead".into(),
+                    run_id: vec![2; 16],
+                }];
+            }
+            hub.ingest(&mut n2, &kept.encode_to_vec()).unwrap();
+            assert_eq!(
+                hub.boards.team("p").version(),
+                1,
+                "a kept run is not unbound"
+            );
+            let mut taken_up = started.clone();
+            taken_up.seq = 5;
+            if let Some(Body::AgentStarted(a)) = &mut taken_up.body {
+                a.same_process = true;
+            }
+            hub.ingest(&mut n2, &taken_up.encode_to_vec()).unwrap();
+            assert_eq!(hub.boards.team("p").version(), 1);
+            // It starts again without the agent: the run ended, the role stays, unbound, at the next version.
+            hub.ingest(&mut n2, &online("n2", 6)).unwrap();
+            let held = hub.boards.team("p");
+            assert_eq!(held.version(), 2);
+            assert!(held
+                .members()
+                .all(|(_, m)| m.binding.is_none() && m.role == agora_core::team::Role::Leader));
+            assert_eq!(
+                hub.view().0.teams[&(String::new(), "p".to_string())].version,
+                2
+            );
+            assert_eq!(team_changes(&hub), 2);
+        }
+        // Opened again on the same store: the statements in the log carry the team, and nothing new is stated.
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        assert_eq!(
+            hub.view().0.teams[&(String::new(), "p".to_string())].version,
+            2
+        );
+        assert_eq!(team_changes(&hub), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn ingest_updates_the_view_and_the_log_together() {
         let (hub, sup) = (hub(), support());

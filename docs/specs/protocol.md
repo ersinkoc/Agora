@@ -2917,7 +2917,7 @@ for a board that reads, or a project with no saved board, it is `board.recover_n
 
 A node offers `team.v1` while its mesh writes its node-local boards' teams, and the hub agrees on it and offers it to every window
 (t-2125 slice 2b-3b); a machine or hub of an older release omits it, and a team command to it is refused with
-`protocol.capability_missing` for `team.v1`. The hub's own writer for a project its shared board writes comes with slice 3.
+`protocol.capability_missing` for `team.v1`. The hub itself writes the team of a project its shared board writes (t-2931, below).
 
 `team.v1` identifies the team protocol. The board writer is authoritative for the project team. `local_board_node_id` is the
 writer of a local board and is empty for a shared board. A team command comes from an authenticated owner session. Assigning a
@@ -2939,7 +2939,20 @@ Routing (t-2125 slice 2b-1): the hub sends `TeamRoleSet` and `TeamUnbind` to the
 `target_node` is filled with that machine; another `target_node` is refused with `protocol.invalid_message` (`field = agent`), and so
 is an identity whose machine is not the writer of a node-local board of that project the hub has seen (an agent that moved). A
 machine that has not agreed `team.v1` gets nothing: `protocol.capability_missing` for `team.v1`. The node refuses a project the
-hub's shared board writes (`field = project_id`) until the hub writes that team itself.
+hub's shared board writes (`field = project_id`): the hub answers those itself.
+
+The hub's shared board's team (t-2931, ADR-0155 slice 3): the owner's `TeamRoleSet` and `TeamUnbind` for a project the hub's
+board writes (one loaded, or stored under `board.<project>`) are answered by the hub and never forwarded. The hub proves from its
+view what a machine proves from its ledger: the named agent is the one its machine (`agent.node_id`, the view's own key) announced
+under that 16-byte first run (`AgentStarted.first_run_id`, from that machine's authenticated connection) and works in that project
+(else `field = agent`, or `first_run_id` for another first run); a bound run is the agent's live run (else `expected_run_id`). The
+change follows the same rules and refusals as on a node, `team.joining` while the board is being joined; it is stored with the board
+and the hub's statement of it (`TeamChanged`, producer `hub`, `local_board_node_id` empty) in one transaction before
+`CommandOk.team` (no writer) answers. The stored board keeps the team (`team`: version and members), which a hub of an older release
+ignores (it keeps the board and loses the team). When the hub sees a bound run end (the agent's exit, interruption or next start, or
+its machine starting again), it unbinds that role at the next version with its own statement, on live events only: a rebuild of the
+view or a standby replaying the log states nothing new. The hub's copy fills `Snapshot.team` (no writer) and `team_role` for the
+windows that see that shared board (a scoped window: with `Subscribe.scoped_shared_boards`, a project it holds).
 
 `CommandOk.team` (86) returns the updated `ProjectTeam`. `Event.team_changed` (125) carries the same project and board scope,
 the new version, and all member updates and removals from the transaction. Clients apply that delta together. It records the

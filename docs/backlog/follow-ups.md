@@ -366,6 +366,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   not name the guide's text it expects, and starting from one does not check that the shared `agora-mesh` is that text. Today the Team
   tab says when the shared guide is another release's. Build it together with owner-made presets (ADR-0122 share items), which ADR-0155
   defers.
+- **ADR-0155 slice 3: a shared board's changed agent is not told yet** (t-2931, agora-ac's note on the plan, 2026-12-06). On a
+  node-local board the writer tells each agent whose role or binding changed with the fixed team notice (decision 6); on the hub's
+  shared board (slice 3b) the hub writes the team but sends no notice. Reuse the board's existing notice path to `node/agent`
+  (`crate::board::Notice`, as `task_moved` does) with the fixed team text, to the changed identities whose first run the hub's view
+  still shows.
+- **ADR-0155 slice 3: a stored shared board's team is swept only once the board is loaded** (t-2931 slice 3c, 2026-12-06). The hub
+  unbinds a run that ended on live facts for the boards it holds in memory; a board kept only in the store keeps a binding to an ended
+  run until it is loaded and the agent's next fact comes. Sweep a board's team against the view when `restore_board` loads it.
 - **`agora team`: the end-to-end test against the real writer** (t-2158, d29032ff8, 2026-12-05). The CLI sends TeamRoleSet and
   TeamUnbind with an empty target node (`writer_target()` in `crates/agora/src/teamcmd.rs`), so the hub has to route them to the
   writer itself (agent-188's hub slice of t-2125). Its tests stop at the `team.v1` fence. When that hub slice is on main: update the

@@ -463,11 +463,17 @@ impl Scope {
                 .filter(|((writer, project), _)| self.projects.contains(&pq(writer, project)))
                 .map(|(key, board)| (key.clone(), board.clone())),
         );
-        // ADR-0155 (t-2125 slice 2b-2b): so does its team.
+        // ADR-0155 (t-2125 slice 2b-2b): so does its team; a shared board's (no writer, t-2931) where that board goes.
         std::sync::Arc::make_mut(&mut out.teams).extend(
             view.teams
                 .iter()
-                .filter(|((writer, project), _)| self.projects.contains(&pq(writer, project)))
+                .filter(|((writer, project), _)| {
+                    if writer.is_empty() {
+                        self.shared_boards && self.has_shared_project(project)
+                    } else {
+                        self.projects.contains(&pq(writer, project))
+                    }
+                })
                 .map(|(key, team)| (key.clone(), team.clone())),
         );
         // ADR-0103: the messages a member would have got live (`admit`): placed by their sender, in a granted project. A recipient's
@@ -487,7 +493,13 @@ impl Scope {
         match body {
             Body::LocalTaskBoardChanged(e) => self.projects.contains(&pq(node, &e.project_id)),
             // ADR-0155 (t-2125 slice 2b-2b): a node-local board's team goes where its board goes.
-            // The writer the statement names: the producer for a node's own (the session checks it), the board's for the hub's.
+            // The writer the statement names: the producer for a node's own (the session checks it), the board's for the hub's. The
+            // hub's shared board names none: its team goes where that board goes (a window that opted in, a project held somewhere).
+            Body::TeamChanged(e) if e.local_board_node_id.is_empty() => {
+                node == crate::ca::RESERVED_HUB_ID
+                    && self.shared_boards
+                    && self.has_shared_project(&e.project_id)
+            }
             Body::TeamChanged(e) => self
                 .projects
                 .contains(&pq(&e.local_board_node_id, &e.project_id)),

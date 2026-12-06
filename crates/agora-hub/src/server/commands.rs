@@ -536,6 +536,21 @@ where
             })
         }
     };
+    // ADR-0155 (t-2931 slice 3b): a team command for a project the hub's shared board writes is the hub's to answer.
+    let resp = resp.or_else(|| {
+        let result = hub.shared_team_command(&req, now_ms())?;
+        let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok");
+        audit_command(hub, who, &req, &audit_action(&req), outcome);
+        Some(match result {
+            Ok(team) => v1::CommandResponse {
+                request_id: client_request_id.clone(),
+                result: Some(command_response::Result::Ok(v1::CommandOk {
+                    result: Some(command_ok::Result::Team(team)),
+                })),
+            },
+            Err(e) => refuse(e),
+        })
+    });
     if let Some(resp) = resp {
         return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
     }
