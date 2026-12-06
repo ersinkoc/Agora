@@ -613,6 +613,25 @@ when it does not.
 - **The message route ellipsizes the recipient** on Campus (`acp-chat · mint → acp-chat · am…`); with two agents of one kind, the
   colour word that tells them apart is the part cut.
 
+## R4.6 Performance after round 4's builds
+
+`scripts/perf-office.mjs`, base 50dc5c693 (before round 4) against head beaef58a6 (G16–G20, the locked files, the state time), each
+built from a `git archive` export; 6 and 40 flipping agents for 10 s; the whole window, the pane, and the narrow stage at 360×780
+(`AGORA_PERF_NARROW=1`). A perf window on blackview (no cargo, load average falling from 10 to 6).
+
+| View | Agents | Canvas | base p95 / max | head p95 / max | over 8 ms (base → head) | long tasks (base → head) |
+| --- | --- | --- | --- | --- | --- | --- |
+| whole window | 6 | 1136×863 | 1.20 / 3.30 ms | 1.00 / 5.00 ms | 0 → 0 | 92 → 103 (max 126 → 116 ms) |
+| in the pane | 6 | 394×473 | 0.70 / 3.70 ms | 0.70 / 4.40 ms | 0 → 0 | 0 → 1 (50 ms) |
+| narrow 360×780 | 6 | 360×461 | 0.60 / 1.50 ms | 0.60 / 2.10 ms | 0 → 0 | 0 → 0 |
+| whole window | 40 | 1136×863 | 1.20 / 1.40 ms | 1.00 / 1.10 ms | 0 → 0 | 78 → 75 (max 127 → 125 ms) |
+| in the pane | 40 | 394×473 | 1.00 / 8.40 ms | 1.00 / 7.70 ms | 2 → 0 | 15 → 5 (max 58 → 54 ms) |
+| narrow 360×780 | 40 | 360×461 | 0.60 / 1.80 ms | 0.60 / 1.80 ms | 0 → 0 | 0 → 0 |
+
+The Office's own frame stays inside ADR-0129's 4 ms at p95 in every run, base and head alike. The whole window's long tasks are about one
+per frame in both: the headless browser's software WebGL drawing a full-size canvas (rounds 2 and 3 saw the same), not round 4's
+work. Round 4 changed what the tags and lists say, not the frame loop, and costs no frame time.
+
 ## R4.5 Files
 
 - `docs/ux/screens/office-audit/2026-12-06-r4-campus-dark.png`
