@@ -120,11 +120,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   user and `RESTRICTED`, not the agent's restricting SIDs. A confined Shell uses `cmd` meanwhile, and `agora doctor` says why. The
   choice: give the agent's SID read on the few `HKCU` keys PowerShell needs, measured key by key (it changes the user's own registry
   permissions, so it is the person's to allow), or keep `cmd`. PowerShell 7 (`pwsh`) is not measured.
-- **`--data` given a mistyped folder that does not exist yet** (t-621, narrowed by t-673 and 2026-12-03): `agora node
-  trust|untrust|enroll` refuse the Agora home given as `--data`, a file, and a folder that holds things but none of a node's files
-  (`data.lock`, `trusted-devices`, `device-revocations`, `hub-link`), a link judged by its target. A missing folder is still made, as a
-  data folder before its node's first start; the command then names the trust file it wrote there. Telling a mistyped new folder from
-  a real one would need the node's configured data folder, which these commands do not know.
 - **GitHub unconfirmed reviews and comments** (ADR-0143): an unknown review or comment still blocks further writes to the item.
   Find a provider receipt that uniquely attributes the attempt before marking it observed. Close and reopen can use the issue state.
 - **A long first message may end as `typed` with Claude Code** (ADR-0145, t-602, 2026-12-01): Claude Code folds a long paste into a

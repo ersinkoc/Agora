@@ -1326,7 +1326,8 @@ fn the_injected_mcp_config_launches_a_working_mesh_server() {
 #[test]
 fn trust_refuses_a_data_folder_that_holds_none_of_a_nodes_files() {
     // t-621's rest: `--data` given any other folder that already holds things, none of them a node's, wrote a trust file no node
-    // reads. A folder that is missing or empty (a data folder before its node's first start) or holds a node's files is still taken.
+    // reads. t-3206: one that is not there at all (a mistyped path looks just like a new data folder) is refused too, and nothing is
+    // made. An empty folder (a data folder before its node's first start) or one that holds a node's files is still taken.
     let root = std::env::temp_dir().join(format!("agora-trustdata-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("home")).unwrap();
@@ -1398,28 +1399,52 @@ fn trust_refuses_a_data_folder_that_holds_none_of_a_nodes_files() {
         1,
         "nothing written beside the photo"
     );
-    // Taken: a folder that does not exist yet (made, and the trust file's place said), an empty one, one a node ran on.
+    // Refused, nothing made: a folder that is not there (a typo of a data folder's path).
     let fresh = root.join("fresh-data");
-    let out = run(&[
-        "node",
-        "trust",
-        "phone",
-        &key,
-        "--data",
-        fresh.to_str().unwrap(),
-    ]);
-    let said = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "{said}{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let trust_file = fresh.join("trusted-devices");
-    assert!(trust_file.exists());
-    assert!(
-        said.contains(&trust_file.display().to_string()),
-        "the new folder's trust file is named: {said}"
-    );
+    let f = fresh.to_str().unwrap();
+    for args in [
+        vec!["node", "trust", "phone", key.as_str(), "--data", f],
+        vec!["node", "untrust", "phone", "--data", f],
+        vec!["node", "trust", "--from-hub", "--data", f],
+    ]
+    .into_iter()
+    .map(|a| a.into_iter().map(String::from).collect::<Vec<_>>())
+    .chain([enroll(f)])
+    {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = run(&args);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
+        assert!(
+            err.contains("does not exist") && err.contains(f),
+            "{args:?}: {err}"
+        );
+        assert!(
+            std::fs::symlink_metadata(&fresh).is_err(),
+            "{args:?} made the folder"
+        );
+    }
+    // The Agora home's own data folder is taken while it is missing (the node's default, made for it), however it is spelled.
+    for spelled in [root.join("home").join("data"), root.join("home/./data")] {
+        let out = run(&[
+            "node",
+            "trust",
+            "phone",
+            &key,
+            "--data",
+            spelled.to_str().unwrap(),
+        ]);
+        assert!(
+            out.status.success(),
+            "{spelled:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(root.join("home/data/trusted-devices").exists());
+        std::fs::remove_dir_all(root.join("home/data")).unwrap();
+    }
+    // Made by the person, it is taken like any empty one.
+    std::fs::create_dir_all(&fresh).unwrap();
+    // Taken: an empty folder, one a node ran on, and the one just made.
     let empty = root.join("empty-data");
     std::fs::create_dir_all(&empty).unwrap();
     let ran = root.join("ran-data");
@@ -1441,7 +1466,6 @@ fn trust_refuses_a_data_folder_that_holds_none_of_a_nodes_files() {
             String::from_utf8_lossy(&out.stderr)
         );
         assert!(dir.join("trusted-devices").exists(), "{dir:?}");
-        assert!(!said.contains("did not exist"), "{dir:?} was there: {said}");
     }
     let _ = std::fs::remove_dir_all(&root);
 }

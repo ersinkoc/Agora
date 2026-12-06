@@ -38,9 +38,11 @@ const NODE_DATA_FILES: [&str; 4] = [
 
 /// t-621: `--data` must name a node's data folder, or the trust file goes where no node reads it. The Agora home (it holds a `data`
 /// folder, which a data folder never does) is refused naming the folder meant. So is anything else that is there but is no data
-/// folder: a file, or a folder (a link is judged by what it points at, as creating the folder would be) that holds things, none of
-/// them [`NODE_DATA_FILES`]. A folder that is missing (it is made) or empty is taken: a data folder looks so before its node's first
-/// start. Says so and returns the exit code.
+/// folder: a file, or a folder (a link is judged by what it points at) that holds things, none of them [`NODE_DATA_FILES`]. An empty
+/// folder is taken: a data folder looks so before its node's first start. A folder that is not there at all is refused too (t-3206):
+/// a mistyped path looks just like a new data folder, so the person makes the folder first when they mean it. The one missing folder
+/// taken (and made) is this Agora home's own data folder, the node's default, which these commands know without being told. Says so
+/// and returns the exit code.
 pub(crate) fn refuse_wrong_data_folder(say: &Say, o: &Opts) -> Option<ExitCode> {
     let dir = o.data.as_ref()?;
     let meant = dir.join("data");
@@ -54,9 +56,22 @@ pub(crate) fn refuse_wrong_data_folder(say: &Say, o: &Opts) -> Option<ExitCode> 
         );
         return Some(ExitCode::from(2));
     }
+    if std::fs::symlink_metadata(dir).is_err() {
+        let default = home().join("data");
+        if std::path::absolute(dir)
+            .is_ok_and(|d| std::path::absolute(&default).is_ok_and(|h| d == h))
+        {
+            return None;
+        }
+        say.err(
+            key!("cli-trust-missing-data-folder"),
+            &[("dir", dir.display().to_string().into())],
+        );
+        return Some(ExitCode::from(2));
+    }
     let taken = match std::fs::metadata(dir) {
-        // Nothing there (a link to nothing is something: making the folder would fail on it).
-        Err(_) => std::fs::symlink_metadata(dir).is_err(),
+        // A link to nothing.
+        Err(_) => false,
         Ok(m) if !m.is_dir() => false,
         Ok(_) => std::fs::read_dir(dir).is_ok_and(|mut entries| {
             let names: Vec<_> = entries
@@ -75,30 +90,6 @@ pub(crate) fn refuse_wrong_data_folder(say: &Say, o: &Opts) -> Option<ExitCode> 
         &[("dir", dir.display().to_string().into())],
     );
     Some(ExitCode::from(2))
-}
-
-/// Whether `--data` names a folder that is not there yet, so the write that follows makes it.
-fn data_folder_missing(o: &Opts) -> bool {
-    o.data
-        .as_ref()
-        .is_some_and(|d| std::fs::symlink_metadata(d).is_err())
-}
-
-/// After a write that made `--data`'s folder: says where the trust file now is, since a mistyped folder looks just like a new data
-/// folder and a node reads it only if it runs with that folder.
-fn say_if_made(say: &Say, o: &Opts, was_missing: bool) {
-    let (true, Some(dir)) = (was_missing, o.data.as_ref()) else {
-        return;
-    };
-    if dir.is_dir() {
-        say.out(
-            key!("cli-trust-made-data-folder"),
-            &[
-                ("dir", dir.display().to_string().into()),
-                ("file", trust_file(o).display().to_string().into()),
-            ],
-        );
-    }
 }
 
 fn trust_file(o: &Opts) -> PathBuf {
@@ -130,7 +121,6 @@ pub fn node_trust(say: &Say, o: &Opts) -> ExitCode {
         return bad(say);
     }
     let file = trust_file(o);
-    let was_missing = data_folder_missing(o);
     let result = file
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
@@ -140,7 +130,6 @@ pub fn node_trust(say: &Say, o: &Opts) -> ExitCode {
         Ok(overridden) => {
             say.out(key!("cli-trusted"), &[("id", id.clone().into())]);
             say_overridden(say, id, &overridden);
-            say_if_made(say, o, was_missing);
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -159,17 +148,14 @@ pub fn node_untrust(say: &Say, o: &Opts) -> ExitCode {
         return bad(say);
     };
     let file = trust_file(o);
-    let was_missing = data_folder_missing(o);
     let _ = file.parent().map(std::fs::create_dir_all);
     match device_trust::untrust(&file, id, agora_node::grants::now_ms()) {
         Ok(true) => {
             say.out(key!("cli-untrusted"), &[("id", id.clone().into())]);
-            say_if_made(say, o, was_missing);
             ExitCode::SUCCESS
         }
         Ok(false) => {
             say.out(key!("cli-untrust-unknown"), &[("id", id.clone().into())]);
-            say_if_made(say, o, was_missing);
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -477,7 +463,6 @@ pub fn offer(say: &Say, o: &Opts, devices: &[DeviceInfo]) -> ExitCode {
         }
         return ExitCode::SUCCESS;
     };
-    let was_missing = data_folder_missing(o);
     if let Some(parent) = file.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -510,7 +495,6 @@ pub fn offer(say: &Say, o: &Opts, devices: &[DeviceInfo]) -> ExitCode {
             }
         }
     }
-    say_if_made(say, o, was_missing);
     code
 }
 

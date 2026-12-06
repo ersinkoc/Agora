@@ -403,7 +403,7 @@ cli-trusted = Device { $id } can now answer approvals on this node.
 cli-trust-failed = Could not trust that device: { $reason }
 cli-trust-not-data-folder = { $dir } is not a node's data folder: it holds one, { $meant }. Give that folder to --data, or leave --data out.
 cli-trust-unknown-data-folder = { $dir } is not a node's data folder: it is a file, or a folder that holds other things and none of a node's files. Give the node's data folder to --data, or leave --data out.
-cli-trust-made-data-folder = { $dir } did not exist, so it was made and the trust file written there: { $file }. A node reads it only if it runs with that data folder.
+cli-trust-missing-data-folder = { $dir } does not exist, so nothing was written. Check the spelling. To prepare a node's data folder before the node first runs, make the folder first (it may be empty) and run this again, or leave --data out.
 cli-trust-revocation-overridden = Device { $id } was revoked by { $revoker }. It stays trusted here even when that revocation is sent again.
 cli-devices-offer = The hub lists { $count ->
         [one] a device

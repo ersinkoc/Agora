@@ -385,7 +385,7 @@ cli-trusted = { $id } cihazı artık bu makinedeki onaylara yanıt verebilir.
 cli-trust-failed = Bu cihaz güvenilir olarak kaydedilemedi: { $reason }
 cli-trust-not-data-folder = { $dir } bir node'un veri klasörü değil: içinde bir tane var, { $meant }. --data ile o klasörü verin ya da --data'yı hiç vermeyin.
 cli-trust-unknown-data-folder = { $dir } bir node'un veri klasörü değil: ya bir dosya, ya da içinde başka şeyler olup node'a ait hiçbir dosya olmayan bir klasör. --data ile node'un veri klasörünü verin ya da --data'yı hiç vermeyin.
-cli-trust-made-data-folder = { $dir } yoktu; oluşturuldu ve güven dosyası oraya yazıldı: { $file }. Bir node onu ancak bu veri klasörüyle çalışırsa okur.
+cli-trust-missing-data-folder = { $dir } yok, bu yüzden hiçbir şey yazılmadı. Yazımı kontrol edin. Node ilk kez çalışmadan önce veri klasörünü hazırlamak için önce klasörü oluşturun (boş olabilir) ve bunu yeniden çalıştırın ya da --data'yı hiç vermeyin.
 cli-trust-revocation-overridden = { $id } cihazı { $revoker } tarafından kaldırılmıştı. O kaldırma yeniden gönderilse de burada güvenilir kalır.
 cli-devices-offer = Hub, bu makinenin henüz güvenmediği { $count ->
         [one] bir cihaz
