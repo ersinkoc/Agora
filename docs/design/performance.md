@@ -306,6 +306,35 @@ Hot path: the writer stores and loads atomics around its `write(2)` (no lock, no
 and it waits only while a signal to it is being sent). Keystroke to echo, `agora-bench footprint` p95 on blackview, three runs each:
 0.040 / 0.048 / 0.040 ms before, 0.039 / 0.040 / 0.040 ms after.
 
+### The standby's head per events frame on macOS (t-3157, 2026-12-06, `6697770ef`)
+
+A standby whose hub agreed on `hub.replica.head.v1` (ADR-0086 Amendment D) writes its `head` file after each committed events frame
+(`Copy::stream_head`): the file is written and synced, then renamed over the old one, and `agora standby` makes the rename durable
+by syncing the folder too (`rename_replace_durable`). On macOS, std's `sync_all` is `F_FULLFSYNC`. The frame's own commit does not
+sync: the copy's SQLite runs WAL with `synchronous = NORMAL`. So this head is the only sync per frame, not a second one.
+
+Measured on mac: Apple M4 (Mac16,12), macOS 27.2.1, APFS on the internal SSD, release build, scratch `TMPDIR` on that disk. Three
+runs each; the ranges are across runs.
+
+- Per frame, the copy alone (`standby_client::tests::head_cost_per_frame`, ignored, run by hand):
+
+| Frame | Head off | Head on (file synced) | Head on, folder synced too (as `agora standby`) |
+|---|---|---|---|
+| 1 event | 24,000–40,000 frames/s, p95 0.03–0.06 ms | 205–215 frames/s, p95 5.1 ms | 123–134 frames/s, p95 9.0 ms, p99 10.0 ms |
+| 50 events | 3,900 frames/s (196,000 events/s), p95 0.5 ms | 176–192 frames/s (8,800–9,600 events/s), p95 6.0 ms | 107–116 frames/s (5,300–5,800 events/s), p95 10.0 ms, p99 11–12 ms |
+
+- End to end, the hub to the standby's acknowledgement (`standby_client::tests::standby_lag`, ignored; `AGORA_STANDBY_HEAD=1` for
+  head on; its copy renames without the folder sync): 5,000 events at once are committed at 23,400/s with the head off and 21,500/s
+  with it on, lag p99 194 ms and 197 ms. The hub puts every event waiting into the next frame, so a slower frame makes the next one
+  bigger rather than making a queue. The 30/s row stays far inside the target, p99 107 ms off and 157 ms on. On this Mac its emitter
+  ran at about 6/s, since its 33 ms sleeps overslept, so that row says little about the head.
+
+The head costs about 9 ms per frame on APFS, and caps one-event frames near 125 a second. It does not cap events a second, because
+frames grow under load. Against the stream's 5 s lag target ([hub replication](hub-replication.md) section 10) and blackview's peak of
+30 events a second, it does not matter, and the head stays as it is. Keeping it in the copy's database, in the events' own transaction,
+would remove the cost: the head and its events would commit, or be lost in a crash, together. That is the change to make if a
+standby's frame rate ever nears the cap. Linux (ext4) runs the same two tests.
+
 ## 2. Tactics
 
 ### Data path

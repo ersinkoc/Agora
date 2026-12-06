@@ -690,7 +690,8 @@ fn allow_laptop(hub: &Hub) {
 
 /// End to end, from an event stored on the hub to the standby having committed it (its acknowledgement), at blackview's peak rate
 /// (30 a second for 10 s) and as fast as the hub stores them (5000 at once: the apply rate). Run by hand:
-/// `cargo test --release -p agora-hub --lib standby_client::tests::standby_lag -- --ignored --nocapture`.
+/// `cargo test --release -p agora-hub --lib standby_client::tests::standby_lag -- --ignored --nocapture`. With `AGORA_STANDBY_HEAD=1`
+/// the hub offers `hub.replica.head.v1`, so the copy also writes its head durably after each events frame (t-3157: before vs after).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore]
 async fn standby_lag() {
@@ -705,7 +706,8 @@ async fn standby_lag() {
         feed: Duration::from_secs(3600),
         ..ReplicaTiming::default()
     };
-    let (mut conn, serving) = hub_end(&hub, timing).await;
+    let head = std::env::var("AGORA_STANDBY_HEAD").is_ok_and(|v| v == "1");
+    let (mut conn, serving) = hub_end_offering(&hub, timing, head).await;
     let acks: Arc<std::sync::Mutex<Vec<(u64, std::time::Instant)>>> = Arc::default();
     let following = {
         let acks = Arc::clone(&acks);
@@ -778,7 +780,8 @@ async fn standby_lag() {
         lags.sort_by(f64::total_cmp);
         let q = |f: f64| lags[((lags.len() - 1) as f64 * f) as usize];
         println!(
-            "STANDBY_LAG {label}: {count} events committed on the standby in {total:.2} s ({:.0}/s), lag median {:.1} ms, p99 {:.1} ms, max {:.1} ms",
+            "STANDBY_LAG head {}, {label}: {count} events committed on the standby in {total:.2} s ({:.0}/s), lag median {:.1} ms, p99 {:.1} ms, max {:.1} ms",
+            if head { "on" } else { "off" },
             count as f64 / total,
             q(0.5),
             q(0.99),
@@ -787,6 +790,75 @@ async fn standby_lag() {
     }
     serving.abort();
     let _ = following.await;
+}
+
+/// t-3157: what the head costs per events frame on this disk. The copy commits frames of 1 and of 50 events (`Copy::events`) without
+/// the head, with it kept after each (`Copy::stream_head`: a file written and synced, `F_FULLFSYNC` on macOS, then renamed), and with
+/// the rename made durable as `agora standby` makes it on Unix (`agora_platform::rename_replace_durable`: the folder synced too);
+/// frames a second and the p50/p95/p99 time of one frame. Run by hand, under a scratch `TMPDIR` on the disk to measure:
+/// `cargo test --release -p agora-hub --lib standby_client::tests::head_cost_per_frame -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn head_cost_per_frame() {
+    let dir = Scratch::new("head-cost");
+    for size in [1u64, 50] {
+        for (mode, head, durable) in [
+            ("off", false, false),
+            ("on", true, false),
+            ("on, folder synced", true, true),
+        ] {
+            let copy_dir = dir.0.join(format!("c-{size}-{head}-{durable}"));
+            std::fs::create_dir_all(&copy_dir).unwrap();
+            drop(
+                crate::store::SqliteStore::open(&copy_dir.join(crate::standby_copy::COPY_FILE))
+                    .unwrap(),
+            );
+            // The folder's own sync after the rename, as on Unix; where a folder cannot be opened as a file, the rename alone.
+            let replace: Box<crate::standby_copy::Replace> = if durable {
+                Box::new(|from: &Path, to: &Path| {
+                    std::fs::rename(from, to)?;
+                    match to.parent().map(std::fs::File::open) {
+                        Some(Ok(folder)) => folder.sync_all(),
+                        _ => Ok(()),
+                    }
+                })
+            } else {
+                plain_rename()
+            };
+            let mut copy = Copy::open(&copy_dir, replace).unwrap();
+            copy.set_head_on_stream(head);
+            let frames = if size == 1 { 2000u64 } else { 400 };
+            let mut times = Vec::with_capacity(usize::try_from(frames).unwrap());
+            let start = std::time::Instant::now();
+            for f in 0..frames {
+                let events = (1..=size)
+                    .map(|i| {
+                        let pos = f * size + i;
+                        event(pos, "n1", pos)
+                    })
+                    .collect();
+                let frame = v1::ReplicaEvents {
+                    events,
+                    head_pos: (f + 1) * size,
+                };
+                let at = std::time::Instant::now();
+                assert_eq!(copy.events(&frame).unwrap(), Ok(()));
+                copy.stream_head(frame.head_pos).unwrap();
+                times.push(at.elapsed().as_secs_f64() * 1e3);
+            }
+            let total = start.elapsed().as_secs_f64();
+            times.sort_by(f64::total_cmp);
+            let q = |p: f64| times[((times.len() - 1) as f64 * p) as usize];
+            println!(
+                "HEAD_COST {size} event(s) a frame, head {mode}: {frames} frames in {total:.2} s ({:.0} frames/s, {:.0} events/s), frame p50 {:.3} ms, p95 {:.3} ms, p99 {:.3} ms",
+                frames as f64 / total,
+                (frames * size) as f64 / total,
+                q(0.5),
+                q(0.95),
+                q(0.99)
+            );
+        }
+    }
 }
 
 /// A cold standby of a hub of a real size: the snapshot sent, checked and installed, and the copy's size against the hub's. Run by hand
