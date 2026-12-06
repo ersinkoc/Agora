@@ -3265,6 +3265,11 @@ office-stalled = Durdu
 office-stalled-note = Üzerindeki görev sürerken boşta
 office-stalled-for = Üzerindeki görev sürerken { $time } boyunca boşta
 office-stalled-time = { $time } boşta
+# t-3339: the locked files a floor lists past its first six.
+office-leases-more = { $count ->
+    [one] ve bir tane daha
+   *[other] ve { $count } tane daha
+}
 office-tasks-empty = Bu proje panosunda görev yok
 office-breadcrumb = Şu anki konum
 office-show-more = Daha fazla göster

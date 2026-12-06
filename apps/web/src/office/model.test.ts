@@ -28,6 +28,12 @@ describe('Office projection', () => {
       ['a', '["p","a"]', 'a'], ['b', '["p","b"]', 'b'], ['c', '["p",""]', 'shared'],
     ]);
   });
+  it('puts the project\'s locked files on its floors, with their holders (t-3339)', () => {
+    const lease = { path: 'src/app.rs', holder: 'acp-chat · mint', holderId: 'a/1', expiresAtMs: 9 };
+    const plan = officePlan([machine('a')], [agent('a/1')], [{ ...board(), leases: [lease] }], []);
+    expect(plan[0]?.floors[0]?.leases).toEqual([lease]);
+    expect(officePlan([machine('a')], [agent('a/1')], [], [])[0]?.floors[0]?.leases ?? []).toEqual([]);
+  });
   it('groups the same project across enrolled machines, without merging duplicate hostnames', () => {
     const machines = [machine('a', 'same-name'), machine('b', 'same-name'), machine('c', 'quiet', false)];
     const approval: ApprovalModel = { id: 'b/ok', node: 'b', agentId: 'b/1', agentName: 'agent', action: 'write_file', localId: 'ok', detail: '', expiresAtMs: 0 };

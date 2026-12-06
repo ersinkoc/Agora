@@ -3382,6 +3382,11 @@ office-stalled = Stalled
 office-stalled-note = Idle while a task it holds is in progress
 office-stalled-for = Idle for { $time } while a task it holds is in progress
 office-stalled-time = idle { $time }
+# t-3339: the locked files a floor lists past its first six.
+office-leases-more = { $count ->
+    [one] and one more
+   *[other] and { $count } more
+}
 office-tasks-empty = No tasks on this project board
 office-breadcrumb = Current location
 office-show-more = Show more

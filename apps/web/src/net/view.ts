@@ -1532,7 +1532,7 @@ export interface BoardTaskModel {
   subtasks?: SubtaskProgress;
   waitsOnArchived?: boolean;
 }
-export interface BoardLeaseModel { path: string; holder: string; expiresAtMs: number }
+export interface BoardLeaseModel { path: string; holder: string; expiresAtMs: number; /** t-3339: the holder's agent id (the Office matches its close-up by it). */ holderId?: string }
 export interface BoardFolderModel { nodeId: string; machine: string; path: string }
 /**
  * `teamWriter` (t-2981), set by `boards()` on the hub's copy of a project only: the node whose board writes the team this copy shows, when
@@ -1689,7 +1689,7 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
   for (const l of v.leases.values()) {
     const project = agents.get(l.agentId)?.projectId;
     if (!project) continue; // a holder this window does not know (yet) has no project to show it under
-    board(project).leases.push({ path: l.path, holder: label(l.agentId), expiresAtMs: l.expiresAtMs });
+    board(project).leases.push({ path: l.path, holder: label(l.agentId), holderId: l.agentId, expiresAtMs: l.expiresAtMs });
   }
   const localModels: BoardModel[] = [];
   const hostNames = new Map<string, number>();

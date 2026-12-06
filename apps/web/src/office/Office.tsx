@@ -33,6 +33,9 @@ import './office.css';
 
 export type OfficeState = Pick<PanelState, 'fleet' | 'machines' | 'approvals' | 'boards' | 'messages' | 'link' | 'locations' | 'notice'>;
 
+/** t-3339: the locked files a floor lists before the rest are counted. */
+const LEASE_ROWS = 6;
+
 // How many agents in a place need you, work, or rest, as the state shapes of the rest of the window (visual-language.md); none of a zero.
 /** The floor's board wall, named, with the count of each column the wall draws (it shows at most four cards a column). t-3326 (gap 20):
     in words while the stage has room ("3 in backlog · 2 in progress", a column at 0 left out), the coloured marks on a narrow one. */
@@ -283,6 +286,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const prompt = walkTarget?.kind === 'board' ? t('office-open-board')
     : aimedAgent ? t('office-walk-inspect-agent', { name: visible(aimedAgent.name) }) : undefined;
   const assigned = agent ? floor?.tasks.filter((task) => task.ownerId === agent.id && task.status !== 'done') ?? [] : [];
+  const held = agent ? floor?.leases?.filter((lease) => lease.holderId === agent.id) ?? [] : [];
   const hasBuildings = buildings.length > 0;
   const recent = (agent ? messages.filter((message) => message.fromId === agent.id || message.toId === agent.id) : messages).slice(0, 3);
   const spoken = agent && recent.find((message) => message.fromId === agent.id && !message.via)?.body.split('\n')[0];
@@ -742,6 +746,11 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                     <span>{t('agent-unread-explain', { count: agentUnread })}</span>
                     {onMessages && <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => onMessages(agent.id)}>{t('agent-unread-open')}</button>}
                   </p>}
+                  {/* t-3339: the files this agent holds, so no other agent edits them meanwhile. */}
+                  {held.length > 0 && <div className="office-assigned office-held">
+                    <h4>{t('projects-locked-files')}</h4>
+                    <ul>{held.map((lease) => <li key={lease.path} dir="ltr"><code>{visible(lease.path)}</code></li>)}</ul>
+                  </div>}
                   {assigned.length > 0 && <div className="office-assigned">
                     <h4>{t('office-agent-tasks')}</h4>
                     <ul>{assigned.map((task) => <li key={task.id} dir="auto">{visible(task.title || t('board-task-untitled'))}</li>)}</ul>
@@ -804,6 +813,14 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                   </div>;
                 })}
               </div>}
+            </section>}
+            {/* t-3339: the project's locked files and who holds each (a mesh lease: no other agent edits them meanwhile). */}
+            {floor && !agent && (floor.leases?.length ?? 0) > 0 && <section className="office-section office-leases">
+              <h3>{t('projects-locked-files')} <span className="office-numeric">{floor.leases?.length}</span></h3>
+              <ul className="office-list">{floor.leases?.slice(0, LEASE_ROWS).map((lease) => <li key={`${lease.holderId ?? lease.holder}\u0000${lease.path}`}>
+                <p className="office-lease"><code dir="ltr">{visible(lease.path)}</code><small dir="auto">{visible(lease.holder)}</small></p>
+              </li>)}</ul>
+              {(floor.leases?.length ?? 0) > LEASE_ROWS && <p className="office-muted">{t('office-leases-more', { count: (floor.leases?.length ?? 0) - LEASE_ROWS })}</p>}
             </section>}
           </PlaceSearch>}
           {board && <BoardView key={projectBoardKey(board)} board={board} onClose={() => setOpenedBoard(undefined)} returnFocus={openedBoard?.trigger} onNavigate={onBoardNavigate} />}

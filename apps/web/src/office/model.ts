@@ -1,6 +1,6 @@
 import { machineKey, type AgentTileModel, type UiState } from '../model';
 import { taskSignals } from '../net/fleetMap';
-import { boardKey, boardWriterKey, type ApprovalModel, type BoardModel, type BoardTaskModel, type MachineModel, type MessageModel, type ProjectLocation } from '../net/view';
+import { boardKey, boardWriterKey, type ApprovalModel, type BoardLeaseModel, type BoardModel, type BoardTaskModel, type MachineModel, type MessageModel, type ProjectLocation } from '../net/view';
 
 export interface OfficeAgent {
   id: string;
@@ -20,6 +20,8 @@ export interface OfficeFloor {
   hasBoard?: boolean;
   agents: OfficeAgent[];
   tasks: readonly BoardTaskModel[];
+  /** t-3339: the files the project's agents hold (mesh leases), from its board. */
+  leases?: readonly BoardLeaseModel[];
 }
 
 export interface OfficeBuilding {
@@ -80,7 +82,7 @@ export function officePlan(
     let floor = building.floors.find((entry) => entry.id === id);
     if (!floor) {
       const board = projectId ? boardFor(projectId, building.id) : undefined;
-      floor = { id, name, projectId, hasBoard: !!board, ...(board ? { board: boardKey(board) } : {}), agents: [], tasks: board?.tasks ?? [] };
+      floor = { id, name, projectId, hasBoard: !!board, ...(board ? { board: boardKey(board) } : {}), agents: [], tasks: board?.tasks ?? [], leases: board?.leases ?? [] };
       building.floors.push(floor);
     }
     return floor;

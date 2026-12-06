@@ -601,9 +601,10 @@ when it does not.
 
 ## R4.4 Smaller things
 
-- **Leases are not seen.** An agent's `lease_acquire` in the run reached neither the window's events nor any panel, so the Office's
-  use of `BoardModel.leases` (filled from mesh leases, `net/view.ts`) could not be checked. Rerun with a lease that the hub reports
-  before ranking "who holds which files" as a gap.
+- **Leases are not in the Office.** (Corrected after the run: the lease did reach the window. The run looked for it in the wrong
+  place; the window lists it under the project's Workspaces → Locked files.) The Office showed none. **Built (t-3339):** a floor
+  lists its project's locked files with their holders, and a close-up lists the files its agent holds
+  (`2026-12-06-t3339-floor-dark.png`, `2026-12-06-t3339-closeup-light.png`).
 - **Machine load is not in the Office.** The window's machine rows know CPU, memory and disk; the Office draws a machine as a building
   with no sign of load. Not ranked without a screen that shows load mattering.
 - **Two agents with one name** (R3.4) still stands: `wrongstack · rose` and `claude-code · rose` on Campus's "Needs you" rows.
