@@ -61,6 +61,7 @@ cli-usage =
       agora hub releases add VERSION [--channel stable|preview] [--release-url URL] [--release-key FILE] | list | remove VERSION [--hub-dir DIR]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
       agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]
+      agora quota project PROJECT_ID [--share on|off [--route ROUTE]... [--no-routes]] | group set MACHINE KIND GROUP [--account ID] | group clear MACHINE KIND [--account ID] [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint FP]... [--include-others] [--replace]
       agora panel
@@ -1354,3 +1355,23 @@ cli-confinement-refused = { $reason ->
     [parser_failed] AppArmor refused the profile; nothing else was changed.
    *[other] The profile could not be written or removed.
 }
+
+# ADR-0156 slice 1 (t-2286): `agora quota` on the hub's machine, signed by this machine's terminal key.
+cli-quota-no-hub = No hub is running from { $dir }. `agora quota` changes the settings your hub keeps, so run it on the machine that runs the hub.
+cli-quota-hub-unreachable = The hub did not answer ({ $reason }). Nothing was changed.
+cli-quota-not-supported = This hub does not keep plan limit settings yet. Nothing was changed.
+cli-quota-no-key = This machine has no terminal key (tui-device.p8). Sign in once with `agora tui` from this machine as the owner, then try again.
+cli-quota-bad-group = { $group } is not a group name. Use 1 to 64 lowercase letters, digits and dashes, such as team-max.
+cli-quota-bad-route = { $route } is not a route. Name a group (team-max) or a machine and its agent kind (laptop/claude-code).
+cli-quota-group-set = { $machine } puts the plan limits of { $kind } (its default sign-in) in group { $group }.
+cli-quota-group-set-account = { $machine } puts the plan limits of { $kind } (account { $account }) in group { $group }.
+cli-quota-group-cleared = { $machine } has no group for the plan limits of { $kind } (its default sign-in) now.
+cli-quota-group-cleared-account = { $machine } has no group for the plan limits of { $kind } (account { $account }) now.
+cli-quota-project-on = Project { $project }: its agents see plan limits.
+cli-quota-project-off = Project { $project }: its agents don't see plan limits.
+cli-quota-project-routes = Routes it may use: { $routes }
+cli-quota-project-no-routes = Routes it may use: only those its running agents already use.
+cli-quota-project-signed = Set by device { $device }.
+cli-quota-project-never-set = Nobody has set this yet.
+cli-quota-project-disclosure = From now on this project's agents, and every member of this project, see how much of each of its machines' plans is used, including use by your other projects on those machines. Each machine shares only if its own quota.share_to_projects is on.
+cli-quota-machine-not-sharing = { $machine } did not take the group: it is not connected, or it does not share plan limits with projects (its own quota.share_to_projects setting is off). Nothing was changed.

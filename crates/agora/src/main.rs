@@ -416,6 +416,12 @@ pub(crate) struct Opts {
     /// ADR-0064: `agora workspaces clean [--older-than AGE] [--dry-run]`.
     older_than: Option<String>,
     dry_run: bool,
+    /// ADR-0156 slice 1 (t-2286): `agora quota group set|clear ... [--account ID]` and
+    /// `agora quota project PROJECT --share on|off [--route ROUTE]... [--no-routes]` ([`quotacmd`]).
+    account: Option<String>,
+    share: Option<String>,
+    routes: Vec<String>,
+    no_routes: bool,
     untrust: bool,
     positional: Vec<String>,
 }
@@ -523,6 +529,10 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--watch" => o.watch = true,
             "--older-than" => o.older_than = Some(it.next()?.clone()),
             "--dry-run" => o.dry_run = true,
+            "--account" => o.account = Some(it.next()?.clone()),
+            "--share" => o.share = Some(it.next()?.clone()),
+            "--route" => o.routes.push(it.next()?.clone()),
+            "--no-routes" => o.no_routes = true,
             s if s.starts_with("--") => return None,
             _ => o.positional.push(a.clone()),
         }
@@ -689,6 +699,10 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         // ADR-0155 slice 1: the roles of a project's agents, from the hub's machine.
         ["team", op @ ("show" | "lead" | "role" | "unbind")] => {
             Box::new(move |say, o| teamcmd::team(say, o, op))
+        }
+        // ADR-0156 slice 1 (t-2286): the owner's quota groups and a project's quota settings, signed by this machine's terminal key.
+        ["quota", word @ ("group" | "project")] => {
+            Box::new(move |say, o| quotacmd::quota(say, o, word))
         }
         ["update"] => Box::new(update::update),
         // G10: how to drive and customize Agora, written for coding agents.

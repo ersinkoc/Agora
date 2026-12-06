@@ -2,19 +2,30 @@
 //! settings, signed by this machine's owner device (the terminal client's `tui-device.p8`) under `agora-quota-share-v1`, the bytes
 //! `agora_protocol::quota_share` builds (the window signs the same, `apps/web/src/net/quotaShare.ts`).
 //!
-//! This step reads the command line and builds the signed request only; the command is wired once the hub keeps project settings and
-//! routes quota groups to a machine (t-2154's hub step).
-//!
+//! It runs on the hub's machine, as its owner, like `agora team` and `agora hub standby`: one session with the hub folder's token, and
+//! only against a hub that offers `quota.share.v1` (the unscoped owner's capability).
 //! - `agora quota group set MACHINE KIND GROUP [--account ID]`: the group of one kind and account (none: the machine's default login).
+//!   The hub passes it to that machine only when the machine agreed on `usage.quota_routes.v1`; the machine checks the signature.
 //! - `agora quota group clear MACHINE KIND [--account ID]`: ends it.
 //! - `agora quota project PROJECT`: shows the project's settings.
-//! - `agora quota project PROJECT --share on|off [--route ROUTE]...`: turns sharing on or off and lists the routes its work may use.
-#![cfg_attr(not(test), allow(dead_code))]
+//! - `agora quota project PROJECT --share on|off [--route ROUTE]... [--no-routes]`: turns sharing on or off. `--route` lists the routes
+//!   its work may use, replacing the list; `--no-routes` empties it; with neither the routes in force are kept (read from the hub first,
+//!   so turning sharing off and on again never drops them). The hub checks the signature and keeps it, and answers the settings now in
+//!   force.
+
+use std::process::ExitCode;
+use std::time::Duration;
+
+use agora_i18n::{key, Arg};
+use agora_tui::client::{ClientError, Hub, Session};
+
+use crate::hubcli::{hub_dir, own_hub_addr, DEFAULT_LISTEN};
+use crate::{home, Opts, Say};
 
 use agora_protocol::quota_share::{
     group_clear_message, group_set_message, is_group_name, project_message, route_ok, routes_ok,
 };
-use agora_protocol::v1::{self, command_request::Command as Cmd};
+use agora_protocol::v1::{self, command_ok, command_request::Command as Cmd};
 
 /// What a command line asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -33,10 +44,11 @@ pub(crate) enum Ask {
     ProjectGet {
         project: String,
     },
+    /// `routes`: `None` keeps the routes in force (the caller reads them first; nothing is signed without a list).
     ProjectSet {
         project: String,
         share: bool,
-        routes: Vec<String>,
+        routes: Option<Vec<String>>,
     },
 }
 
@@ -62,6 +74,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Ask, Bad> {
     let mut account = None;
     let mut share = None;
     let mut routes = Vec::new();
+    let mut no_routes = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -74,6 +87,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Ask, Bad> {
                 })
             }
             "--route" => routes.push(it.next().ok_or(Bad::Arguments)?.clone()),
+            "--no-routes" => no_routes = true,
             w if w.starts_with("--") => return Err(Bad::Arguments),
             w => words.push(w.to_string()),
         }
@@ -84,7 +98,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Ask, Bad> {
     }
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     match (words.as_slice(), share) {
-        (["group", "set", node, kind, group], None) if routes.is_empty() => {
+        (["group", "set", node, kind, group], None) if routes.is_empty() && !no_routes => {
             if !route_ok(&format!("{node}/{kind}")) {
                 return Err(Bad::Arguments);
             }
@@ -98,7 +112,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Ask, Bad> {
                 group: (*group).into(),
             })
         }
-        (["group", "clear", node, kind], None) if routes.is_empty() => {
+        (["group", "clear", node, kind], None) if routes.is_empty() && !no_routes => {
             if !route_ok(&format!("{node}/{kind}")) {
                 return Err(Bad::Arguments);
             }
@@ -109,13 +123,15 @@ pub(crate) fn parse(args: &[String]) -> Result<Ask, Bad> {
             })
         }
         (["project", project], None)
-            if routes.is_empty() && account.is_empty() && plain(project) =>
+            if routes.is_empty() && !no_routes && account.is_empty() && plain(project) =>
         {
             Ok(Ask::ProjectGet {
                 project: (*project).into(),
             })
         }
-        (["project", project], Some(share)) if account.is_empty() && plain(project) => {
+        (["project", project], Some(share))
+            if account.is_empty() && plain(project) && !(no_routes && !routes.is_empty()) =>
+        {
             if let Some(bad) = routes.iter().find(|r| !route_ok(r)) {
                 return Err(Bad::Route(bad.clone()));
             }
@@ -129,7 +145,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Ask, Bad> {
             Ok(Ask::ProjectSet {
                 project: (*project).into(),
                 share,
-                routes,
+                routes: (no_routes || !routes.is_empty()).then_some(routes),
             })
         }
         _ => Err(Bad::Arguments),
@@ -217,6 +233,7 @@ pub(crate) fn request(
             share,
             routes,
         } => {
+            let routes = routes.as_ref()?;
             let message = project_message(project, *share, routes, now_ms, nonce);
             (
                 String::new(),
@@ -236,6 +253,280 @@ pub(crate) fn request(
         target_node,
         command: Some(command),
         ..Default::default()
+    })
+}
+
+/// How long the hub (and, for a group, the machine behind it) may take to answer.
+const WAIT: Duration = Duration::from_secs(15);
+
+/// `agora quota group|project ...`: `word` is the second command word, the rest comes from the options.
+pub(crate) fn quota(say: &Say, o: &Opts, word: &str) -> ExitCode {
+    let mut args = vec![word.to_string()];
+    args.extend(o.positional.iter().cloned());
+    if let Some(a) = &o.account {
+        args.extend(["--account".to_string(), a.clone()]);
+    }
+    if let Some(v) = &o.share {
+        args.extend(["--share".to_string(), v.clone()]);
+    }
+    for r in &o.routes {
+        args.extend(["--route".to_string(), r.clone()]);
+    }
+    if o.no_routes {
+        args.push("--no-routes".to_string());
+    }
+    let mut ask = match parse(&args) {
+        Ok(a) => a,
+        Err(Bad::Arguments) => {
+            say.err(key!("cli-bad-arguments"), &[]);
+            return ExitCode::from(2);
+        }
+        Err(Bad::Group(g)) => {
+            say.err(key!("cli-quota-bad-group"), &[("group", g.into())]);
+            return ExitCode::from(2);
+        }
+        Err(Bad::Route(r)) => {
+            say.err(key!("cli-quota-bad-route"), &[("route", r.into())]);
+            return ExitCode::from(2);
+        }
+    };
+    // This machine's terminal key, never made here: it must already be one of the owner's devices (the hub, or the machine, checks).
+    // A read signs nothing and needs none.
+    let device = match ask {
+        Ask::ProjectGet { .. } => None,
+        _ => match agora_platform::read_small_regular_file_no_follow(
+            &home().join("tui-device.p8"),
+            64 * 1024,
+        )
+        .ok()
+        .and_then(|b| agora_tui::device::Device::from_pkcs8(&b))
+        {
+            Some(d) => Some(d),
+            None => {
+                say.err(key!("cli-quota-no-key"), &[]);
+                return ExitCode::from(1);
+            }
+        },
+    };
+    let mut session = match connect(say, o) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    if !session.supports(agora_protocol::handshake::QUOTA_SHARE_V1) {
+        say.err(key!("cli-quota-not-supported"), &[]);
+        return ExitCode::from(1);
+    }
+    // Neither `--route` nor `--no-routes`: the routes in force, as the hub keeps them, go into the new signed settings.
+    if let Ask::ProjectSet {
+        project,
+        routes: routes @ None,
+        ..
+    } = &mut ask
+    {
+        let get = Cmd::ProjectQuotaSettingsGet(v1::ProjectQuotaSettingsGet {
+            project_id: project.clone(),
+        });
+        match session.command_info("", get, WAIT) {
+            Ok(v1::CommandOk {
+                result: Some(command_ok::Result::ProjectQuotaSettings(s)),
+            }) => *routes = Some(s.routes),
+            Ok(_) => {
+                say.err(
+                    key!("cli-hub-failed"),
+                    &[("reason", "unexpected answer".into())],
+                );
+                return ExitCode::from(1);
+            }
+            Err(e) => {
+                say.remote_error(&e);
+                return ExitCode::from(1);
+            }
+        }
+    }
+    let Some(nonce) = fresh_nonce() else {
+        say.err(
+            key!("cli-hub-failed"),
+            &[("reason", "no random source".into())],
+        );
+        return ExitCode::from(1);
+    };
+    let signer: &dyn Signer = match &device {
+        Some(d) => d,
+        None => &NoKey,
+    };
+    let Some(req) = request(&ask, signer, now_ms(), &nonce) else {
+        say.err(
+            key!("cli-hub-failed"),
+            &[("reason", "the terminal key could not sign".into())],
+        );
+        return ExitCode::from(1);
+    };
+    let (Some(command), target) = (req.command, req.target_node) else {
+        return ExitCode::from(1);
+    };
+    match session.command_info(&target, command, WAIT) {
+        Ok(ok) => answered(say, &ask, ok),
+        // The machine is not connected, or did not agree to take groups (its own `quota.share_to_projects` is off): said with the
+        // machine's name and its setting, as the hub's code alone names only the capability.
+        Err(e)
+            if !target.is_empty()
+                && e.code == "protocol.capability_missing"
+                && matches!(ask, Ask::GroupSet { .. } | Ask::GroupClear { .. }) =>
+        {
+            say.err(
+                key!("cli-quota-machine-not-sharing"),
+                &[("machine", target.as_str().into())],
+            );
+            ExitCode::from(1)
+        }
+        Err(e) => {
+            say.remote_error(&e);
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// A read's signer: never asked to sign.
+struct NoKey;
+impl Signer for NoKey {
+    fn device_id(&self) -> &str {
+        ""
+    }
+    fn sign(&self, _: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// 32 lowercase hex characters from the system's random source.
+fn fresh_nonce() -> Option<String> {
+    let mut b = [0u8; 16];
+    getrandom::getrandom(&mut b).ok()?;
+    Some(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// What the hub answered, said.
+fn answered(say: &Say, ask: &Ask, ok: v1::CommandOk) -> ExitCode {
+    match ask {
+        Ask::GroupSet {
+            node,
+            kind,
+            account,
+            group,
+        } => {
+            say.out(
+                if account.is_empty() {
+                    key!("cli-quota-group-set")
+                } else {
+                    key!("cli-quota-group-set-account")
+                },
+                &[
+                    ("machine", node.as_str().into()),
+                    ("kind", kind.as_str().into()),
+                    ("account", account.as_str().into()),
+                    ("group", group.as_str().into()),
+                ],
+            );
+            ExitCode::SUCCESS
+        }
+        Ask::GroupClear {
+            node,
+            kind,
+            account,
+        } => {
+            say.out(
+                if account.is_empty() {
+                    key!("cli-quota-group-cleared")
+                } else {
+                    key!("cli-quota-group-cleared-account")
+                },
+                &[
+                    ("machine", node.as_str().into()),
+                    ("kind", kind.as_str().into()),
+                    ("account", account.as_str().into()),
+                ],
+            );
+            ExitCode::SUCCESS
+        }
+        Ask::ProjectGet { project } | Ask::ProjectSet { project, .. } => {
+            let Some(command_ok::Result::ProjectQuotaSettings(s)) = ok.result else {
+                say.err(
+                    key!("cli-hub-failed"),
+                    &[("reason", "unexpected answer".into())],
+                );
+                return ExitCode::from(1);
+            };
+            settings(say, project, &s);
+            // Turned on: who sees what from now on (ADR-0156's consequence, said before the window's switch turns it on).
+            if matches!(ask, Ask::ProjectSet { share: true, .. }) && s.share {
+                say.out(key!("cli-quota-project-disclosure"), &[]);
+            }
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+/// A project's settings, one line each.
+fn settings(say: &Say, project: &str, s: &v1::ProjectQuotaSettings) {
+    let project: Arg = project.into();
+    say.out(
+        if s.share {
+            key!("cli-quota-project-on")
+        } else {
+            key!("cli-quota-project-off")
+        },
+        &[("project", project)],
+    );
+    if s.routes.is_empty() {
+        say.out(key!("cli-quota-project-no-routes"), &[]);
+    } else {
+        say.out(
+            key!("cli-quota-project-routes"),
+            &[("routes", s.routes.join(", ").into())],
+        );
+    }
+    if s.signer_device_id.is_empty() {
+        say.out(key!("cli-quota-project-never-set"), &[]);
+    } else {
+        say.out(
+            key!("cli-quota-project-signed"),
+            &[("device", s.signer_device_id.as_str().into())],
+        );
+    }
+}
+
+/// The running hub, as its owner (the hub folder's token, as `agora pair` reads it).
+fn connect(say: &Say, o: &Opts) -> Result<Session, ExitCode> {
+    let dir = hub_dir(o);
+    let file = |name: &str, max: u64| {
+        agora_platform::read_small_regular_file_no_follow(&dir.join(name), max)
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+    };
+    let (Some(token), Some(ca_pem)) = (file("token", 4096), file("ca.pem", 64 * 1024)) else {
+        say.err(
+            key!("cli-quota-no-hub"),
+            &[("dir", dir.display().to_string().into())],
+        );
+        return Err(ExitCode::from(1));
+    };
+    let addr = own_hub_addr(&dir).unwrap_or_else(|| DEFAULT_LISTEN.to_string());
+    Session::connect(&Hub { addr, ca_pem }, token.trim()).map_err(|e| {
+        let reason = match e {
+            ClientError::Unreachable => "unreachable",
+            ClientError::Refused => "refused",
+            ClientError::TooMany => "too_many",
+        };
+        say.err(
+            key!("cli-quota-hub-unreachable"),
+            &[("reason", reason.into())],
+        );
+        ExitCode::from(1)
     })
 }
 
@@ -316,7 +607,24 @@ mod tests {
             Ok(Ask::ProjectSet {
                 project: "p1".into(),
                 share: true,
-                routes: vec!["build-box/codex".into(), "team-max".into()]
+                routes: Some(vec!["build-box/codex".into(), "team-max".into()])
+            })
+        );
+        // Neither `--route` nor `--no-routes` keeps the routes in force; `--no-routes` empties them.
+        assert_eq!(
+            parse(&words(&["project", "p1", "--share", "off"])),
+            Ok(Ask::ProjectSet {
+                project: "p1".into(),
+                share: false,
+                routes: None
+            })
+        );
+        assert_eq!(
+            parse(&words(&["project", "p1", "--share", "on", "--no-routes"])),
+            Ok(Ask::ProjectSet {
+                project: "p1".into(),
+                share: true,
+                routes: Some(Vec::new())
             })
         );
         assert_eq!(
@@ -341,6 +649,17 @@ mod tests {
             &["project", "p1", "--share", "maybe"],
             &["project", "p1", "--route", "solo"],
             &["project", "p1", "--account", "a"],
+            &["project", "p1", "--no-routes"],
+            &[
+                "project",
+                "p1",
+                "--share",
+                "on",
+                "--no-routes",
+                "--route",
+                "g",
+            ],
+            &["group", "clear", "laptop", "codex", "--no-routes"],
             &[
                 "group",
                 "set",
@@ -406,7 +725,7 @@ mod tests {
         let project = Ask::ProjectSet {
             project: "p1".into(),
             share: true,
-            routes: vec!["build-box/codex".into()],
+            routes: Some(vec!["build-box/codex".into()]),
         };
         let req = request(&project, &fake, 5, nonce).unwrap();
         assert_eq!(req.target_node, "");
@@ -425,6 +744,14 @@ mod tests {
         .unwrap();
         assert!(matches!(get.command, Some(Cmd::ProjectQuotaSettingsGet(_))));
         assert_eq!(fake.0.borrow().len(), 2, "a read signs nothing");
+        // Settings whose routes were not read yet sign nothing.
+        let unread = Ask::ProjectSet {
+            project: "p1".into(),
+            share: false,
+            routes: None,
+        };
+        assert!(request(&unread, &fake, 5, nonce).is_none());
+        assert_eq!(fake.0.borrow().len(), 2);
         // A nonce not of 32 lowercase hex characters signs nothing.
         for bad in ["n", "00112233445566778899AABBCCDDEEFF", ""] {
             assert!(request(&set, &fake, 5, bad).is_none(), "{bad}");

@@ -61,6 +61,7 @@ cli-usage =
       agora hub releases add SÜRÜM [--channel stable|preview] [--release-url URL] [--release-key DOSYA] | list | remove SÜRÜM [--hub-dir DİZİN]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
       agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]
+      agora quota project PROJECT_ID [--share on|off [--route ROUTE]... [--no-routes]] | group set MACHINE KIND GROUP [--account ID] | group clear MACHINE KIND [--account ID] [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace]
       agora panel
@@ -1332,3 +1333,23 @@ cli-confinement-refused = { $reason ->
     [parser_failed] AppArmor profili reddetti; başka hiçbir şey değişmedi.
    *[other] Profil yazılamadı ya da kaldırılamadı.
 }
+
+# ADR-0156 slice 1 (t-2286): `agora quota` on the hub's machine, signed by this machine's terminal key. Needs a native read.
+cli-quota-no-hub = { $dir } klasöründen çalışan bir hub yok. `agora quota` hub'ınızın tuttuğu ayarları değiştirir; bu yüzden onu hub'ı çalıştıran makinede çalıştırın.
+cli-quota-hub-unreachable = Hub yanıt vermedi ({ $reason }). Hiçbir şey değiştirilmedi.
+cli-quota-not-supported = Bu hub henüz plan limiti ayarlarını tutmuyor. Hiçbir şey değiştirilmedi.
+cli-quota-no-key = Bu makinenin terminal anahtarı yok (tui-device.p8). Bu makineden sahip olarak bir kez `agora tui` ile oturum açın, sonra yeniden deneyin.
+cli-quota-bad-group = { $group } bir grup adı değil. 1 ile 64 arası küçük harf, rakam ve tire kullanın; örneğin team-max.
+cli-quota-bad-route = { $route } bir yol değil. Bir grup (team-max) ya da bir makine ve ajan türü (laptop/claude-code) yazın.
+cli-quota-group-set = { $machine }, { $kind } plan limitlerini (varsayılan oturumu) { $group } grubuna koyuyor.
+cli-quota-group-set-account = { $machine }, { $kind } plan limitlerini ({ $account } hesabı) { $group } grubuna koyuyor.
+cli-quota-group-cleared = { $machine } artık { $kind } plan limitleri (varsayılan oturumu) için bir grup tutmuyor.
+cli-quota-group-cleared-account = { $machine } artık { $kind } plan limitleri ({ $account } hesabı) için bir grup tutmuyor.
+cli-quota-project-on = { $project } projesi: ajanları plan limitlerini görüyor.
+cli-quota-project-off = { $project } projesi: ajanları plan limitlerini görmüyor.
+cli-quota-project-routes = Kullanabileceği yollar: { $routes }
+cli-quota-project-no-routes = Kullanabileceği yollar: yalnızca çalışan ajanlarının zaten kullandıkları.
+cli-quota-project-signed = { $device } cihazı ayarladı.
+cli-quota-project-never-set = Bunu henüz kimse ayarlamadı.
+cli-quota-project-disclosure = Bundan sonra bu projenin ajanları ve projenin her üyesi, makinelerinin her birinin planının ne kadarının kullanıldığını görür; diğer projelerinizin o makinelerdeki kullanımı da buna dahildir. Her makine yalnızca kendi quota.share_to_projects ayarı açıksa paylaşır.
+cli-quota-machine-not-sharing = { $machine } grubu almadı: bağlı değil ya da plan limitlerini projelerle paylaşmıyor (kendi quota.share_to_projects ayarı kapalı). Hiçbir şey değiştirilmedi.
