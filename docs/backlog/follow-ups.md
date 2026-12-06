@@ -181,9 +181,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **ADR-0118: hooks on Windows, and Codex's hooks unchecked parts.** Claude Code's shipped manifest has `[hooks]` since 2026-11-30
   ([the note](../reviews/2026-11-30-claude-code-hooks-macos.md)) and Codex's since t-2321 (2026-12-05, `-c` arguments, one review per
   machine; ADR-0118 step 6). On Windows, Codex gets its hooks through PowerShell since 1695ac852 (t-2569, unconfined agents only);
-  every other agent, and every confined one, gets none there until a check of how each tool runs a hook command. Not checked for
-  Codex: a run with a login on macOS or Windows, and `PostToolUse` with a login. Codex ignores an unknown hook event name without an
-  error, so recheck the six names in `codex.toml` against a login run when Codex changes its hooks.
+  every other agent, and every confined one, gets none there until a check of how each tool runs a hook command. For Codex, all six
+  names in `codex.toml`, `PostToolUse` included, ran on 0.174.0 on macOS against a fake model endpoint with no login
+  ([the note](../reviews/2026-12-06-codex-hooks-macos.md)); not checked: a login run on macOS or Windows, and a confined agent's hooks.
+  Codex ignores an unknown hook event name without an error, so recheck the six names when Codex changes its hooks.
 - **Agent names beyond the person's windows (decision).** ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.

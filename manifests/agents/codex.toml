@@ -159,7 +159,8 @@ resets = "payload.rate_limits.secondary.resets_at"
 [hooks]
 # ADR-0118 step 4 (t-2321, decided 2026-12-05: "Codex hooks ship with one review per machine"). The node gives each hook as a
 # `-c hooks.<Event>=[…]` argument (no file). Checked with a login on codex-cli 0.172.0 and 0.174.0 on Linux
-# (docs/reviews/2026-12-04-codex-hooks-real-login.md), and the keys (`matcher`, `command`, `timeout` in seconds) on 0.174.0 on macOS:
+# (docs/reviews/2026-12-04-codex-hooks-real-login.md), and the keys (`matcher`, `command`, `timeout` in seconds) on 0.174.0 on macOS,
+# where all six events below ran, `PostToolUse` included (docs/reviews/2026-12-06-codex-hooks-macos.md, no login):
 # every hook's standard input names `session_id`. A permission question runs `PermissionRequest` at once; a refused one ends the turn
 # with `Interrupt`, not `Stop`. `SessionStart` runs only when the first prompt is sent, beside `UserPromptSubmit`, so it is left out;
 # so is `notify`, which also fires for Codex's own title request. Codex asks "Hooks need review" before the first agent's hooks run:
