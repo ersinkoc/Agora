@@ -689,3 +689,7 @@ Round 4's leftovers and what its runs showed, each built and pushed on its own.
   `checkpointNote`). It changes only when the holder writes one, and it sits below the request cards. With a stalled agent it says where
   the work stopped (`2026-12-06-r5-checkpoint-dark.png`, `2026-12-06-r5-checkpoint-light.png`, a probe with the project on its machine's
   own board, `board.local_review`).
+- **The states fixture lost its work in progress.** `scripts/screenshots-office-states.mjs` claimed its tasks as `t-1`, `t-2`, …, and a
+  board now numbers its tasks by time (`t-1796567578764000`), so with a current build every claim failed without a word: no task in
+  progress, no `Stalled` agent. The fixture now makes its board calls through the board-keeper's mesh relay (`--relay-session`, as
+  `scripts/e2e-team.mjs` does) and reads each task's id from the answer; a refused call is printed.

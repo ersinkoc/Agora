@@ -6,8 +6,44 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
+import { createInterface } from 'node:readline';
 import { startStack } from './browser-harness.mjs';
+
+// ADR-0158: only an agent's own processes speak on its mesh socket; the fake adapter's `--relay-session` carries this script's calls
+// from inside its tree, on `<home>/r/<agent>.sock` (as scripts/e2e-team.mjs does). The tool's answer, parsed, or `{ error }`.
+async function meshTools(home, agent) {
+  const relay = join(home, 'r', `${agent}.sock`);
+  for (let i = 0; i < 150 && !existsSync(relay); i++) await new Promise((ok) => setTimeout(ok, 100));
+  const sock = connect(relay);
+  await new Promise((resolve, reject) => { sock.once('connect', resolve); sock.once('error', reject); });
+  const pending = new Map();
+  let next = 0;
+  createInterface({ input: sock }).on('line', (line) => {
+    const reply = JSON.parse(line);
+    const done = pending.get(reply.id);
+    if (done) { pending.delete(reply.id); done(reply); }
+  });
+  sock.on('error', () => {});
+  const call = (method, params) => new Promise((resolve) => {
+    const id = ++next;
+    pending.set(id, resolve);
+    sock.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    setTimeout(() => { if (pending.delete(id)) resolve({ error: { message: 'timeout' } }); }, 15000);
+  });
+  await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'screenshots-office-states', version: '1' } });
+  sock.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  return {
+    tool: async (name, args) => {
+      const reply = await call('tools/call', { name, arguments: args });
+      if (reply.error) return { error: reply.error };
+      const text = reply.result.content.find((item) => item.type === 'text')?.text;
+      try { return JSON.parse(text); } catch { return { error: text }; }
+    },
+    close: () => sock.destroy(),
+  };
+}
 
 const out = process.argv[2] ?? fileURLToPath(new URL('../docs/ux/screens', import.meta.url));
 const prefix = process.argv[3] ?? 'office-states';
@@ -22,10 +58,11 @@ try {
     'kind = ' + JSON.stringify(kind), 'display_name = ' + JSON.stringify(kind), 'version = "1"', 'min_engine = 1',
     '[adapter]', 'command = ' + JSON.stringify([agent, '--adapter']), '',
   ].join('\n'));
-  // A structured fake agent that puts tasks on the project's board, so the floor's board wall and its counts have something to show.
+  // A fake agent that puts tasks on the project's board, so the floor's board wall and its counts have something to show; this script
+  // makes its board calls through the agent's relay.
   writeFileSync(join(home, 'manifests', 'board-keeper.toml'), [
     'kind = "board-keeper"', 'display_name = "board-keeper"', 'version = "1"', 'min_engine = 1',
-    '[structured]', 'acp = { argv = ' + JSON.stringify([agent, '--acp']) + ' }', '',
+    '[adapter]', 'command = ' + JSON.stringify([agent, '--adapter', '--relay-session']), '',
   ].join('\n'));
   // Studio holds a second project, so its building has two floors and its rail a row for each (audit Round 2 Gap 10).
   const site = join(work, 'site');
@@ -42,18 +79,23 @@ try {
   const keeper = start(run, 'board-keeper');
   await sleep(2500);
   const titles = ['Fix the login redirect', 'Add the usage chart', 'Update the install guide', 'Profile the diff view', 'Tidy the settings page', 'Write the release notes'];
-  const made = [];
+  // The board's own task ids (t-2949 read them from `agent prompt --wait`, which prints none; a board now numbers its tasks by time,
+  // `t-1796567578764000`, so they are read from each tool's answer).
+  const board = await meshTools(home, keeper);
+  const taskIds = [];
   for (const title of titles) {
-    try { made.push(run(['agent', 'prompt', keeper, `mcp task_create ${JSON.stringify({ title })}`, '--wait', '--timeout', '20'])); } catch { /* the wall shows what was made */ }
+    const made = await board.tool('task_create', { title });
+    if (made.task_id) taskIds.push(made.task_id); else console.log('task_create', title, JSON.stringify(made));
   }
-  await sleep(1500);
-  // `agent prompt --wait` prints only "Sent the prompt to agent agent-N", never the tool's answer (t-2949: reading `t-\d+` from it
-  // found the `t-N` inside `agent-N`, so no task was ever claimed). The fixture's board is new, and it numbers its tasks t-1, t-2, …
-  // in the order they were made.
-  const taskIds = made.map((_, index) => `t-${index + 1}`);
-  const ask = (text) => { try { run(['agent', 'prompt', keeper, text, '--wait', '--timeout', '20']); } catch { /* the wall shows what was done */ } };
-  for (const id of taskIds.slice(0, 3)) ask(`mcp task_claim ${JSON.stringify({ task_id: id })}`);
-  if (taskIds[0]) ask(`mcp task_complete ${JSON.stringify({ task_id: taskIds[0], summary: 'done' })}`);
+  for (const id of taskIds.slice(0, 3)) {
+    const claimed = await board.tool('task_claim', { task_id: id });
+    if (claimed.error) console.log('task_claim', id, JSON.stringify(claimed));
+  }
+  if (taskIds[0]) {
+    const completed = await board.tool('task_complete', { task_id: taskIds[0], summary: 'done' });
+    if (completed.error) console.log('task_complete', JSON.stringify(completed));
+  }
+  board.close();
   say(run, ids[0], 'ask');
   say(run, ids[1], 'hold:Running the test suite');
   say(run, ids[2], 'hold:Editing src/session.rs');
