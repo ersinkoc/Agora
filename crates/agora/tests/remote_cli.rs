@@ -13,11 +13,33 @@ use agora_hub::store::SqliteStore;
 
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 
-fn tmp(name: &str) -> PathBuf {
+/// A test's folder, removed when the test ends (before, every run left ~30 `agora-remote-*` folders).
+struct Tmp(PathBuf);
+
+impl std::ops::Deref for Tmp {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Tmp {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tmp(name: &str) -> Tmp {
     let d = std::env::temp_dir().join(format!("agora-remote-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    d
+    Tmp(d)
 }
 
 /// A throwaway Agora home with a hub folder, and the fake `tailscale` folder.
@@ -26,6 +48,8 @@ struct Env {
     hub: PathBuf,
     fake: PathBuf,
     path: std::ffi::OsString,
+    /// The folder all of the above live in, last so it is removed after them.
+    _root: Tmp,
 }
 
 #[cfg(unix)]
@@ -91,6 +115,7 @@ impl Env {
             hub,
             fake,
             path,
+            _root: root,
         }
     }
 
@@ -178,7 +203,7 @@ fn a_machine_without_tailscale_is_told_so_and_nothing_changes() {
     e.set_password();
     let empty = tmp("missing-empty-path");
     let mut c = e.agora(&["remote", "tailscale", "--serve"]);
-    c.env("PATH", &empty);
+    c.env("PATH", &*empty);
     let o = c.output().unwrap();
     let out = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(1), "{out}");
@@ -419,7 +444,7 @@ fn remote_off_without_tailscale_keeps_the_record_and_says_so() {
     .unwrap();
     let empty = tmp("offmissing-empty");
     let mut c = e.agora(&["remote", "off"]);
-    c.env("PATH", &empty);
+    c.env("PATH", &*empty);
     let o = c.output().unwrap();
     assert_eq!(o.status.code(), Some(1));
     assert!(
