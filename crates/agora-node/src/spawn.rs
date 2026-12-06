@@ -1806,7 +1806,7 @@ fn sandbox_denied(node: &str) -> Error {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used)] // unwrap and expect are allowed in tests
 mod tests {
     use super::*;
 
