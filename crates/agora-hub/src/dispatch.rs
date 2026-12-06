@@ -231,19 +231,17 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         Some(C::AcknowledgeTaskHandoff(cmd)) => Route::AcknowledgeTaskHandoff {
             delivery_id: cmd.delivery_id.clone(),
         },
-        // ADR-0156 slice 3 (t-3205 S5): the owner's transfer of a card on a node's own board goes to that node
-        // (`transfer_target`). One on the shared board, and a node board's Take back, wait for their steps. A client's probe never gets
-        // here (refused above); kept beside the transfer so no later arm can forward one.
+        // ADR-0156 slice 3 (t-3205 S5, S6): the owner's transfer and Take back of a card on a node's own board go to that node
+        // (`transfer_target`). A transfer on the shared board waits for its step. A client's probe never gets here (refused above);
+        // kept beside the transfer so no later arm can forward one.
         Some(C::TaskTransfer(t)) if !t.local_board_node_id.is_empty() => Route::Forward,
+        Some(C::TaskTakeBack(take)) if !take.local_board_node_id.is_empty() => Route::Forward,
         Some(C::TaskTransfer(_) | C::TaskCheckpointProbe(_)) => {
             Route::CapabilityMissing(agora_protocol::handshake::TASK_TRANSFER_V1)
         }
         // ADR-0155 slice 2 supplement (t-2128): refused above for every client; kept so no later arm can forward one.
         Some(C::TeamStatement(_)) => {
             Route::CapabilityMissing(agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
-        }
-        Some(C::TaskTakeBack(take)) if !take.local_board_node_id.is_empty() => {
-            Route::CapabilityMissing(agora_protocol::handshake::TASK_TRANSFER_V1)
         }
         Some(C::BoardEdit(_) | C::TaskRead(_) | C::TaskTakeBack(_)) if names_a_node => {
             Route::TargetNotAllowed
@@ -467,19 +465,28 @@ pub fn team_target(
     None
 }
 
-/// ADR-0156 slice 3 (t-3205 S5): for the owner's `TaskTransfer` of a card on a node's own board (`local_board_node_id`), why the hub
-/// refuses it, or `None` to let it on with that node as its target (any other command too). The target, when the request names one, and
-/// the agent it hands the task to must be that node's; the node must have agreed on `task.transfer.v1`; and when the hub has seen the
-/// project's node-local writers (`writers`), that node must be one.
+/// ADR-0156 slice 3 (t-3205 S5, S6): for the owner's `TaskTransfer` or `TaskTakeBack` of a card on a node's own board
+/// (`local_board_node_id`), why the hub refuses it, or `None` to let it on with that node as its target (any other command too). The
+/// target, when the request names one, and the agent a transfer hands the task to must be that node's; the node must have agreed on
+/// `task.transfer.v1`; and when the hub has seen the project's node-local writers (`writers`), that node must be one.
 pub fn transfer_target(
     req: &mut CommandRequest,
     offers: impl Fn(&str, &str) -> bool,
     writers: impl Fn(&str) -> Vec<String>,
 ) -> Option<Error> {
-    let Some(C::TaskTransfer(t)) = req.command.as_ref() else {
-        return None;
+    let (node, project, target) = match req.command.as_ref() {
+        Some(C::TaskTransfer(t)) => (
+            t.local_board_node_id.clone(),
+            t.project_id.clone(),
+            Some(t.target.as_ref().map(|target| target.node_id.as_str())),
+        ),
+        Some(C::TaskTakeBack(take)) => (
+            take.local_board_node_id.clone(),
+            take.project_id.clone(),
+            None,
+        ),
+        _ => return None,
     };
-    let node = t.local_board_node_id.clone();
     if node.is_empty() {
         return None;
     }
@@ -488,13 +495,11 @@ pub fn transfer_target(
     if !req.target_node.is_empty() && req.target_node != node {
         return invalid("target_node");
     }
-    if t.target
-        .as_ref()
-        .is_none_or(|target| target.node_id != node)
-    {
+    // A transfer's target agent must be that node's; a Take back names no agent.
+    if target.is_some_and(|target| target != Some(node.as_str())) {
         return invalid("target");
     }
-    let writers = writers(&t.project_id);
+    let writers = writers(&project);
     if !writers.is_empty() && !writers.contains(&node) {
         return invalid("local_board_node_id");
     }
@@ -958,8 +963,9 @@ mod tests {
         ));
     }
 
-    /// ADR-0156 slice 3 (t-3205 schema step): a transfer and a node board's Take back are the unscoped owner's, and no writer takes
-    /// them yet; a Take back on the shared board goes on as before. A checkpoint probe is the hub's to send: no client's is forwarded.
+    /// ADR-0156 slice 3 (t-3205 schema step, S6): a transfer and a node board's Take back are the unscoped owner's; the shared
+    /// board's transfer is not taken yet, and a node board's Take back goes on to that node ([`transfer_target`]); a Take back on the
+    /// shared board goes on as before. A checkpoint probe is the hub's to send: no client's is forwarded.
     #[test]
     fn a_transfer_is_the_owners_and_unavailable_until_a_writer_takes_it() {
         let transfer = C::TaskTransfer(v1::TaskTransfer {
@@ -983,16 +989,18 @@ mod tests {
             claim_revision: 3,
             local_board_node_id: "laptop".into(),
         });
-        for command in [transfer, local_take_back] {
+        for (command, owners) in [
+            (
+                transfer,
+                Route::CapabilityMissing(agora_protocol::handshake::TASK_TRANSFER_V1),
+            ),
+            (local_take_back, Route::Forward),
+        ] {
             let req = CommandRequest {
                 command: Some(command),
                 ..Default::default()
             };
-            assert_eq!(
-                route(&who(Role::Owner), None, &req),
-                Route::CapabilityMissing(agora_protocol::handshake::TASK_TRANSFER_V1),
-                "{req:?}"
-            );
+            assert_eq!(route(&who(Role::Owner), None, &req), owners, "{req:?}");
             for role in [Role::Member, Role::Viewer] {
                 assert!(
                     matches!(route(&who(role), None, &req), Route::Forbidden { .. }),
@@ -1082,6 +1090,72 @@ mod tests {
         let mut shared = transfer("", "laptop");
         assert_eq!(code(transfer_target(&mut shared, offers, |_| vec![])), None);
         assert!(shared.target_node.is_empty());
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S6): the owner's Take back of a node board's card is forwarded to that node, only when it agreed on
+    /// `task.transfer.v1` and (when the hub knows the project's writers) writes that board. Nobody else's reaches a node.
+    #[test]
+    fn a_node_boards_take_back_goes_to_that_node_only() {
+        let take_back = |board: &str| CommandRequest {
+            command: Some(C::TaskTakeBack(v1::TaskTakeBack {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                claim_revision: 4,
+                local_board_node_id: board.into(),
+            })),
+            ..Default::default()
+        };
+        assert_eq!(
+            route(&who(Role::Owner), None, &take_back("laptop")),
+            Route::Forward
+        );
+        let scoped_owner = Access {
+            projects: Some(["p".to_string()].into_iter().collect()),
+            ..who(Role::Owner)
+        };
+        for who in [who(Role::Member), who(Role::Viewer), scoped_owner] {
+            assert!(matches!(
+                route(&who, None, &take_back("laptop")),
+                Route::Forbidden { .. }
+            ));
+        }
+        let offers = |node: &str, c: &str| {
+            node == "laptop" && c == agora_protocol::handshake::TASK_TRANSFER_V1
+        };
+        let code = |e: Option<Error>| e.map(|e| e.code);
+        let mut ok = take_back("laptop");
+        assert_eq!(
+            code(transfer_target(&mut ok, offers, |_| vec!["laptop".into()])),
+            None
+        );
+        assert_eq!(ok.target_node, "laptop");
+        let mut not_a_writer = take_back("laptop");
+        assert_eq!(
+            code(transfer_target(&mut not_a_writer, offers, |_| vec![
+                "desk".into()
+            ])),
+            Some(ErrorCode::ProtocolInvalidMessage)
+        );
+        let mut named = take_back("laptop");
+        named.target_node = "desk".into();
+        assert_eq!(
+            code(transfer_target(&mut named, offers, |_| vec![])),
+            Some(ErrorCode::ProtocolInvalidMessage)
+        );
+        // A node that did not agree (an older one would answer it as a command it does not know) hears nothing.
+        let mut older = take_back("desk");
+        assert_eq!(
+            code(transfer_target(&mut older, offers, |_| vec![])),
+            Some(ErrorCode::ProtocolCapabilityMissing)
+        );
+        // The shared board's Take back is the hub's own.
+        let mut shared = take_back("");
+        assert_eq!(code(transfer_target(&mut shared, offers, |_| vec![])), None);
+        assert!(shared.target_node.is_empty());
+        assert!(matches!(
+            route(&who(Role::Owner), None, &shared),
+            Route::TaskTakeBack(_)
+        ));
     }
 
     #[test]

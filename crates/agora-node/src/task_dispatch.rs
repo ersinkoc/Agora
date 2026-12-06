@@ -265,16 +265,28 @@ impl Dispatches {
         &self,
         ended: impl Fn(&LeaderTag) -> bool,
     ) -> (Vec<Given>, Vec<(u64, Given)>) {
+        self.take_untyped(|g| g.leader.as_ref().is_some_and(&ended))
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S6, agora-ac F1): the prompts for task `task_id` of a node's own board that have not reached `agent`,
+    /// taken as [`Self::take_leader_gives`] takes them: the agent no longer holds the task (the owner took it back, or it was handed
+    /// on), so none may be typed into it.
+    pub(crate) fn take_task_prompts(
+        &self,
+        agent: &AgentId,
+        task_id: &str,
+    ) -> (Vec<Given>, Vec<(u64, Given)>) {
+        self.take_untyped(|g| g.agent == *agent && g.task_id == task_id && !g.shared)
+    }
+
+    /// The prompts `matches` picks that have not reached their agents: a terminal agent's held prompt is taken (its slot is freed); a
+    /// structured agent's queued prompt is only named, with its queue tag. A slot still claiming its task is left.
+    fn take_untyped(&self, matches: impl Fn(&Given) -> bool) -> (Vec<Given>, Vec<(u64, Given)>) {
         let mut st = self.st();
         let held: Vec<AgentId> = st
             .held
             .iter()
-            .filter(|(_, s)| {
-                s.held
-                    .as_ref()
-                    .and_then(|h| h.given.leader.as_ref())
-                    .is_some_and(&ended)
-            })
+            .filter(|(_, s)| s.held.as_ref().is_some_and(|h| matches(&h.given)))
             .map(|(a, _)| a.clone())
             .collect();
         let held = held
@@ -284,7 +296,7 @@ impl Dispatches {
         let queued = st
             .queued
             .iter()
-            .filter(|(_, g)| g.leader.as_ref().is_some_and(&ended))
+            .filter(|(_, g)| matches(g))
             .map(|(k, g)| (k.1, g.clone()))
             .collect();
         (held, queued)
@@ -821,5 +833,51 @@ mod tests {
         // Expired by its time: b's give.
         let (held, _) = d.take_leader_gives(|t| t.expires_at_ms <= 1_000);
         assert_eq!(held, vec![led("b", "t-2", 2)]);
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S6, agora-ac F1): an agent's untyped prompts for one task of a node's board are taken; another task's,
+    /// another agent's, a shared board's and a slot still claiming are left.
+    #[test]
+    fn an_agents_untyped_prompts_for_one_task_are_taken_and_nothing_else() {
+        let d = Dispatches::default();
+        let now = Instant::now();
+        let fill = |agent: &str, g: Given| {
+            let t = d.reserve(&AgentId::new(agent), now).unwrap();
+            assert!(d.fill(
+                t,
+                Held {
+                    prompt: "p".into(),
+                    given: g
+                }
+            ));
+        };
+        fill("a", given("a", "t-1"));
+        fill("b", given("b", "t-1"));
+        fill(
+            "c",
+            Given {
+                shared: true,
+                ..given("c", "t-1")
+            },
+        );
+        let _claiming = d.reserve(&AgentId::new("e"), now).unwrap();
+        d.queued(7, given("q", "t-1"));
+        d.queued(8, given("q", "t-2"));
+        let a = AgentId::new("a");
+        assert_eq!(
+            d.take_task_prompts(&a, "t-1"),
+            (vec![given("a", "t-1")], vec![])
+        );
+        assert!(d.reserve(&a, now).is_ok(), "a's slot is free again");
+        assert!(d.reserve(&AgentId::new("b"), now).is_err());
+        assert!(d.reserve(&AgentId::new("c"), now).is_err());
+        assert_eq!(
+            d.take_task_prompts(&AgentId::new("q"), "t-1"),
+            (vec![], vec![(7, given("q", "t-1"))])
+        );
+        assert_eq!(
+            d.take_task_prompts(&AgentId::new("e"), "t-1"),
+            (vec![], vec![])
+        );
     }
 }

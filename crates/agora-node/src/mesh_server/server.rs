@@ -1678,6 +1678,63 @@ impl MeshServer {
             .task_moved_notice(to, task, now_ms);
     }
 
+    /// ADR-0156 slice 3 (t-3205 S6): the owner's Take back of card `task` of this node's own board of `project` at `claim_revision`
+    /// (the card's `assignment_revision`), the recovery from a holder that cannot yield: the holder's claim ends and the card is open
+    /// again, with no anchor and no checkpoint (both were the claim's), in one store commit. The card's last transfer and its receipts
+    /// stay. The card must be claimed now (`protocol.invalid_message field=task_state` when it is open, in Review or done) at that
+    /// revision (`field=claim_revision` when it moved on, is 0, or was claimed before revisions were kept). Leases are not looked at:
+    /// they end with the holder's run or the owner's release. The answer is the agent that held it, for its notice.
+    pub(crate) fn take_back_bound(
+        &self,
+        project: &str,
+        task: &str,
+        claim_revision: u64,
+    ) -> Result<AgentId, agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
+        let project = agora_core::fold_project_id(project);
+        let project = project.as_ref();
+        let invalid =
+            |field: &str| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field);
+        if claim_revision == 0 {
+            return Err(invalid("claim_revision"));
+        }
+        if !self
+            .mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .durable_board(project)
+        {
+            return Err(board_unavailable(project));
+        }
+        // Read and compared under the one board lock the release commits under, so nothing claims the card in between.
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let boards = boards.as_mut().ok_or_else(|| board_unavailable(project))?;
+        let view = boards.transfer_view(project, task)?;
+        let Some(holder) = view.holder else {
+            return Err(invalid("task_state"));
+        };
+        if view.claim_revision != Some(claim_revision) {
+            return Err(invalid("claim_revision"));
+        }
+        // `mutate` answers Ok when nothing changed, so a release that did not happen is an error here.
+        boards.mutate(&self.mesh, project, |m| {
+            if m.task_release(&holder, task) {
+                Ok(())
+            } else {
+                Err(invalid("task_state"))
+            }
+        })?;
+        Ok(holder)
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S6): the fixed notice to the agent the owner took a task back from.
+    pub(crate) fn notify_task_taken_back(&self, to: &AgentId, task: &str, now_ms: u64) {
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .task_taken_back_notice(to, task, now_ms);
+    }
+
     pub(crate) fn dispatch_claim_at(
         &self,
         project: &str,

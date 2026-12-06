@@ -142,6 +142,11 @@ that exact and lands inert, like t-2128 S1. Numbers are the next free ones on ma
 - **S6 node board: the owner's Take back** (decision 9's recovery where a node's board has none): Take back at `assignment_revision`, the
   same answer shape as the hub's `TaskTakeBack`, with `local_board_node_id`. Red first: a leader and a member are refused; a stale
   revision is refused.
+  - Built (agent-193, 2026-12-06). Gap found while building it: a client learns a node board's `assignment_revision` only from the
+    card's checkpoint or last transfer, and a stale refusal does not say the current one, so Take back's main case (a holder that
+    cannot yield, often without a checkpoint) needs the revision on the row. Proposed as **S6b**, a schema step:
+    `LocalTaskBoardRow.claim_revision` (11) and `TaskSnapshot.claim_revision` (17), set while the card is claimed (agora-ac: no
+    objection). It comes before the window offers Take back on a node board (S9).
 - **S7 the leader's `move_on_quota` on a one-machine project.**
   - `task_transfer` is listed only to the leader's bound run under a grant in force holding `move_on_quota` (as `task_give` is,
     t-2128 S3).

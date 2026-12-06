@@ -493,6 +493,8 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         // ADR-0156 slice 3 (t-3205 S5): the owner's transfer of a card on this node's own board. A transfer on the hub's shared board
         // and the hub's checkpoint probe come in a later step (`capability_missing` until then).
         Cmd::TaskTransfer(t) => super::transfer::task_transfer(ctx, t),
+        // ADR-0156 slice 3 (t-3205 S6): the owner's Take back of a card on this node's own board (the shared board's is the hub's).
+        Cmd::TaskTakeBack(t) => super::transfer::task_take_back(ctx, t),
         Cmd::TaskCheckpointProbe(_) => Err(capability_missing(
             agora_protocol::handshake::TASK_TRANSFER_V1,
         )),

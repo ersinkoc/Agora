@@ -3193,9 +3193,10 @@ Capability `task.transfer.v1`, offered by the hub and by a node that writes a bo
 `local_board_node_id`, from the unscoped owner (members and viewers get `auth.forbidden`), and refuses it before it leaves:
 `protocol.invalid_message` `field` `target_node` when the request is addressed elsewhere, `target` when the target agent is not that
 node's, `local_board_node_id` when the hub knows the project's node-local writers and that node is not one, and
-`protocol.capability_missing` when the node did not agree on `task.transfer.v1`. The hub still answers a `TaskTransfer` of the shared
-board and a `TaskTakeBack` naming a node's board with `protocol.capability_missing` to its unscoped owner and `auth.forbidden` to
-members and viewers. It answers a client's `TaskCheckpointProbe` with `auth.forbidden` whatever its role (only the hub sends one, to a
+`protocol.capability_missing` when the node did not agree on `task.transfer.v1`. The owner's `TaskTakeBack` naming a node's board
+(S6) goes on to that node in the same way and with the same refusals but `target` (it names no agent). The hub still answers a
+`TaskTransfer` of the shared board with `protocol.capability_missing` to its unscoped owner and `auth.forbidden` to members and
+viewers. It answers a client's `TaskCheckpointProbe` with `auth.forbidden` whatever its role (only the hub sends one, to a
 node). A node refuses `TaskCheckpointProbe` with `protocol.capability_missing` before any idempotency match, and the same for a
 `TaskTransfer` of the shared board or one sent while it writes no board of its own. Its own board's transfer is refused with
 `board.unavailable` when `local_board_node_id` names another node. The node vouches only for its own facts: the target names this node;
@@ -3247,7 +3248,17 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
 - **`TaskCheckpointProbe`** (`CommandRequest` 200), hub to the target's node, never forwarded from a client: `project_id`, `checkpoint`, `agent_id` (an agent of that
   node, whose checkout is looked in). Answered with `CommandOk.task_checkpoint_check` (92).
 - **`TaskTakeBack.local_board_node_id`** (4): the owner's Take back of a task on a node's own board, at that board's assignment
-  revision; empty is the shared board, as before.
+  revision; empty is the shared board, as before. It is the recovery from a holder that cannot yield, so no checkpoint is needed (S6). That
+  node refuses it as it refuses a transfer (`protocol.capability_missing` with no board of its own or for the shared board,
+  `board.unavailable` for another node's board, `protocol.invalid_message` `field` `project_id`), and takes it only while the card is
+  claimed (`field` `task_state` when it is open, in Review or done) at that claim revision (`field` `claim_revision` when it moved on,
+  is 0, or was claimed before claim revisions were kept). Then the holder's claim ends in one commit: the card is open, with no anchor
+  and no checkpoint (both were the claim's), and keeps its `last_transfer` and receipts. Leases are not looked at; they end with the
+  holder's run or the owner's release. A dispatch prompt for the task that has not reached the old holder yet (held while it is busy,
+  or queued behind its turn) is dropped, here and after a transfer. The old holder gets a fixed notice that the owner took the task back, and its later
+  `task_checkpoint`, `task_complete` and `task_release` on the task are refused. Answered with an empty success, as the shared board's
+  Take back is. A retry after it went through is refused: the card is open (`task_state`) or claimed again (`claim_revision`). A node of
+  0.3.57 offers `task.transfer.v1` but refuses a Take back with `protocol.capability_missing` `task.take_back`.
 - **What never moves**: the conversation or session file, the source's history, tokens, the account or its login, the source's
   uncommitted files. The target starts in its own checkout from the refs.
 - Golden fixtures: `schema/fixtures/v1/` for the new messages.

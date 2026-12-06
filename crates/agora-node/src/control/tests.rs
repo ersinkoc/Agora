@@ -296,8 +296,8 @@ mod idempotency_tests {
         }
     }
 
-    /// ADR-0156 slice 3 (t-3205 schema step; S5): a node with no board of its own takes no transfer, and no node takes a checkpoint probe
-    /// yet: both are the missing capability `task.transfer.v1`.
+    /// ADR-0156 slice 3 (t-3205 schema step; S5, S6): a node with no board of its own takes no transfer and no Take back, and no node
+    /// takes a checkpoint probe yet: each is the missing capability `task.transfer.v1`.
     #[test]
     fn a_transfer_and_a_checkpoint_probe_are_a_missing_capability_until_this_node_takes_them() {
         let dir = forget_dir("transfer-off");
@@ -316,6 +316,12 @@ mod idempotency_tests {
                 project_id: "p".into(),
                 checkpoint: Some(v1::TaskCheckpoint::default()),
                 agent_id: "agent-1".into(),
+            }),
+            Cmd::TaskTakeBack(v1::TaskTakeBack {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                claim_revision: 3,
+                local_board_node_id: "n".into(),
             }),
         ] {
             let e = execute(&n.ctx, &cmd).unwrap_err();

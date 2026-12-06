@@ -2474,6 +2474,31 @@ impl Mesh {
     /// it no longer, with one fixed notice (the board's own task id, never anyone's words). Kind `task`, from the agent itself as the
     /// broker knows it, as [`Self::team_notice`]. Whether it was put in the inbox.
     pub fn task_moved_notice(&mut self, to: &AgentId, task_id: &str, now_ms: u64) -> bool {
+        self.claim_ended_notice(to, task_id, now_ms, |task_id| {
+            format!(
+                "Task {task_id} was handed on to another agent at your checkpoint: you no longer hold it. Stop working on it."
+            )
+        })
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S6): tells `to`, the agent that held task `task_id`, that the project's owner took the task back and
+    /// that it holds it no longer, with one fixed notice, as [`Self::task_moved_notice`]. Whether it was put in the inbox.
+    pub fn task_taken_back_notice(&mut self, to: &AgentId, task_id: &str, now_ms: u64) -> bool {
+        self.claim_ended_notice(to, task_id, now_ms, |task_id| {
+            format!(
+                "Task {task_id} was taken back by the project's owner: you no longer hold it. Stop working on it."
+            )
+        })
+    }
+
+    /// One fixed notice of kind `task` to `to` that its claim on `task_id` ended, its body `body` of the board's own task id.
+    fn claim_ended_notice(
+        &mut self,
+        to: &AgentId,
+        task_id: &str,
+        now_ms: u64,
+        body: impl FnOnce(&str) -> String,
+    ) -> bool {
         let Some(info) = self.agents.get(to).cloned() else {
             return false;
         };
@@ -2493,9 +2518,7 @@ impl Mesh {
                 project: info.project.clone(),
             },
             to: info.id.as_str().to_string(),
-            body: format!(
-                "Task {task_id} was handed on to another agent at your checkpoint: you no longer hold it. Stop working on it."
-            ),
+            body: body(task_id),
             refs: vec![task_id.to_owned()],
             at_ms: now_ms,
             reply_to: None,

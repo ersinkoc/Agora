@@ -770,6 +770,10 @@ node offers `team.v1` none of this is offered: no team tool is listed, `reviews`
   checkpoint: you no longer hold it. Stop working on it." Its later `task_checkpoint`, `task_complete`, `task_release` and `handoff` on
   the task are refused, because it no longer holds the task. The target gets the task as a dispatch's prompt does, with the checkpoint
   in its own fenced block tagged `untrusted-checkpoint`, after fixed lines saying that uncommitted work may remain on the source machine.
+- When the owner takes a claimed task back on a node's own board (t-3205 S6), the old holder gets one fixed notice of kind `task`, with
+  the task id as its only ref: "Task t-N was taken back by the project's owner: you no longer hold it. Stop working on it." The task is
+  open again; the holder's later `task_checkpoint`, `task_complete` and `task_release` on it are refused, and a dispatch prompt for it
+  that had not reached the holder yet is never typed (after a hand-on too).
 - Review independence: a task created with `reviews` (a visible task of the same board) is never claimed by, given to or handed to an
   agent that held the reviewed task (claimed it, was given it or had it handed over); the call is refused with
   `task.reviewer_is_author` and nothing moves. A handoff does not wash the author out, and the agents that held the reviewed task when

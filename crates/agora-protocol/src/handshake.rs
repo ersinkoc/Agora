@@ -103,7 +103,8 @@ pub const QUOTA_VIEW_V1: &str = "usage.quota_view.v1";
 pub const TEAM_LEADER_GIVE_V1: &str = "team.leader_give.v1";
 
 /// ADR-0156 slice 3 (t-3205): a task handed on at its holder's checkpoint (`TaskTransfer`, `TaskCheckpointProbe`, a node board's
-/// `TaskTakeBack`). Named in the schema step; no side offers it until the build steps.
+/// `TaskTakeBack`). Offered by the hub and by a node that writes a board of its own: built so far, the owner's transfer (S5) and
+/// Take back (S6) on a node's own board. A node of 0.3.57 offers it and still refuses a Take back.
 pub const TASK_TRANSFER_V1: &str = "task.transfer.v1";
 
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in

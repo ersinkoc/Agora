@@ -660,8 +660,8 @@ where
             .await?;
         return Ok(());
     }
-    // ADR-0156 slice 3 (t-3205 S5): the owner's transfer of a node board's card goes to that node, only one that agreed on
-    // `task.transfer.v1`.
+    // ADR-0156 slice 3 (t-3205 S5, S6): the owner's transfer or Take back of a node board's card goes to that node, only one that
+    // agreed on `task.transfer.v1`.
     if let Some(error) = crate::dispatch::transfer_target(
         &mut req,
         |node, capability| hub.router().has_capability(node, capability),

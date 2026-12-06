@@ -1,4 +1,5 @@
-//! ADR-0156 slice 3 (t-3205 S5): a card on this node's own board handed on at its holder's checkpoint, as one store commit.
+//! ADR-0156 slice 3 (t-3205 S5, S6): a card on this node's own board handed on at its holder's checkpoint, as one store commit, and
+//! taken back by the owner.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::server::TransferDone;
 use super::*;
@@ -342,6 +343,146 @@ fn a_transfer_whose_prompt_is_not_delivered_leaves_the_task_open_with_its_record
     assert_eq!(record.claim_revision, done.claim_revision);
 }
 
+/// The last public row of card `task` (the board's newest event for it).
+fn last_row(server: &MeshServer, task: &str) -> agora_protocol::v1::LocalTaskBoardRow {
+    let mut boards = server.local_boards.lock().unwrap();
+    boards
+        .as_mut()
+        .unwrap()
+        .take_public_events(true)
+        .into_iter()
+        .filter_map(|body| match body {
+            Body::LocalTaskBoardChanged(c) => match c.task {
+                Some(agora_protocol::v1::local_task_board_changed::Task::Upsert(row))
+                    if row.task_id == task =>
+                {
+                    Some(row)
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .next_back()
+        .unwrap()
+}
+
+fn field(r: Result<AgentId, Error>) -> Option<(ErrorCode, String)> {
+    r.err().map(|e| {
+        let field = match e.params.get("field") {
+            Some(agora_protocol::ParamValue::Str(f)) => f.clone(),
+            _ => String::new(),
+        };
+        (e.code, field)
+    })
+}
+
+/// t-3205 S6: the owner's Take back ends the holder's claim only at the card's claim revision, with or without a checkpoint; the card
+/// is open with no anchor and no checkpoint, its last transfer and receipts stay, the old holder holds it no longer, and a retry or a
+/// late give-back of the dispatch that gave it changes nothing.
+#[test]
+fn a_take_back_ends_the_claim_at_its_revision_only() {
+    let b = board("take-back");
+    let holder = AgentId::new("b");
+    b.checkpoint(5);
+    let given_at = b.revision();
+    let moved = b.transfer(6, given_at, &holder, 0xb1, Ok(())).unwrap();
+    let revision = b.revision();
+    assert_eq!(revision, moved.claim_revision);
+    let invalid = |f: &str| Some((ErrorCode::ProtocolInvalidMessage, f.to_owned()));
+    assert_eq!(
+        field(b.server.take_back_bound("p", &b.task, revision + 1)),
+        invalid("claim_revision")
+    );
+    assert_eq!(
+        field(b.server.take_back_bound("p", &b.task, 0)),
+        invalid("claim_revision")
+    );
+    assert_eq!(
+        b.server
+            .take_back_bound("p", "t-999", revision)
+            .err()
+            .map(|e| e.code),
+        Some(ErrorCode::TaskNotFound)
+    );
+    assert_eq!(b.owner(), Some(holder.clone()), "nothing moved");
+
+    assert_eq!(
+        b.server.take_back_bound("p", &b.task, revision).unwrap(),
+        holder
+    );
+    assert_eq!(b.owner(), None, "open again");
+    let row = last_row(&b.server, &b.task);
+    assert!(row.claimed_by_agent_id.is_empty() && row.anchor.is_none() && row.checkpoint.is_none());
+    assert_eq!(
+        row.last_transfer.map(|t| t.claim_revision),
+        Some(moved.claim_revision),
+        "the last transfer stays"
+    );
+    let mut m = b.server.mesh.lock().unwrap();
+    assert!(m.task_complete(&holder, &b.task, "done").is_err());
+    assert!(!m.task_release(&holder, &b.task));
+    drop(m);
+    assert_eq!(
+        field(b.server.take_back_bound("p", &b.task, revision)),
+        invalid("task_state"),
+        "a retry finds the card open"
+    );
+    // The dispatch that gave the task to b gives it back late (its paste failed after all): b holds nothing, so nothing changes.
+    b.server.give_back(&crate::task_dispatch::Given {
+        agent: holder.clone(),
+        task_id: b.task.clone(),
+        shared: false,
+        anchor: moved.anchor.clone(),
+        leader: None,
+    });
+    assert_eq!(b.owner(), None);
+    let boards = b.server.local_boards.lock().unwrap();
+    let view = boards
+        .as_ref()
+        .unwrap()
+        .transfer_view("p", &b.task)
+        .unwrap();
+    assert!(view.holder.is_none() && view.claim_revision.is_none());
+    // The transfer stood until the owner took the task back: its receipt still answers a retry of it.
+    let request = agora_core::task_transfer::TransferRequest {
+        task_id: b.task.clone(),
+        claim_revision: given_at,
+        target: identity("b", 2),
+        target_run: agora_core::RunId::new([0xb1; 16]),
+    };
+    assert_eq!(
+        view.receipts.lookup(&[6; 16], &request),
+        agora_core::task_transfer::Receipt::Replay(agora_core::task_transfer::TransferOutcome {
+            claim_revision: moved.claim_revision
+        })
+    );
+}
+
+/// t-3205 S6: only a claimed card is taken back: one in Review, done or open is refused `task_state`.
+#[test]
+fn a_take_back_refuses_a_card_that_is_not_claimed() {
+    let b = board("take-back-review");
+    let holder = AgentId::new("a");
+    let revision = b.revision();
+    {
+        // Completed through the board's writer, as the mesh tool does: the card waits in Review.
+        let mut boards = b.server.local_boards.lock().unwrap();
+        boards
+            .as_mut()
+            .unwrap()
+            .mutate(&b.server.mesh, "p", |m| {
+                m.task_complete(&holder, &b.task, "parser written")
+                    .map_err(|e| e.to_error(&m.limits()))
+            })
+            .unwrap();
+    }
+    assert_eq!(b.owner(), Some(holder.clone()), "in Review, still its");
+    assert_eq!(
+        field(b.server.take_back_bound("p", &b.task, revision)),
+        Some((ErrorCode::ProtocolInvalidMessage, "task_state".to_owned()))
+    );
+}
+
 impl MeshServer {
     /// For the control tests: a card on project `p` of this node's own board that `holder` holds (claimed as a node claims) with a
     /// checkpoint written; returns its id and claim revision.
@@ -385,6 +526,27 @@ impl MeshServer {
 }
 
 impl MeshServer {
+    /// For the control tests: a card on project `p` of this node's own board that `holder` holds (claimed as a node claims), with no
+    /// checkpoint; returns its id and claim revision.
+    pub(crate) fn claimed_card_for_test(&self, holder: &str) -> (String, u64) {
+        let holder = AgentId::new(holder);
+        let task = {
+            let mut boards = self.local_boards.lock().unwrap();
+            boards
+                .as_mut()
+                .unwrap()
+                .mutate(&self.mesh, "p", |m| {
+                    m.task_create(&holder, "parser", "write the parser", &[])
+                        .map_err(|e| e.to_error(&m.limits()))
+                })
+                .unwrap()
+        };
+        self.dispatch_claim_bound("p", &holder, task.as_str(), "n")
+            .unwrap();
+        let (_, revision) = self.transfer_preview_for_test("p", task.as_str());
+        (task.as_str().to_owned(), revision)
+    }
+
     /// For the control tests: card `task`'s holder and claim revision.
     pub(crate) fn transfer_preview_for_test(
         &self,

@@ -153,6 +153,7 @@ fn task_transfer_with(
         return Err(delivered.err().unwrap_or_else(|| invalid("claim_revision")));
     };
     if let Some(holder) = &moved.holder {
+        withdraw_task_prompts(ctx, mesh, holder, &t.task_id);
         mesh.notify_task_moved(holder, &t.task_id, now);
     }
     // The card moved whether or not the prompt reached the target: a prompt that could not be sent gave the task back (it is open), as
@@ -165,6 +166,66 @@ fn task_transfer_with(
         ctx,
         now,
     ))
+}
+
+/// ADR-0156 slice 3 (t-3205 S6): the owner's `TaskTakeBack` of a card on this node's own board, at its claim revision: the holder's
+/// claim ends and the card is open again ([`crate::mesh_server::MeshServer::take_back_bound`]); the holder gets a fixed notice. Gated
+/// as a transfer is: a node with no board of its own offers no `task.transfer.v1`, and another node's board is that node's. A retry
+/// after it went through is refused, as on the hub's board: the card is open (`task_state`) or claimed again at another revision
+/// (`claim_revision`).
+pub(super) fn task_take_back(
+    ctx: &ControlContext,
+    t: &v1::TaskTakeBack,
+) -> Result<v1::CommandOk, Error> {
+    let mesh = match &ctx.mesh {
+        Some(mesh) if mesh.has_local_boards() && !t.local_board_node_id.is_empty() => mesh,
+        _ => {
+            return Err(capability_missing(
+                agora_protocol::handshake::TASK_TRANSFER_V1,
+            ))
+        }
+    };
+    if t.local_board_node_id != ctx.node_id {
+        return Err(
+            Error::new(ErrorCode::BoardUnavailable).with("project_id", t.project_id.as_str())
+        );
+    }
+    if !ctx.projects.iter().any(|p| p.id == t.project_id) {
+        return Err(invalid("project_id"));
+    }
+    let holder = mesh.take_back_bound(&t.project_id, &t.task_id, t.claim_revision)?;
+    withdraw_task_prompts(ctx, mesh, &holder, &t.task_id);
+    mesh.notify_task_taken_back(&holder, &t.task_id, crate::grants::now_ms());
+    Ok(super::actions::ok_empty())
+}
+
+/// agora-ac F1 (t-3205 S6): a dispatch prompt for `task` that has not reached `holder` yet (held while it is busy, or queued behind a
+/// structured agent's turn) is dropped, so nothing tells an agent to start a task it no longer holds after its notice said to stop.
+/// The board already moved on, so nothing is given back. A queued prompt the queue is sending meanwhile reached the agent and stays
+/// with the queue's own report. Returns how many were dropped.
+fn withdraw_task_prompts(
+    ctx: &ControlContext,
+    mesh: &crate::mesh_server::MeshServer,
+    holder: &AgentId,
+    task: &str,
+) -> usize {
+    let (held, queued) = mesh.dispatches().take_task_prompts(holder, task);
+    let mut dropped = held.len();
+    let now = crate::grants::now_ms();
+    for (tag, given) in queued {
+        // Out of the agent's queue first; only then forgotten here.
+        if ctx.sup().adapter_unqueue(&given.agent, tag) {
+            ctx.chat.drop_queued(&given.agent, &[tag], now);
+            dropped += mesh.dispatches().dropped(&given.agent, &[tag]).len();
+        }
+    }
+    if dropped > 0 {
+        crate::log_line!(
+            "task {task}: {dropped} prompt(s) for {} dropped: it no longer holds the task",
+            holder.as_str()
+        );
+    }
+    dropped
 }
 
 /// The answer: the claim revision the target holds the task at and, for a transfer that ran now, the checkpoint it went at with this
@@ -363,6 +424,103 @@ mod tests {
         assert_eq!(with(&|_| {}), invalid("target"));
         let view = node.mesh.transfer_preview_for_test("p", &task);
         assert_eq!(view, (Some(AgentId::new("a")), revision), "nothing moved");
+    }
+
+    /// t-3205 S6: the owner's Take back names this node's own board and the card's claim revision; then the claim ends, with no
+    /// checkpoint needed (the holder could not yield), and the old holder gets the fixed notice. A refused one moves nothing.
+    #[test]
+    fn a_take_back_names_this_nodes_board_and_the_cards_claim_revision() {
+        let node = node("take-back");
+        let (task, revision) = node.mesh.claimed_card_for_test("a");
+        let take = |f: &dyn Fn(&mut v1::TaskTakeBack)| {
+            let mut t = v1::TaskTakeBack {
+                project_id: "p".into(),
+                task_id: task.clone(),
+                claim_revision: revision,
+                local_board_node_id: "n".into(),
+            };
+            f(&mut t);
+            task_take_back(&node.ctx, &t)
+        };
+        let code = |r: Result<v1::CommandOk, Error>| {
+            let e = r.unwrap_err();
+            let field = match e.params.get("field") {
+                Some(agora_protocol::ParamValue::Str(f)) => f.clone(),
+                _ => String::new(),
+            };
+            (e.code, field)
+        };
+        let invalid = |field: &str| (ErrorCode::ProtocolInvalidMessage, field.to_owned());
+        assert_eq!(
+            code(take(&|t| t.local_board_node_id.clear())).0,
+            ErrorCode::ProtocolCapabilityMissing,
+            "the shared board's Take back is the hub's"
+        );
+        assert_eq!(
+            code(take(&|t| t.local_board_node_id = "m".into())).0,
+            ErrorCode::BoardUnavailable
+        );
+        assert_eq!(
+            code(take(&|t| t.project_id = "q".into())),
+            invalid("project_id")
+        );
+        assert_eq!(
+            code(take(&|t| t.claim_revision = revision + 1)),
+            invalid("claim_revision")
+        );
+        assert_eq!(
+            code(take(&|t| t.claim_revision = 0)),
+            invalid("claim_revision")
+        );
+        assert_eq!(
+            node.mesh.transfer_preview_for_test("p", &task),
+            (Some(AgentId::new("a")), revision),
+            "nothing moved"
+        );
+
+        // A's own dispatch prompt for the task still waits for it to come back between turns (agora-ac F1).
+        let a = AgentId::new("a");
+        let token = node
+            .mesh
+            .dispatches()
+            .reserve(&a, std::time::Instant::now())
+            .unwrap();
+        assert!(node.mesh.dispatches().fill(
+            token,
+            crate::task_dispatch::Held {
+                prompt: "write the parser".into(),
+                given: crate::task_dispatch::Given {
+                    agent: a.clone(),
+                    task_id: task.clone(),
+                    shared: false,
+                    anchor: None,
+                    leader: None,
+                },
+            }
+        ));
+        let done = take(&|_| {}).unwrap();
+        assert!(
+            node.mesh.dispatches().is_empty(),
+            "the held prompt is dropped, never typed"
+        );
+        assert!(
+            matches!(done.result, Some(Ok_::Empty(_))),
+            "an empty success, as the hub's board answers"
+        );
+        let notices = node
+            .mesh
+            .mesh()
+            .lock()
+            .unwrap()
+            .inbox(&AgentId::new("a"), None, 10)
+            .unwrap();
+        assert!(
+            notices.iter().any(|m| m.kind == "task"
+                && m.refs == vec![task.clone()]
+                && m.body.contains("taken back by the project's owner")),
+            "{notices:?}"
+        );
+        assert_eq!(code(take(&|_| {})), invalid("task_state"), "it is open now");
     }
 
     /// t-3205 S5: a retried transfer replays its first result (with no checkpoint: it went with the claim) without looking again.
