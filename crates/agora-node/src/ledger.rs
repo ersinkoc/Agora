@@ -1700,11 +1700,34 @@ mod tests {
         }
     }
 
-    fn temp(name: &str) -> PathBuf {
+    /// A test's folder, removed when the test ends (before, every run left one `agora-ledger-*` folder per test). Each test binds it
+    /// before the ledger it opens there, so that has dropped by then.
+    struct Temp(PathBuf);
+
+    impl std::ops::Deref for Temp {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for Temp {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp(name: &str) -> Temp {
         let p = std::env::temp_dir().join(format!("agora-ledger-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
-        p
+        Temp(p)
     }
 
     fn started(id: &str, worktree: &str, parent: &str) -> Body {
