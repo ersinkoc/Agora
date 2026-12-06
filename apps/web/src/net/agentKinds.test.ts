@@ -34,4 +34,10 @@ describe('agent kinds for Settings → Agents', () => {
     expect(readKnown({ getItem: () => { throw new Error('blocked'); } }).size).toBe(0);
     expect(readKnown(undefined).size).toBe(0);
   });
+  it('keeps the fixed outside-PATH folder in the last-known list', () => {
+    let saved = '';
+    const kinds = [kind({ installed: false, program: 'codex', foundOutside: '~/.bun/bin' })];
+    writeKnown({ setItem: (_key, value) => { saved = value; } }, new Map([['white', { atMs: 5, kinds }]]));
+    expect(readKnown({ getItem: () => saved }).get('white')?.kinds[0]?.foundOutside).toBe('~/.bun/bin');
+  });
 });
