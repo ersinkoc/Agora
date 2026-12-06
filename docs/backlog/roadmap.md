@@ -227,7 +227,9 @@ checkpoint and retention decision.
 - [ ] **M2.8 Plan limits for more tools** (ADR-0091):
   - [x] Claude Code's five-hour and seven-day windows from the shipped status line reporter on Linux and macOS (step 4).
     Both windows and the chained line were verified on Claude Code 2.1.334 on Linux.
-  - [ ] Windows support for the status line reporter.
+  - [ ] Windows support for the status line reporter: built (t-823, 2d2df3f63: Git Bash, else PowerShell, the person's own line
+    chained), its tests green on WHITE at bf6902b48 (t-3552). Left: a real Claude Code reply on Windows, with a person
+    ([decisions](decisions.md#needs-a-person-a-real-account-or-a-real-device-human)).
 - [ ] **M2.9 ACP registry** (ADR-0092): the next steps after the conversion (the reviewed list in a release, "Add an agent" reads it).
   Done 2026-12-01 (t-591): `scripts/update-acp-registry.sh` and the reviewed update to the registry of 2026-11-30 (40 agents). Done
   2026-12-03: `scripts/build-agent-list.sh` assembles the reviewed entries (`manifests/agents/list/`) into the list's payload, the

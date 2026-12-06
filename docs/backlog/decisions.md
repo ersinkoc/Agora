@@ -101,6 +101,10 @@ Recorded here until each is built or closed in its own line:
   an agent finish a turn, then click its notification once on the banner while it shows and once later in Notification Center. Both
   should bring the window forward on that agent. An ad hoc rebuild asks for the keychain once; allow it. Unblocks: the follow-up
   "A click on the desktop app's notification is still to be seen working on macOS".
+- **M2.8 Claude Code's plan limits on Windows** (t-823, t-3552): on a Windows machine signed in to Claude Code with a subscription, start
+  Claude Code from Agora, send one prompt, and check that the machine's card shows the five-hour and seven-day windows and that the
+  person's own status line (if any) still shows under Claude Code's prompt (the reporter runs in Git Bash, or in PowerShell where
+  there is none). Unblocks: ticking M2.8's Windows line.
 - **M2.12 Code signing**: SignPath for Windows and an Apple Developer ID for macOS (accounts in the maintainer's name). Unblocks:
   M4.2 signed releases and installs with no warnings, the desktop app's notarization.
 - **M6.2 detection captures** (ADR-0117 steps 2 to 5, [status](../reviews/2026-12-06-m6-2-detection-status.md)): with real Claude Code
