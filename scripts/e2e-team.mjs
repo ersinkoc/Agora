@@ -237,8 +237,10 @@ try {
   // A role for an agent of another project is refused, and so is the same change again.
   const other = team('role', pid, `laptop/${elsewhere}`, 'developer');
   check(!other.ok && show().version === 3, `a role for an agent of another project changes nothing (${flat(other.out)})`);
+  check(/cannot prove which agent/.test(other.out) && !/not valid/.test(other.out), 'the CLI says why, in the window\'s words: not an agent of this project');
   const again = team('role', pid, `desk/${c}`, 'reviewer');
   check(!again.ok && show().version === 3, `the same role again changes nothing (${flat(again.out)})`);
+  check(/would change nothing/.test(again.out) && !/not valid/.test(again.out), 'the CLI says why, in the window\'s words: the team already is so');
 
   // ---- Replace the leader (CLI): A keeps no role, D leads; the window follows.
   const ld = team('lead', pid, `desk/${d}`);
@@ -254,7 +256,7 @@ try {
   const okCount = both.filter((x) => x.ok).length;
   const after = await showUntil((x) => x.version === 4 + okCount);
   const refusals = both.filter((x) => !x.ok).map((x) => flat(x.out));
-  check(okCount >= 1 && !!after && refusals.every((r) => r.includes('team_version')), `two changes at once: ${okCount} applied (version ${show().version}), the other refused for its version (${refusals.join(' | ') || 'none raced'})`);
+  check(okCount >= 1 && !!after && refusals.every((r) => r.includes('changed the team') && !r.includes('not valid')), `two changes at once: ${okCount} applied (version ${show().version}), the other refused for its version, in the window's words (${refusals.join(' | ') || 'none raced'})`);
 
   // ---- Review independence needs `task_create` with `reviews`, offered only with the team tools.
   const create = (await mb.tools()).find((x) => x.name === 'task_create');
@@ -414,7 +416,8 @@ try {
   }, 10000);
   check(!!plainSeen, `the window shows the leader of a project whose board has Review off (${plainSeen || 'No leader yet'}) [t-2981]`);
 
-  // ---- A project on two machines is the hub's to write (ADR-0155 point 8), which slice 3 builds. What the person sees until then.
+  // ---- A project on two machines is the hub's to write (ADR-0155 point 8, slice 3, t-2931): its team changes from the CLI and the
+  // window like a one-machine project's.
   const copy = join(own, 'copy');
   execFileSync('git', ['clone', '--quiet', dual, copy], { env: genv });
   const far = await addNode({ id: 'far', project: copy });
@@ -429,8 +432,7 @@ try {
   await sharedButton.waitFor();
   const sharedPid = await sharedButton.getAttribute('data-project-id');
   const sharedCli = team('role', sharedPid, `far/${farAgent}`, 'developer');
-  check(!sharedCli.ok, `agora team role on a project of two machines changes nothing (${flat(sharedCli.out)})`);
-  check(!/not valid/.test(sharedCli.out), 'it says why: a team for a project on several machines is not kept yet [t-2982]');
+  check(sharedCli.ok, `agora team role on a project of two machines gives the role (${flat(sharedCli.out)})`);
   await sharedButton.click();
   const tabs = await page.locator('[data-project-tab]').evaluateAll((t) => t.map((x) => x.dataset.projectTab));
   if (tabs.includes('team')) {
@@ -448,8 +450,10 @@ try {
       await sleep(2500);
       said = (await dialog.count()) ? flat(await dialog.innerText()) : 'dialog closed';
     }
-    check(!/Try again|choose again|changed the team first/.test(said), `choosing a leader there tells the person it is not kept yet (${said.slice(-140)}) [t-2982]`);
-    await shoot('shared-project', dialog);
+    check(said === 'dialog closed', `choosing a leader there goes through (${said.slice(-140)})`);
+    const sharedShow = (await until('leader', async () => { const out = team('show', sharedPid).out; return /leader/.test(out) && out.includes(`far/${farAgent}`) && out; })) || team('show', sharedPid).out;
+    check(/leader/.test(sharedShow) && sharedShow.includes(`far/${farAgent}`), `the CLI shows the leader the window chose on the project of two machines (${flat(sharedShow)})`);
+    await shoot('shared-project', sharedBox);
   } else {
     console.log(`     a project of two machines has no Team tab (${tabs})`);
   }

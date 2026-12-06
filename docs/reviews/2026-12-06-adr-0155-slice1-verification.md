@@ -82,6 +82,10 @@ Screenshots, both themes:
     again.", which never helps.
   - `agora team` prints raw "The request was not valid (field: …)" for another project's agent (`agent`), an unchanged role
     (`change`) and a stale version (`team_version`). The window already has words for the last two.
+  - Fixed by t-2982, after slice 3 (t-2931) made the hub write the team of a project of several machines. Such a project's team now
+    changes from the CLI and from the window, and the script checks it does. `agora team` words each writer's refusal as the window
+    does: another project's agent, an unchanged role, a stale version, a moved run, and a board moving to be shared. The window and
+    the CLI read a `project_id` refusal (a node asked about a project the hub writes now) as a board moving to be shared.
 - **t-2983 (normal)**: ADR-0155 point 11's route for a kind that takes no shared skills is not built. The window says nothing about
   the guide for such an agent. Also, an agent started within a few seconds of sharing starts without the guide, while Team already
   says the agents get it at their next start. A node asks the hub for the list of shared items every 60 s (`shared_items::POLL`),
@@ -90,7 +94,8 @@ Screenshots, both themes:
 ## Not covered
 
 - **Agents on two machines in one team** (acceptance steps 1 to 4 as written, with B on machine 2). A project with a folder on two
-  machines is the hub's to write, which slice 3 builds. Until then its team cannot be changed (t-2982).
+  machines is the hub's to write (slice 3, t-2931). The script gives one of its agents a role from the CLI and makes it leader from
+  the window (t-2982), but does not run the whole acceptance flow across two machines.
 - **The review flow** (step 4): blocked by t-2979.
 - **Leader gives, the queued give, `team.not_leader` after a replacement and "given by A (former leader)"** (steps 3 and 5): these are
   slice 2.
