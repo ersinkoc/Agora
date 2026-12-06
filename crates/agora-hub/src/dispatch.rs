@@ -50,6 +50,8 @@ pub enum Route {
     BoardEdit(v1::BoardEdit),
     TaskRead(v1::TaskRead),
     TaskTakeBack(v1::TaskTakeBack),
+    /// ADR-0156 slice 3 (t-3205 S8b): the unscoped owner's transfer of a shared-board task, answered by the hub itself.
+    TaskTransfer(v1::TaskTransfer),
     TaskReviewRead(v1::TaskReviewRead),
     TaskReviewDecide(v1::TaskReviewDecide),
     /// ADR-0130: the owner's channel-notice settings and the bounded read of the notices; the hub's own.
@@ -232,11 +234,13 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             delivery_id: cmd.delivery_id.clone(),
         },
         // ADR-0156 slice 3 (t-3205 S5, S6): the owner's transfer and Take back of a card on a node's own board go to that node
-        // (`transfer_target`). A transfer on the shared board waits for its step. A client's probe never gets here (refused above);
-        // kept beside the transfer so no later arm can forward one.
+        // (`transfer_target`); the shared board's transfer is the hub's (S8b), and names no node. A client's probe never gets here
+        // (refused above); kept apart so no later arm can forward one.
         Some(C::TaskTransfer(t)) if !t.local_board_node_id.is_empty() => Route::Forward,
         Some(C::TaskTakeBack(take)) if !take.local_board_node_id.is_empty() => Route::Forward,
-        Some(C::TaskTransfer(_) | C::TaskCheckpointProbe(_)) => {
+        Some(C::TaskTransfer(_)) if names_a_node => Route::TargetNotAllowed,
+        Some(C::TaskTransfer(t)) => Route::TaskTransfer(t.clone()),
+        Some(C::TaskCheckpointProbe(_)) => {
             Route::CapabilityMissing(agora_protocol::handshake::TASK_TRANSFER_V1)
         }
         // ADR-0155 slice 2 supplement (t-2128): refused above for every client; kept so no later arm can forward one.
@@ -963,16 +967,27 @@ mod tests {
         ));
     }
 
-    /// ADR-0156 slice 3 (t-3205 schema step, S6): a transfer and a node board's Take back are the unscoped owner's; the shared
-    /// board's transfer is not taken yet, and a node board's Take back goes on to that node ([`transfer_target`]); a Take back on the
-    /// shared board goes on as before. A checkpoint probe is the hub's to send: no client's is forwarded.
+    /// ADR-0156 slice 3 (t-3205 schema step, S6, S8b): a transfer and a node board's Take back are the unscoped owner's; the shared
+    /// board's transfer is the hub's to answer (aimed at a machine, it is refused), and a node board's Take back goes on to that node
+    /// ([`transfer_target`]); a Take back on the shared board goes on as before. A checkpoint probe is the hub's to send: no client's is
+    /// forwarded.
     #[test]
-    fn a_transfer_is_the_owners_and_unavailable_until_a_writer_takes_it() {
-        let transfer = C::TaskTransfer(v1::TaskTransfer {
+    fn a_transfer_is_the_owners_and_the_shared_boards_is_the_hubs() {
+        let shared_transfer = v1::TaskTransfer {
             project_id: "p".into(),
             task_id: "t-1".into(),
             ..Default::default()
-        });
+        };
+        let transfer = C::TaskTransfer(shared_transfer.clone());
+        let aimed = CommandRequest {
+            target_node: "laptop".into(),
+            command: Some(transfer.clone()),
+            ..Default::default()
+        };
+        assert_eq!(
+            route(&who(Role::Owner), None, &aimed),
+            Route::TargetNotAllowed
+        );
         let probe = CommandRequest {
             command: Some(C::TaskCheckpointProbe(v1::TaskCheckpointProbe::default())),
             ..Default::default()
@@ -990,10 +1005,7 @@ mod tests {
             local_board_node_id: "laptop".into(),
         });
         for (command, owners) in [
-            (
-                transfer,
-                Route::CapabilityMissing(agora_protocol::handshake::TASK_TRANSFER_V1),
-            ),
+            (transfer, Route::TaskTransfer(shared_transfer)),
             (local_take_back, Route::Forward),
         ] {
             let req = CommandRequest {

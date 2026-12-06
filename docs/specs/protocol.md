@@ -3198,9 +3198,9 @@ Capability `task.transfer.v1`, offered by the hub and by a node that writes a bo
 `protocol.invalid_message` `field` `target_node` when the request is addressed elsewhere, `target` when the target agent is not that
 node's, `local_board_node_id` when the hub knows the project's node-local writers and that node is not one, and
 `protocol.capability_missing` when the node did not agree on `task.transfer.v1`. The owner's `TaskTakeBack` naming a node's board
-(S6) goes on to that node in the same way and with the same refusals but `target` (it names no agent). The hub still answers a
-`TaskTransfer` of the shared board with `protocol.capability_missing` to its unscoped owner and `auth.forbidden` to members and
-viewers. It answers a client's `TaskCheckpointProbe` with `auth.forbidden` whatever its role (only the hub sends one, to a
+(S6) goes on to that node in the same way and with the same refusals but `target` (it names no agent). The hub answers the
+unscoped owner's `TaskTransfer` of the shared board itself (S8b; members and viewers get `auth.forbidden`, and one aimed at a machine
+`protocol.invalid_message` `field` `target_node`): see the shared board's writer below. It answers a client's `TaskCheckpointProbe` with `auth.forbidden` whatever its role (only the hub sends one, to a
 node). A node answers `TaskCheckpointProbe` before any idempotency match (S8b): it names an agent of that node, in that project
 as its ledger shows it, not ended, run by the supervisor now, with a checkout (`protocol.invalid_message` `field` `project_id`,
 `agent_id` or `checkpoint`, the last for none, more than 16 commits, or neither a commit nor a branch), runs at most one per project
@@ -3254,6 +3254,17 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   (`protocol.invalid_message` `field` `claim_revision`) and never replays a move the board no longer holds. A replay is answered
   before the target's run is checked, so it also answers after that run ended. The store keeps `last_transfer` and the receipts with the card through later claims; a store with any of them is
   written at version 4, and one that fails its checks when opened is dropped as a checkpoint is.
+  On the shared board (S8b) the hub is the writer. It checks the request under its lock, as above: a replay is answered at once. The
+  target's machine must have agreed on `task.transfer.v1`, `task.dispatch`, `task.dispatch_ref.v1` and `board.history.v1`, or the answer
+  is `protocol.capability_missing` naming the first it lacks. Then the hub sends that machine a `TaskCheckpointProbe` (5 s at most; its
+  refusal is the answer, and a look that is not `REACHABLE` is `task.checkpoint_unreachable`). Then it routes a replacing `TaskDispatch`
+  carrying a reference only the hub mints for this transfer: single-use, bound to the task, the claim revision, the target and its runs
+  and the transfer id, and waiting two minutes. The target's claim under that reference checks everything again under the hub's lock.
+  It moves the task, writes the `TRANSFERRED` line and the receipt in one store append, and its answer carries the checkpoint, which the
+  target's node writes into the prompt (never saying the target shares the holder's checkout, which only that node could tell). The
+  old holder's machine gets the board's fixed notice from the hub, sent from that commit, once for each move. The answer is the node's refusal, `node.timeout` (a retry replays a
+  move that went through), or `TaskTransferResult` with the checkpoint carrying the probe's check. The hub keeps the receipts as a
+  settings row per task (`task-transfer.<project>.<task>`), removed when archive retention purges the task.
 - **`TaskCheckpointProbe`** (`CommandRequest` 200), hub to the target's node, never forwarded from a client: `project_id`, `checkpoint`, `agent_id` (an agent of that
   node, whose checkout is looked in). Answered with `CommandOk.task_checkpoint_check` (92).
 - **`TaskTakeBack.local_board_node_id`** (4): the owner's Take back of a task on a node's own board, at that board's assignment

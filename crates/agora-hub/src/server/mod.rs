@@ -44,6 +44,7 @@ mod replica;
 #[cfg(test)]
 mod security_replication_tests;
 mod settings;
+mod task_transfer;
 
 use crate::dispatch::command_name;
 use accept::*;

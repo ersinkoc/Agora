@@ -34,7 +34,7 @@ mod quota_view;
 mod stream;
 mod task_checkpoint;
 mod task_history;
-mod task_transfer;
+pub(crate) mod task_transfer;
 mod tasks;
 mod teams;
 
@@ -305,7 +305,7 @@ pub struct Hub {
     /// ADR-0095: each person's recent task dispatches, across all their windows.
     dispatches: crate::dispatch::DispatchRates,
     /// ADR-0130 Amendment B: the references of routed dispatches waiting for their claim and answer (memory only).
-    dispatch_refs: crate::dispatch_ref::DispatchRefs,
+    dispatch_refs: Arc<crate::dispatch_ref::DispatchRefs>,
     /// ADR-0130 Amendment B: a counter per person, raised when their own notices change; each of their windows compares it with the one
     /// it last saw and tells its window to read them again (`PersonalNoticesChanged`, never in the log).
     personal_hints: Mutex<std::collections::HashMap<String, u64>>,
@@ -561,7 +561,7 @@ impl Hub {
             metrics: crate::metrics::Metrics::default(),
             metrics_on: std::sync::atomic::AtomicBool::new(false),
             dispatches: crate::dispatch::DispatchRates::default(),
-            dispatch_refs: crate::dispatch_ref::DispatchRefs::default(),
+            dispatch_refs: Arc::default(),
             personal_hints: Mutex::new(std::collections::HashMap::new()),
             starters: Mutex::new(std::collections::VecDeque::new()),
             settings_writes: crate::dispatch::WriteRates::new(
@@ -758,18 +758,7 @@ impl Hub {
     /// ADR-0130 Amendment B: the node answered the dispatch that carried `reference` (`done`: a `TaskDispatchResult`). The claim it made
     /// has its provenance verified, or forgotten when the dispatch did not happen.
     pub fn dispatch_answered(&self, reference: &[u8], done: bool) {
-        let outcome = match self.dispatch_refs.answered(reference, done) {
-            crate::dispatch_ref::Answered::Nothing => Ok(()),
-            crate::dispatch_ref::Answered::Verify { project, task } => {
-                crate::dispatch_ref::settle_bound(self.store(), &project, &task, reference, true)
-            }
-            crate::dispatch_ref::Answered::Drop { project, task } => {
-                crate::dispatch_ref::settle_bound(self.store(), &project, &task, reference, false)
-            }
-        };
-        if let Err(e) = outcome {
-            crate::log_line!("dispatch provenance not settled: {e:?}");
-        }
+        crate::dispatch_ref::settle_answer(&self.dispatch_refs, self.store(), reference, done);
     }
 
     /// ADR-0130 Amendment B: how many times `user`'s own notices changed (0 before any), for their windows to compare.

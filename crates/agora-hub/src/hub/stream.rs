@@ -306,7 +306,9 @@ impl Hub {
             .chain(settings.iter().map(|(k, v)| (k.as_str(), v.as_slice())))
             .collect();
         bodies.extend(self.board_history(&g.view, project, &bodies, now_ms));
-        // ADR-0156 slice 3 (t-3205 S8b): a task archive retention purges takes its transfer receipts along, once the purge is stored.
+        // ADR-0156 slice 3 (t-3205 S8b): a task archive retention purges takes its transfer receipts along, once the purge is stored:
+        // the store's batch removes one key only. A crash in between leaves an orphan row, harmless, since a lookup is keyed by a
+        // random transfer id (agora-ac N1).
         let purged: Vec<String> = bodies
             .iter()
             .filter_map(|body| match body {

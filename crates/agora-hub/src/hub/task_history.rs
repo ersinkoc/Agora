@@ -210,6 +210,7 @@ impl Hub {
             &owner,
             request.claim_revision,
             entry,
+            &[],
             now_ms,
         )
     }
@@ -224,6 +225,7 @@ impl Hub {
         owner: &str,
         claim_revision: u64,
         entry: Body,
+        settings: &[(String, Vec<u8>)],
         now_ms: u64,
     ) -> Result<(), Error> {
         let row = g
@@ -254,7 +256,7 @@ impl Hub {
                 project,
                 key,
                 events,
-                (&[], Some(&crate::dispatch_ref::key(project, task))),
+                (settings, Some(&crate::dispatch_ref::key(project, task))),
                 now_ms,
             )
             .is_err()
@@ -302,7 +304,24 @@ impl Hub {
                 "",
                 "",
             );
-            self.release_shared_claim(g, project, key, task, &agent, revision, entry, now_ms)
+            // ADR-0156 slice 3 (t-3205 S8b): a transfer whose prompt could not be sent gives the task back, and its receipt goes in the
+            // same commit, so a retry is refused at the claim revision and never replays a move the board no longer holds.
+            let kept = super::task_transfer::receipts(self.store(), project, task)
+                .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "board.store"))?;
+            let left = agora_core::task_transfer::Receipts::from_entries(
+                kept.entries()
+                    .iter()
+                    .filter(|(_, _, outcome)| outcome.claim_revision != revision)
+                    .cloned()
+                    .collect(),
+            );
+            let settings: Vec<(String, Vec<u8>)> = (left.entries().len() != kept.entries().len())
+                .then(|| super::task_transfer::receipts_row(project, task, &left))
+                .into_iter()
+                .collect();
+            self.release_shared_claim(
+                g, project, key, task, &agent, revision, entry, &settings, now_ms,
+            )
         })();
         let is_error = result.is_err();
         let result = match result {

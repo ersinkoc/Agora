@@ -765,6 +765,7 @@ impl Hub {
         }
         replacement_events.append(&mut a.events);
         let mut events = replacement_events;
+        let mut transfer_noted = false;
         if let (Some(task), Some((_, user))) = (task, replacement) {
             let agent = crate::projection::qualified(node, &call.from_agent);
             let current_run = g
@@ -782,6 +783,7 @@ impl Hub {
                 })
             {
                 if let Some((_, _, holder, _, _)) = &transferring {
+                    transfer_noted = true;
                     events.push(super::task_history::history(
                         project,
                         task,
@@ -925,10 +927,12 @@ impl Hub {
         let (provenance, forgotten) =
             self.dispatch_provenance(&g, node, call, project, &a, &events);
         settings.extend(provenance);
-        // ADR-0156 slice 3 (t-3205 S8b): the transfer's receipt, with the move it records, in the same transaction.
+        // ADR-0156 slice 3 (t-3205 S8b): the transfer's receipt, with the move it records and its history line, in the same
+        // transaction; never a receipt without its line (agora-ac N2).
         let mut handed_on = None;
-        if let Some((id, request, _, checkpoint, mut receipts)) = transferring {
-            let (Some(revision), Some(task)) = (claim_revision, task) else {
+        let mut moved_from = None;
+        if let Some((id, request, holder, checkpoint, mut receipts)) = transferring {
+            let (Some(revision), Some(task), true) = (claim_revision, task, transfer_noted) else {
                 if let Some(board) = before {
                     self.boards.restore(project, board);
                 }
@@ -945,6 +949,7 @@ impl Hub {
             );
             settings.push(super::task_transfer::receipts_row(project, task, &receipts));
             handed_on = Some(super::task_transfer::checkpoint_json(&checkpoint));
+            moved_from = Some((holder, task.to_owned()));
         }
         settings.extend(draft);
         // Only once stored does anyone hear of it: the view, the windows and the nodes.
@@ -967,6 +972,11 @@ impl Hub {
                         .insert(pending.delivery.delivery_id.clone(), pending);
                     // The durable queue owns delivery from now on, including if the giver disconnects.
                     a.handoff = None;
+                }
+                // The old holder hears of the move from its commit: once for each move, whichever way the owner's answer goes
+                // (agora-ac F1).
+                if let Some((holder, task)) = moved_from {
+                    super::task_transfer::tell_holder(&self.router, &holder, &task);
                 }
                 if let (
                     Some(revision),

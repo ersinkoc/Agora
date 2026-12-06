@@ -139,8 +139,6 @@ pub(crate) fn checkpoint_json(checkpoint: &v1::TaskCheckpoint) -> Value {
 
 /// What a transfer finds on the board.
 #[derive(Debug)]
-// The owner's route (S8b step 2b) answers a replay before it probes; until it lands only the claim and the tests read this.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum Ready {
     /// The transfer id was answered before for this same request: its first result.
     Replay(TransferOutcome),
@@ -235,9 +233,178 @@ impl Hub {
     }
 }
 
+/// ADR-0156 slice 3 (t-3205 S8b): what the hub does next with the owner's transfer of a shared-board task, once its checks held.
+pub(crate) enum TransferStart {
+    /// The transfer id was answered before for this request: the claim revision of its first result (answered `replayed`, with no
+    /// checkpoint).
+    Replayed(u64),
+    /// Probe the target's checkout, then route the transfer's dispatch ([`crate::server::task_transfer`]).
+    Probe(Box<SharedTransfer>),
+}
+
+/// Everything the owner's transfer carries from its checks to its dispatch: the probe and the dispatch already spelled for the target's
+/// node, the reference's binding, and the checkpoint the answer reports.
+pub(crate) struct SharedTransfer {
+    pub(crate) user: String,
+    pub(crate) node: String,
+    pub(crate) agent: String,
+    pub(crate) project: String,
+    pub(crate) task: String,
+    pub(crate) revision: u64,
+    pub(crate) bound: crate::dispatch_ref::Transfer,
+    pub(crate) request: TransferRequest,
+    pub(crate) checkpoint: v1::TaskCheckpoint,
+    pub(crate) probe: v1::CommandRequest,
+    pub(crate) dispatch: v1::CommandRequest,
+    pub(crate) router: Arc<crate::router::Router>,
+    pub(crate) refs: Arc<crate::dispatch_ref::DispatchRefs>,
+    pub(crate) store: Arc<SqliteStore>,
+}
+
+fn plain_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && !id.contains('/') && !id.chars().any(char::is_control)
+}
+
+impl Hub {
+    /// ADR-0156 slice 3 (t-3205 S8b, agora-ac's design B): the unscoped owner's `TaskTransfer` of a task on the shared board. Its
+    /// fields are read, then [`Hub::transfer_ready`] under the lock: a replay is answered here; otherwise the target's node must carry
+    /// the probe and a replacing dispatch with the hub's reference, and the rest runs off this call.
+    pub(crate) fn shared_transfer_start(
+        &self,
+        user: &str,
+        t: &v1::TaskTransfer,
+        now_ms: u64,
+    ) -> Result<TransferStart, Error> {
+        let project = agora_core::fold_project_id(&t.project_id).into_owned();
+        if project.is_empty() {
+            return Err(invalid("project_id"));
+        }
+        if !plain_id(&t.task_id) {
+            return Err(invalid("task_id"));
+        }
+        let id: [u8; 16] = t
+            .transfer_id
+            .as_slice()
+            .try_into()
+            .map_err(|_| invalid("transfer_id"))?;
+        let wire = t.target.as_ref().ok_or_else(|| invalid("target"))?;
+        let first_run: [u8; 16] = wire
+            .first_run_id
+            .as_slice()
+            .try_into()
+            .map_err(|_| invalid("target"))?;
+        if !plain_id(&wire.node_id) || !plain_id(&wire.agent_id) {
+            return Err(invalid("target"));
+        }
+        let run: [u8; 16] = t
+            .target_run_id
+            .as_slice()
+            .try_into()
+            .map_err(|_| invalid("target_run_id"))?;
+        let bound = crate::dispatch_ref::Transfer { id, first_run, run };
+        let request = request(
+            &t.task_id,
+            t.claim_revision,
+            &wire.node_id,
+            &wire.agent_id,
+            &bound,
+        );
+        let ready = {
+            let mut g = self.lock();
+            if self.superseded().is_some() {
+                return Err(
+                    Error::new(ErrorCode::BoardUnavailable).with("project_id", project.as_str())
+                );
+            }
+            let (_, notices) = self.restore_board(&mut g, &project, now_ms)?;
+            for notice in &notices {
+                crate::server::board_notice(self, notice);
+            }
+            self.transfer_ready(&g, &project, &id, &request, now_ms)?
+        };
+        let checkpoint = match ready {
+            Ready::Replay(outcome) => return Ok(TransferStart::Replayed(outcome.claim_revision)),
+            Ready::Go { checkpoint, .. } => *checkpoint,
+        };
+        // The probe needs a node of this release; the dispatch, its replacing claim, the hub's reference and the board's history.
+        for capability in [
+            agora_protocol::handshake::TASK_TRANSFER_V1,
+            "task.dispatch",
+            agora_protocol::handshake::TASK_DISPATCH_REF_V1,
+            agora_protocol::handshake::BOARD_HISTORY_V1,
+        ] {
+            if !self.router.has_capability(&wire.node_id, capability) {
+                return Err(
+                    Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", capability)
+                );
+            }
+        }
+        use agora_protocol::v1::command_request::Command;
+        let command = |command: Command| {
+            self.spelled_for(
+                &wire.node_id,
+                v1::CommandRequest {
+                    target_node: wire.node_id.clone(),
+                    command: Some(command),
+                    ..Default::default()
+                },
+            )
+        };
+        let probe = command(Command::TaskCheckpointProbe(v1::TaskCheckpointProbe {
+            project_id: project.clone(),
+            checkpoint: Some(checkpoint.clone()),
+            agent_id: wire.agent_id.clone(),
+        }));
+        let dispatch = command(Command::TaskDispatch(v1::TaskDispatch {
+            project_id: project.clone(),
+            task_id: t.task_id.clone(),
+            agent_id: wire.agent_id.clone(),
+            by_user: user.to_owned(),
+            replace_claim_revision: t.claim_revision,
+            ..Default::default()
+        }));
+        Ok(TransferStart::Probe(Box::new(SharedTransfer {
+            user: user.to_owned(),
+            node: wire.node_id.clone(),
+            agent: wire.agent_id.clone(),
+            project,
+            task: t.task_id.clone(),
+            revision: t.claim_revision,
+            bound,
+            request,
+            checkpoint,
+            probe,
+            dispatch,
+            router: self.router.clone(),
+            refs: self.dispatch_refs.clone(),
+            store: self.store.clone(),
+        })))
+    }
+}
+
+/// The old holder's fixed notice that `task` was handed on, sent from the move's commit: its claim ended there. Best effort, like the
+/// board's notices: a node that is gone does not get its copy.
+pub(super) fn tell_holder(router: &crate::router::Router, holder: &str, task: &str) {
+    let Some((node, agent)) = crate::projection::split_key(holder) else {
+        return;
+    };
+    let post = v1::CommandRequest {
+        command: Some(v1::command_request::Command::MeshPost(v1::MeshPost {
+            to: agent.to_owned(),
+            body: agora_mesh::broker::task_moved_body(task),
+            origin: crate::ca::RESERVED_HUB_ID.to_string(),
+            from_agent: "board".to_string(),
+            refs: vec![task.to_owned()],
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    let _ = router.send(node, post);
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::board::Verdict;
     use crate::dispatch_ref::Transfer;
@@ -252,7 +419,7 @@ mod tests {
 
     /// A project on two machines (its board the hub's), each running agent `a` (first run and run `[1; 16]` on alpha, `[2; 16]` on
     /// beta), and one task claimed by `alpha/a`.
-    fn held() -> (Hub, String) {
+    pub(crate) fn held() -> (Hub, String) {
         let store = SqliteStore::open_in_memory().unwrap();
         for (node, run) in [("alpha", 1), ("beta", 2)] {
             let bodies = [
@@ -312,7 +479,7 @@ mod tests {
         (hub, task)
     }
 
-    fn call(
+    pub(crate) fn call(
         hub: &Hub,
         node: &str,
         run: u8,
@@ -337,7 +504,7 @@ mod tests {
     }
 
     /// The tool's answer: its value, or its error code and parameters.
-    fn result(answer: crate::board::Answer) -> Result<Value, (String, Value)> {
+    pub(crate) fn result(answer: crate::board::Answer) -> Result<Value, (String, Value)> {
         let Verdict::Done { result, is_error } = answer.verdict else {
             panic!("{:?}", answer.verdict)
         };
@@ -353,11 +520,11 @@ mod tests {
         }
     }
 
-    fn row(hub: &Hub, task: &str) -> crate::projection::TaskView {
+    pub(crate) fn row(hub: &Hub, task: &str) -> crate::projection::TaskView {
         hub.view().0.tasks[&format!("p/{task}")].clone()
     }
 
-    fn checkpoint(hub: &Hub, task: &str, at: u64) {
+    pub(crate) fn checkpoint(hub: &Hub, task: &str, at: u64) {
         let args =
             json!({"task_id": task, "summary": "Parser done.", "commits": [C1], "branch": "work"});
         result(call(hub, "alpha", 1, "task_checkpoint", args, &[], at)).unwrap();
@@ -399,10 +566,12 @@ mod tests {
 
     /// t-3205 S8b (agora-ac's design B): the target's claim under the hub's transfer reference moves the task in one transaction: the
     /// claim, a `TRANSFERRED` line naming the holder and the target, and the receipt; the answer carries the checkpoint for the prompt.
+    /// The old holder is told from that commit, with no owner's answer reading the receipt (agora-ac F1).
     #[test]
     fn a_transfer_claim_moves_the_task_with_its_history_and_receipt() {
         let (hub, task) = held();
         checkpoint(&hub, &task, 30);
+        let (_alpha, mut alpha) = hub.router().register_with_capabilities("alpha", Vec::new());
         let (reference, revision) = mint(&hub, &task, 2, Instant::now());
         let answer = result(claim(&hub, &task, &reference, revision, 40)).unwrap();
         assert_eq!(answer["checkpoint"]["summary"], "Parser done.");
@@ -438,8 +607,28 @@ mod tests {
                 claim_revision: claimed
             })
         );
+        let Ok(crate::router::ToNode::Command {
+            request: notice, ..
+        }) = alpha.try_recv()
+        else {
+            panic!("the old holder was not told");
+        };
+        let Some(agora_protocol::v1::command_request::Command::MeshPost(post)) = notice.command
+        else {
+            panic!("{notice:?}")
+        };
+        assert_eq!(
+            (
+                post.to.as_str(),
+                post.from_agent.as_str(),
+                post.refs.as_slice()
+            ),
+            ("a", "board", std::slice::from_ref(&task))
+        );
+        assert_eq!(post.body, agora_mesh::broker::task_moved_body(&task));
         // The reference is single-use: the same claim again moves nothing more.
         assert!(result(claim(&hub, &task, &reference, revision, 41)).is_err());
+        assert!(alpha.try_recv().is_err(), "told once for one move");
         assert_eq!(row(&hub, &task).board_revision, Some(claimed));
         // A retry of the transfer reads its first result.
         let g = hub.inner.lock().unwrap();
@@ -637,5 +826,137 @@ mod tests {
             .unwrap();
         drop(g);
         assert!(hub.store().setting(&key).unwrap().is_none());
+    }
+
+    fn transfer_request(task: &str, revision: u64, id: [u8; 16]) -> v1::TaskTransfer {
+        v1::TaskTransfer {
+            project_id: "p".into(),
+            task_id: task.into(),
+            transfer_id: id.to_vec(),
+            claim_revision: revision,
+            target: Some(v1::TeamAgentIdentity {
+                node_id: "beta".into(),
+                agent_id: "a".into(),
+                first_run_id: vec![2; 16],
+            }),
+            target_run_id: vec![2; 16],
+            local_board_node_id: String::new(),
+        }
+    }
+
+    /// t-3205 S8b: the owner's transfer is read before anything else is looked at; a target node that cannot take the probe or a
+    /// replacing claim with the hub's reference is `protocol.capability_missing`; a ready transfer carries the probe and the dispatch.
+    #[test]
+    fn the_owners_transfer_is_checked_before_it_starts() {
+        let (hub, task) = held();
+        checkpoint(&hub, &task, 30);
+        let revision = row(&hub, &task).board_revision.unwrap();
+        let refused = |t: v1::TaskTransfer| match hub.shared_transfer_start("owner", &t, 40) {
+            Err(e) => (
+                e.code,
+                e.params
+                    .get("field")
+                    .or(e.params.get("capability"))
+                    .map(|v| format!("{v:?}")),
+            ),
+            Ok(_) => panic!("started"),
+        };
+        let mut t = transfer_request(&task, revision, ID);
+        t.transfer_id = vec![7; 8];
+        assert_eq!(refused(t).0, ErrorCode::ProtocolInvalidMessage);
+        let mut t = transfer_request(&task, revision, ID);
+        t.target = None;
+        assert_eq!(refused(t).0, ErrorCode::ProtocolInvalidMessage);
+        let mut t = transfer_request(&task, revision, ID);
+        t.target_run_id = vec![2; 3];
+        assert_eq!(refused(t).0, ErrorCode::ProtocolInvalidMessage);
+        // No node link for the target that agreed on the transfer.
+        let (code, capability) = refused(transfer_request(&task, revision, ID));
+        assert_eq!(code, ErrorCode::ProtocolCapabilityMissing);
+        assert!(capability.unwrap().contains("task.transfer.v1"));
+        let (_link, _commands) = hub.router().register_with_capabilities(
+            "beta",
+            [
+                "task.dispatch",
+                agora_protocol::handshake::TASK_TRANSFER_V1,
+                agora_protocol::handshake::TASK_DISPATCH_REF_V1,
+                agora_protocol::handshake::BOARD_HISTORY_V1,
+            ]
+            .map(String::from)
+            .to_vec(),
+        );
+        let Ok(TransferStart::Probe(started)) =
+            hub.shared_transfer_start("owner", &transfer_request(&task, revision, ID), 40)
+        else {
+            panic!("not started");
+        };
+        assert_eq!(started.node, "beta");
+        use agora_protocol::v1::command_request::Command;
+        let Some(Command::TaskCheckpointProbe(probe)) = &started.probe.command else {
+            panic!("{:?}", started.probe)
+        };
+        assert_eq!(probe.agent_id, "a");
+        assert_eq!(
+            probe.checkpoint.as_ref().unwrap().commits,
+            vec![C1.to_string()]
+        );
+        let Some(Command::TaskDispatch(dispatch)) = &started.dispatch.command else {
+            panic!("{:?}", started.dispatch)
+        };
+        assert_eq!(dispatch.replace_claim_revision, revision);
+        assert_eq!(dispatch.by_user, "owner");
+        assert!(
+            dispatch.dispatch_ref.is_empty(),
+            "minted only after the probe"
+        );
+        assert!(dispatch.leader_give.is_none());
+    }
+
+    /// A transfer whose prompt could not be sent gives the task back, and its receipt goes in the same commit: a retry is refused at
+    /// the claim revision, never answered as a move the board no longer holds.
+    #[test]
+    fn a_transfer_given_back_for_its_prompt_loses_its_receipt() {
+        let (hub, task) = held();
+        checkpoint(&hub, &task, 30);
+        let (reference, revision) = mint(&hub, &task, 2, Instant::now());
+        let answer = result(claim(&hub, &task, &reference, revision, 40)).unwrap();
+        let claimed = answer["claim_revision"].as_str().unwrap().to_owned();
+        assert!(hub
+            .store()
+            .setting(&receipts_key("p", &task))
+            .unwrap()
+            .is_some());
+        let released = call(
+            &hub,
+            "beta",
+            2,
+            "task_dispatch_release",
+            json!({"task_id": task, "claim_revision": claimed}),
+            &[],
+            41,
+        );
+        result(released).unwrap();
+        assert!(row(&hub, &task).owner.is_empty());
+        let kept = receipts(hub.store(), "p", &task).unwrap();
+        assert!(kept.entries().is_empty(), "{kept:?}");
+        let g = hub.inner.lock().unwrap();
+        let retry = hub.transfer_ready(
+            &g,
+            "p",
+            &ID,
+            &request(
+                &task,
+                revision,
+                "beta",
+                "a",
+                &Transfer {
+                    id: ID,
+                    first_run: [2; 16],
+                    run: [2; 16],
+                },
+            ),
+            42,
+        );
+        assert!(matches!(retry, Err(e) if e.code == ErrorCode::ProtocolInvalidMessage));
     }
 }

@@ -2509,11 +2509,7 @@ impl Mesh {
     /// it no longer, with one fixed notice (the board's own task id, never anyone's words). Kind `task`, from the agent itself as the
     /// broker knows it, as [`Self::team_notice`]. Whether it was put in the inbox.
     pub fn task_moved_notice(&mut self, to: &AgentId, task_id: &str, now_ms: u64) -> bool {
-        self.claim_ended_notice(to, task_id, now_ms, |task_id| {
-            format!(
-                "Task {task_id} was handed on to another agent at your checkpoint: you no longer hold it. Stop working on it."
-            )
-        })
+        self.claim_ended_notice(to, task_id, now_ms, task_moved_body)
     }
 
     /// ADR-0156 slice 3 (t-3205 S6): tells `to`, the agent that held task `task_id`, that the project's owner took the task back and
@@ -3066,6 +3062,14 @@ impl Mesh {
     pub fn agent_ids(&self) -> BTreeSet<AgentId> {
         self.agents.keys().cloned().collect()
     }
+}
+
+/// ADR-0156 slice 3 (t-3205 S5, S8b): the fixed words that tell the agent that held task `task_id` it was handed on at its checkpoint
+/// (template text, not UI text). A node's board files them itself; the hub sends them for its shared board.
+pub fn task_moved_body(task_id: &str) -> String {
+    format!(
+        "Task {task_id} was handed on to another agent at your checkpoint: you no longer hold it. Stop working on it."
+    )
 }
 
 #[cfg(test)]

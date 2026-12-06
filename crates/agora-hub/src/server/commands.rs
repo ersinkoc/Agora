@@ -422,6 +422,44 @@ where
                 Err(e) => refuse(e),
             })
         }
+        // ADR-0156 slice 3 (t-3205 S8b): the shared board's transfer runs off this loop once its checks hold, and answers when done.
+        crate::dispatch::Route::TaskTransfer(_) if inflight.len() >= MAX_INFLIGHT => Some(refuse(
+            Error::new(ErrorCode::NodeResourceLimit)
+                .with("resource", "requests")
+                .with("limit", 256_i64),
+        )),
+        crate::dispatch::Route::TaskTransfer(transfer) => {
+            match super::task_transfer::start(hub, &who.user, &transfer) {
+                super::replica::Answer::Now(resp) => {
+                    let mut resp = *resp;
+                    let outcome = match &resp.result {
+                        Some(command_response::Result::Err(e)) => e.code.clone(),
+                        _ => "ok".to_string(),
+                    };
+                    audit_command(hub, who, &req, "TaskTransfer", &outcome);
+                    resp.request_id.clone_from(&client_request_id);
+                    Some(resp)
+                }
+                super::replica::Answer::Later(reply) => {
+                    let (audit_target, _) = hub.audit_target(&req);
+                    let mut held = held_answer(client_request_id.clone(), reply);
+                    held.deadline = tokio::time::Instant::now() + super::task_transfer::ANSWER_WAIT;
+                    held.fresh_command = true;
+                    held.audit = crate::audit::Audit::new(hub.store())
+                        .record_target(
+                            &who.session,
+                            now_ms(),
+                            &who.user,
+                            "TaskTransfer",
+                            "sent",
+                            &audit_target,
+                        )
+                        .ok();
+                    inflight.push(held);
+                    return Ok(());
+                }
+            }
+        }
         crate::dispatch::Route::TaskReviewRead(req) => {
             Some(match hub.task_review_read(&req, scope, now_ms()) {
                 Ok(report) => v1::CommandResponse {

@@ -422,3 +422,24 @@ These narrow how the accepted decisions are built; none widens what an agent may
    Still to build: the owner's route (the checks, the probe to the target's node, the transfer's dispatch and its
    `TaskTransferResult`), the old holder's notice with its untyped prompts withdrawn, and the prompt's checkpoint block on the target's
    node. A node's restart restates the rows it changed (note 17), which drops a retained holder's checkpoint before any transfer.
+19. **The owner's route on the shared board** (t-3205 S8b step 2b, 2026-12-06). The hub now answers the unscoped owner's
+   `TaskTransfer` of the shared board (`local_board_node_id` empty; aimed at a machine it is `protocol.invalid_message` `field`
+   `target_node`). It reads the request's fields and `Hub::transfer_ready` under the lock; a replay is answered at once. Otherwise the
+   target's machine must have agreed on `task.transfer.v1`, `task.dispatch`, `task.dispatch_ref.v1` and `board.history.v1`
+   (`protocol.capability_missing` naming the first it lacks), and the rest runs off the window's connection loop
+   (`server/task_transfer.rs`):
+   - a `TaskCheckpointProbe` to the target's machine, 5 s at most; its refusal passes through, and a look that is not `REACHABLE` is
+     `task.checkpoint_unreachable` with `missing`;
+   - then the transfer reference (note 18) and a replacing `TaskDispatch` to the target, its claim being the one board decision;
+   - the receipt then says whether the task moved. The answer is `TaskTransferResult` with the target's claim revision and the
+     checkpoint carrying the probe's check, or the node's own refusal, or `node.timeout`, after which a retry with the same id replays a
+     move that went through. A timeout is answered as one even when the receipt shows the move: the target's prompt may still fail and
+     give the task back, so only the node's answer that the dispatch was done makes it a `TaskTransferResult`. A probe answer that is
+     neither a check nor a refusal is `internal`.
+   The old holder's machine gets the board's fixed notice (`MeshPost` from the hub's `board`, the S5 words) from the move's commit:
+   once for each move, whichever way the owner's answer goes. A
+   target whose prompt could not be sent gives the task back (`task_dispatch_release`), and the transfer's receipt goes in that same
+   commit, as on a node's board. The target's node writes the checkpoint into the prompt in its own untrusted block when a replacing
+   claim's answer carries one (step 2c). It never says the target shares the holder's checkout, which only the target's node could tell.
+   Still to build: withdrawing the old holder's untyped dispatch prompts on its own machine, and the window's hand-on on the shared
+   board, which still reads the shared board as not yet.

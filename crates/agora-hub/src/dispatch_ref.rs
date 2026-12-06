@@ -31,7 +31,6 @@ pub const REF_LEN: usize = 24;
 const MAX_ISSUED: usize = 1024;
 const ISSUED_FOR: Duration = Duration::from_secs(10 * 60);
 /// ADR-0156 slice 3 (t-3205 S8b): how long a transfer's reference waits for the target's claim; the hub routes it right after its probe.
-#[cfg_attr(not(test), allow(dead_code))]
 const TRANSFER_FOR: Duration = Duration::from_secs(2 * 60);
 const PROVENANCE_PREFIX: &str = "dispatch_provenance.";
 
@@ -112,8 +111,6 @@ impl DispatchRefs {
         Some(reference)
     }
 
-    // The owner's route (S8b step 2b) mints these; until it lands only the tests do.
-    #[cfg_attr(not(test), allow(dead_code))]
     /// ADR-0156 slice 3 (t-3205 S8b): a new single-use reference for the owner's transfer of `task` of `project`, claimed at `revision`,
     /// to `agent` of `node` under `transfer`'s runs. It waits [`TRANSFER_FOR`] only.
     #[allow(clippy::too_many_arguments)]
@@ -235,6 +232,24 @@ impl DispatchRefs {
                 task: i.task,
             },
         }
+    }
+}
+
+/// ADR-0130 Amendment B: the node answered the dispatch that carried `reference` (`done`: a `TaskDispatchResult`). The claim it made has
+/// its provenance verified, or forgotten when the dispatch did not happen.
+pub(crate) fn settle_answer(
+    refs: &DispatchRefs,
+    store: &SqliteStore,
+    reference: &[u8],
+    done: bool,
+) {
+    let outcome = match refs.answered(reference, done) {
+        Answered::Nothing => Ok(()),
+        Answered::Verify { project, task } => settle_bound(store, &project, &task, reference, true),
+        Answered::Drop { project, task } => settle_bound(store, &project, &task, reference, false),
+    };
+    if let Err(e) = outcome {
+        crate::log_line!("dispatch provenance not settled: {e:?}");
     }
 }
 
