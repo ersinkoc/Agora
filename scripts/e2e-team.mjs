@@ -4,7 +4,8 @@
 //   writer. Machine `laptop` (the harness's own node) has another project.
 // - Steps: start an agent for a role from the Team tab; choose a leader in the window; give a role from the CLI; change the leader; the
 //   role notice; two changes sent at once; a role for an agent of another project; review independence (a review task is refused to
-//   each agent that held the task it reviews, the one it was handed through too); the leader's run ends and comes back; its machine goes
+//   each agent that held the task it reviews, the one it was handed through too); the leader's grant (`agora team grant` with a scratch
+//   terminal key only desk trusts, `task_give` offered to the leader alone and a give made, `end`); the leader's run ends and comes back; its machine goes
 //   offline and starts again; the Agora guide is shared and reaches a kind that takes shared skills.
 // - Each check prints `ok` or `FAIL`; a FAIL names the card that tracks it when one does. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist).
@@ -283,6 +284,42 @@ try {
   check(refusal(byD) === 'task.reviewer_is_author', `R is refused to D, the agent T was handed through (${said(byD)}) [t-2979]`);
   const byC = await mc.tool('task_claim', { task_id: R });
   check(!!R && !refusal(byC), `C, who never held T, takes R (${said(byC)}) [t-2979]`);
+
+  // ---- The leader's grant (ADR-0155 slice 2, t-2128): the owner lets the leader give tasks with `agora team grant`, signed by this
+  //      run's own scratch terminal key (in the stack's scratch home), which only desk, the leader's machine, trusts as an owner device.
+  //      The leader is offered task_give and gives a task; no other agent is; `end` takes it back.
+  const { generateKeyPairSync } = await import('node:crypto');
+  const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  writeFileSync(join(home, 'tui-device.p8'), pair.privateKey.export({ type: 'pkcs8', format: 'der' }));
+  const jwk = pair.publicKey.export({ format: 'jwk' });
+  const point = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]);
+  desk.run(['node', 'trust', `tui-${point.subarray(1, 4).toString('hex')}`, point.toString('hex')]);
+  const leaderRow = show().rows.find((r) => r.role === 'leader');
+  const byAgent = { [a]: ma, [c]: mc, [d]: md, [b]: mb };
+  const leaderId = leaderRow?.agent?.split('/')[1];
+  const ml = byAgent[leaderId];
+  const giveTo = [a, c, d].find((x) => x !== leaderId);
+  const mo = byAgent[giveTo];
+  check(!!ml && leaderRow.binding === 'bound', `the project has a leader bound to its run (${JSON.stringify(leaderRow)})`);
+  const granted = team('grant', pid, '--hours', '1');
+  check(granted.ok && flat(granted.out).includes('may give tasks'), `agora team grant lets the leader give tasks (${flat(granted.out)}) [t-2128]`);
+  const offered = await until('task_give', async () => (await ml.tools()).some((x) => x.name === 'task_give'));
+  check(!!offered, 'the leader is offered task_give [t-2128]');
+  check(!(await mo.tools()).some((x) => x.name === 'task_give'), 'no other agent is offered task_give [t-2128]');
+  const G = (await ml.tool('task_create', { title: 'e2e: given by the leader' }))?.task_id;
+  const given = await ml.tool('task_give', { task_id: G, agent: giveTo });
+  check(!!G && !refusal(given) && given?.agent === giveTo, `the leader gives task G to another agent of the project (${said(given)}) [t-2128]`);
+  const heldBy = (await mo.tool('task_list'))?.find?.((t) => t.task_id === G);
+  check(heldBy?.status === 'claimed' && heldBy?.owner === giveTo, `G is claimed by the agent it was given to (${said(heldBy)}) [t-2128]`);
+  const byOther = await mo.tool('task_give', { task_id: G, agent: leaderId });
+  check(refusal(byOther) === 'team.not_leader', `another agent's task_give is refused (${said(byOther)}) [t-2128]`);
+  // The hub learns the grant's version from desk's next statement (as every team change): read it there before ending it.
+  const grantVersion = Number(flat(granted.out).match(/team version (\d+)/)?.[1] ?? 0);
+  await showUntil((x) => x.version >= grantVersion);
+  const ended = team('grant', pid, 'end');
+  check(ended.ok && flat(ended.out).includes('may no longer give tasks'), `agora team grant … end takes it back (${flat(ended.out)}) [t-2128]`);
+  const gone = await until('no task_give', async () => !(await ml.tools()).some((x) => x.name === 'task_give'));
+  check(!!gone, 'after end the leader is no longer offered task_give [t-2128]');
 
   // ---- The leader's run ends: "Leader not running" with its role kept; the owner chooses another leader.
   desk.run(['agent', 'stop', d]);
