@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
+import { needsPanel } from '../net/needsPanel';
 import type { OfficeActivity, OfficeSelection } from './model';
 import { ChangeList } from './ChangeList';
 import type { OfficeChange } from './changes';
@@ -10,7 +11,7 @@ import type { campusOverview, campusProjects } from './overview';
 type Overview = ReturnType<typeof campusOverview>;
 type Projects = ReturnType<typeof campusProjects>;
 
-export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, ask, answering, onAnswering, notice, canAnswer = true, footer, onProject, onVisit, onRoute, onBoard }: {
+export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, ask, requestIds, answering, onAnswering, notice, canAnswer = true, footer, onProject, onVisit, onRoute, onBoard }: {
   overview: Overview;
   projects: Projects;
   project?: Projects[number];
@@ -21,6 +22,8 @@ export function CampusOverview({ overview, projects, project, route, changes, na
   now: number;
   /** t-2950: the window's own card for an agent's pending request, if it has one; a "Needs you" row opens it in place. */
   ask?: (agentId: string) => ReactNode | undefined;
+  /** t-3145: the ids of the requests `ask` draws for an agent, so the window knows which of its "Needs you" this list shows. */
+  requestIds?: (agentId: string) => readonly string[];
   /** The agent whose request is open under its row (the Office keeps it: its answer guard follows it). */
   answering?: string;
   onAnswering?: (agentId: string | undefined) => void;
@@ -43,6 +46,22 @@ export function CampusOverview({ overview, projects, project, route, changes, na
   const needsList = useRef<HTMLElement>(null);
   const top = useRef<HTMLDivElement>(null);
   const openCard = !!answering && needsYou.some((entry) => entry.location.agent === answering) && !!ask?.(answering);
+  // t-3145: while this list is on screen, the window's "N things need you" banner is a copy of it for what it draws (each row's agent and
+  // the requests drawn for it; the rows past "Show more" are not drawn), and is hidden when that is all it counts (needsPanel). Off screen
+  // (a narrow Office scrolled away, or stacked under a tall stage) it does not count.
+  const [needsExpanded, setNeedsExpanded] = useState(false);
+  const [needsInView, setNeedsInView] = useState(false);
+  const hasNeeds = needsYou.length > 0;
+  useEffect(() => {
+    const section = needsList.current;
+    if (!section || typeof IntersectionObserver === 'undefined') { setNeedsInView(false); return; }
+    const seen = new IntersectionObserver((entries) => { for (const entry of entries) setNeedsInView(entry.isIntersecting); });
+    seen.observe(section);
+    return () => seen.disconnect();
+  }, [hasNeeds]);
+  const drawnKeys = (needsExpanded ? needsYou : needsYou.slice(0, NEEDS_ROWS)).flatMap(({ location }) =>
+    location.agent ? [location.agent, ...(requestIds?.(location.agent) ?? [])] : []).join('\n');
+  useEffect(() => (needsInView && drawnKeys ? needsPanel.show(drawnKeys.split('\n')) : undefined), [needsInView, drawnKeys]);
   useEffect(() => {
     if (!answering || openCard) return;
     onAnswering?.(undefined);
@@ -71,7 +90,7 @@ export function CampusOverview({ overview, projects, project, route, changes, na
 
     {needsYou.length > 0 && <section className="office-section" ref={needsList}>
       <h3>{t('state-needs-you')}</h3>
-      <OverviewRows rows={needsYou} item={({ name, machine, floor, location }) => {
+      <OverviewRows rows={needsYou} expanded={needsExpanded} onExpand={() => setNeedsExpanded(true)} item={({ name, machine, floor, location }) => {
         const id = location.agent ?? '';
         const card = id ? ask?.(id) : undefined;
         const open = !!card && answering === id;
@@ -166,11 +185,14 @@ export function CampusOverview({ overview, projects, project, route, changes, na
   </div>;
 }
 
-function OverviewRows<T>({ rows, item }: { rows: readonly T[]; item: (row: T) => ReactNode }) {
-  const [expanded, setExpanded] = useState(false);
+// A list's first rows; the rest one "Show more" away. `expanded` and `onExpand` let the owner know what is drawn (Needs you, t-3145).
+const NEEDS_ROWS = 4;
+function OverviewRows<T>({ rows, item, expanded: shown, onExpand }: { rows: readonly T[]; item: (row: T) => ReactNode; expanded?: boolean; onExpand?: () => void }) {
+  const [own, setOwn] = useState(false);
+  const expanded = shown ?? own;
   return <>
-    <ul className="office-list">{(expanded ? rows : rows.slice(0, 4)).map(item)}</ul>
-    {!expanded && rows.length > 4 && <button type="button" className="office-link office-campus-more" onClick={() => setExpanded(true)}>
+    <ul className="office-list">{(expanded ? rows : rows.slice(0, NEEDS_ROWS)).map(item)}</ul>
+    {!expanded && rows.length > NEEDS_ROWS && <button type="button" className="office-link office-campus-more" onClick={() => (onExpand ?? (() => setOwn(true)))()}>
       {t('office-show-more')}
     </button>}
   </>;

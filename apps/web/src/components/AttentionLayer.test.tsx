@@ -10,6 +10,7 @@ import type { AgentTileModel } from '../model';
 import { demoStartApproval } from '../fixtures';
 import { ATTENTION_DWELL_MS, TYPING_QUIET_MS, attentionPrefs } from '../net/attention';
 import { attentionList, type AttentionItem } from '../net/fleet';
+import { needsPanel } from '../net/needsPanel';
 import type { ApprovalModel } from '../net/view';
 import { AttentionLayer, type QueuedDialog } from './AttentionLayer';
 import { AnswerHoldsProvider } from './useAnswerGuard';
@@ -341,6 +342,25 @@ describe('the device setting', () => {
     mount(attentionList([ask('r1')], [agent]));
     await wait(1000);
     expect(card()).toBeNull();
+    expect(banner()!.textContent).toContain('1 thing needs you');
+  });
+  // t-3145: a Needs you list on screen that shows only some items (the Office's: its drawn rows, one project's, no machine asking to
+  // join) hides the banner only while it shows every item the banner counts.
+  it('Banner only hides while the Needs you lists on screen show everything it counts, and comes back when one item is in none', async () => {
+    attentionPrefs.setMode('banner');
+    const office = needsPanel.show(['n1/r1', 'n1/a1']);
+    try {
+      const m = mount(attentionList([ask('r1')], [agent]));
+      await wait(1000);
+      expect(banner()).toBeNull();
+      m.rerender(attentionList([ask('r1'), ask('r2', { action: 'Run tests' })], [agent]));
+      expect(banner()!.textContent).toContain('2 things need you');
+      m.rerender(attentionList([ask('r1')], [agent], [{ id: 'p1', pairId: new Uint8Array([1]), kind: 'machine', name: 'server', os: 'linux', address: '192.168.1.60', number: '482193', expiresMs: 0 }]));
+      expect(banner()!.textContent).toContain('2 things need you');
+      m.rerender(attentionList([ask('r1')], [agent]));
+      expect(banner()).toBeNull();
+    } finally { office(); }
+    await wait(0);
     expect(banner()!.textContent).toContain('1 thing needs you');
   });
   it('Off shows neither, but the title still carries the count', async () => {

@@ -181,9 +181,13 @@ export function AttentionLayer({ items, stale = false, phone = false, before = N
 
   // The banner: not modal, in a corner, never over what is typed into. Banner mode shows it whenever something needs the person; modal
   // mode shows it for what the card is holding back (waiting for focus, or put off).
-  // Hidden while a Needs you list is on screen (the side panel on that subject, or a panel of the layout): it would be a third copy.
-  const listShown = useSyncExternalStore(needsPanel.subscribe, needsPanel.isShown, () => false);
-  const queued = items.filter((i) => modalKind(i) && !externalKeys.has(i.key)).length;
+  // Hidden while the Needs you lists on screen show every item it counts (the side panel on that subject, a panel of the layout, or the
+  // Office's list of what it draws): it would be a third copy. An item no list shows (another project's, a machine asking to join) keeps it.
+  useSyncExternalStore(needsPanel.subscribe, needsPanel.version, () => 0);
+  const queuedItems = items.filter((i) => modalKind(i) && !externalKeys.has(i.key));
+  const queued = queuedItems.length;
+  const counted = mode === 'banner' ? items : queuedItems;
+  const listShown = counted.length > 0 && counted.every((i) => needsPanel.covers(i.key));
   const waitingKeys = new Set([...external.filter((d) => !later.has(d.key)).map((d) => d.key), ...(modalOn ? candidates.map((i) => i.key) : [])]);
   if (reviewing) waitingKeys.delete(reviewing.key);
   if (openKey) waitingKeys.delete(openKey);

@@ -356,9 +356,11 @@ only, default **A card over the window**): a card, a small banner only, or nothi
   answer hold remains while the source list catches up; an answer that fails leaves the card open with a fresh dwell. The card is an alert dialog and says "An agent needs you" in an assertive live region when it opens; a long
   name is cut and wraps, so the buttons are never pushed out of view.
   **Esc, a click outside the card and Later all mean Later**: nothing is sent, and it comes back only through the banner, or is read and
-  answered in a Needs you list. The banner is hidden while a Needs you list is on screen (the side panel on Needs you, or a panel of the
-  layout showing it), since that list shows the same requests; it comes back when the list closes. Nothing about a request is stored
-  anywhere; only the two choices of This device are.
+  answered in a Needs you list. The banner is hidden while the Needs you lists on screen show everything it counts, since they show the
+  same requests: the side panel on Needs you, a panel of the layout showing it, or the 3D Office's Needs you for the rows it draws (not
+  those past "Show more", and only while the list is in view). Anything no list shows keeps it: another project's request while the Office
+  shows one project, or a machine asking to join. It comes back when the list closes. Nothing about a request is stored anywhere; only
+  the two choices of This device are.
 - **One floating request at a time.** Away from Home and My machines, requests to join share the same slot as attention and address
   confirmation. The open card, including Review, stays open; next come the requests to join in order, then other attention requests,
   then address confirmation. Each card reserves a line for how many more wait, so a changing count cannot move its answer buttons.

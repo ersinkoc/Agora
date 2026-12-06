@@ -92,8 +92,14 @@ Then fixed (t-3145, three items that had been left open):
     tags over the controls: 360×451 went from 6/1/3 to 4/0/0 in perspective and from 6/0/2 to 4/0/0 in Top view; 390×490 from 6/0/1
     to 4/0/0. The tablet (536×971) and the desktop (1136×847) keep six tags, with no overlap, in both themes.
 
-Also seen, older than this round and not changed: on a 360 stage, scrolled so that the first "Answer" in Needs you sits behind the
-window's "N things need you" banner, that Answer is covered until the rail scrolls (item 5 gives the room to do so).
+11. **The window's "N things need you" banner covered the first Answer** on a 360 × 780 window as the Office opened. The stacked list
+    starts at the fold, and so does the banner (at 640 px tall the whole list starts below it). The banner was a third copy of what that
+    list shows. The window already hides it while a Needs you list is on screen; the Office's list now counts as one. It names what it
+    draws (each row's agent and the requests drawn for it, not the rows past "Show more"), and only while it is in view
+    (`needsPanel.show(keys)`). Anything no list shows keeps the banner: another project's request while one project is chosen, or a
+    machine asking to join. At 780, 740 and 640 px tall, Campus shows no banner and the first Answer is free; Traffic and a chosen
+    project bring it back
+    ([after](../ux/screens/office-audit/2026-12-06-t3145-narrow-needs-no-banner-dark.png)).
 
 ## For the maintainer
 
