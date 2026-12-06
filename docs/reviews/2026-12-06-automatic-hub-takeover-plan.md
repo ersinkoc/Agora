@@ -133,6 +133,11 @@ Each gap below needs new protocol messages (schema, the maintainer's OK), and G1
 
   This proves the safety property step 5 stands on, with today's code. No test runs two standbys now
   (`a_standby_copy_takes_over_only_when_it_should` has one).
+
+  **Built** (`a_second_standby_follows_the_new_hub_and_cannot_take_over_from_it`). The second standby is not fenced by the new hub: once
+  its machine follows the record and its node renewed there, it gets a snapshot of epoch 2 and stays the new hub's standby (the old
+  hub's grant is in force there). From that copy a takeover is refused while the new hub answers. It found the renewal gap in
+  follow-ups ("A machine that joined or renewed less than an hour before a takeover…").
 - **S1, observe only (after question 1).** The hub records when it would have held or lost the 60 s lease, and the standbys record how
   often 90 s of silence happened. `agora hub status` shows both. Nothing is enforced. It is local files and locale lines, no schema. It
   measures flapping on the real machines (Wi-Fi, sleep) before anything acts on it.

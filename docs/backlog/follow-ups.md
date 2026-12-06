@@ -29,6 +29,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora mesh stdio` up to `agora acp-bridge` on Linux, macOS and Windows, and wrongstack-acp and opencode-acp on the systems not yet
   measured.
 
+- **A machine that joined or renewed less than an hour before a takeover cannot renew at the new hub until that hour ends** (agent-188,
+  2026-12-06, t-3558 S0). The new hub counts the old hub's certificates for the machine (`devices.enrolled_ms`, carried by the copy or
+  the export) against its once-an-hour renewal (`RENEW_MIN_GAP_MS`, `enroll.rs`) and refuses with `too_frequent`. The machine's node
+  works meanwhile with its certificate of the CA before (a known pair), but its standby does not: a hub serves replication only to a
+  certificate of its own CA. `hub_takeover_standby.rs` `a_second_standby_follows_the_new_hub_and_cannot_take_over_from_it` moves that
+  enrolment back two hours. Fix: let the first renewal that presents a certificate of the CA before skip the gap (its serial and key
+  are already checked), or count only certificates of the hub's own CA.
 - **`agora hub takeover --accept-unknown-lag` goes once every supported hub sends its head** (ADR-0086 Amendment D item 5, t-2320,
   2026-12-05): F2403 is fixed for a standby following a hub of this build (the head comes on the stream, the lag is known); a copy
   kept against an older hub still has the interim and needs the flag. Remove the flag, its audit row and its words once the oldest

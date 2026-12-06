@@ -745,3 +745,267 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     drop(m);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// ADR-0086 step 5's ground (t-3558 S0, `docs/reviews/2026-12-06-automatic-hub-takeover-plan.md`): two machines keep a standby copy of
+/// one hub. The hub lost, the first takes over (epoch 2). The second, once its machine follows the new record and its node renewed its
+/// certificate at the new hub (a standby follows only with a certificate of the hub's own CA), keeps its copy of the new hub: the
+/// hub's replicated grant is in force there, and a copy of the epoch before gets a snapshot of the new epoch, never a continuation. From that copy, a takeover while the new hub answers is refused, and the second copy is never fenced by the new hub.
+/// What this does not show, and step 5's votes are for: before the second machine hears of epoch 2, nothing but the owner keeps it from
+/// taking over too (P4: two records of one epoch are then refused by every machine).
+#[test]
+fn a_second_standby_follows_the_new_hub_and_cannot_take_over_from_it() {
+    let root = std::env::temp_dir().join(format!("agora-two-standbys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (hub_home, hub_dir) = (root.join("hub-home"), root.join("hub"));
+    for d in [&hub_home, &hub_dir] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let port = free_port();
+    let (device, pkcs8) = agora_tui::device::Device::generate().unwrap();
+    std::fs::write(hub_home.join("tui-device.p8"), &pkcs8).unwrap();
+    let ca = agora_hub::ca::Ca::generate("blackview").unwrap();
+    std::fs::write(hub_dir.join("ca.pem"), ca.cert_pem()).unwrap();
+    std::fs::write(hub_dir.join("ca.key"), ca.key_pem()).unwrap();
+    {
+        let hub = agora_hub::hub::Hub::open(
+            agora_hub::store::SqliteStore::open(&hub_dir.join("hub.db")).unwrap(),
+        )
+        .unwrap();
+        agora_hub::devices::Devices::new(hub.store())
+            .register("owner", &device.registration("Terminal", 1).unwrap(), 1)
+            .unwrap();
+        let mut r = agora_protocol::v1::HubRecord {
+            group_id: hub.group_id().unwrap(),
+            epoch: 1,
+            serial: 1,
+            hub_name: "blackview".into(),
+            addresses: vec![format!("127.0.0.1:{port}")],
+            ca_fingerprint: agora_hub::hub_record::ca_fingerprint(ca.cert_pem()).unwrap(),
+            ca_cert_pem: ca.cert_pem().to_string(),
+            issued_at_ms: 1,
+            signer_device_id: device.id.clone(),
+            ..Default::default()
+        };
+        r.signature = device
+            .sign(&agora_protocol::hub_record::signed_message(&r))
+            .unwrap();
+        hub.publish_hub_record(r, 1).unwrap();
+    }
+    let mut old_hub = Some(hub(&hub_home, &hub_dir, port));
+    let hub_db = hub_dir.join("hub.db");
+    let hub_arg = hub_dir.to_str().unwrap();
+    let fp = agora_node::device_trust::fingerprint(&device.public_key())
+        .to_uppercase()
+        .replace('-', " ");
+    // Each machine joins, trusts the owner's key as the owner's, is allowed, and keeps a standby copy that catches up.
+    let standby = |name: &str| -> Machine {
+        let machine = root.join(name).join("agora");
+        std::fs::create_dir_all(&machine).unwrap();
+        std::fs::write(machine.join("tui-device.p8"), &pkcs8).unwrap();
+        let code_text = run(&hub_home, &["hub", "code", "--hub-dir", hub_arg]);
+        let code = code_text
+            .split("Enrollment code: ")
+            .nth(1)
+            .and_then(|r| r.split(' ').next())
+            .expect(&code_text)
+            .to_string();
+        run(
+            &machine,
+            &[
+                "node",
+                "enroll",
+                "--hub",
+                &format!("wss://localhost:{port}"),
+                "--ca",
+                hub_dir.join("ca.pem").to_str().unwrap(),
+                "--code",
+                &code,
+                "--id",
+                name,
+            ],
+        );
+        run(
+            &machine,
+            &[
+                "node",
+                "trust",
+                "--from-hub",
+                "--yes",
+                "--fingerprint",
+                &fp,
+                "--data",
+                machine.join("data").to_str().unwrap(),
+            ],
+        );
+        run(
+            &hub_home,
+            &["hub", "standby", "allow", name, "--hub-dir", hub_arg],
+        );
+        let m = Machine {
+            root: root.join(name),
+            laptop: machine,
+        };
+        let (ok, out) = m.agora(&["hub", "standby", "enable"]);
+        assert!(ok, "{out}");
+        m
+    };
+    let (first, second) = (standby("laptop"), standby("desk"));
+    let copy = |m: &Machine| m.laptop.join("standby").join("standby.db");
+    let caught_up = |m: &Machine, db: &Path| {
+        max(&copy(m), "SELECT MAX(pos) FROM events") == max(db, "SELECT MAX(pos) FROM events")
+            && max(&copy(m), "SELECT MAX(id) FROM audit") == max(db, "SELECT MAX(id) FROM audit")
+    };
+    for m in [&first, &second] {
+        wait("a copy catching up", Duration::from_secs(30), || {
+            caught_up(m, &hub_db)
+        });
+    }
+    // The first machine's run knows its lag (it learned the hub's head after it started), so an unattended takeover may go ahead.
+    let known = |m: &Machine| {
+        let words = |name: &str| -> Vec<u64> {
+            std::fs::read_to_string(m.laptop.join("standby").join(name))
+                .unwrap_or_default()
+                .split_whitespace()
+                .filter_map(|w| w.parse().ok())
+                .collect()
+        };
+        let (s, h) = (words("session"), words("head"));
+        s.len() == 3
+            && h.len() == 2
+            && s[2] <= h[1]
+            && agora_platform::process_start_time(s[0] as u32) == Some(s[1])
+    };
+    wait("the lag known", Duration::from_secs(30), || known(&first));
+
+    // The hub lost; the first machine takes over as "mac" (epoch 2).
+    drop(old_hub.take());
+    let new_port = free_port();
+    let (ok, out) = first.agora(&[
+        "hub",
+        "takeover",
+        "--from-standby",
+        "--listen",
+        &format!("127.0.0.1:{new_port}"),
+        "--name",
+        "mac",
+        "--yes",
+        "--old-hub",
+        "blackview",
+    ]);
+    assert!(ok, "{out}");
+    let new_dir = first.laptop.join("hub");
+    let new_db = new_dir.join("hub.db");
+    // The second machine joined two hours before (the hub renews a machine's certificate at most once an hour, counting its
+    // enrolment at the old hub: follow-ups).
+    rusqlite::Connection::open(&new_db)
+        .unwrap()
+        .execute(
+            "UPDATE devices SET enrolled_ms = enrolled_ms - 7200000 WHERE node_id = 'desk'",
+            [],
+        )
+        .unwrap();
+    let new_hub = hub(&first.laptop, &new_dir, new_port);
+    // The second machine has heard nothing yet: its standby still dials the hub that is gone, and its copy is of epoch 1.
+    assert!(second.standby_running());
+    assert!(
+        !second.laptop.join("standby").join("fenced").exists(),
+        "nothing fenced the second copy"
+    );
+
+    // The second machine follows the record (the owner's command) and dials the new hub there (the front door writes its hub's
+    // address as `localhost`).
+    let new_fp = agora_hub::hub_record::ca_fingerprint(
+        &std::fs::read_to_string(new_dir.join("ca.pem")).unwrap(),
+    )
+    .unwrap();
+    let (ok, out) = second.agora(&[
+        "node",
+        "follow",
+        new_dir.join("hub-record-epoch2.bin").to_str().unwrap(),
+        "--yes",
+        "--fingerprint",
+        &new_fp,
+    ]);
+    assert!(ok, "{out}");
+    std::fs::write(
+        second.laptop.join("link").join("url"),
+        format!("wss://localhost:{new_port}"),
+    )
+    .unwrap();
+    // Its node reaches the new hub and renews its certificate there (ADR-0086 section 3): the new hub refuses a standby with a
+    // certificate of the CA before.
+    let link_up = || {
+        std::fs::read_to_string(
+            second
+                .laptop
+                .join("data")
+                .join(agora_node::link_state::FILE),
+        )
+        .is_ok_and(|s| s.starts_with("up"))
+    };
+    let node = Proc(
+        agora(&second.laptop, &["node", "run"])
+            .env("HOME", root.join("desk").join("fake-home"))
+            .env("XDG_CONFIG_HOME", root.join("desk").join("fake-config"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait(
+        "the second node reaching the new hub",
+        Duration::from_secs(60),
+        link_up,
+    );
+    // Its standby keeps a copy of the new hub: the grant the old hub kept is in force on the new one, and a copy of the epoch before
+    // is given a snapshot, then follows. Nothing fences it.
+    let state = second.laptop.join("standby").join("state");
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let now = std::fs::read_to_string(&state).unwrap_or_default();
+        if now.starts_with("following ")
+            && now.contains(&new_port.to_string())
+            && caught_up(&second, &new_db)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "the second copy is not following the new hub: state {now:?}, fenced {:?}, copy {} of {}",
+            std::fs::read_to_string(second.laptop.join("standby").join("fenced")).ok(),
+            max(&copy(&second), "SELECT MAX(pos) FROM events"),
+            max(&new_db, "SELECT MAX(pos) FROM events"),
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        !second.laptop.join("standby").join("fenced").exists(),
+        "{:?}",
+        std::fs::read_to_string(&state)
+    );
+    let takeovers = max(
+        &copy(&second),
+        "SELECT COUNT(*) FROM audit WHERE action = 'hub.takeover[epoch=2]'",
+    );
+    assert_eq!(takeovers, 1, "the copy holds the new hub's takeover row");
+    // From that copy, while the new hub answers, the second machine takes nothing over, and stays the new hub's standby.
+    wait("the lag known", Duration::from_secs(30), || known(&second));
+    let (ok, out) = second.agora(&[
+        "hub",
+        "takeover",
+        "--from-standby",
+        "--listen",
+        &format!("127.0.0.1:{}", free_port()),
+        "--yes",
+        "--old-hub",
+        "mac",
+    ]);
+    assert!(!ok && out.contains("old hub still answers"), "{out}");
+    second.as_it_was(&out);
+    drop(node);
+    drop(new_hub);
+    drop(second);
+    drop(first);
+    let _ = std::fs::remove_dir_all(&root);
+}
