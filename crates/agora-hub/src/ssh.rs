@@ -342,11 +342,28 @@ mod tests {
             }
         }
 
-        fn tmp(name: &str) -> std::path::PathBuf {
+        /// A test's folder, removed when the test ends (before, every run left one `agora-ssh-*` folder per test). Each test binds
+        /// it before its dialer, so the dialer and its tunnel program have ended by then.
+        struct Tmp(std::path::PathBuf);
+
+        impl std::ops::Deref for Tmp {
+            type Target = std::path::PathBuf;
+            fn deref(&self) -> &std::path::PathBuf {
+                &self.0
+            }
+        }
+
+        impl Drop for Tmp {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        fn tmp(name: &str) -> Tmp {
             let d = std::env::temp_dir().join(format!("agora-ssh-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&d);
             std::fs::create_dir_all(&d).unwrap();
-            d
+            Tmp(d)
         }
 
         #[test]
