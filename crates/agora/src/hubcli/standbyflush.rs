@@ -23,6 +23,15 @@ const WAIT: Duration = Duration::from_secs(10);
 /// How long the check that something listens may take.
 const DIAL: Duration = Duration::from_secs(1);
 
+/// Whether a failed dial to `addr` means no hub is there. A refusal does. So does a dial to this machine's own loopback that runs out
+/// of time: a hub here answers loopback at once, while Windows reports a refused loopback connection only after its retries (about
+/// 2 s, longer than [`DIAL`]), so there a stopped hub reads as a time-out (measured on WHITE). A time-out to another address may be a
+/// slow hub, and is not called "not running".
+fn no_hub_answers(kind: std::io::ErrorKind, addr: &std::net::SocketAddr) -> bool {
+    kind == std::io::ErrorKind::ConnectionRefused
+        || (kind == std::io::ErrorKind::TimedOut && addr.ip().is_loopback())
+}
+
 /// Why the running hub was not asked (each is said in its own words; the change stands).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NotAsked {
@@ -78,7 +87,7 @@ pub(crate) fn flush(dir: &Path, action: v1::StandbyFlushAction) -> Flushed {
     // A refused connection is no hub; anything that fails past here is a hub that answers, and is never called "not running".
     if let Ok(a) = addr.parse::<std::net::SocketAddr>() {
         if let Err(e) = std::net::TcpStream::connect_timeout(&a, DIAL) {
-            if e.kind() == std::io::ErrorKind::ConnectionRefused {
+            if no_hub_answers(e.kind(), &a) {
                 return Flushed::NotRunning;
             }
         }
@@ -152,6 +161,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// A refusal is no hub anywhere; a time-out is no hub only on loopback (Windows' late refusal), never elsewhere.
+    #[test]
+    fn a_loopback_time_out_is_no_hub_and_a_remote_one_is_not_decided() {
+        use std::io::ErrorKind::{ConnectionRefused, TimedOut};
+        let local: std::net::SocketAddr = "127.0.0.1:7444".parse().unwrap();
+        let local6: std::net::SocketAddr = "[::1]:7444".parse().unwrap();
+        let remote: std::net::SocketAddr = "192.0.2.7:7444".parse().unwrap();
+        assert!(no_hub_answers(ConnectionRefused, &local));
+        assert!(no_hub_answers(ConnectionRefused, &remote));
+        assert!(no_hub_answers(TimedOut, &local));
+        assert!(no_hub_answers(TimedOut, &local6));
+        assert!(!no_hub_answers(TimedOut, &remote));
+        assert!(!no_hub_answers(
+            std::io::ErrorKind::PermissionDenied,
+            &local
+        ));
     }
 
     /// No `listen` file, or nothing listening at its address: no hub runs, never a hub that failed.
