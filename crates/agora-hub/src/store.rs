@@ -1870,11 +1870,34 @@ mod tests {
         }
     }
 
-    fn tmpdir(name: &str) -> std::path::PathBuf {
+    /// A test's folder, removed when the test ends (some tests did not remove theirs: `agora-hub-upgrade19-*` was left on every
+    /// run). Each test binds it before the stores it opens there, so they have closed by then.
+    struct TmpDir(std::path::PathBuf);
+
+    impl std::ops::Deref for TmpDir {
+        type Target = std::path::PathBuf;
+        fn deref(&self) -> &std::path::PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<std::path::Path> for TmpDir {
+        fn as_ref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TmpDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tmpdir(name: &str) -> TmpDir {
         let d = std::env::temp_dir().join(format!("agora-hub-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        d
+        TmpDir(d)
     }
 
     /// Holds the database's write lock from another connection for `hold`, then commits: what another process does while it writes
