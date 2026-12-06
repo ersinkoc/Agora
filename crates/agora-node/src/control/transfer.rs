@@ -398,6 +398,81 @@ fn withdraw_task_prompts(
     dropped
 }
 
+/// ADR-0156 slice 3 (t-3205 S8b): the hub's `TaskCheckpointProbe` before it hands a shared-board task on to `agent_id` here: whether
+/// the checkout that agent works in holds the checkpoint's commits and branch. Read only ([`crate::git::checkpoint_reach`]: no fetch,
+/// one 3 s deadline). The node vouches only for its own facts: the agent is this node's, in that project as its ledger shows it, not
+/// ended, run by the supervisor now, with a checkout. A look that fails (a git error, its deadline) is `NOT_REACHABLE` with nothing
+/// named missing, as on this node's own board: nothing is known to be there. Clients never send one (the hub refuses theirs).
+pub(super) fn task_checkpoint_probe(
+    ctx: &ControlContext,
+    p: &v1::TaskCheckpointProbe,
+) -> Result<v1::CommandOk, Error> {
+    task_checkpoint_probe_with(
+        ctx,
+        p,
+        |agent| ctx.sup().live_run_id(agent).is_some(),
+        |agent| {
+            ctx.sup()
+                .list()
+                .into_iter()
+                .find(|v| v.id == *agent && agora_core::same_project(&v.project, &p.project_id))
+                .map(|v| v.worktree)
+        },
+        |checkout, commits, branch| {
+            crate::git::checkpoint_reach(checkout, commits, branch).map_err(|_| ())
+        },
+    )
+}
+
+/// [`task_checkpoint_probe`] with `running` (whether the supervisor runs an agent now), `checkout` (where it works in the project) and
+/// `reach` (the look in a checkout) named by a test.
+fn task_checkpoint_probe_with(
+    ctx: &ControlContext,
+    p: &v1::TaskCheckpointProbe,
+    running: impl Fn(&AgentId) -> bool,
+    checkout: impl Fn(&AgentId) -> Option<PathBuf>,
+    reach: impl Fn(&Path, &[String], &str) -> Result<CheckpointReach, ()>,
+) -> Result<v1::CommandOk, Error> {
+    if !ctx.projects.iter().any(|e| e.id == p.project_id) {
+        return Err(invalid("project_id"));
+    }
+    let checkpoint = p.checkpoint.as_ref().ok_or_else(|| invalid("checkpoint"))?;
+    if checkpoint.commits.len() > agora_core::task_transfer::MAX_COMMITS
+        || (checkpoint.commits.is_empty() && checkpoint.branch.is_empty())
+    {
+        return Err(invalid("checkpoint"));
+    }
+    if p.agent_id.is_empty() || p.agent_id.contains('/') {
+        return Err(invalid("agent_id"));
+    }
+    let agent = AgentId::new(p.agent_id.as_str());
+    let entry = ctx
+        .ledger
+        .as_ref()
+        .and_then(|ledger| ledger.get(agent.as_str()))
+        .ok_or_else(|| invalid("agent_id"))?;
+    if entry.project_id != p.project_id || entry.ended || !running(&agent) {
+        return Err(invalid("agent_id"));
+    }
+    let at = checkout(&agent).ok_or_else(|| invalid("agent_id"))?;
+    // T119: one look per project at a time; a second while one runs is refused before it looks, and the hub may ask again.
+    let _running =
+        Probing::start(ctx, &p.project_id).ok_or_else(|| Error::new(ErrorCode::MeshRateLimited))?;
+    let (reach, missing) = match reach(&at, &checkpoint.commits, &checkpoint.branch) {
+        Ok(CheckpointReach::Reachable) => (v1::TaskCheckpointReach::Reachable, String::new()),
+        Ok(CheckpointReach::Missing(missing)) => (v1::TaskCheckpointReach::NotReachable, missing),
+        Err(()) => (v1::TaskCheckpointReach::NotReachable, String::new()),
+    };
+    Ok(v1::CommandOk {
+        result: Some(Ok_::TaskCheckpointCheck(v1::TaskCheckpointCheck {
+            node_id: ctx.node_id.clone(),
+            checked_at_ms: crate::grants::now_ms(),
+            reach: reach as i32,
+            missing,
+        })),
+    })
+}
+
 /// The answer: the claim revision the target holds the task at and, for a transfer that ran now, the checkpoint it went at with this
 /// node's check of the target's checkout.
 fn result(
@@ -429,6 +504,33 @@ fn result(
             replayed,
             checkpoint,
         })),
+    }
+}
+
+/// A checkpoint probe running for a project on this node ([`ControlContext::probes`]); the project is free again when this goes.
+struct Probing<'a> {
+    ctx: &'a ControlContext,
+    project: String,
+}
+
+impl<'a> Probing<'a> {
+    /// The right to look for `project`, or `None` while another probe for it runs.
+    fn start(ctx: &'a ControlContext, project: &str) -> Option<Self> {
+        let mut running = ctx.probes.lock().unwrap_or_else(|e| e.into_inner());
+        running.insert(project.to_owned()).then(|| Probing {
+            ctx,
+            project: project.to_owned(),
+        })
+    }
+}
+
+impl Drop for Probing<'_> {
+    fn drop(&mut self) {
+        self.ctx
+            .probes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.project);
     }
 }
 
@@ -544,6 +646,143 @@ mod tests {
             _ => String::new(),
         };
         (e.code, field)
+    }
+
+    /// t-3205 S8b: the hub's probe looks in the checkout of an agent this node runs in that project, and says what it found; the
+    /// node names no agent it does not run there, and a failed look is `NOT_REACHABLE` with nothing named.
+    #[test]
+    fn a_probe_looks_in_the_checkout_of_an_agent_this_node_runs() {
+        let node = node("probe");
+        let probe = |agent: &str| v1::TaskCheckpointProbe {
+            project_id: "p".into(),
+            checkpoint: Some(v1::TaskCheckpoint {
+                summary: "half".into(),
+                commits: vec!["c".repeat(40)],
+                branch: "work".into(),
+                ..Default::default()
+            }),
+            agent_id: agent.into(),
+        };
+        let looked = std::cell::RefCell::new(Vec::new());
+        let ask = |p: &v1::TaskCheckpointProbe, found: Result<CheckpointReach, ()>| {
+            let running = |agent: &AgentId| agent.as_str() == "b";
+            let checkout = |agent: &AgentId| {
+                (agent.as_str() != "c").then(|| PathBuf::from(format!("/wt/{}", agent.as_str())))
+            };
+            let reach = |at: &Path, commits: &[String], branch: &str| {
+                looked
+                    .borrow_mut()
+                    .push((at.to_owned(), commits.to_vec(), branch.to_owned()));
+                found.clone()
+            };
+            task_checkpoint_probe_with(&node.ctx, p, running, checkout, reach).map(|ok| {
+                match ok.result {
+                    Some(Ok_::TaskCheckpointCheck(c)) => {
+                        let reach = c.reach();
+                        (c.node_id, reach, c.missing, c.checked_at_ms > 0)
+                    }
+                    other => panic!("not a check: {other:?}"),
+                }
+            })
+        };
+        let field = |e: Error| match e.params.get("field") {
+            Some(agora_protocol::ParamValue::Str(f)) => f.clone(),
+            _ => String::new(),
+        };
+
+        assert_eq!(
+            ask(&probe("b"), Ok(CheckpointReach::Reachable)).unwrap(),
+            (
+                "n".into(),
+                v1::TaskCheckpointReach::Reachable,
+                String::new(),
+                true
+            )
+        );
+        assert_eq!(
+            looked.borrow().as_slice(),
+            &[(
+                PathBuf::from("/wt/b"),
+                vec!["c".repeat(40)],
+                "work".to_owned()
+            )]
+        );
+        assert_eq!(
+            ask(&probe("b"), Ok(CheckpointReach::Missing("work".into()))).unwrap(),
+            (
+                "n".into(),
+                v1::TaskCheckpointReach::NotReachable,
+                "work".into(),
+                true
+            )
+        );
+        assert_eq!(
+            ask(&probe("b"), Err(())).unwrap().1,
+            v1::TaskCheckpointReach::NotReachable
+        );
+
+        // T119 (agora-ac F1): one probe per project at a time. A second while the first looks is refused before it looks; once the
+        // first is done the project is free again.
+        let inner = std::cell::RefCell::new(None);
+        let overlapping = task_checkpoint_probe_with(
+            &node.ctx,
+            &probe("b"),
+            |_| true,
+            |_| Some(PathBuf::from("/wt/b")),
+            |_: &Path, _: &[String], _: &str| {
+                let second = task_checkpoint_probe_with(
+                    &node.ctx,
+                    &probe("b"),
+                    |_| true,
+                    |_| Some(PathBuf::from("/wt/b")),
+                    |_: &Path, _: &[String], _: &str| -> Result<CheckpointReach, ()> {
+                        panic!("the second probe looked")
+                    },
+                );
+                *inner.borrow_mut() = Some(second.map(|_| ()).unwrap_err().code);
+                Ok(CheckpointReach::Reachable)
+            },
+        );
+        assert!(overlapping.is_ok());
+        assert_eq!(*inner.borrow(), Some(ErrorCode::MeshRateLimited));
+        assert!(ask(&probe("b"), Ok(CheckpointReach::Reachable)).is_ok());
+
+        // Refused before any look: a's not running, nobody named, another node's id, a stranger, another project, no checkpoint.
+        looked.borrow_mut().clear();
+        for (p, expected) in [
+            (probe("a"), "agent_id"),
+            (probe(""), "agent_id"),
+            (probe("m/b"), "agent_id"),
+            (probe("z"), "agent_id"),
+            (
+                v1::TaskCheckpointProbe {
+                    project_id: "q".into(),
+                    ..probe("b")
+                },
+                "project_id",
+            ),
+            (
+                v1::TaskCheckpointProbe {
+                    checkpoint: None,
+                    ..probe("b")
+                },
+                "checkpoint",
+            ),
+            (
+                v1::TaskCheckpointProbe {
+                    checkpoint: Some(v1::TaskCheckpoint::default()),
+                    ..probe("b")
+                },
+                "checkpoint",
+            ),
+        ] {
+            assert_eq!(
+                field(ask(&p, Ok(CheckpointReach::Reachable)).unwrap_err()),
+                expected,
+                "{p:?}"
+            );
+        }
+        assert!(looked.borrow().is_empty());
     }
 
     /// t-3205 S5: the node vouches only for its own facts: the board is its own, the target is this node's agent with that first run in

@@ -491,13 +491,13 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         // `team.leader_give.v1` to its hub yet: until then only its own control socket brings one).
         Cmd::TeamGrantSet(_) => super::team::team_command(ctx, cmd),
         // ADR-0156 slice 3 (t-3205 S5): the owner's transfer of a card on this node's own board. A transfer on the hub's shared board
-        // and the hub's checkpoint probe come in a later step (`capability_missing` until then).
+        // is the hub's (it probes the target's node first, below).
         Cmd::TaskTransfer(t) => super::transfer::task_transfer(ctx, t),
         // ADR-0156 slice 3 (t-3205 S6): the owner's Take back of a card on this node's own board (the shared board's is the hub's).
         Cmd::TaskTakeBack(t) => super::transfer::task_take_back(ctx, t),
-        Cmd::TaskCheckpointProbe(_) => Err(capability_missing(
-            agora_protocol::handshake::TASK_TRANSFER_V1,
-        )),
+        // ADR-0156 slice 3 (t-3205 S8b): the hub's look at a checkpoint in the checkout of an agent of this node, before it hands a
+        // shared-board task on to it. Read only.
+        Cmd::TaskCheckpointProbe(p) => super::transfer::task_checkpoint_probe(ctx, p),
         // ADR-0155 slice 2 supplement (t-2128 schema step): schema only; this node keeps no hub team statement yet.
         Cmd::TeamStatement(_) => Err(capability_missing(
             agora_protocol::handshake::TEAM_LEADER_GIVE_V1,

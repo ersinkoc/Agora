@@ -143,6 +143,9 @@ pub struct ControlContext {
     /// ADR-0156 slice 1 (t-2154): the owner's quota groups for this machine. `None` (the policy's `quota.share_to_projects` is off):
     /// `QuotaGroupSet` and `QuotaGroupClear` are a missing capability.
     pub(crate) quota_groups: Option<Arc<crate::quota_groups::QuotaGroups>>,
+    /// ADR-0156 slice 3 (t-3205 S8b, T119): the projects with a checkpoint probe running now; at most one per project, so a hub
+    /// cannot keep more than one git look per project going on this node.
+    pub(crate) probes: Mutex<HashSet<String>>,
     /// The context itself, once shared ([`Self::shared`]): a sign-in runs on a thread of its own and starts the agent again with it.
     me: std::sync::OnceLock<std::sync::Weak<ControlContext>>,
 }
@@ -224,6 +227,7 @@ impl ControlContext {
             sign_ins: None,
             updates: None,
             quota_groups: None,
+            probes: Mutex::new(HashSet::new()),
             me: std::sync::OnceLock::new(),
         }
     }

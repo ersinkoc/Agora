@@ -3201,7 +3201,12 @@ node's, `local_board_node_id` when the hub knows the project's node-local writer
 (S6) goes on to that node in the same way and with the same refusals but `target` (it names no agent). The hub still answers a
 `TaskTransfer` of the shared board with `protocol.capability_missing` to its unscoped owner and `auth.forbidden` to members and
 viewers. It answers a client's `TaskCheckpointProbe` with `auth.forbidden` whatever its role (only the hub sends one, to a
-node). A node refuses `TaskCheckpointProbe` with `protocol.capability_missing` before any idempotency match, and the same for a
+node). A node answers `TaskCheckpointProbe` before any idempotency match (S8b): it names an agent of that node, in that project
+as its ledger shows it, not ended, run by the supervisor now, with a checkout (`protocol.invalid_message` `field` `project_id`,
+`agent_id` or `checkpoint`, the last for none, more than 16 commits, or neither a commit nor a branch), runs at most one per project
+at a time (another meanwhile is `mesh.rate_limited` before it looks, T119), and answers what the
+read-only look in that checkout found, a look that fails being `NOT_REACHABLE` with nothing named missing; a node of 0.3.57 answers
+`protocol.capability_missing`. A node refuses with `protocol.capability_missing`, before any idempotency match, a
 `TaskTransfer` of the shared board or one sent while it writes no board of its own. Its own board's transfer is refused with
 `board.unavailable` when `local_board_node_id` names another node. The node vouches only for its own facts: the target names this node;
 its ledger shows that agent with that first run in that project; and the supervisor runs it under `target_run_id` now, with a checkout
