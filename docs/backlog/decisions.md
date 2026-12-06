@@ -7,6 +7,16 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
+New 2026-12-06 (agent-188, t-3558, [the plan](../reviews/2026-12-06-automatic-hub-takeover-plan.md)): automatic hub takeover with
+three or more machines (ADR-0086 step 5) needs schema and an ADR-0086 amendment. Six questions: (1) the gate: no standby is granted
+on the real machines and no manual takeover ran there; recommendation: grant one and take over by hand and back first, decide 2-6 now;
+(2) who signs epoch n+1 unattended: the standby's own owner key under an owner-signed auto-takeover grant (recommended), a pre-signed
+record over a pre-made CA, or votes that nodes verify; (3) the member list and order both majorities count: in the hub record
+(recommended) or derived from the grants; (4) the vote channel: a signed vote over UDP 7446 tagged with the group key, one per epoch
+(recommended), or a TCP listener on standbys; (5) Windows votes but is no candidate until ADR-0077 signing is live (recommended), and
+whether the SignPath settings exist; (6) a hub that loses its majority stops serving until it is back (`hub.lease_lapsed`), off by
+default (recommended). Unblocks: steps S1 to S8 of the plan; nothing is built before it.
+
 New 2026-12-06 (agent-197, the Office): [ADR-0161](../adr/0161-an-agent-says-in-one-line-what-it-is-doing.md), what a working chat or
 adapter agent does, in one line. (a) the node keeps one line per agent from its structured stream (the tool call in progress: its kind
 and path; else the plan step in progress, cut for secrets) and sends it on change, at most every 2 s, as an additive event and snapshot
