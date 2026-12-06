@@ -2865,9 +2865,13 @@ fresh provider revision with the scoped installation credential. The machine doe
 provider mutation. It writes the nonce and an unknown outcome atomically before sending, then
 stores the provider receipt if confirmed. Prior attempts for a draft return its recorded result.
 An unresolved attempt prevents another mutation on the same item. Ordinary status reads do not
-call GitHub. An owner may supply `check_action_id` for a close or reopen with an unknown outcome.
-The node checks the exact stored item using its read token. It records `Observed` and releases the
-block if it finds the requested state. The evidence records the state rather than attribution.
+call GitHub. An owner may supply `check_action_id` for an action with an unknown outcome.
+The node checks the exact stored item using its read token. For a close or reopen it records
+`Observed` and releases the block if it finds the requested state; that evidence records the state
+rather than attribution. For a comment or review it records `Observed`, with the matched entry's
+GraphQL id as `provider_id`, only when exactly one entry on the item is attributed to the attempt
+(ADR-0143 implementation notes); otherwise the outcome stays unknown. A node without this (before
+t-3217) answers such a check with the list unchanged.
 A reopen draft may name a closed issue that is outside the open-item feed. Preparation checks
 the bound repository, exact issue number and current closed state before offering approval.
 

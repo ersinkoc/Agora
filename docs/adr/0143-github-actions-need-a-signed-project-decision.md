@@ -68,4 +68,18 @@ repository, project, revision, text, signing device, expiry and nonce. Exercise 
 send, restart after send, timeouts, permission removal and two clients trying the same decision.
 Check the full-text card and its keyboard path in both themes.
 
+## Implementation notes
+
+- **Reconciliation evidence (t-3217).** A close or reopen whose result was lost is observed when the issue's state is the one asked
+  for. A comment or review whose result was lost is observed only when exactly one recent entry on the item matches it: the
+  installation authored it (`viewerDidAuthor`), its body hashes to the attempt's exact outbound text (the attempt keeps that SHA-256),
+  it is no older than the attempt (the issue's revision time for a comment; the attempt time less five minutes of clock skew for a
+  review), a review has the same state and commit, and no other attempt has claimed it. The node reads the 50 newest entries; when
+  older ones exist and those read do not reach back before the attempt, it stays unknown. Two matching entries, an entry another
+  attempt claimed, or an attempt recorded before its text was hashed also stay unknown. The matched entry's id becomes the attempt's
+  provider id, so the item takes new actions again. The window offers the check for every unconfirmed action. The one way
+  to misattribute is another writer as the same App on the same item, after the attempt, with byte-identical text while the
+  attempt itself never landed: in practice a second Agora node bound to the same repository with the same App, posting the same
+  draft text.
+
 [GitHub pull request reviews](https://docs.github.com/en/rest/pulls/reviews)

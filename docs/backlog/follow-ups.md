@@ -120,8 +120,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   user and `RESTRICTED`, not the agent's restricting SIDs. A confined Shell uses `cmd` meanwhile, and `agora doctor` says why. The
   choice: give the agent's SID read on the few `HKCU` keys PowerShell needs, measured key by key (it changes the user's own registry
   permissions, so it is the person's to allow), or keep `cmd`. PowerShell 7 (`pwsh`) is not measured.
-- **GitHub unconfirmed reviews and comments** (ADR-0143): an unknown review or comment still blocks further writes to the item.
-  Find a provider receipt that uniquely attributes the attempt before marking it observed. Close and reopen can use the issue state.
+- **GitHub receipts against the real service** (ADR-0143, t-3217, **human**): reconciling a lost comment or review relies on
+  `viewerDidAuthor` being true for entries the App installation wrote, on the review's `createdAt` against the node's clock, and on
+  `body` holding the exact bytes sent. The fake GitHub assumes all three. Check them once with a real App installation: lose a
+  comment's and a review's response, then Check on GitHub. A wrong assumption only leaves the action unknown.
+- **GitHub comments and reviews left unknown before t-3217** (ADR-0143): an attempt journalled before then has no text hash or
+  revision, so Check on GitHub cannot attribute it and it still blocks its item. The prepared record that held the text expires, so
+  it cannot be filled in later. An owner's way to set such an attempt aside after looking at GitHub (a signed "I checked" decision)
+  would close it.
 - **A long first message may end as `typed` with Claude Code** (ADR-0145, t-602, 2026-12-01): Claude Code folds a long paste into a
   "[Pasted text …]" placeholder, so the `[[typed]]` check may not see the typed text in its input box, and Helper's first message is then
   left there unsent (`agent.blocked`, `reason = typed`). Measure against a real capture of a long first message (a human check, real

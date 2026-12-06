@@ -20,7 +20,6 @@ const OPERATIONS = {
 };
 const PULL = [Op.GIT_HUB_ACTION_OPERATION_PULL_APPROVE, Op.GIT_HUB_ACTION_OPERATION_PULL_REQUEST_CHANGES, Op.GIT_HUB_ACTION_OPERATION_PULL_COMMENT] as const;
 const ISSUE = [Op.GIT_HUB_ACTION_OPERATION_ISSUE_COMMENT, Op.GIT_HUB_ACTION_OPERATION_ISSUE_CLOSE] as const;
-const isTransition = (operation: number | null | undefined) => operation === Op.GIT_HUB_ACTION_OPERATION_ISSUE_CLOSE || operation === Op.GIT_HUB_ACTION_OPERATION_ISSUE_REOPEN;
 
 function deliveryState(state?: number | null) {
   if (state === Delivery.GIT_HUB_DELIVERY_STATE_COMPLETED) return 'completed';
@@ -330,8 +329,8 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
           const id = record.delivery?.actionId;
           return <li key={record.draftId} className="grid min-w-0 gap-1 border-t border-line pt-2 text-sm">
             <span className="font-medium">#{record.number} · {t(label)}</span>
-            <span className="text-muted" role={isTransition(record.operation) ? 'status' : undefined}>{t(`github-action-delivery-${state}`)}</span>
-            {state === 'unknown' && isTransition(record.operation) && canReadStatus && id instanceof Uint8Array && id.length === 16
+            <span className="text-muted" role="status">{t(`github-action-delivery-${state}`)}</span>
+            {state === 'unknown' && canReadStatus && id instanceof Uint8Array && id.length === 16
               && <button className="kit-btn kit-btn--ghost kit-btn--sm justify-self-start" type="button" disabled={busy}
                 onClick={() => void checkDelivery(id)}>{t('github-action-check-delivery')}</button>}
           </li>;

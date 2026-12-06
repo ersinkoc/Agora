@@ -5,6 +5,22 @@ use crate::approvals::NodeApprovals;
 use agora_protocol::v1::{GitHubActionDelivery, GitHubActionExecute, GitHubDeliveryState};
 
 const MAX_ATTEMPTS: usize = 1024;
+/// t-3217: how far before an attempt's intent a review GitHub dates may lie and still be that attempt's (the two clocks differ). An
+/// issue comment needs none: its lower bound is the issue's own `updatedAt` from the signed revision, GitHub's clock.
+const REVIEW_SKEW_MS: u64 = 5 * 60_000;
+/// t-3217: how many of an item's newest comments or reviews a check reads.
+const RECEIPT_PAGE: u32 = 50;
+/// t-3217: the item's newest comments or reviews, to find the one an attempt whose outcome was lost made. `viewerDidAuthor` is
+/// GitHub's word that the installation's own App wrote it.
+const RECEIPT_QUERY: &str = r#"query Receipt($id: ID!, $last: Int!) {
+  node(id: $id) {
+    __typename
+    ... on Issue { repository { id } comments(last: $last) {
+      pageInfo { hasPreviousPage } nodes { id body createdAt viewerDidAuthor } } }
+    ... on PullRequest { repository { id } reviews(last: $last) {
+      pageInfo { hasPreviousPage } nodes { id body state createdAt viewerDidAuthor commit { oid } } } }
+  }
+}"#;
 /// How long a delivered attempt is kept once it can no longer be replayed (its prepared record lasts [`KEEP_MS`]): long enough that the
 /// same draft is not sent twice while a person may still be looking at it, after which only a fresh plan and signature send it again.
 const DELIVERED_KEPT_MS: u64 = 30 * 24 * 3_600_000;
@@ -28,6 +44,13 @@ struct Attempt {
     /// When the intent was written (0: an older journal's entry, which counts as old).
     #[serde(default)]
     at_ms: u64,
+    /// t-3217: the SHA-256 of the exact outbound text the decision signed, lowercase hex, which a check matches a comment's or a
+    /// review's body against. Empty in an older journal's entry, which a check never attributes.
+    #[serde(default)]
+    text_sha256: String,
+    /// t-3217: the provider revision the decision was signed for: a pull request's head commit, or an issue's `STATE@updatedAt`.
+    #[serde(default)]
+    revision: String,
 }
 
 impl Attempt {
@@ -41,6 +64,32 @@ impl Attempt {
             Ok(GitHubActionOperation::IssueReopen) => Some("OPEN@"),
             _ => None,
         }
+    }
+
+    /// t-3217: for a comment or a review, what a check looks for: the item's list, the review state the operation leaves (none for an
+    /// issue comment), and the earliest time GitHub can date it. `None` when this attempt cannot be attributed by a receipt.
+    fn receipt_evidence(&self) -> Option<(&'static str, &'static str, Option<&'static str>, u64)> {
+        use GitHubActionOperation as Op;
+        if self.item_id.is_empty() || self.text_sha256.len() != 64 {
+            return None;
+        }
+        let (kind, list, state) = match GitHubActionOperation::try_from(self.operation).ok()? {
+            Op::IssueComment => ("Issue", "comments", None),
+            Op::PullApprove => ("PullRequest", "reviews", Some("APPROVED")),
+            Op::PullRequestChanges => ("PullRequest", "reviews", Some("CHANGES_REQUESTED")),
+            Op::PullComment => ("PullRequest", "reviews", Some("COMMENTED")),
+            _ => return None,
+        };
+        let since = if state.is_none() {
+            // The issue's `updatedAt` when the decision was prepared: GitHub's own clock, before the comment was sent.
+            agora_adapters::usage::parse_rfc3339_ms(self.revision.split_once('@')?.1)?
+        } else {
+            if self.at_ms == 0 || self.revision.len() != 40 {
+                return None;
+            }
+            self.at_ms.saturating_sub(REVIEW_SKEW_MS)
+        };
+        Some((kind, list, state, since))
     }
 
     fn receipt(&self) -> GitHubActionDelivery {
@@ -207,6 +256,8 @@ impl Preparer {
             item_id: item.clone(),
             observed: false,
             at_ms: now,
+            text_sha256: text_sha256(&input.text),
+            revision: revision.clone(),
         };
         send_once(
             attempts,
@@ -229,18 +280,18 @@ impl Preparer {
         &self,
         request: &agora_protocol::v1::GitHubActionStatuses,
     ) -> Result<agora_protocol::v1::GitHubActionStatusList, Error> {
-        self.statuses_with(request, |binding, attempt| {
+        self.statuses_with(request, |binding, attempt, claimed| {
             let api = self.api.get_or_init(|| Http::new(Arc::clone(&self.stop)));
             app_jwt(&self.data, binding.app_id)
                 .and_then(|jwt| install(api, binding, &jwt))
-                .and_then(|auth| observe_transition(api, &auth, attempt))
+                .and_then(|auth| observe_delivery(api, &auth, attempt, claimed))
         })
     }
 
     fn statuses_with(
         &self,
         request: &agora_protocol::v1::GitHubActionStatuses,
-        observe: impl FnOnce(&Binding, &Attempt) -> Result<bool, PollError>,
+        observe: impl FnOnce(&Binding, &Attempt, &BTreeSet<String>) -> Result<Option<String>, PollError>,
     ) -> Result<agora_protocol::v1::GitHubActionStatusList, Error> {
         if !request.binding_node_id.is_empty() || request.project_id.len() > 512 {
             return Err(invalid("binding"));
@@ -260,12 +311,20 @@ impl Preparer {
                 return Err(rate_limited());
             }
             let mut attempts = read_attempts(&path)?;
+            // t-3217: what other attempts already hold is never this one's.
+            let claimed: BTreeSet<String> = attempts
+                .iter()
+                .filter(|a| a.action != request.check_action_id)
+                .filter_map(|a| a.provider_id.clone())
+                .collect();
             let attempt = attempts
                 .iter_mut()
                 .find(|a| belongs(a) && a.action == request.check_action_id)
                 .ok_or_else(|| invalid("action_id"))?;
-            if attempt.provider_id.is_none() && attempt.issue_transition().is_some() {
-                let result = observe(&binding, attempt);
+            if attempt.provider_id.is_none()
+                && (attempt.issue_transition().is_some() || attempt.receipt_evidence().is_some())
+            {
+                let result = observe(&binding, attempt, &claimed);
                 gate.next = Some(
                     Instant::now()
                         + match &result {
@@ -275,13 +334,13 @@ impl Preparer {
                             _ => Duration::from_secs(3),
                         },
                 );
-                if result.map_err(provider_error)? {
+                if let Some(id) = result.map_err(provider_error)? {
                     if current_revision(&self.data, &request.project_id, request.repository_id)?
                         != binding_revision(&binding)
                     {
                         return Err(invalid("binding"));
                     }
-                    attempt.provider_id = Some(attempt.item_id.clone());
+                    attempt.provider_id = Some(id);
                     attempt.observed = true;
                     write_attempts(&path, &attempts)?;
                 }
@@ -304,6 +363,115 @@ impl Preparer {
                 .collect(),
         })
     }
+}
+
+/// ADR-0143 decision 6: what GitHub recorded of an attempt whose outcome was lost, as the provider id it is now known by. A close or
+/// reopen is the issue's state (the issue's own id); a comment or a review is the one item of GitHub's that [`attribute`] finds.
+fn observe_delivery(
+    api: &impl GetGitHub,
+    auth: &Installation,
+    attempt: &Attempt,
+    claimed: &BTreeSet<String>,
+) -> Result<Option<String>, PollError> {
+    if attempt.issue_transition().is_some() {
+        return Ok(observe_transition(api, auth, attempt)?.then(|| attempt.item_id.clone()));
+    }
+    observe_receipt(api, auth, attempt, claimed)
+}
+
+/// t-3217: reads the item's newest comments or reviews and attributes one to `attempt` ([`attribute`]).
+fn observe_receipt(
+    api: &impl GetGitHub,
+    auth: &Installation,
+    attempt: &Attempt,
+    claimed: &BTreeSet<String>,
+) -> Result<Option<String>, PollError> {
+    if attempt.receipt_evidence().is_none() {
+        return Ok(None);
+    }
+    let response = api.request(
+        "/graphql",
+        &auth.token,
+        Some(json!({"query": RECEIPT_QUERY, "variables": {
+            "id": attempt.item_id, "last": RECEIPT_PAGE,
+        }})),
+    )?;
+    let retry = response.retry_after;
+    let value = response.into_json()?;
+    if let Some(errors) = value["errors"].as_array().filter(|e| !e.is_empty()) {
+        if errors.iter().any(|e| e["type"] == "RATE_LIMITED") {
+            return Err(PollError::RateLimited(retry.unwrap_or(INTERVAL)));
+        }
+        return Err(PollError::Unavailable);
+    }
+    Ok(attribute(attempt, &value, &auth.node_id, claimed))
+}
+
+/// t-3217 (ADR-0143 decision 6): the comment or review GitHub recorded for `attempt`, but only on positive evidence that names one.
+/// A candidate is on the attempt's item in the bound repository, written by this installation's App (`viewerDidAuthor`), dated no
+/// earlier than the attempt could have been, with a body whose SHA-256 is the signed text's (no normalising: a body GitHub changed
+/// does not match), for a review in the state the operation leaves and on the signed head commit, and held by no other attempt.
+/// Exactly one candidate is the attempt's; none, several, or a page that may hide older ones leave it unknown (absence never says
+/// "not sent").
+fn attribute(
+    attempt: &Attempt,
+    value: &Value,
+    repository: &str,
+    claimed: &BTreeSet<String>,
+) -> Option<String> {
+    let (kind, list, state, since) = attempt.receipt_evidence()?;
+    let node = &value["data"]["node"];
+    if node["__typename"].as_str() != Some(kind)
+        || node["repository"]["id"].as_str() != Some(repository)
+    {
+        return None;
+    }
+    let page = &node[list];
+    let nodes = page["nodes"].as_array()?;
+    let at = |n: &Value| {
+        n["createdAt"]
+            .as_str()
+            .and_then(agora_adapters::usage::parse_rfc3339_ms)
+    };
+    // Older ones exist that were not read: only conclusive when what was read already reaches back before the attempt.
+    if page["pageInfo"]["hasPreviousPage"].as_bool()? {
+        let oldest = nodes
+            .iter()
+            .map(at)
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .min()?;
+        if oldest >= since {
+            return None;
+        }
+    }
+    let mut found = nodes
+        .iter()
+        .filter(|n| {
+            n["viewerDidAuthor"].as_bool() == Some(true)
+                && at(n).is_some_and(|t| t >= since)
+                && n["body"]
+                    .as_str()
+                    .is_some_and(|body| text_sha256(body) == attempt.text_sha256)
+                && state.is_none_or(|state| {
+                    n["state"].as_str() == Some(state)
+                        && n["commit"]["oid"].as_str() == Some(attempt.revision.as_str())
+                })
+        })
+        .filter_map(|n| n["id"].as_str())
+        .filter(|id| !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_graphic()))
+        .filter(|id| !claimed.contains(*id));
+    let id = found.next()?;
+    found.next().is_none().then(|| id.to_owned())
+}
+
+/// The SHA-256 of an outbound text, lowercase hex.
+fn text_sha256(text: &str) -> String {
+    digest::digest(&digest::SHA256, text.as_bytes())
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn observe_transition(
@@ -497,6 +665,8 @@ mod tests {
             item_id: String::new(),
             observed: false,
             at_ms,
+            text_sha256: String::new(),
+            revision: String::new(),
         }
     }
 
@@ -636,6 +806,137 @@ mod tests {
         }
     }
 
+    /// t-3217: a comment or review is the attempt's only on positive evidence naming one; anything less leaves it unknown.
+    #[test]
+    fn a_lost_comment_or_review_is_attributed_only_to_one_matching_receipt() {
+        let text = "Looks right.\n\nThanks ";
+        let comment = Attempt {
+            item_id: "issue-9".into(),
+            operation: GitHubActionOperation::IssueComment.into(),
+            text_sha256: text_sha256(text),
+            revision: "OPEN@2026-12-06T10:00:00Z".into(),
+            ..attempt(1, false, 0)
+        };
+        let node = |kind: &str, list: &str, more: bool, nodes: Value| {
+            json!({"data":{"node":{"__typename": kind, "repository":{"id":"bound-repo"},
+                list: {"pageInfo":{"hasPreviousPage": more}, "nodes": nodes}}}})
+        };
+        let entry = |id: &str, body: &str, at: &str, mine: bool| json!({"id": id, "body": body, "createdAt": at, "viewerDidAuthor": mine});
+        let none = BTreeSet::new();
+        let ours = entry("c-ours", text, "2026-12-06T10:00:05Z", true);
+        let at = |nodes: Value, more: bool, claimed: &BTreeSet<String>| {
+            attribute(
+                &comment,
+                &node("Issue", "comments", more, nodes),
+                "bound-repo",
+                claimed,
+            )
+        };
+        assert_eq!(
+            at(json!([ours.clone()]), false, &none).as_deref(),
+            Some("c-ours")
+        );
+        // Another author's same words, a changed body (GitHub trimmed it), a comment from before the decision: none is ours.
+        for other in [
+            entry("c-x", text, "2026-12-06T10:00:05Z", false),
+            entry("c-x", text.trim_end(), "2026-12-06T10:00:05Z", true),
+            entry("c-x", text, "2026-12-06T09:59:59Z", true),
+        ] {
+            assert_eq!(at(json!([other]), false, &none), None, "{other}");
+        }
+        // Two that match: neither is known to be ours. One of them already held by another attempt: the other is.
+        let twin = entry("c-twin", text, "2026-12-06T10:00:09Z", true);
+        assert_eq!(at(json!([ours.clone(), twin.clone()]), false, &none), None);
+        let held = BTreeSet::from(["c-twin".to_string()]);
+        assert_eq!(
+            at(json!([ours.clone(), twin]), false, &held).as_deref(),
+            Some("c-ours")
+        );
+        // More comments than were read: conclusive only once what was read reaches back before the decision.
+        assert_eq!(at(json!([ours.clone()]), true, &none), None);
+        let older = entry("c-old", "earlier", "2026-12-06T09:00:00Z", false);
+        assert_eq!(
+            at(json!([older, ours.clone()]), true, &none).as_deref(),
+            Some("c-ours")
+        );
+        // Another repository's item, or not an issue at all.
+        let wrong = attribute(
+            &comment,
+            &node("Issue", "comments", false, json!([ours.clone()])),
+            "other-repo",
+            &none,
+        );
+        assert_eq!(wrong, None);
+        let pull = attribute(
+            &comment,
+            &node("PullRequest", "comments", false, json!([ours.clone()])),
+            "bound-repo",
+            &none,
+        );
+        assert_eq!(pull, None);
+        // An older journal's entry (no text kept) is never attributed.
+        let old = Attempt {
+            text_sha256: String::new(),
+            ..comment
+        };
+        assert_eq!(
+            attribute(
+                &old,
+                &node("Issue", "comments", false, json!([ours])),
+                "bound-repo",
+                &none
+            ),
+            None
+        );
+
+        // A review: the state its operation leaves, on the signed head commit, no earlier than the intent less the clock allowance.
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        let review = Attempt {
+            item_id: "pull-9".into(),
+            kind: GitHubItemKind::PullRequest.into(),
+            operation: GitHubActionOperation::PullRequestChanges.into(),
+            text_sha256: text_sha256(text),
+            revision: sha.into(),
+            ..attempt(2, false, 1_796_550_000_000)
+        };
+        let reviewed = |state: &str, oid: &str, at_ms: u64| {
+            let at = time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(at_ms) * 1_000_000)
+                .unwrap()
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap();
+            let nodes = json!([{"id":"r-1","body":text,"createdAt":at,"viewerDidAuthor":true,"state":state,"commit":{"oid":oid}}]);
+            attribute(
+                &review,
+                &node("PullRequest", "reviews", false, nodes),
+                "bound-repo",
+                &none,
+            )
+        };
+        let intent = review.at_ms;
+        assert_eq!(
+            reviewed("CHANGES_REQUESTED", sha, intent).as_deref(),
+            Some("r-1")
+        );
+        assert_eq!(
+            reviewed("CHANGES_REQUESTED", sha, intent - REVIEW_SKEW_MS).as_deref(),
+            Some("r-1")
+        );
+        assert_eq!(
+            reviewed("CHANGES_REQUESTED", sha, intent - REVIEW_SKEW_MS - 1_000),
+            None
+        );
+        assert_eq!(reviewed("APPROVED", sha, intent), None);
+        assert_eq!(reviewed("DISMISSED", sha, intent), None);
+        assert_eq!(
+            reviewed(
+                "CHANGES_REQUESTED",
+                "1111111111111111111111111111111111111111",
+                intent
+            ),
+            None
+        );
+    }
+
     #[test]
     fn issue_transition_confirmation_must_match_the_item_and_requested_state() {
         struct Reply(&'static str, &'static str);
@@ -739,9 +1040,9 @@ mod tests {
             ..Default::default()
         };
         let observed = node
-            .statuses_with(&request, |binding, attempt| {
+            .statuses_with(&request, |binding, attempt, claimed| {
                 assert_eq!(binding.repository_id, 14);
-                observe_transition(&Evidence("issue-9", "CLOSED"), &auth, attempt)
+                observe_delivery(&Evidence("issue-9", "CLOSED"), &auth, attempt, claimed)
             })
             .unwrap();
         assert_eq!(
@@ -755,9 +1056,100 @@ mod tests {
         let restarted = Preparer::new(data.clone(), Arc::new(AtomicBool::new(false)));
         assert_eq!(
             restarted
-                .statuses_with(&read, |_, _| panic!("reading history uses no provider"))
+                .statuses_with(&read, |_, _, _| panic!("reading history uses no provider"))
                 .unwrap(),
             observed
+        );
+        std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    /// t-3217 through the fake GitHub: a lost issue comment is observed from the issue's comments, but never as a twin another
+    /// attempt already holds. A completed comment moves the issue's `updatedAt` to its own time, so a later attempt with the same text
+    /// sees it inside its window; only the claim keeps them apart.
+    #[test]
+    fn a_lost_issue_comment_is_observed_from_github_and_never_as_a_completed_twin() {
+        struct Comments(Vec<&'static str>);
+        impl GetGitHub for Comments {
+            fn request(
+                &self,
+                path: &str,
+                _: &str,
+                payload: Option<Value>,
+            ) -> Result<Response, PollError> {
+                assert_eq!(path, "/graphql");
+                let payload = payload.unwrap();
+                assert_eq!(payload["query"].as_str(), Some(RECEIPT_QUERY));
+                assert_eq!(payload["variables"]["id"], "issue-9");
+                assert_eq!(payload["variables"]["last"], RECEIPT_PAGE);
+                let nodes: Vec<Value> = self.0.iter().map(|id| json!({
+                    "id": id, "body": "same text", "createdAt": "2026-12-01T00:02:00Z", "viewerDidAuthor": true
+                })).collect();
+                Ok(Response {
+                    status: 200,
+                    retry_after: None,
+                    value: json!({"data":{"node":{"__typename":"Issue","repository":{"id":"bound-repo"},
+                        "comments":{"pageInfo":{"hasPreviousPage":false},"nodes":nodes}}}}),
+                })
+            }
+        }
+        let auth = Installation {
+            token: "fake-read-token".into(),
+            node_id: "bound-repo".into(),
+            refresh_at: Instant::now(),
+            expires_at_ms: None,
+        };
+        let comment = |n: usize, provider: Option<&str>| Attempt {
+            operation: GitHubActionOperation::IssueComment.into(),
+            number: 9,
+            item_id: "issue-9".into(),
+            provider_id: provider.map(Into::into),
+            text_sha256: text_sha256("same text"),
+            revision: "OPEN@2026-12-01T00:01:00Z".into(),
+            ..attempt(n, false, 1)
+        };
+        let data = std::env::temp_dir().join(format!(
+            "agora-github-receipt-{}-{}",
+            std::process::id(),
+            crate::daemon::now_ms()
+        ));
+        std::fs::create_dir(&data).unwrap();
+        std::fs::write(data.join("github.toml"), "[[bindings]]\nproject_id = 'p'\nrepository_id = 14\napp_id = 6\ninstallation_id = 17\n").unwrap();
+        write_attempts(
+            &data.join("github-action-attempts.json"),
+            &[comment(1, Some("comment-a")), comment(2, None)],
+        )
+        .unwrap();
+        let request = agora_protocol::v1::GitHubActionStatuses {
+            project_id: "p".into(),
+            repository_id: 14,
+            check_action_id: 2u128.to_be_bytes().to_vec(),
+            ..Default::default()
+        };
+        // Each check on a fresh node: one node spaces its checks out.
+        let state = |api: Comments| {
+            let list = Preparer::new(data.clone(), Arc::new(AtomicBool::new(false)))
+                .statuses_with(&request, |_, attempt, claimed| {
+                    observe_delivery(&api, &auth, attempt, claimed)
+                })
+                .unwrap();
+            let lost = list.deliveries.iter().find(|d| d.draft_id == "d2").unwrap();
+            let delivery = lost.delivery.clone().unwrap();
+            (delivery.state(), delivery.provider_id)
+        };
+        // Only the completed twin is on GitHub: it is comment 1's, so comment 2 stays unknown.
+        assert_eq!(
+            state(Comments(vec!["comment-a"])),
+            (GitHubDeliveryState::Unknown, String::new())
+        );
+        // Two unclaimed matches name no one.
+        assert_eq!(
+            state(Comments(vec!["comment-a", "comment-b", "comment-c"])),
+            (GitHubDeliveryState::Unknown, String::new())
+        );
+        // Its own comment is there beside the twin: observed, as that comment.
+        assert_eq!(
+            state(Comments(vec!["comment-a", "comment-b"])),
+            (GitHubDeliveryState::Observed, "comment-b".into())
         );
         std::fs::remove_dir_all(&data).unwrap();
     }
@@ -795,29 +1187,26 @@ mod tests {
             Box::new(DeviceKey(signer.public_key().as_ref().to_vec())),
         );
         let sha = "0123456789abcdef0123456789abcdef01234567";
-        let action = store_prepared(
-            &data,
-            GitHubPreparedAction {
-                project_id: "project".into(),
-                repository_id: 14,
-                node_id: "node".into(),
-                draft_id: "draft".into(),
-                binding_revision: current_revision(&data, "project", 14).unwrap(),
-                repository: "owner/repo".into(),
-                app_id: 6,
-                provider_revision: sha.into(),
-                can_execute: true,
-                input: Some(GitHubActionDraftInput {
-                    kind: GitHubItemKind::PullRequest.into(),
-                    number: 9,
-                    operation: GitHubActionOperation::PullApprove.into(),
-                    text: "text\n with whitespace ".into(),
-                }),
-                ..Default::default()
-            },
-            crate::daemon::now_ms(),
-        )
-        .unwrap();
+        let prepared_template = GitHubPreparedAction {
+            project_id: "project".into(),
+            repository_id: 14,
+            node_id: "node".into(),
+            draft_id: "draft".into(),
+            binding_revision: current_revision(&data, "project", 14).unwrap(),
+            repository: "owner/repo".into(),
+            app_id: 6,
+            provider_revision: sha.into(),
+            can_execute: true,
+            input: Some(GitHubActionDraftInput {
+                kind: GitHubItemKind::PullRequest.into(),
+                number: 9,
+                operation: GitHubActionOperation::PullApprove.into(),
+                text: "text\n with whitespace ".into(),
+            }),
+            ..Default::default()
+        };
+        let action =
+            store_prepared(&data, prepared_template.clone(), crate::daemon::now_ms()).unwrap();
         let sign = |prepared: &GitHubPreparedAction, device: &str| {
             let mut decision = GitHubActionDecision {
                 action_id: action.action_id.clone(),
@@ -970,6 +1359,119 @@ mod tests {
             })
             .unwrap();
         assert_eq!(status.deliveries[0].delivery.as_ref(), Some(&unknown));
+
+        // t-3217: the lost review blocks every other action on the pull request until GitHub's record names it.
+        let recorded = &read_attempts(&journal).unwrap()[0];
+        assert_eq!(recorded.text_sha256, text_sha256("text\n with whitespace "));
+        assert_eq!(recorded.revision, sha);
+        let second = store_prepared(
+            &data,
+            GitHubPreparedAction {
+                draft_id: "draft-2".into(),
+                ..prepared_template.clone()
+            },
+            crate::daemon::now_ms(),
+        )
+        .unwrap();
+        let mut decision = GitHubActionDecision {
+            action_id: second.action_id.clone(),
+            device_id: "allowed".into(),
+            nonce: vec![4; 16],
+            expires_at_ms: second.expires_at_ms,
+            signature: Vec::new(),
+        };
+        decision.signature = signer
+            .sign(
+                &rng,
+                &agora_protocol::github_action::signed_action_bytes(&second, &decision).unwrap(),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        let next = GitHubActionExecute {
+            decision: Some(decision),
+            ..request.clone()
+        };
+        let no_provider = |_: &Binding, _: &str| Err(PollError::Unavailable);
+        assert_eq!(
+            prepare()
+                .execute_with("node", &next, &approvals, &api, no_provider)
+                .unwrap_err(),
+            invalid("unknown_previous_attempt")
+        );
+        struct Reviews(bool);
+        impl GetGitHub for Reviews {
+            fn request(
+                &self,
+                path: &str,
+                credential: &str,
+                payload: Option<Value>,
+            ) -> Result<Response, PollError> {
+                assert_eq!((path, credential), ("/graphql", "fake-read-token"));
+                let payload = payload.unwrap();
+                assert!(payload["query"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("query Receipt"));
+                assert_eq!(payload["variables"]["id"], "item");
+                Ok(Response {
+                    status: 200,
+                    retry_after: None,
+                    value: json!({"data":{"node":{"__typename":"PullRequest","repository":{"id":"bound-repo"},
+                        "reviews":{"pageInfo":{"hasPreviousPage":false},"nodes":[{
+                            "id":"review-1","body":"text\n with whitespace ","state":"APPROVED","viewerDidAuthor":self.0,
+                            "createdAt": time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap(),
+                            "commit":{"oid":"0123456789abcdef0123456789abcdef01234567"}}]}}}}),
+                })
+            }
+        }
+        let read_token = Installation {
+            token: "fake-read-token".into(),
+            node_id: "bound-repo".into(),
+            refresh_at: Instant::now(),
+            expires_at_ms: None,
+        };
+        let check = |mine: bool| {
+            prepare()
+                .statuses_with(
+                    &agora_protocol::v1::GitHubActionStatuses {
+                        project_id: "project".into(),
+                        repository_id: 14,
+                        check_action_id: action.action_id.clone(),
+                        ..Default::default()
+                    },
+                    |_, attempt, claimed| {
+                        observe_delivery(&Reviews(mine), &read_token, attempt, claimed)
+                    },
+                )
+                .unwrap()
+                .deliveries[0]
+                .delivery
+                .clone()
+                .unwrap()
+        };
+        // Another author's review of the same words is not the App's: still unknown, still blocking.
+        assert_eq!(check(false).state(), GitHubDeliveryState::Unknown);
+        let observed = check(true);
+        assert_eq!(
+            (observed.state(), observed.provider_id.as_str()),
+            (GitHubDeliveryState::Observed, "review-1")
+        );
+        // Kept through a restart, and the pull request takes the next decision (here it goes on to ask the provider for a token).
+        let kept = prepare()
+            .statuses(&agora_protocol::v1::GitHubActionStatuses {
+                project_id: "project".into(),
+                repository_id: 14,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(kept.deliveries[0].delivery.as_ref(), Some(&observed));
+        assert_eq!(
+            prepare()
+                .execute_with("node", &next, &approvals, &api, no_provider)
+                .unwrap_err(),
+            internal("github.action_provider")
+        );
         std::fs::remove_dir_all(&data).unwrap();
     }
 }
