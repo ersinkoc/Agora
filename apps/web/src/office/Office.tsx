@@ -27,7 +27,7 @@ import { RepositoryOffice } from './RepositoryOffice';
 import type { RepositoryDelivery } from './repository';
 import { campusOverview, campusProjects } from './overview';
 import { boardCounts, boardWords } from './boardTag';
-import { officeUnread } from './unread';
+import { buildingUnread, officeUnread } from './unread';
 import type { RecallCue } from './recall';
 import './office.css';
 
@@ -55,6 +55,14 @@ function BoardTag({ point, tasks, onOpen }: { point: string; tasks: OfficeFloor[
 
 // t-3326 (gap 18): "N unread" beside an agent's name, as on its tile: inside a tag or a row (a button), so not a stop of its own; its
 // title says what it counts.
+// A campus building's count of its agents with unread mail: a mark and the number, the words for screen readers and on hover.
+function UnreadAgents({ count }: { count: number }) {
+  if (count === 0) return null;
+  const words = t('office-unread-agents', { count });
+  return <span className="office-unread office-building-unread" title={words}><Icon name="chat" />
+    <span aria-hidden="true">{count}</span><span className="sr-only">{words}</span></span>;
+}
+
 function UnreadMark({ count }: { count: number }) {
   if (count === 0) return null;
   return <span className="office-unread" title={t('agent-unread-explain', { count })}>{t('agent-unread', { count })}</span>;
@@ -496,10 +504,11 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                   const seen = lastSeen(entry);
                   const changed = lastChanges.get(entry.id);
                   const words = sceneBuildings.length <= TALLY_WORDS_LIMIT;
+                  const unread = buildingUnread(entry, (id) => tiles.get(id));
                   return <Fragment key={entry.id}>
                     <button type="button" className="office-tag office-building-tag" data-point={officeKey(entry.id)} hidden
                       data-online={entry.online} data-changed={changed !== undefined && now - changed < 60_000 ? 'true' : undefined}
-                      data-sig={JSON.stringify([entry.online, counts, chips, seen, changed ?? 0, words])}
+                      data-sig={JSON.stringify([entry.online, counts, chips, seen, changed ?? 0, words, unread])}
                       onClick={() => enterMachine(entry, scopedCampus)}>
                       <span className="office-dot" data-online={entry.online} aria-hidden="true" />
                       <span className="office-building-body">
@@ -516,6 +525,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                         {!entry.online && <small className="office-tag-note office-offline-note">
                           {chips.shown.length ? t('machine-offline') : t('office-offline-agents', { count: counts.total })}{seen && <> · {seen}</>}</small>}
                       </span>
+                      <UnreadAgents count={unread} />
                       {entry.online && <Tally counts={counts} chip={counts.needsYou > 0} words={words} />}
                     </button>
                     {entry.online && <NeedsYouChip point={officeKey(entry.id)} count={counts.needsYou} onFocus={() => focusNeedsYou(entry)} />}

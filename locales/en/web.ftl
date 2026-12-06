@@ -3410,6 +3410,11 @@ office-tally-idle = { $count ->
     [one] One agent is not working
    *[other] { $count } agents are not working
 }
+# t-3326 follow-up: a campus building's count of its agents with unread mail.
+office-unread-agents = { $count ->
+    [one] One agent has Team chat messages it has not read
+   *[other] { $count } agents have Team chat messages they have not read
+}
 office-offline-agents = { $count ->
     [0] Offline
     [one] Offline · one agent

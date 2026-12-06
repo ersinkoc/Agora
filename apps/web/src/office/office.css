@@ -639,6 +639,9 @@
 .office-unread { display: inline-block; margin-inline-start: var(--space-1); padding: 0 var(--space-1); border: 1px solid var(--border);
   border-radius: var(--radius-xs); background: var(--surface-2); color: var(--text-muted); font-size: var(--text-12);
   font-weight: 600; line-height: 1.4; vertical-align: 0.1em; white-space: nowrap; }
+.office-building-unread { display: inline-flex; flex: none; align-items: center; gap: 0.2rem; margin-inline-end: var(--space-2);
+  font-variant-numeric: tabular-nums; }
+.office-tag .office-building-unread svg { width: 0.75rem; height: 0.75rem; }
 .office-agent-unread { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-2) 0; color: var(--text-muted);
   font-size: var(--text-12); }
 /* t-3326 (gap 19): a phone's close-up keeps its Answer at the bottom of the screen while the agent asks: sticky in the rail, which is

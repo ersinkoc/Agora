@@ -3293,6 +3293,11 @@ office-tally-idle = { $count ->
     [one] Bir ajan çalışmıyor
    *[other] { $count } ajan çalışmıyor
 }
+# t-3326 devamı: kampüsteki binanın, okunmamış mesajı olan ajan sayısı.
+office-unread-agents = { $count ->
+    [one] Bir ajanın okumadığı Ekip sohbeti mesajı var
+   *[other] { $count } ajanın okumadığı Ekip sohbeti mesajı var
+}
 office-offline-agents = { $count ->
     [0] Çevrimdışı
     [one] Çevrimdışı · bir ajan
