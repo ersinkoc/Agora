@@ -2645,6 +2645,10 @@ board-notices-dispatcher = Tell whoever gave a task to an agent when it is accep
 team-chat-notice-unseen = A task this window has not seen yet
 empty-board-title = No projects yet
 empty-board-hint = Project folders from your machines appear here.
+# ADR-0157 Amendment A: a folder of a machine's own projects that the machine could not open at its latest start.
+projects-missing-machine = Not available on { $machine }
+projects-missing-why = Not available: this folder is no longer a git repository with a commit on this machine.
+projects-missing-fix = Put the folder back or make its first commit, then restart Agora on that machine. Or remove it from that machine's projects (node_projects in its machine.toml).
 empty-usage-title = No usage yet
 empty-usage-hint = Tokens, context, time and plan limits appear here once an agent has worked.
 loading-label = Loading
