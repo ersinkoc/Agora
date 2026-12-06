@@ -31,7 +31,7 @@ The cause is one access check (measured 2026-11-22 and again below):
   Administrators and the owner, and read for Everyone and Anonymous. It does not get the token's default DACL, which ADR-0050 sets
   so that it names the agent's SID (`set_default_dacl` in `crates/agora-platform/src/winconfine.rs:1292`, used at `:1425`).
 - A restricted token passes only when the normal check and the check against its restricting SIDs both pass. Its restricting SIDs
-  are the agent's SID, Everyone, Users and the logon SID. Of those, the default descriptor names only Everyone, and only for
+  are the agent's SID, Everyone and Users (the logon SID was among them when this was measured; t-817 (b) removed it). Of those, the default descriptor names only Everyone, and only for
   reading, so opening the pipe for writing is refused (error 5), and libuv reports `EPERM`.
 - The owner entry would be enough, but a restricted token's owner cannot be the agent's SID or the logon SID: `SetTokenInformation`
   answers error 1307 (measured 2026-11-22).

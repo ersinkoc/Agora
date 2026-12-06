@@ -108,7 +108,7 @@ passed on by agent-113. Proposed the same day by white/agent-73 (M2.3). It answe
 - It reaches an AF_UNIX socket in its own worktree.
 
 The reason is the token itself. A connection asks for write access. A restricted token gets it only where:
-- the object's ACL names one of its restricting SIDs for writing (the agent's own SID, Everyone, Users, the logon SID);
+- the object's ACL names one of its restricting SIDs for writing (the agent's own SID, Everyone, Users; the logon SID too until t-817 (b));
 - and the object is labelled Low.
 
 Only the folders the node grants the agent are labelled Low.

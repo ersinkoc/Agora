@@ -1993,10 +1993,10 @@ pub(crate) fn catch_stop_event() -> io::Result<()> {
 
 /// Makes process `pid`'s stop event: a manual-reset event, not set, named `Local\agora-stop-<pid>` (this logon session's namespace)
 /// with the owner-only descriptor of the holder's pipe ([`OWNER_ONLY`]: the owner and SYSTEM, nobody else). A confined agent's token
-/// restricts it to its own SID, `Everyone`, `Users` and the logon SID, never this user, so it cannot set the event. It can make one of
-/// that name before the process does (the namespace lets it), but that one is labelled Low, which [`request_stop`] refuses (tested). An
-/// event of that name that is already there is refused here (`AlreadyExists`): a pid is one process's at a time, so another process made
-/// it, and a request set into it would never reach this one.
+/// restricts it to its own SID, `Everyone` and `Users` (t-817 (b): no logon SID), never this user, so it cannot set the event. It can
+/// make one of that name before the process does (the namespace lets it), but that one is labelled Low, which [`request_stop`] refuses
+/// (tested). An event of that name that is already there is refused here (`AlreadyExists`): a pid is one process's at a time, so
+/// another process made it, and a request set into it would never reach this one.
 pub(crate) fn make_stop_event(pid: u32) -> io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::FromRawHandle;
     use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;

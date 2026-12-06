@@ -47,7 +47,7 @@ protected ACLs; and needs an administrator to grant `ALL APPLICATION PACKAGES` r
 (measured: a second agent's folder was written).
 
 **Decision (replaces decision 1's SID list and Amendment A):**
-1. Keep the restricted token of decision 1: restricting SIDs are the agent's SID, `Everyone`, `Users` and the logon SID, all privileges dropped, inside the job object.
+1. Keep the restricted token of decision 1: restricting SIDs are the agent's SID, `Everyone`, `Users` and the logon SID, all privileges dropped, inside the job object. (Amendment C as built, t-817 (b): the agent's SID, `Everyone` and `Users` only.)
 2. **Run it at Low integrity** and put a Low mandatory label on exactly the folders the agent may write. Writes to anything at Medium integrity (the whole user profile, the data volumes, every `Users`-writable folder such as
    ProgramData) are refused whatever its ACL grants. This closes the write half of #230. Where the user cannot set the label (a folder that grants Modify only through `Authenticated Users`), the folder is refused as in 4.
 3. **Ancestor entries** (the prototype in #253): for each allowed folder, a non-inheritable `FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE` entry for the agent's SID on each folder above it that the user may change,
