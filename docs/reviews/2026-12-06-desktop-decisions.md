@@ -4,6 +4,13 @@ mac/agent-40, 2026-12-06, for agent-191. The three [follow-ups](../backlog/follo
 desktop app or macOS: zoom keys (t-967), a preview opened in the system browser (t-832), and an owner opt-in to `open` and the
 clipboard for confined agents on macOS (T16). Each has its options, their cost, and a recommendation. Docs only; nothing is built.
 
+**Decided 2026-12-06** (the maintainer to agent-191, "önerileri onaylıyorum", recorded in 5e4663ed5), each as recommended:
+1. Zoom keys: option (c), a `page_zoom` command through an ADR-0048 amendment (to be built).
+2. The preview ticket: closed as superseded by ADR-0048 Amendment B.
+3. macOS `open` and the clipboard stay closed for confined agents.
+
+Items 2 and 3 left the follow-ups list with this note.
+
 ## What was measured or read on the Mac
 
 - **M1** (Darwin 27.2, the ordinary user): `ps -axo user=,args=` prints the full argument list of processes that belong to other

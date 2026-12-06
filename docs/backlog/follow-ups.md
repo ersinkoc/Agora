@@ -89,11 +89,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (the remote page currently has one command). The macOS `Cmd+Shift+=` alias is also deferred: the native menu API gives each item
   one accelerator. macOS has `Cmd+=`, `Cmd+-` and `Cmd+0`; Windows/Linux have the View menu items. Options and a recommendation:
   [desktop decisions](../reviews/2026-12-06-desktop-decisions.md).
-- **Desktop: preview in the system browser needs a ticket the browser can redeem without a command line** (t-832 desktop audit,
-  2026-12-03, **decision**). The preview's "Open in a new tab" opens nothing in the desktop app: its entry address carries the
-  one-time ticket, and handing it to the system's opener would put it on a command line (other local users read `/proc/*/cmdline`)
-  and in the browser's history (ADR-0088: never logged, the opener's only). A design is needed first. Options and a recommendation:
-  [desktop decisions](../reviews/2026-12-06-desktop-decisions.md).
 - **Real clicks on the desktop app's links** (t-832 desktop audit, 2026-12-03, **human**, release checklist). The links, the plugin
   frame, the preview and **Open Agora in the browser** were run in the built app on every system, with the page's own clicks
   (t-2886: macOS 1de54f3c7, Windows b54af6bec, Linux 7fc579ec9; reviews
@@ -350,11 +345,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   writer itself (agent-188's hub slice of t-2125). Its tests stop at the `team.v1` fence. When that hub slice is on main: update the
   `writer_target()` comment, and add a test in `crates/agora/tests/team_cli.rs` that runs `lead`, `role`, `unbind` and `show` against
   a disposable hub and node with the writer on.
-- **macOS: an owner opt-in to `open` and the clipboard for confined agents** (T16, 7d6e833b2, 2026-12-04, **decision**). A confined
-  agent on macOS can no longer open an app, a file or a URL (`lsopen`) or use the pasteboard; a tool that prints the address and copying
-  from its terminal in the window (OSC 52 included) still work. A policy line that gives both back to the owner's confined agents is not
-  built; build it only if the maintainer wants it. Options and a recommendation:
-  [desktop decisions](../reviews/2026-12-06-desktop-decisions.md).
 
 ## Windows (**win**)
 
