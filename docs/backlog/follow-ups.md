@@ -128,6 +128,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   revision, so Check on GitHub cannot attribute it and it still blocks its item. The prepared record that held the text expires, so
   it cannot be filled in later. An owner's way to set such an attempt aside after looking at GitHub (a signed "I checked" decision)
   would close it.
+- **GitHub check comments in the schema** (ADR-0143, t-3217, next schema slot, comment-only): `github.proto` still describes
+  `GIT_HUB_DELIVERY_STATE_OBSERVED` as "the requested issue state was observed" and `check_action_id` as "for one unknown issue
+  transition". Since 19829557b both also cover a comment or review attributed to its attempt (protocol.md has the text). agora-ac:
+  same meaning widened, no new capability; correct the two comments.
 - **A long first message may end as `typed` with Claude Code** (ADR-0145, t-602, 2026-12-01): Claude Code folds a long paste into a
   "[Pasted text …]" placeholder, so the `[[typed]]` check may not see the typed text in its input box, and Helper's first message is then
   left there unsent (`agent.blocked`, `reason = typed`). Measure against a real capture of a long first message (a human check, real

@@ -798,6 +798,10 @@ mod tests {
             let recorded = read_attempts(self.journal).unwrap();
             assert_eq!(recorded.len(), 1);
             assert!(recorded[0].provider_id.is_none());
+            // t-3217: the journal hashes the very body sent, and keeps the commit the review names, before the write.
+            let body = payload["variables"]["input"]["body"].as_str().unwrap();
+            assert_eq!(recorded[0].text_sha256, text_sha256(body));
+            assert_eq!(recorded[0].revision, self.revision);
             self.writes.set(self.writes.get() + 1);
             if let Some(overlap) = self.during_write {
                 overlap();
