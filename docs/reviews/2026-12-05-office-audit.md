@@ -607,7 +607,9 @@ when it does not.
   (`2026-12-06-t3339-floor-dark.png`, `2026-12-06-t3339-closeup-light.png`).
 - **Machine load is not in the Office.** The window's machine rows know CPU, memory and disk; the Office draws a machine as a building
   with no sign of load. Not ranked without a screen that shows load mattering.
-- **Two agents with one name** (R3.4) still stands: `wrongstack · rose` and `claude-code · rose` on Campus's "Needs you" rows.
+- **Two agents with one name** (R3.4): not a defect, checked after the round. The two names differ by their kind
+  (`wrongstack · rose`, `claude-code · rose`); only the colour word repeats, and two agents whose names would read the same get their
+  number after it (`shell · rose 2`, `net/view.ts`'s tiles). Closed.
 - **The message route ellipsizes the recipient** on Campus (`acp-chat · mint → acp-chat · am…`); with two agents of one kind, the
   colour word that tells them apart is the part cut.
 
