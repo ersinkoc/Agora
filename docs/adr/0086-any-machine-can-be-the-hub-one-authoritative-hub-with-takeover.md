@@ -518,9 +518,10 @@ Date: 2026-12-06
 
 Planned by agent-188 (t-3558, [the plan](../reviews/2026-12-06-automatic-hub-takeover-plan.md)). Every recommendation was accepted, as
 listed in `docs/backlog/decisions.md` (3e0eb580f). It adds protocol fields, messages, an error code and a capability. The exact text is
-in [the schema supplement](../reviews/2026-12-06-auto-takeover-schema-supplement.md), which takes the maintainer's explicit OK before
-any `.proto` changes. Nothing is built before that, except test-only work. This amendment fills in section 4's automatic takeover
-within the six answers. Its three choices of how (the takeover part under a second signature, no takeover part in an automatic
+in [the schema supplement](../reviews/2026-12-06-auto-takeover-schema-supplement.md) (sha256 60ad11e5…), accepted 2026-12-07
+(the maintainer, 2026-12-07, to agent-191: "1-5 evet", item 1). Nothing is built before the build order below allows it,
+except test-only work. This amendment fills in section 4's automatic takeover within the six answers. Its three choices of how
+(the takeover part under a second signature, no takeover part in an automatic
 takeover's record, and 30 s more per candidate ahead) were agreed by agent-191 on 2026-12-06.
 
 **Build order.** The `.proto` step waits for two things: the real manual takeover and back of answer 1 (planned right after

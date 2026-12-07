@@ -452,3 +452,11 @@ These narrow how the accepted decisions are built; none widens what an agent may
    board drops them at its move (step 2c-2). Only the exact notice does it: origin `hub` (which over the hub link only the hub
    names), from `board`, the task as its one ref and the S5 words for it. It only ever drops a prompt; nothing is given back, as the
    hub's board already moved the task.
+20. **The leader's hand-on on the shared board, its schema** (t-3205 S11, decision D1 (a), accepted 2026-12-07, the maintainer, to
+   agent-191: "1-5 evet", item 4). The hub carries a leader's `move_on_quota` on the shared board to the target's machine as a new
+   `TeamLeaderTransfer` in `TaskDispatch.leader_transfer` (9) and `TaskCheckpointProbe.leader_transfer` (4), under the capability
+   `team.move_on_quota.target.v1`, and the target checks the owner's grant and its own policy itself; no published field changes
+   meaning. The text is [the S11 supplement](../reviews/2026-12-07-t3205-s11-schema-supplement.md) (accepted as sha256 28d34a05…;
+   b3aaaa124 added three threat-model lines from agora-ac's read, no schema change). The record names the leader and the owner
+   (`by` = `leader:<node>/<agent>`, `for_owner` = the grant signer's owner). Built after 0.3.59: S11a the target, S11b the hub, S11c
+   the window's word, S12 the three-machine test.

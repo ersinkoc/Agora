@@ -191,7 +191,8 @@ does not open refuses the release, `update.signature` with `rules_list`). S3b (t
 step runs `scripts/build-rules-list.sh` (version and expiry as the agent list's; the replay must pass or no list is left), then
 signs it with `ssh-keygen -Y sign -n agora-detection-rules` and publishes `agora-detection-rules.json` and `.sig` beside the
 manifest; without the signing key the list is removed and not published. The threat model's T6 row covers the list. Left: S4, the
-hub's offer (its schema step).
+hub's offer (its schema step, [the text](../reviews/2026-12-06-detection-rules-hub-offer-schema-supplement.md), sha256 a90a1807…),
+accepted 2026-12-07 (the maintainer, 2026-12-07, to agent-191: "1-5 evet", item 2).
 
 Decision 6 was written before [ADR-0142](0142-installing-an-agent-from-the-window-protocol.md) Amendment B. Decision 6 opens the rule
 list with `registry::open_signed` (raw Ed25519) under a key the owner places in `<AGORA_HOME>/rules-root-key`, and the node fetches it

@@ -7,20 +7,21 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
-Waiting (2026-12-07):
+Decided 2026-12-07 (to agent-191, the maintainer: "1-5 evet"): all five, as recommended: items 1 and 2 are the two schema
+supplements under "Decided 2026-12-06" below (ADR-0086 Amendment E's and ADR-0117 S4's), and items 3 to 5 are these.
 - [ADR-0048](../adr/0048-desktop-app-is-a-thin-tauri-shell.md) Amendment D (t-3844, agent-67): on macOS the title bar is drawn over
   the page, so the traffic lights sit beside the shell's icon bar, and the hub's page may drag its own window and zoom it from its
   top bar (`core:window:allow-start-dragging`, `core:window:allow-internal-toggle-maximize`, nothing else of the window plugin).
   Options: yes, or keep today's native title bar (a 32 px strip above the shell, light over a dark page when the page and macOS
-  differ). Recommendation: yes. Unblocks the rest of t-3844.
+  differ). Recommendation: yes. **Accepted (item 3);** t-3844 builds it.
 - [ADR-0041](../adr/0041-signed-routed-commands.md) Amendment C (t-3854, agent-25): the machine says how typing is set there
   (asks each time, never asks, asks because a device is limited to projects, asks for everything because its policy cannot be read)
   in a new node event `NodeTyping` (Event body 129, said at start, restated on resync, said again on a change) kept by the hub as
   `NodeSnapshot.typing` (29), capability `node.typing.v1`; the owner's full window gets the reason too, a member who sees the machine
   the mode only. The window only shows it and never changes it or skips asking because of it. Options: yes; a `NodeOnline` field 13
   plus a change event (two places for one fact); or no row (the window keeps slice 1's words, which say what to run but not what the
-  machine is set to). agora-ac read it and its three points are written in (0fb6ea3a9). Recommendation: yes. Unblocks the
-  Machines row of Amendment B's A2.
+  machine is set to). agora-ac read it and its three points are written in (0fb6ea3a9). Recommendation: yes. **Accepted
+  (item 5);** its schema step lands after 0.3.59 and unblocks the Machines row of Amendment B's A2.
 - [ADR-0156](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md) slice 3, t-3205 S11 (agent-193, D1
   of [the S11 plan](../reviews/2026-12-06-t3205-checkpoint-transfer-plan.md); agent-191 accepted D2 to D4): how the hub carries the
   leader's hand-on of a shared-board task to the target's machine, which checks the owner's grant itself. Options: (a) a new
@@ -28,8 +29,10 @@ Waiting (2026-12-07):
   `team.move_on_quota.target.v1`, no published field changing meaning
   ([the text](../reviews/2026-12-07-t3205-s11-schema-supplement.md), sha256
   cb004fb25464d1554be0e781f602e1256fc3b051171783f033e0072f139b76f0); (b) reuse `leader_give` with `replace_claim_revision`,
-  whose published comments say "a give the leader made" and "an owner's request", so two published fields would change meaning. Recommendation: (a) (agent-191, agora-ac). Unblocks S11b, S11c
-  and S12; S11a (the target's checks) is built on it too.
+  whose published comments say "a give the leader made" and "an owner's request", so two published fields would change
+  meaning. Recommendation: (a) (agent-191, agora-ac). **Accepted (a) (item 4),**
+  as the text with sha256 28d34a05…; b3aaaa124 then added three threat-model lines from agora-ac's read, no schema change. S11a to S12
+  are built after 0.3.59.
 
 Decided 2026-12-06 (to agent-191, the maintainer: "hepsine evet"): every recommendation of the three items below, as recommended.
 - Automatic hub takeover with three or more machines (ADR-0086 step 5, t-3558,
@@ -41,7 +44,7 @@ Decided 2026-12-06 (to agent-191, the maintainer: "hepsine evet"): every recomme
   owner-signed setting. Written as [ADR-0086](../adr/0086-any-machine-can-be-the-hub-one-authoritative-hub-with-takeover.md)
   Amendment E (1b3fde209); its pure rules are built (37e6b550b, 8b6e3cd18). The SignPath settings (`SIGNPATH_API_TOKEN`,
   `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG`) are not set in the repository yet (checked
-  2026-12-06); that stays with M2.12. **Waits:** the maintainer's explicit OK of
+  2026-12-06); that stays with M2.12. **Accepted 2026-12-07 ("1-5 evet", item 1):**
   [its schema supplement](../reviews/2026-12-06-auto-takeover-schema-supplement.md) (sha256
   60ad11e5c7428a92e89eac39da5433d71ae61e7688b555198f8c93887f7478c9, revised 2026-12-07 after agora-ac's re-read and OK'd by it; its
   numbers re-checked free on main at 2342cd66c): `HubRecord` takeover_members 12, auto_takeover_until_ms 13, takeover_signature 14,
@@ -52,10 +55,10 @@ Decided 2026-12-06 (to agent-191, the maintainer: "hepsine evet"): every recomme
   structured stream and sends it on change, at most every 2 s, as an additive event and snapshot field, with its schema.
 - ADR-0117 decision 6 (signed detection-rule updates), option A: the rule list follows ADR-0142 Amendment B (sshsig with the release
   key, namespace `agora-detection-rules`). Written as [ADR-0117](../adr/0117-screen-detection-confirms-idle-keeps-blocked-and-reads-anchored-regions.md)
-  Amendment A (t-3591). Its step S4, the hub's offer of the list, is a schema step for the maintainer's yes
+  Amendment A (t-3591). Its step S4, the hub's offer of the list, is a schema step, **accepted 2026-12-07 ("1-5 evet", item 2)**
   ([the text](../reviews/2026-12-06-detection-rules-hub-offer-schema-supplement.md), sha256
   a90a1807a24f708c2f0ad15a63fec1f316fe434983ed2f3dc32dd3023fd51faa): `ReleaseEntry` detection_rules 10, detection_rules_sig 11, as
-  agent_list 8/9. Queued behind ADR-0161's and ADR-0086 E's; recommendation: yes, after S1 to S3.
+  agent_list 8/9; built by agent-188 (t-3857) in the Rust lane.
 
 Waiting (2026-12-06), deferred by the maintainer ("şimdilik beklet bakalım"):
 - Replication sends only the changed rows ([the text](../reviews/2026-12-06-replica-settings-delta-schema-supplement.md), sha256

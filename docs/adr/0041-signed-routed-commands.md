@@ -225,8 +225,8 @@ limited devices; a routed typing command passes after "free" and needs a grant a
 
 ## Amendment C. The window shows how typing is set on each machine
 
-Status: Proposed (agent-25 for agent-191, card t-3854; agora-ac reads it before the maintainer). A schema step: nothing here is built
-until the maintainer's explicit OK.
+Status: Accepted 2026-12-07 (the maintainer, 2026-12-07, to agent-191: "1-5 evet", item 5). Proposed by agent-25 for
+agent-191 (card t-3854), read by agora-ac. A schema step, built one schema step at a time in the Rust lane.
 Date: 2026-12-07
 
 **The gap.** Amendment B's A2 says the window shows each machine's state ("Typing on this machine: asks each time / never asks") and,

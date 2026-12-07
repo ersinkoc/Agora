@@ -4,8 +4,8 @@ Date: 2026-11-10
 Amended: 2026-11-26 (Amendment A below, accepted by the maintainer 2026-11-26: the hub's page may ask the app for a notification).
 Amended: 2026-12-05 (Amendment B below, accepted by the maintainer 2026-12-05: the hub's page may ask the app to open the hub in the
 person's browser, where previews open).
-Proposed: 2026-12-07 (Amendment D below, waiting on the maintainer: on macOS the title bar is drawn over the page, and the hub's page may
-start a drag of its own window).
+Amended: 2026-12-07 (Amendment D below, accepted by the maintainer 2026-12-07: on macOS the title bar is drawn over the page, and the
+hub's page may start a drag of its own window).
 
 ## Context
 ADR-0005 chose a web-first client with a Tauri desktop package; `apps/desktop` holds only a README. The web client already does
@@ -192,9 +192,9 @@ and is recorded in `docs/backlog/decisions.md` (5e4663ed5).
    - The keys and the command are checked by unit tests (`apps/web/src/net/desktopZoom.test.ts`, the shell's `main.rs` and `zoom.rs`).
      Whether ⌘+Shift+= reaches the page next to the native ⌘= item in the built app is a follow-up for a person at a Mac.
 
-## Amendment D (Proposed 2026-12-07, t-3844): on macOS the title bar is drawn over the page, and the page may drag its window
+## Amendment D (Accepted 2026-12-07, t-3844): on macOS the title bar is drawn over the page, and the page may drag its window
 
-Status: Proposed. Nothing is built on it until the maintainer decides; until then the app keeps the native title bar.
+Status: Accepted 2026-12-07 (the maintainer, 2026-12-07, to agent-191: "1-5 evet", item 3). t-3844 builds it.
 
 **Why.** With the window shell (t-3703) the app's window is the shell's top bar, its icon bar and its places. Measured on macOS 27
 (t-3844, [the review](../reviews/2026-12-macos-desktop-shell.md)):
