@@ -4004,6 +4004,7 @@ board-task-history-dispatch-failed = Atama başarısız oldu
 board-task-history-checkpoint = Ara kayıt yazıldı
 board-task-history-transferred = Ara kaydında devredildi
 board-task-history-assignee = Atanan { $agent }
+board-task-history-by-leader = { $leader } tarafından, sizin izninizle
 board-task-find = Görev bul
 board-task-id = Görev kimliği
 board-task-by-id = Görev { $id }

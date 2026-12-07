@@ -88,10 +88,15 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
             .push(agora_protocol::handshake::TASK_TRANSFER_SHARED_V1.to_owned());
         // ADR-0155 slice 2 (t-2128): the hub keeps the owner's permission for a shared board's leader itself (`Hub::shared_team_command`,
         // S7a) and carries the leader's gives (S7c); the word a window offers that permission by on the shared board (a machine's own
-        // board goes by its machine's word). `team.move_on_quota.v1` is not offered: the hub does not act on it.
+        // board goes by its machine's word).
         welcome
             .capabilities
             .push(agora_protocol::handshake::TEAM_LEADER_GIVE_V1.to_owned());
+        // ADR-0156 slice 3 (t-3205 S11c): the hub carries the leader's hand-on on the shared board (S11b), so the window offers
+        // `move_on_quota` in that permission by this word, as a machine's own board by its machine's.
+        welcome
+            .capabilities
+            .push(agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1.to_owned());
     }
     welcome.set_person_role(role);
     welcome
@@ -2840,17 +2845,14 @@ mod board_recover_capability_tests {
             session: String::new(),
         };
         // ADR-0156 slice 1 (t-2809): the quota settings and groups too; slice 3 (t-3205 S9, S8b): handing a task on, and on the
-        // shared board. ADR-0155 slice 2 (t-2128): the leader's permission on the shared board, never `move_on_quota` in it.
-        assert!(!client_welcome(&owner, 0)
-            .capabilities
-            .iter()
-            .any(|c| c == agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1));
+        // shared board. ADR-0155 slice 2 (t-2128): the leader's permission on the shared board, and (t-3205 S11c) `move_on_quota` in it.
         for cap in [
             agora_protocol::handshake::BOARD_RECOVER_V1,
             agora_protocol::handshake::QUOTA_SHARE_V1,
             agora_protocol::handshake::TASK_TRANSFER_V1,
             agora_protocol::handshake::TASK_TRANSFER_SHARED_V1,
             agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
+            agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1,
         ] {
             let offered = |access: &Access| {
                 client_welcome(access, 0)

@@ -16,6 +16,18 @@ export const TASK_TRANSFER_SHARED_CAPABILITY = 'task.transfer.shared.v1';
 export const TASK_TRANSFER_TARGET_CAPABILITY = 'task.transfer.target.v1';
 export const TRANSFER_TARGET_CAPABILITIES = [TASK_TRANSFER_TARGET_CAPABILITY, 'task.dispatch', 'task.dispatch_ref.v1', 'board.history.v1'] as const;
 
+/** t-3205 S11b: the leader a hub's TRANSFERRED line names (its `text`, `leader:` and a hub-wide agent key `machine/agent`), read as
+ *  strictly as the hub reads it; anything else is the owner's own line. */
+export function leaderOfLine(text: string | null | undefined): string | undefined {
+  if (!text?.startsWith('leader:')) return undefined;
+  const key = text.slice('leader:'.length);
+  const slash = key.indexOf('/');
+  if (slash <= 0 || slash === key.length - 1) return undefined;
+  const agent = key.slice(slash + 1);
+  // eslint-disable-next-line no-control-regex
+  return agent.includes('/') || /[\u0000-\u001f\u007f-\u009f]/.test(key) ? undefined : key;
+}
+
 export type Checkpoint = agora.v1.TaskCheckpoint.$Properties;
 export type TransferRecord = agora.v1.TaskTransferRecord.$Properties;
 export type TransferRequest = agora.v1.TaskTransfer.$Properties;

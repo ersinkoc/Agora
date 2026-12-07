@@ -561,7 +561,7 @@ try {
       await allowOpen.click();
       const permission = page.locator('[data-team-dialog="permission"]');
       await permission.waitFor();
-      check(!(await permission.locator('[data-team-permission-action="move_on_quota"]').count()), 'the shared project offers no "Move a task when a plan runs out": the hub does not act on it [t-2128]');
+      check((await permission.locator('[data-team-permission-action="move_on_quota"]').count()) > 0, 'the shared project offers "Move a task when a plan runs out": the hub carries the leader\'s hand-on [t-3205 S11c]');
       await permission.locator('[data-team-permission-confirm]').click();
       await until('permission dialog', async () => !(await permission.count()), 15000);
       allowSaid = (await permission.count()) ? flat(await permission.innerText()) : 'dialog closed';

@@ -63,4 +63,21 @@ describe('a shared-board checkpoint in the window', () => {
     line(6, 'hub', TRANSFERRED, 'laptop/agent-0', 'desk/agent-1');
     expect(card(v)?.lastTransfer).toMatchObject({ by: 'owner', fromAgentId: 'laptop/agent-0', toAgentId: 'desk/agent-1', atMs: 6 });
   });
+
+  // t-3205 S11b: a leader's line names the leader in its text and the owner it acted for as its person; read strictly, and only with
+  // that person, else it is the owner's own.
+  it('takes a leader\'s hand-on from the hub\'s line, with the owner it acted for', () => {
+    const TRANSFERRED = 15;
+    const v = view([{ taskId: 't-1', projectId, title: 'Port', claimedByAgentId: 'desk/agent-1' }]);
+    const line = (pos: number, text: string, actorUserId: string) => applyEvent(v, pos, { producerId: 'hub', body: 'taskHistoryRecorded',
+      taskHistoryRecorded: { projectId, taskId: 't-1', entry: { kind: TRANSFERRED, atMs: pos, actorUserId, actorAgentId: 'laptop/agent-0',
+        assigneeAgentId: 'desk/agent-1', text } } });
+    line(2, 'leader:desk/lead', 'owner');
+    expect(card(v)?.lastTransfer).toMatchObject({ by: 'leader:desk/lead', forOwner: 'owner', fromAgentId: 'laptop/agent-0' });
+    line(3, 'leader:desk/lead', '');
+    expect(card(v)?.lastTransfer).toMatchObject({ by: 'owner', atMs: 3 });
+    expect(card(v)?.lastTransfer?.forOwner).toBeUndefined();
+    line(4, 'leader:desk', 'owner');
+    expect(card(v)?.lastTransfer).toMatchObject({ by: 'owner', atMs: 4 });
+  });
 });

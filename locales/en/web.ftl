@@ -4120,6 +4120,7 @@ board-task-history-dispatch-failed = Assignment failed
 board-task-history-checkpoint = Checkpoint written
 board-task-history-transferred = Handed on at its checkpoint
 board-task-history-assignee = To { $agent }
+board-task-history-by-leader = By { $leader }, with your permission
 board-task-find = Find task
 board-task-id = Task ID
 board-task-by-id = Task { $id }

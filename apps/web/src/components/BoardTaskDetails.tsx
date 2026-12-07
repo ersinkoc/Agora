@@ -16,6 +16,7 @@ import { Icon } from './Icon';
 import { Button, Tag } from './kit';
 import { RouteAdviceSection } from './ProjectQuotaView';
 import { CheckpointSection } from './TaskCheckpoint';
+import { leaderOfLine } from '../net/taskTransfer';
 import { useQuotaViewAccess } from '../net/quotaView';
 
 export const BoardEditContext = createContext<BoardEditApi | undefined>(undefined);
@@ -142,6 +143,8 @@ function History({ entries, nameOf }: {
       {entries.map((entry, i) => {
         const actor = entry.actorAgentId ? nameOf(entry.actorAgentId) : entry.actorUserId;
         const assignee = entry.assigneeAgentId && nameOf(entry.assigneeAgentId);
+        // t-3205 S11b: a leader's hand-on names the leader in its text; shown by name, never as the raw word.
+        const leader = HISTORY_KINDS[entry.kind ?? 0] === 'transferred' ? leaderOfLine(entry.text) : undefined;
         const at = Number(entry.atMs ?? 0);
         return <li key={i} className="grid min-w-0 gap-0.5 text-sm wrap-anywhere">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -150,7 +153,8 @@ function History({ entries, nameOf }: {
             {assignee && assignee !== actor && <bdi className="text-muted">{t('board-task-history-assignee', { agent: visible(assignee) })}</bdi>}
             {at > 0 && at < 8.64e15 && <time className="text-caption text-muted" dateTime={new Date(at).toISOString()}>{when(at, now)}</time>}
           </div>
-          {entry.text && <p dir="auto" className="m-0 whitespace-pre-wrap text-muted">{visible(entry.text)}</p>}
+          {leader ? <p className="m-0 text-muted">{t('board-task-history-by-leader', { leader: visible(nameOf(leader)) })}</p>
+            : entry.text && <p dir="auto" className="m-0 whitespace-pre-wrap text-muted">{visible(entry.text)}</p>}
         </li>;
       })}
     </ol>}

@@ -89,6 +89,23 @@ it('shows plain-text detail and history to a member, with no writes or local boa
   expect(button('Take back')).toBeUndefined();
 });
 
+// t-3205 S11b: a leader's hand-on line names the leader by name, never as the raw `leader:` word; any other text stays as it was.
+it('names the leader of a hand-on in the history, by name', async () => {
+  const TRANSFERRED = agora.v1.TaskHistoryKind.TASK_HISTORY_KIND_TRANSFERRED;
+  const read = vi.fn(async () => ({
+    detail: '',
+    history: [
+      { kind: TRANSFERRED, actorUserId: 'owner', actorAgentId: 'n/a', assigneeAgentId: 'm/b', text: 'leader:g/lead' },
+      { kind: TRANSFERRED, actorUserId: 'owner', actorAgentId: 'm/b', assigneeAgentId: 'n/a', text: '' },
+    ],
+  }));
+  render(board([task('t-1')], { shared: undefined }), { read });
+  await click('Details for Task t-1');
+  const dialog = document.querySelector('[data-board-task-dialog]');
+  expect(dialog?.textContent).toContain(t('board-task-history-by-leader', { leader: 'g/lead' }));
+  expect(dialog?.textContent).not.toContain('leader:g/lead');
+});
+
 it('lets a scoped member read a known task ID without listing the shared board', async () => {
   const read = vi.fn(async () => ({ detail: 'Details the hub may share' }));
   render(board([], { shared: undefined }), { read, byId: true });

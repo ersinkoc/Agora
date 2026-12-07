@@ -3348,8 +3348,8 @@ make it the only thing that gives a leader anything.
   its new grant, never `grant_ended`. A grant a machine handed over with its board (`BoardJoinV2Result.team`) is not taken: the owner
   grants again on the shared board. The leader gives on a shared board through the hub from S7c ("A leader's give on a shared
   board"). The hub offers `team.leader_give.v1` in its `Welcome` to the unscoped owner's window (t-2128's window step), which offers
-  the leader's permission on the shared board by it (a machine's own board by that machine's published word); `team.move_on_quota.v1`
-  is not offered, since the hub does not act on it. A machine that does not trust the signing device keeps the grant out (S7b) while
+  the leader's permission on the shared board by it (a machine's own board by that machine's published word); from t-3205 S11c it
+  also offers `team.move_on_quota.v1` there, since the hub carries the leader's hand-on (S11b). A machine that does not trust the signing device keeps the grant out (S7b) while
   the window shows it in force (follow-up).
 - **The machines keep the hub's statement** (t-2128 S7b): the hub sends `CommandRequest.team_statement`, a full `TeamChanged` of a
   shared project's team (no writer, the grant in force), to every node that agreed `team.leader_give.v1` and has an agent or a checkout

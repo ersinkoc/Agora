@@ -16,6 +16,7 @@ import { type AgentTileModel, type CommandModel, type ConfigCategory, type Confi
 import { visible } from './hidden';
 import { sameProject } from '../terminal/typingGrant';
 import { activityOf, shownActivity, type ActivityV } from './activity';
+import { leaderOfLine } from './taskTransfer';
 import { BOUND_PREVIEW_FEEDBACK } from './previewFeedback';
 import { applyForward, type Forward, type PreviewSuggestion } from './preview';
 import type { InstallFinished } from './agentInstall';
@@ -1091,13 +1092,16 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       const task = v.tasks.get(key);
       if (!task) break;
       // ADR-0156 slice 3 (t-3704): the hub's TRANSFERRED line, right after the move, is the card's last hand-on, as the hub's own view
-      // keeps it: only the owner hands on there, and only onto the agent that holds the card now. Its claim revision comes with the
+      // keeps it: only onto the agent that holds the card now. The owner's own line has no text; a leader's (t-3205 S11b) names the
+      // leader in it (`leader:machine/agent`, read strictly) and the owner it acted for as its person. Its claim revision comes with the
       // next snapshot; the card's Moved line does not need it.
       const entry = b.entry;
       const moved = entry?.kind === agora.v1.TaskHistoryKind.TASK_HISTORY_KIND_TRANSFERRED && !task.done && !!task.ownerId
         && entry.assigneeAgentId === task.ownerId && !!entry.actorAgentId && entry.actorAgentId !== entry.assigneeAgentId;
+      const leader = moved && entry.actorUserId ? leaderOfLine(entry.text) : undefined;
       v.tasks.set(key, { ...task, shared: true, historyPos: pos,
-        ...(moved ? { lastTransfer: { by: 'owner', fromAgentId: entry.actorAgentId, toAgentId: entry.assigneeAgentId, atMs: entry.atMs } } : {}) });
+        ...(moved ? { lastTransfer: { by: leader ? `leader:${leader}` : 'owner', ...(leader ? { forOwner: entry.actorUserId ?? '' } : {}),
+          fromAgentId: entry.actorAgentId, toAgentId: entry.assigneeAgentId, atMs: entry.atMs } } : {}) });
       break;
     }
     case 'taskFieldsChanged': {

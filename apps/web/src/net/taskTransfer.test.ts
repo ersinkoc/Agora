@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
-import { handOnError, handOnOf, handOnTargets, newTransferId, transferRequest } from './taskTransfer';
+import { handOnError, handOnOf, handOnTargets, leaderOfLine, newTransferId, transferRequest } from './taskTransfer';
 
 const agent = (id: string, more: Partial<AgentTileModel> = {}): AgentTileModel => ({
   id, name: id, accent: '#000', machine: 'lap', machineId: 'lap', workspace: '', state: 'working', preview: '', projectId: 'p',
@@ -70,5 +70,16 @@ describe('handing a task on at its checkpoint', () => {
     expect(e('protocol.capability_missing', { capability: 'task.transfer.target.v1' }).key).toBe('handon-machine-old');
     expect(e('node.timeout', { node_id: 'desk' })).toEqual({ key: 'handon-machine-silent', args: { machine: 'desk' } });
     expect(e('node.offline', { node_id: 'desk' }).key).toBe('handon-machine-silent');
+  });
+});
+
+// t-3205 S11b: a hub's TRANSFERRED line names a leader only as `leader:` and a hub-wide agent key, read as strictly as the hub reads it.
+describe('the leader a hand-on line names', () => {
+  it('is read strictly', () => {
+    expect(leaderOfLine('leader:gamma/lead')).toBe('gamma/lead');
+    for (const text of ['', undefined, null, 'leader:', 'leader:gamma', 'leader:/lead', 'leader:gamma/', 'leader:gamma/lead/x',
+      'leader:gamma/lead\n', 'Leader:gamma/lead', ' leader:gamma/lead', 'owner']) {
+      expect(leaderOfLine(text)).toBeUndefined();
+    }
   });
 });
