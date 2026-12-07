@@ -18,6 +18,7 @@ import type { PanelState } from '../layout/panels';
 import { settingsPlace } from './places/settings';
 import { usagePlace } from './places/usage';
 import { machinesPlace } from './MachinesPlace';
+import { LoadingList, LoadingPane, waitingForFleet } from './LoadingShape';
 import type { Crumb, Place, PlaceProps } from './place';
 import { visible } from '../net/hidden';
 import { setChatFocus, useChatFocus } from '../components/chatFocus';
@@ -171,10 +172,11 @@ function AgentsSecond({ host, actions, state }: PlaceProps) {
       {actions.start && <button type="button" className="kit-btn kit-btn--primary kit-btn--sm" title={t('action-start-agent')} onClick={() => actions.start?.()}><Icon name="plus" className="size-3.5" /><span data-label>{t('action-start-agent')}</span></button>}
     </SideTitle>
     {state.link === 'offline' && <OfflineCard since={host.offlineSince} />}
-    <div className="shell-fill">{host.agentList(by)}</div>
+    <div className="shell-fill">{waitingForFleet(state) ? <LoadingList /> : host.agentList(by)}</div>
   </>;
 }
-const AgentsMain = ({ host }: PlaceProps) => <>{host.workspace()}</>;
+// t-4149: while the window waits for the hub and knows nothing yet, the list and the pane show their shape in grey (after 300 ms).
+const AgentsMain = ({ state, host }: PlaceProps) => <>{waitingForFleet(state) ? <LoadingPane /> : host.workspace()}</>;
 
 /** Agents' breadcrumb (t-3845): the project, then the agent in the focused pane. The project is the agent's, or the list's filter when no
  *  agent is shown; it narrows the list to its agents. */

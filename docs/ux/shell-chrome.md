@@ -77,6 +77,10 @@ Needs you's rows end with how long each request has waited and how long it has l
 the agent asked (`requestedAtMs`; left out when unknown), the rest until it expires (left out when it does not). In its last minute the
 rest is counted in seconds and drawn in the needs-you colour. The request card shows the same line under its title (t-4156).
 
+While the window waits for the hub's first word and knows no machine or agent yet, Agents shows the list's and the pane's shape in
+grey (the kit's skeleton, still under reduced motion), and only after 300 ms, so a fast load never flashes it. It never says "no
+machines" before it knows; a screen reader hears "Loading your fleet…" once (t-4149, `shell/LoadingShape.tsx`).
+
 ## Right sidebar
 
 The old right rail's five places as tabs, beside the main area, never over it (t-3974 part 1):
