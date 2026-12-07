@@ -43,7 +43,7 @@ a stretch of use.
    *Annotation (#810):* a grant asked after a refusal covers the refused command only, for the one agent and one hour, and the question
    names that command and the agent (typing, sending messages, stopping and the like are asked separately). It is never wider than the
    sentence the user answered.
-   *Annotation (t-3728, slices 1 to 4 of Amendment B option C):* typing is asked in the terminal's own bar, not a dialog, and nothing
+   *Annotation (t-3728, slices 1 to 5 of Amendment B option C):* typing is asked in the terminal's own bar, not a dialog, and nothing
    typed is lost: the refused key and every key typed while the bar shows wait in order and are typed once the grant is given (Not now
    drops them). The bar offers the length (15 min to 8 h, signed 5 minutes under the node's cap for clock skew), the scope (this
    agent, its project, its machine) and, for a wider scope, messages to agents without a terminal (`agent.prompt`), and its sentence
@@ -58,8 +58,12 @@ a stretch of use.
    grant; only a grant of typing alone is extended. The chip reads the grants again after the window's link or the machine comes back.
    Since t-3777 the chip prefers a grant one of the person's own devices signed, and Extend is offered only for such a grant: one a
    member signed, seen in the owner's window, shows End and runs out, so the owner never takes over a member's grant, which its signer
-   could then no longer end. *Slice 5 (t-3818):* after a machine restart, one card asks once to allow again the typing grants it held that
-   the person's own devices signed.
+   could then no longer end.
+   *Slice 5 (t-3818):* when a machine or the window's link comes back and none of the grants the window had listed there is still
+   running (a restart ends them all; when some remain, the others were ended by someone), one card asks once to allow again the typing
+   grants among them that the person's own devices signed, each as it was (reach, messages, time left); one Allow reads the machine's
+   grants again and signs each still missing with the same scope and commands and the same end, never a later one. Not now drops it.
+   With it, option C is built.
 
 ## Security
 - Closes T1 for the listed commands: a compromised hub cannot create a grant, so it cannot start or drive an agent on a node whose policy
