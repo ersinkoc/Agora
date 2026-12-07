@@ -1,22 +1,18 @@
-import { Suspense, lazy, useCallback, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
-import { endedWithError, machineKey, type AgentTileModel } from '../model';
+import { machineKey, type AgentTileModel } from '../model';
 import type { DiffSource } from '../net/diff';
 import type { WorkspaceFiles } from '../net/files';
 import { folderChoices, folderKey, type ToolPanel } from '../net/paneTools';
 import type { TerminalSource } from '../terminal/source';
-import { MAX_SIZE, MIN_SIZE, setTerminalSize, terminalSize } from '../terminal/prefs';
-import { TerminalSettings } from '../terminal/TerminalSettings';
 import { Menu, type MenuItem } from '../layout/Menu';
 import { ChangesView } from './ChangesView';
 import { EmptyState } from './EmptyState';
 import { FileManager } from './FileManager';
 import { FilesView } from './FilesView';
 import { Icon } from './Icon';
-import { shownState, StateBadge } from './StateBadge';
 import { visible } from '../net/hidden';
 import { typingPlaces } from '../terminal/typingChoice';
-import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip';
 
 // The tool panes of the workspace (ADR-0068, docs/ux/main-window.md, "Panes"): Changes, Files, File manager and Terminal, each one a
 // pane of its own that sits beside an agent. Every one shows one agent's folder; the bar on top switches to another folder (another
@@ -143,26 +139,16 @@ export function ManagerPane({ agent, fleet, filesOf, onPick, onTerminal }: { age
   );
 }
 
-// Terminal: one agent's terminal as a tile of its own, with only what belongs to the terminal on top.
+// Terminal: one agent's terminal as a tile of its own. t-3977 (the pane strip): under the pane's bar, the same 24 px info line as the
+// agent's own pane (where it runs); its state is the tab's dot, who may type into it is in the bar, and the terminal's size and settings
+// are in the pane's ⋯ under its Terminal heading.
 export function TerminalPane({ agent, source }: { agent: AgentTileModel; source: TerminalSource }) {
-  const fontSize = useSyncExternalStore(
-    (cb) => { window.addEventListener('agora-terminal-size', cb); return () => window.removeEventListener('agora-terminal-size', cb); },
-    terminalSize,
-  );
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="ide-bar flex-none flex-wrap gap-x-2 gap-y-1 border-b py-1 text-xs text-muted" title={`${visible(agent.machine)} · ${visible(agent.workspace)}`}>
-        <Icon name="machine" className="size-3.5" /><span className="min-w-0 truncate">{visible(agent.machine)}</span>
-        <Icon name="chevron" className="size-3 rtl:rotate-180" /><Icon name="folder" className="size-3.5" /><span className="min-w-0 truncate">{visible(agent.project || agent.workspace)}</span>
-        {agent.branch && <><Icon name="branch" className="size-3.5" /><span className="min-w-0 truncate font-mono">{visible(agent.branch)}</span></>}
-        <span className="flex-1" />
-        {(() => { const c = typingGrantChipFor(agent); return c && <TypingGrantChip {...c} />; })()}
-        <StateBadge {...shownState(agent)} failed={endedWithError(agent)} />
-        <span className="flex items-center" role="group" aria-label={t('terminal-size')}>
-          <button type="button" className="ide-iconbtn w-6 text-xs font-semibold" onClick={() => setTerminalSize(fontSize - 1)} disabled={fontSize <= MIN_SIZE} aria-label={t('terminal-smaller')} title={t('terminal-smaller')}>A−</button>
-          <button type="button" className="ide-iconbtn w-6 text-[0.8125rem] font-semibold" onClick={() => setTerminalSize(fontSize + 1)} disabled={fontSize >= MAX_SIZE} aria-label={t('terminal-larger')} title={t('terminal-larger')}>A+</button>
-        </span>
-        <TerminalSettings />
+      <div className="agent-info flex h-6 flex-none items-center gap-1.5 overflow-hidden border-b border-line bg-surface-1 px-3 text-xs text-muted" data-agent-info="" title={`${visible(agent.machine)} · ${visible(agent.workspace)}`}>
+        <Icon name="machine" className="size-3.5 flex-none" /><span className="min-w-0 truncate">{visible(agent.machine)}</span>
+        <Icon name="chevron" className="size-3 flex-none rtl:rotate-180" /><Icon name="folder" className="size-3.5 flex-none" /><span className="min-w-0 truncate">{visible(agent.project || agent.workspace)}</span>
+        {agent.branch && <><Icon name="branch" className="ms-1 size-3.5 flex-none" /><span className="min-w-0 truncate font-mono">{visible(agent.branch)}</span></>}
       </div>
       <div className="pane min-h-0 flex-1 p-1.5">
         <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>

@@ -73,6 +73,9 @@ describe('node-supplied tool-pane labels', () => {
     expect(host.textContent).toContain('lo\\u{2066}gin');
     expect(host.textContent).toContain('fi\\u{e000}x');
     expect(host.querySelector('[data-terminal-label]')?.getAttribute('data-terminal-label')).toContain('clau\\u{3164}de');
+    // t-3977 (the pane strip): its top is the agent's info line only; the size and settings are in the pane's ⋯.
+    expect(host.querySelector('[data-agent-info]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Smaller text"], [aria-label="Terminal settings"]')).toBeNull();
   });
 
   it('verifies terminal labels across isolate, control, and supplementary private-use characters', async () => {
