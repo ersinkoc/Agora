@@ -31,6 +31,7 @@ import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
 import { projectSpread } from '../net/fleet';
 import { loadRailTab, saveRailTab, type RailTab } from './rail';
 import { ThemePicker } from './ThemePicker';
+import { TopFold, type FoldLevel } from '../shell/topFit';
 import { dismiss, dismissedIds, subscribeDismissed } from '../net/dismissed';
 import { loadLayout, saveLayout } from '../net/layout';
 import { forgetReasonKey } from '../net/forget';
@@ -91,6 +92,12 @@ const wide = () => wideFrom(1024);
 // Below this width the panes are tabs of one group (no tiling on a phone; ADR-0068).
 
 export interface ConsoleProject { id: string; name: string }
+
+/** The top bar's More (⋯): its rows follow how far the bar is folded (topFit.ts), which the shell gives its end group. */
+function TopMore({ items }: { items: (fold: FoldLevel) => MenuItem[] }) {
+  const fold = useContext(TopFold);
+  return <Menu label={t('shell-top-more')} items={() => items(fold)} className="ide-iconbtn"><Icon name="more" /></Menu>;
+}
 
 // The one window, laid out like an editor: the agents on the left as a tree, the terminals you are watching as tabs in the
 // middle (or side by side), details on the right, and a status bar. Everything is derived from props.
@@ -555,17 +562,23 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       ...item, ...(item.run ? { run: () => { goPlace('agents'); item.run?.(); } } : {}), ...(item.items ? { items: inAgents(item.items) } : {}),
     }));
     const showPreview = () => { goPlace('agents'); showPanel('preview'); };
-    const moreItems = (): MenuItem[] => [
-      // The top bar's Retry, when there is no room for it beside the chip (topFit.ts); it is the same action.
-      ...(link === 'offline' && onRetry ? [{ label: t('link-retry'), run: onRetry }] : []),
-      ...(previews ? [{ label: t('preview-panel'), icon: 'monitor' as const, run: showPreview }] : []),
-      { label: t('layout-tools'), icon: 'terminal', divider: link === 'offline' && !!onRetry, items: inAgents(toolItems(false)) },
-      { label: t('layout-menu'), icon: 'layout', items: inAgents(shellLayout.items()) },
-      { label: t('theme-chooser-open'), icon: 'palette', divider: true, run: () => setThemeAsked((n) => n + 1) },
-      { label: t('map-link'), icon: 'map', run: () => goPlace('office') },
-      { label: t('settings-link'), icon: 'settings', command: 'go.settings', run: () => goPlace('settings') },
-      { label: t('machines-link'), icon: 'stack', command: 'go.machines', run: () => goPlace('machines') },
-    ];
+    const moreItems = (fold: FoldLevel): MenuItem[] => {
+      // The top bar's Retry, once the bar folded it away (topFit.ts level 2); it is the same action. The row stays while the link is down,
+      // also in the moment of each retry (connecting), so the rows below never move under the person (the 0.3.60 freeze). It is never
+      // disabled: WebKit takes the focus off a row that turns disabled, and then Escape and the arrows stop. Retry while one is under way
+      // does nothing (live.ts).
+      const retry = fold === 2 && link !== 'live' && !!onRetry;
+      return [
+        ...(retry ? [{ label: t('link-retry'), run: onRetry }] : []),
+        ...(previews ? [{ label: t('preview-panel'), icon: 'monitor' as const, run: showPreview }] : []),
+        { label: t('layout-tools'), icon: 'terminal', divider: retry, items: inAgents(toolItems(false)) },
+        { label: t('layout-menu'), icon: 'layout', items: inAgents(shellLayout.items()) },
+        { label: t('theme-chooser-open'), icon: 'palette', divider: true, run: () => setThemeAsked((n) => n + 1) },
+        { label: t('map-link'), icon: 'map', run: () => goPlace('office') },
+        { label: t('settings-link'), icon: 'settings', command: 'go.settings', run: () => goPlace('settings') },
+        { label: t('machines-link'), icon: 'stack', command: 'go.machines', run: () => goPlace('machines') },
+      ];
+    };
     const shellProps: PlaceProps = {
       state: panelState, sources: panelSources, actions: shellActions,
       // In Agents the item is the agent in the focused pane, so the breadcrumb follows the panes.
@@ -608,7 +621,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
               <HeaderLinks places={{ at: shellAt.place, go: goPlace }} />
             </span>
             <span className="shell-top__more">
-              <Menu label={t('shell-top-more')} items={moreItems} className="ide-iconbtn"><Icon name="more" /></Menu>
+              <TopMore items={moreItems} />
             </span>
             {shellLayout.dialogs}
             {themeAsked > 0 && <ThemePicker key={themeAsked} trigger={false} open onOpenChange={(open) => { if (!open) setThemeAsked(0); }} />}

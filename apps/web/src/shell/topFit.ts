@@ -4,7 +4,7 @@
 //   1. the wide part (Preview, Tools, Layout, theme, links) goes into More;
 //   2. the top bar's Retry goes too (More offers it, and the Agents list's offline card keeps its own).
 // A step comes back only with TOP_FIT_SLACK to spare, so the bar does not flicker at the edge. Nothing in the group may overlap.
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { createContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 /** The room to spare before a fold step opens again, in CSS px. */
 export const TOP_FIT_SLACK = 24;
@@ -46,8 +46,13 @@ export function foldLevel(was: FoldLevel, items: readonly TopItem[], gap: number
 const kindOf = (e: Element): TopItem['kind'] =>
   e.classList.contains('shell-top__wide') ? 'wide' : e.classList.contains('shell-top__more') ? 'more' : e.classList.contains('shell-top__drop') ? 'drop' : 'other';
 
-/** The end group's ref and its fold level. It measures after every render (an item came or went) and when its size changes. */
-export function useTopFit(): [RefObject<HTMLDivElement | null>, FoldLevel] {
+/** The fold level, for what the end group holds (More offers Retry only at level 2). */
+export const TopFold = createContext<FoldLevel>(0);
+
+/** The end group's ref and its fold level. It measures after every render (an item came or went) and when its size changes. `down`: the
+ *  link is not live. While it retries, the link flips connecting ↔ offline about every 1.4 s and Retry is gone for a moment each time; its
+ *  last width stays, so the fold does not open and close with each retry (mac/agent-67, the 0.3.60 freeze). */
+export function useTopFit(down = false): [RefObject<HTMLDivElement | null>, FoldLevel] {
   const ref = useRef<HTMLDivElement>(null);
   const [level, setLevel] = useState<FoldLevel>(0);
   const last = useRef<TopWidths>({ wide: 0, more: 0, drop: 0 });
@@ -67,8 +72,8 @@ export function useTopFit(): [RefObject<HTMLDivElement | null>, FoldLevel] {
       const shown = items.filter((i) => i.kind === kind);
       if (shown.length) last.current[kind] = shown.reduce((s, i) => s + i.width, 0);
     }
-    // A Retry that is gone (back online) leaves no width behind for the next time.
-    if (!el.querySelector('.shell-top__drop')) last.current.drop = 0;
+    // A Retry that is gone because the link is back leaves no width behind for the next time.
+    if (!down && !el.querySelector('.shell-top__drop')) last.current.drop = 0;
     const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
     setLevel((was) => foldLevel(was, items, gap, last.current, el.clientWidth));
   };

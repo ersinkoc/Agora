@@ -12,7 +12,7 @@ import { inDesktopApp } from '../net/desktopNotify';
 import { IS_MAC } from '../keys/strokes';
 import { useOwnFrame } from '../net/desktopFrame';
 import { WindowButtons } from './WindowButtons';
-import { useTopFit } from './topFit';
+import { TopFold, useTopFit } from './topFit';
 import { WorkStatus } from './WorkStatus';
 import './shell.css';
 
@@ -35,7 +35,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   const variant = useBarVariant();
   const ownFrame = useOwnFrame();
   // The top bar's right side folds into More by fit (topFit.ts), whatever it holds: never two of its controls on each other.
-  const [endRef, fold] = useTopFit();
+  const [endRef, fold] = useTopFit(props.state.link !== 'live');
   const dragged = useSideWidth();
   const room = sideRoom ?? sideMax();
   const sideWidth = shownSideWidth(dragged, room);
@@ -89,7 +89,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
         </nav>
         </div>
         <div className="shell-top__search" {...topDrag()}>{search}</div>
-        <div className="shell-top__end" ref={endRef} {...topDrag()}>{end}{ownFrame && <WindowButtons />}</div>
+        <div className="shell-top__end" ref={endRef} {...topDrag()}><TopFold.Provider value={fold}>{end}</TopFold.Provider>{ownFrame && <WindowButtons />}</div>
       </header>
       <nav className="shell-bar" aria-label={t('shell-places')}>
         {places.filter((p) => !p.foot).map(button)}
