@@ -22,7 +22,8 @@ import { PairRequest } from './components/PairRequest';
 import { connectLive, type CommandBody, type Live, type LinkState } from './net/live';
 import { GrantDialog } from './components/GrantDialog';
 import { signGrant } from './net/grant';
-import { TypingMachineWideContext, TypingOkContext, type GiveTypingOk } from './terminal/typingOk';
+import { TypingGrantsContext, TypingOkContext, TypingOwnerContext, type GiveTypingOk, type TypingGrants } from './terminal/typingOk';
+import { GrantReads, grantsChanged } from './terminal/typingGrant';
 import { useGrantFlow } from './net/useGrantFlow';
 import type { TerminalSource } from './terminal/source';
 import { signDirectory, signWorkspacesClean, type DirectoryInfo, type DirectoryListing } from './net/directory';
@@ -518,10 +519,22 @@ export function App() {
   // The owner allowed it: sign the grant with this device's key, send it to the machine, then repeat what was refused (net/useGrantFlow.ts).
   const grants = useGrantFlow({ command: api?.command, device, sign: device ? (node, ask) => signGrant(device, node, ask, Date.now()) : undefined });
   // t-3728: the OK a terminal's own bar asks for when its machine refused typing (terminal/TypingBar.tsx): signed and sent here, then
-  // the bar types the held keys.
-  const giveTypingOk = useMemo<GiveTypingOk | undefined>(() => (api && device && changes
-    ? async (node, ask) => { await api.command(node, { grantCreate: await signGrant(device, node, ask, Date.now()) }); }
-    : undefined), [api, device, changes]);
+  // the bar types the held keys. Only the owner's window gives it (an older hub names no role: its one person is the owner, as for
+  // forgetting a machine); the hub refuses a member's grant, so a member's bar asks it to have the owner allow it and offers Try again
+  // (TypingOwnerContext).
+  const owner = role === 'owner' || role === 'unspecified';
+  const giveTypingOk = useMemo<GiveTypingOk | undefined>(() => (api && device && owner
+    ? async (node, ask) => { await api.command(node, { grantCreate: await signGrant(device, node, ask, Date.now()) }); grantsChanged(node); }
+    : undefined), [api, device, owner]);
+  // t-3728: the machines' grants for the typing chip in each agent's pane (terminal/TypingGrantChip.tsx), read once per machine for all
+  // its panes, and ending one (no signature needed). The owner's window only: the hub refuses GrantList and GrantRevoke to a member
+  // and a viewer, and writes each refusal down (ADR-0106).
+  const grantReads = useMemo(() => (api && owner ? new GrantReads(async (m) => (await api.command(m, { grantList: {} })).grantList?.grants ?? []) : undefined), [api, owner]);
+  useEffect(() => () => grantReads?.close(), [grantReads]);
+  const typingGrants = useMemo<TypingGrants | undefined>(() => (api && grantReads ? {
+    list: (m) => grantReads.list(m),
+    end: async (m, id) => { await api.command(m, { grantRevoke: { grantId: id } }); },
+  } : undefined), [api, grantReads]);
   const grantAsk = grants.question;
   // ADR-0061: this browser registers its key and name with the hub on every connection (a candidate for the person's machines, never
   // trust by itself), then follows the person's devices: which wait for an approval, which machines trust which.
@@ -1206,7 +1219,8 @@ export function App() {
 
   return (
     <TypingOkContext.Provider value={giveTypingOk}>
-    <TypingMachineWideContext.Provider value={role !== 'member'}>
+    <TypingOwnerContext.Provider value={owner}>
+    <TypingGrantsContext.Provider value={typingGrants}>
     <AnswerHoldsProvider listed={heldIds}>
     <DefaultLoginAccess.Provider value={readDefaultLogin ? { read: readDefaultLogin, inventory: loginInventory } : undefined}>
     <QuotaProvider obs={quotaList} machines={quotaMachines}>
@@ -1341,7 +1355,8 @@ export function App() {
     </QuotaProvider>
     </DefaultLoginAccess.Provider>
     </AnswerHoldsProvider>
-    </TypingMachineWideContext.Provider>
+    </TypingGrantsContext.Provider>
+    </TypingOwnerContext.Provider>
     </TypingOkContext.Provider>
   );
 }

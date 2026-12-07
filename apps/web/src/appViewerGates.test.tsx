@@ -49,7 +49,10 @@ class HubSocket {
     if (!f || f.streamId !== STREAM_COMMANDS || f.kind !== 0) return;
     const r = v1.CommandRequest.decode(f.payload);
     const ok = r.deviceList ? { deviceList: { devices: [{ deviceId: 'web-me', name: 'This browser' }, { deviceId: 'web-other', name: 'Phone' }] } }
-      : r.deviceRegister ? {} : undefined;
+      : r.deviceRegister ? {}
+      // t-3728: a live typing grant for a1, for the chip in its pane.
+      : r.grantList ? { grantList: { grants: [{ grantId: 'g1', scope: 'agent:a1', commands: ['terminal.input'], expiresAtMs: Date.now() + 3_600_000 }] } }
+      : undefined;
     if (ok) queueMicrotask(() => this.deliver(STREAM_COMMANDS, 1, v1.CommandResponse.encode({ requestId: r.requestId, ok }).finish()));
   }
   close() {}
@@ -281,6 +284,19 @@ describe('a viewer\'s window offers no other change the hub would refuse (ADR-01
     await windowAs(VIEWER, '#/settings/devices');
     await until(() => expect(document.body.textContent).toContain('Phone'));
     expect(buttons(document.body)).not.toContain(t('device-remove'));
+  });
+
+  it('the typing grant chip is the owner\'s alone (and an older hub\'s window keeps it): the hub refuses the list and End to others (t-3728)', async () => {
+    for (const [role, shown] of [[OWNER, true], [UNSPECIFIED, true], [MEMBER, false], [VIEWER, false]] as const) {
+      await windowAs(role, '#/agent/n1%2Fa1');
+      await until(() => expect(document.querySelector('[data-agent-row="n1/a1"], h1')).not.toBeNull());
+      if (shown) await until(() => expect(document.querySelector('[data-typing-grant]')?.textContent).toContain('You can type'));
+      else {
+        for (let i = 0; i < 10; i++) await act(async () => { await Promise.resolve(); });
+        expect(document.querySelector('[data-typing-grant]')).toBeNull();
+      }
+      again();
+    }
   });
 
   it('forgetting a machine is the owner\'s alone (and an older hub\'s window keeps it)', async () => {

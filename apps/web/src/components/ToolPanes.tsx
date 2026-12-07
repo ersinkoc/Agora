@@ -16,6 +16,7 @@ import { Icon } from './Icon';
 import { shownState, StateBadge } from './StateBadge';
 import { visible } from '../net/hidden';
 import { typingPlaces } from '../terminal/typingChoice';
+import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip';
 
 // The tool panes of the workspace (ADR-0068, docs/ux/main-window.md, "Panes"): Changes, Files, File manager and Terminal, each one a
 // pane of its own that sits beside an agent. Every one shows one agent's folder; the bar on top switches to another folder (another
@@ -155,6 +156,7 @@ export function TerminalPane({ agent, source }: { agent: AgentTileModel; source:
         <Icon name="chevron" className="size-3 rtl:rotate-180" /><Icon name="folder" className="size-3.5" /><span className="min-w-0 truncate">{visible(agent.project || agent.workspace)}</span>
         {agent.branch && <><Icon name="branch" className="size-3.5" /><span className="min-w-0 truncate font-mono">{visible(agent.branch)}</span></>}
         <span className="flex-1" />
+        {(() => { const c = typingGrantChipFor(agent); return c && <TypingGrantChip {...c} />; })()}
         <StateBadge {...shownState(agent)} failed={endedWithError(agent)} />
         <span className="flex items-center" role="group" aria-label={t('terminal-size')}>
           <button type="button" className="ide-iconbtn w-6 text-xs font-semibold" onClick={() => setTerminalSize(fontSize - 1)} disabled={fontSize <= MIN_SIZE} aria-label={t('terminal-smaller')} title={t('terminal-smaller')}>A−</button>

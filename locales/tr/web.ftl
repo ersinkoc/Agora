@@ -802,6 +802,7 @@ typing-bar-held = { $count ->
   }
 typing-bar-held-cut = { $count } tuş bekliyor; izin verdiğinizde yazılacak. Sığandan fazlasını yazdınız, bu yüzden o noktadan sonrası saklanmadı.
 typing-bar-cannot = Bu pencere bu onayı veremez: bu cihazda anahtarı yok. Güvendiğiniz bir cihazdan izin verin, sonra burada yeniden deneyin.
+typing-bar-cannot-member = Buraya yazmaya yalnızca sahibi izin verebilir. Ondan izin vermesini isteyin, sonra yeniden deneyin.
 typing-bar-allow = İzin ver
 typing-bar-later = Şimdi değil
 typing-bar-retry = Yeniden dene
@@ -830,6 +831,18 @@ typing-ok-means-project = { $length } boyunca { $project } içindeki her ajana y
 typing-ok-means-project-messages = { $length } boyunca { $project } içindeki her ajana yazmaya ve onlara mesaj göndermeye izin verir.
 typing-ok-means-machine = { $length } boyunca { $machine } üzerindeki her ajana yazmaya izin verir.
 typing-ok-means-machine-messages = { $length } boyunca { $machine } üzerindeki her ajana yazmaya ve onlara mesaj göndermeye izin verir.
+typing-grant = { $reach ->
+    [project] Yazabilirsiniz · { $left } · { $project } içinde tümü
+    [machine] Yazabilirsiniz · { $left } · { $machine } üzerinde tümü
+   *[agent] Yazabilirsiniz · { $left }
+}
+typing-grant-left = { $hours ->
+    [0] { $minutes } dk
+   *[other] { $hours } sa { $minutes } dk
+}
+typing-grant-end = Bitir
+typing-grant-end-label = Bitir: { $what }
+typing-grant-end-failed = Bitmedi. Yeniden deneyin.
 audit-title = Hareketler
 # t-935: changed with the English text; needs a native read.
 audit-intro = Agora'nızda kim ne yaptı? En yeni işlem en üstte gösterilir. Yalnızca sahibi görebilir.

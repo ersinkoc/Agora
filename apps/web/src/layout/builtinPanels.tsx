@@ -42,6 +42,7 @@ import { PreviewPane } from '../components/PreviewPane';
 import { FleetMap } from '../components/FleetMap';
 import { BUILTIN_PANELS, PANEL_INFO, TOOL_PANELS, type BuiltinPanel, type PanelActions, type PanelContext, type PanelDef, type PanelRender, type PanelState, type PanelSources, type ToolPanel, panelRegistry } from './panels';
 import { typingPlaces } from '../terminal/typingChoice';
+import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip';
 
 const Office = lazy(() => import('../office/Office'));
 /** t-2935: which header chips leave first when the row has no room: the account, the shared items, the model, then the rest; the
@@ -121,6 +122,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
           {(a.filesChanged ?? 0) > 0 && (loadDiff
             ? <button type="button" className="ide-chip hover:text-ink" onClick={() => openTool('changes', a.id)} title={t('pane-open-changes')}>{t('changes-files', { count: a.filesChanged ?? 0 })}</button>
             : <span className="ide-chip">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>)}
+          {(() => { const c = typingGrantChipFor(a); return c && <TypingGrantChip {...c} />; })()}
           {!(a.terminal === false && !a.closed) && <StateBadge {...shownState(a)} failed={endedWithError(a)} />}
           <CloseAgentMenu agent={a} />
           {a.terminal !== false && !a.closed && <span className="flex items-center" role="group" aria-label={t('terminal-size')}>

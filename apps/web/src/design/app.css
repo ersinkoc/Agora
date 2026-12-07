@@ -460,6 +460,10 @@
   .terminal-typing__actions { @apply flex shrink-0 gap-2; }
   .terminal-typing__choices { @apply my-1 flex flex-wrap items-center gap-2; }
   .terminal-typing__toggle { @apply inline-flex cursor-pointer select-none items-center gap-2 text-ink; font-size: var(--text-caption); }
+  /* t-3728: the live typing grant in a pane header, its End a pill inside it (mockup 2026-12-shell dialogs, Grant). */
+  .typing-grant { @apply inline-flex min-w-0 items-center gap-1.5 rounded-full py-0.5 ps-2.5 pe-0.5 text-xs font-semibold; background: var(--tint-finished); color: var(--state-finished); }
+  .typing-grant__end { @apply rounded-full bg-surface-1 px-2 py-0.5 font-medium text-ink hover:bg-surface-2 disabled:opacity-50; }
+  .typing-grant__failed { @apply font-medium text-danger; }
   .terminal-find__input { @apply w-48 rounded-xs border border-line bg-surface-0 px-2 py-1 text-sm text-ink; }
   .terminal-float { @apply pointer-events-none absolute inset-x-3 bottom-3 z-10 flex flex-col items-end gap-2; }
   .terminal-float > * { @apply pointer-events-auto; }

@@ -1,0 +1,1 @@
+- While you may type into an agent, its pane shows how long that lasts ("You can type · 52 min", and how far it reaches when it covers a whole project or machine), with End to stop it at once. A member's window no longer offers an Allow the hub would refuse: it says only the owner can allow typing there (t-3728).

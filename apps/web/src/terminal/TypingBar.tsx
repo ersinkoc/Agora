@@ -4,7 +4,8 @@ import { t } from '../i18n';
 import { grantFailureKey } from '../net/useGrantFlow';
 import type { TypingGate } from './source';
 import { TYPING_MINUTES, offeredScope, readTypingChoice, saveTypingChoice, typingAsk, type TypingChoice, type TypingMinutes, type TypingPlaces, type TypingScope } from './typingChoice';
-import { TypingMachineWideContext, TypingOkContext } from './typingOk';
+import { grantsChanged } from './typingGrant';
+import { TypingOkContext, TypingOwnerContext } from './typingOk';
 
 const noState = { holding: false, held: 0, cut: false, answering: false };
 const never = () => () => {};
@@ -17,22 +18,22 @@ const never = () => () => {};
 // A click on the bar does not take the keyboard from the terminal either (choosing 4 h and typing on types into the terminal).
 // The owner picks how long, how far and whether messages come with it (typingChoice.ts); the sentence under the choices states the
 // grant Allow signs, built from the same ask. The last choice is this device's next default.
-export function TypingBar({ gate, agent, places: shown = {}, onAnswered }: {
+export function TypingBar({ gate, agent, places = {}, onAnswered }: {
   gate: TypingGate | undefined; agent?: string; places?: TypingPlaces; onAnswered: () => void;
 }) {
   const give = useContext(TypingOkContext);
-  // Without the machine-wide choice the machine is not offered (a remembered "machine" falls back to this agent, typingChoice.ts).
-  const wide = useContext(TypingMachineWideContext);
-  const places = wide ? shown : { ...shown, machine: undefined };
+  // Only the owner gives the OK (App gives no `give` to anyone else); this picks the words of a window that cannot.
+  const owner = useContext(TypingOwnerContext);
   const state = useSyncExternalStore(gate ? gate.subscribe : never, gate ? gate.state : () => noState);
   const [failed, setFailed] = useState<string | undefined>();
   const busy = state.answering;
   const [choice, setChoice] = useState<TypingChoice>(readTypingChoice);
   const id = useId();
   // A new question (the hold started again) starts without the last one's failure, from this device's last choice.
+  // A new question also means a grant this pane's chip shows may have ended: the machine's grants are read again.
   useEffect(() => {
-    if (!state.holding) setFailed(undefined); else setChoice(readTypingChoice());
-  }, [state.holding]);
+    if (!state.holding) setFailed(undefined); else { setChoice(readTypingChoice()); if (gate) grantsChanged(gate.node); }
+  }, [state.holding, gate]);
   if (!gate || !state.holding) return null;
   // Only an agent's typing can widen to its project or machine; a terminal that names no agent asks for what it asked.
   const forAgent = gate.ask.scope.startsWith('agent:');
@@ -44,7 +45,7 @@ export function TypingBar({ gate, agent, places: shown = {}, onAnswered }: {
   // Messages are a choice only for a wider grant (typingChoice.ts); this agent's own sentence says typing covers them.
   const messages = choice.messages && said !== 'agent';
   const means = t(`typing-ok-means-${said}${messages ? '-messages' : ''}`, {
-    agent: agent ?? t('typing-ok-this-terminal'), project: places.project ?? '', machine: shown.machine || t('typing-ok-this-machine'), length,
+    agent: agent ?? t('typing-ok-this-terminal'), project: places.project ?? '', machine: places.machine || t('typing-ok-this-machine'), length,
   });
   const scopes: { value: TypingScope; label: string }[] = [{ value: 'agent', label: t('typing-ok-scope-agent') }];
   if (forAgent && places.projectId) scopes.push({ value: 'project', label: t('typing-ok-scope-project', { project: places.project ?? '' }) });
@@ -90,7 +91,7 @@ export function TypingBar({ gate, agent, places: shown = {}, onAnswered }: {
           </div>
         )}
         {give && <span data-typing-means>{means}</span>}
-        {!give && <span>{t('typing-bar-cannot')}</span>}
+        {!give && <span>{t(owner ? 'typing-bar-cannot' : 'typing-bar-cannot-member')}</span>}
         {failed && <span role="alert">{t(failed)}</span>}
       </div>
       <div className="terminal-typing__actions">

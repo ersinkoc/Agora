@@ -23,6 +23,7 @@ import { visible } from '../net/hidden';
 import { t } from '../i18n';
 import { endedWithError, machineKey, shownExitCode, type AgentTileModel } from '../model';
 import { typingPlaces } from '../terminal/typingChoice';
+import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip';
 
 // The terminal emulator is the heaviest part of the client; load it only when a Focus view needs it.
 const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
@@ -77,6 +78,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         <AsksLessChip agent={agent} />
         <span className="hidden min-w-0 items-center gap-1.5 truncate text-xs text-muted md:flex"><Icon name="machine" className="size-3.5" />{visible(agent.machine)}<Icon name="chevron" className="size-3 rtl:rotate-180" /><Icon name="folder" className="size-3.5" />{visible(agent.project || agent.workspace)}{agent.branch && <><Icon name="branch" className="ms-1 size-3.5" /><span className="font-mono">{visible(agent.branch)}</span></>}</span>
         <span className="flex-1" />
+        {(() => { const c = live ? typingGrantChipFor(agent) : undefined; return c && <TypingGrantChip {...c} />; })()}
         {agent.tokens && agent.terminal !== false ? <span className="ide-chip">{t('agent-tokens', { count: agent.tokens })}</span> : null}
         <PublicReach variant="bar" />
         <CloseAgentMenu agent={agent} />

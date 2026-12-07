@@ -844,6 +844,7 @@ typing-bar-held = { $count ->
   }
 typing-bar-held-cut = { $count } keys are waiting and will be typed when you allow it. You typed more than fits, so nothing from that point on was kept.
 typing-bar-cannot = This window cannot give that OK: it has no key on this device. Allow it from a device you trust, then try again here.
+typing-bar-cannot-member = Only the owner can allow typing here. Ask them to allow it, then try again.
 typing-bar-allow = Allow
 typing-bar-later = Not now
 typing-bar-retry = Try again
@@ -872,6 +873,18 @@ typing-ok-means-project = Allows typing into every agent in { $project } for { $
 typing-ok-means-project-messages = Allows typing into every agent in { $project } and sending them messages for { $length }.
 typing-ok-means-machine = Allows typing into every agent on { $machine } for { $length }.
 typing-ok-means-machine-messages = Allows typing into every agent on { $machine } and sending them messages for { $length }.
+typing-grant = { $reach ->
+    [project] You can type · { $left } · all of { $project }
+    [machine] You can type · { $left } · all on { $machine }
+   *[agent] You can type · { $left }
+}
+typing-grant-left = { $hours ->
+    [0] { $minutes } min
+   *[other] { $hours } h { $minutes } min
+}
+typing-grant-end = End
+typing-grant-end-label = End: { $what }
+typing-grant-end-failed = It did not end. Try again.
 audit-title = Activity
 audit-intro = Who did what in your Agora, newest first. Only the owner sees this.
 audit-person = Person

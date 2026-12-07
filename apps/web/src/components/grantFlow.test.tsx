@@ -14,7 +14,7 @@ import { agora } from '../gen/agora.js';
 import { CONTROL_KIND, decodeFrame, encodeFrame, STREAM_COMMANDS, STREAM_CONTROL } from '../net/frame';
 import { connectLive, type Socket } from '../net/live';
 import { TypingBar } from '../terminal/TypingBar';
-import { TypingMachineWideContext, TypingOkContext } from '../terminal/typingOk';
+import { TypingOkContext, TypingOwnerContext } from '../terminal/typingOk';
 import type { TypingPlaces } from '../terminal/typingChoice';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -146,7 +146,7 @@ class TypingHub implements Socket {
 }
 
 describe('typing into an agent whose machine asks first (t-3728)', () => {
-  const open = (withKey = true, places?: TypingPlaces, wide = true) => {
+  const open = (withKey = true, places?: TypingPlaces, owner = true) => {
     let hub!: TypingHub;
     const asked: string[] = [];
     const live = connectLive({ url: 'ws://hub/', token: 't', backoffMs: () => 0, socket: () => (hub = new TypingHub()), onState: () => {}, onView: () => {},
@@ -157,7 +157,7 @@ describe('typing into an agent whose machine asks first (t-3728)', () => {
     const give = vi.fn(async (node: string, ask: { scope: string; commands: string[] }) => {
       await live.command(node, { grantCreate: { grantId: 'gr-1', scope: ask.scope, commands: ask.commands, expiresAtMs: 1, signerDeviceId: 'd', signature: new Uint8Array() } });
     });
-    act(() => root.render(<TypingOkContext.Provider value={withKey ? give : undefined}><TypingMachineWideContext.Provider value={wide}><TypingBar gate={session.typing} agent="claude · a-1" places={places} onAnswered={() => {}} /></TypingMachineWideContext.Provider></TypingOkContext.Provider>));
+    act(() => root.render(<TypingOkContext.Provider value={withKey ? give : undefined}><TypingOwnerContext.Provider value={owner}><TypingBar gate={session.typing} agent="claude · a-1" places={places} onAnswered={() => {}} /></TypingOwnerContext.Provider></TypingOkContext.Provider>));
     const type = (text: string) => { for (const k of text) session.sendInput(new TextEncoder().encode(k)); };
     return { hub: () => hub, asked, session, give, type, live };
   };
@@ -215,16 +215,21 @@ describe('typing into an agent whose machine asks first (t-3728)', () => {
     localStorage.removeItem('agora.typingOk.v1');
   });
 
-  it('a member is not offered the whole machine, which its machine may refuse (ADR-0049 B), even when it was the last choice', async () => {
-    localStorage.setItem('agora.typingOk.v1', JSON.stringify({ minutes: 60, scope: 'machine', messages: false }));
-    const o = open(true, { projectId: 'p-9', project: 'shop-api', machine: 'laptop' }, false);
-    o.type('x');
+  it('a member\'s bar offers no Allow, asks it to have the owner allow it, and Try again types what waits once allowed (decision (b))', async () => {
+    // App gives a member's window no typing OK (the hub refuses its grant): no Allow, no choices, the member's words.
+    const o = open(false, { projectId: 'p-9', project: 'shop-api', machine: 'laptop' }, false);
+    o.type('ls');
     await flush();
-    expect(button('All on laptop')).toBeUndefined();
-    expect(button('All in shop-api')).toBeDefined();
-    expect(bar()?.querySelector('[data-typing-means]')?.textContent).toBe('Allows typing into claude · a-1 and sending it messages for 1 hour.');
+    expect(bar()?.textContent).toContain('Only the owner can allow typing here.');
+    expect(bar()?.textContent).not.toContain('it has no key on this device');
+    expect(button('Allow')).toBeUndefined();
+    expect(bar()?.querySelector('[role="radiogroup"]')).toBeNull();
+    o.hub().granted = true; // the owner allowed it from their window
+    await act(async () => { button('Try again')!.click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    await flush();
+    expect(o.hub().typed.join('')).toBe('ls');
+    expect(bar()).toBeNull();
     o.live.close();
-    localStorage.removeItem('agora.typingOk.v1');
   });
 
   it('Not now drops what waits and types nothing; the next key asks again', async () => {

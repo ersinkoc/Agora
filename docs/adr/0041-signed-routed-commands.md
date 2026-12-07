@@ -43,11 +43,13 @@ a stretch of use.
    *Annotation (#810):* a grant asked after a refusal covers the refused command only, for the one agent and one hour, and the question
    names that command and the agent (typing, sending messages, stopping and the like are asked separately). It is never wider than the
    sentence the user answered.
-   *Annotation (t-3728, slices 1 and 2 of Amendment B option C):* typing is asked in the terminal's own bar, not a dialog, and nothing
+   *Annotation (t-3728, slices 1 to 3 of Amendment B option C):* typing is asked in the terminal's own bar, not a dialog, and nothing
    typed is lost: the refused key and every key typed while the bar shows wait in order and are typed once the grant is given (Not now
    drops them). The bar offers the length (15 min to 8 h, signed 5 minutes under the node's cap for clock skew), the scope (this
    agent, its project, its machine) and, for a wider scope, messages to agents without a terminal (`agent.prompt`), and its sentence
-   states exactly the grant signed. Asking ahead and the grant chip are later slices of C.
+   states exactly the grant signed. A live grant shows as a chip in the agent's pane with the minutes left and End. Only the owner's
+   window offers Allow and the chip (the hub refuses a member's Grant* commands); a member's bar asks it to have the owner allow it.
+   Asking ahead and Extend are a later slice of C.
 
 ## Security
 - Closes T1 for the listed commands: a compromised hub cannot create a grant, so it cannot start or drive an agent on a node whose policy
