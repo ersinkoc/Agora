@@ -16,7 +16,7 @@ import { LaunchSettings } from './LaunchSettings';
 import { AccountPick } from './AccountPick';
 import type { AccountRow } from '../net/accounts';
 import { SessionPick } from './SessionPick';
-import type { SessionRow } from '../net/sessions';
+import { startable as sessionStartable, type SessionRow } from '../net/sessions';
 import { recall, remember } from './launchMemory';
 import { anyAgent, pickKind, rememberKind, rememberedKind, type ReadyPreset } from '../readyAgent/presets';
 import { firstMessageFor, type FirstMessage } from '../readyAgent/instruction';
@@ -94,16 +94,19 @@ export function AppearsAs({ kind }: { kind: string }) {
 export const readyName = (p: ReadyPreset) => (p.role ? t(`team-role-${p.role}`) : p.bundled ? t('ready-helper') : p.name);
 
 /** The launch settings a ready preset gives, for the settings this kind lists (others, and values it does not take, are left out). */
-function presetSettings(preset: ReadyPreset, listed: readonly LaunchSettingChoice[]): SettingsState {
+/** t-4126: how long the start window waits before it lists the conversations once more for an agent started again. */
+const AGAIN_RELIST_MS = 1500;
+
+function presetSettings(settings: readonly (readonly [string, string])[], listed: readonly LaunchSettingChoice[]): SettingsState {
   let state: SettingsState = noSettings;
   for (const spec of usableSettings(listed)) {
-    const value = preset.settings.find(([id]) => id === spec.id)?.[1];
+    const value = settings.find(([id]) => id === spec.id)?.[1];
     if (value !== undefined) state = chooseSetting(state, spec, value);
   }
   return state;
 }
 
-export function StartAgent({ projects, machines, initialNode, initialPath, initialKind, forTask, ready, onAddAgent, trust, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, onStart, onClose }: {
+export function StartAgent({ projects, machines, initialNode, initialPath, initialKind, forTask, ready, again, onAddAgent, trust, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, onStart, onClose }: {
   projects: readonly ProjectChoice[];
   machines: readonly MachineModel[];
   initialNode?: string;
@@ -118,6 +121,10 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   // ADR-0096: the start is a ready agent ("Helper"): its kinds in order (the one last chosen on this machine first), its settings and its
   // folder rule are preselected; the person can still change each. Nothing else differs from an ordinary start.
   ready?: ReadyPreset;
+  // t-4126: a pane's "Restart…" starts the agent it stopped again. On its machine, folder and kind (the initial ones) its account, its launch
+  // settings and its conversation are preselected, each only where the machine still lists it (the conversation only while it can be
+  // started), and each once. Launch options are not: the person chooses and confirms them as in any start.
+  again?: { account?: string; settings: readonly (readonly [string, string])[]; session?: string };
   // Opens Settings → Agents ("Add an agent") when the machine has no agent a Helper could be (ADR-0096 decision 7). Nothing is installed here.
   onAddAgent?: () => void;
   // This device's id and public key: when a machine does not trust the device yet, the command that fixes it is shown right here.
@@ -158,11 +165,17 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   const [acceptIdentityChange, setAcceptIdentityChange] = useState(false);
   // ADR-0059: "Ask before acting" until the user picks an option that skips permissions and confirms it; a new agent kind starts over.
   const [launch, setLaunch] = useState(initialLaunch);
+  // t-4126: whether the restarted agent's own choices still apply (its machine and kind are the chosen ones), and which were applied already.
+  const againHere = () => !!again && node === initialNode && kind === initialKind;
+  const againUsed = useRef({ account: false, session: false, relisted: false });
+  const relist = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(relist.current), []);
   useEffect(() => {
     setLaunch(initialLaunch());
     // ADR-0066 decision 3: what was last chosen for this kind on this machine, cleaned against what the machine lists now.
     const listed = kinds !== 'loading' && kinds !== 'failed' ? kinds.find((k) => k.kind === kind)?.settings : undefined;
-    setChosen(kind && listed ? (ready && ready.settings.length > 0 ? presetSettings(ready, listed) : recall(node, kind, listed)) : noSettings);
+    const given = againHere() && again && again.settings.length > 0 ? again.settings : ready && ready.settings.length > 0 ? ready.settings : undefined;
+    setChosen(kind && listed ? (given ? presetSettings(given, listed) : recall(node, kind, listed)) : noSettings);
   }, [kind, node, kinds]); // eslint-disable-line react-hooks/exhaustive-deps
   // ADR-0066: a value per setting, or nothing (the agent's own default); a new kind or machine starts over.
   const [chosen, setChosen] = useState<SettingsState>(noSettings);
@@ -176,7 +189,11 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
     setAccount('');
     if (!loadAccounts || !kindTakesAccounts) { setAccounts([]); return; }
     setAccounts('loading');
-    loadAccounts(node, kind).then((rows) => { if (accountGen.current === gen) setAccounts(rows); }, () => { if (accountGen.current === gen) setAccounts('failed'); });
+    loadAccounts(node, kind).then((rows) => {
+      if (accountGen.current !== gen) return;
+      setAccounts(rows);
+      if (againHere() && again?.account && !againUsed.current.account && rows.some((r) => r.id === again.account)) { againUsed.current.account = true; setAccount(again.account); }
+    }, () => { if (accountGen.current === gen) setAccounts('failed'); });
   };
   useEffect(loadAccountRows, [node, kind, kindTakesAccounts]); // eslint-disable-line react-hooks/exhaustive-deps
   // ADR-0154: the kind's earlier conversations in the chosen folder and account, and the one picked ('' a new conversation, as before).
@@ -193,8 +210,21 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
     setSession('');
     if (!loadSessions || !kindTakesSessions || !sessionFolder) { setSessions([]); return; }
     setSessions('loading');
-    loadSessions(node, sessionFolder, kind, account).then((rows) => { if (sessionGen.current === gen) { setListedAt(Date.now()); setSessions(rows); } }, () => { if (sessionGen.current === gen) setSessions('failed'); });
+    loadSessions(node, sessionFolder, kind, account).then((rows) => {
+      if (sessionGen.current !== gen) return;
+      setListedAt(Date.now());
+      setSessions(rows);
+      if (againHere() && again?.session && !againUsed.current.session) {
+        const row = rows.find((r) => r.id === again.session);
+        if (row && sessionStartable(row)) { againUsed.current.session = true; setSession(again.session); }
+        // The machine may still name the stopped agent as its holder for a moment (agent-193): list once more a little later.
+        else if (row && !againUsed.current.relisted) { againUsed.current.relisted = true; relist.current = setTimeout(() => latestLoad.current(), AGAIN_RELIST_MS); }
+      }
+    }, () => { if (sessionGen.current === gen) setSessions('failed'); });
   };
+  // The delayed list once more reads what is chosen then, not when it was planned.
+  const latestLoad = useRef(loadSessionRows);
+  latestLoad.current = loadSessionRows;
   useEffect(loadSessionRows, [node, kind, kindTakesSessions, sessionFolder, account]); // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();

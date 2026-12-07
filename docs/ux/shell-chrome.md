@@ -134,6 +134,18 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   then **⋯** with the rest: History; Split right, Split down, Maximize, Take out of the tabs; Copy agent name, Mute this agent's
   sounds; Reopen closed tab (`Ctrl Shift T`), Close pane (`Ctrl W`; not in the danger colour, since its agent keeps running). Every
   icon button has its name as a tooltip.
+- **Restart…** is in the ⋯, just above Close agent (agent-191, t-4126; agent-85). It asks first, in Close agent's confirm: "Restart
+  <name>?". The confirm says the agent stops, then the Start window opens with its machine, folder, kind, account, launch settings and
+  conversation chosen. A new agent starts only when the person presses Start there, and cancelling leaves it stopped. A turn under way
+  gets Close agent's warning.
+  - The window reads which conversation the agent holds before it sends the stop.
+  - It opens the Start window once it sees the agent closed. This includes a stop that first needed a permission.
+  - If the agent is not closed after 15 s, the confirm says "It hasn't stopped yet" and offers Keep waiting or Close.
+  - A refused stop shows its reason in the confirm and opens nothing.
+  - Launch options are never chosen for the person: they pick and confirm them again.
+  - A Shell with an agent inside it starts again as the Shell.
+  - Nothing here is a new command: the stop is `AgentStop`, and the start is the person's own signed `AgentLaunch`.
+  - `scripts/e2e-restart-agent.mjs` covers an agent in the project folder and one in an isolated working copy.
 - **The views switch what this pane shows**: the four buttons are one segmented control (`aria-pressed` on the one shown). Seeing a
   view beside the pane is Split right or Split down, which open the same agent in a new pane.
 - **What today's agent row holds goes here** (it is the second toolbar the strip replaces):

@@ -32,12 +32,13 @@ export const losesWork = (a: Pick<AgentTileModel, 'state' | 'closed'>): boolean 
 
 // Which agent the confirm (a dialog over the window, #1070) is open for, and which item asked for it: `row` its row in the agent list,
 // `pane` its own pane or screen. One at a time, so nothing else on the page can be closed by a click meant for this one: the id is the clicked item's.
-export interface CloseAsk { id: string; where: 'row' | 'pane' }
+// `restart` (t-4126): the pane's Restart…, which opens the start window for the agent once it is seen closed (net/restartAgent.ts).
+export interface CloseAsk { id: string; where: 'row' | 'pane'; restart?: boolean }
 let asking: CloseAsk | undefined;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 export const closeAsk = {
-  ask(id: string, where: CloseAsk['where']) { asking = { id, where }; emit(); },
+  ask(id: string, where: CloseAsk['where'], restart = false) { asking = { id, where, ...(restart ? { restart } : {}) }; emit(); },
   cancel() { if (asking) { asking = undefined; emit(); } },
   get: () => asking,
   subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; },

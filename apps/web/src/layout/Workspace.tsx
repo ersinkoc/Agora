@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Fragment, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { assignMachineColours, knownMachineIds, machineColourVar, useMachineColours, type MachineColour } from '../net/machineColour';
 import { t } from '../i18n';
 import { agentKind, endedWithError, type AgentTileModel } from '../model';
@@ -15,6 +15,8 @@ import { contextMenu, mergeHandlers } from './ContextMenu';
 import { hasClosed, takeClosed } from './closed';
 import { soundPrefs } from '../net/sounds';
 import { closeAsk } from '../net/closeAgent';
+import { restartPlan } from '../net/restartAgent';
+import { RestartAgentContext } from '../components/CloseAgent';
 import { lastReplyAsk } from '../net/lastReply';
 import { useSoundPrefs } from '../components/SoundSettings';
 import { canPlaySounds } from '../components/chime';
@@ -101,6 +103,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   // t-3977 (the pane strip): what the agent's own row offered now sits in the pane's ⋯ (Close agent, its last reply, its sounds). Ending
   // an agent is offered only where the window's actions can (never because the app provides it around the workspace).
   const closeAgent = actions.closeAgent;
+  // t-4126: Restart… stops the agent through the same confirm and then opens the start window, so it needs both.
+  const restart = useContext(RestartAgentContext);
   const lastReply = actions.lastReply;
   const soundsOn = useSoundPrefs().on && canPlaySounds();
   const root = displayRoot(ws, narrow);
@@ -179,7 +183,9 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     { label: t('layout-reopen'), icon: 'history', command: 'layout.reopen', divider: true, disabled: !hasClosed(), why: t('menu-why-nothing-closed'), run: reopen },
     { label: t('layout-close-pane'), icon: 'close', command: 'layout.close-pane', run: () => dispatch({ type: 'close', pane: p.id }) },
     // Ending the agent is the one danger here, last (closing the pane keeps it running); its confirm is the pane's (CloseConfirm).
-    ...(a && closeAgent && !a.closed ? [{ label: t('close-agent'), icon: 'close' as const, danger: true, divider: true, run: () => closeAsk.ask(a.id, 'pane') }] : []),
+    // t-4126: Restart… (it opens the confirm, then the start window) sits just above it.
+    ...(a && closeAgent && restart && restartPlan(a) ? [{ label: t('agent-restart'), icon: 'play' as const, divider: true, run: () => closeAsk.ask(a.id, 'pane', true) }] : []),
+    ...(a && closeAgent && !a.closed ? [{ label: t('close-agent'), icon: 'close' as const, danger: true, divider: !(restart && restartPlan(a)), run: () => closeAsk.ask(a.id, 'pane') }] : []),
     ];
   };
   // The terminal's own choices, for a pane that shows a live terminal (the agent's, or the terminal view), under a "Terminal" heading.

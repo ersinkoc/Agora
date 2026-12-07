@@ -75,7 +75,8 @@ import { plainText, runsAs, validProvider } from './net/agentKinds';
 import { loadAudit } from './net/audit';
 import { agentTarget } from './components/sessionChoice';
 import { ChatActionsContext, type ChatActions, type PromptResult } from './components/chatActions';
-import { CloseAgentContext } from './components/CloseAgent';
+import { CloseAgentContext, RestartAgentContext, type RestartAgent } from './components/CloseAgent';
+import { heldSession, restartPlan, type RestartPlan } from './net/restartAgent';
 import { closeAsk } from './net/closeAgent';
 import { LastReplyContext, LastReplyDialog, type LastReplyAccess } from './components/LastReply';
 import { lastReplyAsk, offersLastReply } from './net/lastReply';
@@ -235,7 +236,8 @@ export function App() {
   const [proven, setProven] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState<string | undefined>();
   // `ready`: a ready agent ("Helper", ADR-0096) is started: the same window and signed start, with its kinds, settings and folder rule chosen.
-  const [starting, setStarting] = useState<{ node?: string; path?: string; kind?: string; ready?: ReadyPreset } | false>(false);
+  // `again` (t-4126): the agent a pane's Restart… stopped is started again: its account, settings and conversation are chosen in the window.
+  const [starting, setStarting] = useState<{ node?: string; path?: string; kind?: string; ready?: ReadyPreset; again?: { account?: string; settings: [string, string][]; session?: string } } | false>(false);
   // A terminal started from "New terminal" opens as a Terminal pane of the window instead of taking the whole window.
   const startedAsTerminal = useRef(false);
   const openStart = useCallback((node?: string, terminal = false) => { startedAsTerminal.current = terminal; setStarting({ ...(node ? { node } : {}), ...(terminal ? { kind: 'shell' } : {}) }); }, []);
@@ -427,6 +429,21 @@ export function App() {
     const local = agent.id.slice(agent.id.indexOf('/') + 1);
     try { await api.command(agent.machineId, { agentStop: { agentId: local, stopHelpers: false } }); return undefined; } catch (e) { return (e as { code?: string }).code ?? 'hub.unreachable'; }
   }, [api]);
+  // t-4126: a pane's Restart…. Before the stop it reads which conversation the agent holds (its folder's list names the agent only while it
+  // runs; the owner's window only, as the list), and once the agent is seen closed it opens the start window with what it ran with.
+  const restartAgent = useMemo<RestartAgent | undefined>(() => (hub && api && changes ? {
+    plan: async (agent: AgentTileModel): Promise<RestartPlan | undefined> => {
+      const base = restartPlan(agent);
+      if (!base || !loadAgentSessions) return base;
+      const rows = await loadAgentSessions(base.node, base.path, base.kind, base.account ?? '').catch((): SessionRow[] => []);
+      const session = heldSession(rows, agent.id);
+      return session ? { ...base, session } : base;
+    },
+    open: (p: RestartPlan) => {
+      startedAsTerminal.current = false;
+      setStarting({ node: p.node, path: p.path, kind: p.kind, again: { ...(p.account ? { account: p.account } : {}), settings: p.settings, ...(p.session ? { session: p.session } : {}) } });
+    },
+  } : undefined), [hub, api, changes, loadAgentSessions]);
   // Asks the hub to forget a closed agent for every client (ADR-0053). The answer is undefined when it did, else the error code.
   const forgetAgent = useCallback(async (agentId: string): Promise<string | undefined> => {
     if (!api) return 'hub.unreachable';
@@ -1288,7 +1305,7 @@ export function App() {
     loadKinds={async () => DEMO_KINDS}
     loadAccounts={async (node) => { rememberAccounts(node, demoAccounts); return demoAccounts; }}
     loadSessions={async () => demoSessions(Date.now())} onOpenAgent={openStartedAgent}
-    list={async (_n, path) => demoList(path)} inspect={async (_n, path) => ({ path, projectId: 'demo', gitRoot: path, branch: 'main', portable: false })} onStart={async () => { setStarting(false); return undefined; }} onClose={() => setStarting(false)} /> : starting && live ? <StartAgent initialNode={starting ? starting.node : undefined} initialPath={starting ? starting.path : undefined} initialKind={starting ? starting.kind : undefined} ready={starting ? starting.ready : undefined} onAddAgent={addAgent} trust={device ? { id: device.id, key: device.publicKeyHex } : undefined}
+    list={async (_n, path) => demoList(path)} inspect={async (_n, path) => ({ path, projectId: 'demo', gitRoot: path, branch: 'main', portable: false })} onStart={async () => { setStarting(false); return undefined; }} onClose={() => setStarting(false)} /> : starting && live ? <StartAgent initialNode={starting ? starting.node : undefined} initialPath={starting ? starting.path : undefined} initialKind={starting ? starting.kind : undefined} ready={starting ? starting.ready : undefined} again={starting ? starting.again : undefined} onAddAgent={addAgent} trust={device ? { id: device.id, key: device.publicKeyHex } : undefined}
     askApproval={device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined} projects={projectChoices(live)} machines={machines(live)} inspect={inspectDirectory} list={listDirectory} loadKinds={loadKinds} loadAccounts={loadAccounts} loadSessions={loadAgentSessions} onOpenAgent={openStartedAgent} onStart={startAgent} onClose={() => setStarting(false)} /> : undefined;
 
   // Served by the hub (a production build) and not signed in: ask for the code. Development keeps the demo data.
@@ -1336,6 +1353,7 @@ export function App() {
     <DefaultLoginAccess.Provider value={readDefaultLogin ? { read: readDefaultLogin, inventory: loginInventory } : undefined}>
     <QuotaProvider obs={quotaList} machines={quotaMachines}>
     <CloseAgentContext.Provider value={hub && api && changes ? closeAgent : undefined}>
+    <RestartAgentContext.Provider value={restartAgent}>
     <LastReplyContext.Provider value={lastReplyAccess}>
     <ChatActionsContext.Provider value={chatActions}>
     <AcknowledgeHandoffContext.Provider value={api && ownsMachines(role) ? async (deliveryId) => {
@@ -1460,6 +1478,7 @@ export function App() {
     </AcknowledgeHandoffContext.Provider>
     </ChatActionsContext.Provider>
     </LastReplyContext.Provider>
+    </RestartAgentContext.Provider>
     </CloseAgentContext.Provider>
     </QuotaProvider>
     </DefaultLoginAccess.Provider>

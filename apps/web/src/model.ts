@@ -67,6 +67,7 @@ export interface AgentTileModel {
   confinement?: 'off' | 'worktree' | 'worktree-offline'; // t-577: how its run is confined, when its machine said
   confinementOnRestart?: 'off' | 'worktree' | 'worktree-offline'; // t-577: the level a new start would get now, when it differs
   account?: string; // ADR-0134 decision 4 (M3.10): the machine's account its run started with (an opaque id), owner's window only
+  launchSettings?: [string, string][]; // ADR-0123: the launch settings it was started with, as its machine applied them (t-4126: Restart…)
   model?: string; // ADR-0123: the model it runs on (`modelAndEffort`), empty when not known; the agent's own words
   effort?: string; // ADR-0123: its reasoning effort, empty when not known
   provider?: string; // ADR-0123: the provider id (`anthropic`, …) from its kind's manifest, else from a `provider/model` model id; empty when not known

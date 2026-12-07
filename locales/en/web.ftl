@@ -3050,6 +3050,15 @@ close-failed-timeout = that machine did not answer in time
 close-failed-gone = the machine no longer knows this agent
 close-failed-unsupported = that machine cannot do it yet. Update it
 close-failed-hub = your Agora could not be reached
+restart-title = Restart { $name }?
+restart-body = It stops, then the Start window opens with its machine, folder, kind, settings and conversation. A new agent starts when you press Start there; if you cancel, it stays stopped.
+restart-go = Stop and restart…
+restart-failed-prefix = It was not stopped: { $reason }
+restart-waiting = Stopping it…
+restart-slow = It hasn't stopped yet.
+restart-keep-waiting = Keep waiting
+restart-close = Close
+agent-restart = Restart…
 
 # ADR-0150: "Copy last reply" in an agent's menu and the command palette (t-946).
 last-reply-copy = Copy last reply

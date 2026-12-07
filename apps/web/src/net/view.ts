@@ -1341,6 +1341,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ...(a.confinement ? { confinement: a.confinement } : {}),
       ...(a.confinementOnRestart ? { confinementOnRestart: a.confinementOnRestart } : {}),
       ...(a.account ? { account: a.account } : {}),
+      ...(a.launchSettings?.length ? { launchSettings: a.launchSettings.map((s): [string, string] => [s.id, s.value]) } : {}),
       ...me,
       provider: providerOf(shownKind ? kindProvider?.(a.nodeId, shownKind) : undefined, me.model),
       ...(a.running && a.alwaysAllowed?.length ? { alwaysAllowed: a.alwaysAllowed.map((h) => h.action) } : {}),

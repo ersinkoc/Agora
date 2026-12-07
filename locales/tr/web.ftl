@@ -2935,6 +2935,15 @@ close-failed-gone = makine bu ajanı artık tanımıyor
 close-failed-unsupported = o makine bunu henüz yapamıyor. Güncelleyin
 # t-935: changed with the English text; needs a native read.
 close-failed-hub = Agora'nıza ulaşılamadı
+restart-title = { $name } yeniden başlatılsın mı?
+restart-body = Durur, ardından Başlat penceresi makinesi, klasörü, türü, ayarları ve konuşmasıyla açılır. Orada Başlat'a bastığınızda yeni bir ajan başlar; vazgeçerseniz durmuş olarak kalır.
+restart-go = Durdur ve yeniden başlat…
+restart-failed-prefix = Durdurulamadı: { $reason }
+restart-waiting = Durduruluyor…
+restart-slow = Henüz durmadı.
+restart-keep-waiting = Beklemeye devam et
+restart-close = Kapat
+agent-restart = Yeniden başlat…
 
 # ADR-0150: ajan menüsünde ve komut paletinde "Son yanıtı kopyala" (t-946).
 last-reply-copy = Son yanıtı kopyala

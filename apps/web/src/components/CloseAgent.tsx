@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, u
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { closeAsk, closeReasonKey, losesWork, useCloseAsk, type CloseAsk } from '../net/closeAgent';
+import { RESTART_WAIT_MS, type RestartPlan } from '../net/restartAgent';
 import { Menu, type MenuItem } from '../layout/Menu';
 import { soundPrefs } from '../net/sounds';
 import { canPlaySounds } from './chime';
@@ -19,6 +20,11 @@ export const CloseAgentContext = createContext<((agent: AgentTileModel) => Promi
 
 /** Whether this agent can be closed from here: running, and the window can send the command. */
 export const useCanClose = (agent: AgentTileModel): boolean => !!useContext(CloseAgentContext) && !agent.closed;
+
+// t-4126: what "Restart…" needs besides the stop: what the agent ran with (asked before the stop, since its conversation is listed as held
+// by it only while it runs), and opening the start window with it. Absent where the window cannot start agents: no Restart… there.
+export interface RestartAgent { plan: (agent: AgentTileModel) => Promise<RestartPlan | undefined>; open: (plan: RestartPlan) => void }
+export const RestartAgentContext = createContext<RestartAgent | undefined>(undefined);
 
 // The agent's menu: "Copy last reply" opens that agent's last reply (ADR-0150, where it can be read); "Close agent" opens the confirm for the agent of that pane. Not "Stop turn" (that one is in the composer and keeps the
 // agent). While sounds are on in this browser it also mutes this agent's sounds (remembered here; net/sounds.ts).
@@ -59,19 +65,38 @@ function useFirstToShow(wants: boolean): boolean {
 // turn is under way), then Keep it running first, with the focus, and the red Close agent last (ADR-0102). Escape, a click outside and
 // Keep all leave the agent running; only the red button closes it. Built from kit parts here: the kit's ConfirmDialog (#1056) has no
 // busy or error state. Drawn only where it was asked for, for the agent that was asked for.
+// Asked as Restart… (t-4126) it says so: once the stop was sent it waits to see the agent closed, then opens the start window with what the
+// agent ran with (a stop that first needs a permission ends there too, once it is allowed); after RESTART_WAIT_MS it says the agent has
+// not stopped yet and offers to keep waiting. A failed stop shows its error here and opens nothing.
 export function CloseConfirm({ agent, where }: { agent: AgentTileModel; where: CloseAsk['where'] }) {
   const close = useContext(CloseAgentContext);
+  const restart = useContext(RestartAgentContext);
   const asked = useCloseAsk();
   const mine = asked?.id === agent.id && asked.where === where;
+  const again = mine && !!asked?.restart && !!restart;
+  const plan = useRef<RestartPlan | undefined>(undefined);
+  const [waiting, setWaiting] = useState<'no' | 'yes' | 'slow'>('no');
+  useEffect(() => {
+    if (waiting !== 'yes') return;
+    const timer = setTimeout(() => setWaiting('slow'), RESTART_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const content = useRef<HTMLDivElement>(null);
   const goGen = useRef(0);
   const body = `close-body-${useId()}`;
   // Closed meanwhile (here, from another window, or after a permission was given): nothing is left to ask.
-  useEffect(() => { if (agent.closed && asked?.id === agent.id) closeAsk.cancel(); }, [agent.closed, asked?.id, agent.id]);
+  // Restart…: the agent this confirm stopped is closed now, so its start window opens (only the confirm that sent the stop holds a plan).
+  useEffect(() => {
+    if (!agent.closed || asked?.id !== agent.id) return;
+    const ready = mine && asked.restart ? plan.current : undefined;
+    plan.current = undefined;
+    closeAsk.cancel();
+    if (ready) restart?.open(ready);
+  }, [agent.closed, asked?.id, agent.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const busyRef = useRef(false);
-  useEffect(() => { if (!mine) { goGen.current++; busyRef.current = false; setBusy(false); setError(undefined); } }, [mine]);
+  useEffect(() => { if (!mine) { goGen.current++; busyRef.current = false; setBusy(false); setError(undefined); setWaiting('no'); plan.current = undefined; } }, [mine]);
   useEffect(() => () => { goGen.current++; busyRef.current = false; }, []);
   const shows = useFirstToShow(mine && !!close && !agent.closed);
   if (!mine || !close || agent.closed || !shows) return null;
@@ -82,37 +107,56 @@ export function CloseConfirm({ agent, where }: { agent: AgentTileModel; where: C
     setBusy(true);
     setError(undefined);
     try {
+      if (again) {
+        plan.current = await restart?.plan(agent).catch(() => undefined);
+        if (goGen.current !== gen) return;
+        if (!plan.current) { setError('agent.not_found'); return; }
+      }
       const code = await close(agent);
       if (goGen.current !== gen) return;
-      if (code) setError(code); else closeAsk.cancel();
+      // A stop that needs a permission first is sent again by its own dialog once allowed, so Restart… still ends in the start window;
+      // any other refusal is the end of it.
+      // While that permission is asked the confirm waits as after a sent stop (agent-193: a second click would ask a second time).
+      if (code) { setError(code); if (again && code === 'approval.grant_required') setWaiting('yes'); else plan.current = undefined; } else if (again) setWaiting('yes'); else closeAsk.cancel();
     } catch {
       if (goGen.current === gen) setError('hub.unreachable');
     } finally {
       if (goGen.current === gen) { busyRef.current = false; setBusy(false); }
     }
   };
+  // While the window waits for the stop it holds the dialog, as while it sends; once that is slow the person may close it.
+  const held = busy || waiting === 'yes';
   return (
-    <Dialog.Root open onOpenChange={(o) => { if (!o && !busy) closeAsk.cancel(); }}>
+    <Dialog.Root open onOpenChange={(o) => { if (!o && !held) closeAsk.cancel(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
         {/* Its keys stay in it: Escape closes this dialog only (never the pane, the panel or the list it was opened from, whose React tree
             the portal shares), and a typed letter is never a window shortcut behind it. */}
         <Dialog.Content ref={content} role="alertdialog" aria-describedby={body} data-close-confirm onOpenAutoFocus={(e) => { e.preventDefault(); content.current?.querySelector<HTMLButtonElement>('[data-close-keep]')?.focus(); }}
-          onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
-          onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
-          onInteractOutside={(e) => { if (busy) e.preventDefault(); }}
+          onEscapeKeyDown={(e) => { if (held) e.preventDefault(); }}
+          onPointerDownOutside={(e) => { if (held) e.preventDefault(); }}
+          onInteractOutside={(e) => { if (held) e.preventDefault(); }}
           onKeyDown={(e) => { if (e.key === 'Escape' || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1)) e.stopPropagation(); }}
           className="fixed left-1/2 top-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 overflow-auto rounded-l border border-line bg-surface-raised p-5 text-ink shadow-pop">
-          <span aria-hidden className="kit-chip kit-tone-danger row-span-2"><Icon name="close" /></span>
-          <Dialog.Title className="m-0 min-w-0 break-words text-title font-semibold normal-case tracking-normal text-ink">{t('close-title', { name: visible(agent.name) })}</Dialog.Title>
+          <span aria-hidden className={`kit-chip ${again ? 'kit-tone-accent' : 'kit-tone-danger'} row-span-2`}><Icon name={again ? 'play' : 'close'} /></span>
+          <Dialog.Title className="m-0 min-w-0 break-words text-title font-semibold normal-case tracking-normal text-ink">{t(again ? 'restart-title' : 'close-title', { name: visible(agent.name) })}</Dialog.Title>
           <div id={body} className="col-start-2 m-0 min-w-0 text-muted">
-            <p className="m-0">{t('close-body')}</p>
+            <p className="m-0">{t(again ? 'restart-body' : 'close-body')}</p>
             {losesWork(agent) && <p className="m-0 mt-1 text-danger" data-close-warning>{t('close-working')}</p>}
-            {error && <p role="alert" className="m-0 mt-1 text-danger">{t('close-failed-prefix', { reason: t(closeReasonKey(error)) })}</p>}
+            {error && <p role="alert" className="m-0 mt-1 text-danger">{t(again ? 'restart-failed-prefix' : 'close-failed-prefix', { reason: t(closeReasonKey(error)) })}</p>}
+            {waiting === 'yes' && <p role="status" className="m-0 mt-1" data-restart-waiting>{t('restart-waiting')}</p>}
+            {waiting === 'slow' && <p role="alert" className="m-0 mt-1 text-warn" data-restart-slow>{t('restart-slow')}</p>}
           </div>
           <div className="col-span-2 mt-4 flex flex-wrap justify-end gap-2">
-            <Button data-close-keep disabled={busy} onClick={() => closeAsk.cancel()}>{t('close-keep')}</Button>
-            <Button variant="danger" disabled={busy} onClick={() => void go()}><Icon name="close" className="size-3.5" />{t('close-agent')}</Button>
+            {waiting === 'slow' ? <>
+              <Button data-close-keep onClick={() => closeAsk.cancel()}>{t('restart-close')}</Button>
+              <Button variant="primary" onClick={() => setWaiting('yes')}>{t('restart-keep-waiting')}</Button>
+            </> : <>
+              <Button data-close-keep disabled={held} onClick={() => closeAsk.cancel()}>{t('close-keep')}</Button>
+              {again
+                ? <Button variant="primary" disabled={held} onClick={() => void go()}>{t('restart-go')}</Button>
+                : <Button variant="danger" disabled={busy} onClick={() => void go()}><Icon name="close" className="size-3.5" />{t('close-agent')}</Button>}
+            </>}
           </div>
         </Dialog.Content>
       </Dialog.Portal>
