@@ -162,6 +162,9 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     return !cur.touched && panesOf(cur.ws.layout.root).every((p) => p.panel === 'empty') ? { ws: homeWorkspace(), touched: false } : cur;
   });
   const narrow = useSyncExternalStore(subscribeNarrow, isNarrow, () => false);
+  // t-4151: when the link last stopped being live, so the shell's offline card says how old the view is; back to live forgets it.
+  const [offlineSince, setOfflineSince] = useState<number | undefined>(undefined);
+  useEffect(() => { setOfflineSince((was) => (link === 'live' ? undefined : was ?? Date.now())); }, [link]);
   // t-3703: the window shell (an icon bar of places, a second area, the main area) in place of the agent list and the right panels.
   const shellOn = shell && !narrow;
   // In the shell Home is a place of its own, so an agents-overview pane is not drawn. It stays in the saved workspace, so the old frame
@@ -570,6 +573,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
         panel: (id) => { const def = panels.get(id); return def?.render ? def.render({ pane: `shell-${id}`, panel: id, state: panelState, sources: panelSources, actions: { ...shellActions, rebind: () => {} } }) : undefined; },
         ...(settings ? { settings } : {}),
         project: { id: projectFilter, choose: chooseProject },
+        ...(offlineSince !== undefined ? { offlineSince } : {}),
         agentList: (by) => <Explorer embedded doingOf={doingOf} watching={watching} by={by} onBy={saveGroupBy} spread={spread} fleet={projectFilter ? fleet.filter((a) => a.projectId === projectFilter) : fleet} machines={machines} projects={projectOptions} project={projectFilter} onProject={chooseProject} open={shownAgents} current={current?.id} onToggle={select} onStart={onStart} onCollapse={() => {}} onDismiss={removeClosed} everyone={!!onForget} forgetError={forgetError} onResume={resume} resuming={resuming} resumeError={resumeError} />,
       },
     };
@@ -587,7 +591,9 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
             <Icon name="search" className="size-3.5" /><span className="min-w-0 flex-1 truncate">{t('ide-command')}</span>{paletteKey && <kbd className="ide-kbd">{paletteKey}</kbd>}
           </button>}
           end={<>
-            {link !== 'live' && <span role="status" className="ide-chip">{t(link === 'offline' ? 'link-offline' : 'link-connecting')}</span>}
+            {/* t-4151 (shell-chrome.md, top bar item 3): one short word, its sentence as the tooltip, so the bar never wraps. */}
+            {link !== 'live' && <span role="status" className="ide-chip whitespace-nowrap" data-link-state={link} title={t(link === 'offline' ? 'link-offline' : 'link-connecting')}>
+              <span aria-hidden>{t(link === 'offline' ? 'shell-link-offline' : 'shell-link-connecting')}</span><span className="sr-only">{t(link === 'offline' ? 'link-offline' : 'link-connecting')}</span></span>}
             {link === 'offline' && onRetry && <button type="button" className="ide-chip whitespace-nowrap hover:border-accent hover:text-ink" onClick={onRetry}>{t('link-retry')}</button>}
             {/* t-3974 (2), the maintainer: everything the old title bar had at its right stays here; below a width it folds into More. */}
             <span className="shell-top__wide">

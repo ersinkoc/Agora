@@ -85,6 +85,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   to still be going; at the right, while a plan is at 80 % or more, the fullest one named with its percentage and when that window resets
   ("team-max 84 % · resets 12:08", "+1" for each other plan near its limit; its tooltip names the window) → Usage with that plan chosen
   (t-3845); then a failed forget, public reach, plugins and safe mode.
+- **Offline** (t-4151): while the link is down the top bar says **Offline** (its sentence as the tooltip, so the bar never wraps)
+  with **Retry**, one calm card over the Agents list says the agents
+  keep running on their machines and the time this view is from (when the link went down), and the list and the panes are dimmed.
 - **One home for a request:** under the shell the attention card and banner (`AttentionLayer`) do not open; a request is Home's first
   card, the Needs you place and its counts. A machine asking to join and the address card still open; the tab title, the app badge and
   a notification in the background still count. Clicking that notification opens the Needs you place with the request chosen (an agent

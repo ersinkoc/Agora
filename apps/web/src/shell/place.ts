@@ -30,6 +30,8 @@ export interface ShellHost {
   readonly settings?: SettingsHost;
   /** The Agents list's project filter (empty for every project) and choosing one, for the breadcrumb's middle part (t-3845). */
   readonly project?: { readonly id: string; readonly choose: (id: string) => void };
+  /** While the link is not live: since when (epoch ms), so the offline card can say how old the view is (t-4151). */
+  readonly offlineSince?: number;
 }
 
 /** One part of the header's breadcrumb after the place's name (t-3845): its words and, for every part but the last, where it leads. */

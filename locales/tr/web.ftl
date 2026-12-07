@@ -4223,3 +4223,8 @@ shell-usage-its-agents = Ajanları
 shell-usage-since = her ajan başladığından beri
 shell-usage-not-seen-yet = Henüz görülmedi
 shell-usage-too-many = En çok { $max } plan.
+# t-4151: the Agents list's card while the link is down; $time is when the view was last live (hours and minutes).
+shell-offline-card = Ajanlarınız makinelerinde çalışmaya devam ediyor. Bu görünüm saat { $time } itibarıyla.
+# t-4151: the shell's top bar while the link is down or coming up (the whole sentence is its tooltip, link-offline / link-connecting).
+shell-link-offline = Çevrimdışı
+shell-link-connecting = Bağlanıyor…

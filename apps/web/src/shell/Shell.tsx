@@ -65,7 +65,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
     );
   };
   return (
-    <div className="shell" data-bar={variant}>
+    <div className="shell" data-bar={variant} data-link={props.state.link}>
       <header className="shell-top" data-own-frame={ownFrame ? '' : undefined} {...topDrag()}>
         <div className="shell-top__start" {...topDrag()}>
         {start}

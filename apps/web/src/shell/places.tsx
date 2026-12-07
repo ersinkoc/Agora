@@ -3,7 +3,7 @@
 // the map's 3D Office. Usage and Settings are agent-199's (places/usage, places/settings).
 import { SideHead } from './sideHead';
 import { useMemo, useState } from 'react';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
 import { Details } from '../components/Inspector';
 import { BoardColumns } from '../components/BoardView';
 import { Icon } from '../components/Icon';
@@ -153,12 +153,22 @@ function ChatSecond({ state, nav }: PlaceProps) {
 }
 
 // Agents: one list, four groupings (the same preference Home's tiles follow); its head (filter, project, tabs) is the list's own.
-function AgentsSecond({ host, actions }: PlaceProps) {
+// t-4151 (notes-199.md, Agents offline): while the link is down, one calm card over the list says the agents keep running on their
+// machines and how old the view is; the list and the panes are dimmed (shell.css), the top bar keeps Offline and Retry.
+function OfflineCard({ since }: { since?: number }) {
+  const time = since === undefined ? undefined : new Intl.DateTimeFormat(getLanguage(), { timeStyle: 'short' }).format(since);
+  return <p role="status" className="shell-offline" data-offline-card>
+    <Icon name="clock" className="size-4 flex-none text-muted" /><span>{t('shell-offline-card', { time: time ?? '—' })}</span>
+  </p>;
+}
+
+function AgentsSecond({ host, actions, state }: PlaceProps) {
   const by = useGroupBy();
   return <>
     <SideTitle labelKey="shell-place-agents">
       {actions.start && <button type="button" className="kit-btn kit-btn--primary kit-btn--sm" title={t('action-start-agent')} onClick={() => actions.start?.()}><Icon name="plus" className="size-3.5" /><span data-label>{t('action-start-agent')}</span></button>}
     </SideTitle>
+    {state.link === 'offline' && <OfflineCard since={host.offlineSince} />}
     <div className="shell-fill">{host.agentList(by)}</div>
   </>;
 }

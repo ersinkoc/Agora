@@ -4379,3 +4379,8 @@ shell-usage-its-agents = Its agents
 shell-usage-since = since each agent started
 shell-usage-not-seen-yet = Not seen yet
 shell-usage-too-many = At most { $max } plans.
+# t-4151: the Agents list's card while the link is down; $time is when the view was last live (hours and minutes).
+shell-offline-card = Your agents keep running on their machines. This view is from { $time }.
+# t-4151: the shell's top bar while the link is down or coming up (the whole sentence is its tooltip, link-offline / link-connecting).
+shell-link-offline = Offline
+shell-link-connecting = Connecting…

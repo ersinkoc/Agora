@@ -225,3 +225,12 @@
   .shell-place { transition: background-color var(--duration-1) var(--ease-standard), color var(--duration-1) var(--ease-standard); }
 }
 .shell-main__title { margin: 0 0 var(--space-3); font-size: var(--text-20); font-weight: 600; color: var(--text); }
+
+/* t-4151, the offline state (notes-199.md, Agents offline): one calm card over the Agents list says the agents keep running and how old
+   the view is; the list and the panes are dimmed, the bars and the card are not. */
+.shell-offline {
+  display: flex; align-items: flex-start; gap: var(--space-2); margin: 0 var(--space-3) var(--space-2); padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-2); color: var(--text); font-size: var(--text-12);
+}
+.shell[data-link='offline'] .shell-side .shell-fill,
+.shell[data-link='offline'] main[data-place='agents'] { opacity: 0.55; filter: grayscale(0.6); }
