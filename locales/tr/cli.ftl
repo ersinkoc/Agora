@@ -281,6 +281,7 @@ doctor-policy-changed = Politika dosyası { $detail } bu node başladıktan sonr
 doctor-signed-commands = Hub üzerinden bu makineye gelen komutlar, güvendiğin cihazlarından birinin imzasını ister: { $detail }.
 doctor-signed-commands-team = Bazı cihazlar belirli projelerle sınırlı; bu yüzden hub üzerinden gelen ve bir şeyi değiştiren her komut, güvenilen bir cihazın imzasını ister: { $detail }.
 doctor-signed-commands-none = Hub üzerinden bu makineye gelen komutlar (bir ajanı durdurmak, terminaline yazmak, dosya yazmak) cihazının imzası olmadan çalışır; yani hub'ı ele geçiren biri de bunları gönderebilir. Pencereden bir klasörde ajan başlatmak her zaman imzalıdır. İmza istemek için { $detail } dosyasına şu satırı ekle: signed_commands = agent.start, agent.stop, agent.prompt, task.dispatch, terminal.input, files.write
+doctor-signed-commands-unparseable = { $detail } dosyasındaki bir signed_commands satırı okunamıyor ("=" yok ya da ardından virgülle ayrılmış komut adları gelmiyor); bu yüzden bu makine hub üzerinden gelen ve bir şeyi değiştiren her komut için (ajan başlatmak ya da durdurmak, terminaline yazmak, dosya yazmak) izin istiyor. Satırı "signed_commands =" ve ardından virgülle ayrılmış, imzalanacak komutlar olarak yaz ya da sil.
 doctor-typing-asks = Hub üzerinden bu makinenin terminal ajanlarına yazmak her seferinde güvenilen bir cihazın iznini ister ("agora node typing free" bunu kapatır).
 doctor-typing-team-asks = Hub üzerinden bu makinenin terminal ajanlarına yazmak her seferinde sorar ve buradaki bir cihaz belirli projelerle sınırlı oldukça öyle kalır.
 doctor-typing-never-asks = Hub üzerinden bu makinenin terminal ajanlarına yazmak hiç sormaz; yani hub'ı ele geçiren biri de onlara yazabilir, buradaki herhangi bir ajana görev verebilir ve mesaj gönderebilir. Yeniden sorması için: agora node typing ask
@@ -442,7 +443,10 @@ cli-typing-team-asks = Hub üzerinden bu makinenin terminal ajanlarına yazmak h
 cli-typing-applies = Node bunu birkaç saniye içinde, yeniden başlatmadan uygular.
 cli-typing-team-refused = Bu makinede yazmak sormaya devam eder: buradaki bir cihaz belirli projelerle sınırlı, kimsenin imzalamadığı bir yazma ise onlara bağlanacak bir cihaz adlandırmaz.
 cli-typing-covered = { $file } dosyasındaki signed_commands satırında { $pattern } var; bu, yazmayı ve başka komutları da kapsar, bu yüzden yalnızca yazma kapatılamaz. O satırdaki { $pattern } yerine imza istediğin komutları yaz, sonra bunu yeniden çalıştır.
-cli-typing-unreadable = { $file } politika dosyası okunamıyor, bu yüzden olduğu gibi bırakıldı.
+cli-typing-unreadable = { $file } politika dosyası okunamıyor, bu yüzden olduğu gibi bırakıldı. Okunamadığı sürece node, bir şeyi değiştiren her komut için izin ister.
+cli-typing-unread-line = Hub üzerinden bu makinedeki terminal ajanlarına yazmak her seferinde izin ister; bir şeyi değiştiren diğer her şey de öyle: politika dosyasındaki bir signed_commands satırı okunamıyor ("=" yok ya da ardından virgülle ayrılmış komut adları gelmiyor). Yeniden seçmek için o satırı düzelt.
+cli-typing-unread-refused = Yazma tek başına kapatılamaz: { $file } dosyasındaki bir signed_commands satırı okunamıyor ("=" yok ya da ardından virgülle ayrılmış komut adları gelmiyor), bu yüzden node bir şeyi değiştiren her şey için izin istiyor. O satırı düzelt ya da sil, sonra bunu yeniden çalıştır.
+cli-typing-not-own = { $file } politika dosyası bir bağlantı, ikinci bir adı var ya da başka bir kullanıcıya ait; bu yüzden olduğu gibi bırakıldı. Bunu node'un çalıştığı kullanıcı olarak çalıştır; politika dosyası da o kullanıcının düz bir dosyası olsun.
 cli-typing-failed = { $file } politika dosyası yazılamadı: { $reason }
 cli-hub-device-forgotten = { $id } cihazı artık listelenmiyor. Makineler onu reddetmeye devam eder.
 cli-hub-device-not-forgotten = { $id } bu hub'da kaldırılmış bir cihaz değil; yalnızca kaldırılmış cihazlar unutulabilir.

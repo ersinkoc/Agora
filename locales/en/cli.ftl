@@ -279,6 +279,7 @@ doctor-policy-changed = The policy file { $detail } changed after this node star
 doctor-signed-commands = Commands sent to this machine through the hub need a signature from one of your trusted devices: { $detail }.
 doctor-signed-commands-team = Some devices are limited to certain projects, so every command sent through the hub that changes something needs a signature from a trusted device: { $detail }.
 doctor-signed-commands-none = Commands sent to this machine through the hub (stop an agent, type into its terminal, write a file) run without a signature from your device, so whoever controls the hub could send them. Starting an agent in a folder from the window is always signed. To require a signature, add this line to { $detail }: signed_commands = agent.start, agent.stop, agent.prompt, task.dispatch, terminal.input, files.write
+doctor-signed-commands-unparseable = A signed_commands line in { $detail } cannot be read (it has no "=", or what follows is not command names separated by commas), so this machine asks for a grant for every command routed through the hub that changes something (start or stop an agent, type into its terminal, write a file). Write it as "signed_commands =" followed by the commands to sign, separated by commas, or remove it.
 doctor-typing-asks = Typing into this machine's terminal agents through the hub asks each time for a grant from a trusted device ("agora node typing free" turns that off).
 doctor-typing-team-asks = Typing into this machine's terminal agents through the hub asks each time, and stays so while a device here is limited to some projects.
 doctor-typing-never-asks = Typing into this machine's terminal agents through the hub never asks, so whoever controls the hub can type into them, give any agent here a task and send any agent here a message. To ask again: agora node typing ask
@@ -475,7 +476,10 @@ cli-typing-team-asks = Typing into this machine's terminal agents through the hu
 cli-typing-applies = The node applies this within a few seconds, with no restart.
 cli-typing-team-refused = Typing stays asking on this machine: a device here is limited to some projects, and typing that nobody signed names no device to hold to them.
 cli-typing-covered = The signed_commands line in { $file } has { $pattern }, which covers typing and other commands, so typing cannot be turned off alone. Replace { $pattern } in that line with the commands you want signed, then run this again.
-cli-typing-unreadable = The policy file { $file } cannot be read, so it was left as it is.
+cli-typing-unreadable = The policy file { $file } cannot be read, so it was left as it is. While it cannot be read, the node asks for a grant for every command that changes something.
+cli-typing-unread-line = Typing into this machine's terminal agents through the hub asks each time, as does everything else that changes something: a signed_commands line in the policy file cannot be read (it has no "=", or what follows is not command names separated by commas). Fix that line to choose again.
+cli-typing-unread-refused = Typing cannot be turned off alone: a signed_commands line in { $file } cannot be read (it has no "=", or what follows is not command names separated by commas), so the node asks for a grant for everything that changes something. Fix or remove that line, then run this again.
+cli-typing-not-own = The policy file { $file } is a link, has a second name or belongs to another user, so it was left as it is. Run this as the user the node runs as, with the policy file a plain file of that user's.
 cli-typing-failed = The policy file { $file } could not be written: { $reason }
 cli-hub-device-forgotten = Device { $id } is no longer listed. Machines keep refusing it.
 cli-hub-device-not-forgotten = Device { $id } is not a removed device on this hub; only removed devices can be forgotten.

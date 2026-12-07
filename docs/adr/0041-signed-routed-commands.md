@@ -172,9 +172,16 @@ there, until it is turned back on.
   ended) or the node re-reads that line when the control socket changes it; the second is better and small. Built (t-3740): the node
   reads the policy file again every 2 s and takes its `signed_commands` line when it changed, one log line a change: a change that
   gates more at once, one that ungates anything only when the same text is read twice in a row (fail-closed: a file seen half written
-  never ungates); a file it cannot read keeps the set in force. `free` takes out only the exact members of the class; a pattern that covers one and more (`terminal.*`,
+  never ungates); a file it cannot read gates everything that changes something at once (below). `free` takes out only the exact members of the class; a pattern that covers one and more (`terminal.*`,
   `agent.*`, `task.*`, `*`) is refused by name, and on a machine with limited devices the node keeps typing gated whatever the line
-  says.
+  says. A policy file the node cannot read at its start, or a `signed_commands` line without `=` or with a value that is not a list
+  of command names (a piece other than `*` or `[a-z0-9_.-]+` with an optional trailing `*`), may have meant any set, so the node
+  gates every command that changes something (`SignedCommands::team_default`, the ADR-0049 set) as it takes the stricter reading of
+  every key it cannot read; it logs the reason code once, `agora node typing status` and `agora doctor` say it, and `free` is refused
+  until the line is fixed. A file that stops being readable while the node runs is read the same way: the node gates that set beside
+  the one in force at once, and a readable text that gates less applies only when it is read twice in a row (agent-191, 2026-12-07:
+  tightening is always safe; the cost is a few extra asks while a file is rewritten). `free` and `ask` write only over a plain file of
+  the user's with one name (`check_own_file`).
 
 **Option B: a longer standing grant per device and agent** (for example "until this device locks" or 7 days).
 - "Until the device locks" is not something the node can see. Ending the grant then rests on the window sending `GrantRevoke` through

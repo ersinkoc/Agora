@@ -2407,3 +2407,58 @@ fn typing_asks_or_never_asks_on_this_machine_with_no_restart() {
     let (code, _, err) = cli(&s, &["node", "typing", "sometimes", "--data", d]);
     assert_eq!(code, 2, "{err}");
 }
+
+/// The step after t-3740: `agora node typing` says why typing asks when the policy's `signed_commands` line cannot be read (the node then
+/// gates everything that changes something) and refuses `free` until the line is fixed; a policy file it cannot read is left as it is,
+/// saying what the node does meanwhile; and a policy file with a second name is never written through (agora-ac's N3). Each refusal
+/// leaves the file byte for byte.
+#[test]
+fn typing_says_why_it_asks_and_leaves_a_policy_it_must_not_write() {
+    let s = setup("typing-unread");
+    let data = s.home.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let policy = data.join("policy");
+    let d = data.to_str().unwrap();
+
+    let broken = "mesh.remote = true\nsigned_commands terminal.input\n";
+    std::fs::write(&policy, broken).unwrap();
+    let (code, out, err) = cli(&s, &["node", "typing", "status", "--data", d]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("cannot be read"), "{out}");
+    assert!(out.contains("everything"), "{out}");
+    let (code, _, err) = cli(&s, &["node", "typing", "free", "--data", d]);
+    assert_eq!(code, 1);
+    assert!(err.contains("cannot be read"), "{err}");
+    assert_eq!(std::fs::read_to_string(&policy).unwrap(), broken);
+    // A value the node cannot take (agora-ac's F1) is the same: spaces between the commands match nothing.
+    let spaced = "signed_commands = terminal.input files.write\n";
+    std::fs::write(&policy, spaced).unwrap();
+    let (code, out, err) = cli(&s, &["node", "typing", "status", "--data", d]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("cannot be read"), "{out}");
+    let (code, _, err) = cli(&s, &["node", "typing", "free", "--data", d]);
+    assert_eq!(code, 1);
+    assert!(err.contains("cannot be read"), "{err}");
+    assert_eq!(std::fs::read_to_string(&policy).unwrap(), spaced);
+
+    // A file the CLI cannot read (a folder in its place): left as it is, and the sentence says what the node does meanwhile.
+    std::fs::remove_file(&policy).unwrap();
+    std::fs::create_dir(&policy).unwrap();
+    let (code, _, err) = cli(&s, &["node", "typing", "status", "--data", d]);
+    assert_eq!(code, 1);
+    assert!(err.contains("cannot be read"), "{err}");
+    assert!(err.contains("every command"), "{err}");
+    std::fs::remove_dir(&policy).unwrap();
+
+    // N3: a policy file with a second name is not written through; both names keep their text.
+    let kept = "signed_commands = terminal.input\n";
+    let other = s.home.join("elsewhere");
+    std::fs::write(&other, kept).unwrap();
+    std::fs::hard_link(&other, &policy).unwrap();
+    let (code, _, err) = cli(&s, &["node", "typing", "free", "--data", d]);
+    assert_eq!(code, 1);
+    assert!(err.contains("second name"), "{err}");
+    assert_eq!(std::fs::read_to_string(&policy).unwrap(), kept);
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), kept);
+    let _ = std::fs::remove_dir_all(&s.home);
+}

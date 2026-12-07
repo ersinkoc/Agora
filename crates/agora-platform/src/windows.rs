@@ -195,6 +195,41 @@ fn open_private_held(held: &std::fs::File, path: &Path, append: bool) -> io::Res
     Ok(file)
 }
 
+/// See [`crate::check_own_file`]: the name is opened as itself (`FILE_FLAG_OPEN_REPARSE_POINT`) for its attributes and owner only, and
+/// checked through that handle.
+pub(crate) fn check_own_file(path: &Path) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, READ_CONTROL, SYNCHRONIZE,
+    };
+    let refuse = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a plain file with one name",
+        )
+    };
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if !meta.file_type().is_file() => return Err(refuse()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    }
+    let file = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let (links, reparse) = link_facts(&file)?;
+    if reparse || links > 1 || !file.metadata()?.is_file() {
+        return Err(refuse());
+    }
+    if !owned_by_this_user(&file)? {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+    Ok(())
+}
+
 /// Opens folder `dir` as itself (`FILE_FLAG_OPEN_REPARSE_POINT`) without sharing delete, so it can be neither renamed nor removed while
 /// the handle lives; `InvalidInput` when it is a link or junction, or not a folder.
 fn hold_dir(dir: &Path) -> io::Result<std::fs::File> {

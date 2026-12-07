@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A misspelled `signed_commands` key gates nothing** (agora-ac, N2 on the unreadable-policy step, 2026-12-07). `signed_command = …`,
+  `Signed_Commands = …` or `signed-commands = …` is only a line the node does not understand (it forbids skipping permissions), so
+  no command is gated, while the owner meant some to be. Any automatic reading of it is guesswork; `agora doctor` could name a
+  problems line that starts with `signed` as a likely typo of `signed_commands`.
 - **The hub's published node capabilities are at their documented cap of 16** (t-3205 S8b 2d, f603fbd3d; agent-191, 2026-12-06).
   `projection::PUBLISHED_CAPABILITIES` fails a const assert at a 17th word, and `agent.activity.v1` (ADR-0161) and
   `hub.auto_takeover.v1` are coming. Only `protocol.md` (ADR-0132's `NodeSnapshot.capabilities`, "at most 16") sets the number. Nothing
@@ -416,6 +420,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **Run `check_own_file`'s tests on Windows** (gmktec/agent-22, 2026-12-07; agent-191). `agora node typing ask|free` refuses a
+  policy file that is a link, has a second name or belongs to another user (`agora_platform::check_own_file`). The Windows half
+  (`symlink_metadata`, then an open with `FILE_FLAG_OPEN_REPARSE_POINT`, `link_facts`, `owned_by_this_user`) passes
+  `cargo clippy -p agora-platform --target x86_64-pc-windows-gnu --all-targets -D warnings`, but nothing has run it: WHITE was offline.
+  Run `cargo test -p agora-platform --test own_file` and `cargo test -p agora --test cli typing` on WHITE, and remove this line.
 - **A git the node bounds stops only `git.exe` on Windows** (white/agent-85, 2026-12-07, 0.3.58 pre-cut; agora-ac). On Windows,
   `git::bounded`'s deadline calls `agora_platform::kill_process_tree`, which there is only `child.kill()`: `own_process_group` and
   `try_wait_group` act on Unix alone. What git started (`git-remote-https`, a credential helper such as Git Credential Manager, `sh`,

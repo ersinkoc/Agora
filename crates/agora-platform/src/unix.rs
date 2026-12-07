@@ -1568,6 +1568,28 @@ pub(crate) fn open_private_at(
     Ok(file)
 }
 
+/// See [`crate::check_own_file`].
+pub(crate) fn check_own_file(path: &std::path::Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    // `lstat`: a link is looked at as itself.
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if !meta.file_type().is_file() || meta.nlink() > 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a plain file with one name",
+        ));
+    }
+    // SAFETY: plain call.
+    if meta.uid() != unsafe { libc::geteuid() } {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+    Ok(())
+}
+
 /// See [`crate::ensure_private_dir`]: the folder (created by the caller when missing) is opened as itself (`O_DIRECTORY|O_NOFOLLOW`),
 /// must be owned by this user, and is made 0700 through that descriptor when others could enter it.
 pub(crate) fn ensure_private_dir(dir: &std::path::Path) -> io::Result<()> {

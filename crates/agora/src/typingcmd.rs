@@ -42,6 +42,8 @@ fn say_state(say: &Say, text: &str) {
             Typing::Asks => key!("cli-typing-asks"),
             Typing::NeverAsks => key!("cli-typing-never-asks"),
             Typing::TeamAsks => key!("cli-typing-team-asks"),
+            // `text` was read, so only a line can be unreadable here.
+            Typing::UnreadAsks(_) => key!("cli-typing-unread-line"),
         },
         &[],
     );
@@ -49,7 +51,17 @@ fn say_state(say: &Say, text: &str) {
 
 /// Replaces the policy file with `text`: written beside it, flushed and renamed over it, so a full disk or an interruption leaves the
 /// old file whole.
+///
+/// agora-ac's N3: a file that is there must be a plain file of this user's with one name; a link, a second name or another user's file is
+/// left as it is.
 fn write(say: &Say, file: &Path, text: &str) -> Result<(), ExitCode> {
+    if agora_platform::check_own_file(file).is_err() {
+        say.err(
+            key!("cli-typing-not-own"),
+            &[("file", file.display().to_string().into())],
+        );
+        return Err(ExitCode::from(1));
+    }
     let _ = file.parent().map(std::fs::create_dir_all);
     agora_platform::write_private_durable(file, text.as_bytes()).map_err(|e| {
         say.err(
@@ -79,6 +91,13 @@ pub fn typing(say: &Say, o: &Opts) -> ExitCode {
         ["ask"] => typing::ask(&text),
         ["free"] => match typing::free(&text) {
             Ok(changed) => changed,
+            Err(Refusal::Unparseable) => {
+                say.err(
+                    key!("cli-typing-unread-refused"),
+                    &[("file", file.display().to_string().into())],
+                );
+                return ExitCode::from(1);
+            }
             Err(Refusal::TeamMode) => {
                 say.err(key!("cli-typing-team-refused"), &[]);
                 return ExitCode::from(1);

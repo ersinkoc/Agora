@@ -3634,6 +3634,26 @@ pub fn open_append_private(path: &std::path::Path) -> io::Result<std::fs::File> 
     }
 }
 
+/// Checks, before a caller replaces `path` with a new file renamed over it, that what is there now is a plain file of this user's with
+/// one name, or nothing at all (agora-ac's N3 on t-3740: `agora node typing` rewrites the node's policy file). `Ok` when nothing is
+/// there; `InvalidInput` for a link (Windows: any reparse point), a second name or anything that is not a plain file; `PermissionDenied`
+/// for a file another user owns. The name is looked at as itself, never through a link, and nothing about the file changes.
+pub fn check_own_file(path: &std::path::Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        unix::check_own_file(path)
+    }
+    #[cfg(windows)]
+    {
+        windows::check_own_file(path)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
 /// Refusals: `InvalidInput` for a link, a second name or not a plain file or folder; `PermissionDenied` for one another user owns.
 ///
 /// Opens (creating it) a lock file a process takes with `File::lock`, with every check of [`open_append_private`]: its folder opened as

@@ -602,6 +602,8 @@ fn now_ms() -> u64 {
 ///   an agent in a folder from the window is signed regardless (ADR-0052).
 ///   The detail spells out the effect class (ADR-0041 Amendment A): a line that gates any form of typing into a terminal agent gates
 ///   `terminal.input`, `agent.prompt` and `task.dispatch` alike, and all three are shown.
+/// - `signed-commands-unparseable` (a warning; detail: the policy file): a `signed_commands` line without `=`, or with a value that is
+///   not a list of command names, which makes the node gate every command that changes something until it is fixed.
 /// - `typing-asks`, `typing-team-asks` (a device limited to projects keeps it so) or `typing-never-asks` (a note): whether typing into a
 ///   terminal agent through the hub asks for a grant each time, as `agora node typing ask|free` set it (ADR-0041 Amendment B, A2); not
 ///   said when no command is gated at all.
@@ -634,11 +636,25 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
     } else {
         check("signed-commands", Status::Ok, signed.shown().join(", "))
     });
+    // The step after t-3740: a `signed_commands` line without `=` gates everything that changes something until it is fixed (an
+    // unreadable file is `policy-unreadable` already).
+    if policy.signed_unread == Some(crate::daemon::SignedUnread::Line) {
+        out.push(check(
+            "signed-commands-unparseable",
+            Status::Warn,
+            data_dir
+                .join(crate::daemon::POLICY_FILE)
+                .display()
+                .to_string(),
+        ));
+    }
     // ADR-0041 Amendment B, A2 (t-3740): whether typing into a terminal agent asks each time, as `agora node typing` set it. With nothing
     // gated at all the line above already says so.
     if !signed.0.is_empty() {
         out.push(match crate::typing::typing_of(policy) {
-            crate::typing::Typing::Asks => check("typing-asks", Status::Ok, ""),
+            crate::typing::Typing::Asks | crate::typing::Typing::UnreadAsks(_) => {
+                check("typing-asks", Status::Ok, "")
+            }
             crate::typing::Typing::TeamAsks => check("typing-team-asks", Status::Ok, ""),
             crate::typing::Typing::NeverAsks => check("typing-never-asks", Status::Warn, ""),
         });
@@ -2489,6 +2505,34 @@ mod tests {
             [("typing-team-asks", Status::Ok)]
         );
         assert!(typing("typing-none", "mesh.remote = true\n").is_empty());
+        // The step after t-3740: a `signed_commands` line the node cannot read keeps typing asking (with everything that changes
+        // something), and its own warning names the file to fix.
+        assert_eq!(
+            typing("typing-unread", "signed_commands agent.start\n"),
+            [("typing-asks", Status::Ok)]
+        );
+        let c = authority_of(
+            "typing-unread-line",
+            "signed_commands agent.start\n",
+            &format!("laptop {}\n", key(1)),
+        );
+        let unread = c
+            .iter()
+            .find(|c| c.id == "signed-commands-unparseable")
+            .expect("the broken line is said");
+        assert_eq!(unread.status, Status::Warn);
+        assert!(unread.detail.ends_with("policy"), "{}", unread.detail);
+        // A value it cannot take (agora-ac's F1) is warned of the same way.
+        let c = authority_of(
+            "typing-unread-value",
+            "signed_commands = terminal.input; files.write\n",
+            &format!("laptop {}\n", key(1)),
+        );
+        assert!(
+            c.iter()
+                .any(|c| c.id == "signed-commands-unparseable" && c.status == Status::Warn),
+            "a value the node cannot take is said"
+        );
     }
 
     #[test]

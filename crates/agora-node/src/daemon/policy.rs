@@ -64,6 +64,10 @@ pub struct Policy {
     /// Lines of an existing policy file the node did not understand (`unreadable` when the file could not be read). Any of them sets
     /// `skip_permissions` to `forbid`: a typo (`skip_permission = forbid`) must never leave the default `allow` in place.
     pub problems: Vec<String>,
+    /// Why the node cannot read its `signed_commands` line, when it cannot: then it gates every command that changes something
+    /// ([`SignedCommands::team_default`](crate::grants::SignedCommands::team_default)), as it takes the stricter reading of every key
+    /// it cannot read (threat model T1).
+    pub signed_unread: Option<SignedUnread>,
     /// What happens to interrupted agents after the node starts (`resume`, `resume.kinds`, `resume.folders`; ADR-0060).
     pub resume: ResumePolicy,
     /// Whether the file browser and the review screen show secret files (`files.show_secret = true`; ADR-0080). Default: no. Only the
@@ -140,16 +144,27 @@ impl Policy {
     /// ones that need a signature. Empty: none is gated.
     /// With a device limited to projects, typing into a terminal agent (`grants::TERMINAL_INPUT`) stays gated even when the line
     /// leaves it out (ADR-0041 Amendment B, A2): an unsigned command carries no device the node could hold to its projects.
+    ///
+    /// A `signed_commands` line the node cannot read ([`Self::signed_unread`]) adds every command that changes something to what a
+    /// readable line names: a line it cannot read may have meant any set, and a typo never widens.
     pub fn effective_signed_commands(&self) -> crate::grants::SignedCommands {
-        if self.device_projects.is_empty() {
-            return self.signed_commands.clone();
-        }
-        if self.signed_commands.0.is_empty() {
-            return crate::grants::SignedCommands::team_default();
-        }
-        let mut signed = self.signed_commands.clone();
-        if !signed.requires_as(crate::grants::TERMINAL_INPUT[0], true) {
-            signed.0.push(crate::grants::TERMINAL_INPUT[0].to_string());
+        let mut signed = if self.device_projects.is_empty() {
+            self.signed_commands.clone()
+        } else if self.signed_commands.0.is_empty() {
+            crate::grants::SignedCommands::team_default()
+        } else {
+            let mut signed = self.signed_commands.clone();
+            if !signed.requires_as(crate::grants::TERMINAL_INPUT[0], true) {
+                signed.0.push(crate::grants::TERMINAL_INPUT[0].to_string());
+            }
+            signed
+        };
+        if self.signed_unread.is_some() {
+            for command in crate::grants::SignedCommands::team_default().0 {
+                if !signed.0.contains(&command) {
+                    signed.0.push(command);
+                }
+            }
         }
         signed
     }
@@ -179,6 +194,7 @@ impl Default for Policy {
             credentials: std::collections::BTreeMap::new(),
             credentials_malformed: Vec::new(),
             problems: Vec::new(),
+            signed_unread: None,
             registry: crate::manifests::RegistryPolicy::default(),
             install_off: false,
             self_report: true,
@@ -260,6 +276,35 @@ pub enum UpdateAuto {
     Preview,
 }
 
+/// Why the node cannot read the `signed_commands` line of its policy ([`Policy::signed_unread`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignedUnread {
+    /// The policy file is there and cannot be read.
+    File,
+    /// A `signed_commands` line the node cannot parse: it has no `=`, or a piece of its value is not a command name or pattern.
+    Line,
+}
+
+impl SignedUnread {
+    /// The reason code the node logs at its start.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::File => "policy.unreadable",
+            Self::Line => "policy.signed_commands_unparseable",
+        }
+    }
+}
+
+/// Whether `piece` of a `signed_commands` value is a command name or pattern: `*`, or `[a-z0-9_.-]+` with an optional trailing `*`.
+fn signed_pattern(piece: &str) -> bool {
+    let name = piece.strip_suffix('*').unwrap_or(piece);
+    piece == "*"
+        || (!name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b)))
+}
+
 pub fn read_policy(path: &std::path::Path) -> Policy {
     let mut p = Policy::default();
     let text = match std::fs::read_to_string(path) {
@@ -286,6 +331,8 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             p.preview_ports.deny_all = true;
             // ...and may confine any agent (ADR-0047 decision 1, maintainer 2026-11-30): no agent starts, rather than one unconfined.
             p.sandbox = crate::sandbox::Sandboxes::unreadable();
+            // ...and may list commands that need a grant (ADR-0041): every one that changes something does.
+            p.signed_unread = Some(SignedUnread::File);
             return p;
         }
     };
@@ -302,6 +349,15 @@ pub fn policy_of(text: &str) -> Policy {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
     {
         let Some((k, v)) = line.split_once('=') else {
+            // A `signed_commands` line without `=` (`signed_commands terminal.input`, `signed_commands: files.write`): it may have meant
+            // any set, so the node gates everything that changes something (a value it cannot take is the same, below).
+            if line
+                .split(|c: char| c.is_whitespace() || c == ':')
+                .next()
+                .is_some_and(|key| key == "signed_commands")
+            {
+                p.signed_unread = Some(SignedUnread::Line);
+            }
             p.problems.push(line.chars().take(80).collect());
             continue;
         };
@@ -475,13 +531,19 @@ pub fn policy_of(text: &str) -> Policy {
                     None => p.problems.push(line.chars().take(80).collect()),
                 },
                 "signed_commands" => {
-                    p.signed_commands = crate::grants::SignedCommands(
-                        v.split(',')
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_string)
-                            .collect(),
-                    );
+                    let pieces: Vec<String> = v
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                    // A piece that is not a command name or pattern (`terminal.input files.write`, `terminal.input; files.write`,
+                    // `= terminal.input` from `==`) matches nothing, and the owner meant to gate something: the node cannot read the
+                    // line, as one without `=` (agora-ac's F1 on the step after t-3740).
+                    if !pieces.iter().all(|piece| signed_pattern(piece)) {
+                        p.signed_unread = Some(SignedUnread::Line);
+                    }
+                    p.signed_commands = crate::grants::SignedCommands(pieces);
                 }
                 key if key
                     .strip_prefix("device.")
@@ -712,4 +774,101 @@ pub enum LeaderGive {
     Off,
     SameMachine,
     OtherMachines,
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // unwrap is allowed in tests
+mod signed_unread_tests {
+    use super::{policy_of, read_policy, SignedUnread};
+    use crate::grants::SignedCommands;
+
+    fn gates_everything_that_changes_something(signed: &SignedCommands) -> bool {
+        SignedCommands::team_default()
+            .0
+            .iter()
+            .all(|c| signed.requires_as(c, false))
+    }
+
+    /// The step after t-3740: a policy file the node cannot read may hold a `signed_commands` line, so the node takes the stricter
+    /// reading, as it does for every other key it cannot read (threat model T1/T49): every command that changes something needs a grant.
+    #[test]
+    fn an_unreadable_policy_file_gates_every_command_that_changes_something() {
+        let dir = std::env::temp_dir().join(format!("agora-unread-policy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // A folder where the file should be: it exists and cannot be read as text.
+        std::fs::create_dir_all(dir.join("policy")).unwrap();
+        let p = read_policy(&dir.join("policy"));
+        assert_eq!(p.signed_unread, Some(SignedUnread::File));
+        assert_eq!(
+            p.effective_signed_commands(),
+            SignedCommands::team_default()
+        );
+        // A missing file is the owner's choice of no line, not a file the node could not read.
+        let absent = read_policy(&dir.join("absent"));
+        assert_eq!(absent.signed_unread, None);
+        assert!(absent.effective_signed_commands().0.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A `signed_commands` line the parser cannot take (no `=`, or a piece of its value that is not a command name or pattern) may have
+    /// meant any set, so the node gates everything that changes something, together with what a readable line names. A typo never
+    /// widens. Other lines it does not understand change nothing here.
+    #[test]
+    fn a_signed_commands_line_the_parser_cannot_take_gates_every_command_that_changes_something() {
+        for text in [
+            "signed_commands terminal.input\n",
+            "signed_commands: files.write\n",
+            "  signed_commands\n",
+        ] {
+            let p = policy_of(text);
+            assert_eq!(p.signed_unread, Some(SignedUnread::Line), "{text}");
+            assert!(
+                gates_everything_that_changes_something(&p.effective_signed_commands()),
+                "{text}"
+            );
+        }
+        // A value the parser cannot take (agora-ac's F1): spaces or `;` between commands, or `==`, match nothing, and the owner meant
+        // to gate something.
+        for text in [
+            "signed_commands = terminal.input files.write\n",
+            "signed_commands = terminal.input; files.write\n",
+            "signed_commands == terminal.input\n",
+            "signed_commands = Terminal.Input\n",
+            "signed_commands = terminal.input, files.write*x\n",
+        ] {
+            let p = policy_of(text);
+            assert_eq!(p.signed_unread, Some(SignedUnread::Line), "{text}");
+            assert!(
+                gates_everything_that_changes_something(&p.effective_signed_commands()),
+                "{text}"
+            );
+        }
+        // With a readable line beside it: both, nothing dropped.
+        let both = policy_of("signed_commands = config.set\nsigned_commands agent.start\n");
+        let signed = both.effective_signed_commands();
+        assert!(signed.requires_as("config.set", false));
+        assert!(gates_everything_that_changes_something(&signed));
+        for text in [
+            "signed_commands = terminal.input\n",
+            "signed_commands = terminal.input, files.write\n",
+            "signed_commands = agent.start,terminal.*, ,files.write,\n",
+            "signed_commands = *\n",
+            "signed_commands = agent.set_mode, worktree-x.y2\n",
+            "signed_commands =\n",
+            "# signed_commands terminal.input\n",
+            "signed_commandsx terminal.input\n",
+            "mesh.remote true\n",
+        ] {
+            assert_eq!(policy_of(text).signed_unread, None, "{text}");
+        }
+        assert_eq!(
+            SignedUnread::File.code(),
+            "policy.unreadable",
+            "the reason code the node logs"
+        );
+        assert_eq!(
+            SignedUnread::Line.code(),
+            "policy.signed_commands_unparseable"
+        );
+    }
 }

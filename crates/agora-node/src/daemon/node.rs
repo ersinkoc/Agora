@@ -384,6 +384,15 @@ impl Node {
         approvals.set_device_trust(Arc::clone(&devices));
         let policy_now = read_policy(&cfg.data_dir.join(POLICY_FILE));
         let signed = policy_now.effective_signed_commands();
+        // The step after t-3740: a `signed_commands` line the node cannot read gates everything that changes something; said once here
+        // with its reason code (`agora node typing status` and `agora doctor` say it in words).
+        if let Some(unread) = policy_now.signed_unread {
+            crate::log_line!(
+                "policy: signed_commands cannot be read ({}), gated now: [{}]",
+                unread.code(),
+                signed.shown().join(", ")
+            );
+        }
         devices.set_policy_limits(policy_now.device_projects.clone());
         let limits = Arc::new(crate::limits::DeviceLimits::new(policy_now.device_projects));
         // ADR-0061: a device endorsed by a limited device is limited the same way (kept in the trusted-devices file).

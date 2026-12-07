@@ -1252,8 +1252,9 @@ impl Grants {
     /// gated. Returns the new set when the commands gated changed.
     /// Fail-closed (agora-ac's F1): a set that gates everything the one in force does (it lists every pattern of it) applies at once; one
     /// that ungates anything applies only when the same text comes back at the next read, so a file seen half written (an editor that
-    /// truncates and then writes, a write cut short) never ungates. A file that cannot be read keeps the set in force: it may still say
-    /// what it said; a missing one reads as an empty file, which gates nothing once it is seen twice, as at the node's start without one.
+    /// truncates and then writes, a write cut short) never ungates. A file that cannot be read gates everything that changes something
+    /// at once, beside the set in force ([`Self::policy_unreadable`]); a missing one reads as an empty file, which gates nothing once it
+    /// is seen twice, as at the node's start without one.
     /// Only `signed_commands` (and the device limits it is read with) is followed: a key the node reads only at its start must not be
     /// made part of [`crate::daemon::Policy::effective_signed_commands`] without being followed here too.
     pub fn follow_policy(&self) -> Option<SignedCommands> {
@@ -1261,7 +1262,7 @@ impl Grants {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(_) => return None,
+            Err(_) => return self.policy_unreadable(read),
         };
         let mut read = read.lock().unwrap_or_else(|e| e.into_inner());
         if read.applied.as_deref() == Some(text.as_str()) {
@@ -1277,6 +1278,27 @@ impl Grants {
         }
         read.applied = Some(text);
         read.pending = None;
+        if *policy == next {
+            return None;
+        }
+        policy.clone_from(&next);
+        Some(next)
+    }
+
+    /// A followed policy file that cannot be read now may say anything, so the node takes the stricter reading, as at its start
+    /// ([`crate::daemon::SignedUnread::File`]; agent-191's call on agora-ac's N1): everything that changes something is gated at once,
+    /// beside the set in force. A readable text that gates less applies only when it is read twice in a row, as any that ungates.
+    fn policy_unreadable(&self, read: &Mutex<PolicyRead>) -> Option<SignedCommands> {
+        let mut read = read.lock().unwrap_or_else(|e| e.into_inner());
+        read.applied = None;
+        read.pending = None;
+        let mut policy = self.policy.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = policy.clone();
+        for command in SignedCommands::team_default().0 {
+            if !next.requires_as(&command, false) {
+                next.0.push(command);
+            }
+        }
         if *policy == next {
             return None;
         }
@@ -2083,8 +2105,8 @@ mod tests {
 
     /// ADR-0041 Amendment B, A2 (t-3740): the node follows its policy file's `signed_commands` line with no restart (`agora node typing
     /// free`, then `ask`). Fail-closed (agora-ac's F1): a set that gates more applies at the first read; one that ungates anything only
-    /// when the same text is read twice, so a file seen empty or half written once changes nothing. A file that cannot be read keeps
-    /// the set in force, and a missing one, seen twice, gates nothing.
+    /// when the same text is read twice, so a file seen empty or half written once changes nothing. A file that cannot be read gates
+    /// everything that changes something at once, beside the set in force, and a missing one, seen twice, gates nothing.
     #[test]
     fn the_signed_commands_line_is_followed_with_no_restart_and_ungates_only_on_a_second_equal_read(
     ) {
@@ -2119,12 +2141,36 @@ mod tests {
         assert_eq!(g.gate(&typing("a-1"), NOW), Ok(()));
         assert_eq!(g.gate(&prompt("a-1"), NOW), Ok(()));
         assert_eq!(g.follow_policy(), None, "nothing changed");
-        // Unreadable (a folder in its place): the set in force stays.
+        // Unreadable (a folder in its place): it may say anything, so everything that changes something is gated at once, beside
+        // the set in force (agent-191's call on agora-ac's N1), and once only: reading it unreadable again changes nothing.
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
-        assert_eq!(g.follow_policy(), None);
-        assert_eq!(g.policy(), SignedCommands(vec!["files.write".into()]));
+        assert_eq!(
+            g.follow_policy(),
+            Some({
+                let mut all = SignedCommands(vec!["files.write".into()]);
+                all.0.extend(
+                    SignedCommands::team_default()
+                        .0
+                        .into_iter()
+                        .filter(|c| c != "files.write"),
+                );
+                all
+            })
+        );
+        assert!(refused(g.gate(&typing("a-1"), NOW)));
+        assert_eq!(g.follow_policy(), None, "once");
+        // Readable again with the text it had: that gates less, so it waits for the second equal read.
         std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, &freed).unwrap();
+        assert_eq!(g.follow_policy(), None, "read once");
+        assert!(refused(g.gate(&typing("a-1"), NOW)));
+        assert_eq!(
+            g.follow_policy(),
+            Some(SignedCommands(vec!["files.write".into()]))
+        );
+        assert_eq!(g.gate(&typing("a-1"), NOW), Ok(()));
+        std::fs::remove_file(&file).unwrap();
         // `ask`: it gates more, so it applies at the first read.
         std::fs::write(&file, crate::typing::ask(&freed).unwrap()).unwrap();
         assert_eq!(
@@ -2142,6 +2188,18 @@ mod tests {
         assert!(refused(g.gate(&typing("a-1"), NOW)));
         assert_eq!(g.follow_policy(), Some(SignedCommands::default()));
         assert_eq!(g.gate(&typing("a-1"), NOW), Ok(()));
+        // The step after t-3740: a `signed_commands` line the parser cannot take gates everything that changes something; that gates
+        // more, so it applies at the first read, and fixing the line (which ungates) waits for the second.
+        std::fs::write(&file, "signed_commands terminal.input\n").unwrap();
+        assert_eq!(g.follow_policy(), Some(SignedCommands::team_default()));
+        assert!(refused(g.gate(&typing("a-1"), NOW)));
+        std::fs::write(&file, "signed_commands = files.write\n").unwrap();
+        assert_eq!(g.follow_policy(), None);
+        assert!(refused(g.gate(&typing("a-1"), NOW)));
+        assert_eq!(
+            g.follow_policy(),
+            Some(SignedCommands(vec!["files.write".into()]))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

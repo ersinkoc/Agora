@@ -10,8 +10,10 @@
 //!   keeps typing gated. A machine with a device limited to projects (ADR-0049) is refused: there typing stays gated.
 //! - `ask` adds `terminal.input` (which gates the whole class) unless typing is gated already, writing the line when there is none.
 //! - Every other line of the file is kept byte for byte. The line in force is the last `signed_commands` line, as the node reads it.
+//! - A `signed_commands` line without `=` makes the node gate everything that changes something ([`crate::daemon::SignedUnread`]):
+//!   typing asks, the state says why, and `free` is refused until the line is fixed.
 
-use crate::daemon::{policy_of, Policy};
+use crate::daemon::{policy_of, Policy, SignedUnread};
 use crate::grants::{matches, TERMINAL_INPUT};
 
 const KEY: &str = "signed_commands";
@@ -25,6 +27,9 @@ pub enum Typing {
     NeverAsks,
     /// Gated because a device here is limited to projects; `free` is refused.
     TeamAsks,
+    /// Gated, with everything that changes something, because the node cannot read the `signed_commands` line (the policy file, or a
+    /// line without `=` or with a value that is not a list of command names); `free` is refused until the line is fixed.
+    UnreadAsks(SignedUnread),
 }
 
 /// Why `free` leaves the file as it is.
@@ -34,11 +39,16 @@ pub enum Refusal {
     TeamMode,
     /// This pattern of the line covers a member of the class, and more than it.
     Covers(String),
+    /// The node cannot read a `signed_commands` line (no `=`, or a value that is not a list of command names): it gates everything
+    /// that changes something until the line is fixed.
+    Unparseable,
 }
 
 /// What `policy` makes of typing, as the node applies it.
 pub fn typing_of(policy: &Policy) -> Typing {
-    if !policy.device_projects.is_empty() {
+    if let Some(unread) = policy.signed_unread {
+        Typing::UnreadAsks(unread)
+    } else if !policy.device_projects.is_empty() {
         Typing::TeamAsks
     } else if policy
         .effective_signed_commands()
@@ -77,8 +87,10 @@ pub fn ask(text: &str) -> Option<String> {
 
 /// The policy `text` with typing no longer gated, or `None` when it is not gated already.
 pub fn free(text: &str) -> Result<Option<String>, Refusal> {
-    if typing_of(&policy_of(text)) == Typing::TeamAsks {
-        return Err(Refusal::TeamMode);
+    match typing_of(&policy_of(text)) {
+        Typing::UnreadAsks(_) => return Err(Refusal::Unparseable),
+        Typing::TeamAsks => return Err(Refusal::TeamMode),
+        Typing::Asks | Typing::NeverAsks => {}
     }
     let Some(line) = last_line(text) else {
         return Ok(None);
@@ -225,6 +237,34 @@ mod tests {
         );
         assert_eq!(typing(&freed), Typing::NeverAsks);
         assert!(policy_of(&freed).effective_signed_commands().0.is_empty());
+    }
+
+    /// The step after t-3740: a `signed_commands` line the node cannot read gates everything that changes something, typing included,
+    /// so typing asks, says why, and cannot be turned off alone: `free` is refused until the line is fixed, and `ask` has nothing to do.
+    #[test]
+    fn a_signed_commands_line_the_node_cannot_read_keeps_typing_asking_and_says_why() {
+        let text = "mesh.remote = true\nsigned_commands terminal.input\n";
+        assert_eq!(
+            typing(text),
+            Typing::UnreadAsks(crate::daemon::SignedUnread::Line)
+        );
+        assert_eq!(free(text), Err(Refusal::Unparseable));
+        assert_eq!(ask(text), None);
+        // A readable line that leaves typing out does not help while the broken one is there.
+        let both = "signed_commands = files.write\nsigned_commands: agent.start\n";
+        assert_eq!(
+            typing(both),
+            Typing::UnreadAsks(crate::daemon::SignedUnread::Line)
+        );
+        assert_eq!(free(both), Err(Refusal::Unparseable));
+        // A value it cannot take is the same (agora-ac's F1): spaces between the commands match nothing.
+        let spaced = "signed_commands = terminal.input files.write\n";
+        assert_eq!(
+            typing(spaced),
+            Typing::UnreadAsks(crate::daemon::SignedUnread::Line)
+        );
+        assert_eq!(free(spaced), Err(Refusal::Unparseable));
+        assert_eq!(ask(spaced), None);
     }
 
     #[test]
