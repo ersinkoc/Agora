@@ -12,7 +12,8 @@
 # the working tree has any change, untracked files included, unless LOCAL_CI_FORCE=1.
 #
 # Environment: PW_DIR names a folder with node_modules/playwright-core (browser steps); CHROME a Chromium (default: Playwright's);
-# CARGO_TARGET_DIR as usual. Logs go to .temp_files/local-ci/<step>.log (ignored by git).
+# CARGO_TARGET_DIR as usual (with PW_DIR, a target folder outside the clone is linked as <repo>/target, below). Logs go to
+# .temp_files/local-ci/<step>.log (ignored by git).
 # For the WebKit steps on Linux, use the same Playwright version as ci.yml and run
 # `"$PW_DIR/node_modules/.bin/playwright-core" install webkit` before local-ci. If WebKit then misses system libraries (`ldd` on
 # minibrowser-wpe/bin/MiniBrowser with LD_LIBRARY_PATH=its lib:sys/lib says "not found"), no sudo is needed: `apt-get download` their
@@ -28,6 +29,22 @@ if [ -n "$(git status --porcelain)" ] && [ "${LOCAL_CI_FORCE:-}" != 1 ]; then
   echo "local-ci: commit or move them, run it in a clone of its own, or set LOCAL_CI_FORCE=1 if this checkout is yours alone." >&2
   git status --short >&2
   exit 2
+fi
+# The browser scripts run <repo>/target/debug/agora and agora-fake-agent, wherever cargo built them. With CARGO_TARGET_DIR elsewhere
+# (a clone with a target folder of its own, as the shared machines are told to use), link <repo>/target to it, so the first browser
+# step does not stop at "spawn … ENOENT" after the whole run before it; a target folder already there that is not that one is refused
+# here, at the start.
+if [ -n "${PW_DIR:-}" ] && [ -n "${CARGO_TARGET_DIR:-}" ]; then
+  mkdir -p "$CARGO_TARGET_DIR" && target=$(cd "$CARGO_TARGET_DIR" && pwd -P) || exit 2
+  if [ "$(cd "$root/target" 2>/dev/null && pwd -P)" != "$target" ]; then
+    if [ -e "$root/target" ] || [ -L "$root/target" ]; then
+      echo "local-ci: CARGO_TARGET_DIR is $target, but the browser scripts read $root/target, which is another folder." >&2
+      echo "local-ci: move $root/target away (it is then linked to CARGO_TARGET_DIR), or unset CARGO_TARGET_DIR." >&2
+      exit 2
+    fi
+    ln -s "$target" "$root/target" || exit 2
+    echo "local-ci: linked $root/target to $target for the browser scripts"
+  fi
 fi
 logs="$root/.temp_files/local-ci"
 mkdir -p "$logs"

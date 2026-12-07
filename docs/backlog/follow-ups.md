@@ -383,11 +383,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   call's title or a plan step, never a screen), cut for secrets as chat items are and rate-limited, would need a new message or
   snapshot field: proposed as [ADR-0161](../adr/0161-an-agent-says-in-one-line-what-it-is-doing.md).
 
-- **`scripts/local-ci.sh`'s browser steps fail when `CARGO_TARGET_DIR` points outside the repository** (agent-199, 2026-12-07,
-  local-ci for 0.3.58). Its `browser-build` builds `agora` and `agora-fake-agent` into `$CARGO_TARGET_DIR`, but the e2e scripts read
-  `<repo>/target/debug/agora` (`e2e-browser.mjs` stops at once with `spawn … ENOENT`). A clone run with its own target, as the shared
-  machines are told to do, goes red at its first browser step. Worked around by linking `<repo>/target` to the target folder. The fix
-  makes local-ci link (or refuse) when `CARGO_TARGET_DIR` is not `<repo>/target`, or passes the binary's path to the scripts.
 - **Confined-start tests fail in a checkout under `/tmp`** (gmktec, 2026-12-07, agent-22, t-3669's gates). A `git archive` export under
   `/tmp/claude-1000/…` with its own `CARGO_TARGET_DIR` there fails every test that starts a confined agent, the same on a clean export
   of origin/main: `SandboxRefused(…, "worktree", "protected_path_reachable")` or `"control_token_reachable"`, or
