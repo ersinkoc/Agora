@@ -118,14 +118,19 @@ async function windowAs(role: agora.v1.PersonRole, hash = '#/') {
     if (role !== UNSPECIFIED) s.deliver(STREAM_CONTROL, CONTROL_KIND.WELCOME, v1.Welcome.encode({ chosenGeneration: 1, personRole: role }).finish());
     s.deliver(STREAM_EVENTS, EVENT_KIND.SNAPSHOT, v1.Snapshot.encode(fleet()).finish());
   });
-  await tick(3);
+  await settle();
 }
 
-const tick = async (n: number) => { for (let i = 0; i < n; i++) await act(async () => { await new Promise((r) => setTimeout(r, 100)); }); };
-/** Waits (up to 5 s, in steps the window can draw in) until `check` holds: the device key, the device list and the lazy parts come late. */
+/** Lets the window draw what it has: the stand-in hub's queued answers, effects, and the timers they start at once. A few rounds of the
+ * event loop, never a fixed wait: what comes late (the device key, the device list, the lazy parts) is waited for by `until`. */
+const settle = async (rounds = 3) => { for (let i = 0; i < rounds; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+/** Waits until `check` holds, in short steps the window can draw in, for up to 4 s: the device key, the device list and the lazy parts
+ * come late. It returns as soon as `check` holds, so a test spends only the time the window needs (t-3855: fixed 100 ms waits made each
+ * test sleep about a second, and at high load the suite ran out of its 5 s). */
 async function until(check: () => void) {
-  for (let i = 0; i < 50; i++) {
-    try { check(); return; } catch { await tick(1); }
+  const end = Date.now() + 4000;
+  while (Date.now() < end) {
+    try { check(); return; } catch { await act(async () => { await new Promise((r) => setTimeout(r, 10)); }); }
   }
   check();
 }
@@ -149,7 +154,7 @@ const answers = (within: ParentNode | null) => buttons(within).filter((b) => ANS
 const click = async (el: Element | null) => {
   if (!el) throw new Error('nothing to click');
   await act(async () => { (el as HTMLElement).click(); });
-  await tick(2);
+  await settle();
 };
 
 describe('a viewer\'s window shows each request with no answers (ADR-0106, #1140)', () => {
