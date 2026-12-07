@@ -387,7 +387,8 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const candidates = act ? teamCandidates(source?.agents ?? [], target, source?.online ?? new Set())
     .filter((c) => ask === 'leader' ? c.agent.id !== leader?.agent?.id || JSON.stringify(c.identity) !== JSON.stringify(leader.member.identity) : !held.has(JSON.stringify(c.identity))) : [];
   const leaderName = leader ? (leader.agent ? visible(leader.agent.name) : visible(leader.member.identity.agent)) : undefined;
-  return <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4" data-project-team={board.projectId}>
+  // `data-team-version`: the team's version this window holds, which a change it sends expects (e2e-team waits for the writer's).
+  return <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4" data-project-team={board.projectId} data-team-version={team?.version ?? ''}>
     <p className="m-0 text-xs text-muted">{t('team-intro')}</p>
     {team?.stale && <Callout icon="warn" title={t('team-stale-title')}>{t('team-stale-line')}</Callout>}
     {error && !ask && !allowing && <Callout tone="danger" icon="warn" title={t('team-refused-title')} alert>{t(error)}</Callout>}

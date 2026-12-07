@@ -343,6 +343,13 @@ try {
   await dialog.waitFor();
   await dialog.locator(`[data-team-candidate="desk/${a}"]`).click();
   check(flat(await dialog.locator('[data-team-confirm]').innerText()).includes('keeps no role'), 'the confirmation says the old leader keeps no role');
+  // The window says "Leader not running" from the agent's own end, which can come before the board writer's sweep that unbinds the
+  // ended run (one version more): a change sent from the older version is refused as "changed first" (seen in shell runs). So wait for
+  // the sweep (the CLI shows D "not_bound"), then for the window to hold that version (the Team view's `data-team-version`).
+  const swept = await showUntil((x) => x.rows[0]?.agent === `desk/${d}` && x.rows[0]?.binding === 'not_bound');
+  check(!!swept, `the board writer unbinds the ended run of D (${JSON.stringify(show().rows[0])})`);
+  const caughtUp = await until('window version', async () => (await box.getAttribute('data-team-version')) === String(swept?.version));
+  check(!!caughtUp, `the window holds the writer's team version before the leader changes (${await box.getAttribute('data-team-version')} vs ${swept?.version})`);
   await dialog.getByRole('button', { name: 'Make leader' }).click();
   await dialog.waitFor({ state: 'detached' });
   s = await showUntil((x) => x.version > v0 && x.rows[0]?.agent === `desk/${a}`);

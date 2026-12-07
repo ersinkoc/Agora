@@ -58,6 +58,9 @@ describe('ADR-0155 Team tab', () => {
     const html = renderToStaticMarkup(<TeamContext.Provider value={source()}><ProjectTeam board={board} machines={[{ id: 'm2', name: 'beta' }]} /></TeamContext.Provider>);
     expect(html).toContain('data-team-member="m1/agent-1" data-team-state="not-running"');
     expect(html).toContain('Leader not running');
+    // The version this window holds, which its next change expects: a member shows "not running" from the agent's own end, which
+    // can come before the writer's statement that unbinds it (e2e-team waits for this version before it changes the leader).
+    expect(html).toContain('data-team-version="3"');
     expect(html).toContain('agent-2 on beta');
     expect(html).not.toMatch(/grant|binding|mesh/i);
     const empty = renderToStaticMarkup(<TeamContext.Provider value={source({ teams: new Map() })}><ProjectTeam board={board} machines={[]} /></TeamContext.Provider>);
