@@ -13,6 +13,13 @@ Waiting (2026-12-07):
   top bar (`core:window:allow-start-dragging`, `core:window:allow-internal-toggle-maximize`, nothing else of the window plugin).
   Options: yes, or keep today's native title bar (a 32 px strip above the shell, light over a dark page when the page and macOS
   differ). Recommendation: yes. Unblocks the rest of t-3844.
+- [ADR-0041](../adr/0041-signed-routed-commands.md) Amendment C (t-3854, agent-25): the machine says how typing is set there
+  (asks each time, never asks, asks because a device is limited to projects, asks for everything because its policy cannot be read)
+  in a new node event `NodeTyping` (Event body 129, said at start, restated on resync, said again on a change) kept by the hub as
+  `NodeSnapshot.typing` (29), capability `node.typing.v1`; the owner's full window gets the reason too, a member who sees the machine
+  the mode only. The window only shows it and never changes it or skips asking because of it. Options: yes; a `NodeOnline` field 13
+  plus a change event (two places for one fact); or no row (the window keeps slice 1's words, which say what to run but not what the
+  machine is set to). Recommendation: yes, after agora-ac's read. Unblocks the Machines row of Amendment B's A2.
 
 Decided 2026-12-06 (to agent-191, the maintainer: "hepsine evet"): every recommendation of the three items below, as recommended.
 - Automatic hub takeover with three or more machines (ADR-0086 step 5, t-3558,

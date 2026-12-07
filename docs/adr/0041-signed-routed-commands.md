@@ -222,3 +222,66 @@ is out of the hub's reach (ADR-0097's record, reopened), and then accept only su
 **Cost.** C: window work only (t-3728). A2: one CLI command that rewrites the policy file (not the control socket, t-3740), the
 node re-reading `signed_commands` when it changes (or a restart), a doctor line, the window's state row and its text, tests (the command toggles the class; refused with
 limited devices; a routed typing command passes after "free" and needs a grant after "ask"; nothing reaches it through the hub).
+
+## Amendment C. The window shows how typing is set on each machine
+
+Status: Proposed (agent-25 for agent-191, card t-3854; agora-ac reads it before the maintainer). A schema step: nothing here is built
+until the maintainer's explicit OK.
+Date: 2026-12-07
+
+**The gap.** Amendment B's A2 says the window shows each machine's state ("Typing on this machine: asks each time / never asks") and,
+for "never asks", what to run there. The node knows the state (`agora_node::typing::typing_of`: asks, never asks, asks because a device
+is limited to projects, asks for everything because the `signed_commands` line cannot be read), but it tells no one: no event or
+snapshot field carries it, and `NodePolicyGet` (commands.proto 70) is named but never answered. So today the window learns "asks" only
+from an `approval.grant_required` refusal and never learns "never asks". Slice 1 of t-3854 (window only, no schema) offers "Never ask
+on this machine…" with the command to run there, and words the team-mode case as a condition; the row of each machine's state waits
+for this amendment.
+
+**Decision (proposed).**
+1. *One node event, said like `NodeTrustedDevices`.* A new `NodeTyping` event (Event body 129, producer the node, so it carries no node
+   id one machine could set for another): `mode` (enum `NodeTypingMode`: `UNSPECIFIED` 0, `ASKS` 1, `FREE` 2, `TEAM` 3, `UNREAD` 4) and
+   `reason` (the reason code of `UNREAD`: `policy.unreadable` or `policy.signed_commands_unparseable`; empty for every other mode).
+   The node says it at its start, restates the last one on every resync (as it does the trusted devices, so one lost with the rest is
+   not wrong until the next change), and says it again when the mode it applies changes: on the 2 s policy read, after the change has
+   taken effect (a change that ungates is said only once it applies, read twice in a row; one that gates at once). It reports what the
+   node enforces, never the file's text, a path or a pattern.
+2. *Why not `NodeOnline` field 13.* The mode changes while the node runs (`agora node typing free|ask`), so a change event is needed
+   anyway; one event that is also restated covers the start, and `NodeOnline` stays what it is.
+3. *The hub keeps the latest per machine.* `NodeSnapshot.typing` (field 29, message `NodeTyping`), from the newest `NodeTyping` of that
+   node; absent: not known (an older node, or none yet). A machine that goes offline keeps its last report, shown as last known.
+4. *Who receives it.* The owner's full window: the event and the snapshot field whole. Any other window that sees the machine (a
+   member's or a scoped device's, `Scope::node_visible`: it hosts a granted project): the `mode` only, `reason` cleared, since a
+   member's bar needs to know whether it will ask, not why the owner's file cannot be read. No window that does not see the machine
+   gets either.
+5. *Capability.* The node publishes `node.typing.v1` on its link; the window shows the row only for a machine whose link has it
+   (`NodeSnapshot.capabilities`), and slice 1's words for any other (an older node, or one that has not said it yet).
+6. *The window only shows it.* The row reads "Typing: asks each time", "never asks", "asks: a device here is limited to projects" or
+   "asks for everything: the machine's policy cannot be read", with the command to run on that machine (`agora node typing free`,
+   `ask`, `status`) to change or check it. The window never changes the mode, never skips asking because a report says "never asks",
+   and still learns that a grant is needed only from the node's `approval.grant_required` refusal.
+
+**Field numbers, checked free on main at fda4366a4.** Event body: the highest taken is 127 (`TaskCheckpointChanged`); 128 is named
+for `PersonMessagePosted` by the [team chat composer supplement](../reviews/2026-12-07-team-chat-composer-schema-supplement.md)
+(t-3741), so this takes 129. `NodeSnapshot`: the highest is 28 (`missing_projects`), so 29. No other supplement in `docs/reviews/`
+names either message. The numbers are checked again on the tree the schema step lands on.
+
+**Threat note.**
+- *T1 and the invariant.* Nothing here changes what any command needs: the event is a report, the gate stays the node's own line, the
+  mode is changed only by the owner's hand on the machine (Amendment B, A2), and no routed command reads or writes it.
+- *A compromised hub lies about it.* It can drop the report, hold an old one or forge one for the windows it serves. The worst is a
+  row that says "asks each time" on a machine whose owner freed it, or the reverse; the window's behaviour does not follow the row
+  (decision 6), so a forged "never asks" skips no grant and a forged "asks" blocks nothing the node lets through. A hub that can type
+  into a freed machine could already do so before this amendment. The machine's own `agora node typing status` and `agora doctor` stay
+  the authority, and the row's words say "this machine reports".
+- *Another machine lies about it.* The event has no node id: the hub records it under the link's own node, so a machine reports only
+  itself.
+- *What a member learns.* A member who sees a machine learns whether typing there asks. On a machine with a device limited to projects
+  it always reads `TEAM`, since such a node keeps typing gated whatever the line says; elsewhere a member whose typing passes without
+  a grant learns the same at the first key today. The reason code, which describes the owner's policy file, is the owner's alone.
+- *T55.* No change: nothing here is signed by any device key.
+
+**Cost.** Schema: the message, enum, Event body 129, `NodeSnapshot` 29, the capability, golden fixtures. Node: say it at start and
+resync, and on a change of the applied mode from the policy read it already does. Hub: keep the latest per node, the snapshot field,
+`Scope` clearing `reason` for every window but the owner's full one. Window: the Machines row and the typing bar's sheet read it.
+Tests: the node says each mode and a change once; the hub keeps and restates it, records it under the link's node, and a member's
+window gets the mode without the reason; the window's row follows the snapshot and its asking does not.
