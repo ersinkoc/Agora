@@ -24,6 +24,7 @@ import { GrantDialog } from './components/GrantDialog';
 import { signGrant } from './net/grant';
 import { TypingGrantsContext, TypingOkContext, TypingOwnerContext, type GiveTypingOk, type TypingGrants } from './terminal/typingOk';
 import { GrantReads, grantsChanged } from './terminal/typingGrant';
+import { useGrantRereads } from './terminal/TypingGrantChip';
 import { useGrantFlow } from './net/useGrantFlow';
 import type { TerminalSource } from './terminal/source';
 import { signDirectory, signWorkspacesClean, type DirectoryInfo, type DirectoryListing } from './net/directory';
@@ -660,6 +661,8 @@ export function App() {
   const viewed = live !== undefined;
   const onlineNodes = live ? machines(live).filter((m) => m.online).map((m) => m.id).join('\n') : '';
   const knownKinds = useKnownKinds(api, viewed, onlineNodes, loadKinds);
+  // t-3816: the typing chips read their machine's grants again after the link or a machine comes back (a restart ends them).
+  useGrantRereads(link, onlineNodes);
   // ADR-0122: Settings → Shared, for the owner once the hub's first view came; this device signs each publish and removal.
   const sharedSource = useMemo(() => (api && viewed && ownsMachines(role) && device
     ? sharedSourceFor((body) => api.command('', body as CommandBody) as Promise<Record<string, unknown>>, device) : undefined), [api, viewed, role, device]);

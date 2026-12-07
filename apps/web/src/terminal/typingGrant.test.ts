@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GrantReads, foldProjectId, grantsChanged, minutesLeft, onGrantsChanged, typingGrantFor } from './typingGrant';
+import { GrantReads, extendable, foldProjectId, grantsChanged, minutesLeft, onGrantsChanged, typingGrantFor } from './typingGrant';
 
 const NOW = 1_000_000;
 const MIN = 60_000;
@@ -7,7 +7,7 @@ const MIN = 60_000;
 describe('the live typing grant of an agent (t-3728)', () => {
   it('finds a grant for this agent, its project or its machine that covers typing and has not ended', () => {
     expect(typingGrantFor([{ grantId: 'g1', scope: 'agent:a1', commands: ['terminal.input'], expiresAtMs: NOW + 52 * MIN }], 'agent:a1', 'p-9', NOW))
-      .toEqual({ id: 'g1', reach: 'agent', expiresAtMs: NOW + 52 * MIN });
+      .toEqual({ id: 'g1', reach: 'agent', expiresAtMs: NOW + 52 * MIN, scope: 'agent:a1', commands: ['terminal.input'] });
     expect(typingGrantFor([{ grantId: 'g2', scope: 'project:p-9', commands: ['terminal.input', 'agent.prompt'], expiresAtMs: NOW + MIN }], 'agent:a1', 'p-9', NOW)?.reach)
       .toBe('project');
     expect(typingGrantFor([{ grantId: 'g3', scope: 'node', commands: ['terminal.*'], expiresAtMs: NOW + MIN }], 'agent:a1', undefined, NOW)?.reach).toBe('machine');
@@ -40,7 +40,8 @@ describe('the live typing grant of an agent (t-3728)', () => {
   it('reads a 64-bit end and a project id in another case', () => {
     const long = { toNumber: () => NOW + 10 * MIN };
     expect(typingGrantFor([{ grantId: 'g', scope: 'project:github.com/Acme/Shop#r', commands: ['terminal.input'], expiresAtMs: long }],
-      'agent:a1', 'github.com/acme/shop#r', NOW)).toEqual({ id: 'g', reach: 'project', expiresAtMs: NOW + 10 * MIN });
+      'agent:a1', 'github.com/acme/shop#r', NOW)).toEqual({ id: 'g', reach: 'project', expiresAtMs: NOW + 10 * MIN, scope: 'project:github.com/Acme/Shop#r',
+      commands: ['terminal.input'] });
   });
 
   it('folds case only where the machine does (ADR-0115): a project on another host or a folder is compared exactly', () => {
@@ -49,6 +50,20 @@ describe('the live typing grant of an agent (t-3728)', () => {
     expect(typingGrantFor(g('project:git.example.com/Acme/Shop#r'), 'agent:a1', 'git.example.com/acme/shop#r', NOW)).toBeUndefined();
     expect(typingGrantFor(g('project:folder:Shop'), 'agent:a1', 'folder:shop', NOW)).toBeUndefined();
     expect(foldProjectId('id:Abc')).toBe('id:Abc');
+    // ASCII only, as the machine's `to_ascii_lowercase` (agora-ac's n1): another capital keeps its case.
+    expect(foldProjectId('github.com/Ölçü/Ä#r')).toBe('github.com/Ölçü/Ä#r');
+    expect(foldProjectId('github.com/AcmeÖ/X#r')).toBe('github.com/acmeÖ/x#r');
+    expect(typingGrantFor(g('project:github.com/acme/Ölçü#r'), 'agent:a1', 'github.com/acme/ölçü#r', NOW)).toBeUndefined();
+  });
+
+  it('extends only a grant of typing alone (t-3816): nothing wider than the chip says is signed again', () => {
+    expect(extendable({ commands: ['terminal.input'] })).toBe(true);
+    expect(extendable({ commands: ['terminal.input', 'agent.prompt'] })).toBe(true);
+    expect(extendable({ commands: ['agent.prompt', 'task.dispatch'] })).toBe(true);
+    expect(extendable({ commands: ['terminal.*'] })).toBe(false);
+    expect(extendable({ commands: ['*'] })).toBe(false);
+    expect(extendable({ commands: ['terminal.input', 'agent.stop'] })).toBe(false);
+    expect(extendable({ commands: [] })).toBe(false);
   });
 
   it('counts whole minutes up, never 0 while the grant holds', () => {
@@ -91,5 +106,21 @@ describe('reading a machine\'s grants once for all its panes (t-3728)', () => {
     off();
     grantsChanged('n1');
     expect(heard).toBe(1);
+  });
+
+  it('a change of every machine\'s grants (the link came back, t-3816) tells every listener and drops every read', async () => {
+    let heard = 0;
+    const off = onGrantsChanged('n1', () => heard++);
+    const calls: string[] = [];
+    const reads = new GrantReads(async (m) => { calls.push(m); return []; }, () => 0);
+    await reads.list('n1');
+    await reads.list('n2');
+    grantsChanged();
+    expect(heard).toBe(1);
+    await reads.list('n1');
+    await reads.list('n2');
+    expect(calls).toEqual(['n1', 'n2', 'n1', 'n2']);
+    off();
+    reads.close();
   });
 });

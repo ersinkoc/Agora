@@ -19,6 +19,9 @@ export interface TypingGrant {
   id: string;
   reach: GrantReach;
   expiresAtMs: number;
+  /** As the machine lists them: what Extend signs again (`extendable`). */
+  scope: string;
+  commands: string[];
 }
 
 const TYPING_CLASS = ['terminal.input', 'agent.prompt', 'task.dispatch'];
@@ -50,7 +53,7 @@ export function typingGrantFor(grants: readonly ListedGrant[], agentScope: strin
     else if (projectId && scope.startsWith('project:') && sameProject(scope.slice('project:'.length), projectId)) reach = 'project';
     if (!reach) continue;
     if (!best || expiresAtMs > best.expiresAtMs || (expiresAtMs === best.expiresAtMs && rank[reach] < rank[best.reach])) {
-      best = { id: g.grantId, reach, expiresAtMs };
+      best = { id: g.grantId, reach, expiresAtMs, scope, commands: [...(g.commands ?? [])] };
     }
   }
   return best;
@@ -69,7 +72,8 @@ export function foldProjectId(id: string): string {
   if (slash < 0) return id;
   const host = remote.slice(0, slash);
   if (!CASE_INSENSITIVE_HOSTS.includes(host)) return id;
-  let path = remote.slice(slash + 1).toLowerCase();
+  // ASCII only, as the machine's `to_ascii_lowercase`: another letter keeps its case there, so it keeps it here.
+  let path = remote.slice(slash + 1).replace(/[A-Z]/g, (c) => c.toLowerCase());
   if (path.endsWith('.git')) path = path.slice(0, -4);
   return `${host}/${path}${id.slice(hash)}`;
 }
@@ -77,6 +81,16 @@ export function foldProjectId(id: string): string {
 function sameProject(a: string, b: string): boolean {
   return a === b || foldProjectId(a) === foldProjectId(b);
 }
+
+/** Whether Extend may sign `grant` again as it is: only a grant of typing alone (every command one of the typing class, by name), so
+ *  the new grant is exactly the one the chip's words describe ("You can type"), never a wider one made elsewhere (a `*` pattern, or
+ *  typing with other commands, which the chip does not name). */
+export function extendable(grant: Pick<TypingGrant, 'commands'>): boolean {
+  return grant.commands.length > 0 && grant.commands.every((c) => TYPING_CLASS.includes(c));
+}
+
+/** The chip offers Extend from this long before the end (ADR-0041 Amendment B, C: "shortly before a live grant ends"). */
+export const EXTEND_BEFORE_MS = 5 * 60_000;
 
 /** Whole minutes left, rounded up, so the chip never says 0 while the grant still holds. */
 export function minutesLeft(expiresAtMs: number, now: number): number {
@@ -88,14 +102,16 @@ export function minutesLeft(expiresAtMs: number, now: number): number {
 const FRESH_MS = 15_000;
 const changes = new EventTarget();
 
-/** The grants of `machine` changed (an OK was given or a grant ended here, or the machine asked again): panes read them again. */
-export function grantsChanged(machine: string): void {
+/** The grants of `machine` changed (an OK was given or a grant ended here, or the machine asked again): panes read them again.
+ *  Without a machine, every machine's: the window linked to its hub again, and a grant may have ended meanwhile. */
+export function grantsChanged(machine?: string): void {
   changes.dispatchEvent(new CustomEvent('changed', { detail: machine }));
 }
 
-/** Calls `listener` when the grants of `machine` change; returns the unsubscribe. */
+/** Calls `listener` when the grants of `machine` change (or every machine's); returns the unsubscribe. */
 export function onGrantsChanged(machine: string, listener: () => void): () => void {
-  const on = (e: Event) => { if ((e as CustomEvent<string>).detail === machine) listener(); };
+  // A CustomEvent's absent detail reads as null: every machine.
+  const on = (e: Event) => { const d = (e as CustomEvent<string | null>).detail; if (d == null || d === machine) listener(); };
   changes.addEventListener('changed', on);
   return () => changes.removeEventListener('changed', on);
 }
@@ -105,7 +121,10 @@ export class GrantReads {
   private readonly off: () => void;
 
   constructor(private readonly fetch: (machine: string) => Promise<readonly ListedGrant[]>, private readonly now: () => number = Date.now) {
-    const forget = (e: Event) => { this.cache.delete((e as CustomEvent<string>).detail); };
+    const forget = (e: Event) => {
+      const machine = (e as CustomEvent<string | null>).detail;
+      if (machine == null) this.cache.clear(); else this.cache.delete(machine);
+    };
     changes.addEventListener('changed', forget);
     this.off = () => changes.removeEventListener('changed', forget);
   }

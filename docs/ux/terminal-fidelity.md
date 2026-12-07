@@ -359,9 +359,12 @@ states exactly the grant
 Allow signs (`terminal/typingChoice.ts` builds both from one ask). A press on a choice leaves the keyboard in the terminal. The last
 choice is kept on this device as the next default. While a grant covers typing into the agent, its pane header shows a chip with
 the minutes left ("You can type · 52 min", and "· all of <project>" or "· all on <machine>" for a wider grant, which End ends there
-too) and End (GrantRevoke); the machine's grant list is read once for all its panes and again after Allow, End or a new question
-(`terminal/TypingGrantChip.tsx`, `terminal/typingGrant.ts`). Only the owner's window gives the OK and shows the chip: the hub refuses
-a member's grant and grant list, so a member's bar says only the owner can allow typing there and offers Try again (agent-191's
-decision (b); letting a member's project grants through is t-3777). Tested in `scripts/e2e-terminal-typing-grant.mjs` (Chromium, a program asking DA and CPR with
-focus reports on: no question until a key; three keys typed at once wait in the bar, and after Allow all three and the next reply
-reach it, in order).
+too) and End (GrantRevoke); the machine's grant list is read once for all its panes and again after Allow, End or a new question,
+after the window links to its hub again and when the machine comes back online (a restart ends its grants)
+(`terminal/TypingGrantChip.tsx`, `terminal/typingGrant.ts`). In the last 5 minutes the chip turns neutral and offers Extend (t-3816):
+one press, which leaves the keyboard in the terminal, signs the same grant again (same reach, same typing commands) for this device's
+last chosen length and then ends the old one; only a grant of typing alone is extended, never a wider one made elsewhere.
+Only the owner's window gives the OK and shows the chip: the hub refuses a member's grant and grant list, so a member's bar says only
+the owner can allow typing there and offers Try again (agent-191's decision (b); letting a member's project grants through is t-3777).
+Tested in `scripts/e2e-terminal-typing-grant.mjs` (Chromium, a program asking DA and CPR with focus reports on: no question until a
+key; three keys typed at once wait in the bar, and after Allow all three and the next reply reach it, in order).

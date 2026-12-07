@@ -3,9 +3,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
-import { TypingGrantChip, typingGrantChipFor } from './TypingGrantChip';
-import { GrantReads, grantsChanged, type ListedGrant } from './typingGrant';
-import { TypingGrantsContext, type TypingGrants } from './typingOk';
+import type { GrantAsk } from '../net/grant';
+import { TypingGrantChip, typingGrantChipFor, useGrantRereads } from './TypingGrantChip';
+import { GrantReads, grantsChanged, onGrantsChanged, type ListedGrant } from './typingGrant';
+import { TypingGrantsContext, TypingOkContext, type GiveTypingOk, type TypingGrants } from './typingOk';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
@@ -30,9 +31,13 @@ function machine(list: ListedGrant[]) {
   return { list, reads, end };
 }
 
-function show(grants: TypingGrants, props = typingGrantChipFor({ id: 'n1/a-1', machineId: 'n1', projectId: 'p-9', project: 'shop-api', machine: 'laptop' })!) {
-  act(() => root.render(<TypingGrantsContext.Provider value={grants}><TypingGrantChip {...props} /></TypingGrantsContext.Provider>));
+function show(grants: TypingGrants, props = typingGrantChipFor({ id: 'n1/a-1', machineId: 'n1', projectId: 'p-9', project: 'shop-api', machine: 'laptop' })!,
+  give?: GiveTypingOk) {
+  act(() => root.render(
+    <TypingOkContext.Provider value={give}><TypingGrantsContext.Provider value={grants}><TypingGrantChip {...props} /></TypingGrantsContext.Provider></TypingOkContext.Provider>,
+  ));
 }
+const button = (name: string) => [...(chip()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === name);
 
 describe('the typing grant chip (t-3728)', () => {
   it('shows the minutes left of this agent\'s grant, counts them down, and goes when it ends', async () => {
@@ -99,5 +104,132 @@ describe('the typing grant chip (t-3728)', () => {
     expect(typingGrantChipFor({ id: 'n1/a-1', machineId: 'n1', closed: true })).toBeUndefined();
     expect(typingGrantChipFor({ id: 'n1/a-1', machineId: 'n1', terminal: false })).toBeUndefined();
     m.reads.close();
+  });
+});
+
+describe('Extend, offered in a grant\'s last minutes (t-3816, ADR-0041 Amendment B, C: ask ahead, not on refusal)', () => {
+  afterEach(() => localStorage.removeItem('agora.typingOk.v1'));
+
+  /** The owner's machine: Extend signs a new grant, which the machine then lists (with the id it was given). */
+  function owner(list: ListedGrant[]) {
+    const m = machine(list);
+    const asked: GrantAsk[] = [];
+    const give = vi.fn(async (_node: string, ask: GrantAsk) => {
+      asked.push(ask);
+      list.push({ grantId: `g${list.length + 10}`, scope: ask.scope, commands: ask.commands, expiresAtMs: Date.now() + (ask.ttlMs ?? 0) });
+    });
+    return { ...m, asked, give };
+  }
+
+  it('shows from 5 minutes before the end, signs the same reach and commands for the last chosen length, and ends the old grant', async () => {
+    localStorage.setItem('agora.typingOk.v1', JSON.stringify({ minutes: 240, scope: 'project', messages: true }));
+    const o = owner([{ grantId: 'g1', scope: 'project:p-9', commands: ['terminal.input', 'agent.prompt'], expiresAtMs: NOW + 6 * 60_000 }]);
+    show({ list: (x) => o.reads.list(x), end: o.end }, undefined, o.give);
+    await flush();
+    expect(chip()?.textContent).toContain('6 min');
+    expect(button('Extend 4 h')).toBeUndefined();
+    expect(chip()?.classList.contains('typing-grant--ending')).toBe(false);
+    await act(async () => { vi.advanceTimersByTime(60_000 + 10); });
+    expect(chip()?.classList.contains('typing-grant--ending')).toBe(true);
+    const extend = button('Extend 4 h')!;
+    expect(extend.getAttribute('aria-label')).toBe('Allow it for 4 hours from now: You can type · 5 min · all of shop-api');
+    await act(async () => { extend.click(); });
+    await flush();
+    expect(o.asked).toEqual([{ scope: 'project:p-9', commands: ['terminal.input', 'agent.prompt'], kind: 'typing', ttlMs: 240 * 60_000 }]);
+    expect(o.end).toHaveBeenCalledWith('n1', 'g1');
+    expect(chip()?.textContent).toContain('You can type · 4 h 0 min · all of shop-api');
+    expect(button('Extend 4 h')).toBeUndefined();
+    // End after Extend leaves nothing that types there: the old grant is gone, the new one ends.
+    await act(async () => { button('End')!.click(); });
+    await flush();
+    expect(o.list).toEqual([]);
+    expect(chip()).toBeNull();
+    o.reads.close();
+  });
+
+  it('two presses in one tick sign once (agora-ac\'s n1): no second grant that End would leave running', async () => {
+    const o = owner([{ grantId: 'g1', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 4 * 60_000 }]);
+    show({ list: (x) => o.reads.list(x), end: o.end }, undefined, o.give);
+    await flush();
+    const extend = button('Extend 1 h')!;
+    await act(async () => { extend.click(); extend.click(); });
+    await flush();
+    expect(o.give).toHaveBeenCalledTimes(1);
+    expect(o.list.map((g) => g.grantId)).toEqual(['g11']);
+    await act(async () => { button('End')!.click(); button('End')!.click(); });
+    await flush();
+    expect(o.end).toHaveBeenCalledTimes(2);
+    expect(o.list).toEqual([]);
+    o.reads.close();
+  });
+
+  it('is not offered to a window that cannot sign, nor for a grant wider than typing', async () => {
+    const o = owner([{ grantId: 'g1', scope: 'node', commands: ['terminal.*'], expiresAtMs: NOW + 3 * 60_000 }]);
+    show({ list: (x) => o.reads.list(x), end: o.end }, undefined, o.give);
+    await flush();
+    expect(chip()?.textContent).toContain('3 min');
+    expect(button('Extend 1 h')).toBeUndefined();
+    o.list[0] = { grantId: 'g2', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 3 * 60_000 };
+    act(() => grantsChanged('n1'));
+    await flush();
+    expect(button('Extend 1 h')).toBeDefined();
+    show({ list: (x) => o.reads.list(x), end: o.end }, undefined, undefined);
+    await flush();
+    expect(button('Extend 1 h')).toBeUndefined();
+    o.reads.close();
+  });
+
+  it('a failed Extend says so and keeps the old grant; the press keeps the keyboard where it is', async () => {
+    const o = owner([{ grantId: 'g1', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 2 * 60_000 }]);
+    const give = vi.fn(async () => { throw Object.assign(new Error('bad'), { code: 'approval.signature_invalid' }); });
+    show({ list: (x) => o.reads.list(x), end: o.end }, undefined, give);
+    await flush();
+    const extend = button('Extend 1 h')!;
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    extend.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    await act(async () => { extend.click(); });
+    await flush();
+    expect(chip()?.querySelector('[role="alert"]')?.textContent).toBeTruthy();
+    expect(o.end).not.toHaveBeenCalled();
+    expect(o.list.map((g) => g.grantId)).toEqual(['g1']);
+    o.reads.close();
+  });
+});
+
+describe('reading again after the link or a machine comes back (t-3816)', () => {
+  it('a read that answers after a newer one does not count', async () => {
+    let resolveSlow: (g: ListedGrant[]) => void = () => {};
+    let n = 0;
+    const list = vi.fn((): Promise<readonly ListedGrant[]> => (++n === 1
+      ? new Promise<ListedGrant[]>((r) => { resolveSlow = r; })
+      : Promise.resolve([])));
+    show({ list });
+    await flush();
+    act(() => grantsChanged('n1'));
+    await flush();
+    resolveSlow([{ grantId: 'old', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 30 * 60_000 }]);
+    await flush();
+    expect(chip()).toBeNull();
+  });
+
+  function Rereads({ link, online }: { link: string; online: string }) { useGrantRereads(link, online); return null; }
+
+  it('reads every machine again when the link is live again, and a machine when it is back online; not at the first link or view', () => {
+    const heard: string[] = [];
+    const offs = ['n1', 'n2', 'n3'].map((m) => onGrantsChanged(m, () => heard.push(m)));
+    const at = (link: string, online: string) => act(() => root.render(<Rereads link={link} online={online} />));
+    at('connecting', '');
+    at('live', '');
+    at('live', 'n1\nn2');
+    expect(heard).toEqual([]);
+    at('offline', 'n1\nn2');
+    at('live', 'n1\nn2');
+    expect(heard).toEqual(['n1', 'n2', 'n3']);
+    heard.length = 0;
+    at('live', 'n1');
+    at('live', 'n1\nn2');
+    expect(heard).toEqual(['n2']);
+    for (const off of offs) off();
   });
 });

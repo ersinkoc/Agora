@@ -843,6 +843,8 @@ typing-grant-left = { $hours ->
 typing-grant-end = Bitir
 typing-grant-end-label = Bitir: { $what }
 typing-grant-end-failed = Bitmedi. Yeniden deneyin.
+typing-grant-extend = { $length } uzat
+typing-grant-extend-label = Şu andan itibaren { $length } izin ver: { $what }
 audit-title = Hareketler
 # t-935: changed with the English text; needs a native read.
 audit-intro = Agora'nızda kim ne yaptı? En yeni işlem en üstte gösterilir. Yalnızca sahibi görebilir.
