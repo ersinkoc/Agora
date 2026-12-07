@@ -217,6 +217,18 @@ describe('what a place and a desk say', () => {
     expect(long?.endsWith('…')).toBe(true);
   });
 
+  it('ADR-0161: says what an agent is doing now when it holds no task', () => {
+    const task = (overrides: Partial<BoardTaskModel>): BoardTaskModel => ({ id: 't', title: 'Fix the login', status: 'claimed', owner: 'x', ownerId: 'n/a1', ...overrides });
+    const activity = { kind: 'edit' as const, path: 'src/auth.rs', tool: '', step: '', cut: false, sinceMs: 0 };
+    // Its task first, as before; the line takes the place of the chat preview, and a terminal agent's line shows too.
+    expect(agentDoing({ id: 'n/a1' }, [task({})], { terminal: true, preview: '', activity })).toBe('Fix the login');
+    expect(agentDoing({ id: 'n/a1' }, [], { terminal: true, preview: '', activity })).toBe('Editing src/auth.rs');
+    expect(agentDoing({ id: 'n/a1' }, [], { terminal: false, preview: 'old words', activity })).toBe('Editing src/auth.rs');
+    const long = agentDoing({ id: 'n/a1' }, [], { terminal: false, preview: '', activity: { ...activity, path: `crates/${'deep/'.repeat(12)}client.rs` } });
+    expect(long?.endsWith('client.rs')).toBe(true);
+    expect((long ?? '').length).toBeLessThanOrEqual(44);
+  });
+
   it('says what an agent does on a "Just now" state row only while that state is its own', () => {
     const fix: BoardTaskModel = { id: 't', title: 'Fix the login', status: 'claimed', owner: 'x', ownerId: 'm/a' };
     const plan = (online: boolean, state: OfficeAgent['state'], tasks = [fix]): OfficeBuilding[] => [{ id: 'm', name: 'm', online, floors: [

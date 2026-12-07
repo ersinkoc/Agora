@@ -2694,6 +2694,28 @@ chat-act-other = { $count ->
     [one] 1 other step
    *[other] { $count } other steps
 }
+# ADR-0161: what an agent is doing now, in one line (the desk tag, the Agents list's second line). { $path }, { $tool } and
+# { $step } are the agent's own words.
+activity-read = Reading { $path }
+activity-read-none = Reading files
+activity-edit = Editing { $path }
+activity-edit-none = Editing files
+activity-delete = Deleting { $path }
+activity-delete-none = Deleting files
+activity-move = Moving { $path }
+activity-move-none = Moving files
+activity-search = Searching { $path }
+activity-search-none = Searching
+activity-run = Running a command in { $path }
+activity-run-none = Running a command
+activity-think = Thinking
+activity-think-none = Thinking
+activity-fetch = Fetching { $path }
+activity-fetch-none = Fetching a page
+activity-other = Working on { $path }
+activity-other-none = Using a tool
+activity-tool = Using { $tool }
+activity-step = { $step }
 chat-steps-count = { $count ->
     [one] 1 step
    *[other] { $count } steps

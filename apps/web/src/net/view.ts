@@ -13,6 +13,7 @@ import { detailLaunchOptions, type StartOption } from './approval';
 import { ALWAYS_LIST_MAX, alwaysOffer, type AlwaysOffer } from './always';
 import { type AgentTileModel, type CommandModel, type ConfigCategory, type ConfigOptionModel, type SessionModel, type SessionOptionModel, type UiState, uiState } from '../model';
 import { visible } from './hidden';
+import { activityOf, shownActivity, type ActivityV } from './activity';
 import { BOUND_PREVIEW_FEEDBACK } from './previewFeedback';
 import { applyForward, type Forward, type PreviewSuggestion } from './preview';
 import type { InstallFinished } from './agentInstall';
@@ -392,6 +393,8 @@ export interface View {
   noticeHints?: Map<string, number>;
   /** ADR-0130 Amendment B: how many times the hub said this person's own notices changed on this connection (`PersonalNoticesChanged`). */
   personalHint?: number;
+  /** ADR-0161: hub-wide agent id -> what it is doing now, in one line (net/activity.ts); filled by the snapshot and the frames only. */
+  activity?: Map<string, ActivityV>;
   /** t-606: the pending sign-ins of ACP agents (the owner's window), keyed `<node>/<agent>`, and how the latest ones ended. */
   signIns?: Map<string, PendingSignIn>;
   // ADR-0086 step 2: the hub record in force (the owner's full window only: it names internal addresses).
@@ -454,6 +457,8 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
     });
   }
   for (const a of s.agents ?? []) {
+    const line = a.running && a.agentId ? activityOf(a.activity, Date.now()) : undefined;
+    if (line && a.agentId) (v.activity ??= new Map()).set(a.agentId, line);
     v.agents.set(a.agentId ?? '', {
       nodeId: a.nodeId ?? '', worktreeId: a.worktreeId ?? '', kind: a.kind ?? '', state: a.state ?? 0,
       reported: !!a.reported, running: !!a.running, sinceMs: Math.min(num(a.stateSinceMs), Date.now()),
@@ -1222,6 +1227,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
     const branch = selected?.branch || wt?.branch || '';
     // A closed agent is finished, whatever state it had when its machine lost it (a blocked one that ended is not waiting for anyone).
     const state = !a.running ? 'finished' : waiting.has(id) ? 'needs-you' : uiState(a.state);
+    const activity = shownActivity(v.activity, id, a.running, state);
     // ADR-0094: while a person runs an agent by hand in this Shell, the Shell is shown as that agent (its name and avatar), in its colour.
     const inside = a.running ? a.runsInside : undefined;
     const shownKind = inside ?? a.kind;
@@ -1243,6 +1249,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       shared: sharing, git: selected ? !!selected.gitRoot : true, projectId: selected?.projectId ?? (wt ? v.checkouts.get(wt.checkoutId)?.projectId : undefined),
       state,
       preview: '',
+      ...(activity ? { activity } : {}),
       since: a.sinceMs || undefined,
       tokens: a.tokens,
       reportedBy: a.reported ? 'agent' : 'screen',

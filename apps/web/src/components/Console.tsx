@@ -433,7 +433,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // window can make, and its own paths for every command (those the app installs as context included). The panels get nothing else.
   const [removing, setRemoving] = useState<AgentTileModel>();
   // What each agent is doing, for line two of its card in the Agents list (as the Office's desk labels say it): what it asks you, else
-  // the board task it holds, else a chat agent's latest line.
+  // the board task it holds, else what it is doing now (ADR-0161).
   const doingOf = useMemo(() => {
     const asking = new Map(approvals.map((approval) => [approval.agentId, approval]));
     const tasksOf = new Map(boards.filter((board) => !board.writer).map((board) => [board.projectId, board.tasks]));

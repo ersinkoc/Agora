@@ -14,6 +14,7 @@ import { noteHubTime } from './hubClock';
 import { grantFor } from './grant';
 import { TypingHold } from '../terminal/typingHold';
 import { applyEvent, emptyView, fromSnapshot, num, type View } from './view';
+import { applyActivity } from './activity';
 
 export type LinkState = 'connecting' | 'live' | 'offline';
 
@@ -446,6 +447,14 @@ export function connectLive(o: LiveOptions): Live {
       if (f.kind === EVENT_KIND.PAIR_REQUESTED || f.kind === EVENT_KIND.PAIR_DECIDED) {
         const n = decodePairFrame(f.kind, f.payload, Date.now());
         if (n) o.onPair?.(n);
+        return;
+      }
+      if (f.kind === EVENT_KIND.AGENT_ACTIVITY) {
+        // ADR-0161: a line is memory only and changes nothing else; one that cannot be read is dropped, never a reason to start over
+        // (a window that resumes is sent every line again).
+        let line: agora.v1.AgentActivity | undefined;
+        try { line = agora.v1.AgentActivity.decode(f.payload); } catch { return; }
+        if (applyActivity(view.activity ??= new Map(), line, Date.now())) o.onView(view);
         return;
       }
       try {

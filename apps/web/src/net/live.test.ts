@@ -465,6 +465,39 @@ class FakeSocket implements Socket {
 }
 
 describe('live connection', () => {
+  it('ADR-0161: takes an agent\'s activity line, its clear and a garbled one without starting over', () => {
+    const sockets: FakeSocket[] = [];
+    let latest: View | undefined;
+    let views = 0;
+    const live = connectLive({
+      url: 'ws://hub/', token: 'tok',
+      socket: (u, p) => { const s = new FakeSocket(u, p); sockets.push(s); return s; },
+      backoffMs: () => 0,
+      onState: () => {},
+      onView: (v) => { latest = v; views += 1; },
+    });
+    const s = sockets[0] as FakeSocket;
+    s.onopen?.();
+    s.deliver(EVENT_KIND.SNAPSHOT, v1.Snapshot.encode({ pos: 3, nodes: [{ nodeId: 'n', hostname: 'Box', online: true }],
+      agents: [{ agentId: 'n/a', nodeId: 'n', worktreeId: 'w', kind: 'claude', state: 1, running: true,
+        activity: { agentId: 'n/a', nodeId: 'n', toolKind: v1.ToolKind.TOOL_KIND_READ, path: 'README.md' } }] }).finish());
+    expect(latest?.activity?.get('n/a')?.path).toBe('README.md');
+    const line = (path: string) => v1.AgentActivity.encode({ agentId: 'n/a', nodeId: 'n', toolKind: v1.ToolKind.TOOL_KIND_EDIT, path }).finish();
+    const before = views;
+    s.deliver(EVENT_KIND.AGENT_ACTIVITY, line('src/auth.rs'));
+    expect(latest?.activity?.get('n/a')).toMatchObject({ kind: 'edit', path: 'src/auth.rs' });
+    expect(tiles(latest as View)[0]?.activity?.path).toBe('src/auth.rs');
+    expect(views).toBe(before + 1);
+    s.deliver(EVENT_KIND.AGENT_ACTIVITY, line('src/auth.rs'));
+    expect(views, 'the same line again changes nothing').toBe(before + 1);
+    s.deliver(EVENT_KIND.AGENT_ACTIVITY, new Uint8Array([0xff, 0xff, 0xff]));
+    expect(s.closed, 'a garbled line is dropped, the link goes on').toBe(false);
+    s.deliver(EVENT_KIND.AGENT_ACTIVITY, v1.AgentActivity.encode({ agentId: 'n/a', nodeId: 'n' }).finish());
+    expect(latest?.activity?.has('n/a')).toBe(false);
+    expect(tiles(latest as View)[0]?.activity).toBeUndefined();
+    live.close();
+  });
+
   it('subscribes with the token as a subprotocol, follows events, and resumes from its position', async () => {
     const sockets: FakeSocket[] = [];
     const states: LinkState[] = [];

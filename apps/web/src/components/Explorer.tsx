@@ -61,7 +61,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   watching?: boolean;
   // t-3703: drawn in the window shell's second area, which has its own title, Start button and grouping tabs.
   embedded?: boolean;
-  // What an agent is doing, for line two of its card: what it asks you, the board task it holds, or a chat agent's latest line.
+  // What an agent is doing, for line two of its card: what it asks you, the board task it holds, or what it is doing now (ADR-0161).
   doingOf?: (agent: AgentTileModel) => string | undefined;
 }) {
   const [filter, setFilter] = useState('');

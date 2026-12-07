@@ -1,6 +1,7 @@
 import { machineKey, type AgentTileModel, type UiState } from '../model';
 import { taskSignals } from '../net/fleetMap';
 import { clipText } from './changes';
+import { activityText } from '../net/activityText';
 import { boardKey, boardWriterKey, type ApprovalModel, type BoardLeaseModel, type BoardModel, type BoardTaskModel, type MachineModel, type MessageModel, type ProjectLocation } from '../net/view';
 
 export interface OfficeAgent {
@@ -309,26 +310,27 @@ export function checkpointNote(task: Pick<BoardTaskModel, 'checkpoint'>, max = 1
   return { text: clipText(line, max), ...(atMs > 0 && atMs < 8.64e15 ? { atMs } : {}) };
 }
 
-/** What an agent's desk label says it is doing: the task it took on the project board, else (a chat agent) the first line of what it
- *  last said, where its tile holds that (only the demo's tiles do: a live window has no chat agent's words, see follow-ups). A
- *  terminal's bottom line changes with every spinner frame, so a terminal agent gets none. At most `max` characters. */
+/** What an agent's desk label says it is doing: the task it took on the project board, else what it is doing now as its machine says
+ *  it (ADR-0161, `tile.activity`: a chat or adapter agent's tool call or plan step, while it runs and works), else (the demo) the
+ *  first line its tile's preview holds for a chat agent. A terminal's bottom line changes with every spinner frame, so a terminal
+ *  agent gets no preview line. At most about `max` characters. */
 export function agentDoing(
-  agent: Pick<OfficeAgent, 'id'>, tasks: readonly BoardTaskModel[], tile?: Pick<AgentTileModel, 'terminal' | 'preview'>, max = 44,
+  agent: Pick<OfficeAgent, 'id'>, tasks: readonly BoardTaskModel[], tile?: Pick<AgentTileModel, 'terminal' | 'preview' | 'activity'>, max = 44,
 ): string | undefined {
   const local = agent.id.split('/').at(-1);
   const task = tasks.find((entry) => entry.status === 'claimed' && (entry.ownerId === agent.id || entry.ownerId === local));
+  if (!task?.title.trim() && tile?.activity) return activityText(tile.activity, max);
   const line = task?.title.trim() || (tile && tile.terminal === false
     ? tile.preview.split('\n').map((part) => part.trim()).find((part) => part.length > 0) : undefined);
   if (!line) return undefined;
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
 
-/** Office round 5: what a "Just now" row about an agent's state says the agent does, the line its desk tag says (its task; a chat
- *  agent's words only where its tile has them, which today is the demo's alone), while that state is still its own and its machine
- *  is reached. None for a state it has left, an agent that needs you (its request says what it asks) or one the plan does not place. */
+/** Office round 5: what a "Just now" row about an agent's state says the agent does, the line its desk tag says (its task, else what
+ *  it is doing now, ADR-0161), while that state is still its own and its machine is reached. None for a state it has left, an agent that needs you (its request says what it asks) or one the plan does not place. */
 export function stateDoing(
   buildings: readonly OfficeBuilding[], location: OfficeSelection | undefined, state: UiState | undefined,
-  tile?: Pick<AgentTileModel, 'terminal' | 'preview'>, max = 60,
+  tile?: Pick<AgentTileModel, 'terminal' | 'preview' | 'activity'>, max = 60,
 ): string | undefined {
   if (!location?.agent || !state || state === 'needs-you') return undefined;
   const building = buildings.find((entry) => entry.id === location.machine);

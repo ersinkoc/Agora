@@ -10,7 +10,10 @@ in `commands.proto`, `AgentSnapshot.activity` = 63, events-stream frame kind 7 `
 Node step (agent-197, 2026-12-06): `agora_node::activity` and `ChatBoard::activities`; the node offers `agent.activity.v1` and sends
 the line to a hub that agreed (none does until the hub step).
 Hub step (agent-197, 2026-12-07): `agora_hub::activity`; the hub agrees on `agent.activity.v1`, keeps each running agent's line in its
-projection, fills `AgentSnapshot.activity` and sends the frame to the windows that see the agent's state. The window step is next.
+projection, fills `AgentSnapshot.activity` and sends the frame to the windows that see the agent's state.
+Window step (agent-197, 2026-12-07): `apps/web/src/net/activity.ts`; the web window keeps each running agent's line from the snapshot
+and the frame, and a working agent without a task says it ("Editing …/src/main.rs") on its desk tag, its Places and "Just now" rows
+and the Agents list's second line, through `visible` (`scripts/e2e-activity-line.mjs`). The TUI and the phone are the later step.
 
 Builds on ADR-0090 (rich chat entries: tool calls with a kind, paths and status; plans with steps), ADR-0022 (performance budgets),
 ADR-0024 (simplicity), the secret cut every chat entry gets on the node (`ChatBoard::redact_text`, #1147), and the Office audit

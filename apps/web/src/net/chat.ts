@@ -43,6 +43,11 @@ const PRIORITIES: readonly (PlanStepLine['priority'])[] = [undefined, 'high', 'm
 const OUTCOMES: readonly (Outcome | undefined)[] = [undefined, 'pending', 'approved', 'denied', 'cancelled'];
 const ms = (n: { toString(): string } | number | null | undefined): number => Number(n?.toString() ?? 0) || 0;
 
+/** ADR-0090: a `ToolKind` as the window names it; 0 and anything a newer node adds read as "not said". */
+export function callKindOf(kind: number | null | undefined): CallKind | undefined {
+  return CALL_KINDS[kind ?? 0];
+}
+
 export function chatLine(e: agora.v1.ChatEntry.$Properties): ChatLine {
   const line: ChatLine = {
     id: Number(e.entryId?.toString() ?? 0),
