@@ -559,14 +559,43 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../manifests/agents")
     }
 
-    fn tmp(name: &str) -> PathBuf {
+    /// A test's folder, removed when the test ends (before, every run left an agora-builtin-manifests-* folder in the temp folder). Bind it before what is
+    /// started or opened in it, so that has ended by then.
+    struct Tmp(std::path::PathBuf);
+
+    impl std::ops::Deref for Tmp {
+        type Target = std::path::PathBuf;
+        fn deref(&self) -> &std::path::PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<std::path::Path> for Tmp {
+        fn as_ref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl AsRef<std::ffi::OsStr> for Tmp {
+        fn as_ref(&self) -> &std::ffi::OsStr {
+            self.0.as_os_str()
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tmp(name: &str) -> Tmp {
         let d = std::env::temp_dir().join(format!(
             "agora-builtin-manifests-{name}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        d
+        Tmp(d)
     }
 
     /// How many registry kinds an empty folder leaves offered: those no hand-made kind covers.
@@ -926,7 +955,8 @@ mod tests {
         let (loaded, _) = load(&d);
         let shadowed = shadowing(&loaded);
         assert_eq!(shadowed, vec![("codex".to_string(), d.join("codex.toml"))]);
-        let (loaded, _) = load(&tmp("shadow-none"));
+        let shadow_none_dir = tmp("shadow-none");
+        let (loaded, _) = load(&shadow_none_dir);
         assert!(shadowing(&loaded).is_empty());
     }
 
