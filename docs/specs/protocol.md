@@ -3504,12 +3504,24 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
 - **The leader's hand-on on the shared board, schema step (S11)**, the accepted
   [supplement](../reviews/2026-12-07-t3205-s11-schema-supplement.md), inert: `TeamLeaderTransfer` (`team_version` 1, `from_run_id` 2,
   `grant` 3, `task_id` 4, `replace_claim_revision` 5, `transfer_id` 6) in `TaskDispatch.leader_transfer` (9) and
-  `TaskCheckpointProbe.leader_transfer` (4), under the capability `team.move_on_quota.target.v1`, which nothing offers yet. The hub fills
-  it only on its own probe and dispatch: a client's `TaskDispatch` carrying it is `auth.forbidden` whatever its role. A node answers a
-  dispatch or a probe carrying it with `protocol.capability_missing` (`capability` `team.move_on_quota.target.v1`) before anything else,
-  so it is never carried out as the owner's, until it checks one itself (S11a). `TaskDispatch.leader_give` and `replace_claim_revision`
-  keep their meaning; a dispatch with `leader_transfer` and either of them, without `dispatch_ref`, or naming another task, will be
-  refused when S11a takes it.
+  `TaskCheckpointProbe.leader_transfer` (4), under the capability `team.move_on_quota.target.v1`. The hub fills it only on its own probe
+  and dispatch: a client's `TaskDispatch` carrying it is `auth.forbidden` whatever its role. `TaskDispatch.leader_give` and
+  `replace_claim_revision` keep their meaning.
+- **The target checks the leader's hand-on itself (S11a).** A node offers `team.move_on_quota.target.v1` while its mesh writes teams and
+  its policy `team.leader_give` is not `off`, and checks that policy again at each probe and dispatch (the one it started with: an edit takes effect at its restart) (`team.grant_refused` `reason`
+  `policy` when it is `off`, or `same_machine` and the grant's leader runs on another machine). Then, at the probe before it looks in the
+  checkout or fetches, and again at the dispatch, it checks the hand-on as a carried give (S8), with `move_on_quota` in place of `give`:
+  the grant in force in the statement it kept, at that version, with those very bytes (`team.grant_refused` `version`, or `signature`
+  when no device it trusts vouches for it); unexpired by its own clock (`team.grant_expired`); `move_on_quota` held and the stamped run
+  the grant's bound run, the one a leader of this machine runs now (`team.not_leader`); a target that acts without asking only if the
+  grant includes such agents. A hand-on without a grant, a 16-byte run, a task, a non-zero replaced claim or a 16-byte non-zero transfer
+  id is `protocol.invalid_message` `field` `leader_transfer`, and so is a dispatch that carries it beside `leader_give`, with a non-zero
+  outer `replace_claim_revision`, without `dispatch_ref`, naming another task or a node's own board. A refused probe is answered with
+  the refusal, never a check. A dispatch that holds counts against the leader's rates (named `node/agent`, as a carried give), then
+  claims as the owner's hand-on does (S8b: the hub's reference, the replaced claim, the checkpoint in the prompt), stamped
+  `leader:<leader>`; held or queued, it is dropped and the task given back when the grant ends or expires before it reaches the agent.
+  A node without a carrier of gives answers `protocol.capability_missing` `team.move_on_quota.target.v1`. The hub sends neither until
+  it agrees on the word (S11b).
 - **`TaskTakeBack.local_board_node_id`** (4): the owner's Take back of a task on a node's own board, at that board's assignment
   revision; empty is the shared board, as before. It is the recovery from a holder that cannot yield, so no checkpoint is needed (S6). That
   node refuses it as it refuses a transfer (`protocol.capability_missing` with no board of its own or for the shared board,

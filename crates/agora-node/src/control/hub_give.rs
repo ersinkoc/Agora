@@ -15,10 +15,118 @@
 use super::*;
 use agora_core::team::GrantAction;
 
-fn refused(project: &str, reason: &str) -> Error {
+pub(super) fn refused(project: &str, reason: &str) -> Error {
     Error::new(ErrorCode::TeamGrantRefused)
         .with("project_id", project)
         .with("reason", reason)
+}
+
+/// What a leader's act the hub carried here holds to, once [`check_carried_grant`] passed: the grant this node kept, whether its leader
+/// runs on this machine, and the leader named by its machine (`node/agent`).
+pub(super) struct Carried {
+    pub(super) grant: agora_core::team::LeaderGrant,
+    pub(super) leader_here: bool,
+    pub(super) named: String,
+}
+
+/// The checks every leader's act the hub carries here passes (a give, t-2128 S8; a hand-on, t-3205 S11a), against the grant this node
+/// kept and never the carrier's word: `wire` with `team_version` and the stamped `from_run_id`, for `action`, to `target`; `now_ms` by
+/// this node's clock. A node with no kept statements answers the missing `capability`.
+#[allow(clippy::too_many_arguments)] // each is one fact of the carried act, named as the protocol names it
+pub(super) fn check_carried_grant(
+    ctx: &ControlContext,
+    project: &str,
+    team_version: u64,
+    from_run_id: &[u8],
+    wire: &v1::TeamGrant,
+    action: GrantAction,
+    target: &AgentId,
+    capability: &'static str,
+    now_ms: u64,
+) -> Result<Carried, Error> {
+    let missing =
+        || Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", capability);
+    let teams = ctx
+        .mesh
+        .as_ref()
+        .ok_or_else(missing)?
+        .hub_statements()
+        .ok_or_else(missing)?;
+    // C2: the grant in force at the version this node kept, and the act made at that version with those very bytes.
+    let Some((kept_version, grant)) = teams.grant_in_force(project) else {
+        // No grant kept only because no device this machine trusts vouched for it (C2's signature case): said as such.
+        let waits = teams.kept(project).is_some_and(|k| {
+            k.grant.is_none() && k.newest_grant == wire.team_version && k.newest_grant > k.last_end
+        });
+        return Err(refused(
+            project,
+            if waits { "signature" } else { "version" },
+        ));
+    };
+    if team_version != kept_version || prost::Message::encode_to_vec(wire) != grant.statement {
+        return Err(refused(project, "version"));
+    }
+    let not_leader = || Error::new(ErrorCode::TeamNotLeader).with("project_id", project);
+    if now_ms >= grant.expires_at_ms {
+        return Err(Error::new(ErrorCode::TeamGrantExpired).with("project_id", project));
+    }
+    if !grant.actions.contains(&action) || from_run_id != grant.bound_run.as_bytes() {
+        return Err(not_leader());
+    }
+    // C1: checked again now (a device's trust can end after the statement was kept), with no renewal.
+    ctx.local_review_grants
+        .as_ref()
+        .ok_or_else(|| refused(project, "signature"))?
+        .team_grant_vouched(wire, now_ms)
+        .map_err(|_| refused(project, "signature"))?;
+    let leader_here = grant.leader.node.as_str() == ctx.node_id;
+    {
+        let sup = ctx.sup();
+        // A leader on this machine: this node stamped the run itself, so it checks it whole, never trusting the hub's word for it.
+        if leader_here
+            && !sup.list().into_iter().any(|v| {
+                v.id == grant.leader.agent
+                    && v.running
+                    && v.run_id.as_ref().map(|r| r.as_slice()) == Some(from_run_id)
+            })
+        {
+            return Err(not_leader());
+        }
+        if !grant.include_skip_permissions && sup.skips_permissions_now(target) {
+            return Err(refused(project, "skip_permissions"));
+        }
+    }
+    let named = format!(
+        "{}/{}",
+        grant.leader.node.as_str(),
+        grant.leader.agent.as_str()
+    );
+    Ok(Carried {
+        grant,
+        leader_here,
+        named,
+    })
+}
+
+/// After a carried act was given to its agent: the statement may have ended the grant meanwhile, so an act held or queued under it is
+/// dropped now and its task given back; `true` when one was. One already typed into its agent stays (ADR-0155 point 4).
+pub(super) fn dropped_if_grant_gone(
+    ctx: &ControlContext,
+    project: &str,
+    grant_version: u64,
+) -> bool {
+    let stands = ctx
+        .mesh
+        .as_ref()
+        .and_then(|m| m.hub_statements())
+        .and_then(|teams| teams.grant_in_force(project))
+        .is_some_and(|(_, g)| {
+            g.version == grant_version && crate::grants::now_ms() < g.expires_at_ms
+        });
+    !stands
+        && super::withdraw_leader_gives(ctx, |t| {
+            t.project == project && t.grant_version == grant_version
+        }) > 0
 }
 
 /// The hub's dispatch `d` of a leader's give (`d.leader_give` set), checked here; `now_ms` by this node's clock. `within_rates` is asked
@@ -48,70 +156,22 @@ pub(crate) fn hub_leader_dispatch(
             Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "replace_claim_revision")
         );
     }
-    let mesh = ctx.mesh.as_ref().ok_or_else(|| {
-        Error::new(ErrorCode::ProtocolCapabilityMissing).with(
-            "capability",
-            agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1,
-        )
-    })?;
-    let teams = mesh.hub_statements().ok_or_else(|| {
-        Error::new(ErrorCode::ProtocolCapabilityMissing).with(
-            "capability",
-            agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1,
-        )
-    })?;
-    // C2: the grant in force at the version this node kept, and the give made at that version with those very bytes.
-    let Some((kept_version, grant)) = teams.grant_in_force(&project) else {
-        // No grant kept only because no device this machine trusts vouched for it (C2's signature case): said as such.
-        let waits = teams.kept(&project).is_some_and(|k| {
-            k.grant.is_none() && k.newest_grant == wire.team_version && k.newest_grant > k.last_end
-        });
-        return Err(refused(
-            &project,
-            if waits { "signature" } else { "version" },
-        ));
-    };
-    if give.team_version != kept_version || prost::Message::encode_to_vec(wire) != grant.statement {
-        return Err(refused(&project, "version"));
-    }
-    let not_leader = || Error::new(ErrorCode::TeamNotLeader).with("project_id", project.as_str());
-    if now_ms >= grant.expires_at_ms {
-        return Err(Error::new(ErrorCode::TeamGrantExpired).with("project_id", project.as_str()));
-    }
-    if !grant.actions.contains(&GrantAction::Give)
-        || give.from_run_id.as_slice() != grant.bound_run.as_bytes()
-    {
-        return Err(not_leader());
-    }
-    // C1: checked again now (a device's trust can end after the statement was kept), with no renewal.
-    ctx.local_review_grants
-        .as_ref()
-        .ok_or_else(|| refused(&project, "signature"))?
-        .team_grant_vouched(wire, now_ms)
-        .map_err(|_| refused(&project, "signature"))?;
     let target = AgentId::new(d.agent_id.clone());
-    let leader_here = grant.leader.node.as_str() == ctx.node_id;
-    {
-        let sup = ctx.sup();
-        // A leader on this machine: this node stamped the run itself, so it checks it whole, never trusting the hub's word for it.
-        if leader_here
-            && !sup.list().into_iter().any(|v| {
-                v.id == grant.leader.agent
-                    && v.running
-                    && v.run_id.as_ref().map(|r| r.as_slice()) == Some(give.from_run_id.as_slice())
-            })
-        {
-            return Err(not_leader());
-        }
-        if !grant.include_skip_permissions && sup.skips_permissions_now(&target) {
-            return Err(refused(&project, "skip_permissions"));
-        }
-    }
-    let named = format!(
-        "{}/{}",
-        grant.leader.node.as_str(),
-        grant.leader.agent.as_str()
-    );
+    let Carried {
+        grant,
+        leader_here,
+        named,
+    } = check_carried_grant(
+        ctx,
+        &project,
+        give.team_version,
+        &give.from_run_id,
+        wire,
+        GrantAction::Give,
+        &target,
+        agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1,
+        now_ms,
+    )?;
     if !within_rates(&named, &project) {
         return Err(Error::new(ErrorCode::MeshRateLimited));
     }
@@ -135,15 +195,8 @@ pub(crate) fn hub_leader_dispatch(
     )?;
     // The statement may have ended the grant while the task was claimed: a give held or queued under it is dropped now. One already
     // typed into its agent stays (ADR-0155 point 4).
-    let stands = teams.grant_in_force(&project).is_some_and(|(_, g)| {
-        g.version == grant.version && crate::grants::now_ms() < g.expires_at_ms
-    });
-    if !stands
-        && super::withdraw_leader_gives(ctx, |t| {
-            t.project == project && t.grant_version == grant.version
-        }) > 0
-    {
-        return Err(not_leader());
+    if dropped_if_grant_gone(ctx, &project, grant.version) {
+        return Err(Error::new(ErrorCode::TeamNotLeader).with("project_id", project.as_str()));
     }
     Ok(ok)
 }
@@ -667,6 +720,246 @@ mod tests {
             .0,
             "mesh.recipient_unknown",
             "past the gate, every check passed"
+        );
+    }
+
+    /// The owner's grant to `lead` on `node` holding `give` and `move_on_quota` (t-3205 S11a), otherwise as [`grant`].
+    fn moving_grant(key: &EcdsaKeyPair, node: &str, nonce: char) -> v1::TeamGrant {
+        let mut g = grant(key, node, nonce);
+        g.actions = vec!["give".into(), "move_on_quota".into()];
+        g.signature = key
+            .sign(
+                &ring::rand::SystemRandom::new(),
+                &agora_protocol::team_grant::message_of(&g),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        g
+    }
+
+    fn hand_on(version: u64, run: u8, grant: Option<v1::TeamGrant>) -> v1::TeamLeaderTransfer {
+        v1::TeamLeaderTransfer {
+            team_version: version,
+            from_run_id: vec![run; 16],
+            grant,
+            task_id: "t-1".into(),
+            replace_claim_revision: 4,
+            transfer_id: vec![9; 16],
+        }
+    }
+
+    fn moving(t: v1::TeamLeaderTransfer) -> v1::TaskDispatch {
+        v1::TaskDispatch {
+            project_id: P.into(),
+            task_id: "t-1".into(),
+            agent_id: "b".into(),
+            dispatch_ref: vec![7; 32],
+            leader_transfer: Some(Box::new(t)),
+            ..Default::default()
+        }
+    }
+
+    fn probing(t: v1::TeamLeaderTransfer) -> v1::TaskCheckpointProbe {
+        v1::TaskCheckpointProbe {
+            project_id: P.into(),
+            checkpoint: Some(v1::TaskCheckpoint {
+                commits: vec!["4f1c2a9".into()],
+                claim_revision: 4,
+                ..Default::default()
+            }),
+            agent_id: "b".into(),
+            leader_transfer: Some(Box::new(t)),
+        }
+    }
+
+    /// t-3205 S11a: a leader's hand-on the hub carries is held to the grant this node kept, at the probe (before the look) and at the
+    /// dispatch, as a carried give is, with `move_on_quota` in place of `give`; its own shape and the supplement's refusals come first,
+    /// and the rates are asked last. One that passes every check goes on to the owner's hand-on path: here the probe finds no ledger
+    /// entry for the agent and the dispatch no running agent.
+    #[test]
+    fn a_carried_hand_on_is_held_to_the_grant_this_node_kept() {
+        let n = node("hand-on");
+        let kept = moving_grant(&n.owner, "n2", 'a');
+        let probe = |t: v1::TeamLeaderTransfer, now: u64| {
+            super::super::hub_transfer::hub_leader_transfer_probe(&n.ctx, &probing(t), now)
+        };
+        let dispatch = |d: &v1::TaskDispatch, now: u64| {
+            super::super::hub_transfer::hub_leader_transfer_dispatch(&n.ctx, d, now, &mut |_, _| {
+                true
+            })
+        };
+        // With no carrier of gives here, the command never runs a hand-on as the owner's: a missing capability, probe and dispatch.
+        for cmd in [
+            Cmd::TaskDispatch(moving(hand_on(3, 2, Some(kept.clone())))),
+            Cmd::TaskCheckpointProbe(probing(hand_on(3, 2, Some(kept.clone())))),
+        ] {
+            let e = super::super::execute::execute(&n.ctx, &cmd).unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), e.params.get("capability")),
+                (
+                    "protocol.capability_missing",
+                    Some(&agora_protocol::ParamValue::Str(
+                        agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1.into()
+                    ))
+                ),
+                "{cmd:?}"
+            );
+        }
+        // No statement kept yet: no grant in force here, and the probe refuses before it looks.
+        assert_eq!(
+            code(probe(hand_on(3, 2, Some(kept.clone())), NOW + 1)),
+            ("team.grant_refused".into(), "version".into())
+        );
+        n.mesh
+            .take_team_statement(&statement("n2", Some(kept.clone())))
+            .unwrap();
+        assert_eq!(
+            code(probe(hand_on(3, 2, Some(kept.clone())), NOW + 1)),
+            ("protocol.invalid_message".into(), "agent_id".into()),
+            "every check passed; the look itself finds no such agent here"
+        );
+        assert_eq!(
+            code(dispatch(
+                &moving(hand_on(3, 2, Some(kept.clone()))),
+                NOW + 1
+            ))
+            .0,
+            "mesh.recipient_unknown",
+            "every check passed"
+        );
+        // Another grant than the one kept, another run, another version, or an expired grant moves nothing.
+        assert_eq!(
+            code(probe(
+                hand_on(3, 2, Some(grant(&n.owner, "n2", 'a'))),
+                NOW + 1
+            )),
+            ("team.grant_refused".into(), "version".into()),
+            "not the grant kept"
+        );
+        assert_eq!(
+            code(dispatch(
+                &moving(hand_on(3, 9, Some(kept.clone()))),
+                NOW + 1
+            ))
+            .0,
+            "team.not_leader"
+        );
+        assert_eq!(
+            code(probe(hand_on(2, 2, Some(kept.clone())), NOW + 1)),
+            ("team.grant_refused".into(), "version".into())
+        );
+        assert_eq!(
+            code(dispatch(
+                &moving(hand_on(3, 2, Some(kept.clone()))),
+                kept.expires_at_ms
+            ))
+            .0,
+            "team.grant_expired"
+        );
+        // The hand-on's own shape and the supplement's refusals, before any grant is looked at.
+        let shaped = |f: &dyn Fn(&mut v1::TeamLeaderTransfer)| {
+            let mut t = hand_on(3, 2, Some(kept.clone()));
+            f(&mut t);
+            t
+        };
+        for t in [
+            shaped(&|t| t.grant = None),
+            shaped(&|t| t.replace_claim_revision = 0),
+            shaped(&|t| t.transfer_id = vec![0; 16]),
+            shaped(&|t| t.transfer_id = vec![9; 8]),
+            shaped(&|t| t.from_run_id = vec![2; 8]),
+            shaped(&|t| t.task_id.clear()),
+        ] {
+            assert_eq!(
+                code(probe(t.clone(), NOW + 1)),
+                ("protocol.invalid_message".into(), "leader_transfer".into()),
+                "{t:?}"
+            );
+            assert_eq!(
+                code(dispatch(&moving(t.clone()), NOW + 1)),
+                ("protocol.invalid_message".into(), "leader_transfer".into()),
+                "{t:?}"
+            );
+        }
+        let refused_dispatch = |f: &dyn Fn(&mut v1::TaskDispatch)| {
+            let mut d = moving(hand_on(3, 2, Some(kept.clone())));
+            f(&mut d);
+            code(dispatch(&d, NOW + 1))
+        };
+        for (what, r) in [
+            (
+                "beside a give",
+                refused_dispatch(&|d| d.leader_give = give(3, 2, Some(kept.clone())).leader_give),
+            ),
+            (
+                "an outer replaced claim",
+                refused_dispatch(&|d| d.replace_claim_revision = 4),
+            ),
+            (
+                "no transfer reference",
+                refused_dispatch(&|d| d.dispatch_ref.clear()),
+            ),
+            (
+                "another task",
+                refused_dispatch(&|d| d.task_id = "t-2".into()),
+            ),
+            (
+                "a node's own board",
+                refused_dispatch(&|d| d.local_board_node_id = "n".into()),
+            ),
+        ] {
+            assert_eq!(
+                r,
+                ("protocol.invalid_message".into(), "leader_transfer".into()),
+                "{what}"
+            );
+        }
+        // The rates are asked last, for the leader by its machine: a hand-on that does not hold never spends them.
+        let mut asked = Vec::new();
+        let mut count = |leader: &str, project: &str| {
+            asked.push(format!("{leader} {project}"));
+            false
+        };
+        let r = super::super::hub_transfer::hub_leader_transfer_dispatch(
+            &n.ctx,
+            &moving(hand_on(3, 9, Some(kept.clone()))),
+            NOW + 1,
+            &mut count,
+        );
+        assert_eq!(code(r).0, "team.not_leader");
+        let r = super::super::hub_transfer::hub_leader_transfer_dispatch(
+            &n.ctx,
+            &moving(hand_on(3, 2, Some(kept.clone()))),
+            NOW + 1,
+            &mut count,
+        );
+        assert_eq!(code(r).0, "mesh.rate_limited");
+        assert_eq!(asked, vec!["n2/lead p".to_string()]);
+        // A grant kept here that holds `give` alone: its leader hands nothing on, at the probe or the dispatch.
+        let g = node("hand-on-give");
+        let giving = grant(&g.owner, "n2", 'a');
+        g.mesh
+            .take_team_statement(&statement("n2", Some(giving.clone())))
+            .unwrap();
+        assert_eq!(
+            code(super::super::hub_transfer::hub_leader_transfer_probe(
+                &g.ctx,
+                &probing(hand_on(3, 2, Some(giving.clone()))),
+                NOW + 1
+            ))
+            .0,
+            "team.not_leader"
+        );
+        assert_eq!(
+            code(super::super::hub_transfer::hub_leader_transfer_dispatch(
+                &g.ctx,
+                &moving(hand_on(3, 2, Some(giving))),
+                NOW + 1,
+                &mut |_, _| true
+            ))
+            .0,
+            "team.not_leader"
         );
     }
 }

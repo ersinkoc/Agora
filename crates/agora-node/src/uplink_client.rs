@@ -1368,6 +1368,14 @@ where
         // ADR-0156 slice 3 (t-3205 S7b): and the leader's `task_transfer` under a grant holding `move_on_quota`.
         capabilities.push(agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1);
     }
+    // t-3205 S11a: an agent here can be the target of a leader's hand-on on a shared project, which this node checks itself; offered
+    // only while its policy lets leaders give at all (the policy the node started with, checked again at each probe and dispatch).
+    if mesh
+        .as_ref()
+        .is_some_and(|mesh| mesh.leader_transfer_target_offered())
+    {
+        capabilities.push(agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1);
+    }
     let promotion_offered = promotion_ca.is_some()
         && mesh
             .as_ref()

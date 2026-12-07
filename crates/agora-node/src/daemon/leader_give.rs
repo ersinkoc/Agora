@@ -73,6 +73,29 @@ pub(super) struct ControlGives {
     pub(super) rates: Mutex<Rates>,
 }
 
+/// t-3205 S11a: this machine's policy for a leader's hand-on the hub carried here (to node `node_id`), by where the hand-on's grant says
+/// the leader runs (the control layer then holds it to the grant this node kept), as for a carried give: `Ok` when it may go on.
+fn transfer_refusal(
+    policy: Policy,
+    node_id: &str,
+    project_id: &str,
+    transfer: Option<&agora_protocol::v1::TeamLeaderTransfer>,
+) -> Result<(), Error> {
+    let project = agora_core::fold_project_id(project_id).into_owned();
+    let leader = transfer
+        .and_then(|t| t.grant.as_ref())
+        .and_then(|g| g.leader.as_ref())
+        .ok_or_else(|| {
+            Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "leader_transfer")
+        })?;
+    match received_refusal(policy, leader.node_id == node_id) {
+        Some(reason) => Err(Error::new(ErrorCode::TeamGrantRefused)
+            .with("project_id", project.as_str())
+            .with("reason", reason)),
+        None => Ok(()),
+    }
+}
+
 impl LeaderGives for ControlGives {
     fn give(&self, give: &LeaderGive<'_>) -> Result<serde_json::Value, Error> {
         if let Some(reason) = policy_refusal(self.policy) {
@@ -157,6 +180,51 @@ impl LeaderGives for ControlGives {
         })
     }
 
+    /// t-3205 S11a: a leader's hand-on as the hub carried it, its probe: the policy by where the leader runs (checked again at each
+    /// probe, the policy this node started with: having offered `team.move_on_quota.target.v1` is never trusted), then the control
+    /// layer's checks before the look. A probe spends no rate; its dispatch does.
+    fn probe_transfer(
+        &self,
+        p: &agora_protocol::v1::TaskCheckpointProbe,
+    ) -> Result<agora_protocol::v1::CommandOk, Error> {
+        let ctx = self
+            .ctx
+            .upgrade()
+            .ok_or_else(|| Error::new(ErrorCode::Internal))?;
+        transfer_refusal(
+            self.policy,
+            &ctx.node_id,
+            &p.project_id,
+            p.leader_transfer.as_deref(),
+        )?;
+        crate::control::hub_leader_transfer_probe(&ctx, p, crate::grants::now_ms())
+    }
+
+    /// t-3205 S11a: its replacing dispatch: the policy again, then the control layer's checks, which ask the rates last.
+    fn receive_transfer(
+        &self,
+        d: &agora_protocol::v1::TaskDispatch,
+    ) -> Result<agora_protocol::v1::CommandOk, Error> {
+        let ctx = self
+            .ctx
+            .upgrade()
+            .ok_or_else(|| Error::new(ErrorCode::Internal))?;
+        transfer_refusal(
+            self.policy,
+            &ctx.node_id,
+            &d.project_id,
+            d.leader_transfer.as_deref(),
+        )?;
+        let now = crate::grants::now_ms();
+        crate::control::hub_leader_transfer_dispatch(&ctx, d, now, &mut |leader, project| {
+            self.rates.lock().unwrap_or_else(|e| e.into_inner()).take(
+                &AgentId::new(leader),
+                project,
+                now,
+            )
+        })
+    }
+
     fn grant_ended(&self, project: &str, grant_version: u64) {
         if let Some(ctx) = self.ctx.upgrade() {
             crate::control::withdraw_leader_gives(&ctx, |t| {
@@ -208,6 +276,48 @@ mod tests {
         assert_eq!(policy_refusal(Policy::Off), Some("policy"));
         assert_eq!(policy_refusal(Policy::SameMachine), None);
         assert_eq!(policy_refusal(Policy::OtherMachines), None);
+    }
+
+    /// t-3205 S11a: a hand-on the hub carried here goes by the policy as a carried give does: `off` refuses every one, `same_machine`
+    /// one whose leader runs on another machine, `other_machines` none; a hand-on with no leader in its grant is malformed.
+    #[test]
+    fn a_carried_hand_on_goes_by_the_policy_as_a_carried_give() {
+        let from = |node: &str| agora_protocol::v1::TeamLeaderTransfer {
+            grant: Some(agora_protocol::v1::TeamGrant {
+                leader: Some(agora_protocol::v1::TeamAgentIdentity {
+                    node_id: node.into(),
+                    agent_id: "lead".into(),
+                    first_run_id: vec![1; 16],
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let reason = |policy, t: Option<&agora_protocol::v1::TeamLeaderTransfer>| {
+            transfer_refusal(policy, "n", "p", t).err().map(|e| {
+                let what = e.params.get("reason").or_else(|| e.params.get("field"));
+                (e.code, what.cloned())
+            })
+        };
+        let policy = Some(agora_protocol::ParamValue::Str("policy".into()));
+        let (here, there) = (from("n"), from("n2"));
+        assert_eq!(
+            reason(Policy::Off, Some(&here)),
+            Some((ErrorCode::TeamGrantRefused, policy.clone()))
+        );
+        assert_eq!(
+            reason(Policy::SameMachine, Some(&there)),
+            Some((ErrorCode::TeamGrantRefused, policy))
+        );
+        assert_eq!(reason(Policy::SameMachine, Some(&here)), None);
+        assert_eq!(reason(Policy::OtherMachines, Some(&there)), None);
+        assert_eq!(
+            reason(Policy::OtherMachines, None),
+            Some((
+                ErrorCode::ProtocolInvalidMessage,
+                Some(agora_protocol::ParamValue::Str("leader_transfer".into()))
+            ))
+        );
     }
 
     /// t-3205 S7: a leader's transfer is refused under policy off as a give is, before anything else is looked at.

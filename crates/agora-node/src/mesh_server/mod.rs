@@ -806,6 +806,34 @@ pub trait LeaderGives: Send + Sync {
         )
     }
 
+    /// ADR-0156 slice 3 (t-3205 S11a): a leader's hand-on of a shared-board task as the hub carried it, first its probe
+    /// (`TaskCheckpointProbe.leader_transfer`): this machine's policy, then the control layer's checks of the grant before the look. A
+    /// carrier that takes none answers `protocol.capability_missing` `team.move_on_quota.target.v1`.
+    fn probe_transfer(
+        &self,
+        _probe: &agora_protocol::v1::TaskCheckpointProbe,
+    ) -> Result<agora_protocol::v1::CommandOk, agora_protocol::Error> {
+        Err(
+            agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolCapabilityMissing).with(
+                "capability",
+                agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1,
+            ),
+        )
+    }
+
+    /// t-3205 S11a: then its replacing dispatch (`TaskDispatch.leader_transfer`): the policy again, the grant again, the rates.
+    fn receive_transfer(
+        &self,
+        _dispatch: &agora_protocol::v1::TaskDispatch,
+    ) -> Result<agora_protocol::v1::CommandOk, agora_protocol::Error> {
+        Err(
+            agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolCapabilityMissing).with(
+                "capability",
+                agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1,
+            ),
+        )
+    }
+
     /// ADR-0155 slice 2 (t-2128 S4): the grant of `project` made at `grant_version` ended (a leader change, unbind, Remove, a renewal): its
     /// gives not yet typed into their agents are dropped and their tasks given back.
     fn grant_ended(&self, _project: &str, _grant_version: u64) {}

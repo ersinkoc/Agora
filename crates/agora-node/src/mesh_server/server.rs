@@ -437,6 +437,45 @@ impl MeshServer {
         gives.receive(dispatch)
     }
 
+    /// t-3205 S11a: the hub's probe and dispatch of a leader's hand-on on a shared project, to whoever carries out gives here
+    /// ([`LeaderGives::probe_transfer`], [`LeaderGives::receive_transfer`]); without one it is refused as a missing capability.
+    pub(crate) fn receive_leader_transfer(
+        &self,
+        cmd: &agora_protocol::v1::command_request::Command,
+    ) -> Result<agora_protocol::v1::CommandOk, agora_protocol::Error> {
+        use agora_protocol::v1::command_request::Command;
+        let missing = || {
+            agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolCapabilityMissing).with(
+                "capability",
+                agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1,
+            )
+        };
+        let gives = self
+            .leader_gives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(missing)?;
+        match cmd {
+            Command::TaskCheckpointProbe(p) => gives.probe_transfer(p),
+            Command::TaskDispatch(d) => gives.receive_transfer(d),
+            _ => Err(missing()),
+        }
+    }
+
+    /// t-3205 S11a: whether this node offers `team.move_on_quota.target.v1`: its mesh writes teams and its policy lets leaders give at
+    /// all (`team.leader_give` is not `off`). Each probe and dispatch checks the policy again (the one the node started with); having
+    /// offered it is never trusted.
+    pub(crate) fn leader_transfer_target_offered(&self) -> bool {
+        self.team_writer()
+            && self
+                .leader_gives
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|g| g.gives_from_here())
+    }
+
     /// ADR-0156 slice 3 (t-3205 S8b step 2c-2): who drops the prompts of a task the hub's board handed on from an agent here.
     pub fn set_task_prompts(&self, prompts: Arc<dyn TaskPrompts>) {
         *self.task_prompts.lock().unwrap_or_else(|e| e.into_inner()) = Some(prompts);

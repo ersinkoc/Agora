@@ -28,11 +28,15 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                     .collect(),
             })),
         }),
-        // t-3205 S11 (schema step): a leader's hand-on is never carried out as the owner's; this node does not check one yet (S11a), so
-        // it is refused, and the hub sends one only to a machine that agreed on `team.move_on_quota.target.v1`, which none offers yet.
-        Cmd::TaskDispatch(d) if d.leader_transfer.is_some() => Err(capability_missing(
-            agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1,
-        )),
+        // t-3205 S11a: a leader's hand-on on a shared project, as the hub carries it: this machine's policy, then its own checks of the
+        // grant (`hub_transfer`). Never carried out as the owner's.
+        Cmd::TaskDispatch(d) if d.leader_transfer.is_some() => ctx
+            .mesh
+            .as_ref()
+            .ok_or_else(|| {
+                capability_missing(agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1)
+            })?
+            .receive_leader_transfer(cmd),
         // ADR-0155 slice 2 (t-2128 S8): a leader's give on a shared project, as the hub carries it: this machine's policy and rates, then
         // its own checks of the grant (`hub_give`). Never carried out as a person's dispatch.
         Cmd::TaskDispatch(d) if d.leader_give.is_some() => ctx
@@ -509,10 +513,14 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         Cmd::TaskTransfer(t) => super::transfer::task_transfer(ctx, t),
         // ADR-0156 slice 3 (t-3205 S6): the owner's Take back of a card on this node's own board (the shared board's is the hub's).
         Cmd::TaskTakeBack(t) => super::transfer::task_take_back(ctx, t),
-        // t-3205 S11 (schema step): a probe for a leader's hand-on is refused before it looks or fetches, until S11a checks it.
-        Cmd::TaskCheckpointProbe(p) if p.leader_transfer.is_some() => Err(capability_missing(
-            agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1,
-        )),
+        // t-3205 S11a: a probe for a leader's hand-on is checked as its dispatch is, before it looks or fetches.
+        Cmd::TaskCheckpointProbe(p) if p.leader_transfer.is_some() => ctx
+            .mesh
+            .as_ref()
+            .ok_or_else(|| {
+                capability_missing(agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1)
+            })?
+            .receive_leader_transfer(cmd),
         // ADR-0156 slice 3 (t-3205 S8b): the hub's look at a checkpoint in the checkout of an agent of this node, before it hands a
         // shared-board task on to it. Read only.
         Cmd::TaskCheckpointProbe(p) => super::transfer::task_checkpoint_probe(ctx, p),
