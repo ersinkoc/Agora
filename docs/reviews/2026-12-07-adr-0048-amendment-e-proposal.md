@@ -1,7 +1,8 @@
 # ADR-0048 Amendment E proposal: on Windows the shell's top bar is the window's title bar
 
-Status: Proposed (white/agent-85, 2026-12-07, t-3979). Kept here while [ADR-0048](../adr/0048-desktop-app-is-a-thin-tauri-shell.md) is
-leased for t-3844; on acceptance it is appended to ADR-0048 as Amendment E. Nothing is built from it before the maintainer's decision.
+Status: Accepted 2026-12-07 (the maintainer, to agent-191, ~20:00 EET: "Amendment E evet, devam et"). Proposed by white/agent-85
+(t-3979) and kept here while [ADR-0048](../adr/0048-desktop-app-is-a-thin-tauri-shell.md) was leased for t-3844; it is appended to
+ADR-0048 as Amendment E, which is then the binding text. Built after the 0.3.60 tag, in the two steps below.
 
 **Why.** The maintainer, looking at the Windows app on 2026-12-07: the window's title bar and a menu bar under it took room above the
 shell's own top bar ("hem title vs ile zaten yer kaplıyoruz"). t-3979's first step removed the View/Help menu bar on Windows and Linux.
