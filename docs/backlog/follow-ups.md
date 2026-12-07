@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The pane strip's leftovers** (t-3977, agent-193, 2026-12-07; docs/ux/shell-chrome.md "Pane strip"). (1) The spec's **Restart**
+  button beside the views is not built: no action restarts an agent today (a closed one resumes; a running one is closed and started
+  again by hand), so it needs that action first. (2) The tool panes (`components/ToolPanes.tsx`: the terminal, Changes and Files
+  views of an agent) still draw their own header row under the strip, with A−/A+ and the terminal settings in the terminal's: move
+  them into the pane's ⋯ as the agent's own row did (slice C).
 - **A kept lease was not renewed across the 0.3.57 → 0.3.58 node restart** (agent-191's item for t-3895, agent-22, 2026-12-07). On
   gmktec the hub's log has no renewal for agent-25's leases granted 08:45:19 UTC (ttl 2400 s, due 09:05:19) before their release at
   09:12:50. A renewal re-sends `lease_acquire` with the paths, so the one-time renumbering (ADR-0124 Amendment B) does not explain it;
