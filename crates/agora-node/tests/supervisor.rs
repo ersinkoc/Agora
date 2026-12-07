@@ -88,6 +88,13 @@ struct Env {
     repo: PathBuf,
 }
 
+/// The test's folder goes when the test ends (before, every run left its agora-sup-* folders in the temp folder).
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let ok = Command::new("git")
         .arg("-C")
