@@ -722,6 +722,24 @@ pub(super) fn route(
                 .then_some((p.to_owned(), grant))
         })
         .flatten();
+    // t-3205 S11b: on a shared project, `task_transfer` for the leader the hub's statement this node kept names, while it carries
+    // `move_on_quota`, and only while the hub agreed on carrying hand-ons (`team.move_on_quota.target.v1`). Listed as a give is: while
+    // the grant has not expired by this machine's clock and this machine's policy lets its leaders give.
+    let shared_transfer = (hub_team && links.fleet.transfer.load(Ordering::Acquire))
+        .then(|| {
+            let (me, p, statements) = (
+                identity.as_ref()?,
+                project.as_deref().filter(|p| shared(p))?,
+                links.hub_statements.as_ref()?,
+            );
+            let (_, grant) = statements.grant_in_force(p)?;
+            (grant.leader == *me
+                && grant
+                    .actions
+                    .contains(&agora_core::team::GrantAction::MoveOnQuota))
+            .then_some((p.to_owned(), grant))
+        })
+        .flatten();
     // Kept for `task_transfer`'s listing below.
     s.conn.set_team(team, identity.clone());
     let gives_from_here = links
@@ -737,6 +755,19 @@ pub(super) fn route(
     );
     if let Some((p, grant)) = &shared_give {
         if let Some(msg) = shared_give_reply(
+            &s.conn,
+            text,
+            remote,
+            links.take_next,
+            p,
+            grant,
+            gives_from_here,
+        ) {
+            return Step::Reply(msg);
+        }
+    }
+    if let Some((p, grant)) = &shared_transfer {
+        if let Some(msg) = shared_transfer_reply(
             &s.conn,
             text,
             remote,
@@ -804,7 +835,13 @@ pub(super) fn route(
                     })
             })
         });
-    s.conn.set_leader_transfer(leader_transfer);
+    s.conn.set_leader_transfer(
+        leader_transfer
+            || (gives_from_here
+                && shared_transfer
+                    .as_ref()
+                    .is_some_and(|(_, g)| now_ms() < g.expires_at_ms)),
+    );
     if let Some(msg) = leader_transfer_reply(&s.conn, text, links, checkpoint_project) {
         return Step::Reply(msg);
     }

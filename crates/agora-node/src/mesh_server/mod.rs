@@ -47,6 +47,9 @@ const BOARD_WAIT: Duration = Duration::from_secs(10);
 /// t-2128 S7c: how long a leader's `task_give` on a shared project waits: past the hub's own wait for the target's machine (30 s) and
 /// the uplink's for any request (`uplink_client::POST_DEADLINE`, 40 s), so the leader reads the hub's answer whenever one comes.
 const GIVE_WAIT: Duration = Duration::from_secs(45);
+/// t-3205 S11b: how long a leader's `task_transfer` on a shared project waits: past the hub's own waits for the target's machine (5 s
+/// for the probe, then 30 s for the dispatch) and the uplink's for any request (40 s), as a give waits.
+const TRANSFER_WAIT: Duration = Duration::from_secs(45);
 /// How long "this project is not shared" is believed before the hub is asked again.
 const LOCAL_FOR: Duration = Duration::from_secs(10);
 
@@ -224,6 +227,19 @@ pub trait RemoteLink: Send + Sync {
     /// ADR-0155 slice 2 (t-2128 S7c): the leader's `task_give` on a shared project's board, stamped with the calling run `run`. `done`
     /// is called once, with the target machine's answer as the hub relays it. Must not block.
     fn give(
+        &self,
+        _from_agent: &str,
+        _project: &str,
+        _arguments_json: &str,
+        _run: [u8; 16],
+        done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+    ) {
+        done(Err(BoardError::Link("node.offline")));
+    }
+
+    /// t-3205 S11b: the leader's `task_transfer` on a shared project's board, stamped with the calling run `run`. `done` is called once,
+    /// with the hub's answer (the hand-on's result, or the hub's or the target machine's refusal). Must not block.
+    fn transfer(
         &self,
         _from_agent: &str,
         _project: &str,
@@ -1079,6 +1095,10 @@ struct Fleet {
     /// `task_give` on a shared project and carries it only to machines that check it, so the node lists it there for the leader the
     /// statement it kept names, and forwards it stamped with the calling run.
     give: AtomicBool,
+    /// t-3205 S11b: the hub agreed on `team.move_on_quota.target.v1` in its last `Welcome`: its board takes the leader's `task_transfer`
+    /// on a shared project and carries it only to machines that check it, so the node lists it there for the leader the statement it
+    /// kept names, and forwards it stamped with the calling run.
+    transfer: AtomicBool,
 }
 
 impl Fleet {

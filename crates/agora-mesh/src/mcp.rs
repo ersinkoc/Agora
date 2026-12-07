@@ -1140,11 +1140,11 @@ pub const TASK_TRANSFER_TOOL: &str = "task_transfer";
 pub fn task_transfer_tool() -> Value {
     json!({
         "name": TASK_TRANSFER_TOOL,
-        "description": "As the project's leader, hand a task another agent holds on to an agent of this project, from the holder's last checkpoint (task_checkpoint). Allowed only while the owner's permission for you includes moving work on; the holder must have recorded a checkpoint the target can reach and hold no file lease. To make a call safe to repeat, send your own transfer_id (32 lowercase hex): a repeat with the same arguments then gets the first answer. A plain repeat after a lost answer is refused once the task has moved; read the board then.",
+        "description": "As the project's leader, hand a task another agent holds on to an agent of this project, from the holder's last checkpoint (task_checkpoint). Allowed only while the owner's permission for you includes moving work on; the holder must have recorded a checkpoint the target can reach and hold no file lease. To make a call safe to repeat, send your own transfer_id (32 lowercase hex): a repeat with the same arguments, and the claim_revision the first answer moved from, then gets the first answer. A plain repeat after a lost answer is refused once the task has moved; read the board then. Calls count against the same rate as task_give, so wait a second before a repeat.",
         "inputSchema": schema(
             &[
                 ("task_id", string("The task to hand on")),
-                ("to", string("The agent_id to hand it to, an agent of this project on this machine")),
+                ("to", string("The agent_id to hand it to, an agent of this project; on a project shared across machines, an agent of another machine as machine/agent_id")),
                 ("claim_revision", string("Optional: the claim revision it moves from, as an earlier answer gave it")),
                 ("transfer_id", string("Optional: 32 hex characters naming this transfer, as an earlier answer gave it")),
             ],

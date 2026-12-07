@@ -1338,6 +1338,55 @@ pub(super) fn shared_give_reply(
     grant: &agora_core::team::LeaderGrant,
     gives_from_here: bool,
 ) -> Option<Message> {
+    shared_leader_reply(
+        agora_mesh::mcp::TASK_GIVE_TOOL,
+        conn,
+        line,
+        remote,
+        runs,
+        project,
+        grant,
+        gives_from_here,
+    )
+}
+
+/// t-3205 S11b: the leader's `task_transfer` on a shared project, as its `task_give` there: listed only for the leader the grant in force
+/// in the hub's statement names (with `move_on_quota`), sent to the hub's board stamped with the calling run, which must be the grant's
+/// bound run; the hub checks it again and carries the hand-on to the target's machine, which checks it once more (S11a). The answer is
+/// the hub's (the hand-on's result, or its or that machine's refusal). `None` when the line is not a `task_transfer`.
+pub(super) fn shared_transfer_reply(
+    conn: &McpConnection,
+    line: &str,
+    remote: &RemoteSlot,
+    runs: &TakeNext,
+    project: &str,
+    grant: &agora_core::team::LeaderGrant,
+    gives_from_here: bool,
+) -> Option<Message> {
+    shared_leader_reply(
+        agora_mesh::mcp::TASK_TRANSFER_TOOL,
+        conn,
+        line,
+        remote,
+        runs,
+        project,
+        grant,
+        gives_from_here,
+    )
+}
+
+/// The leader's call `tool` (`task_give` or `task_transfer`) on a shared project, as [`shared_give_reply`] says.
+#[allow(clippy::too_many_arguments)]
+fn shared_leader_reply(
+    tool: &str,
+    conn: &McpConnection,
+    line: &str,
+    remote: &RemoteSlot,
+    runs: &TakeNext,
+    project: &str,
+    grant: &agora_core::team::LeaderGrant,
+    gives_from_here: bool,
+) -> Option<Message> {
     use agora_protocol::{Error, ErrorCode};
     if !conn.initialized() {
         return None;
@@ -1346,9 +1395,7 @@ pub(super) fn shared_give_reply(
     else {
         return None;
     };
-    if method != "tools/call"
-        || params.get("name").and_then(Value::as_str) != Some(agora_mesh::mcp::TASK_GIVE_TOOL)
-    {
+    if method != "tools/call" || params.get("name").and_then(Value::as_str) != Some(tool) {
         return None;
     }
     let refuse = |e: Error| tool_reply(&id, agora_mesh::mcp::protocol_error_result(&e));
@@ -1395,16 +1442,17 @@ pub(super) fn shared_give_reply(
         return Some(unavailable());
     };
     let (tx, rx) = std::sync::mpsc::channel();
-    link.give(
-        conn.agent().as_str(),
-        project,
-        &args,
-        run,
-        Box::new(move |result| {
-            let _ = tx.send(result);
-        }),
-    );
-    Some(match rx.recv_timeout(GIVE_WAIT) {
+    let done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send> = Box::new(move |result| {
+        let _ = tx.send(result);
+    });
+    let wait = if tool == agora_mesh::mcp::TASK_TRANSFER_TOOL {
+        link.transfer(conn.agent().as_str(), project, &args, run, done);
+        TRANSFER_WAIT
+    } else {
+        link.give(conn.agent().as_str(), project, &args, run, done);
+        GIVE_WAIT
+    };
+    Some(match rx.recv_timeout(wait) {
         Ok(Ok(reply)) if reply.shared => serde_json::from_str(&reply.result_json)
             .map(|result| tool_reply(&id, result))
             .unwrap_or_else(|_| unavailable()),

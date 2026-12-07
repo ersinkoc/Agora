@@ -61,6 +61,7 @@ impl MeshServer {
                 quota: AtomicBool::new(false),
                 checkpoint: AtomicBool::new(false),
                 give: AtomicBool::new(false),
+                transfer: AtomicBool::new(false),
             }),
             shares: Arc::new(Shares::default()),
             renewals,
@@ -562,6 +563,12 @@ impl MeshServer {
                 .any(|c| c == agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1),
             Ordering::Release,
         );
+        self.fleet.transfer.store(
+            capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1),
+            Ordering::Release,
+        );
         self.team_hub.store(
             if capabilities
                 .iter()
@@ -598,6 +605,7 @@ impl MeshServer {
         self.fleet.quota.store(false, Ordering::Release);
         self.fleet.checkpoint.store(false, Ordering::Release);
         self.fleet.give.store(false, Ordering::Release);
+        self.fleet.transfer.store(false, Ordering::Release);
     }
 
     /// ADR-0156 slice 2 (t-2155): whether this node offers its agents the plan-limit tools at all: only while its messages may cross
