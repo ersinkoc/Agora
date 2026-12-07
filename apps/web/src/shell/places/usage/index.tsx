@@ -8,7 +8,7 @@ import { AgentAvatar, EmptyState, ListRow, Pill, Tag } from '../../../components
 import { useQuota } from '../../../components/Quota';
 import { shortCount } from '../../../components/sessionChoice';
 import { visible } from '../../../net/hidden';
-import { quotaView, resetsText, toolName, windowLabel, WARN_PERCENT, type QuotaBar } from '../../../net/quota';
+import { quotaView, resetAtText, resetsText, toolName, windowLabel, WARN_PERCENT, type QuotaBar } from '../../../net/quota';
 import { routeStateKey, routeTone, useQuotaViewAccess, type GroupWord, type ProjectQuotaView, type QuotaViewAccess } from '../../../net/quotaView';
 import { ago, duration } from '../../../net/time';
 import { agentKindOf } from '../../../net/fleet';
@@ -52,6 +52,34 @@ function usePlans(state: PlaceProps['state']) {
 export function useUsageWarnings(state: PlaceProps['state']): number {
   const { plans } = usePlans(state);
   return warningPlans(plans).length;
+}
+
+/** The status bar's plan fact (t-3845, settings-regroup audit section 4): the plan nearest its limit, named, with its percentage and
+ *  when that window resets, then "+N" for the other plans at 80 % or more; a click opens Usage with that plan chosen. */
+export function statusPlan(plans: readonly Plan[]): { plan: Plan; bar?: QuotaBar; more: number } | undefined {
+  const warn = warningPlans(plans).sort((a, b) => (b.tightest ?? 0) - (a.tightest ?? 0));
+  const plan = warn[0];
+  if (!plan) return undefined;
+  const bar = plan.windows.find((w) => w.state === 'fresh' && w.percent === plan.tightest);
+  return { plan, ...(bar ? { bar } : {}), more: warn.length - 1 };
+}
+
+function UsageStatus({ state, nav }: PlaceProps) {
+  const { plans, now } = usePlans(state);
+  const fact = statusPlan(plans);
+  if (!fact) return null;
+  const { plan, bar, more } = fact;
+  const name = visible(planName(plan));
+  const percent = plan.tightest ?? 0;
+  const title = [
+    bar ? t('shell-status-plan-title', { name, percent, window: windowLabel(bar.window), detail: resetsText(bar.resetsAtMs, now) }) : name,
+    ...(more > 0 ? [t('shell-plan-warnings', { count: more + 1 })] : []),
+  ].join(' ');
+  return <button type="button" className="shell-status__warn" title={title} aria-label={title} onClick={() => nav.go('usage', planItem(plan))}>
+    <Icon name="warn" className="size-3.5" />
+    <span className="truncate">{bar ? t('shell-status-plan', { name, percent, when: resetAtText(bar.resetsAtMs, now) }) : t('shell-status-plan-bare', { name, percent })}</span>
+    {more > 0 && <span className="shell-status__more">{t('shell-status-plan-more', { count: more })}</span>}
+  </button>;
 }
 
 function useUsage({ state }: Pick<PlaceProps, 'state'>) {
@@ -232,6 +260,7 @@ export const usagePlace: Place = {
   labelKey: 'ide-tab-usage',
   tone: 'warn',
   useCount: useUsageWarnings,
+  Status: UsageStatus,
   itemLabel: (state, item) => (item.startsWith('project:') ? visible(item.slice('project:'.length)) : item.startsWith('plan:') ? planLabel(state, item.slice('plan:'.length)) : undefined),
   Second: UsageSecond,
   Main: UsageMain,

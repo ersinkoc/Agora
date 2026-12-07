@@ -68,6 +68,9 @@ export interface Place {
    *  place of `itemLabel`; and what a click on the place's own name does besides going there (`leave`, Agents clears its filter). */
   readonly trail?: (p: PlaceProps) => readonly Crumb[];
   readonly leave?: (p: PlaceProps) => void;
+  /** The place's own live fact in the status bar, after the machines (t-3845: Usage's plan nearest its limit); it draws nothing while
+   *  there is nothing to say. A hook-using component, drawn on every render in the fixed order of places. */
+  readonly Status?: ComponentType<PlaceProps>;
   /** The second area; a place without one gives the main area the room (Office). */
   readonly Second?: ComponentType<PlaceProps>;
   readonly Main: ComponentType<PlaceProps>;

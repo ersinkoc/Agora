@@ -73,11 +73,11 @@ describe('the frame', () => {
     state: state(), sources: {}, actions: {} as HostActions, nav: { place, go: () => {} },
     host: { workspace: () => null, panel: () => null, agentList: () => null },
   });
-  it('takes a badge from a place\'s hook, and a warning place\'s count to the status bar', () => {
-    const places = PLACES.map((p) => (p.id === 'usage' ? { ...p, tone: 'warn' as const, count: undefined, useCount: () => 2 } : p));
+  it('takes a badge from a place\'s hook, and a place\'s own fact to the status bar', () => {
+    const places = PLACES.map((p) => (p.id === 'usage' ? { ...p, tone: 'warn' as const, count: undefined, useCount: () => 2, Status: () => <b>plan fact</b> } : p));
     const html = renderToStaticMarkup(<Shell places={places} props={props('home')} start={null} end={null} />);
     expect(html).toContain('aria-label="Usage, 2"');
-    expect(html).toContain(t('shell-plan-warnings', { count: 2 }));
+    expect(html).toMatch(/<footer class="shell-status"[^]*<b>plan fact<\/b>[^]*<\/footer>/);
   });
   it('marks the current place, badges its count and shows its name in the breadcrumb', () => {
     const html = renderToStaticMarkup(<Shell places={PLACES} props={props('machines')} start={null} end={null} />);

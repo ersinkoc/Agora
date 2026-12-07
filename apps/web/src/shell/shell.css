@@ -98,6 +98,8 @@
 .shell-status button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
 .shell-status button:hover { color: var(--text); text-decoration: underline; }
 .shell-status__warn { color: var(--state-needs-you) !important; }
+.shell-status__warn { min-width: 0; }
+.shell-status__more { flex: none; font-variant-numeric: tabular-nums; }
 .shell-count--plain { color: var(--text); background: var(--surface-2); }
 
 /* Motion (tokens.css, t-3703): the place's areas come in when the place changes, a count that changes pops once, a new request in Needs you

@@ -4180,6 +4180,10 @@ shell-plan-warnings =
         [one] { $count } plan near its limit
        *[other] { $count } plans near their limits
     }
+shell-status-plan = { $name } { $percent } % · resets { $when }
+shell-status-plan-bare = { $name } { $percent } %
+shell-status-plan-more = +{ $count }
+shell-status-plan-title = { $name } is at { $percent } % of its { $window } limit. { $detail }.
 shell-place-machines = Machines
 shell-machine-hub = Hub
 shell-machine-standby = Standby

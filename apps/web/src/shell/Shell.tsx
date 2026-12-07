@@ -23,8 +23,6 @@ export function Shell({ places, props, start, end, status, side = true, onSide }
   const itemLabel = props.nav.item !== undefined ? place.itemLabel?.(props.state, props.nav.item) : undefined;
   const trail: readonly Crumb[] = place.trail ? place.trail(props) : itemLabel ? [{ label: itemLabel }] : [];
   const online = props.state.machines.filter((m) => m.online).length;
-  const usage = places.find((p) => p.id === 'usage');
-  const warnings = usage?.tone === 'warn' ? counts.get('usage') ?? 0 : 0;
   const button = (p: Place) => {
     const n = counts.get(p.id) ?? 0;
     const name = t(p.labelKey);
@@ -67,7 +65,7 @@ export function Shell({ places, props, start, end, status, side = true, onSide }
       <main data-place={place.id} className={`shell-main${Second ? '' : ' shell-main--wide'}`} aria-label={t(place.labelKey)}><Main key={place.id} {...props} /></main>
       <footer className="shell-status" data-region="status-line" aria-label={t('console-activity')}>
         <button type="button" onClick={() => props.nav.go('machines')}><span aria-hidden className={`shell-dot ${props.state.link === 'live' && online > 0 ? 'shell-dot--on' : ''}`} />{online === props.state.machines.length ? t('machines-online', { count: online }) : t('shell-machines-online-of', { online, count: props.state.machines.length })}</button>
-        {warnings > 0 && <button type="button" className="shell-status__warn" onClick={() => props.nav.go('usage')}><Icon name="warn" className="size-3.5" />{t('shell-plan-warnings', { count: warnings })}</button>}
+        {places.map((p) => p.Status && <p.Status key={p.id} {...props} />)}
         {status}
       </footer>
     </div>
