@@ -220,10 +220,19 @@ impl LocalBoards {
         // A hub that refused this very team likely refuses it again (no reason comes with a refusal, and the hub's board may already
         // write a team of the project): the same team is offered again only after a backoff, or at once once it changes, rather than
         // freezing the board at each revision for nothing. A passing refusal (a lease conflict, the other machine gone) ends with it.
-        if let Some((refused, decided_at_ms)) = self.refused_team(project)? {
+        // The backoff counts from the hub's time of the refusal or from when this node first found it, whichever is earlier, so a hub
+        // clock running ahead never stretches it (t-3669).
+        if let Some((refused, decided_at_ms, refused_id)) = self.refused_team(project)? {
+            let transfers = &self.transfers;
+            self.refusals_seen
+                .retain(|id, _| transfers.iter().any(|transfer| transfer.id == *id));
+            let seen = *self.refusals_seen.entry(refused_id).or_insert(now_ms);
             if team.is_some()
                 && refused == team
-                && now_ms < decided_at_ms.saturating_add(REFUSED_TEAM_BACKOFF_MS)
+                && now_ms
+                    < decided_at_ms
+                        .min(seen)
+                        .saturating_add(REFUSED_TEAM_BACKOFF_MS)
             {
                 return Err(invalid());
             }
@@ -290,19 +299,23 @@ impl LocalBoards {
     }
 
     /// The team handed over in `project`'s last refused transfer (`None` inside when it carried none), with the hub's time of the
-    /// refusal.
+    /// refusal and the transfer's id.
     #[allow(clippy::type_complexity)]
     fn refused_team(
         &self,
         project: &str,
-    ) -> io::Result<Option<(Option<agora_protocol::v1::ProjectTeam>, u64)>> {
+    ) -> io::Result<Option<(Option<agora_protocol::v1::ProjectTeam>, u64, [u8; 16])>> {
         for transfer in self.transfers.iter().rev() {
             if transfer.project != project {
                 continue;
             }
             if let Some(outcome) = transfer.outcome()? {
                 if outcome.outcome() == BoardJoinOutcome::Refused {
-                    return Ok(Some((transfer.snapshot()?.team, outcome.decided_at_ms)));
+                    return Ok(Some((
+                        transfer.snapshot()?.team,
+                        outcome.decided_at_ms,
+                        transfer.id,
+                    )));
                 }
             }
         }

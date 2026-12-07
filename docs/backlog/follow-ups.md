@@ -353,11 +353,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a node-local board is handed to the hub, the hub states the shared team with `full`, which only a window with
   `Subscribe.team_restatements` takes; such a window must also drop that machine's team of the project when the machine's board
   turns `Promoted` (apps/web `team.ts`, gmktec/agent-22). A window without the flag keeps the node's stale team until it reconnects.
-- **ADR-0155 slice 3: a refused team's backoff counts from the hub's clock** (t-2931 slice 3d-3, agora-ac's nit, 2026-12-06). The
-  node offers a refused team again one hour after the refusal's `decided_at_ms`, the hub's time, against its own clock: a hub running
-  ahead adds its skew to the wait (a day ahead, a day's wait). Keep the node's own time with the Refused outcome and back off from
-  it. The transfer record is `deny_unknown_fields`, so a new field there is a store format change (an older node would refuse the
-  file): add it with the store's version rules.
 - **ADR-0155 slice 3: a second machine's team cannot join a board that writes a team** (t-2931 slice 3d-2, agora-ac's F1,
   2026-12-06). The hub refuses a `BoardJoinV2` that brings a team when the shared board's team is past version 0 (set on the hub, or
   another machine's joined team), so roles are never lost and the version never moves back; that machine keeps its board and team.
@@ -390,6 +385,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `<repo>/target/debug/agora` (`e2e-browser.mjs` stops at once with `spawn … ENOENT`). A clone run with its own target, as the shared
   machines are told to do, goes red at its first browser step. Worked around by linking `<repo>/target` to the target folder. The fix
   makes local-ci link (or refuse) when `CARGO_TARGET_DIR` is not `<repo>/target`, or passes the binary's path to the scripts.
+- **Confined-start tests fail in a checkout under `/tmp`** (gmktec, 2026-12-07, agent-22, t-3669's gates). A `git archive` export under
+  `/tmp/claude-1000/…` with its own `CARGO_TARGET_DIR` there fails every test that starts a confined agent, the same on a clean export
+  of origin/main: `SandboxRefused(…, "worktree", "protected_path_reachable")` or `"control_token_reachable"`, or
+  `agent.sandbox_unavailable`. In `agora-node`: `sandboxed_agent` (6), `git_config_cleanup` (5), `confined_git_config` (3),
+  `adapter_shared_skills` (2), `credentials` (2), and one each in `adapter_agents`, `directory_launch` and `launch_options`; in
+  `agora`: `confined_agent_sign_in` (2) and `node_start_step` (2). CI runs them from a checkout outside `/tmp` and passes; a gmktec
+  checkout under the home folder was not run to compare. Suspected: the test's worktree grant covers a folder that also holds the
+  node's protected paths when everything sits under one `/tmp` tree; not verified. Find which grant contains which protected path (the
+  refusal names the grant, not the path), then either say so in the test's failure or make the refusal name the path.
 
 ## Windows (**win**)
 

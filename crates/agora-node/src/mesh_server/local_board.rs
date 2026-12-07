@@ -66,6 +66,9 @@ pub(super) struct LocalBoards {
     transfer_bytes: usize,
     transfer_reserve: usize,
     transfer_states: BTreeMap<String, (LocalTaskBoardState, u64)>,
+    /// ADR-0155 (t-2931 slice 3d-3; t-3669): when this node first found each refused transfer (by id), on its own clock, so a refused
+    /// team's backoff never waits on a hub clock running ahead. Kept in memory only: after a restart it counts from the first look.
+    refusals_seen: BTreeMap<[u8; 16], u64>,
     dirty_projects: BTreeSet<String>,
     /// ADR-0155: projects this board writes because their team needed a durable writer, whose Review stays as it was (off).
     review_off: BTreeSet<String>,
@@ -458,6 +461,7 @@ impl LocalBoards {
             transfer_bytes: 0,
             transfer_reserve: 0,
             transfer_states: BTreeMap::new(),
+            refusals_seen: BTreeMap::new(),
             dirty_projects: BTreeSet::new(),
             review_off: BTreeSet::new(),
             teams: BTreeMap::new(),
@@ -2089,8 +2093,9 @@ mod tests {
         assert!(prepare(&mut board, &mesh, 2, true).is_err());
         assert_eq!(board.board_state("p"), Writable);
         // agora-ac's P2: a refusal may have passed (a lease conflict, the other machine gone): after the backoff the same team is
-        // offered once more; refused again, it waits again.
-        let backoff = 5 + promotion::REFUSED_TEAM_BACKOFF_MS;
+        // offered once more; refused again, it waits again. The backoff counts from this node's first look at the refusal (1), before
+        // the hub's time of it (5) (t-3669).
+        let backoff = 1 + promotion::REFUSED_TEAM_BACKOFF_MS;
         assert!(prepare_at(&mut board, &mesh, 2, true, backoff - 1).is_err());
         prepare_at(&mut board, &mesh, 2, true, backoff).unwrap();
         board
@@ -2140,6 +2145,49 @@ mod tests {
         let (board, _mesh) = reopen(&dir);
         assert_eq!(board.board_state("p"), Promoted);
         assert_eq!(board.team("p").version(), 0, "gone on disk too");
+    }
+
+    /// follow-ups (t-2931 slice 3d-3, agora-ac's nit): the backoff after a refused team counts on this node's clock. A hub running a
+    /// day ahead stamps its refusal a day ahead; the same team is still offered again one backoff after this node saw the refusal.
+    #[test]
+    fn a_refused_teams_backoff_counts_on_the_nodes_clock_not_the_hubs() {
+        use agora_core::team::Role;
+        use agora_mesh::broker::team;
+        use agora_protocol::v1::{BoardJoinCommit, BoardJoinOutcome, BoardJoinV2};
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let prepare_at = |board: &mut LocalBoards, mesh: &Mutex<Mesh>, id: u8, now: u64| {
+            let request = BoardJoinV2 {
+                project_id: "p".into(),
+                transfer_id: vec![id; 16],
+            };
+            board.prepare_transfer(&request, [9; 32], true, mesh, |_| Ok(None), |_, _| {}, now)
+        };
+        let a = who("agent-1", 1);
+        let dir = fresh_dir("team-refused-skew");
+        let (mut board, mesh) = reopen(&dir);
+        board
+            .change_team(&mesh, "p", |t| {
+                team::set_role(t, 0, &a, Some(Role::Developer), None)
+            })
+            .unwrap();
+        let now = 1_000;
+        prepare_at(&mut board, &mesh, 1, now).unwrap();
+        let refusal = BoardJoinCommit {
+            project_id: "p".into(),
+            transfer_id: vec![1; 16],
+            outcome: BoardJoinOutcome::Refused as i32,
+            decided_at_ms: now + DAY,
+            ..Default::default()
+        };
+        board.commit_transfer(&refusal, [9; 32], &mesh).unwrap();
+        assert!(
+            prepare_at(&mut board, &mesh, 2, now + 1).is_err(),
+            "within the backoff"
+        );
+        let backoff = now + 1 + promotion::REFUSED_TEAM_BACKOFF_MS;
+        assert!(prepare_at(&mut board, &mesh, 2, backoff - 1).is_err());
+        // One backoff on this node's clock, not the hub's day ahead.
+        prepare_at(&mut board, &mesh, 2, backoff).unwrap();
     }
 
     /// ADR-0155: an adoption that cannot be written leaves the project with the broker alone, and the board as it was.

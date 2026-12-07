@@ -3089,7 +3089,8 @@ The machine's side (t-2931 slice 3d-3): a project with a team (a positive versio
 prepared only for a hub whose `Welcome` agreed on `team.v1`; to another one the join waits. A project on the board for its team only
 (Review off) is never prepared. The prepare freezes the team with the board (team commands answer `team.joining`) and carries it at
 its version, with each card's `reviews` by its id on that machine; a retried prepare gets the same snapshot. A refusal unfreezes
-both, and the same team is not offered again for an hour after the refusal (the hub's time) unless it changes (a refusal says no
+both, and the same team is not offered again for an hour after the refusal (the hub's time, or this machine's first look at it if
+earlier) unless it changes (a refusal says no
 reason, and the hub's board may already write a team). An accepted commit is applied only while the machine's team is still the frozen one, otherwise it is refused and the board
 stays frozen; applied, the team leaves the machine in the same write as its cards, and no change of it still queued is sent.
 
