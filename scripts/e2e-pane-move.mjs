@@ -32,7 +32,8 @@ try {
   await page.goto(`${origin}/#/`);
   // The first load can be slow in WebKit (seen once on Windows): the setup waits longer than the checks.
   await page.waitForSelector('[data-layout-root]', { timeout: 60000 });
-  await page.evaluate((v) => localStorage.setItem('agora.workspace.v1', v), layout(split(pane('p1', 'fleet'), pane('p2', 'tasks'), pane('p3', 'messages'))));
+  // p1 is Usage, not the fleet: the window shell closes fleet panes (Home is its own place), and no check reads p1's kind.
+  await page.evaluate((v) => localStorage.setItem('agora.workspace.v1', v), layout(split(pane('p1', 'usage'), pane('p2', 'tasks'), pane('p3', 'messages'))));
   await page.reload();
   await page.waitForSelector('#pane-p1', { timeout: 60000 });
   await page.waitForSelector('#pane-p2');

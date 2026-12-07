@@ -26,6 +26,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hubBody, hubHeaders } from './hub-headers.mjs';
+import { chooseFrame } from './e2e-frame.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'apps/web/dist');
@@ -94,6 +95,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', locale: 'en-US' });
   // In the window only: the plugin's frames are opaque and have no storage (the script runs in every frame).
   await ctx.addInitScript((kv) => { if (window !== window.top) return; localStorage.setItem('agora.attention.mode', 'off'); for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v); }, storage);
+  await chooseFrame(ctx);
   const page = await ctx.newPage();
   const said = new Map();
   const errors = [];

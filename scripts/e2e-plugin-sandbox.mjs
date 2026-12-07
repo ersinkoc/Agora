@@ -28,6 +28,7 @@ import net from 'node:net';
 import { extname, join } from 'node:path';
 import { frameOrigins, hubBody, hubHeaders, APP_CSP, PLUGIN_FRAME_CSP } from './hub-headers.mjs';
 import { pack } from './pack-plugin.mjs';
+import { chooseFrame } from './e2e-frame.mjs';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -112,6 +113,7 @@ async function open(storage, path = '/#/demo', scheme = 'dark') {
   await ctx.addInitScript((kv) => {
     try { localStorage.setItem('agora.attention.mode', 'off'); for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v); } catch { /* checked below */ }
   }, storage);
+  await chooseFrame(ctx);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -426,7 +428,11 @@ for (const [name, code, budget] of stopCases) {
   await q.page.mouse.click(qb.x + qb.width / 2, qb.y + qb.height / 2);
   await q.page.waitForTimeout(400);
   const inFrame = await q.page.evaluate(() => document.activeElement?.tagName);
-  await q.page.locator('[data-pane="p2"]').click({ position: { x: 20, y: 200 } });
+  // Elsewhere: under the window shell the panes are narrower and this point is a machine's row, which opens that machine, so the
+  // Usage pane's plain "Machines" heading is clicked there instead.
+  const elsewhere = q.page.locator('[data-pane="p2"]');
+  if (await q.page.locator('nav.shell-bar').count()) await elsewhere.getByText('Machines', { exact: true }).first().click();
+  else await elsewhere.click({ position: { x: 20, y: 200 } });
   await q.page.waitForTimeout(600);
   const after = await q.page.evaluate(() => ({ tag: document.activeElement?.tagName, inert: document.querySelector('iframe[data-plugin-frame]')?.inert }));
   const quietFrame = q.page.frames().find((f) => f !== q.page.mainFrame());

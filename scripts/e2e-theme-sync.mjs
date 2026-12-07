@@ -20,7 +20,8 @@ try {
   watch(laptop);
   const openEditor = async (page) => {
     await page.goto(`${origin}/#/`);
-    await page.waitForSelector('.ide');
+    // The window, in either frame (the shell, t-3703, or the old one).
+    await page.waitForSelector('.ide, .shell');
     await page.keyboard.press('Control+k');
     await page.keyboard.type('Edit theme');
     await page.keyboard.press('Enter');

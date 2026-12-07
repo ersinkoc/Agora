@@ -11,6 +11,7 @@
 // from `agora hub code` there) and AGORA_REMOTE_LOGIN (a browser login code from `agora hub login` there). Only the node and the
 // browser run here; nothing of that hub is stopped, started or removed (`stopHub` and `startHub` do nothing), and `addNode` is not
 // offered (it needs a second enrollment code).
+import { chooseFrame, goPlace, shellShown } from './e2e-frame.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { connect, createServer } from 'node:net';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -48,7 +49,13 @@ export async function settleHubRecord(page, wait = 10000) {
   }
 }
 
-export const openStart = (page, name = 'Start an agent') => page.getByRole('button', { name, exact: true }).locator('visible=true').first().click();
+export const openStart = async (page, name = 'Start an agent') => {
+  const button = page.getByRole('button', { name, exact: true }).locator('visible=true').first();
+  // Under the window shell, Start is in the Agents place (and on Home only before the first agent).
+  await button.or(page.locator('nav.shell-bar')).first().waitFor();
+  if (name === 'Start an agent' && !(await button.count()) && await shellShown(page)) await goPlace(page, 'Agents');
+  await button.click();
+};
 
 // A port nobody listens on now. Each run takes its own (AGORA_TEST_PORT names one instead), so a run started right after another never
 // finds that run's hub still on the port: it would answer the new run's node with another CA ("invalid peer certificate: BadSignature").
@@ -174,6 +181,8 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     await context.addInitScript((by) => {
       try { if (localStorage.getItem('agora.fleet.group') === null) localStorage.setItem('agora.fleet.group', by); } catch { /* the default then */ }
     }, groupBy);
+    // t-3703: the shell or the old frame (AGORA_E2E_FRAME), scripts/e2e-frame.mjs.
+    await chooseFrame(context);
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));

@@ -7,6 +7,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { relaySocket, startStack } from './browser-harness.mjs';
+import { goPlace, shellShown } from './e2e-frame.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
@@ -44,24 +45,28 @@ try {
   const { page, run, bin, env, home, proj, origin } = stack;
   page.setDefaultTimeout(15000);
   const id = (out) => out.match(/agent-\d+/)?.[0];
+  // The window knows both agents: two rows in the agent list (the old frame), or the shell's Agents count, whatever place it shows.
+  const live = () => page.waitForFunction(() => document.querySelectorAll('aside button[aria-pressed]').length >= 2
+    || !!document.querySelector('nav.shell-bar button[aria-label^="Agents, 2"]'), null, { timeout: 30000 });
   const a = id(run(['agent', 'start', 'shell', '--cwd', proj]));
   const b = id(run(['agent', 'start', 'shell', '--cwd', proj]));
   check(!!(a && b), `two agents started: ${a}, ${b}`);
   await page.goto(`${origin}/#/`);
-  await page.waitForFunction(() => document.querySelectorAll('aside button[aria-pressed]').length >= 2, null, { timeout: 30000 });
+  await live();
   client = mesh(bin, env, await relaySocket(home, a));
   await client.init();
   const sent = await client.tool('send_message', { to: b, body });
   check(!sent.error, `the message is accepted: ${sent.value}`);
   const teamChat = async () => {
-    // The rail's Team chat icon (its tooltip names it; the icon has no text).
-    await page.locator('[data-tip^="Team chat"]').locator('visible=true').first().click();
+    // The window shell's Team chat place (t-3703), unless it is the place shown; else the rail's Team chat icon (its tooltip names it).
+    if (await shellShown(page)) { if (!(await page.locator('main[data-place="chat"]').count())) await goPlace(page, 'Team chat'); }
+    else await page.locator('[data-tip^="Team chat"]').locator('visible=true').first().click();
     return page.getByText(body).first().waitFor({ timeout: 15000 }).then(() => true, () => false);
   };
   check(await teamChat(), 'Team chat shows the message while the window is open');
   for (const round of [1, 2]) {
     await page.reload();
-    await page.waitForFunction(() => document.querySelectorAll('aside button[aria-pressed]').length >= 2, null, { timeout: 30000 });
+    await live();
     // Team chat may be open already (remembered on this device): only click when the message is not on screen.
     const shown = (await page.getByText(body).count()) > 0 || (await teamChat());
     check(shown, `Team chat shows the message after reload ${round}`);

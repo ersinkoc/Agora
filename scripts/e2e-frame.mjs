@@ -1,0 +1,29 @@
+// t-3703: which frame a test window draws, the window shell or the old one, chosen with AGORA_E2E_FRAME=shell|old (unset keeps the app's
+// default). Under the shell the window opens on the Agents place, the agent list beside the panes, which is what the scripts written for
+// the old frame look for. A choice already in the page's storage is kept, so a place the script goes to survives a reload.
+export const E2E_FRAME = process.env.AGORA_E2E_FRAME === 'shell' || process.env.AGORA_E2E_FRAME === 'old' ? process.env.AGORA_E2E_FRAME : undefined;
+
+export async function chooseFrame(context, frame = E2E_FRAME) {
+  if (!frame) return;
+  await context.addInitScript((shell) => {
+    try {
+      if (localStorage.getItem('agora.shell') === null) localStorage.setItem('agora.shell', shell ? 'on' : 'off');
+      if (shell && localStorage.getItem('agora.shell.place') === null) localStorage.setItem('agora.shell.place', 'agents');
+    } catch { /* the default then */ }
+  }, frame === 'shell');
+}
+
+/** Whether the window draws the shell (its icon bar of places), once either frame is on the page. */
+export async function shellShown(page) {
+  await page.locator('.ide, nav.shell-bar').first().waitFor({ timeout: 30000 });
+  return (await page.locator('nav.shell-bar').count()) > 0;
+}
+
+/** Under the shell, go to a place by its icon in the bar (its name starts the button's label: "Agents, 3"); the old frame stays. A click on
+ *  the place already shown folds its second area, so that click is made only to unfold it. */
+export async function goPlace(page, name) {
+  if (!(await shellShown(page))) return;
+  const icon = page.locator('nav.shell-bar').getByRole('button', { name: new RegExp(`^${name}\\b`) });
+  const here = (await icon.getAttribute('aria-current')) === 'page';
+  if (!here || (await icon.getAttribute('aria-expanded')) === 'false') await icon.click();
+}

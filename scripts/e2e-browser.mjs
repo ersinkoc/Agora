@@ -6,6 +6,7 @@
 //
 // Needs git, sh and a Chromium (CHROME=<path>, default: Playwright's cache). Uses a throw-away folder; changes nothing else.
 import { startStack } from './browser-harness.mjs';
+import { goPlace } from './e2e-frame.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
@@ -42,6 +43,8 @@ try {
   await page.click('button:has-text("Send")');
   // Requests are answered on Home (the agent's pane and the details panel); the full-size view shows only that it waits.
   await page.goto(`${origin}/#/`);
+  // Under the window shell a request's home is the Needs you place (t-3703); the old frame shows it on Home.
+  await goPlace(page, 'Needs you');
   const allow = page.getByRole('button', { name: 'Allow', exact: true }).locator('visible=true');
   await allow.first().waitFor({ timeout: 15000 });
   check(true, 'a request sent from the window makes the chat agent ask permission, and the request shows up');

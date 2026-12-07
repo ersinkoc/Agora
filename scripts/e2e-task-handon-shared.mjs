@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { relaySocket, startStack } from './browser-harness.mjs';
+import { goPlace, shellShown } from './e2e-frame.mjs';
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -124,16 +125,28 @@ try {
   check(!!shown && shown.out.includes(`held by laptop/${a}`), `agora task checkpoint shows A's checkpoint on the shared board (${flat(shown?.out)})`);
 
   // ---- The owner's window: the card's details, Hand on at checkpoint…, B, confirm.
-  await page.getByRole('tab', { name: 'Projects', exact: true }).click();
-  // The project's cards, one per board writer: the shared board's holds the task.
-  const cards = page.locator('button[data-project-id]:visible');
-  const card = cards.filter({ hasText: /(^|\D)1 task(?!s)/ });
-  const shownCard = await until(async () => (await card.count()) > 0, 20000);
-  console.log(`project cards: ${JSON.stringify(await page.locator('button[data-project-id]:visible').evaluateAll((bs) => bs.map((b) => `${b.dataset.projectId} | ${b.innerText.replace(/\s+/g, ' ')}`)))}`);
-  check(!!shownCard, 'the window lists the project with its one task on the shared board');
-  await card.first().click();
-  const board = page.getByRole('dialog');
-  await board.getByRole('button', { name: `Details for ${title}` }).click();
+  if (await shellShown(page)) {
+    // The window shell (t-3703): the Board place lists the shared boards, each with its open tasks; the project's row draws its columns.
+    await goPlace(page, 'Board');
+    // A row's counts say in words what its numbers count (t-3845): the project's row with exactly one task not done.
+    const rows = page.locator('aside.shell-side button').filter({ hasNotText: 'All projects' }).filter({ has: page.locator('[aria-label^="1 not done,"]') });
+    const shownRow = await until(async () => (await rows.count()) > 0, 20000);
+    console.log(`board rows: ${JSON.stringify(await page.locator('aside.shell-side button').evaluateAll((bs) => bs.map((b) => `${b.innerText.replace(/\s+/g, ' ')} (${b.querySelector('[aria-label]')?.getAttribute('aria-label') ?? ''})`)))}`);
+    check(!!shownRow, 'the window lists the project with its one task on the shared board');
+    await rows.first().click();
+    await page.locator('main[data-place="board"]').getByRole('button', { name: `Details for ${title}` }).click();
+  } else {
+    await page.getByRole('tab', { name: 'Projects', exact: true }).click();
+    // The project's cards, one per board writer: the shared board's holds the task.
+    const cards = page.locator('button[data-project-id]:visible');
+    const card = cards.filter({ hasText: /(^|\D)1 task(?!s)/ });
+    const shownCard = await until(async () => (await card.count()) > 0, 20000);
+    console.log(`project cards: ${JSON.stringify(await page.locator('button[data-project-id]:visible').evaluateAll((bs) => bs.map((b) => `${b.dataset.projectId} | ${b.innerText.replace(/\s+/g, ' ')}`)))}`);
+    check(!!shownCard, 'the window lists the project with its one task on the shared board');
+    await card.first().click();
+    const board = page.getByRole('dialog');
+    await board.getByRole('button', { name: `Details for ${title}` }).click();
+  }
   const details = page.locator('[data-board-task-dialog]');
   // The Checkpoint section's quote, not the history's line (which shows the summary too).
   const quoted = await details.locator('blockquote', { hasText: summary }).waitFor().then(() => true, () => false);

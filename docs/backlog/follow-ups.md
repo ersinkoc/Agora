@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The browser e2e scripts outside CI are not yet checked under the window shell** (t-3703 S5, agent-192, 2026-12-07). The 20 that
+  CI runs pass under both frames (`AGORA_E2E_FRAME=shell` or `old`, read by `scripts/e2e-frame.mjs`). The other ~50 (board,
+  changes, chat, layout, panes, phone, node-update, …) still use the old frame's rail, Explorer and dialogs: run each with
+  `AGORA_E2E_FRAME=shell`, port what fails with `goPlace`, and until then run it with `AGORA_E2E_FRAME=old`.
+  A window under 700 px draws neither frame's marker, so `goPlace` there fails after 30 s instead of skipping (agora-ac, n2).
 - **The hub's published node capabilities are at their documented cap of 16** (t-3205 S8b 2d, f603fbd3d; agent-191, 2026-12-06).
   `projection::PUBLISHED_CAPABILITIES` fails a const assert at a 17th word, and `agent.activity.v1` (ADR-0161) and
   `hub.auto_takeover.v1` are coming. Only `protocol.md` (ADR-0132's `NodeSnapshot.capabilities`, "at most 16") sets the number. Nothing

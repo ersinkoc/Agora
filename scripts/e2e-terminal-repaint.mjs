@@ -21,6 +21,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startStack } from './browser-harness.mjs';
+import { goPlace } from './e2e-frame.mjs';
 
 // The probe is python3 on a Unix pty (see above): on Windows there is nothing to run it with (t-3324).
 if (process.platform === 'win32') {
@@ -145,6 +146,7 @@ try {
   const focus = await p1.measure(async () => { await page.evaluate(() => document.activeElement?.blur()); await until('the terminal to lose the keyboard', () => page.evaluate(() => !document.activeElement?.classList.contains('xterm-helper-textarea'))); await page.focus('.xterm-helper-textarea'); });
   exact('D5 after a reload: blur and focus are reported', focus, hex('\x1b[O\x1b[I'));
   await page.goto(`${origin}/#/`);
+  await goPlace(page, 'Home');
   await until('the terminal to close', async () => !(await page.$('.xterm-screen')));
   await page.goto(agentUrl);
   await page.waitForSelector('.xterm-screen', { timeout: 20000 });
@@ -218,6 +220,7 @@ try {
       await page.waitForSelector('.xterm-helper-textarea', { state: 'attached', timeout: 20000 });
       const p = await probe(args);
       await page.goto(`${origin}/#/`);
+      await goPlace(page, 'Home');
       await until('the terminal to close', async () => !(await page.$('.xterm-screen')));
       const out = execFileSync('python3', [join(here, 'tui-driver.py'), stack.bin, stack.hubDir, p.log, p.ctl, mode], { env: stack.env, timeout: 120000 }).toString();
       const got = Object.fromEntries(out.trim().split('\n').filter(l => l.startsWith('{')).map(l => JSON.parse(l)).map(r => [r.name, r.hex]));
