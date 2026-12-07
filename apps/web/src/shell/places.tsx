@@ -5,6 +5,7 @@ import { SideHead } from './sideHead';
 import { useMemo, useState } from 'react';
 import { getLanguage, t } from '../i18n';
 import { Details } from '../components/Inspector';
+import { AskTimes } from '../components/AskTimes';
 import { BoardColumns } from '../components/BoardView';
 import { Icon } from '../components/Icon';
 import { ListRow } from '../components/kit';
@@ -116,7 +117,8 @@ function NeedsSecond({ state, nav, actions }: PlaceProps) {
     <SideTitle labelKey="attention-title" />
     <div className="shell-list">
       {list.map((x) => <ListRow key={x.id} current={nav.item === x.id} onClick={() => nav.go('needs', x.id)} leading={<Icon name="bell" className="size-4 text-needs-you" />}
-        label={<span className="shell-two"><b>{x.agentName || x.machineName || x.action}</b><span>{t(`office-asks-${askKind(x)}`)}{x.machineName ? ` · ${x.machineName}` : ''}</span></span>} />)}
+        label={<span className="shell-two"><b>{x.agentName || x.machineName || x.action}</b><span>{t(`office-asks-${askKind(x)}`)}{x.machineName ? ` · ${x.machineName}` : ''}</span></span>}
+        meta={<AskTimes approval={x} className="shell-meta" />} />)}
       {waiting.map((a) => <ListRow key={a.id} onClick={() => actions.openAgent(a.id)} leading={<span aria-hidden className="shell-dot shell-dot--needs" />}
         label={<span className="shell-two"><b>{a.name}</b><span>{a.machine}{a.project ? ` · ${a.project}` : ''}</span></span>} />)}
       {list.length === 0 && waiting.length === 0 && <SideCalm line={t('attention-empty')} hint={t('shell-calm-needs-hint')} />}

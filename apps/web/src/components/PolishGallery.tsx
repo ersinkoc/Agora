@@ -6,6 +6,7 @@ import type { ChatLine, ChatSource } from '../net/chat';
 import type { QuotaObs } from '../net/quota';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel } from '../net/view';
 import { ApprovalBanner } from './ApprovalBanner';
+import { ApprovalCard } from './ApprovalCard';
 import { GiveContext, type GiveApi } from './GiveTask';
 import { BoardEditContext } from './BoardTaskDetails';
 import { AgentMenuContext } from './agentMenu';
@@ -218,6 +219,12 @@ noteRoleStart('laptop/a5', startBoard, 'reviewer');
 noteRoleStart('laptop/a6', startBoard, 'developer');
 noteRoleStart('laptop/a7', startBoard, 'board_keeper');
 
+// t-4156: how long a request waited and has left, under its card's title; the second is in its last minute (the needs colour). The visual
+// pins the clock, so the times read the same in every run.
+const askedAt = Date.now();
+const waitedAsk: ApprovalModel = { ...ask, id: 'polish/2', localId: '2', machineName: 'laptop', requestedAtMs: askedAt - 4 * 60_000, expiresAtMs: askedAt + 2 * 60_000 };
+const lastMinuteAsk: ApprovalModel = { ...ask, id: 'polish/3', localId: '3', agentName: 'codex · teal', action: 'write_file', detail: 'src/login.rs', machineName: 'build-box', requestedAtMs: askedAt - 9 * 60_000, expiresAtMs: askedAt + 45_000 };
+
 export function PolishGallery() {
   return (
     <div data-polish className="grid grid-cols-1 gap-4">
@@ -261,6 +268,10 @@ export function PolishGallery() {
         <QuotaGroupWordsContext.Provider value={[{ machine: 'laptop', kind: 'codex', account: '', group: 'team-max' }]}>
           <QuotaProvider obs={quota} machines={new Map([['laptop', 'laptop'], ['build', 'build']])} fixedNow={AT}><UsagePanel fleet={usageFleet} now={AT} machines={usageMachines} /></QuotaProvider>
         </QuotaGroupWordsContext.Provider>
+      </div>
+      <div data-polish-asks className="grid max-w-2xl gap-3">
+        <ApprovalCard approval={waitedAsk} onResolve={() => {}} />
+        <ApprovalCard approval={lastMinuteAsk} onResolve={() => {}} />
       </div>
     </div>
   );

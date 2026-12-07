@@ -73,6 +73,10 @@ place's calm line and one hint (what will appear there, or the next step), in th
 collapse, so the main area does not jump when something arrives (agent-191, from mac/agent-67's check). Built for Needs you, Board, Team
 chat and Changes (agent-85, t-4126).
 
+Needs you's rows end with how long each request has waited and how long it has left, short (**4 min · 2 min left**): the wait from when
+the agent asked (`requestedAtMs`; left out when unknown), the rest until it expires (left out when it does not). In its last minute the
+rest is counted in seconds and drawn in the needs-you colour. The request card shows the same line under its title (t-4156).
+
 ## Right sidebar
 
 The old right rail's five places as tabs, beside the main area, never over it (t-3974 part 1):

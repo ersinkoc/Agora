@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef } from 'react';
+import { AskTimes } from './AskTimes';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { approvalName } from '../net/approvalText';
@@ -99,6 +100,8 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
         actions={onAnswer && <AnswerButtons approval={x} size="sm" off={off} alwaysNote={alwaysNoteId(x, surface)}
           onDeny={() => onAnswer(false)} onAllow={() => onAnswer(true)} onAlways={() => onAnswer(true, true)} />}
         foot={x.always ? <AlwaysNote approval={x} surface={surface} /> : undefined}>
+        {/* t-4156: how long it waited and how long is left, under the title. */}
+        <AskTimes approval={x} as="p" className="approval-req__times" />
         <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>
         {x.detail && <FullRequest detail={x.detail} />}
         <CutNote approval={x} />
