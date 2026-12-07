@@ -112,3 +112,20 @@ to say where the namespace applies.
   from `openpty`/`forkpty` (glibc 2.29 and later open the slave from the master, by no name: tmux, `script`, Python, node-pty).
   Residual: a program that opens a new pty's slave by its name (`posix_openpt`, `ptsname`, then `open`) is refused (`EACCES`), never
   given another terminal. A refused `unshare` starts such an agent without namespaces and without the terminal grant.
+  On kernel 7.0, the only one measured, that does not hold (t-2100, below): `TIOCGPTPEER` on a master opened through the bound
+  `/dev/ptmx` answers `ENODEV`, so `openpty` falls back to the slave's name and is refused.
+- t-2100 (2026-12-07, gmktec-ubuntu: stock Ubuntu, kernel 7.0.0-44, glibc 2.43, `apparmor_restrict_unprivileged_userns` 1). The person
+  installed a root-owned copy as `/usr/libexec/agora-step/agora` and ran
+  `sudo /usr/libexec/agora-step/agora confinement enable-namespaces`. Then
+  `scripts/e2e-confined-namespaces.sh /usr/libexec/agora-step/agora expect-yes`, with no sudo: the node gives confined agents
+  namespaces; A's `/dev/shm` starts empty, B and the machine do not see A's object; no capability, `no_new_privs`, mount refused; the
+  agent's own terminal keeps its name with and without a terminal grant; the doctor's line; the private `devpts` on `/dev/shm/.pts`;
+  another terminal of the machine refused. One check fails: an agent with a terminal space of its own cannot make a terminal
+  (`os.openpty()` answers `EACCES`). In that agent `open("/dev/ptmx")`, `posix_openpt`, `grantpt` and `unlockpt` succeed and `ptsname`
+  says `/dev/pts/2`, but `ioctl(TIOCGPTPEER)` answers `ENODEV`; glibc then opens the slave by its name, a pty of the machine's `devpts`
+  there, which Landlock refuses. Opening `/dev/shm/.pts/ptmx` itself works, but programs open `/dev/ptmx`. The likely cause, from the
+  kernel's `devpts_mntget` (read, not yet traced on this kernel): it finds the master's `devpts` from the path the master was opened
+  by, walks a single-file bind mount (`/dev/ptmx`) up to the folder holding it and looks up `pts` there, which is the machine's
+  `/dev/pts`, not the private one. A second check, by hand, of two confined probe agents of a node run from that program: each had its
+  own user and mount namespace, saw only its own `/dev/shm` object, and kept its terminal's name. The fix is follow-ups' "A confined
+  agent with a terminal space of its own cannot make a terminal" (a platform fix, agent-22, t-4050).
