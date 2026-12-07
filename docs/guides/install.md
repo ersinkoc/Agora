@@ -86,7 +86,10 @@ Next: [Start an agent](add-an-agent.md).
 - `agora down` stops Agora on this machine. Agents whose terminals Agora keeps open continue running and return to the window the
   next time you run `agora`, including on Windows. Use `agora down --agents` to stop the agents too.
 - **To restart Agora** (after `agora --listen`, or an update): `agora down`, then `agora`. On Linux with the login service, restart
-  the service instead: `systemctl --user restart agora-hub agora-node` (only `agora-node` on a machine that joined another's hub).
+  the service instead: `systemctl --user restart agora-hub agora-node` (only `agora-node` on a machine that joined another's hub;
+  add `agora-standby` where the machine keeps a standby copy of the hub). The agents keep running and the restarted node takes them
+  up. Do not use `agora down` and `agora` there: `agora down` ends the service's own process, so the service stops, and `agora` then
+  runs Agora outside it until the next login.
 - `agora doctor` checks everything Agora needs and says what is missing. Start here when something is wrong.
 - Closing the browser changes nothing: Agora and your agents keep running.
 
