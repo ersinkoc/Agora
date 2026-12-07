@@ -6,6 +6,8 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "agent_temps/mod.rs"]
+mod agent_temps;
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
 use std::path::{Path, PathBuf};
@@ -25,6 +27,13 @@ use agora_node::supervisor::{
 use agora_node::terminal::TerminalOptions;
 use agora_protocol::v1::{SkillDef, SkillFile};
 
+/// Removes a test's folder, and first the private temp folders of the confined agents it started there (before, every run left
+/// `agora-agent-*` folders in the temp folder).
+fn remove_all(dir: impl AsRef<std::path::Path>) {
+    agent_temps::remove_below(dir.as_ref());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 fn serial() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock()
@@ -38,7 +47,7 @@ fn home() -> &'static PathBuf {
         // Under the target folder, never under `/tmp`: the sandbox opens `/tmp`, so a folder there would be writable by the agent.
         let h = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("adskills-home-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&h);
+        remove_all(&h);
         std::fs::create_dir_all(&h).unwrap();
         std::env::set_var("HOME", &h);
         for v in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "XDG_CONFIG_HOME"] {
@@ -89,7 +98,7 @@ impl Rig {
         home();
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("adskills-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        remove_all(&dir);
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         git(&repo, &["init", "-q", "-b", "main"]);
@@ -237,7 +246,7 @@ impl Rig {
 
 impl Drop for Rig {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        remove_all(&self.dir);
     }
 }
 
