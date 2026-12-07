@@ -53,10 +53,11 @@ pub struct TakeoverPart {
 impl TakeoverPart {
     /// Whether automatic takeover is on under this part, for the record of hub `hub`.
     ///
-    /// Off, and never an error, unless: the signature verified, at least [`MIN_MEMBERS`] are listed, none twice and not the hub
-    /// itself, and the end is still ahead on the wall clock.
+    /// Off, and never an error, unless: the signature verified, the record names its hub's machine (`takeover_hub_node_id`, never
+    /// empty), at least [`MIN_MEMBERS`] are listed, none twice and not the hub itself, and the end is still ahead on the wall clock.
     pub fn in_force(&self, hub: &NodeId, now_wall_ms: u64) -> bool {
         if !self.signature_verified
+            || hub.as_str().is_empty()
             || self.members.len() < MIN_MEMBERS
             || now_wall_ms >= self.until_ms
         {
@@ -501,6 +502,9 @@ mod tests {
         let mut p = part();
         p.members.push(member("hub", true));
         assert!(!p.in_force(&hub, NOW), "the hub listed");
+
+        // A record that names no hub machine: off, since no member could be checked against it (agora-ac, t-3558 re-read).
+        assert!(!part().in_force(&n(""), NOW), "no hub named");
 
         let p = part();
         assert!(p.in_force(&hub, p.until_ms - 1));
