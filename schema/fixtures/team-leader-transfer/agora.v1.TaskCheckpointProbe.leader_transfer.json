@@ -1,0 +1,40 @@
+{
+  "projectId": "github.com/acme/shop",
+  "checkpoint": {
+    "summary": "Parser half done; tests in tests/parse.rs",
+    "commits": [
+      "4f1c2a9"
+    ],
+    "branch": "agent/agent-3/t-12",
+    "claimRevision": "5",
+    "writtenAtMs": "1796481000000",
+    "holderAgentId": "desktop/agent-3"
+  },
+  "agentId": "agent-2",
+  "leaderTransfer": {
+    "teamVersion": "7",
+    "fromRunId": "oaGhoaGhoaGhoaGhoaGhoQ==",
+    "grant": {
+      "projectId": "github.com/acme/shop",
+      "leader": {
+        "nodeId": "laptop",
+        "agentId": "agent-1",
+        "firstRunId": "AQEBAQEBAQEBAQEBAQEBAQ=="
+      },
+      "boundRunId": "oaGhoaGhoaGhoaGhoaGhoQ==",
+      "teamVersion": "7",
+      "actions": [
+        "give",
+        "move_on_quota"
+      ],
+      "issuedAtMs": "1796480000000",
+      "expiresAtMs": "1796494400000",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signerDeviceId": "web-0011223344556677",
+      "signature": "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWg=="
+    },
+    "taskId": "t-12",
+    "replaceClaimRevision": "5",
+    "transferId": "EBAQEBAQEBAQEBAQEBAQEA=="
+  }
+}

@@ -3255,6 +3255,7 @@ mod hub_tests {
             let req = agora_protocol::v1::CommandRequest {
                 command: Some(agora_protocol::v1::command_request::Command::TaskDispatch(
                     agora_protocol::v1::TaskDispatch {
+                        leader_transfer: None,
                         leader_give: None,
                         replace_claim_revision: 0,
                         local_board_node_id: String::new(),
@@ -4393,6 +4394,7 @@ mod hub_tests {
                 target_node: node.into(),
                 command: Some(v1::command_request::Command::TaskDispatch(
                     v1::TaskDispatch {
+                        leader_transfer: None,
                         leader_give: None,
                         replace_claim_revision: 0,
                         local_board_node_id: String::new(),

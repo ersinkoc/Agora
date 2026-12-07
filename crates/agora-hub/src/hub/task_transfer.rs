@@ -352,6 +352,7 @@ impl Hub {
             )
         };
         let probe = command(Command::TaskCheckpointProbe(v1::TaskCheckpointProbe {
+            leader_transfer: None,
             project_id: project.clone(),
             checkpoint: Some(checkpoint.clone()),
             agent_id: wire.agent_id.clone(),

@@ -7565,6 +7565,7 @@ fn a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_whe
         &mut window,
         "laptop",
         Cmd::TaskDispatch(v1::TaskDispatch {
+            leader_transfer: None,
             leader_give: None,
             replace_claim_revision: 0,
             local_board_node_id: String::new(),
@@ -7843,6 +7844,7 @@ fn a_dispatch_whose_prompt_is_dropped_gives_the_shared_task_back_with_the_claims
     let r = call(
         "laptop",
         Cmd::TaskDispatch(v1::TaskDispatch {
+            leader_transfer: None,
             leader_give: None,
             replace_claim_revision: 0,
             local_board_node_id: String::new(),

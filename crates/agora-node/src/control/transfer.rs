@@ -701,6 +701,7 @@ mod tests {
     fn a_probe_looks_in_the_checkout_of_an_agent_this_node_runs() {
         let node = node("probe");
         let probe = |agent: &str| v1::TaskCheckpointProbe {
+            leader_transfer: None,
             project_id: "p".into(),
             checkpoint: Some(v1::TaskCheckpoint {
                 summary: "half".into(),

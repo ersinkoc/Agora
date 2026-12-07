@@ -850,6 +850,10 @@ message TaskDispatch {
   uint64 replace_claim_revision = 7;
   // ADR-0155 slice 2 supplement (t-2128): the leader's give under the owner's grant; absent for a person's dispatch.
   TeamLeaderGive leader_give = 8;
+  // t-3205 S11 (capability team.move_on_quota.target.v1): the leader's hand-on of a shared-board task at its holder's checkpoint, set
+  // only by the hub, beside `dispatch_ref` (the hub's transfer reference); absent otherwise. A dispatch that carries it with
+  // `leader_give`, with a non-zero `replace_claim_revision`, without `dispatch_ref`, or with a `task_id` other than its own, is refused.
+  TeamLeaderTransfer leader_transfer = 9;
 }
 
 // ADR-0095: what the node did with the prompt. `queued` and `queue_len` mean what they mean in `AgentPromptResult`.
@@ -2120,6 +2124,9 @@ message TaskCheckpointProbe {
   string project_id = 1;
   TaskCheckpoint checkpoint = 2;
   string agent_id = 3; // an agent of this node, by its node-local id.
+  // t-3205 S11: the leader's hand-on this probe is for; absent for the owner's. A node checks it as for the dispatch (and its own
+  // `team.leader_give` policy) before it looks in the checkout or fetches; one it refuses is answered with the refusal, never a check.
+  TeamLeaderTransfer leader_transfer = 4;
 }
 
 // t-3741: a person's Team chat message. The hub answers `CommandOk.team_chat_posted`. The person is the sender: the hub takes them

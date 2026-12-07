@@ -3501,6 +3501,15 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   and `for_owner` from its line.
 - **`TaskCheckpointProbe`** (`CommandRequest` 200), hub to the target's node, never forwarded from a client: `project_id`, `checkpoint`, `agent_id` (an agent of that
   node, whose checkout is looked in). Answered with `CommandOk.task_checkpoint_check` (92).
+- **The leader's hand-on on the shared board, schema step (S11)**, the accepted
+  [supplement](../reviews/2026-12-07-t3205-s11-schema-supplement.md), inert: `TeamLeaderTransfer` (`team_version` 1, `from_run_id` 2,
+  `grant` 3, `task_id` 4, `replace_claim_revision` 5, `transfer_id` 6) in `TaskDispatch.leader_transfer` (9) and
+  `TaskCheckpointProbe.leader_transfer` (4), under the capability `team.move_on_quota.target.v1`, which nothing offers yet. The hub fills
+  it only on its own probe and dispatch: a client's `TaskDispatch` carrying it is `auth.forbidden` whatever its role. A node answers a
+  dispatch or a probe carrying it with `protocol.capability_missing` (`capability` `team.move_on_quota.target.v1`) before anything else,
+  so it is never carried out as the owner's, until it checks one itself (S11a). `TaskDispatch.leader_give` and `replace_claim_revision`
+  keep their meaning; a dispatch with `leader_transfer` and either of them, without `dispatch_ref`, or naming another task, will be
+  refused when S11a takes it.
 - **`TaskTakeBack.local_board_node_id`** (4): the owner's Take back of a task on a node's own board, at that board's assignment
   revision; empty is the shared board, as before. It is the recovery from a holder that cannot yield, so no checkpoint is needed (S6). That
   node refuses it as it refuses a transfer (`protocol.capability_missing` with no board of its own or for the shared board,

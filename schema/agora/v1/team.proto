@@ -129,3 +129,17 @@ message TeamLeaderGive {
   bytes from_run_id = 2; // Exactly 16 bytes: the leader's run that gave, stamped by its node.
   TeamGrant grant = 3;
 }
+
+// t-3205 S11 (ADR-0156 slice 3, capability team.move_on_quota.target.v1): a hand-on the leader of a shared project made under the owner's
+// grant holding `move_on_quota`, carried by the hub in `TaskCheckpointProbe.leader_transfer` and `TaskDispatch.leader_transfer`. The
+// target's node checks it without trusting the carrier: the owner's signature against its own trusted devices, the grant and version
+// against the team statement it kept, `move_on_quota` in the grant, the stamped run against the grant's bound run, the expiry by its own
+// clock, and its own `team.leader_give` policy, before it looks for the checkpoint, fetches or claims anything.
+message TeamLeaderTransfer {
+  uint64 team_version = 1;
+  bytes from_run_id = 2; // Exactly 16 bytes: the leader's run that handed the task on, stamped by its node.
+  TeamGrant grant = 3;
+  string task_id = 4; // The task handed on.
+  uint64 replace_claim_revision = 5; // The holder's claim it replaces, as the hub read it: never zero. Compared again at the claim.
+  bytes transfer_id = 6; // 16 bytes, not all zero: the leader's transfer id (the call's own, or one the hub picked and answered with).
+}

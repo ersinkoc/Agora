@@ -333,6 +333,7 @@ mod idempotency_tests {
             project_id: "p".into(),
             checkpoint: Some(v1::TaskCheckpoint::default()),
             agent_id: "agent-1".into(),
+            leader_transfer: None,
         });
         let e = execute(&n.ctx, &probe).unwrap_err();
         assert_eq!(
@@ -342,6 +343,56 @@ mod idempotency_tests {
                 Some(&agora_protocol::ParamValue::Str("project_id".into()))
             )
         );
+    }
+
+    /// t-3205 S11 (schema step): this node does not check a leader's hand-on yet (S11a), so a dispatch or a probe carrying one is the
+    /// missing capability `team.move_on_quota.target.v1`, answered before anything else is looked at: never carried out as the owner's.
+    #[test]
+    fn a_leaders_hand_on_is_a_missing_capability_until_this_node_checks_it() {
+        let dir = forget_dir("leader-transfer-off");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let n = Forgetting::new(
+            "leader-transfer-off",
+            bare_supervisor(),
+            Vec::new(),
+            ledger,
+            dir,
+        );
+        let transfer = || {
+            Some(Box::new(v1::TeamLeaderTransfer {
+                team_version: 7,
+                from_run_id: vec![1; 16],
+                grant: Some(v1::TeamGrant::default()),
+                task_id: "t-1".into(),
+                replace_claim_revision: 5,
+                transfer_id: vec![2; 16],
+            }))
+        };
+        for cmd in [
+            Cmd::TaskDispatch(v1::TaskDispatch {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                agent_id: "agent-1".into(),
+                dispatch_ref: vec![7; 32],
+                leader_transfer: transfer(),
+                ..Default::default()
+            }),
+            Cmd::TaskCheckpointProbe(v1::TaskCheckpointProbe {
+                project_id: "p".into(),
+                checkpoint: Some(v1::TaskCheckpoint::default()),
+                agent_id: "agent-1".into(),
+                leader_transfer: transfer(),
+            }),
+        ] {
+            let e = execute(&n.ctx, &cmd).unwrap_err();
+            assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing, "{cmd:?}");
+            assert_eq!(
+                e.params.get("capability"),
+                Some(&agora_protocol::ParamValue::Str(
+                    agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1.into()
+                ))
+            );
+        }
     }
 
     /// ADR-0155 slice 2 supplement (t-2128 schema step; S7b, agora-ac's F1): the hub's team statement is never taken from the local

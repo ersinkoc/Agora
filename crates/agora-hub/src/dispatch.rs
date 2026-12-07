@@ -158,6 +158,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // client wrote (agora-ac F1).
             && !matches!(c, C::TeamStatement(_))
             && !matches!(c, C::TaskDispatch(d) if d.leader_give.is_some())
+            // t-3205 S11: nor a leader's hand-on, which only the hub fills on its own probe and dispatch (S11b).
+            && !matches!(c, C::TaskDispatch(d) if d.leader_transfer.is_some())
             && (!matches!(c, C::TaskDispatch(d) if d.replace_claim_revision != 0) || unscoped_owner)
             && (!matches!(c, C::TaskDispatch(_)) || unscoped_owner || (who.role == Role::Member && scope.is_some()))
             && (!matches!(c, C::TaskRead(_) | C::TaskReviewRead(_)) || unscoped_owner || scoped_reader)
@@ -987,6 +989,46 @@ mod tests {
                         team_version: 7,
                         from_run_id: vec![1; 16],
                         grant: Some(v1::TeamGrant::default()),
+                    })
+                }),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        for role in [Role::Owner, Role::Member, Role::Viewer] {
+            assert!(
+                matches!(
+                    route(&who(role), None, &dispatch(true)),
+                    Route::Forbidden { .. }
+                ),
+                "{role:?}"
+            );
+        }
+        assert!(!matches!(
+            route(&who(Role::Owner), None, &dispatch(false)),
+            Route::Forbidden { .. }
+        ));
+    }
+
+    /// t-3205 S11 (schema step): a leader's hand-on is the hub's own to fill (S11b): a client's dispatch carrying one is refused
+    /// whatever its role, the unscoped owner's included, and the same dispatch without one goes on as before.
+    #[test]
+    fn a_clients_leader_transfer_is_never_forwarded() {
+        let dispatch = |transfer: bool| CommandRequest {
+            target_node: "laptop".into(),
+            command: Some(C::TaskDispatch(v1::TaskDispatch {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                agent_id: "agent-2".into(),
+                dispatch_ref: vec![7; 32],
+                leader_transfer: transfer.then(|| {
+                    Box::new(v1::TeamLeaderTransfer {
+                        team_version: 7,
+                        from_run_id: vec![1; 16],
+                        grant: Some(v1::TeamGrant::default()),
+                        task_id: "t-1".into(),
+                        replace_claim_revision: 5,
+                        transfer_id: vec![2; 16],
                     })
                 }),
                 ..Default::default()
@@ -2093,6 +2135,7 @@ mod tests {
             req(
                 "n1",
                 C::TaskDispatch(v1::TaskDispatch {
+                    leader_transfer: None,
                     leader_give: None,
                     replace_claim_revision: 0,
                     local_board_node_id: String::new(),

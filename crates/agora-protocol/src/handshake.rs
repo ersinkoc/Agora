@@ -148,6 +148,14 @@ pub const TASK_TRANSFER_TARGET_V1: &str = "task.transfer.target.v1";
 /// cannot tell: a node of 0.3.57 offers it and reads no `leader_give`, and a hub agrees on it without carrying gives.
 pub const TEAM_LEADER_GIVE_TARGET_V1: &str = "team.leader_give.target.v1";
 
+/// ADR-0156 slice 3 (t-3205 S11, the accepted supplement): an agent of this node can be the target of a leader's hand-on of a
+/// shared-board task: the node checks `TeamLeaderTransfer` itself in the hub's probe and dispatch (the grant it kept, the owner's
+/// signature, `move_on_quota`, the stamped run, its expiry, its own policy `team.leader_give`, read again at each). A node offers it
+/// while its mesh writes teams and that policy is not `off`; the hub sends a leader's probe and dispatch only to a machine that agreed
+/// on it. Not published to windows. `task.transfer.target.v1` and `team.leader_give.target.v1` cannot tell: a node of 0.3.58 offers
+/// both and reads no `leader_transfer`, so it would take the hand-on as the owner's.
+pub const TEAM_MOVE_ON_QUOTA_TARGET_V1: &str = "team.move_on_quota.target.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -195,6 +203,7 @@ pub const NAMED: &[&str] = &[
     TASK_TRANSFER_SHARED_V1,
     TASK_TRANSFER_TARGET_V1,
     TEAM_LEADER_GIVE_TARGET_V1,
+    TEAM_MOVE_ON_QUOTA_TARGET_V1,
 ];
 
 /// What one side supports.
