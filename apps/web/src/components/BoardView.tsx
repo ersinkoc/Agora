@@ -12,7 +12,7 @@ import { AgentAvatar, Button, EmptyState, SegmentedControl, StatusPill, Tag, typ
 import { TaskAnchor, TaskContextButton } from './TaskAnchor';
 import { assignMachineColours, defaultMachineColour, machineColourVar, useMachineColours, type MachineColour } from '../net/machineColour';
 import { BoardHandoffs } from './BoardHandoffs';
-import { BoardReview } from './BoardReview';
+import { BoardReview, BoardReviewContext, reviewMayDecide, type ReviewAsk } from './BoardReview';
 import { BoardPickup, BoardPickupContext, PickupMark } from './BoardPickup';
 import { BoardNotices, BoardNoticesContext } from './BoardNotices';
 import { ProjectWorkspaces } from './ProjectBoard';
@@ -22,7 +22,7 @@ import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
 import { hubNow } from '../net/hubClock';
 import { PRIORITIES, priorityKey } from '../net/boardEdit';
-import { BoardEditContext, BoardTaskDialog, taskIsStale } from './BoardTaskDetails';
+import { BoardEditContext, BoardTaskDialog, taskIsStale, type TaskIntent } from './BoardTaskDetails';
 import { BoardRecoverNotice, asksRecovery } from './BoardRecover';
 import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
 import { contextMenu, mergeHandlers } from '../layout/ContextMenu';
@@ -93,7 +93,7 @@ function HeldFiles({ paths }: { paths: string[] }) {
   </details>;
 }
 
-function Card({ task, projectId, writer, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, stale }: {
+function Card({ task, projectId, writer, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, onTakeBack, stale }: {
   task: BoardCard;
   projectId: string;
   writer?: string;
@@ -107,6 +107,7 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
   onParent: (id: string) => void;
   colours: ReadonlyMap<string, MachineColour>;
   onDetails?: (trigger: HTMLElement) => void;
+  onTakeBack?: (trigger: HTMLElement) => void;
   stale?: boolean;
 }) {
   const actions = useRef<HTMLDivElement>(null);
@@ -114,17 +115,33 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
   const actionsId = useId();
   const title = visible(task.title).trim() || t('board-task-untitled');
   // t-3729: the card's right-click menu: what its buttons do, its agent's view, and its id to copy. Each is also on the card or in the
-  // details; moving a card between columns is the agents' and the review's (no menu item can do it).
+  // details. t-3918: "Move to" lists the columns this card can go to with an action the person already has (ADR-0148: a move keeps its
+  // meaning, only an agent claims and only a person accepts), each behind the same check and question as that action's button:
+  // Doing gives it to an agent, Backlog takes it back (asked in the details) or returns its review, Done accepts its review (the report
+  // is read first, on the card). A column with no such action is not listed; a done task has none.
   const navigate = useContext(BoardTaskNavigation);
   const agentMenu = useContext(AgentMenuContext);
+  const reviewApi = useContext(BoardReviewContext);
+  const [reviewAsk, setReviewAsk] = useState<ReviewAsk>();
   const context = task.context;
+  const decides = task.status === 'review' && !!task.taskId && task.review?.state === 'pending' && reviewMayDecide(reviewApi, writer, frozen);
+  const askReview = (decision: ReviewAsk['decision']) => setReviewAsk(ask => ({ decision, n: (ask?.n ?? 0) + 1 }));
+  const moves: MenuItem[] = [
+    ...(give ? [{ label: t('board-col-doing'), hint: t('board-menu-move-give'), run: () => giveAsk.ask(giveTaskOf(give, task)) }] : []),
+    ...(onTakeBack && task.status === 'claimed' ? [{ label: t('board-col-backlog'), hint: t('board-menu-move-take-back'), run: () => onTakeBack(card.current as HTMLElement) }] : []),
+    ...(decides ? [
+      { label: t('board-col-backlog'), hint: t('board-menu-move-return'), run: () => askReview('return') },
+      { label: t('board-col-done'), hint: t('board-menu-move-accept'), run: () => askReview('accept') },
+    ] : []),
+  ];
   const menuItems = (): MenuItem[] => [
     ...(onDetails ? [{ label: t('board-task-details'), run: () => onDetails(card.current as HTMLElement) }] : []),
     ...(agentMenu.open && context?.agentId && context.online && !task.ownerHidden ? [{ label: t('board-menu-open-agent'), run: () => agentMenu.open?.(context.agentId as string) }] : []),
     ...(context && !context.anchor ? CONTEXT_ACTIONS.filter(action => navigate[action] && canOpenTaskContext(context, action)).map(action => ({
       label: t(CONTEXT_LABEL[action]), run: () => { if (navigate[action]?.({ projectId, taskId: task.id, agentId: context.agentId })) onNavigate?.(); } })) : []),
     ...(give ? [{ label: t('give-action'), divider: true, run: () => giveAsk.ask(giveTaskOf(give, task)) }] : []),
-    ...(task.taskId ? [{ label: t('board-menu-copy-id'), divider: !give, hint: task.taskId, run: () => { void navigator.clipboard?.writeText(task.taskId as string).catch(() => undefined); } }] : []),
+    ...(moves.length ? [{ label: t('board-menu-move-to'), divider: !give, items: moves }] : []),
+    ...(task.taskId ? [{ label: t('board-menu-copy-id'), divider: !give && !moves.length, hint: task.taskId, run: () => { void navigator.clipboard?.writeText(task.taskId as string).catch(() => undefined); } }] : []),
   ];
   const parentTitle = task.parent && (visible(task.parent.title).trim() || t('board-task-untitled'));
   const parentId = task.parent?.id;
@@ -164,7 +181,7 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
         {onDetails && <Button size="sm" variant="ghost" aria-label={t('board-task-details-for', { title })}
           onClick={event => onDetails(event.currentTarget)}>{t('board-task-details')}</Button>}
         <OwnerActions task={task} projectId={projectId} onNavigate={onNavigate} />
-        {task.review && task.taskId && <BoardReview key={(task.review.reportRevision ?? task.review.revision).toString()} projectId={projectId} taskId={task.taskId} review={task.review} writer={writer} frozen={frozen} />}
+        {task.review && task.taskId && <BoardReview key={(task.review.reportRevision ?? task.review.revision).toString()} projectId={projectId} taskId={task.taskId} review={task.review} writer={writer} frozen={frozen} ask={reviewAsk} />}
         {give && <GiveButton task={giveTaskOf(give, task)} />}
         {review && task.status === 'open' && task.taskId && <PickupMark projectId={projectId} taskId={task.taskId} marked={!!task.pickup} />}
         {task.handoffs && <div className="w-full"><BoardHandoffs deliveries={task.handoffs} /></div>}
@@ -276,7 +293,7 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const teamWriter = teamBoard(board)?.writer?.id;
   const shownTeam = teamBoard(board) && team?.teams?.get(teamKey(board.projectId, teamWriter));
   const tasks = useMemo(() => withRoles(board.tasks, rolesByAgent(shownTeam, team?.agents ?? [])), [board.tasks, shownTeam, team?.agents]);
-  const [dialog, setDialog] = useState<{ task?: string; lookup?: boolean; trigger: HTMLElement }>();
+  const [dialog, setDialog] = useState<{ task?: string; lookup?: boolean; intent?: TaskIntent; trigger: HTMLElement }>();
   const [now, setNow] = useState(hubNow);
   const anyClaims = board.tasks.some(task => task.status === 'claimed');
   useEffect(() => {
@@ -288,7 +305,7 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const dialogTask = dialog?.task ? board.tasks.find(task => task.id === dialog.task) : undefined;
   const activeDialog = dialog && api && (!dialog.task || dialogTask) &&
     <BoardTaskDialog key={dialog.task ?? (dialog.lookup ? 'lookup' : 'create')} board={board} task={dialogTask} api={api}
-      lookup={dialog.lookup} returnFocus={dialog.trigger} fallbackFocus={() => root.current}
+      lookup={dialog.lookup} intent={dialog.intent} returnFocus={dialog.trigger} fallbackFocus={() => root.current}
       onClose={() => setDialog(current => current === dialog ? undefined : current)} />;
   const projectMachines = useMemo(() => {
     const ids = new Set(board.folders.map(folder => folder.nodeId));
@@ -347,6 +364,8 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
                   stale={taskIsStale(task, now)}
                   onDetails={task.taskId && !task.taskId.startsWith('local:') && api && (api.read || (board.shared && api.edit))
                     ? trigger => setDialog({ task: task.id, trigger }) : undefined}
+                  onTakeBack={task.taskId && !task.taskId.startsWith('local:') && api?.takeBack && !board.frozen
+                    ? trigger => setDialog({ task: task.id, intent: 'take-back', trigger }) : undefined}
                   selected={task.id === selected} onSelect={() => setSelected(task.id)} onParent={focusParent} colours={colours}
                   give={canGive && !board.frozen && task.status === 'open' ? board : undefined} review={!board.writer && board.reviewEnabled} />)}
               </ul>}

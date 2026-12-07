@@ -9,6 +9,9 @@ import type { BoardModel, BoardTaskModel, MessageModel } from '../net/view';
 import { ContextMenuHost, closeContextMenu } from '../layout/ContextMenu';
 import { AgentMenuContext } from './agentMenu';
 import { BoardColumns } from './BoardView';
+import { BoardEditContext } from './BoardTaskDetails';
+import { BoardReviewContext } from './BoardReview';
+import type { BoardEditApi } from '../net/boardEdit';
 import { BoardTaskNavigation } from './boardTaskNavigation';
 import { pathMenuItems } from './pathMenu';
 import { TeamChat } from './TeamChat';
@@ -68,6 +71,84 @@ describe('a board card', () => {
     rightClick(host.querySelector('[data-task-id="t1"]') as Element);
     choose('Copy task id');
     expect(write).toHaveBeenCalledWith('t-7');
+  });
+});
+
+describe("a board card's Move to", () => {
+  const claimed = { id: 't1', taskId: 't-7', title: 'Fix it', status: 'claimed', owner: 'Ada', ownerId: 'n/a' } as unknown as BoardTaskModel;
+  const boardOf = (task: BoardTaskModel, more: Partial<BoardModel> = {}): BoardModel => ({ projectId: 'p', project: 'proj', folders: [], tasks: [task], leases: [], ...more });
+  const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  const drawEdit = (board: BoardModel, api: BoardEditApi) => act(() => root.render(
+    <BoardEditContext.Provider value={api}><BoardColumns board={board} /><ContextMenuHost /></BoardEditContext.Provider>));
+  const card = () => host.querySelector('[data-task-id="t1"]') as Element;
+  const confirmShown = () => document.body.textContent?.includes('Take this task back from its agent and return it to Backlog?');
+
+  it('takes a held task back through the details, asked once', async () => {
+    const read = vi.fn(async () => ({ claimRevision: 3 }));
+    const takeBack = vi.fn(async () => undefined);
+    drawEdit(boardOf(claimed), { read, takeBack } as unknown as BoardEditApi);
+    rightClick(card());
+    expect(names()).toContain('Move to');
+    choose('Move to');
+    expect(names().filter(Boolean)).toEqual(['Backlog']);
+    choose('Backlog');
+    await flush();
+    expect(read).toHaveBeenCalledWith('p', 't-7');
+    expect(confirmShown()).toBe(true);
+    expect(takeBack).not.toHaveBeenCalled();
+    act(() => [...document.body.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')?.click());
+    expect(confirmShown()).toBe(false);
+    await flush();
+    expect(confirmShown()).toBe(false);
+  });
+
+  it('is not offered on a frozen board, without take back, or for a done task', () => {
+    drawEdit(boardOf(claimed, { frozen: true }), { read: vi.fn(), takeBack: vi.fn() } as unknown as BoardEditApi);
+    rightClick(card());
+    expect(names()).not.toContain('Move to');
+    act(() => closeContextMenu());
+    drawEdit(boardOf(claimed), { read: vi.fn() } as unknown as BoardEditApi);
+    rightClick(card());
+    expect(names()).not.toContain('Move to');
+    act(() => closeContextMenu());
+    drawEdit(boardOf({ ...claimed, status: 'done' } as BoardTaskModel), { read: vi.fn(), takeBack: vi.fn(), edit: vi.fn() } as unknown as BoardEditApi);
+    rightClick(card());
+    expect(names()).not.toContain('Move to');
+  });
+
+  it('reads the review before Done or Backlog, and leaves the decision to its button', async () => {
+    const task = { ...claimed, status: 'review', review: { state: 'pending', revision: 4, reportRevision: 4 } } as unknown as BoardTaskModel;
+    const readReport = vi.fn(async () => ({ summary: 'All green.' }));
+    const decide = vi.fn(async () => undefined);
+    const draw = (frozen?: boolean) => act(() => root.render(
+      <BoardReviewContext.Provider value={{ read: readReport, decide }}><BoardColumns board={boardOf(task, { frozen })} /><ContextMenuHost /></BoardReviewContext.Provider>));
+    draw(true);
+    rightClick(card());
+    expect(names()).not.toContain('Move to');
+    act(() => closeContextMenu());
+    draw();
+    rightClick(card());
+    choose('Move to');
+    expect(names().filter(Boolean)).toEqual(['Backlog', 'Done']);
+    choose('Done');
+    await flush();
+    expect(readReport).toHaveBeenCalledTimes(1);
+    expect(document.activeElement?.textContent).toBe('Accept');
+    rightClick(card());
+    choose('Move to');
+    choose('Backlog');
+    await flush();
+    expect(readReport).toHaveBeenCalledTimes(1);
+    expect(document.activeElement?.textContent).toBe('Return to Backlog');
+    // A held Enter's repeats never press Accept or Return (the menu's Enter may still be down when focus lands there).
+    const key = (repeat: boolean) => {
+      const event = new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true });
+      act(() => { document.activeElement?.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    expect(key(true)).toBe(true);
+    expect(key(false)).toBe(false);
+    expect(decide).not.toHaveBeenCalled();
   });
 });
 

@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A person cannot reopen a done task, or move one to Review or Done themselves** (t-3918, 2026-12-07). The card's **Move to**
+  lists only the columns an existing action reaches (give, take back, the review's Accept and Return). Reopening a done task, or a
+  person moving a Backlog or Doing task to Review or Done without an agent, needs a new `BoardEdit` arm (a schema step) and a
+  **decision**: ADR-0148 keeps moves to their meaning, only an agent claims and only a person accepts. Wait for the maintainer to ask.
 - **The shell closes a stored agents-overview pane and saves that** (agora-ac, n1 on t-3703 S5, 2026-12-07). Under the shell Console
   drops every `fleet` pane from the workspace and saves the result, so `agora.shell=off` does not bring the pane back. Drop them only
   at render, without saving.

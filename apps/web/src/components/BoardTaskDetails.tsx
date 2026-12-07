@@ -160,7 +160,11 @@ function History({ entries, nameOf }: {
 type ReadState = { detail: Detail } | { error: string };
 type Confirmation = { kind: 'archive' } | { kind: 'take-back'; revision: ClaimRevision };
 
-function TaskDetails({ api, board, task, close }: { api: BoardEditApi; board: BoardModel; task: BoardTaskModel & { taskId: string }; close: () => void }) {
+/** What the details open at: `take-back` asks the take-back question as soon as the claim's revision is read (the card's "Move to ›
+ *  Backlog", t-3918). Asked once; Cancel, an error or a re-read never ask it again. */
+export type TaskIntent = 'take-back';
+
+function TaskDetails({ api, board, task, close, intent }: { api: BoardEditApi; board: BoardModel; task: BoardTaskModel & { taskId: string }; close: () => void; intent?: TaskIntent }) {
   const give = useContext(GiveContext);
   // ADR-0156 slice 2 (t-2155): where the task could go, when the hub answers it (the project shares plan limits).
   const quotaView = useQuotaViewAccess();
@@ -171,6 +175,7 @@ function TaskDetails({ api, board, task, close }: { api: BoardEditApi; board: Bo
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState('');
   const busy = useRef(false);
+  const intentLeft = useRef(intent);
   const read = api.read;
   const { projectId } = board;
   const { taskId } = task;
@@ -212,6 +217,11 @@ function TaskDetails({ api, board, task, close }: { api: BoardEditApi; board: Bo
   const revision = detail?.claimRevision;
   const canTakeBack = takeBack && task.status === 'claimed' && revision != null && revision.toString() !== '0';
   const ownerId = task.ownerId;
+  useEffect(() => {
+    if (intentLeft.current !== 'take-back' || !state) return;
+    intentLeft.current = undefined;
+    if (canTakeBack && revision != null) setConfirm({ kind: 'take-back', revision });
+  }, [state, canTakeBack, revision]);
   const canReassign = canTakeBack && give && ownerId &&
     giveCandidates(give.agents, projectId, give.online).some(({ agent }) => canReplaceOn(give, agent, ownerId));
   const queue = canEdit ? backlog(board.tasks) : [];
@@ -292,11 +302,12 @@ function TaskLookup({ onPick }: { onPick: (id: string) => void }) {
   </form>;
 }
 
-export function BoardTaskDialog({ board, task, api, lookup, onClose, returnFocus, fallbackFocus }: {
+export function BoardTaskDialog({ board, task, api, lookup, intent, onClose, returnFocus, fallbackFocus }: {
   board: BoardModel;
   task?: BoardTaskModel;
   api: BoardEditApi;
   lookup?: boolean;
+  intent?: TaskIntent;
   onClose: () => void;
   returnFocus?: HTMLElement;
   fallbackFocus?: () => HTMLElement | null;
@@ -306,7 +317,7 @@ export function BoardTaskDialog({ board, task, api, lookup, onClose, returnFocus
   const picked = task ?? (found ? { id: found, taskId: found, title: t('board-task-by-id', { id: found }), status: 'open' as const, owner: '' } : undefined);
   const title = picked ? visible(picked.title).trim() || t('board-task-untitled') : t(lookup ? 'board-task-find' : 'board-task-add');
   let body: ReactNode;
-  if (picked?.taskId) body = <TaskDetails api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} />;
+  if (picked?.taskId) body = <TaskDetails api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} />;
   else if (lookup) body = <TaskLookup onPick={setFound} />;
   else if (!task && api.edit) body = <TaskEditor board={board} edit={api.edit} onDone={onClose} onCancel={onClose} />;
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>

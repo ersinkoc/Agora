@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ContextType, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { agora } from '../gen/agora.js';
 import { t } from '../i18n';
 import { visible, type TaskReviewModel } from '../net/view';
@@ -16,8 +16,20 @@ export const BoardReviewContext = createContext<{
   localGrantPending?: (writer: string, request: Read) => boolean;
 } | undefined>(undefined);
 
-export function BoardReview({ projectId, taskId, review, writer, frozen }: {
-  projectId: string; taskId: string; review: TaskReviewModel; writer?: string; frozen?: boolean;
+type ReviewApi = NonNullable<ContextType<typeof BoardReviewContext>>;
+
+/** Whether this window may accept or return the task's review here: the same rule the review's own buttons follow. */
+export function reviewMayDecide(api: ReviewApi | undefined, writer: string | undefined, frozen: boolean | undefined): boolean {
+  if (!api || (writer && !api.readLocal)) return false;
+  return !frozen && (writer ? !!api.decideLocal : !!api.decide);
+}
+
+/** A request from the card's "Move to" menu (t-3918): read the report if it is not read yet, then put focus on Accept (Done) or Return
+ *  (Backlog). The person still decides with that button; `n` grows with each request. */
+export type ReviewAsk = { decision: 'accept' | 'return'; n: number };
+
+export function BoardReview({ projectId, taskId, review, writer, frozen, ask }: {
+  projectId: string; taskId: string; review: TaskReviewModel; writer?: string; frozen?: boolean; ask?: ReviewAsk;
 }) {
   const api = useContext(BoardReviewContext);
   const [report, setReport] = useState<Report>();
@@ -26,6 +38,9 @@ export function BoardReview({ projectId, taskId, review, writer, frozen }: {
   const [submitted, setSubmitted] = useState(false);
   const reqGen = useRef(0);
   const busyRef = useRef(false);
+  const [focusOn, setFocusOn] = useState<ReviewAsk['decision']>();
+  const acceptButton = useRef<HTMLButtonElement>(null);
+  const returnButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     reqGen.current++;
     busyRef.current = false;
@@ -33,11 +48,22 @@ export function BoardReview({ projectId, taskId, review, writer, frozen }: {
     setBusy(false);
     setProblem(undefined);
     setSubmitted(false);
+    setFocusOn(undefined);
   }, [projectId, taskId, writer, (review.reportRevision ?? review.revision).toString()]);
   useEffect(() => () => { reqGen.current++; busyRef.current = false; }, []);
+  useEffect(() => {
+    if (!ask || !reviewMayDecide(api, writer, frozen)) return;
+    setFocusOn(ask.decision);
+    if (!report) void read();
+  }, [ask?.n]); // eslint-disable-line react-hooks/exhaustive-deps -- one request per `n`
+  useEffect(() => {
+    if (!report || !focusOn) return;
+    (focusOn === 'accept' ? acceptButton : returnButton).current?.focus();
+    setFocusOn(undefined);
+  }, [report, focusOn]);
   if (!api || (writer && !api.readLocal)) return null;
   const request = { projectId, taskId, reportRevision: review.reportRevision ?? review.revision };
-  const mayDecide = !frozen && (writer ? !!api.decideLocal : !!api.decide);
+  const mayDecide = reviewMayDecide(api, writer, frozen);
   const awaitingGrant = !!writer && !!api.localGrantPending?.(writer, request);
 
   async function read() {
@@ -51,7 +77,7 @@ export function BoardReview({ projectId, taskId, review, writer, frozen }: {
       if (reqGen.current === gen) setReport(next);
     }
     catch {
-      if (reqGen.current === gen) setProblem('read');
+      if (reqGen.current === gen) { setProblem('read'); setFocusOn(undefined); }
     }
     finally {
       if (reqGen.current === gen) { busyRef.current = false; setBusy(false); }
@@ -77,6 +103,9 @@ export function BoardReview({ projectId, taskId, review, writer, frozen }: {
   }
 
   const decisions = agora.v1.TaskReviewDecision;
+  // t-3918: focus can land here from the card's "Move to" while Enter is still down; a held key's repeats never press the button, so
+  // the decision is always a fresh press.
+  const noRepeat = (event: ReactKeyboardEvent<HTMLButtonElement>) => { if (event.repeat) event.preventDefault(); };
   return <div className="grid min-w-0 gap-1.5 border-t border-line pt-1.5 text-sm">
     {!report && <button type="button" className="kit-btn kit-btn--ghost min-h-11 w-fit" disabled={busy}
       onClick={() => void read()}>{t('board-review-read')}</button>}
@@ -86,9 +115,9 @@ export function BoardReview({ projectId, taskId, review, writer, frozen }: {
         {report.refs.map((ref, i) => <li key={i} dir="auto">{visible(ref)}</li>)}
       </ul>}
       {mayDecide && review.state === 'pending' && <div className="flex flex-wrap gap-1">
-        <button type="button" className="kit-btn kit-btn--ghost min-h-11" disabled={busy || submitted || awaitingGrant}
+        <button ref={returnButton} type="button" className="kit-btn kit-btn--ghost min-h-11" onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant}
           onClick={() => void decide(decisions.TASK_REVIEW_DECISION_RETURN)}>{t('board-review-return')}</button>
-        <button type="button" className="kit-btn kit-btn--primary min-h-11" disabled={busy || submitted || awaitingGrant}
+        <button ref={acceptButton} type="button" className="kit-btn kit-btn--primary min-h-11" onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant}
           onClick={() => void decide(decisions.TASK_REVIEW_DECISION_ACCEPT)}>{t('board-review-accept')}</button>
       </div>}
     </>}
