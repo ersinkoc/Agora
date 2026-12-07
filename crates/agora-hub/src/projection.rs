@@ -298,9 +298,24 @@ pub struct AgentView {
     /// The state and its time before a node re-stated this same run (a resync's or a restart's `AgentStarted`, which starts every
     /// agent at idle): the state the node then reports back keeps the time it had. Cleared by the next state event.
     pub(crate) resumed: Option<(AgentState, u64)>,
+    /// ADR-0161: what the running agent is doing now, in one line, as its node last sent it ([`crate::activity`]), and the link
+    /// that set it (the hub's generation of that node's connection). Memory only: never from the store, never replicated. Cleared
+    /// by a new run's `AgentStarted`, its `AgentExited` and `AgentInterrupted`, its node's start that does not take it up, and the end
+    /// of that link.
+    pub activity: Option<(agora_protocol::v1::AgentActivity, u64)>,
+    /// ADR-0161: [`View::activity_version`] when `activity` last changed (0: never), for the windows' [`crate::activity::Feed`].
+    pub(crate) activity_version: u64,
 }
 
 impl AgentView {
+    /// ADR-0161: drops the agent's activity line, if it has one, at the next of `version`.
+    pub(crate) fn drop_activity(&mut self, version: &mut u64) {
+        if self.activity.take().is_some() {
+            *version += 1;
+            self.activity_version = *version;
+        }
+    }
+
     /// The state-time rule: a new state takes the event's time, the same state keeps the time it has.
     pub(crate) fn set_state(&mut self, state: AgentState, at_ms: u64) {
         self.resumed = None;
@@ -425,6 +440,9 @@ pub struct View {
     pub checkouts: BTreeMap<String, (String, String, String)>,
     pub worktrees: BTreeMap<String, WorktreeView>,
     pub agents: BTreeMap<String, AgentView>,
+    /// ADR-0161: raised at each change of an agent's activity line (its line set, replaced or dropped); never stored. The hub copies it
+    /// to the bell the windows' loops read ([`crate::activity::Feed`]).
+    pub(crate) activity_version: u64,
     /// ADR-0086 step 2: the hub record in force (the hub's last `HubRecordPublished`). The owner's full snapshot only; a member's cut
     /// never copies it.
     pub hub_record: Option<agora_protocol::v1::HubRecord>,
@@ -1283,6 +1301,7 @@ impl View {
                     // Ambiguous evidence cannot establish continuity, even if one duplicate happens to match.
                     retained.entry(id).and_modify(|r| *r = None).or_insert(run);
                 }
+                let mut activity_version = self.activity_version;
                 for (id, a) in self.agents.iter_mut().filter(|(_, a)| {
                     a.node_id == producer && (a.running || a.awaiting_restart_start)
                 }) {
@@ -1301,7 +1320,14 @@ impl View {
                     // ADR-0147 Amendment A: as at the agent's end; the node tells the count again for an agent it takes up.
                     a.unread_messages = 0;
                     a.unread_since_ms = 0;
+                    // ADR-0161: an agent the node does not take up has no line any more. One it takes up keeps its line: the end of
+                    // the old link already dropped what that link set, and this start can come after the new link sent the line
+                    // again (read after a gap), which the node sends once per link.
+                    if !a.awaiting_restart_start {
+                        a.drop_activity(&mut activity_version);
+                    }
                 }
+                self.activity_version = activity_version;
                 let prefix = format!("{producer}/");
                 self.approvals.retain(|k, _| !k.starts_with(&prefix));
                 self.terminals.retain(|k, _| !k.starts_with(&prefix));
@@ -1519,6 +1545,18 @@ impl View {
                     Some(before) => (ev.at_ms, Some(before)),
                     None => (ev.at_ms, None),
                 };
+                // ADR-0161: a start drops the line its agent had, and the windows are told (a new version) only when there was one;
+                // the same run said again (a node's restart that kept it, a resume) keeps its line as it was.
+                let kept_activity = continuing.map(|a| (a.activity.clone(), a.activity_version));
+                let (activity, activity_version) = match (kept_activity, self.agents.get(&q(&e.agent_id))) {
+                    (Some(kept), _) => kept,
+                    (None, Some(a)) if a.activity.is_some() => {
+                        self.activity_version += 1;
+                        (None, self.activity_version)
+                    }
+                    (None, Some(a)) => (None, a.activity_version),
+                    (None, None) => (None, 0),
+                };
                 self.agents.insert(
                     q(&e.agent_id),
                     AgentView {
@@ -1581,6 +1619,8 @@ impl View {
                         first_run: e.first_run_id.as_slice().try_into().ok(),
                         state_since_ms,
                         resumed,
+                        activity,
+                        activity_version,
                     },
                 );
             }
@@ -1631,6 +1671,8 @@ impl View {
                         first_run: None,
                         state_since_ms: ev.at_ms,
                         resumed: None,
+                        activity: None,
+                        activity_version: 0,
                     });
                 a.running = false;
                 a.awaiting_restart_start = false;
@@ -1639,6 +1681,7 @@ impl View {
                 a.runs_inside.clear();
                 a.unread_messages = 0;
                 a.unread_since_ms = 0;
+                a.drop_activity(&mut self.activity_version);
                 a.session.config = None;
                 a.session.commands = None;
                 a.set_state(AgentState::Done, ev.at_ms);
@@ -1797,6 +1840,7 @@ impl View {
                     a.runs_inside.clear();
                     a.unread_messages = 0;
                     a.unread_since_ms = 0;
+                    a.drop_activity(&mut self.activity_version);
                 }
             }
             // ADR-0094: what a running plain terminal runs inside now (the node sends it for its `shell` agents only). A kind that is

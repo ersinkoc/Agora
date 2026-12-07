@@ -550,6 +550,8 @@ mod board_tests {
                     first_run: None,
                     state_since_ms: 0,
                     resumed: None,
+                    activity: None,
+                    activity_version: 0,
                 },
             );
         }

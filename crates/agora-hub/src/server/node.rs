@@ -212,11 +212,24 @@ where
         .capabilities
         .iter()
         .any(|c| c == agora_protocol::handshake::BOARD_SUBTASKS_V1);
+    // ADR-0161: a node that agreed sends its agents' activity lines on this link.
+    let activity_agreed = welcome
+        .capabilities
+        .iter()
+        .any(|c| c == agora_protocol::handshake::AGENT_ACTIVITY_V1);
     // #957: a connection whose opening the hub cannot record is ended (the node dials again and is recorded then), never kept live
     // while every view shows the machine offline.
     let (registration, commands, generation) =
         hub.node_link_opened(node_id, welcome.capabilities, now_ms())?;
     let load = registration.load();
+    // ADR-0161: however this link ends (an error, a replacement, a panic), the lines it set go with it; a newer link of the node keeps
+    // its own.
+    let activity = activity_agreed.then_some(generation);
+    let _activity_end = activity.map(|link| ActivityEnd {
+        hub,
+        node: node_id,
+        link,
+    });
     // ADR-0088 Amendment A: the frames of the hub's own preview connections to this node, written only while no command waits.
     let previews = registration.preview_queue();
     // ADR-0061: a node that verifies endorsements gets every one it may have missed while it was away, and every revocation.
@@ -248,7 +261,7 @@ where
     // A certificate revoked while the connection is open ends it here, inside the conversation, so the end below still records the
     // node offline (it used to be cancelled from outside, and a revoked machine stayed online in every view).
     let result = tokio::select! {
-        r = stream_events(conn, &mut events, hub, node_id, (commands, &load, subtasks_agreed, previews), silence, &mut last_heard) => r,
+        r = stream_events(conn, &mut events, hub, node_id, (commands, &load, subtasks_agreed, previews, activity), silence, &mut last_heard) => r,
         () = still(valid) => Err(revoked()),
         // ADR-0086 step 3: a hub that stepped down ends every machine's connection once the record had time to reach it.
         () = still(|| !stepped_down_for(hub, STEP_DOWN_GRACE)) => Err(ServeError::Protocol(
@@ -277,6 +290,19 @@ where
         record_later(hub);
     }
     result
+}
+
+/// ADR-0161: drops the activity lines one link of a node set, when that link's conversation ends however it ends.
+struct ActivityEnd<'a> {
+    hub: &'a Hub,
+    node: &'a str,
+    link: u64,
+}
+
+impl Drop for ActivityEnd<'_> {
+    fn drop(&mut self) {
+        self.hub.activity_link_closed(self.node, self.link);
+    }
 }
 
 /// #996: retries the presence facts the store refused until they are written, waiting longer each time (up to 5 s), at most one
@@ -566,11 +592,13 @@ pub(super) async fn stream_events<S>(
     hub: &Arc<Hub>,
     node_id: &str,
     // The commands queued for this node, and the connection's count of them (`GET /api/metrics`).
-    (mut commands, load, subtasks_agreed, mut previews): (
+    // `activity`: the link's generation when it agreed on `agent.activity.v1` (ADR-0161).
+    (mut commands, load, subtasks_agreed, mut previews, activity): (
         tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>,
         &crate::router::LinkLoad,
         bool,
         Option<tokio::sync::mpsc::Receiver<crate::router::PreviewOut>>,
+        Option<u64>,
     ),
     silence: Duration,
     last_heard: &mut tokio::time::Instant,
@@ -594,9 +622,20 @@ where
     // Mesh posts this node sent for another node (ADR-0031): answers come back here from tasks that wait on the target.
     let (posted_tx, mut posted) = tokio::sync::mpsc::unbounded_channel::<v1::CommandResponse>();
     let posts_open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    // ADR-0161: this link's pace of the agents' activity lines, on its own clock (never set back).
+    let mut lines = crate::activity::LinkLines::default();
+    let link_start = tokio::time::Instant::now();
+    let link_ms = || u64::try_from(link_start.elapsed().as_millis()).unwrap_or(u64::MAX);
     loop {
         if last_heard.elapsed() >= silence {
             return Err(ServeError::Silent);
+        }
+        if let Some(link) = activity {
+            if lines.waits() {
+                let now = link_ms();
+                let unkept = hub.take_activity(node_id, link, lines.due(now));
+                lines.retry(unkept, now);
+            }
         }
         let idle;
         let received = tokio::select! {
@@ -729,6 +768,20 @@ where
                     // ADR-0086 step 4: a replication frame belongs to a standby's own connection only, never to a node's link.
                     (STREAM_EVENTS, kind) if kinds::is_replica(kind) => {
                         return Err(invalid("kind"));
+                    }
+                    // ADR-0161: an agent's activity line, memory only, on a link that agreed on `agent.activity.v1` (on another one it is
+                    // ignored, as an unknown frame). A garbled one, or one for no agent id, is dropped; the link goes on.
+                    (STREAM_EVENTS, kinds::AGENT_ACTIVITY) => {
+                        if let Some(link) = activity {
+                            let line = v1::AgentActivity::decode(f.payload.as_slice())
+                                .ok()
+                                .and_then(|l| crate::activity::bounded(l, node_id, now_ms()));
+                            let now = link_ms();
+                            if let Some(line) = line.and_then(|l| lines.take(l, now)) {
+                                let unkept = hub.take_activity(node_id, link, vec![line]);
+                                lines.retry(unkept, now);
+                            }
+                        }
                     }
                     // Unknown frames are ignored (newer peers may send more).
                     _ => {}

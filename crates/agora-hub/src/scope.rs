@@ -822,6 +822,17 @@ impl Scope {
         self.granted(self.agents.get(&key))
     }
 
+    /// ADR-0161: whether the agent with this hub-wide key (`<node>/<agent>`) is one whose state this person is sent: its activity line
+    /// goes exactly where its `AgentStateChanged` goes. Read only: it learns nothing. An agent it has not met yet (the window has not
+    /// read its `AgentStarted`) is [`crate::activity::Sees::NotMetYet`]: the feed looks at its line again.
+    pub(crate) fn sees_agent(&self, key: &str) -> crate::activity::Sees {
+        match self.agents.get(key) {
+            None => crate::activity::Sees::NotMetYet,
+            Some(p) if self.projects.contains(p) => crate::activity::Sees::Yes,
+            Some(_) => crate::activity::Sees::No,
+        }
+    }
+
     /// A shared board is readable with a grant for its project on any machine.
     pub(crate) fn has_shared_project(&self, project: &str) -> bool {
         let project = agora_core::fold_project_id(project);

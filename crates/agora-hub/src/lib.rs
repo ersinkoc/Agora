@@ -12,6 +12,7 @@ macro_rules! log_line {
     }};
 }
 
+pub mod activity;
 pub mod audit;
 pub mod audit_chain;
 pub mod board;

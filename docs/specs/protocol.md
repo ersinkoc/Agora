@@ -2875,10 +2875,23 @@ It is not an event. It travels in its own memory-only frame on the events stream
 (`agora_protocol::frame::kinds`), without `seq`, never in a node's buffer or the hub's event store and never replicated. A node sends it
 only on a link that negotiated `agent.activity.v1` (both sides offer it), at most once per agent every 2 s with the newest line (a line
 equal to the last one sent is not sent), and on each welcome of such a link the current line of every running agent that has one; the
-node looks at its lines every 500 ms (`agora_node::activity`). The node offers it since ADR-0161's node step; the hub agrees in its own
-step, so until then no line is sent. The hub keeps the last line per agent in memory, sets `node_id` and the agent's hub-wide id, keeps it in `AgentSnapshot.activity` (63), and
-sends the frame to exactly the windows that get that agent's `AgentStateChanged` (a viewer's grant applies unchanged). The agent's
-`AgentStarted`, `AgentExited`, `AgentInterrupted` and the end of its node's link clear it; a hub restart or a takeover starts with none.
+node looks at its lines every 500 ms (`agora_node::activity`). The node offers it since ADR-0161's node step and the hub agrees since its
+hub step (`agora_hub::activity`). The hub does not trust the node's pacing or cut: on a link that agreed it takes `node_id` from the
+link, cuts `path`, `tool` and `step` to the same limits again, reads an unknown `tool_kind` as none, drops a frame with no agent id (or
+one over 128 bytes) or one it cannot decode without ending the link, and paces each link to one line per agent every 2 s, a line over
+that rate replacing the one waiting so the newest (a clear included) goes at its turn. On a link that did not agree the frame is ignored
+as an unknown one. `since_ms` stays the node's clock, clamped to the hub's now, so a window should treat it as approximate. The hub keeps
+the last line only for a running agent of that node it knows, in memory beside the agent's state, under the agent's hub-wide id
+(`<node>/<agent>`, as `AgentSnapshot.agent_id`) with `node_id` set; a line for an agent it does not know running yet (its `AgentStarted`
+is still behind it on the link) is tried again at the agent's next turn, at most 15 times, unless a newer one came. The line is in
+`AgentSnapshot.activity` (63), and the frame goes to exactly the windows that get that agent's `AgentStateChanged` (a viewer's grant
+applies unchanged), at most once per window every 250 ms with what changed; a line for an agent a window has not been told of yet waits
+for at most 8 such looks (a window further behind on its events gets it only when it next changes), and the lines that changed after
+it are sent again with it. A clear reaches a window as the frame naming the agent with nothing else. A window sent a snapshot is sent what changed after the
+view it was made from, clears included; a window that resumed from its position without one (or got a kept refresh) is sent every line
+and every clear there is, so a line it held from before is never left standing. A new run's `AgentStarted` (the same run said again
+keeps it), the agent's `AgentExited`, `AgentInterrupted`, its node's start (`NodeOnline`) when the node does not take the agent up, and
+the end of the link that set the line clear it (a newer link of the same node keeps the lines it set); a hub restart or a takeover starts with none.
 The hub lists `agent.activity.v1` in its `Welcome` so a window knows a missing line means nothing in progress. A hub or window that does
 not know the kind ignores it (section 3's node session, `live.ts`), so no other capability is needed. Fixtures:
 `schema/fixtures/agent-activity/` (`crates/agora-protocol/tests/agent_activity.rs`).

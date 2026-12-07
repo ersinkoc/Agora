@@ -22,10 +22,9 @@ use crate::{home, Opts, Say};
 pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 
 /// What a node offers that this hub does not agree on yet, so it refuses every command that needs it. Each one names the step that
-/// takes it out of here and adds it to `HUB_CAPABILITIES`: ADR-0161's `agent.activity.v1`, which the node offers since its build
-/// step and the hub agrees on in its own (the hub step); until then a node sends no activity line.
+/// takes it out of here and adds it to `HUB_CAPABILITIES`. None now: ADR-0161's `agent.activity.v1` left with its hub step.
 #[cfg(test)]
-const NOT_YET_ON_THE_HUB: &[&str] = &[agora_protocol::handshake::AGENT_ACTIVITY_V1];
+const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet. None now. Earlier ones left: ADR-0161's
 /// `agent.activity.v1` with its node step, ADR-0156 slice 3's `task.transfer.v1` with t-3205 S5 (a node with local boards takes the
@@ -125,6 +124,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0147 Amendment A: the hub keeps a node's `AgentUnreadChanged` in `AgentSnapshot.unread_messages` and `unread_since_ms` and
     // scopes it like the agent's state (`agora_hub::projection` and `scope` tests). No node offers it until its node step (t-2314).
     agora_protocol::handshake::MESH_UNREAD_V1,
+    // ADR-0161 (the hub step): a node's agents' activity lines (`AGENT_ACTIVITY` frames), kept in memory beside each agent's state and
+    // sent to the windows that see it (`agora_hub::activity`); every window is offered it (`agora_hub::server::client::client_welcome`).
+    agora_protocol::handshake::AGENT_ACTIVITY_V1,
     // ADR-0058
     "agent.set_mode",
     "agent.set_model",

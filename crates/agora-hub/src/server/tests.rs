@@ -2195,6 +2195,103 @@ mod event_writer_tests {
             Some(&b"3 n2"[..])
         );
     }
+
+    /// ADR-0161 (the hub step), over real links: a link that agreed on `agent.activity.v1` sets its running agent's line (the node
+    /// named by the link, not the body); on a link that did not agree the frame is ignored, as an unknown one; a garbled frame is
+    /// dropped and the link goes on; the line goes with the link that set it.
+    #[tokio::test]
+    async fn an_agreed_link_carries_activity_lines_and_takes_them_away_when_it_ends() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let started = |node: &str| {
+            v1::Event {
+                producer_id: node.into(),
+                seq: 2,
+                at_ms: 2,
+                body: Some(v1::event::Body::AgentStarted(v1::AgentStarted {
+                    agent_id: "a".into(),
+                    project_id: "p".into(),
+                    node_id: node.into(),
+                    worktree_id: "w".into(),
+                    kind: "claude-acp".into(),
+                    level: 2,
+                    ..Default::default()
+                })),
+            }
+            .encode_to_vec()
+        };
+        let activity = |path: &str| {
+            frame(
+                STREAM_EVENTS,
+                kinds::AGENT_ACTIVITY,
+                v1::AgentActivity {
+                    agent_id: "a".into(),
+                    node_id: "someone-else".into(),
+                    tool_kind: v1::ToolKind::Edit as i32,
+                    path: path.into(),
+                    since_ms: 5,
+                    ..Default::default()
+                }
+                .encode_to_vec(),
+            )
+        };
+        let line_of = |key: &str| {
+            hub.view().0.agents.get(key).and_then(|a| {
+                a.activity
+                    .as_ref()
+                    .map(|(l, _)| (l.node_id.clone(), l.path.clone()))
+            })
+        };
+        let mut links = Vec::new();
+        for (node, caps) in [
+            ("old", &[][..]),
+            ("new", &[agora_protocol::handshake::AGENT_ACTIVITY_V1][..]),
+        ] {
+            let (mut link, task) = open_link(&hub, node, caps).await;
+            link.send(&frame(STREAM_EVENTS, kinds::EVENT, online(node, 1)))
+                .await
+                .unwrap();
+            link.send(&frame(STREAM_EVENTS, kinds::EVENT, started(node)))
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !hub
+                    .view()
+                    .0
+                    .agents
+                    .get(&format!("{node}/a"))
+                    .is_some_and(|a| a.running)
+                {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the agent is started");
+            link.send(&frame(
+                STREAM_EVENTS,
+                kinds::AGENT_ACTIVITY,
+                vec![0xff, 0xff],
+            ))
+            .await
+            .unwrap();
+            link.send(&activity("src/lib.rs")).await.unwrap();
+            // Frames are read in order: the pong says the line was taken (or ignored).
+            ping(&mut link).await;
+            links.push((link, task));
+        }
+        assert_eq!(
+            line_of("old/a"),
+            None,
+            "a link that did not agree is ignored"
+        );
+        assert_eq!(line_of("new/a"), Some(("new".into(), "src/lib.rs".into())));
+        // The link ends: its line goes with it, whatever the agent does meanwhile.
+        let (link, task) = links.pop().unwrap();
+        drop(link);
+        let _ = tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the link ends");
+        assert_eq!(line_of("new/a"), None);
+    }
 }
 
 #[cfg(test)]

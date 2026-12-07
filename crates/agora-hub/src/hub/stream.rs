@@ -438,6 +438,8 @@ impl Hub {
             Vec::new()
         };
         g.view.apply_at(d.pos, &d.event);
+        // ADR-0161: a start, an end or a node's start may have dropped an activity line.
+        super::activity::ring(g);
         g.task_history.apply(&d.event);
         for (key, before) in one.into_iter().chain(all) {
             let after = g.view.agents.get(&key).map(|a| (a.state, a.started_seq));

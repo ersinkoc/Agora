@@ -51,6 +51,11 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
     welcome
         .capabilities
         .push(agora_protocol::handshake::QUOTA_VIEW_V1.to_owned());
+    // ADR-0161: the hub sends the agents' activity lines (`AGENT_ACTIVITY` frames, `AgentSnapshot.activity`), so a window reads a
+    // missing line as "nothing in progress", not "not reported".
+    welcome
+        .capabilities
+        .push(agora_protocol::handshake::AGENT_ACTIVITY_V1.to_owned());
     if access.role == Role::Owner && access.projects.is_none() {
         welcome
             .capabilities
@@ -515,6 +520,8 @@ fn fitted_window_snapshot(
                 unread_since_ms: a.unread_since_ms,
                 // The Office state-time supplement (62): when the agent entered `state`.
                 state_since_ms: a.state_since_ms,
+                // ADR-0161 (63): the last activity line the hub holds, scoped like the agent itself.
+                activity: a.activity.as_ref().map(|(line, _)| line.clone()),
                 launch_settings: a
                     .launch_settings
                     .iter()
@@ -1323,7 +1330,7 @@ where
 /// the audit trail (ADR-0049) says how each one really ended, the node's answer, `node.offline` or `node.timeout`, instead of
 /// staying `sent` for good (L17).
 pub(super) async fn finish_unanswered(hub: &Hub, mut inflight: Vec<Inflight>) {
-    // answer_ready's swap_remove can put a newer request before an older one. Waiting on the later deadline first would let
+    // Deadlines are not in list order (a held answer is appended with its own deadline). Waiting on the later deadline first would let
     // an older request's late reply queue up and beat its expired timeout when we finally poll it. Visit the earliest deadline first.
     inflight.sort_unstable_by_key(|item| item.deadline);
     for item in inflight {
@@ -1428,7 +1435,10 @@ where
     let mut legacy_tasks = LegacyTasks::default();
     let mut scope = None;
     let mut last_pos = sub.after_pos.unwrap_or(0);
+    // ADR-0161: what this window was sent of the agents' activity lines: those of its snapshot's view, or none it can rely on.
+    let mut activity_feed = crate::activity::Feed::default();
     if let Some((view, pos)) = snapshot {
+        activity_feed = crate::activity::Feed::after_snapshot(view.activity_version);
         let view = with_live_standbys(view, hub);
         scope = send_window_snapshot(
             &mut conn,
@@ -1608,6 +1618,8 @@ where
                     }
                 };
                 legacy_tasks.follow(&refresh);
+                // ADR-0161: a kept refresh may be older than the lines: every line and clear is sent again.
+                activity_feed = crate::activity::Feed::default();
                 send_snapshot(
                     &mut conn,
                     refresh.pos,
@@ -1619,6 +1631,7 @@ where
                 refresh.pos
             } else {
                 let (view, pos) = hub.view();
+                activity_feed = crate::activity::Feed::after_snapshot(view.activity_version);
                 let view = with_live_standbys(view, hub);
                 scope = send_window_snapshot(
                     &mut conn,
@@ -1636,6 +1649,14 @@ where
             snapshot_pos = pos;
             pending_adoption = false;
             refresh_at = None;
+        }
+        // ADR-0161: the agents' activity lines that changed, memory only, to exactly the windows that are sent each agent's state.
+        for f in activity_feed.poll(hub, |key| {
+            scope
+                .as_ref()
+                .map_or(crate::activity::Sees::Yes, |s| s.sees_agent(key))
+        }) {
+            conn.send(&f).await?;
         }
         // ADR-0130 Amendment B: this person's own notices changed: a content-free hint for this window only, never through the log.
         let hint = hub.personal_hint(&current.user);

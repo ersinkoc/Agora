@@ -2392,6 +2392,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
         agora_protocol::handshake::TEAM_V1,
         // ADR-0156 slice 2 (t-2155): every window may ask for a project's quota view and route advice.
         agora_protocol::handshake::QUOTA_VIEW_V1,
+        // ADR-0161 (the hub step): every window is sent the agents' activity lines it may see.
+        agora_protocol::handshake::AGENT_ACTIVITY_V1,
     ];
     if w.person_role() == v1::PersonRole::Owner {
         capabilities.push(agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1);
@@ -6228,4 +6230,216 @@ async fn an_owner_resuming_across_a_change_of_the_hub_local_mark_gets_a_snapshot
     assert_eq!(again.kind, kinds::SNAPSHOT);
     let again = v1::Snapshot::decode(again.payload.as_slice()).unwrap();
     assert!(again.nodes.iter().all(|n| !n.hub_local));
+}
+
+/// ADR-0161: the owner and one member, on one hub.
+struct OwnerAndMember;
+
+impl ClientAuth for OwnerAndMember {
+    fn check(&self, token: &str) -> bool {
+        token == "owner-token" || Scoped.check(token)
+    }
+    fn access(&self, token: &str) -> Option<agora_hub::users::Access> {
+        match token {
+            "owner-token" => Some(agora_hub::users::Access {
+                role: agora_hub::users::Role::Owner,
+                user: "owner".into(),
+                projects: None,
+                session: String::new(),
+            }),
+            _ => Scoped.access(token),
+        }
+    }
+}
+
+/// ADR-0161, through a real hub: an agent's activity line reaches a window exactly where the agent's state does. The owner's window
+/// has every running agent's line in its snapshot (`AgentSnapshot.activity`) and is sent each new line; a member granted `n1/mine`
+/// has only that project's, and is never sent another project's line.
+#[tokio::test]
+async fn an_activity_line_reaches_the_windows_that_see_its_agent_and_no_other() {
+    let st = Arc::new(ServerState {
+        hub: Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()),
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![agora_protocol::handshake::AGENT_ACTIVITY_V1.into()],
+            required: vec![],
+        },
+        ca: None,
+        lockout: Arc::new(Lockout::new()),
+        auth: Box::new(OwnerAndMember),
+        assets: None,
+        sessions: None,
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let (mut node, _t) = node_conn(&st, "n1").await;
+    node.send(&f(
+        STREAM_CONTROL,
+        kinds::HELLO,
+        v1::Hello {
+            role: v1::Role::Node as i32,
+            protocol_generations: vec![1],
+            capabilities: vec![agora_protocol::handshake::AGENT_ACTIVITY_V1.into()],
+            build: "t".into(),
+            ..Default::default()
+        }
+        .encode_to_vec(),
+    ))
+    .await
+    .unwrap();
+    let w = recv(&mut node).await;
+    assert_eq!((w.stream_id, w.kind), (STREAM_CONTROL, kinds::WELCOME));
+    node.send(&f(
+        STREAM_CONTROL,
+        kinds::RESUME,
+        v1::Resume::default().encode_to_vec(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(recv(&mut node).await.kind, kinds::RESUME_OK);
+    async fn send_event(node: &mut Conn<TcpStream>, seq: &mut u64, body: Body) {
+        *seq += 1;
+        node.send(&f(STREAM_EVENTS, kinds::EVENT, event("n1", *seq, body)))
+            .await
+            .unwrap();
+        next_ack(node).await;
+    }
+    let mut seq = 0;
+    let activity = |agent: &str, path: &str| {
+        f(
+            STREAM_EVENTS,
+            kinds::AGENT_ACTIVITY,
+            v1::AgentActivity {
+                agent_id: agent.into(),
+                tool_kind: v1::ToolKind::Edit as i32,
+                path: path.into(),
+                since_ms: 1,
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        )
+    };
+    let kept = |hub: &Hub, key: &str| {
+        hub.view()
+            .0
+            .agents
+            .get(key)
+            .is_some_and(|a| a.activity.is_some())
+    };
+    send_event(&mut node, &mut seq, online("n1")).await;
+    send_event(&mut node, &mut seq, started("a1", "mine")).await;
+    send_event(&mut node, &mut seq, started("a2", "theirs")).await;
+    node.send(&activity("a1", "src/a1.rs")).await.unwrap();
+    node.send(&activity("a2", "src/a2.rs")).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !(kept(&st.hub, "n1/a1") && kept(&st.hub, "n1/a2")) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the hub keeps both lines");
+
+    // The snapshots: the owner's has both lines, the member's only its project's agent, with its line.
+    let lines_of = |snap: &v1::Snapshot| {
+        let mut v: Vec<(String, String)> = snap
+            .agents
+            .iter()
+            .map(|a| {
+                (
+                    a.agent_id.clone(),
+                    a.activity
+                        .as_ref()
+                        .map(|l| l.path.clone())
+                        .unwrap_or_default(),
+                )
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let mut owner = dial(addr, Some("owner-token")).await;
+    subscribe(&mut owner, v1::Subscribe::default().encode_to_vec()).await;
+    let fr = recv(&mut owner).await;
+    assert_eq!(fr.kind, kinds::SNAPSHOT);
+    assert_eq!(
+        lines_of(&v1::Snapshot::decode(fr.payload.as_slice()).unwrap()),
+        [
+            ("n1/a1".to_string(), "src/a1.rs".to_string()),
+            ("n1/a2".into(), "src/a2.rs".into())
+        ]
+    );
+    let mut member = dial(addr, Some("good-token")).await;
+    subscribe(&mut member, v1::Subscribe::default().encode_to_vec()).await;
+    let fr = recv(&mut member).await;
+    assert_eq!(fr.kind, kinds::SNAPSHOT);
+    assert_eq!(
+        lines_of(&v1::Snapshot::decode(fr.payload.as_slice()).unwrap()),
+        [("n1/a1".to_string(), "src/a1.rs".to_string())]
+    );
+
+    // Live: two agents start, one in each project, and each says what it does.
+    send_event(&mut node, &mut seq, started("a3", "mine")).await;
+    send_event(&mut node, &mut seq, started("a4", "theirs")).await;
+    node.send(&activity("a3", "src/a3.rs")).await.unwrap();
+    node.send(&activity("a4", "src/a4.rs")).await.unwrap();
+    let activity_of =
+        |fr: &Frame| (fr.stream_id, fr.kind) == (STREAM_EVENTS, kinds::AGENT_ACTIVITY);
+    // A window sent a snapshot is sent only what changed after it: a3's and a4's lines.
+    let mut got = std::collections::BTreeMap::new();
+    while !(got.contains_key("n1/a3") && got.contains_key("n1/a4")) {
+        let fr = recv(&mut owner).await;
+        if activity_of(&fr) {
+            let l = v1::AgentActivity::decode(fr.payload.as_slice()).unwrap();
+            assert_eq!(l.node_id, "n1");
+            got.insert(l.agent_id, l.path);
+        }
+    }
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert_eq!(got["n1/a3"], "src/a3.rs");
+    assert_eq!(got["n1/a4"], "src/a4.rs");
+    // The member: a3's line, and nothing of a4's up to a later change, sent after more than one look.
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    send_event(&mut node, &mut seq, working("a1")).await;
+    let mut lines = Vec::new();
+    loop {
+        let fr = recv(&mut member).await;
+        if activity_of(&fr) {
+            lines.push(
+                v1::AgentActivity::decode(fr.payload.as_slice())
+                    .unwrap()
+                    .agent_id,
+            );
+            continue;
+        }
+        if fr.kind != kinds::POSITIONED_EVENT {
+            continue;
+        }
+        let ev = v1::PositionedEvent::decode(fr.payload.as_slice()).unwrap();
+        if matches!(ev.event.and_then(|e| e.body), Some(Body::AgentStateChanged(e)) if e.agent_id == "a1")
+        {
+            break;
+        }
+    }
+    // A line may come again (a look that waited for an agent the window had not met yet sends the lines newer than it again): never
+    // another project's, and not a1's, unchanged since the snapshot.
+    let lines: std::collections::BTreeSet<String> = lines.into_iter().collect();
+    assert_eq!(lines, ["n1/a3".to_string()].into(), "{lines:?}");
+
+    // A line the node sent ahead of its agent's AgentStarted (a backlog, a resume), on a link that then goes quiet: the hub tries it
+    // again at the agent's next turn and the window gets it.
+    node.send(&activity("a5", "src/a5.rs")).await.unwrap();
+    send_event(&mut node, &mut seq, started("a5", "mine")).await;
+    let line = tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            let fr = recv(&mut owner).await;
+            if activity_of(&fr) {
+                let l = v1::AgentActivity::decode(fr.payload.as_slice()).unwrap();
+                if l.agent_id == "n1/a5" {
+                    return l;
+                }
+            }
+        }
+    })
+    .await
+    .expect("the line tried again reaches the window");
+    assert_eq!(line.path, "src/a5.rs");
 }

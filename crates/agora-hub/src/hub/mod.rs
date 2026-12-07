@@ -25,6 +25,7 @@ use crate::projection::View;
 use crate::session::{Ingest, NodeSession, SessionError};
 use crate::store::{Append, EventStore, SqliteStore, StoreError};
 
+mod activity;
 mod board_recover;
 mod boards;
 mod github_drafts;
@@ -171,6 +172,8 @@ struct Inner {
     /// version, so the grant sweep says so once per grant, not every 5 s. Memory only, at most one entry per loaded board.
     grant_end_unstored: std::collections::BTreeMap<String, u64>,
     view: View,
+    /// ADR-0161: the bell the windows' loops read for the agents' activity lines (the hub's `activity_bell`, shared).
+    activity_bell: Arc<std::sync::atomic::AtomicU64>,
     // Snapshot views never hold history rows. TaskRead reads this projection under the hub lock.
     task_history: task_history::History,
     pos: u64,
@@ -329,6 +332,8 @@ pub struct Hub {
     pub(crate) github_tasks: crate::dispatch::WriteRates,
     /// ADR-0065: pairing sessions, in memory only.
     pairing: crate::pairing_net::Shared,
+    /// ADR-0161: [`View::activity_version`] as the projection last moved it, read without the lock ([`crate::activity::Feed`]).
+    activity_bell: Arc<std::sync::atomic::AtomicU64>,
     prices: std::sync::RwLock<(std::sync::Arc<crate::usage::Catalog>, u64)>,
     store: Arc<SqliteStore>,
     /// At most one node event job is scheduled on the blocking pool per hub.
@@ -566,6 +571,7 @@ impl Hub {
             Arc::clone(&router),
             preview_validity(Arc::clone(&store)),
         ));
+        let activity_bell = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let hub = Self {
             metrics: crate::metrics::Metrics::default(),
             metrics_on: std::sync::atomic::AtomicBool::new(false),
@@ -590,6 +596,7 @@ impl Hub {
             ),
             github_tasks: crate::dispatch::WriteRates::new(10, std::time::Duration::from_secs(60)),
             pairing: crate::pairing_net::Shared::new(),
+            activity_bell: Arc::clone(&activity_bell),
             prices: std::sync::RwLock::new((crate::usage::Catalog::bundled(), 0)),
             forgets: Arc::new(crate::forgets::Forgets::new(Arc::clone(&store))),
             replication: crate::server::Replication::default(),
@@ -616,6 +623,7 @@ impl Hub {
                 grant_end_logs: 0,
                 grant_end_unstored: std::collections::BTreeMap::new(),
                 view,
+                activity_bell,
                 task_history,
                 pos,
                 hub_seq,
