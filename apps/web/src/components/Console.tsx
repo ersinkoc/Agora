@@ -52,7 +52,7 @@ import { agentOf, assignAttention } from '../layout/streams';
 import { LAYOUT_VERSION, bindOf, followOf, panesOf } from '../layout/tree';
 import { Workspace } from '../layout/Workspace';
 import { arrangementKey } from '../layout/geometry';
-import { LayoutMenu } from '../layout/LayoutMenu';
+import { LayoutMenu, useLayoutMenu } from '../layout/LayoutMenu';
 import { subscribePanelRequests, subscribePlaceRequests, subscribeProjectRequests, subscribeToolRequests, takePanelRequest, takePlaceRequest, takeProjectRequest, takeToolRequests, type ToolRequest } from '../layout/requests';
 import { type ToolPanel, changedFolders, isToolPanel, soleTarget, toolTarget } from '../net/paneTools';
 import { Menu, type MenuItem } from '../layout/Menu';
@@ -521,7 +521,24 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   }), [canRestart]);
   const workspaceView = (actions: HostActions) => <Workspace ws={ws} dispatch={dispatch} fleet={fleet} bindings={bindings} narrow={narrow} panels={panels}
     state={panelState} sources={panelSources} actions={actions} terminalFor={terminalFor} plusItems={plusItems} welcome={welcome} />;
+  // t-3974 (2): the shell's top bar offers the layout menu too, as a button and inside its "More" menu, with one set of dialogs.
+  const shellLayout = useLayoutMenu({ ws, dispatch, agents: presetAgents, onReset: resetLayout, narrow });
+  const [themeAsked, setThemeAsked] = useState(0);
   if (shellOn) {
+    // A tool, a preset or the preview opens in the panes, and the panes are the Agents place: go there first.
+    const inAgents = (items: MenuItem[]): MenuItem[] => items.map((item) => ({
+      ...item, ...(item.run ? { run: () => { goPlace('agents'); item.run?.(); } } : {}), ...(item.items ? { items: inAgents(item.items) } : {}),
+    }));
+    const showPreview = () => { goPlace('agents'); showPanel('preview'); };
+    const moreItems = (): MenuItem[] => [
+      ...(previews ? [{ label: t('preview-panel'), run: showPreview }] : []),
+      { label: t('layout-tools'), items: inAgents(toolItems(false)) },
+      { label: t('layout-menu'), items: inAgents(shellLayout.items()) },
+      { label: t('theme-chooser-open'), divider: true, run: () => setThemeAsked((n) => n + 1) },
+      { label: t('map-link'), run: () => goPlace('office') },
+      { label: t('settings-link'), run: () => goPlace('settings') },
+      { label: t('machines-link'), run: () => goPlace('machines') },
+    ];
     const shellProps: PlaceProps = {
       state: panelState, sources: panelSources, actions: shellActions,
       // In Agents the item is the agent in the focused pane, so the breadcrumb follows the panes.
@@ -540,12 +557,27 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       <AgentMenuContext.Provider value={agentMenu}>
         <Shell places={PLACES} props={shellProps} side={showAgents} onSide={setShowAgents}
           start={<button type="button" onClick={() => goPlace('home')} aria-label={t('home-title')} title={t('home-title')} className="grid size-6 flex-none place-items-center rounded-xs bg-accent text-xs font-bold text-on-accent">A</button>}
+          search={<button type="button" onClick={onCommand} disabled={!onCommand} className="flex h-8 w-full min-w-0 items-center gap-2 rounded-s border border-line bg-surface-0 px-3 text-start text-muted transition-colors duration-150 hover:border-accent hover:text-ink">
+            <Icon name="search" className="size-3.5" /><span className="min-w-0 flex-1 truncate">{t('ide-command')}</span>{paletteKey && <kbd className="ide-kbd">{paletteKey}</kbd>}
+          </button>}
           end={<>
-            <button type="button" onClick={onCommand} disabled={!onCommand} className="mx-auto flex h-8 min-w-0 max-w-lg flex-1 items-center gap-2 rounded-s border border-line bg-surface-0 px-3 text-start text-muted transition-colors duration-150 hover:border-accent hover:text-ink">
-              <Icon name="search" className="size-3.5" /><span className="min-w-0 flex-1 truncate">{t('ide-command')}</span>{paletteKey && <kbd className="ide-kbd">{paletteKey}</kbd>}
-            </button>
             {link !== 'live' && <span role="status" className="ide-chip">{t(link === 'offline' ? 'link-offline' : 'link-connecting')}</span>}
             {link === 'offline' && onRetry && <button type="button" className="ide-chip whitespace-nowrap hover:border-accent hover:text-ink" onClick={onRetry}>{t('link-retry')}</button>}
+            {/* t-3974 (2), the maintainer: everything the old title bar had at its right stays here; below a width it folds into More. */}
+            <span className="shell-top__wide">
+              {previews && <button type="button" className="ide-chip shrink-0 whitespace-nowrap hover:border-accent hover:text-ink" onClick={showPreview}><Icon name="monitor" className="size-3.5" />{t('preview-panel')}</button>}
+              <Menu label={t('layout-tools')} items={() => inAgents(toolItems(false))} className="ide-chip shrink-0 whitespace-nowrap hover:border-accent hover:text-ink">
+                <span>{t('layout-tools')}</span><Icon name="chevronDown" className="size-3.5" />
+              </Menu>
+              <Menu label={t('layout-menu')} items={() => inAgents(shellLayout.items())} className="ide-iconbtn"><Icon name="layout" /></Menu>
+              <ThemePicker />
+              <HeaderLinks places={{ at: shellAt.place, go: goPlace }} />
+            </span>
+            <span className="shell-top__more">
+              <Menu label={t('shell-top-more')} items={moreItems} className="ide-iconbtn"><Icon name="more" /></Menu>
+            </span>
+            {shellLayout.dialogs}
+            {themeAsked > 0 && <ThemePicker key={themeAsked} trigger={false} open onOpenChange={(open) => { if (!open) setThemeAsked(0); }} />}
             {onLock && <button type="button" className="ide-chip whitespace-nowrap hover:text-ink" onClick={onLock} title={t('lock-now-hint')}><Icon name="lock" className="size-3.5" />{t('lock-now')}</button>}
           </>}
           status={<>

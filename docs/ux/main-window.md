@@ -42,7 +42,13 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   Terminal, Plugins and Advanced are drawn by the place, the others are that section's cards of This device's page (`#/device`, which
   the phone and the old frame still draw; under the shell an address of it, `#/device[/<section>]` or `#/settings`, opens this place on
   that section, and `machines` the Machines place). Notifications has no Card/Banner choice, since under the shell no card or banner opens.
-- **Top bar:** the mark (opens Home), where you are, the search and command field, the connection only when it is not live, and Lock.
+- **Top bar:** the mark (opens Home), where you are, the search and command field, the connection only when it is not live (with
+  Retry), and on the right what the old frame's title bar had (t-3974): **Preview** (while one exists), **Tools ▾** (Terminal,
+  Changes, Files and the other tools, beside the focused agent), **Layout ▾** (presets, Save, Save as, Rename, Delete, Import, Export,
+  Reset, Maximize or Restore), **Choose theme** (the palette), the map, Settings and Machines, then Lock. The map, Settings and
+  Machines open the Office, Settings and Machines places (the open one marked); Preview, Tools and Layout open the Agents place first,
+  where the panes are. The search stays centred; below 1360 px the right side folds into one **More ⋯** menu holding the same items,
+  Lock and the connection staying outside it.
   Where you are reads place › the second area's choice › item, each part but the last a link (t-3845): Agents › the project › the
   agent (the project is the chosen agent's own, else the project the list is narrowed to; it narrows the list again, and Agents alone
   shows every project), Machines › the machine, Usage › the plan or the project, Board › the project, Team chat › the agent, Settings ›

@@ -1,5 +1,5 @@
-// The window shell (t-3703): the top bar (search and Lock), the icon bar of places, the place's second area and its main area.
-// Everything comes in as props; the shell keeps no state of its own beyond what nav.ts remembers.
+// The window shell (t-3703): the top bar (search, Tools, the theme and Lock), the icon bar of places, the place's second area and its
+// main area. Everything comes in as props; the shell keeps no state of its own beyond what nav.ts remembers.
 import type { ReactNode } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
@@ -10,10 +10,11 @@ import { SideFold } from './sideHead';
 import { Resizer } from '../components/Resizer';
 import './shell.css';
 
-// `start`, `end`: the header's mark and its search field, and Lock; `status`: the window's own notes for the status line (an error,
-// the public link, plugins), after the shell's live facts.
+// `start`, `search`, `end`: the header's mark (before where you are), its search field (centred in the window) and what follows it at
+// the end (the old title bar's right side, t-3974, and Lock); `status`: the window's own notes for the status line (an error, the public
+// link, plugins), after the shell's live facts.
 // `side`: whether the second area shows; clicking the current place's icon again (or Ctrl B) folds it (`onSide`).
-export function Shell({ places, props, start, end, status, side = true, onSide }: { places: readonly Place[]; props: PlaceProps; start: ReactNode; end: ReactNode; status?: ReactNode; side?: boolean; onSide?: (open: boolean) => void }) {
+export function Shell({ places, props, start, search, end, status, side = true, onSide }: { places: readonly Place[]; props: PlaceProps; start: ReactNode; search?: ReactNode; end: ReactNode; status?: ReactNode; side?: boolean; onSide?: (open: boolean) => void }) {
   const variant = useBarVariant();
   const sideWidth = useSideWidth();
   // Every place's badge, a hook's in the same order on every render (the list of places is fixed).
@@ -43,6 +44,7 @@ export function Shell({ places, props, start, end, status, side = true, onSide }
   return (
     <div className="shell" data-bar={variant}>
       <header className="shell-top">
+        <div className="shell-top__start">
         {start}
         <nav className="shell-crumb" aria-label={t('shell-crumb')}>
           {trail.length > 0
@@ -57,7 +59,9 @@ export function Shell({ places, props, start, end, status, side = true, onSide }
             </span>;
           })}
         </nav>
-        {end}
+        </div>
+        <div className="shell-top__search">{search}</div>
+        <div className="shell-top__end">{end}</div>
       </header>
       <nav className="shell-bar" aria-label={t('shell-places')}>
         {places.filter((p) => !p.foot).map(button)}

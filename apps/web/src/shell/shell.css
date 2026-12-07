@@ -12,8 +12,20 @@
 .shell[data-bar='icons'] { --shell-bar-w: 52px; }
 
 .shell-top {
-  grid-area: top; display: flex; align-items: center; gap: var(--space-3); min-height: 44px; padding: 0 var(--space-4);
+  grid-area: top; display: grid; align-items: center; gap: var(--space-3); min-height: 44px; padding: 0 var(--space-4);
+  /* The search stays in the window's centre (t-3974): both sides take the same share of what is left. */
+  grid-template-columns: minmax(0, 1fr) minmax(12rem, 28rem) minmax(0, 1fr);
   border-bottom: 1px solid var(--border); background: var(--surface-1);
+}
+.shell-top__start, .shell-top__end, .shell-top__wide { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.shell-top__end { justify-content: flex-end; }
+.shell-top__wide { gap: var(--space-1); }
+.shell-top__search { display: flex; min-width: 0; }
+/* Below this width the old title bar's right side does not fit beside a centred search: it folds into More (⋯), Lock stays. */
+.shell-top__more { display: none; }
+@media (max-width: 1359px) {
+  .shell-top__wide { display: none; }
+  .shell-top__more { display: flex; }
 }
 
 .shell-bar {

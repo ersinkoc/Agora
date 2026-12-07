@@ -4191,6 +4191,7 @@ shell-machine-offline = offline
 shell-all-projects = All projects
 shell-board-counts = { $total } not done, { $count } being worked on
 shell-crumb = Where you are
+shell-top-more = More
 shell-plan-warnings =
     { $count ->
         [one] { $count } plan near its limit

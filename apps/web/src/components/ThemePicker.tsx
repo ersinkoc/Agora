@@ -16,10 +16,14 @@ const MODES: { value: Mode; label: string }[] = [
 
 // The title bar's one theme control opens the same visual chooser in the web window and the desktop shell. Every card is a small,
 // inert drawing made only from the already-validated theme tokens; choosing one still goes through the theme store's normal path.
-export function ThemePicker() {
+// `open` and `onOpenChange` let another control open it (the window shell's "More" menu, t-3974), with `trigger` false for no button of
+// its own; give it a new `key` each time it opens that way, so it starts on the current scheme's tab as a click on its button does.
+export function ThemePicker({ open: asked, onOpenChange, trigger = true }: { open?: boolean; onOpenChange?: (open: boolean) => void; trigger?: boolean } = {}) {
   const hint = useId();
   const state = useSyncExternalStore(themeStore.subscribe, themeStore.state, themeStore.state);
-  const [open, setOpen] = useState(false);
+  const [own, setOwn] = useState(false);
+  const open = asked ?? own;
+  const setOpen = (next: boolean) => { if (asked === undefined) setOwn(next); onOpenChange?.(next); };
   const [tab, setTab] = useState<Scheme>(() => themeStore.scheme());
   const shown = themeStore.byId(state.choice[tab]);
   const setMode = (mode: string) => {
@@ -30,11 +34,11 @@ export function ThemePicker() {
 
   return (
     <Dialog.Root open={open} onOpenChange={(next) => { setOpen(next); if (next) setTab(themeStore.scheme()); }}>
-      <Dialog.Trigger asChild>
+      {trigger && <Dialog.Trigger asChild>
         <button type="button" className="ide-iconbtn size-7" aria-label={t('theme-chooser-open')} title={t('theme-chooser-open')}>
           <Icon name="palette" className="size-4" />
         </button>
-      </Dialog.Trigger>
+      </Dialog.Trigger>}
       <Dialog.Portal>
         <Dialog.Overlay className="kit-overlay" />
         <Dialog.Content className="kit-dialog w-[min(58rem,calc(100vw-2rem))] max-h-[min(48rem,calc(100dvh-2rem))] [@media(min-height:30rem)]:grid-rows-[auto_minmax(0,1fr)_auto]" aria-describedby={hint} data-theme-chooser>

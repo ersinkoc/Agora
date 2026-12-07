@@ -12,13 +12,17 @@ import { type LayoutError, MAX_DEPTH, MAX_LAYOUT_BYTES, MAX_PANES, deserialiseLa
 export const errorText = (e: LayoutError) => t(`layout-error-${e}`, { max: e === 'too-deep' ? MAX_DEPTH : e === 'too-big' ? MAX_LAYOUT_BYTES / 1024 : MAX_PANES });
 
 // The layout menu in the title bar: presets, maximize/restore, saved layouts, export/import, reset.
-export function LayoutMenu({ ws, dispatch, agents, onReset, narrow }: {
+export interface LayoutMenuProps {
   ws: Workspace;
   dispatch: (a: Action) => void;
   agents: () => string[]; // what a preset fills its panes with, in order
   onReset: () => void;
   narrow: boolean;
-}) {
+}
+
+// The menu's items and the dialogs they open, for a place that draws the items itself (the window shell's "More" menu, t-3974): the
+// dialogs must stay drawn while the items are offered.
+export function useLayoutMenu({ ws, dispatch, agents, onReset, narrow }: LayoutMenuProps): { items: () => MenuItem[]; dialogs: ReactNode } {
   const [dialog, setDialog] = useState<'save' | 'list' | 'import' | undefined>();
   const current = presetOf(ws.layout.root);
   const items = (): MenuItem[] => [
@@ -33,12 +37,20 @@ export function LayoutMenu({ ws, dispatch, agents, onReset, narrow }: {
     ] },
     { label: t('layout-reset'), divider: true, run: onReset },
   ];
+  const dialogs = <>
+    {dialog === 'save' && <SaveDialog onSave={(name) => { saveNamed(name, ws.layout); setDialog(undefined); }} onClose={() => setDialog(undefined)} />}
+    {dialog === 'list' && <ListDialog onApply={(l) => { dispatch({ type: 'replace', layout: l.layout }); setDialog(undefined); }} onClose={() => setDialog(undefined)} />}
+    {dialog === 'import' && <ImportDialog onImport={(layout) => { dispatch({ type: 'replace', layout }); setDialog(undefined); }} onClose={() => setDialog(undefined)} />}
+  </>;
+  return { items, dialogs };
+}
+
+export function LayoutMenu(props: LayoutMenuProps) {
+  const { items, dialogs } = useLayoutMenu(props);
   return (
     <>
       <Menu label={t('layout-menu')} items={items} className="ide-iconbtn"><Icon name="layout" /></Menu>
-      {dialog === 'save' && <SaveDialog onSave={(name) => { saveNamed(name, ws.layout); setDialog(undefined); }} onClose={() => setDialog(undefined)} />}
-      {dialog === 'list' && <ListDialog onApply={(l) => { dispatch({ type: 'replace', layout: l.layout }); setDialog(undefined); }} onClose={() => setDialog(undefined)} />}
-      {dialog === 'import' && <ImportDialog onImport={(layout) => { dispatch({ type: 'replace', layout }); setDialog(undefined); }} onClose={() => setDialog(undefined)} />}
+      {dialogs}
     </>
   );
 }
