@@ -697,6 +697,8 @@ pub(super) fn board_for_node(
                     origin: f.from_node.clone(),
                     from_agent: f.from_agent.clone(),
                     refs: f.refs.clone(),
+                    // ADR-0147 Amendment B (t-3966): every copy carries the post's one id, so a window counts the post once.
+                    post_id: f.post_id.clone(),
                     ..Default::default()
                 })),
             };

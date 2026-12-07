@@ -2877,14 +2877,15 @@ from senders that window cannot see, never who sent them or what they say. Both 
 node never sends the event, and none is sent on a link that did not agree. Events buffered while the machine is offline go to the next
 hub it reaches as they are; an older hub there decodes the unknown arm as an event with no body and ignores it.
 
-### The keys of an agent's unread items (ADR-0147 Amendment B, schema step)
+### The keys of an agent's unread items (ADR-0147 Amendment B)
 
 So that the window can count a channel post once, not once for each agent it reached, the copies of one post carry one id and the
-unread count carries opaque keys. Schema step (t-3966): the fields and the capability are named; nothing writes, sends or keeps them
-until the hub and node steps, and `mesh.unread_keys.v1` is offered by neither side until then.
+unread count carries opaque keys (t-3966). Built so far: the schema and the hub; the hub offers `mesh.unread_keys.v1`, a node does
+from its node step on.
 - `MeshPost.post_id` (11): 32 lowercase hex characters (16 random bytes) that the hub writes on a channel fan-out only (an agent's
-  `#channel` post, or a person's Team chat post to everyone), the same in every copy of one post (an older node ignores it). The hub clears it on any `MeshPost` a node sends, as it overwrites `origin`. The receiving node keeps it
-  with the inbox item (and in its inbox file) and drops a value that is not 32 hex characters. The agent never sees it, it is never a
+  `#channel` post, or a person's Team chat post to everyone), the same in every copy of one post (an older node ignores it); a direct
+  post has none, and with no randomness to give the hub sends none. The hub clears it on any `MeshPost` a node sends, as it
+  overwrites `origin`. The receiving node keeps it with the inbox item (and in its inbox file) and drops a value that is not 32 hex characters. The agent never sees it, it is never a
   `reply_to`, and it grants nothing.
 - `AgentUnreadChanged.keys` (4, `repeated fixed64`): one key for each of the newest unread items, at most 64; `count` stays the full
   count. A key is the first 8 bytes, big-endian, of SHA-256 over `agora-unread\0post\0` and the item's `post_id` when it has one, else
@@ -2893,6 +2894,11 @@ until the hub and node steps, and `mesh.unread_keys.v1` is offered by neither si
   a sender, a machine or a number. A node sends keys only on a link that agreed `mesh.unread_keys.v1`; without it the event is as
   Amendment A has it.
 - `AgentSnapshot.unread_keys` (64): the last keys, kept, cleared and admitted to windows exactly as `unread_messages`.
+
+**The hub.** It stores an `AgentUnreadChanged` with no keys from a link that did not agree `mesh.unread_keys.v1`, and from one that
+did with at most the first 64 and never more than `count` (`agora_protocol::unread_keys_kept`; none with a count of 0). It bounds
+them again when it applies a stored row, so a row from before cannot widen them. A resend that differs from the held row only in its
+keys is the same event (F2418). Its snapshot keeps them beside `unread_messages`, cleared by the same events.
 
 The window's Team chat badge counts each distinct key once across the running agents it shows, plus, for each agent, its
 `unread_messages` beyond its number of keys. An agent of an older node, which sends no keys, adds its whole count as before. The

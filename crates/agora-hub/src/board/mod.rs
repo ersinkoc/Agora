@@ -68,6 +68,18 @@ pub struct Fanout {
     pub targets: Vec<(String, String)>,
     pub body: String,
     pub refs: Vec<String>,
+    /// ADR-0147 Amendment B (t-3966): the post's id, the same in every copy ([`new_post_id`]).
+    pub post_id: String,
+}
+
+/// ADR-0147 Amendment B (t-3966): a new channel post's id for every copy of it (`MeshPost.post_id`), 16 random bytes as 32 lowercase
+/// hex characters; empty when the system has no randomness to give, and the copies are then counted one by one as before.
+pub(crate) fn new_post_id() -> String {
+    let mut b = [0u8; 16];
+    if getrandom::getrandom(&mut b).is_err() {
+        return String::new();
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 #[derive(Debug)]
@@ -456,6 +468,7 @@ impl Boards {
             targets,
             body,
             refs,
+            post_id: new_post_id(),
         });
         a
     }

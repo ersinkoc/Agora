@@ -275,6 +275,12 @@ impl Hub {
         } else {
             body.to_string()
         };
+        // ADR-0147 Amendment B: a post to everyone is one post, however many agents it reaches; a direct one has no id.
+        let post_id = if post.to_agent_id.is_empty() {
+            crate::board::new_post_id()
+        } else {
+            String::new()
+        };
         // Best effort, like an agent's channel post: a link that ended since does not get its copy, and `delivered_to` stays the count
         // at the moment the hub decided.
         for r in recipients {
@@ -285,6 +291,7 @@ impl Hub {
                     origin: RESERVED_HUB_ID.to_string(),
                     from_person: from_person.clone(),
                     from_person_name: name.clone(),
+                    post_id: post_id.clone(),
                     ..Default::default()
                 })),
                 ..Default::default()
@@ -495,6 +502,10 @@ mod tests {
                 agora_mesh::broker::person_sender(&p.from_person, &p.from_person_name).is_some()
             );
         }
+        // ADR-0147 Amendment B (t-3966): one post, one id in every copy.
+        assert!(agora_protocol::is_post_id(&got[0].post_id));
+        assert!(got.iter().all(|p| p.post_id == got[0].post_id));
+        let kept_id = got[0].post_id.clone();
         assert!(posts(&mut f.n2).is_empty(), "n2 did not agree");
         let kept = recorded(&f.hub);
         assert_eq!(
@@ -519,6 +530,12 @@ mod tests {
             (got[0].to.as_str(), got[0].body.as_str()),
             ("a1", "just you")
         );
+        assert_eq!(got[0].post_id, "", "a direct post has no post id");
+        // Another post to everyone has another id.
+        send(&f, &owner(), None, &post("", "again"), "").unwrap();
+        let again = posts(&mut f.n1);
+        assert!(agora_protocol::is_post_id(&again[0].post_id));
+        assert_ne!(again[0].post_id, kept_id);
     }
 
     #[test]

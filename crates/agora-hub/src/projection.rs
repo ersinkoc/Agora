@@ -313,6 +313,9 @@ pub struct AgentView {
     /// its machine is offline, as its other last-known state.
     pub unread_messages: u32,
     pub unread_since_ms: u64,
+    /// ADR-0147 Amendment B (t-3966): that event's keys, one per newest unread item (at most 64, never more than the count; none from
+    /// a node that sends none), kept and cleared with the count.
+    pub unread_keys: Vec<u64>,
     /// ADR-0155 (slice 1 supplement, field 40): the first run of the agent as its node's ledger keeps it, as the agent's last
     /// `AgentStarted.first_run_id` states it (a start from an older node, which states none, sets it back to `None`: never kept from
     /// before), the identity a team names. Shown only to the unscoped owner's window: in its snapshot (`AgentSnapshot.first_run_id`,
@@ -1377,6 +1380,7 @@ impl View {
                     // ADR-0147 Amendment A: as at the agent's end; the node tells the count again for an agent it takes up.
                     a.unread_messages = 0;
                     a.unread_since_ms = 0;
+                    a.unread_keys.clear();
                     // ADR-0161: an agent the node does not take up has no line any more. One it takes up keeps its line: the end of
                     // the old link already dropped what that link set, and this start can come after the new link sent the line
                     // again (read after a gap), which the node sends once per link.
@@ -1678,6 +1682,7 @@ impl View {
                             .collect(),
                         unread_messages: 0,
                         unread_since_ms: 0,
+                        unread_keys: Vec::new(),
                         first_run: e.first_run_id.as_slice().try_into().ok(),
                         state_since_ms,
                         resumed,
@@ -1730,6 +1735,7 @@ impl View {
                         shared_items: Vec::new(),
                         unread_messages: 0,
                         unread_since_ms: 0,
+                        unread_keys: Vec::new(),
                         first_run: None,
                         state_since_ms: ev.at_ms,
                         resumed: None,
@@ -1743,6 +1749,7 @@ impl View {
                 a.runs_inside.clear();
                 a.unread_messages = 0;
                 a.unread_since_ms = 0;
+                a.unread_keys.clear();
                 a.drop_activity(&mut self.activity_version);
                 a.session.config = None;
                 a.session.commands = None;
@@ -1783,6 +1790,8 @@ impl View {
                 {
                     a.unread_messages = e.count;
                     a.unread_since_ms = if e.count == 0 { 0 } else { e.oldest_at_ms };
+                    // ADR-0147 Amendment B: bounded again, whatever the store holds (a row from before the hub kept keys).
+                    a.unread_keys = agora_protocol::unread_keys_kept(e.count, &e.keys);
                 }
             }
             Body::AgentSessionReported(e) => {
@@ -1902,6 +1911,7 @@ impl View {
                     a.runs_inside.clear();
                     a.unread_messages = 0;
                     a.unread_since_ms = 0;
+                    a.unread_keys.clear();
                     a.drop_activity(&mut self.activity_version);
                 }
             }
@@ -4647,6 +4657,62 @@ mod tests {
             }),
         ));
         assert_eq!(shown(&v), (0, 0));
+    }
+
+    /// ADR-0147 Amendment B (t-3966): an unread count's keys are kept with it, bounded again (64, the count), and cleared with it.
+    #[test]
+    fn an_agents_unread_keys_are_kept_and_cleared_with_its_count() {
+        let unread = |agent: &str, count: u32, keys: Vec<u64>| {
+            Body::AgentUnreadChanged(AgentUnreadChanged {
+                agent_id: agent.into(),
+                count,
+                oldest_at_ms: 900,
+                keys,
+            })
+        };
+        let keys = |v: &View| {
+            v.agents
+                .get("n1/a")
+                .map(|a| (a.unread_messages, a.unread_keys.clone()))
+                .unwrap_or_default()
+        };
+        let mut v = View::default();
+        v.apply(&ev("n1", 1, started("a")));
+        v.apply(&ev("n1", 2, unread("a", 3, vec![7, 8])));
+        assert_eq!(keys(&v), (3, vec![7, 8]));
+        // Another node cannot set them.
+        v.apply(&ev("n2", 3, unread("a", 1, vec![9])));
+        assert_eq!(keys(&v), (3, vec![7, 8]));
+        // A count from a node that sends none replaces them with none.
+        v.apply(&ev("n1", 4, unread("a", 2, Vec::new())));
+        assert_eq!(keys(&v), (2, Vec::new()));
+        // Never more than the count or 64, whatever a stored row holds.
+        v.apply(&ev("n1", 5, unread("a", 1, vec![7, 8])));
+        assert_eq!(keys(&v), (1, vec![7]));
+        v.apply(&ev("n1", 6, unread("a", 70, (1..=70).collect())));
+        assert_eq!(keys(&v).1.len(), 64);
+        // The agent's next start, its node's start, its end and its interruption clear them.
+        let ends = [
+            started("a"),
+            node_online("n1"),
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: 0,
+            }),
+            Body::AgentInterrupted(AgentInterrupted {
+                agent_id: "a".into(),
+                ..Default::default()
+            }),
+        ];
+        let mut seq = 7;
+        for (n, end) in ends.into_iter().enumerate() {
+            v.apply(&ev("n1", seq, started("a")));
+            v.apply(&ev("n1", seq + 1, unread("a", 2, vec![7, 8])));
+            assert_eq!(keys(&v), (2, vec![7, 8]), "{n}");
+            v.apply(&ev("n1", seq + 2, end));
+            assert_eq!(keys(&v), (0, Vec::new()), "{n}");
+            seq += 3;
+        }
     }
 
     /// The Office state-time supplement (`AgentSnapshot.state_since_ms`): the time of the event that put the agent in its state. Its

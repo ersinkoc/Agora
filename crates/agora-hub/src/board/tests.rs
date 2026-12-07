@@ -548,6 +548,7 @@ mod board_tests {
                     shared_items: Vec::new(),
                     unread_messages: 0,
                     unread_since_ms: 0,
+                    unread_keys: Vec::new(),
                     first_run: None,
                     state_since_ms: 0,
                     resumed: None,
@@ -1422,6 +1423,30 @@ mod board_tests {
         assert!(matches!(a.verdict, Verdict::Invalid(_)));
     }
 
+    /// ADR-0147 Amendment B (t-3966): each channel post gets its own id, written once for all of its copies.
+    #[test]
+    fn each_channel_post_gets_its_own_post_id() {
+        let b = Boards::new();
+        let v = view(&["alpha", "beta", "gamma"]);
+        let send = |seq| {
+            run(
+                &b,
+                &v,
+                "alpha",
+                "send_message",
+                json!({"to": "#all", "body": "hi"}),
+                seq,
+            )
+            .fanout
+            .expect("sent")
+        };
+        let (one, two) = (send(1), send(2));
+        assert_eq!(one.targets.len(), 2, "one post, two copies");
+        assert!(agora_protocol::is_post_id(&one.post_id));
+        assert!(agora_protocol::is_post_id(&two.post_id));
+        assert_ne!(one.post_id, two.post_id);
+    }
+
     /// Codex review of #793 (F1221 on the hub): a shared project's `#channel` has the broker's content rules. Refs together over the
     /// body limit are `mesh.body_too_large` with nothing fanned out (the receiving nodes would refuse every copy, unreported); refs
     /// exactly at the limit go out; a ref that is not a string is an invalid call, not silently dropped.
@@ -1453,6 +1478,8 @@ mod board_tests {
         let f = at.fanout.expect("refs at the limit are sent");
         assert_eq!(f.refs.iter().map(String::len).sum::<usize>(), max);
         assert_eq!(f.targets, [("beta".to_string(), "a".to_string())]);
+        // ADR-0147 Amendment B (t-3966): the post has one id for all its copies, and the next post another.
+        assert!(agora_protocol::is_post_id(&f.post_id), "{}", f.post_id);
         let not_text = run(
             &b,
             &v,

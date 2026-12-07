@@ -51,6 +51,21 @@ pub fn missing_projects_kept<S: AsRef<str>>(folders: &[S]) -> Vec<String> {
         .collect()
 }
 
+/// ADR-0147 Amendment B: the most keys an `AgentUnreadChanged` carries (`keys`), and so the most an agent's snapshot keeps.
+pub const MAX_UNREAD_KEYS: usize = 64;
+
+/// ADR-0147 Amendment B: an agent's unread keys as a peer keeps them: the first [`MAX_UNREAD_KEYS`] in order, and no more than `count`
+/// (an agent has no more keys than unread items), so a window's count never goes below what the agents' counts say.
+pub fn unread_keys_kept(count: u32, keys: &[u64]) -> Vec<u64> {
+    let most = usize::try_from(count).map_or(MAX_UNREAD_KEYS, |c| c.min(MAX_UNREAD_KEYS));
+    keys.iter().take(most).copied().collect()
+}
+
+/// ADR-0147 Amendment B: whether `id` is a channel post's id as the hub writes it (`MeshPost.post_id`): 32 lowercase hex characters.
+pub fn is_post_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// ADR-0074: the longest `MeshPost.message_id`, `reply_to` or `reply_to_node` the hub forwards (a node id is at most 64 bytes too).
 pub const MAX_MESH_MESSAGE_ID_BYTES: usize = 64;
 
@@ -64,6 +79,32 @@ pub mod v1 {
 mod tests {
     use super::v1::{Ping, Pong};
     use prost::Message;
+
+    /// ADR-0147 Amendment B: at most 64 keys and never more than the count, in the order sent.
+    #[test]
+    fn unread_keys_are_kept_up_to_the_count_and_sixty_four() {
+        let keys: Vec<u64> = (1..=70).collect();
+        assert_eq!(super::unread_keys_kept(70, &keys), keys[..64]);
+        assert_eq!(super::unread_keys_kept(2, &keys), [1, 2]);
+        assert!(super::unread_keys_kept(0, &keys).is_empty());
+        assert_eq!(super::unread_keys_kept(5, &[9, 8]), [9, 8]);
+    }
+
+    /// ADR-0147 Amendment B: a post id is exactly 32 lowercase hex characters.
+    #[test]
+    fn a_post_id_is_thirty_two_lowercase_hex_characters() {
+        assert!(super::is_post_id("5f0c2a9e7d3b41c8a6e1f4b2d9c07a13"));
+        for not in [
+            "",
+            "5f0c2a9e7d3b41c8a6e1f4b2d9c07a1",
+            "5f0c2a9e7d3b41c8a6e1f4b2d9c07a133",
+            "5F0C2A9E7D3B41C8A6E1F4B2D9C07A13",
+            "5f0c2a9e7d3b41c8a6e1f4b2d9c07a1g",
+            "m-12",
+        ] {
+            assert!(!super::is_post_id(not), "{not}");
+        }
+    }
 
     #[test]
     fn ping_round_trips() {

@@ -83,6 +83,8 @@ pub struct NodeSession<S> {
     teams: bool,
     /// ADR-0041 Amendment C (t-3922): this link agreed on `node.typing.v1`, so a typing report is kept with its body.
     node_typing: bool,
+    /// ADR-0147 Amendment B (t-3966): this link agreed on `mesh.unread_keys.v1`, so an unread count is kept with its keys.
+    unread_keys: bool,
 }
 
 impl<S: Deref<Target: EventStore>> NodeSession<S> {
@@ -98,6 +100,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             quota_routes: false,
             teams: false,
             node_typing: false,
+            unread_keys: false,
         }
     }
 
@@ -125,6 +128,10 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             .capabilities
             .iter()
             .any(|c| c == agora_protocol::handshake::NODE_TYPING_V1);
+        self.unread_keys = welcome
+            .capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::MESH_UNREAD_KEYS_V1);
         self.phase = Phase::Negotiated;
         Ok(welcome)
     }
@@ -234,7 +241,10 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             Some(ev.encode_to_vec())
         } else {
             // ADR-0041 Amendment C (t-3922): a typing report is stored with only a reason the hub keeps, so each row stays small.
-            bound_quota_time(&ev, now_ms()).or_else(|| bound_typing_reason(&ev))
+            // ADR-0147 Amendment B (t-3966): an unread count with only the keys the hub keeps (none on a link that did not agree).
+            bound_quota_time(&ev, now_ms())
+                .or_else(|| bound_typing_reason(&ev))
+                .or_else(|| bound_unread_keys(&ev, self.unread_keys))
         };
         let raw = payload;
         let payload = rewritten.as_deref().unwrap_or(raw);
@@ -303,7 +313,8 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
 /// its body blanked (a pure function of the event; only whether it applies depends on the view, which can change between sends); an arm
 /// gated by a capability (`gated_events::GATED`) is kept blank on a link that did not agree on it (t-2872); and a plan-limit or route
 /// reading is cut to the hub's clock then (`bound_quota_time`): the row's own cut is applied, never the clock's now, and only a cut,
-/// which moves the time back. Everything else must be byte-exact. A blanked row matches any board change at the same
+/// which moves the time back; an unread count's keys are kept only on a link that agreed and cut to its count (t-3966), so an unread
+/// count that differs only in its keys is the same event. Everything else must be byte-exact. A blanked row matches any board change at the same
 /// producer, number and time, since its body is gone. That is accepted: the stored row shows nothing either way, and a refused change
 /// was never to be shown.
 fn same_resend(row: &[u8], raw: &[u8]) -> bool {
@@ -343,6 +354,21 @@ fn same_resend(row: &[u8], raw: &[u8]) -> bool {
     // ADR-0041 Amendment C (t-3922): a typing report the hub kept with its reason cleared.
     if bound_typing_reason(&ev).is_some_and(|kept| kept == row) {
         return true;
+    }
+    // ADR-0147 Amendment B (t-3966): an unread count held with other keys than it is resent with, and otherwise the same: the hub
+    // kept none on a link that did not agree, or cut them, and a node strips them on such a link itself. The keys are a hint for the
+    // window's count; the event is the count.
+    if let (Some(Body::AgentUnreadChanged(_)), Ok(mut held)) =
+        (ev.body.as_ref(), Event::decode(row))
+    {
+        if let Some(Body::AgentUnreadChanged(h)) = held.body.as_mut() {
+            h.keys.clear();
+            let mut sent = ev.clone();
+            if let Some(Body::AgentUnreadChanged(s)) = sent.body.as_mut() {
+                s.keys.clear();
+            }
+            return sent == held;
+        }
     }
     match ev.body.as_mut() {
         Some(Body::LocalTaskBoardChanged(_)) => {
@@ -437,6 +463,30 @@ pub(crate) fn bound_typing_reason(ev: &Event) -> Option<Vec<u8>> {
         }
         _ => None,
     }
+}
+
+/// ADR-0147 Amendment B (t-3966): the encoded unread count with the keys the hub keeps: none on a link that did not agree on
+/// `mesh.unread_keys.v1`, else at most [`agora_protocol::MAX_UNREAD_KEYS`] and never more than its count
+/// ([`agora_protocol::unread_keys_kept`]); `None` when it is a different event or kept as it is. A node cannot make a stored row
+/// large, and a hub never keeps keys a link did not agree to send.
+pub(crate) fn bound_unread_keys(ev: &Event, agreed: bool) -> Option<Vec<u8>> {
+    use agora_protocol::v1::event::Body;
+    let Some(Body::AgentUnreadChanged(u)) = &ev.body else {
+        return None;
+    };
+    let kept = if agreed {
+        agora_protocol::unread_keys_kept(u.count, &u.keys)
+    } else {
+        Vec::new()
+    };
+    if kept == u.keys {
+        return None;
+    }
+    let mut bounded = ev.clone();
+    if let Some(Body::AgentUnreadChanged(b)) = bounded.body.as_mut() {
+        b.keys = kept;
+    }
+    Some(bounded.encode_to_vec())
 }
 
 #[cfg(test)]
@@ -981,6 +1031,78 @@ pub(crate) mod tests {
                 &held[0].payload,
                 &row(seq, NodeTypingMode::Team, "")
             ));
+        }
+    }
+
+    /// ADR-0147 Amendment B (t-3966): an unread count keeps its keys only on a link that agreed on `mesh.unread_keys.v1`, at most 64
+    /// and never more than its count; a resend that differs only in its keys is the same event, one with another count is not.
+    #[test]
+    fn an_unread_count_keeps_its_keys_only_on_an_agreed_link_cut_to_its_count() {
+        use agora_protocol::v1::AgentUnreadChanged;
+        let row = |seq: u64, count: u32, keys: Vec<u64>| {
+            Event {
+                producer_id: "n".into(),
+                seq,
+                at_ms: 1,
+                body: Some(Body::AgentUnreadChanged(AgentUnreadChanged {
+                    agent_id: "a1".into(),
+                    count,
+                    oldest_at_ms: 900,
+                    keys,
+                })),
+            }
+            .encode_to_vec()
+        };
+        let held_keys = |store: &SqliteStore, seq: u64| {
+            let held = store.events_after(seq - 1, 1).unwrap();
+            let Some(Body::AgentUnreadChanged(u)) =
+                Event::decode(held[0].payload.as_slice()).unwrap().body
+            else {
+                panic!("an unread count");
+            };
+            (u.count, u.keys, held[0].payload.clone())
+        };
+        // A link that did not agree: the count is kept, the keys never.
+        let plain_store = SqliteStore::open_in_memory().unwrap();
+        let plain_support = support();
+        let mut plain = ready(&plain_store, &plain_support, "n");
+        plain.event(&event("n", 1)).unwrap();
+        let sent = row(2, 2, vec![7, 8]);
+        plain.event(&sent).unwrap();
+        let (count, keys, held) = held_keys(&plain_store, 2);
+        assert_eq!((count, keys), (2, Vec::new()));
+        assert!(same_resend(&held, &sent), "the node's resend with its keys");
+        assert!(same_resend(&held, &row(2, 2, Vec::new())), "or without");
+        assert!(!same_resend(&held, &row(2, 3, vec![7, 8])), "another count");
+        // A link that agreed.
+        let keys_cap = agora_protocol::handshake::MESH_UNREAD_KEYS_V1;
+        let store = SqliteStore::open_in_memory().unwrap();
+        let sup = Support {
+            capabilities: vec![keys_cap.into()],
+            ..support()
+        };
+        let mut s = NodeSession::new(&store, "n", &sup);
+        s.hello(
+            &Hello {
+                capabilities: vec![keys_cap.into()],
+                ..node_hello()
+            },
+            0,
+        )
+        .unwrap();
+        s.resume(&Resume::default()).unwrap();
+        s.event(&event("n", 1)).unwrap();
+        let whole = row(2, 2, vec![7, 8]);
+        s.event(&whole).unwrap();
+        assert_eq!(held_keys(&store, 2).2, whole, "kept as sent");
+        // More keys than items, and more than 64.
+        let many: Vec<u64> = (1..=70).collect();
+        for (seq, count, kept) in [(3, 1, 1), (4, 70, 64), (5, 0, 0)] {
+            let sent = row(seq, count, many.clone());
+            s.event(&sent).unwrap();
+            let (c, keys, held) = held_keys(&store, seq);
+            assert_eq!((c, keys), (count, many[..kept].to_vec()), "{count}");
+            assert!(same_resend(&held, &sent), "the node's resend");
         }
     }
 

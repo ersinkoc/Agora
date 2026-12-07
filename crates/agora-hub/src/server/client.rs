@@ -540,6 +540,8 @@ fn fitted_window_snapshot(
                 // ADR-0147 Amendment A: scoped like the agent itself (a window that is sent this agent is sent its count).
                 unread_messages: a.unread_messages,
                 unread_since_ms: a.unread_since_ms,
+                // ADR-0147 Amendment B (64): the count's keys, scoped like it.
+                unread_keys: a.unread_keys.clone(),
                 // The Office state-time supplement (62): when the agent entered `state`.
                 state_since_ms: a.state_since_ms,
                 // ADR-0161 (63): the last activity line the hub holds, scoped like the agent itself.
