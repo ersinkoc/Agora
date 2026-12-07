@@ -1088,6 +1088,7 @@ mod tests {
             .write
             .iter()
             .any(|w| w.starts_with(&their_common) || w == &their_admin));
+        let _ = std::fs::remove_dir_all(agent_temp(&mine)); // the profile made it (before, every run left one)
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1139,6 +1140,7 @@ mod tests {
         .unwrap();
         std::fs::write(wt.join(".git"), format!("gitdir: {}\n", bare.display())).unwrap();
         assert_eq!(git_dirs(&wt), None);
+        let _ = std::fs::remove_dir_all(agent_temp(&wt)); // the profile made it (before, every run left one)
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1160,6 +1162,7 @@ mod tests {
         assert!(!sb.write.contains(&common.join("logs")));
         assert!(!sb.write.contains(&common) && !sb.write.contains(&common.join("hooks")));
         assert!(sb.read.contains(&common));
+        let _ = std::fs::remove_dir_all(agent_temp(&wt)); // the profile made it (before, every run left one)
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1427,6 +1430,7 @@ mod tests {
             .write
             .iter()
             .all(|w| *w != out));
+        let _ = std::fs::remove_dir_all(agent_temp(&wt)); // the profile made it (before, every run left one)
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1726,6 +1730,7 @@ mod tests {
             "{:?}",
             sb.sockets
         );
+        let _ = std::fs::remove_dir_all(agent_temp(&wt)); // the profile made it (before, every run left one)
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1902,6 +1907,7 @@ mod tests {
         // On itself and its direct files only, never as a tree (npm's global folder holds every global package).
         let sb = p.profile("k", None, &wt, "cmd").unwrap();
         assert!(sb.read_here.contains(&dir) && !sb.read.contains(&dir));
+        let _ = std::fs::remove_dir_all(agent_temp(&wt)); // the profile made it (before, every run left one)
         let _ = std::fs::remove_dir_all(&wt);
     }
 
@@ -1917,6 +1923,7 @@ mod tests {
         assert!(!sb.read.contains(&PathBuf::from("/")));
         let ctrl = p.profile("k", None, &wt, "/usr/local/bin/agent").unwrap();
         assert!(ctrl.read.contains(&PathBuf::from("/usr/local/bin")));
+        let _ = std::fs::remove_dir_all(agent_temp(&wt)); // the profile made it (before, every run left one)
         let _ = std::fs::remove_dir_all(&wt);
     }
 
