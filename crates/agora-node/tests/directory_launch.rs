@@ -1,5 +1,7 @@
 //! ADR-0052: real node and fake processes, with user-owned folders and no accounts or real coding agents.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#[path = "agent_temps/mod.rs"]
+mod agent_temps;
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
 #[path = "private_home/mod.rs"]
@@ -11,6 +13,13 @@ use agora_node::{
 };
 use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
 use prost::Message;
+
+/// Removes a test's folder, and first the private temp folders of the confined agents it started there (before, every run left
+/// `agora-agent-*` folders in the temp folder).
+fn remove_all(dir: impl AsRef<std::path::Path>) {
+    agent_temps::remove_below(dir.as_ref());
+    let _ = std::fs::remove_dir_all(dir);
+}
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -46,7 +55,7 @@ impl Env {
     fn new(name: &str) -> Self {
         private_home::init();
         let root = std::env::temp_dir().join(format!("dir-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        remove_all(&root);
         std::fs::create_dir_all(root.join("manifests")).unwrap();
         let launch = serde_json::to_string(&vec![
             fake(),
@@ -107,7 +116,7 @@ impl Env {
 impl Drop for Env {
     fn drop(&mut self) {
         self.node.take();
-        let _ = std::fs::remove_dir_all(&self.root);
+        remove_all(&self.root);
     }
 }
 fn inspect(c: &mut Client, path: &Path, create: bool) -> v1::DirectoryInfo {
@@ -663,7 +672,7 @@ fn confined_selected_subfolders_cannot_write_to_the_parent_checkout() {
     // Outside the shared system temp folder: that folder is intentionally writable in the default profile.
     let repo = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("selected-boundary-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&repo);
+    remove_all(&repo);
     std::fs::create_dir_all(repo.join("sub")).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
     std::fs::write(repo.join("sub/keep"), "original").unwrap();
@@ -721,7 +730,7 @@ fn confined_selected_subfolders_cannot_write_to_the_parent_checkout() {
     );
     drop(c);
     drop(e);
-    let _ = std::fs::remove_dir_all(repo);
+    remove_all(repo);
 }
 
 #[test]
