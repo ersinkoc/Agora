@@ -10,6 +10,8 @@ export interface ListedGrant {
   scope?: string | null;
   commands?: string[] | null;
   expiresAtMs?: number | Long | null;
+  /** The device whose key signed it (t-3818: only the person's own are offered again after a restart). */
+  signerDeviceId?: string | null;
 }
 interface Long { toNumber(): number }
 
@@ -116,28 +118,153 @@ export function onGrantsChanged(machine: string, listener: () => void): () => vo
   return () => changes.removeEventListener('changed', on);
 }
 
+/** Grants were just given on `machine` (the restore card's Allow): a terminal whose bar holds keys there types them again. */
+export function grantsGiven(machine: string): void {
+  changes.dispatchEvent(new CustomEvent('given', { detail: machine }));
+}
+
+/** Calls `listener` when grants were given on `machine`; returns the unsubscribe. */
+export function onGrantsGiven(machine: string, listener: () => void): () => void {
+  const on = (e: Event) => { if ((e as CustomEvent<string>).detail === machine) listener(); };
+  changes.addEventListener('given', on);
+  return () => changes.removeEventListener('given', on);
+}
+
+// t-3818 (ADR-0041 Amendment B, C: "After a node restart, the window asks once for the grants it held, in one card"). The protocol says
+// nothing of a restart, but a restart ends every grant (the node keeps them in memory only, grants.rs). So when a machine, or the
+// window's link, comes back (`machineReturned`), its grants are listed again and compared with the last list read before: when none of
+// the grants that were still running is there any more, they ended while the machine was away, and the typing grants among them are
+// offered again. When some are still there, the others were ended by someone (an End, another window): nothing is offered.
+
+/** Less time left than this is not worth asking about. */
+export const MIN_RESTORE_MS = 60_000;
+
+/** A typing grant that ended while its machine was away, as the restore card offers it again: the same scope, commands and end. */
+export interface LostGrant {
+  scope: string;
+  commands: string[];
+  expiresAtMs: number;
+  reach: GrantReach;
+  /** Who signed it: the card offers only the person's own devices' (App). */
+  signer: string;
+}
+
+function reachOf(scope: string): GrantReach | undefined {
+  if (scope === 'node') return 'machine';
+  if (scope.startsWith('project:')) return 'project';
+  if (scope.startsWith('agent:')) return 'agent';
+  return undefined;
+}
+
+/** What `before` held that `after` lost, when it lost every grant still running at `now` (see above); typing grants only, the
+ *  ones that `extendable` allows (signed again exactly), with at least `MIN_RESTORE_MS` left. */
+export function lostOnReturn(before: readonly ListedGrant[], after: readonly ListedGrant[], now: number): LostGrant[] {
+  const running = before.filter((g) => g.grantId && ms(g.expiresAtMs) > now);
+  if (running.length === 0) return [];
+  const still = new Set(after.map((g) => g.grantId).filter(Boolean));
+  if (running.some((g) => still.has(g.grantId))) return [];
+  const lost: LostGrant[] = [];
+  for (const g of running) {
+    const commands = [...(g.commands ?? [])];
+    const reach = reachOf(g.scope ?? '');
+    const expiresAtMs = ms(g.expiresAtMs);
+    if (!reach || !extendable({ commands }) || expiresAtMs - now < MIN_RESTORE_MS) continue;
+    lost.push({ scope: g.scope ?? '', commands, expiresAtMs, reach, signer: g.signerDeviceId ?? '' });
+  }
+  return lost;
+}
+
+/** Whether `lost` is still not given again in `listed` (another window, or the bar's Allow, may have given it meanwhile): no grant of
+ *  the same scope and commands that lasts about as long. */
+export function stillLost(lost: LostGrant, listed: readonly ListedGrant[]): boolean {
+  const same = (c: readonly string[]) => c.length === lost.commands.length && lost.commands.every((x) => c.includes(x));
+  return !listed.some((g) => g.scope === lost.scope && same(g.commands ?? []) && ms(g.expiresAtMs) >= lost.expiresAtMs - MIN_RESTORE_MS);
+}
+
+/** The first machine whose lost grants include some that `own` devices signed, with only those: the card offers no other device's
+ *  grant (another person's is theirs to give again), and a grant without a signer is nobody's. */
+export function ownLost(entries: readonly { machine: string; lost: readonly LostGrant[] }[], own: ReadonlySet<string>): { machine: string; lost: LostGrant[] } | undefined {
+  for (const e of entries) {
+    const lost = e.lost.filter((g) => g.signer !== '' && own.has(g.signer));
+    if (lost.length > 0) return { machine: e.machine, lost };
+  }
+  return undefined;
+}
+
+const returns = new EventTarget();
+
+/** `machine` (or, without one, every machine: the window's link) came back: its grants are compared with the last list (GrantReads),
+ *  then read again by its panes. */
+export function machineReturned(machine?: string): void {
+  returns.dispatchEvent(new CustomEvent('returned', { detail: machine }));
+  grantsChanged(machine);
+}
+
 export class GrantReads {
   private readonly cache = new Map<string, { at: number; read: Promise<readonly ListedGrant[]> }>();
   private readonly off: () => void;
+  /** Each machine's last list read (t-3818), and the reads started so far. */
+  private readonly last = new Map<string, readonly ListedGrant[]>();
+  private seq = 0;
+  /** The read each `last` came from: a read that answers after a newer one says less (agora-ac's n1: a grant ended in between would
+   *  come back as held, and a restart would offer it again). */
+  private readonly lastSeq = new Map<string, number>();
+  /** A machine that came back: the list before it, to compare with the first list read after it (a read started later). */
+  private readonly pending = new Map<string, { before: readonly ListedGrant[]; after: number }>();
+  private readonly lostListeners = new Set<(machine: string, lost: LostGrant[]) => void>();
 
   constructor(private readonly fetch: (machine: string) => Promise<readonly ListedGrant[]>, private readonly now: () => number = Date.now) {
     const forget = (e: Event) => {
       const machine = (e as CustomEvent<string | null>).detail;
       if (machine == null) this.cache.clear(); else this.cache.delete(machine);
     };
+    const returned = (e: Event) => {
+      const machine = (e as CustomEvent<string | null>).detail;
+      const back = machine == null ? [...this.last.keys()] : this.last.has(machine) ? [machine] : [];
+      for (const m of back) {
+        // The list from before the return, captured now: a read answering later must not take its place first.
+        if (!this.pending.has(m)) this.pending.set(m, { before: this.last.get(m) ?? [], after: this.seq });
+        this.cache.delete(m);
+      }
+      // After the panes had their turn to read (machineReturned tells them next), so their read is the one compared; a machine no
+      // pane shows is read here.
+      queueMicrotask(() => { for (const m of back) if (this.pending.has(m)) this.list(m).catch(() => undefined); });
+    };
     changes.addEventListener('changed', forget);
-    this.off = () => changes.removeEventListener('changed', forget);
+    returns.addEventListener('returned', returned);
+    this.off = () => { changes.removeEventListener('changed', forget); returns.removeEventListener('returned', returned); };
   }
 
   list(machine: string): Promise<readonly ListedGrant[]> {
     const hit = this.cache.get(machine);
     if (hit && this.now() - hit.at < FRESH_MS) return hit.read;
+    const n = ++this.seq;
     const read = this.fetch(machine);
     this.cache.set(machine, { at: this.now(), read });
-    // A failed read is not kept: the next pane asks again.
-    read.catch(() => { if (this.cache.get(machine)?.read === read) this.cache.delete(machine); });
+    // A failed read is not kept: the next pane asks again (and a comparison waiting for it waits for that one).
+    read.then((listed) => this.listed(machine, n, listed), () => { if (this.cache.get(machine)?.read === read) this.cache.delete(machine); });
     return read;
   }
 
-  close(): void { this.off(); this.cache.clear(); }
+  /** Calls `listener` with the typing grants a machine lost while it was away; returns the unsubscribe. */
+  onLost(listener: (machine: string, lost: LostGrant[]) => void): () => void {
+    this.lostListeners.add(listener);
+    return () => { this.lostListeners.delete(listener); };
+  }
+
+  private listed(machine: string, n: number, listed: readonly ListedGrant[]): void {
+    if (n < (this.lastSeq.get(machine) ?? 0)) return;
+    const p = this.pending.get(machine);
+    if (p) {
+      // A read started before the return says nothing of it.
+      if (n <= p.after) return;
+      this.pending.delete(machine);
+      const lost = lostOnReturn(p.before, listed, this.now());
+      if (lost.length > 0) for (const l of [...this.lostListeners]) l(machine, lost);
+    }
+    this.last.set(machine, listed);
+    this.lastSeq.set(machine, n);
+  }
+
+  close(): void { this.off(); this.cache.clear(); this.pending.clear(); this.lostListeners.clear(); }
 }

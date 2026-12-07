@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GrantReads, extendable, foldProjectId, grantsChanged, minutesLeft, onGrantsChanged, typingGrantFor } from './typingGrant';
+import { GrantReads, extendable, foldProjectId, grantsChanged, lostOnReturn, machineReturned, minutesLeft, onGrantsChanged, ownLost, stillLost, typingGrantFor, type ListedGrant } from './typingGrant';
 
 const NOW = 1_000_000;
 const MIN = 60_000;
@@ -121,6 +121,116 @@ describe('reading a machine\'s grants once for all its panes (t-3728)', () => {
     await reads.list('n2');
     expect(calls).toEqual(['n1', 'n2', 'n1', 'n2']);
     off();
+    reads.close();
+  });
+});
+
+describe('the typing grants a machine lost while it was away (t-3818, ADR-0041 Amendment B, C)', () => {
+  const g = (id: string, scope: string, commands: string[], minutes: number, signer = 'web-me'): ListedGrant =>
+    ({ grantId: id, scope, commands, expiresAtMs: NOW + minutes * MIN, signerDeviceId: signer });
+
+  it('offers the typing grants back only when every grant still running is gone (a restart ends them all)', () => {
+    const before = [g('g1', 'agent:a1', ['terminal.input'], 30), g('g2', 'project:p-9', ['terminal.input', 'agent.prompt'], 90),
+      g('g3', 'node', ['agent.stop'], 20), g('g4', 'node', ['terminal.*'], 20), g('old', 'agent:a2', ['terminal.input'], -1),
+      { grantId: 'helper', scope: 'agent:a1', commands: ['mesh.agent_start'], expiresAtMs: 0 }];
+    expect(lostOnReturn(before, [], NOW)).toEqual([
+      { scope: 'agent:a1', commands: ['terminal.input'], expiresAtMs: NOW + 30 * MIN, reach: 'agent', signer: 'web-me' },
+      { scope: 'project:p-9', commands: ['terminal.input', 'agent.prompt'], expiresAtMs: NOW + 90 * MIN, reach: 'project', signer: 'web-me' },
+    ]);
+    // One still there: the others were ended by someone (End, another window), not by a restart.
+    expect(lostOnReturn(before, [g('g3', 'node', ['agent.stop'], 20)], NOW)).toEqual([]);
+    // A helper grant left over says nothing of a restart.
+    expect(lostOnReturn(before, [before[5]!], NOW)).toHaveLength(2);
+    // Less than a minute left is not worth asking about; nothing running before, nothing to offer.
+    expect(lostOnReturn([g('g1', 'agent:a1', ['terminal.input'], 0.5)], [], NOW)).toEqual([]);
+    expect(lostOnReturn([], [], NOW)).toEqual([]);
+  });
+
+  it('is still lost until a grant of the same scope and commands lasts about as long; only the person\'s own devices\' are offered', () => {
+    const lost = lostOnReturn([g('g1', 'project:p-9', ['terminal.input', 'agent.prompt'], 60)], [], NOW)[0]!;
+    expect(stillLost(lost, [])).toBe(true);
+    expect(stillLost(lost, [g('n1', 'project:p-9', ['agent.prompt', 'terminal.input'], 59.5)])).toBe(false);
+    expect(stillLost(lost, [g('n1', 'project:p-9', ['terminal.input'], 60)])).toBe(true);
+    expect(stillLost(lost, [g('n1', 'project:p-9', ['terminal.input', 'agent.prompt'], 30)])).toBe(true);
+    const mine = { ...lost, signer: 'web-me' };
+    const theirs = { ...lost, signer: 'web-member' };
+    const nobody = { ...lost, signer: '' };
+    expect(ownLost([{ machine: 'n1', lost: [theirs, nobody] }, { machine: 'n2', lost: [theirs, mine] }], new Set(['web-me', '']))).toEqual({ machine: 'n2', lost: [mine] });
+    expect(ownLost([{ machine: 'n1', lost: [theirs] }], new Set(['web-me']))).toBeUndefined();
+  });
+
+  it('compares the list before the return with the first read after it, once, and reads a machine no pane shows', async () => {
+    let listed: ListedGrant[] = [g('g1', 'agent:a1', ['terminal.input'], 30)];
+    const calls: string[] = [];
+    const reads = new GrantReads(async (m) => { calls.push(m); return listed; }, () => NOW);
+    const heard: [string, number][] = [];
+    reads.onLost((m, lost) => heard.push([m, lost.length]));
+    await reads.list('n1');
+    // A machine never read is not compared: nothing was known of it.
+    listed = [];
+    machineReturned('n2');
+    machineReturned('n1');
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toEqual(['n1', 'n1']);
+    expect(heard).toEqual([['n1', 1]]);
+    // Once: the list after it is the new start; another return finds nothing more lost.
+    machineReturned('n1');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(heard).toEqual([['n1', 1]]);
+    reads.close();
+  });
+
+  it('a read started before the return does not count, and a failed one leaves the comparison for the next', async () => {
+    let answer: (l: ListedGrant[]) => void = () => {};
+    let fail = false;
+    let next: ListedGrant[] | undefined;
+    const reads = new GrantReads((): Promise<readonly ListedGrant[]> => {
+      if (fail) return Promise.reject(new Error('offline'));
+      if (next) return Promise.resolve(next);
+      return new Promise((r) => { answer = r; });
+    }, () => NOW);
+    const heard: number[] = [];
+    reads.onLost((_m, lost) => heard.push(lost.length));
+    next = [g('g1', 'agent:a1', ['terminal.input'], 30)];
+    await reads.list('n1');
+    // A read in flight from before the return (it may say what the machine held before)...
+    next = undefined;
+    grantsChanged('n1');
+    const early = reads.list('n1');
+    fail = true;
+    machineReturned('n1');
+    await new Promise((r) => setTimeout(r, 0));
+    answer([g('g1', 'agent:a1', ['terminal.input'], 30)]);
+    await early;
+    expect(heard).toEqual([]);
+    // ...then the machine's own answer, after a failed read.
+    fail = false;
+    next = [];
+    grantsChanged('n1');
+    await reads.list('n1');
+    expect(heard).toEqual([1]);
+    reads.close();
+  });
+
+  it('a read that answers after a newer one does not take its place (agora-ac\'s n1): a grant ended in between is not offered again', async () => {
+    const answers: ((l: ListedGrant[]) => void)[] = [];
+    let next: ListedGrant[] | undefined;
+    const reads = new GrantReads((): Promise<readonly ListedGrant[]> => (next ? Promise.resolve(next) : new Promise((r) => { answers.push(r); })), () => NOW);
+    const heard: number[] = [];
+    reads.onLost((_m, lost) => heard.push(lost.length));
+    const older = reads.list('n1');
+    grantsChanged('n1');
+    const newer = reads.list('n1');
+    // The newer read (after End) answers first, the older one (from before it) last.
+    answers[1]!([]);
+    await newer;
+    answers[0]!([g('g1', 'agent:a1', ['terminal.input'], 30)]);
+    await older;
+    next = [];
+    machineReturned('n1');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(heard).toEqual([]);
     reads.close();
   });
 });

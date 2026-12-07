@@ -15,6 +15,7 @@ import { CONTROL_KIND, decodeFrame, encodeFrame, STREAM_COMMANDS, STREAM_CONTROL
 import { connectLive, type Socket } from '../net/live';
 import { TypingBar } from '../terminal/TypingBar';
 import { TypingOkContext, TypingOwnerContext } from '../terminal/typingOk';
+import { grantsGiven } from '../terminal/typingGrant';
 import type { TypingPlaces } from '../terminal/typingChoice';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -258,6 +259,29 @@ describe('typing into an agent whose machine asks first (t-3728)', () => {
     await flush();
     expect(o.hub().typed.join('')).toBe('a');
     expect(bar()).toBeNull();
+    o.live.close();
+  });
+
+  it('a bar holding keys types them once grants are given on its machine (the restore card, t-3818), and asks again if still refused', async () => {
+    const o = open();
+    o.type('ls');
+    await flush();
+    expect(bar()).not.toBeNull();
+    // Given on another machine: nothing here.
+    act(() => grantsGiven('n2'));
+    await flush();
+    expect(o.hub().typed).toEqual([]);
+    // Given here but not covering it: typed again, refused again, still waiting, no loop.
+    act(() => grantsGiven('n1'));
+    await flush();
+    expect(o.hub().typed).toEqual([]);
+    expect(bar()?.textContent).toContain('2');
+    o.hub().granted = true;
+    act(() => grantsGiven('n1'));
+    await flush();
+    expect(o.hub().typed.join('')).toBe('ls');
+    expect(bar()).toBeNull();
+    expect(o.give).not.toHaveBeenCalled();
     o.live.close();
   });
 });

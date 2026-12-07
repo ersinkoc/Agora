@@ -23,7 +23,8 @@ import { connectLive, type CommandBody, type Live, type LinkState } from './net/
 import { GrantDialog } from './components/GrantDialog';
 import { signGrant } from './net/grant';
 import { TypingGrantsContext, TypingOkContext, TypingOwnerContext, type GiveTypingOk, type TypingGrants } from './terminal/typingOk';
-import { GrantReads, grantsChanged } from './terminal/typingGrant';
+import { GrantReads, foldProjectId, grantsChanged, ownLost, type LostGrant } from './terminal/typingGrant';
+import { TypingRestoreCard } from './terminal/TypingRestoreCard';
 import { useGrantRereads } from './terminal/TypingGrantChip';
 import { useGrantFlow } from './net/useGrantFlow';
 import type { TerminalSource } from './terminal/source';
@@ -539,6 +540,10 @@ export function App() {
   // and a viewer, and writes each refusal down (ADR-0106).
   const grantReads = useMemo(() => (api && owner ? new GrantReads(async (m) => (await api.command(m, { grantList: {} })).grantList?.grants ?? []) : undefined), [api, owner]);
   useEffect(() => () => grantReads?.close(), [grantReads]);
+  // t-3818: the typing grants a machine lost while it was away (a restart ends them), offered again in one card, once.
+  const [lostGrants, setLostGrants] = useState<readonly { machine: string; lost: LostGrant[] }[]>([]);
+  useEffect(() => grantReads?.onLost((machine, lost) => setLostGrants((l) => [...l.filter((x) => x.machine !== machine), { machine, lost }])), [grantReads]);
+  const forgetLost = useCallback((machine: string) => setLostGrants((l) => l.filter((x) => x.machine !== machine)), []);
   const typingGrants = useMemo<TypingGrants | undefined>(() => (api && grantReads ? {
     list: (m) => grantReads.list(m),
     end: async (m, id) => { await api.command(m, { grantRevoke: { grantId: id } }); },
@@ -1068,6 +1073,18 @@ export function App() {
   // The agent a grant question names: its tile's name, or its id before the list has it.
   const grantAgentId = grantAsk?.ask.scope.startsWith('agent:') ? `${grantAsk.node}/${grantAsk.ask.scope.slice('agent:'.length)}` : '';
   const grantAgentName = agents.find((a) => a.id === grantAgentId)?.name ?? grantAgentId.slice(grantAgentId.indexOf('/') + 1);
+  // t-3818: the restore card offers only the grants the person's own devices signed (typingGrant.ts `ownLost`).
+  const restoring = ownLost(lostGrants, new Set([...mine.map((d) => d.deviceId ?? ''), device?.id ?? '']));
+  // Its words for a grant's agent (its tile's name) or project (its name as the agents there show it).
+  const restoreName = (machine: string, scope: string) => {
+    if (scope.startsWith('agent:')) {
+      const id = scope.slice('agent:'.length);
+      return agents.find((a) => a.id === `${machine}/${id}`)?.name ?? id;
+    }
+    const project = foldProjectId(scope.slice('project:'.length));
+    const shown = agents.find((a) => a.projectId && foldProjectId(a.projectId) === project);
+    return shown?.project || scope.slice('project:'.length);
+  };
 
   const open = useCallback((id: string) => go(`#/agent/${encodeURIComponent(id)}`), [go]);
   const next = useCallback(() => {
@@ -1376,6 +1393,10 @@ export function App() {
         machines={machines(live).filter((m) => trustedOn.includes(m.id)).map((m) => ({ id: m.id, name: m.name }))}
         onApprove={(nodes) => approveDevice(waiting[0]!, nodes)}
         onLater={() => setLater((l) => new Set(l).add(waiting[0]?.deviceId ?? ''))} />}
+      {hub && live && giveTypingOk && typingGrants && !waiting[0] && !shownSignIn && restoring && <TypingRestoreCard key={restoring.machine}
+        machine={restoring.machine} machineName={live.nodes.get(restoring.machine)?.hostname || restoring.machine} lost={restoring.lost}
+        nameOf={(scope) => restoreName(restoring.machine, scope)} give={giveTypingOk} list={typingGrants.list}
+        onDone={() => forgetLost(restoring.machine)} onLater={() => forgetLost(restoring.machine)} />}
       {hub && live && changes && !waiting[0] && shownSignIn && <SignInRequest key={`${shownSignIn.node}/${shownSignIn.agentId}`} request={shownSignIn}
         machine={signInMachines.find((m) => m.id === shownSignIn.node)?.name || shownSignIn.node} outcome={signInOutcome}
         agentName={knownKinds.get(shownSignIn.node)?.kinds.find((k) => k.kind === shownSignIn.kind)?.name}

@@ -1,0 +1,1 @@
+- When a machine restarts, the typing you had allowed there ends; when it is back, one card offers to allow it again as it was, until the same time as before, with one press (t-3818).

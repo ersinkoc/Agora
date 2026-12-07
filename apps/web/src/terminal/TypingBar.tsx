@@ -4,7 +4,7 @@ import { t } from '../i18n';
 import { grantFailureKey } from '../net/useGrantFlow';
 import type { TypingGate } from './source';
 import { TYPING_MINUTES, offeredScope, readTypingChoice, saveTypingChoice, typingAsk, type TypingChoice, type TypingMinutes, type TypingPlaces, type TypingScope } from './typingChoice';
-import { grantsChanged } from './typingGrant';
+import { grantsChanged, onGrantsGiven } from './typingGrant';
 import { TypingOkContext, TypingOwnerContext } from './typingOk';
 
 const noState = { holding: false, held: 0, cut: false, answering: false };
@@ -34,6 +34,12 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
   useEffect(() => {
     if (!state.holding) setFailed(undefined); else { setChoice(readTypingChoice()); if (gate) grantsChanged(gate.node); }
   }, [state.holding, gate]);
+  // t-3818: grants given meanwhile (the restore card's Allow) may cover what waits: it is typed again, and held again if still refused.
+  const holding = state.holding;
+  useEffect(() => {
+    if (!gate || !holding) return;
+    return onGrantsGiven(gate.node, () => { if (!gate.state().answering) gate.retry(); });
+  }, [gate, holding]);
   if (!gate || !state.holding) return null;
   // Only an agent's typing can widen to its project or machine; a terminal that names no agent asks for what it asked.
   const forAgent = gate.ask.scope.startsWith('agent:');

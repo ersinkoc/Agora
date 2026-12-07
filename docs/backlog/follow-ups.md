@@ -397,7 +397,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   checkout under the home folder was not run to compare. Suspected: the test's worktree grant covers a folder that also holds the
   node's protected paths when everything sits under one `/tmp` tree; not verified. Find which grant contains which protected path (the
   refusal names the grant, not the path), then either say so in the test's failure or make the refusal name the path.
-- **The typing OK bar (t-3728, slices 1–4 on main by 97d2f1e79; the restart card is t-3818).** Leftovers:
+- **The typing OK bar (t-3728; slices 1–5 on main, the last the restore card, t-3818).** Leftovers:
   - **No keyboard path to Allow.** The bar's choices and Allow keep the keyboard in the terminal (a press is a mouse press), so a
     keyboard-only user cannot reach them from the terminal. Add a key (or a focusable bar on a chord) that does not take keys meant
     for the program.
@@ -410,6 +410,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     can then no longer End it (t-3777's `may_revoke` allows only grants of the member's own devices). Whichever of t-3816 and t-3777
     lands second decides: Extend leaves a grant signed by another device to run out (5 minutes at most), or the chip prefers grants
     signed by the owner's own devices.
+  - **Extend and the restore card re-sign what the hub lists** (agora-ac, t-3818 review, N1). Every row's scope, commands and signer
+    come from the hub's GrantList answers. In a client whose code the hub does not serve (the desktop app, T55's distinction), a
+    compromised hub could list a fake typing-only grant under one of the person's device ids (a `node` scope, say), then "lose" it
+    after a restart, and the restore card would offer to sign it with one press (Extend likewise for a listed grant). The words show
+    its reach ("All on box2"), so it is not silent. Stronger: offer only what this device itself signed, recorded locally when it
+    signs (scope, commands, end).
   - The node types a terminal's keys in order, but the window may get the answers out of order (a, c, b). This is benign: the hold
     sends everything at once after the OK, and `scripts/e2e-terminal-typing-grant.mjs` checks the order the program read.
 

@@ -364,6 +364,9 @@ after the window links to its hub again and when the machine comes back online (
 (`terminal/TypingGrantChip.tsx`, `terminal/typingGrant.ts`). In the last 5 minutes the chip turns neutral and offers Extend (t-3816):
 one press, which leaves the keyboard in the terminal, signs the same grant again (same reach, same typing commands) for this device's
 last chosen length and then ends the old one; only a grant of typing alone is extended, never a wider one made elsewhere.
+When a machine comes back without any of the grants the window had listed there (a restart ends them all), one card (t-3818,
+`terminal/TypingRestoreCard.tsx`) offers again the typing grants your own devices signed, each with its reach and time left; Allow
+signs them again with the same end, and a bar still holding keys on that machine types them once they are back.
 Only the owner's window gives the OK and shows the chip: the hub refuses a member's grant and grant list, so a member's bar says only
 the owner can allow typing there and offers Try again (agent-191's decision (b); letting a member's project grants through is t-3777).
 Tested in `scripts/e2e-terminal-typing-grant.mjs` (Chromium, a program asking DA and CPR with focus reports on: no question until a

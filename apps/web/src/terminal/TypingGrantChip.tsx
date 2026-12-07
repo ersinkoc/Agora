@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { grantFailureKey } from '../net/useGrantFlow';
-import { EXTEND_BEFORE_MS, extendable, grantsChanged, minutesLeft, onGrantsChanged, typingGrantFor, type TypingGrant } from './typingGrant';
+import { EXTEND_BEFORE_MS, extendable, grantsChanged, machineReturned, minutesLeft, onGrantsChanged, typingGrantFor, type TypingGrant } from './typingGrant';
 import { visible } from '../net/hidden';
 import { readTypingChoice } from './typingChoice';
 import { TypingGrantsContext, TypingOkContext } from './typingOk';
@@ -113,19 +113,20 @@ export function TypingGrantChip({ machine, agent, projectId, project, machineNam
 /** The window's link and its online machines (one id a line), for App: a grant may have ended while the window was away from its hub
  *  (it ran out, or was ended from another window) or while a machine was away (a restart ends every grant, ADR-0041), so the chips
  *  read again when the link is back after having been live and when a machine comes back online; never at the first link or the
- *  first view, which every chip reads anyway. */
+ *  first view, which every chip reads anyway. A return also compares the machine's grants with the list before it (t-3818: a restart
+ *  ends them all, and the restore card offers them again). */
 export function useGrantRereads(link: string, online: string): void {
   const was = useRef<{ link: string; live: boolean; online?: Set<string> }>({ link, live: false });
   useEffect(() => {
     const w = was.current;
-    if (link === 'live' && w.link !== 'live' && w.live) grantsChanged();
+    if (link === 'live' && w.link !== 'live' && w.live) machineReturned();
     if (link === 'live') w.live = true;
     w.link = link;
   }, [link]);
   useEffect(() => {
     const w = was.current;
     const now = new Set(online ? online.split('\n') : []);
-    if (w.online) for (const m of now) if (!w.online.has(m)) grantsChanged(m);
+    if (w.online) for (const m of now) if (!w.online.has(m)) machineReturned(m);
     // The first view's machines are the start, not a return.
     if (w.online || now.size > 0) w.online = now;
   }, [online]);

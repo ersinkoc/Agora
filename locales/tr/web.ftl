@@ -845,6 +845,16 @@ typing-grant-end-label = Bitir: { $what }
 typing-grant-end-failed = Bitmedi. Yeniden deneyin.
 typing-grant-extend = { $length } uzat
 typing-grant-extend-label = Şu andan itibaren { $length } izin ver: { $what }
+typing-restore-title = { $machine } üzerinde yazma izni bitti
+typing-restore-why = { $machine } bir süre ulaşılamadı ve orada verdiğiniz yazma izni bu sırada bitti (yeniden başlatma onu bitirir). Önceki saate kadar yeniden izin verilsin mi?
+typing-restore-target = { $reach ->
+    [project] { $name } içinde tümü
+    [machine] { $name } üzerinde tümü
+   *[agent] { $name }
+}
+typing-restore-row = { $target } · { $left } kaldı
+typing-restore-row-messages = { $target }, mesajlarla birlikte · { $left } kaldı
+typing-restore-allow = Yeniden izin ver
 audit-title = Hareketler
 # t-935: changed with the English text; needs a native read.
 audit-intro = Agora'nızda kim ne yaptı? En yeni işlem en üstte gösterilir. Yalnızca sahibi görebilir.

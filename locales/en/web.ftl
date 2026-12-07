@@ -887,6 +887,16 @@ typing-grant-end-label = End: { $what }
 typing-grant-end-failed = It did not end. Try again.
 typing-grant-extend = Extend { $length }
 typing-grant-extend-label = Allow it for { $length } from now: { $what }
+typing-restore-title = Typing ended on { $machine }
+typing-restore-why = { $machine } was away, and the typing you had allowed there ended meanwhile (a restart ends it). Allow it again, until the same time as before?
+typing-restore-target = { $reach ->
+    [project] All of { $name }
+    [machine] All on { $name }
+   *[agent] { $name }
+}
+typing-restore-row = { $target } · { $left } left
+typing-restore-row-messages = { $target }, with messages · { $left } left
+typing-restore-allow = Allow again
 audit-title = Activity
 audit-intro = Who did what in your Agora, newest first. Only the owner sees this.
 audit-person = Person
