@@ -385,6 +385,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `cargo test -p agora --test secret_cli a_secret_is_in_no_output` leaves one `agora-agent-probe-*` per run. The fix removes the
   folder on every refusal after it was made (or makes it only once the start can no longer be refused), with a test that a refused
   confined start leaves no `agora-agent-*`.
+- **`scripts/local-ci.sh`'s browser steps fail when `CARGO_TARGET_DIR` points outside the repository** (agent-199, 2026-12-07,
+  local-ci for 0.3.58). Its `browser-build` builds `agora` and `agora-fake-agent` into `$CARGO_TARGET_DIR`, but the e2e scripts read
+  `<repo>/target/debug/agora` (`e2e-browser.mjs` stops at once with `spawn … ENOENT`). A clone run with its own target, as the shared
+  machines are told to do, goes red at its first browser step. Worked around by linking `<repo>/target` to the target folder. The fix
+  makes local-ci link (or refuse) when `CARGO_TARGET_DIR` is not `<repo>/target`, or passes the binary's path to the scripts.
 
 ## Windows (**win**)
 
