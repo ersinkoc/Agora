@@ -29,10 +29,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `remote.<url>.*` for a fetch by that URL; such a key set before the check refuses the fetch), `url.<base>.insteadOf`, which rewrites
   the fetch's URL to another `https`/`ssh` host, and `http.*` (`sslVerify`, `proxy`, `extraHeader`). `http.*` needs overrides keyed by
   the fetch's exact URL, since a more specific URL wins.
-- **The shared board's `agora task checkpoint` shows no hand-on line yet** (t-3205 S8b, agent-192's two-machine e2e, 2026-12-07;
-  card t-3704, after 0.3.58): the hub records no `last_transfer` on a shared-board card (`server/client.rs` sends `None`), so the CLI
-  and the card's details show the checkpoint but not the last hand-on, as a node board does. The transfer itself, the old holder's
-  notice and the refusal of its later calls hold. `scripts/e2e-task-handon-shared.mjs` marks the check as a known gap.
 - **The target's prompt does not name a fetched checkpoint's private ref** (t-3205 S4b follow-up, agora-ac yes, 2026-12-06): with
   `task.checkpoint_fetch = on` a branch the target's checkout lacked is fetched into `refs/agora/checkpoint/<task id in hex>/branch`
   only, so the target cannot check it out by the branch's name. Add a fixed line to `checkpoint_note` (outside the untrusted block:

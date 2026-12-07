@@ -4,8 +4,9 @@
 //   shared board (the hub writes them). A claims a card and writes a checkpoint naming its commit and branch (`task_checkpoint`, S8a).
 // - In the owner's window the card's details show the checkpoint and **Hand on at checkpoint…**; the targets are the project's other
 //   running agents, each "name on machine", never the holder. The owner picks B on desk and confirms; the hub checks desk's copy first.
-// - Then: B holds the task (the hub's shared board, `agora task checkpoint` with no board), B's prompt carries the checkpoint's words and
-//   refs, A got the fixed "handed on" notice and its task_complete is refused. The page logged no error.
+// - Then: B holds the task (the hub's shared board, `agora task checkpoint` with no board, which names the last hand-on), B's prompt
+//   carries the checkpoint's words and refs, A got the fixed "handed on" notice and its task_complete is refused. The page logged no
+//   error.
 // Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites (agora and agora-fake-agent built side by side, PW_DIR, CHROME). AGORA_TEST_BINARY
 // names the agora binary (else target/debug/agora); AGORA_TEST_WEB a built web folder (else apps/web/dist).
@@ -155,8 +156,9 @@ try {
   // B holds it now, on the hub's shared board.
   const after = await until(() => { const r = task('checkpoint', T, '--project', pid); return r.out.includes(`held by desk/${b}`) && r; }, 30000);
   check(!!after, `B holds the task (${flat(after?.out ?? task('checkpoint', T, '--project', pid).out)})`);
-  // Known gap, not checked: the hub keeps no last transfer on a shared-board row yet (its snapshot sends none), so
-  // `agora task checkpoint` cannot show the hand-on here. agent-22's follow-up after 0.3.58 adds the hub store field and this check.
+  // t-3704: the hub keeps the card's last hand-on (from its TRANSFERRED line), so `agora task checkpoint` names it.
+  const handedOn = new RegExp(`Last handed on by you from (laptop/)?${a} to (desk/)?${b},`);
+  check(!!after && handedOn.test(after.out), `agora task checkpoint shows the last hand-on (${flat(after?.out)})`);
 
   // B's prompt carries the task and the checkpoint's words and refs (the fake agent says its prompt back).
   await page.goto(`${origin}/#/agent/${encodeURIComponent(`desk/${b}`)}`);

@@ -641,7 +641,8 @@ fn fitted_window_snapshot(
         // ADR-0156 slice 3 (t-3205 S8): the holder's checkpoint on the shared board, at the row's claim revision; a scoped window's
         // cut never has it (`Scope::redact_task`).
         checkpoint: t.checkpoint.clone(),
-        last_transfer: None,
+        // ADR-0156 slice 3 (t-3704): the card's last hand-on, from the hub's `TRANSFERRED` line; a scoped window's cut never has it.
+        last_transfer: t.last_transfer.clone(),
         // ADR-0156 slice 3 (t-3205 S6b): a node board's only; the shared board's hand-on comes with S8.
         claim_revision: 0,
     }) {
@@ -2249,8 +2250,8 @@ mod local_board_snapshot_tests {
         assert!(card(&snapshot).is_none() && overflow.is_empty());
     }
 
-    /// ADR-0156 slice 3 (t-3205 S8): a shared board's card carries its holder's checkpoint in the owner's snapshot; a window granted
-    /// the project sees the card but never the checkpoint.
+    /// ADR-0156 slice 3 (t-3205 S8, t-3704): a shared board's card carries its holder's checkpoint and its last hand-on in the
+    /// owner's snapshot; a window granted the project sees the card but neither of them.
     #[test]
     fn a_shared_boards_card_carries_its_checkpoint_to_the_owner_only() {
         let mut view = View::default();
@@ -2287,6 +2288,30 @@ mod local_board_snapshot_tests {
                 checkpoint: Some(checkpoint.clone()),
             }),
         ));
+        // t-3704: the card's last hand-on, from the hub's TRANSFERRED line.
+        view.apply(&hub(
+            6,
+            Body::TaskHistoryRecorded(v1::TaskHistoryRecorded {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                entry: Some(v1::TaskHistoryEntry {
+                    kind: v1::TaskHistoryKind::Transferred as i32,
+                    at_ms: 6,
+                    actor_user_id: "owner".into(),
+                    actor_agent_id: "a/w".into(),
+                    assignee_agent_id: "a/x".into(),
+                    text: String::new(),
+                }),
+            }),
+        ));
+        let moved = v1::TaskTransferRecord {
+            by: "owner".into(),
+            from_agent_id: "a/w".into(),
+            to_agent_id: "a/x".into(),
+            at_ms: 6,
+            claim_revision: 4,
+            ..Default::default()
+        };
         let card = |snapshot: &v1::Snapshot| {
             snapshot
                 .tasks
@@ -2295,14 +2320,22 @@ mod local_board_snapshot_tests {
                 .cloned()
                 .unwrap()
         };
-        assert_eq!(card(&snapshot_of(&view, 9)).checkpoint, Some(checkpoint));
+        let owners = card(&snapshot_of(&view, 9));
+        assert_eq!(
+            (owners.checkpoint, owners.last_transfer),
+            (Some(checkpoint), Some(moved))
+        );
         let granted = crate::scope::Scope::from_view(["a/p".into()].into(), &view)
             .with_shared_boards()
             .filter_view(&view);
         let seen = card(&snapshot_of(&granted, 9));
         assert_eq!(
-            (seen.claimed_by_agent_id.as_str(), seen.checkpoint),
-            ("a/x", None)
+            (
+                seen.claimed_by_agent_id.as_str(),
+                seen.checkpoint,
+                seen.last_transfer
+            ),
+            ("a/x", None, None)
         );
     }
 

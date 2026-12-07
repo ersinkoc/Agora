@@ -596,6 +596,21 @@ pub(crate) mod tests {
             assert_eq!(line.actor_agent_id, "alpha/a");
             assert_eq!(line.assignee_agent_id, "beta/a");
         }
+        // t-3704: the card keeps the hand-on at the move's claim revision, and the view rebuilt from the log says the same.
+        let record = v1::TaskTransferRecord {
+            by: "owner".into(),
+            for_owner: String::new(),
+            from_agent_id: "alpha/a".into(),
+            to_agent_id: "beta/a".into(),
+            at_ms: 40,
+            claim_revision: claimed,
+        };
+        assert_eq!(moved.last_transfer.as_ref(), Some(&record));
+        let (rebuilt, _) = crate::projection::View::rebuild(hub.store()).unwrap();
+        assert_eq!(
+            rebuilt.tasks[&format!("p/{task}")].last_transfer.as_ref(),
+            Some(&record)
+        );
         let kept = receipts(hub.store(), "p", &task).unwrap();
         let bound = Transfer {
             id: ID,
@@ -629,6 +644,11 @@ pub(crate) mod tests {
         assert_eq!(post.body, agora_mesh::broker::task_moved_body(&task));
         // The reference is single-use: the same claim again moves nothing more.
         assert!(result(claim(&hub, &task, &reference, revision, 41)).is_err());
+        assert_eq!(
+            row(&hub, &task).last_transfer.as_ref(),
+            Some(&record),
+            "a refused reuse keeps the hand-on as it was"
+        );
         assert!(alpha.try_recv().is_err(), "told once for one move");
         assert_eq!(row(&hub, &task).board_revision, Some(claimed));
         // A retry of the transfer reads its first result.
@@ -645,6 +665,80 @@ pub(crate) mod tests {
         assert!(matches!(again, Ready::Replay(o) if o.claim_revision == claimed));
     }
 
+    /// t-3704 (agora-ac's parity checks): as on a node's board, the card's last hand-on outlives a take-back, a release and a claim by
+    /// another agent; while the target holds the card, its claim revision is the one a Take back names (the CLI's fallback).
+    #[test]
+    fn a_shared_cards_last_hand_on_outlives_its_claims_as_on_a_node_board() {
+        let (hub, task) = held();
+        checkpoint(&hub, &task, 30);
+        let (reference, revision) = mint(&hub, &task, 2, Instant::now());
+        let answer = result(claim(&hub, &task, &reference, revision, 40)).unwrap();
+        let claimed: u64 = answer["claim_revision"].as_str().unwrap().parse().unwrap();
+        let record = row(&hub, &task).last_transfer.unwrap();
+        assert_eq!(record.claim_revision, claimed);
+        // beta's checkpoint does not move the claim: a Take back still names the hand-on's revision.
+        let args =
+            json!({"task_id": task, "summary": "Lexer done.", "commits": [C1], "branch": "work"});
+        result(call(&hub, "beta", 2, "task_checkpoint", args, &[], 41)).unwrap();
+        assert_eq!(row(&hub, &task).board_revision, Some(record.claim_revision));
+        // The owner's Take back at that revision opens the card and keeps its last hand-on.
+        hub.task_take_back(
+            "owner",
+            &v1::TaskTakeBack {
+                project_id: "p".into(),
+                task_id: task.clone(),
+                claim_revision: record.claim_revision,
+                local_board_node_id: String::new(),
+            },
+            42,
+        )
+        .unwrap();
+        let open = row(&hub, &task);
+        assert!(open.owner.is_empty());
+        assert_eq!(
+            open.last_transfer.as_ref(),
+            Some(&record),
+            "a take-back keeps it"
+        );
+        // Another claim and its release keep it too; the view rebuilt from the log says the same. A plain claim with no reference is
+        // also where a leader's carried give ends (t-2128 S7c: no `dispatch_ref`), so a leader's give writes no hand-on.
+        result(call(
+            &hub,
+            "alpha",
+            1,
+            "task_claim",
+            json!({"task_id": task}),
+            &[],
+            43,
+        ))
+        .unwrap();
+        assert_eq!(
+            row(&hub, &task).last_transfer.as_ref(),
+            Some(&record),
+            "a claim keeps it"
+        );
+        result(call(
+            &hub,
+            "alpha",
+            1,
+            "task_release",
+            json!({"task_id": task, "reason": "Later."}),
+            &[],
+            44,
+        ))
+        .unwrap();
+        assert_eq!(
+            row(&hub, &task).last_transfer.as_ref(),
+            Some(&record),
+            "a release keeps it"
+        );
+        let (rebuilt, _) = crate::projection::View::rebuild(hub.store()).unwrap();
+        assert_eq!(
+            rebuilt.tasks[&format!("p/{task}")].last_transfer.as_ref(),
+            Some(&record)
+        );
+    }
+
     /// Each check holds again at the claim, under the lock: a failed one moves nothing and records nothing.
     #[test]
     fn a_transfer_claim_moves_nothing_when_a_check_fails() {
@@ -657,6 +751,10 @@ pub(crate) mod tests {
             ("task.checkpoint_missing", Some(task.as_str()))
         );
         assert_eq!(row(&hub, &task).owner, "alpha/a");
+        assert!(
+            row(&hub, &task).last_transfer.is_none(),
+            "a failed check records no hand-on"
+        );
         assert!(hub
             .store()
             .setting(&receipts_key("p", &task))

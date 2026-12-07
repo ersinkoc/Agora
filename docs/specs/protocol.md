@@ -3388,7 +3388,13 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   target's node writes into the prompt (never saying the target shares the holder's checkout, which only that node could tell). The
   old holder's machine gets the board's fixed notice from the hub, sent from that commit, once for each move. The answer is the node's refusal, `node.timeout` (a retry replays a
   move that went through), or `TaskTransferResult` with the checkpoint carrying the probe's check. The hub keeps the receipts as a
-  settings row per task (`task-transfer.<project>.<task>`), removed when archive retention purges the task.
+  settings row per task (`task-transfer.<project>.<task>`), removed when archive retention purges the task. The card's last hand-on
+  is read from that `TRANSFERRED` line, which comes right after the move in the hub's log. It is `by` `owner` (only the owner hands on
+  on the hub's board), `from_agent_id` and `to_agent_id` the line's holder and assignee, and `claim_revision` the move's. It is kept
+  through later writes, as a node board keeps it, and sent in the owner's `TaskSnapshot.last_transfer`, never to a scoped window. The
+  owner's open window takes it from the line itself (t-3704). Only the hub's own line counts: a machine's line, and the hand-on a card
+  had on a machine's board before that board joined the hub's, are not kept. A leader's move on the shared board (S11) will set `by`
+  and `for_owner` from its line.
 - **`TaskCheckpointProbe`** (`CommandRequest` 200), hub to the target's node, never forwarded from a client: `project_id`, `checkpoint`, `agent_id` (an agent of that
   node, whose checkout is looked in). Answered with `CommandOk.task_checkpoint_check` (92).
 - **`TaskTakeBack.local_board_node_id`** (4): the owner's Take back of a task on a node's own board, at that board's assignment

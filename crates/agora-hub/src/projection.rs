@@ -384,6 +384,9 @@ pub struct TaskView {
     /// ADR-0156 slice 3 (t-3205 S8): the holder's checkpoint, kept only while it is pinned to the task's claim as it stands (its claim
     /// revision is `board_revision`): any later write of the task drops it.
     pub(crate) checkpoint: Option<agora_protocol::v1::TaskCheckpoint>,
+    /// ADR-0156 slice 3 (t-3704): the card's last hand-on at its holder's checkpoint, read from the hub's own `TRANSFERRED` history line,
+    /// which the hub stores in the move's transaction. It is kept through later writes, as a node board keeps it.
+    pub(crate) last_transfer: Option<agora_protocol::v1::TaskTransferRecord>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1928,6 +1931,34 @@ impl View {
                 }
             }
             Body::TaskAnchorChanged(_) => {}
+            // ADR-0156 slice 3 (t-3704): the hub's `TRANSFERRED` line is the card's last hand-on. Only the owner transfers on the hub's
+            // board (`server::task_transfer::start`), so it is the owner's own. The line comes after the move's `TaskChanged` in one
+            // transaction: the row is then held by the line's assignee, and its claim revision is the move's. A leader's give (S7c) writes
+            // no such line; when a leader's move on the shared board lands (ADR-0156 decision 16, S11), `by` and `for_owner` must come
+            // from that line (`leader:<agent>`, the owner it acted for), as a node board's record has them.
+            Body::TaskHistoryRecorded(e) if producer == RESERVED_HUB_ID => {
+                if let Some(entry) = e.entry.as_ref().filter(|entry| {
+                    entry.kind == agora_protocol::v1::TaskHistoryKind::Transferred as i32
+                }) {
+                    if let Some(task) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
+                        if !task.done
+                            && !task.owner.is_empty()
+                            && task.owner == entry.assignee_agent_id
+                            && !entry.actor_agent_id.is_empty()
+                            && entry.actor_agent_id != entry.assignee_agent_id
+                        {
+                            task.last_transfer = Some(agora_protocol::v1::TaskTransferRecord {
+                                by: "owner".to_owned(),
+                                for_owner: String::new(),
+                                from_agent_id: entry.actor_agent_id.clone(),
+                                to_agent_id: entry.assignee_agent_id.clone(),
+                                at_ms: entry.at_ms,
+                                claim_revision: task.board_revision.unwrap_or_default(),
+                            });
+                        }
+                    }
+                }
+            }
             Body::TaskHistoryRecorded(_) => {}
             // ADR-0156 slice 3 (t-3205 S8): the hub's record of the holder's checkpoint, kept with the task only while it is pinned to
             // the claim as it stands; one written under an earlier claim is not kept.
@@ -2067,6 +2098,8 @@ impl View {
                         owner_hidden: false,
                         // A checkpoint is pinned to the claim revision it was written at; this write moves the revision.
                         checkpoint: None,
+                        // The last hand-on stays through later writes (t-3704).
+                        last_transfer: before.and_then(|task| task.last_transfer.clone()),
                     },
                 );
             }
@@ -2162,6 +2195,95 @@ mod tests {
     use super::*;
     use crate::store::SqliteStore;
     use agora_protocol::v1::*;
+
+    /// ADR-0156 slice 3 (t-3704): a shared-board card keeps its last hand-on from the hub's `TRANSFERRED` line, given right after the
+    /// move. It is kept only when the row is held by the line's assignee and not done, never from a machine's line, a take-back or a
+    /// dispatch, and it stays through later writes.
+    #[test]
+    fn a_shared_card_keeps_its_last_hand_on_from_the_hubs_transferred_line() {
+        let hub = crate::ca::RESERVED_HUB_ID;
+        let event = |producer: &str, seq: u64, body: Body| Event {
+            producer_id: producer.into(),
+            seq,
+            at_ms: seq,
+            body: Some(body),
+        };
+        let changed = |owner: &str, done: bool| {
+            Body::TaskChanged(TaskChanged {
+                task_id: "t-1".into(),
+                project_id: "p".into(),
+                title: "Work".into(),
+                claimed_by_agent_id: owner.into(),
+                done,
+                owner_redacted: false,
+            })
+        };
+        let line = |kind: TaskHistoryKind, from: &str, to: &str, at_ms: u64| {
+            Body::TaskHistoryRecorded(TaskHistoryRecorded {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                entry: Some(TaskHistoryEntry {
+                    kind: kind as i32,
+                    at_ms,
+                    actor_user_id: "owner".into(),
+                    actor_agent_id: from.into(),
+                    assignee_agent_id: to.into(),
+                    text: String::new(),
+                }),
+            })
+        };
+        let last = |view: &View| view.tasks["p/t-1"].last_transfer.clone();
+        let mut view = View::default();
+        view.apply(&event(hub, 1, changed("alpha/a", false)));
+        // A take-back, a dispatch, a machine's line, and a line whose assignee does not hold the row keep nothing.
+        view.apply(&event(
+            hub,
+            2,
+            line(TaskHistoryKind::TakenBack, "", "alpha/a", 2),
+        ));
+        view.apply(&event(
+            hub,
+            3,
+            line(TaskHistoryKind::Dispatched, "", "alpha/a", 3),
+        ));
+        view.apply(&event(
+            "alpha",
+            4,
+            line(TaskHistoryKind::Transferred, "beta/a", "alpha/a", 4),
+        ));
+        view.apply(&event(
+            hub,
+            5,
+            line(TaskHistoryKind::Transferred, "alpha/a", "beta/a", 5),
+        ));
+        assert_eq!(last(&view), None);
+        // The move: beta/a's claim, then its line, in one transaction.
+        view.apply(&event(hub, 6, changed("beta/a", false)));
+        view.apply(&event(
+            hub,
+            7,
+            line(TaskHistoryKind::Transferred, "alpha/a", "beta/a", 70),
+        ));
+        let record = TaskTransferRecord {
+            by: "owner".into(),
+            for_owner: String::new(),
+            from_agent_id: "alpha/a".into(),
+            to_agent_id: "beta/a".into(),
+            at_ms: 70,
+            claim_revision: 6,
+        };
+        assert_eq!(last(&view), Some(record.clone()));
+        // Later writes keep it, as a node board does; a done row takes no new one.
+        view.apply(&event(hub, 8, changed("", false)));
+        view.apply(&event(hub, 9, changed("beta/a", true)));
+        assert_eq!(last(&view), Some(record.clone()));
+        view.apply(&event(
+            hub,
+            10,
+            line(TaskHistoryKind::Transferred, "alpha/a", "beta/a", 100),
+        ));
+        assert_eq!(last(&view), Some(record));
+    }
 
     /// ADR-0086 step 4 (t-947 4d-4): how a standby machine follows is the hub's fact alone: kept from the hub's event, with its time,
     /// and never from a machine's (which `named_node` refuses at ingest too).

@@ -302,7 +302,7 @@ function recordReview(v: View, key: string, row: agora.v1.TaskReview.$Properties
 // ADR-0131: `pickupEligible` is the owner's mark for automatic pickup; `pickedUp` the last pickup a rule made (the agent's hub-wide key).
 export interface TaskV { /** ADR-0049 Amendment B addendum: held by an agent this person's grants do not show (the hub left the owner out). */ ownerHidden?: boolean; shared?: boolean; historyPos?: number; fields?: agora.v1.TaskFields.$Properties; anchor?: agora.v1.TaskAnchor.$Properties; projectId: string; title: string; ownerId: string; done: boolean; parentTaskId?: string; pickupEligible?: boolean; pickedUp?: { agentId: string; atMs: number };
   /** ADR-0156 slice 3: on the shared board, the holder's checkpoint at the claim as it stands (the hub drops it at the task's next
-   *  write, as `taskChanged` does here) and the task's last transfer, from the snapshot. */
+   *  write, as `taskChanged` does here) and the task's last transfer, from the snapshot or the hub's TRANSFERRED line. */
   checkpoint?: agora.v1.TaskCheckpoint.$Properties; lastTransfer?: agora.v1.TaskTransferRecord.$Properties }
 export interface LocalBoardV {
   writer: string;
@@ -1039,7 +1039,15 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       const b = e.taskHistoryRecorded;
       const key = `${b.projectId ?? ''}/${b.taskId ?? ''}`;
       const task = v.tasks.get(key);
-      if (task) v.tasks.set(key, { ...task, shared: true, historyPos: pos });
+      if (!task) break;
+      // ADR-0156 slice 3 (t-3704): the hub's TRANSFERRED line, right after the move, is the card's last hand-on, as the hub's own view
+      // keeps it: only the owner hands on there, and only onto the agent that holds the card now. Its claim revision comes with the
+      // next snapshot; the card's Moved line does not need it.
+      const entry = b.entry;
+      const moved = entry?.kind === agora.v1.TaskHistoryKind.TASK_HISTORY_KIND_TRANSFERRED && !task.done && !!task.ownerId
+        && entry.assigneeAgentId === task.ownerId && !!entry.actorAgentId && entry.actorAgentId !== entry.assigneeAgentId;
+      v.tasks.set(key, { ...task, shared: true, historyPos: pos,
+        ...(moved ? { lastTransfer: { by: 'owner', fromAgentId: entry.actorAgentId, toAgentId: entry.assigneeAgentId, atMs: entry.atMs } } : {}) });
       break;
     }
     case 'taskFieldsChanged': {
