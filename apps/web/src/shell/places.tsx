@@ -155,7 +155,7 @@ function AgentsSecond({ host, actions }: PlaceProps) {
   const by = useGroupBy();
   return <>
     <SideTitle labelKey="shell-place-agents">
-      {actions.start && <button type="button" className="kit-btn kit-btn--primary kit-btn--sm" onClick={() => actions.start?.()}><Icon name="plus" className="size-3.5" />{t('action-start-agent')}</button>}
+      {actions.start && <button type="button" className="kit-btn kit-btn--primary kit-btn--sm" title={t('action-start-agent')} onClick={() => actions.start?.()}><Icon name="plus" className="size-3.5" /><span data-label>{t('action-start-agent')}</span></button>}
     </SideTitle>
     <div className="shell-fill">{host.agentList(by)}</div>
   </>;

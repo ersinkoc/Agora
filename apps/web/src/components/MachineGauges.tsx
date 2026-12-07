@@ -111,7 +111,7 @@ function GlanceRow({ m, now }: { m: MachineModel; now: number }) {
   const away = !m.online;
   const meter = (label: string, value: ReactNode, percent: number | undefined, aria: string, tone = '', title?: string) => (
     <div className="machine-glance__meter" title={title}>
-      <span className="machine-glance__value"><span className="text-muted">{label}</span> <span className={!tone || away ? undefined : tone === 'low' ? 'text-needs-you' : 'text-danger'}>{value}</span></span>
+      <span className="machine-glance__value"><span className="text-muted">{label}</span> <span className={`${typeof value === 'string' ? 'whitespace-nowrap ' : ''}${!tone || away ? '' : tone === 'low' ? 'text-needs-you' : 'text-danger'}`.trim() || undefined}>{value}</span></span>
       {percent === undefined ? <div className="machine-meter__bar" aria-hidden /> : <div className={`machine-meter__bar${tone ? ` machine-meter__bar--${tone}` : ''}`} role="img" aria-label={aria}>
         <span style={{ '--share': `${percent}%` } as CSSProperties} />
       </div>}

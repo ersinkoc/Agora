@@ -93,8 +93,17 @@
 /* The agent list embedded in the Agents place is still the old frame's sidebar region, whose edge rule (app.css) would draw a second
    line beside this one, in the text colour since the embedded list sets none (white/agent-85, WebView2 and any Chromium >= 64rem). */
 .shell-side [data-region='sidebar'] { border-width: 0; }
-.shell-side__head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); }
-.shell-side__head h2 { margin: 0; flex: 1; font-size: var(--text-16); font-weight: 600; color: var(--text); }
+.shell-side__head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); min-width: 0; }
+.shell-side__head h2 { margin: 0; flex: 1; font-size: var(--text-16); font-weight: 600; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The head fits at every width the area takes (220 to 560 px; agent-188's shot at 220): the title is cut first and the head's own
+   buttons never shrink, so the fold button stays inside; under 280 px a labelled button (Start an agent) shows its icon alone, its
+   name kept as its accessible name and its tooltip. */
+.shell-side { container: shell-side / inline-size; }
+.shell-side__head > :not(h2) { flex: none; }
+@container shell-side (max-width: 279px) {
+  .shell-side__head .kit-btn { gap: 0; padding-inline: var(--space-2); }
+  .shell-side__head .kit-btn [data-label] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 /* The agent list's head in Agents (t-3977, shell-chrome.md "Second area"): the filter and the project on one row, then "show agents by"
    as four tabs with an accent underline. The gap between the tabs narrows with the area (8 to 16 px), so no word is ever cut. */
 .agent-list-head { padding: 0 var(--space-3) var(--space-2); }

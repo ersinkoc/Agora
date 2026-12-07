@@ -39,8 +39,9 @@ describe('machines at a glance', () => {
     const html = draw([machine('laptop', true, figures())]);
     expect(html).toContain('<h3 class="panel-section-title">Machines</h3>');
     expect(html).toContain('href="#/machines/laptop"');
-    expect(html).toMatch(/CPU<\/span> <span>37 %<\/span>/);
-    expect(html).toMatch(/RAM<\/span> <span>41 %<\/span>/);
+    // A figure never breaks between its number and its unit (white/agent-85: "57⏎%" in a narrow sidebar at 150 %).
+    expect(html).toMatch(/CPU<\/span> <span class="whitespace-nowrap">37 %<\/span>/);
+    expect(html).toMatch(/RAM<\/span> <span class="whitespace-nowrap">41 %<\/span>/);
     expect(html).toContain('140 GB free');
     expect(html).toContain('role="img" aria-label="CPU 37 % busy"');
     expect(html).toContain('role="img" aria-label="Memory 41 % used"');
@@ -108,7 +109,7 @@ describe('machines at a glance', () => {
     setLanguage('tr');
     const html = draw([machine('m', true, figures({ disks: [disk('/', 256, 20, true)] })), machine('n', false)]);
     expect(html).toContain('Makineler');
-    expect(html).toMatch(/Bellek<\/span> <span>%41<\/span>/);
+    expect(html).toMatch(/Bellek<\/span> <span class="whitespace-nowrap">%41<\/span>/);
     expect(html).toContain('az kaldı · <span class="whitespace-nowrap">20 GB boş</span>');
     expect(html).toContain('Henüz ölçüm yok');
   });

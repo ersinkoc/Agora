@@ -89,6 +89,15 @@ describe('the second area of the window shell', () => {
     expect(wrap()).not.toBeNull();
   });
 
+  it('names Start an agent in a label it can hide when the area is narrow, with the name kept as its tooltip', () => {
+    localStorage.setItem('agora.shell.place', 'agents');
+    act(() => root.render(<Console agents={[agent('n1/a')]} machines={[]} approvals={[]} messages={[]} terminalFor={() => demoSource('x')}
+      onOpen={() => {}} onStart={() => {}} link="live" shell />));
+    const start = host.querySelector<HTMLButtonElement>('.shell-side__head button[title="Start an agent"]');
+    expect(start?.querySelector('[data-label]')?.textContent).toBe('Start an agent');
+    expect(start?.parentElement?.querySelector('[data-side-fold]')).not.toBeNull();
+  });
+
   it('has the fold button in every place\'s head', () => {
     for (const place of ['home', 'needs', 'agents', 'board', 'chat', 'changes', 'usage', 'settings']) {
       localStorage.setItem('agora.shell.place', place);

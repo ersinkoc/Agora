@@ -25,6 +25,16 @@ describe('the window shell is the default (t-3703 S5)', () => {
     expect(short).toMatch(/--shell-bar-w: 52px/);
     expect(short).toMatch(/\.shell-place em \{ display: none; \}/);
   });
+  it('fits the second area\'s head at every width: the title is cut first, and a labelled button goes icon-only under 280 px', () => {
+    const css = readFileSync('src/shell/shell.css', 'utf8');
+    expect(/\n\.shell-side \{ container: shell-side \/ inline-size; \}/.test(css)).toBe(true);
+    const title = /\n\.shell-side__head h2 \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(title).toMatch(/min-width: 0/);
+    expect(title).toMatch(/text-overflow: ellipsis/);
+    expect(css).toMatch(/\n\.shell-side__head > :not\(h2\) \{ flex: none; \}/);
+    const narrow = /@container shell-side \(max-width: 279px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+    expect(narrow).toMatch(/\.kit-btn \[data-label\]/);
+  });
   it('never scrolls the icon bar sideways: a short window\'s vertical scrollbar narrows the places instead', () => {
     const css = readFileSync('src/shell/shell.css', 'utf8');
     const bar = /\n\.shell-bar \{([^}]*)\}/.exec(css)?.[1] ?? '';
