@@ -1180,8 +1180,9 @@ body:has([data-safe-mode='bar']) [data-safe-mode='float'] { display: none; }
 :root[data-shadow='strong'] { --shadow: 0 2px 4px rgb(0 0 0 / 0.6), 0 14px 36px rgb(0 0 0 / 0.5); --shadow-pop: 0 2px 4px rgb(0 0 0 / 0.6), 0 18px 44px rgb(0 0 0 / 0.6); }
 :root[data-shadow='strong'][data-theme='light'] { --shadow: 0 2px 4px rgb(20 20 40 / 0.12), 0 14px 36px rgb(20 20 40 / 0.18); --shadow-pop: 0 2px 4px rgb(20 20 40 / 0.12), 0 18px 44px rgb(20 20 40 / 0.22); }
 
-/* Motion: follow the system (today's), reduced (as the system's reduced-motion setting), or off. */
-:root:is([data-motion='reduced'], [data-motion='off']) { --motion-fast: 0ms; --motion-base: 0ms; }
+/* Motion: follow the system (today's), reduced (as the system's reduced-motion setting, tokens.css: every duration token is 0, so the
+   shell's entrances and badges stand still too; t-3844), or off. */
+:root:is([data-motion='reduced'], [data-motion='off']) { --motion-fast: 0ms; --motion-base: 0ms; --duration-1: 0ms; --duration-2: 0ms; --duration-3: 0ms; }
 :root[data-motion='reduced'] :is(.state__mark, .chat-dot--pulse, .skeleton) { animation: none !important; }
 :root[data-motion='off'] :is(*, *::before, *::after) { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 

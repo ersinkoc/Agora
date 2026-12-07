@@ -14,8 +14,8 @@ pub enum Top {
     Help,
 }
 
-/// One item. `Zoom` stands for the page-zoom items (`zoom::ITEMS`), and `Settings` and `SafeMode` for the shell's own items; the rest are
-/// the system's.
+/// One item. `Zoom` stands for the page-zoom items (`zoom::ITEMS`); `Settings`, `ClosePane`, `ReopenTab`, `CloseWindow` and `SafeMode`
+/// are the app's own items; the rest are the system's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Entry {
     About,
@@ -25,6 +25,8 @@ pub enum Entry {
     HideOthers,
     ShowAll,
     Quit,
+    ClosePane,
+    ReopenTab,
     CloseWindow,
     Undo,
     Redo,
@@ -69,6 +71,8 @@ impl Entry {
             HideOthers => "desktop-menu-hide-others",
             ShowAll => "desktop-menu-show-all",
             Quit => "desktop-menu-quit",
+            ClosePane => "desktop-menu-close-pane",
+            ReopenTab => "desktop-menu-reopen-tab",
             CloseWindow => "desktop-menu-close-window",
             Undo => "desktop-menu-undo",
             Redo => "desktop-menu-redo",
@@ -104,7 +108,9 @@ pub fn words() -> Vec<&'static str> {
     all
 }
 
-/// The Mac's menu bar, in the order the Human Interface Guidelines give. Close Window is in File only.
+/// The Mac's menu bar, in the order the Human Interface Guidelines give. Close Window is in File only. File is shaped as a browser's
+/// with tabs: ⌘W closes the pane in focus and ⇧⌘T opens the last closed one again, as the page's own Ctrl+W and Ctrl+Shift+T do, and
+/// Close Window moves to ⇧⌘W (t-3844).
 pub const MAC: &[(Top, &[Entry])] = &[
     (
         Top::App,
@@ -113,7 +119,7 @@ pub const MAC: &[(Top, &[Entry])] = &[
             Separator, Quit,
         ],
     ),
-    (Top::File, &[CloseWindow]),
+    (Top::File, &[ClosePane, ReopenTab, Separator, CloseWindow]),
     (
         Top::Edit,
         &[Undo, Redo, Separator, Cut, Copy, Paste, SelectAll],
@@ -138,6 +144,39 @@ pub fn safe_mode_accelerator(command: bool) -> Option<&'static str> {
 /// "Settings…" takes the Mac's ⌘, (only the Mac bar has the item).
 pub fn settings_accelerator(command: bool) -> Option<&'static str> {
     command.then_some("Cmd+Comma")
+}
+
+/// The keys of File's items (only the Mac bar has them).
+pub fn file_accelerator(entry: Entry) -> Option<&'static str> {
+    match entry {
+        ClosePane => Some("Cmd+KeyW"),
+        ReopenTab => Some("Cmd+Shift+KeyT"),
+        CloseWindow => Some("Cmd+Shift+KeyW"),
+        _ => None,
+    }
+}
+
+/// The window's command an item runs on the hub's page (`window.__agoraCommand`, `apps/web/src/net/desktopCommand.ts`), which takes
+/// these ids only.
+pub fn page_command(entry: Entry) -> Option<&'static str> {
+    match entry {
+        ClosePane => Some("layout.close-pane"),
+        ReopenTab => Some("layout.reopen"),
+        Settings => Some("go.settings"),
+        _ => None,
+    }
+}
+
+/// The script that runs `command` on the hub's page; a page without the hook (a hub from before it) runs `otherwise`, when given.
+pub fn command_script(command: &str, otherwise: Option<&str>) -> String {
+    let run = format!(
+        "typeof window.__agoraCommand === 'function' && window.__agoraCommand({})",
+        serde_json::Value::from(command)
+    );
+    match otherwise {
+        Some(js) => format!("if (!({run})) {{ {js} }}"),
+        None => format!("{run};"),
+    }
 }
 
 #[cfg(test)]
@@ -174,6 +213,11 @@ mod tests {
             .map(|(t, _)| *t)
             .collect();
         assert_eq!(closes, [Top::File], "Close Window is in File only");
+        assert_eq!(
+            items(MAC, Top::File),
+            [ClosePane, ReopenTab, Separator, CloseWindow],
+            "File is a tabbed app's: the pane first, the window last"
+        );
         for (top, entries) in MAC {
             for e in entries.iter().filter(|e| **e != Separator) {
                 assert_eq!(
@@ -199,6 +243,48 @@ mod tests {
         assert!(!OTHER.iter().any(|(_, e)| e.contains(&Settings)));
         assert_eq!(settings_accelerator(false), None);
         assert_eq!(settings_accelerator(true), Some("Cmd+Comma"));
+    }
+
+    #[test]
+    fn file_takes_the_tab_keys_and_close_window_moves_to_shift_cmd_w() {
+        assert_eq!(file_accelerator(ClosePane), Some("Cmd+KeyW"));
+        assert_eq!(file_accelerator(ReopenTab), Some("Cmd+Shift+KeyT"));
+        assert_eq!(file_accelerator(CloseWindow), Some("Cmd+Shift+KeyW"));
+        assert_eq!(file_accelerator(Quit), None);
+        let keys: Vec<_> = items(MAC, Top::File)
+            .into_iter()
+            .filter_map(file_accelerator)
+            .collect();
+        assert_eq!(keys.len(), 3, "each File item has its own key");
+        assert!(!keys.contains(&"Cmd+Comma") && !keys.contains(&"Cmd+Alt+Shift+KeyS"));
+    }
+
+    #[test]
+    fn the_page_commands_are_the_three_the_page_takes() {
+        // apps/web/src/net/desktopCommand.ts: DESKTOP_COMMANDS.
+        let all: Vec<_> = MAC
+            .iter()
+            .flat_map(|(_, e)| e.iter())
+            .filter_map(|e| page_command(*e))
+            .collect();
+        assert_eq!(all, ["go.settings", "layout.close-pane", "layout.reopen"]);
+        assert_eq!(
+            page_command(CloseWindow),
+            None,
+            "Close Window is the shell's"
+        );
+    }
+
+    #[test]
+    fn the_script_calls_the_hook_and_falls_back_only_when_given() {
+        assert_eq!(
+            command_script("layout.close-pane", None),
+            r#"typeof window.__agoraCommand === 'function' && window.__agoraCommand("layout.close-pane");"#
+        );
+        assert_eq!(
+            command_script("go.settings", Some("window.location.hash = '#/device';")),
+            r#"if (!(typeof window.__agoraCommand === 'function' && window.__agoraCommand("go.settings"))) { window.location.hash = '#/device'; }"#
+        );
     }
 
     #[test]

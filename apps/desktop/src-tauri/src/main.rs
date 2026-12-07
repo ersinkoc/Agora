@@ -70,6 +70,9 @@ struct PageZoom(Mutex<zoom::Level>);
 /// The menu items' ids.
 const SAFE_ITEM: &str = "open-safe-mode";
 const SETTINGS_ITEM: &str = "open-settings";
+const CLOSE_PANE_ITEM: &str = "close-pane";
+const REOPEN_TAB_ITEM: &str = "reopen-tab";
+const CLOSE_WINDOW_ITEM: &str = "close-window";
 
 /// The hub page's Settings (`apps/web/src/net/paletteExtras.ts`, `isSettingsHash`).
 const SETTINGS_ROUTE: &str = "#/device";
@@ -232,13 +235,28 @@ fn add_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
                     sub.append(&settings)?;
                     continue;
                 }
+                ClosePane | ReopenTab | CloseWindow => {
+                    let id = match entry {
+                        ClosePane => CLOSE_PANE_ITEM,
+                        ReopenTab => REOPEN_TAB_ITEM,
+                        _ => CLOSE_WINDOW_ITEM,
+                    };
+                    let own = MenuItem::with_id(
+                        app,
+                        id,
+                        text.unwrap_or_default(),
+                        true,
+                        menu::file_accelerator(*entry),
+                    )?;
+                    sub.append(&own)?;
+                    continue;
+                }
                 About => PredefinedMenuItem::about(app, text, Some(about.clone()))?,
                 Services => PredefinedMenuItem::services(app, text)?,
                 Hide => PredefinedMenuItem::hide(app, text)?,
                 HideOthers => PredefinedMenuItem::hide_others(app, text)?,
                 ShowAll => PredefinedMenuItem::show_all(app, text)?,
                 Quit => PredefinedMenuItem::quit(app, text)?,
-                CloseWindow => PredefinedMenuItem::close_window(app, text)?,
                 Undo => PredefinedMenuItem::undo(app, text)?,
                 Redo => PredefinedMenuItem::redo(app, text)?,
                 Cut => PredefinedMenuItem::cut(app, text)?,
@@ -260,14 +278,39 @@ fn add_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
 }
 
 /// "Settings…" (⌘, on a Mac) brings the window forward and opens the hub page's Settings, the way a notification's click opens its
-/// agent (`clicked`): the shell sets the page's route and reads nothing back. On the connect screen there is no hub page and no
-/// Settings yet, so it only brings the window forward.
+/// agent (`clicked`): the page's own Settings command (the shell's Settings place where the page draws it, t-3844), or on a page from
+/// before that command, its Settings route. The shell reads nothing back. On the connect screen there is no hub page and no Settings
+/// yet, so it only brings the window forward.
 fn open_settings(app: &tauri::AppHandle) {
     let Some(window) = show_window(app) else {
         return;
     };
     if window.url().is_ok_and(|u| on_hub_page(app, &u)) {
-        let _ = window.eval(format!("window.location.hash = '{SETTINGS_ROUTE}';"));
+        let route = format!("window.location.hash = '{SETTINGS_ROUTE}';");
+        let _ = window.eval(menu::command_script("go.settings", Some(&route)));
+    }
+}
+
+/// File's items on a Mac (t-3844). Close Pane (⌘W) and Reopen Closed Tab (⇧⌘T) run the page's own commands, which close the pane in
+/// focus and open the last closed tab again; with no pane to close, nothing happens and the window stays. Close Window (⇧⌘W) closes the
+/// window, which on a Mac hides it. Only for a window on screen: a hidden or minimized one is not acted on. On the connect screen, which
+/// has no panes, ⌘W closes the window as a Mac app's would.
+fn file_item(app: &tauri::AppHandle, entry: menu::Entry) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let hub = window.url().is_ok_and(|u| on_hub_page(app, &u));
+    match menu::page_command(entry) {
+        Some(command) if hub => {
+            let _ = window.eval(menu::command_script(command, None));
+        }
+        Some(_) if entry != menu::Entry::ClosePane => {}
+        _ => {
+            let _ = window.close();
+        }
     }
 }
 
@@ -913,6 +956,12 @@ fn main() {
                 open_safe(app);
             } else if event.id() == SETTINGS_ITEM {
                 open_settings(app);
+            } else if event.id() == CLOSE_PANE_ITEM {
+                file_item(app, menu::Entry::ClosePane);
+            } else if event.id() == REOPEN_TAB_ITEM {
+                file_item(app, menu::Entry::ReopenTab);
+            } else if event.id() == CLOSE_WINDOW_ITEM {
+                file_item(app, menu::Entry::CloseWindow);
             } else {
                 let _ = change_zoom(app, event.id().as_ref());
             }

@@ -53,9 +53,9 @@ registers its rail. On Settings or on a phone, the window's commands are not on 
 | `side.place-1` … `side.place-5` | Side panel, place 1 … 5 (in the palette: "Side panel: Needs you") | Alt+Shift+1 … Alt+Shift+5 |
 | `layout.preset-1x1` … `layout.preset-focus` | Layout: one of the six presets | none |
 | `layout.maximize`, `layout.split-right`, `layout.split-down`, `layout.move-out`, `layout.reset` | the pane in focus (Take out of the tabs); Reset layout | none |
-| `layout.close-pane` | Close the pane or tab in focus (its agent keeps running; a terminal keeps Ctrl+W, and a browser may keep it for itself: the desktop app does not) | Ctrl+W |
+| `layout.close-pane` | Close the pane or tab in focus (its agent keeps running; a terminal keeps Ctrl+W, and a browser may keep it for itself: the desktop app does not). In the macOS desktop app, File → Close Pane, ⌘W, runs it, a terminal in focus too (t-3844) | Ctrl+W |
 | `tabs.close-others`, `tabs.close-after`, `tabs.close-group`, `layout.close-all` | Close other tabs, Close tabs to the right, Close all tabs here (the group in focus), Close all (t-3729; views only, the agents keep running) | none |
-| `layout.reopen` | Reopen closed tab: the newest pane closed in this visit, as a tab beside the pane in focus (one whose agent is gone is skipped) | Ctrl+Shift+T |
+| `layout.reopen` | Reopen closed tab: the newest pane closed in this visit, as a tab beside the pane in focus (one whose agent is gone is skipped). In the macOS desktop app, File → Reopen Closed Tab, ⇧⌘T, runs it | Ctrl+Shift+T |
 | `agent.copy-name` | Copy the focused pane's agent's name | none |
 | `agent.mute-sounds` | Mute or unmute the sounds of the focused pane's agent (while sounds are on) | none |
 

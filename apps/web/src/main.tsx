@@ -12,6 +12,7 @@ import { pluginStore } from './plugins/store';
 import { publishPluginCommands } from './plugins/commands';
 import { installDesktopDrop } from './net/desktopDrop';
 import { installDesktopZoom } from './net/desktopZoom';
+import { installDesktopCommands } from './net/desktopCommand';
 import { IS_MAC } from './keys/strokes';
 
 // The safe-mode key is heard before anything else on the page (ADR-0114); then the theme, then the plugins this browser loaded (none in
@@ -29,6 +30,8 @@ publishPluginCommands();
 installDesktopDrop();
 // Inside the desktop app: the zoom keys a native accelerator cannot carry (ADR-0048 Amendment C).
 installDesktopZoom(IS_MAC);
+// Inside the desktop app: the commands its menu runs (Close Pane, Reopen Closed Tab, Settings; t-3844).
+installDesktopCommands();
 
 const root = document.getElementById('root');
 if (root) createRoot(root).render(<StrictMode><App /></StrictMode>);

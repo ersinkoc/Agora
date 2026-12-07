@@ -399,6 +399,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`Scope::may_revoke` refuses an id listed twice), but the owner's End of a crafted twin still ends both. The node should refuse a
   `GrantCreate` whose id a live helper or remote grant holds, and `GrantRevoke` should end only the typing or command grant of that id,
   or say which store it ended.
+- **Under the shell, `#/device` still draws the old Settings page** (t-3844, agent-67 on mac, 2026-12-07; for agent-192's t-3703 S5).
+  Links (`#/device/agents`, `#/device/sessions`), Settings > Keyboard's way in and an older desktop app's ⌘, set `#/device[/<section>]`,
+  which draws DevicePage outside the shell. The desktop's ⌘, now runs `go.settings` instead (t-3844). The fix measured in the macOS app:
+  in App, while the shell is drawn and `isSettingsHash(hash)`, `location.replace('#/')` and `requestPlace('settings',
+  settingsSectionOf(hash))` (`#/device/keyboard` opened the place on Keyboard, and the address became `#/`). It breaks two tests of
+  `shell/shellAttention.test.tsx` that keep `#/device` as a page without the shell, so it waits for S5's decision on that page.
 
 ## Windows (**win**)
 

@@ -89,8 +89,8 @@ Keyboard.
 | `theme.editor`, `plugins.open`, `gallery.open` | none |
 | `sounds.toggle`, `agent.mute-sounds` | none |
 | `layout.preset-1x1`, `layout.preset-2x1`, `layout.preset-1x2`, `layout.preset-2x2`, `layout.preset-3x2`, `layout.preset-focus` | none |
-| `layout.close-pane` (the pane or tab in focus; its agent keeps running) | Ctrl+W |
-| `layout.reopen` (the last closed tab, again) | Ctrl+Shift+T |
+| `layout.close-pane` (the pane or tab in focus; its agent keeps running) | Ctrl+W; ⌘W in the macOS desktop app |
+| `layout.reopen` (the last closed tab, again) | Ctrl+Shift+T; ⇧⌘T in the macOS desktop app |
 | `tabs.close-others`, `tabs.close-after`, `tabs.close-group`, `layout.close-all` (closing only closes the views) | none |
 | `layout.maximize`, `layout.split-right`, `layout.split-down`, `layout.move-out`, `layout.reset`, `agent.copy-name` | none |
 

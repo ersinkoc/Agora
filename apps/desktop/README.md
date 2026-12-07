@@ -26,12 +26,17 @@ identity, so the permission the user grants never applies to it.
 The window's title follows the page's, so the number of approvals waiting that the hub's page puts in its title shows in the taskbar.
 
 **The menu bar** (`src-tauri/src/menu.rs`): on macOS the app builds the standard menus itself (the app's menu with Settings… <kbd>⌘</kbd><kbd>,</kbd>,
-which opens the hub page's Settings, then Hide, Hide Others, Show All and Quit; File with Close Window; Edit; View; Window with Minimize, Zoom and Bring All to Front; Help). On Windows and Linux
+which opens the hub page's Settings, then Hide, Hide Others, Show All and Quit; File with Close Pane <kbd>⌘</kbd><kbd>W</kbd>, Reopen Closed Tab <kbd>⇧</kbd><kbd>⌘</kbd><kbd>T</kbd> and Close Window <kbd>⇧</kbd><kbd>⌘</kbd><kbd>W</kbd>; Edit; View; Window with Minimize, Zoom and Bring All to Front; Help). On Windows and Linux
 the window has a menu bar of its own with View and Help only, and no menu accelerators. The menus' words follow the system language
 (`locales/<lang>/desktop.ftl`, English or Turkish), and so do the items macOS adds to them itself (Start Dictation, Emoji & Symbols,
 AutoFill), as the app's `Info.plist` lists both languages (`CFBundleLocalizations`).
 
-**Closing the window on macOS** (<kbd>⌘</kbd><kbd>W</kbd>, its close button, File → Close Window) hides it, and the app runs on as Mac
+**Panes and tabs on macOS** (t-3844): File's Close Pane (<kbd>⌘</kbd><kbd>W</kbd>) and Reopen Closed Tab (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>T</kbd>)
+run the hub page's own commands, as its Ctrl+W and Ctrl+Shift+T do in a browser, through `window.__agoraCommand`
+(`apps/web/src/net/desktopCommand.ts`), which takes those two and Settings only. A terminal in focus still closes: <kbd>⌘</kbd> keys are
+the app's on a Mac, never the program's. With no pane to close, <kbd>⌘</kbd><kbd>W</kbd> does nothing; on the connect screen it closes the window.
+
+**Closing the window on macOS** (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>W</kbd>, its close button, File → Close Window) hides it, and the app runs on as Mac
 apps do: the hub stays connected and its notifications keep coming. The Dock icon, opening the app again, or a notification's click
 shows the window again; <kbd>⌘</kbd><kbd>Q</kbd> (Quit) ends the app. On Windows and Linux closing the window still ends the app.
 
