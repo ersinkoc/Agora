@@ -3,7 +3,7 @@
 import { Fragment, Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import { visible } from '../net/hidden';
 import { t } from '../i18n';
-import { type AgentTileModel, endedWithError, machineKey } from '../model';
+import { type AgentTileModel, machineKey } from '../model';
 import { asksUnderHeader } from '../net/chatView';
 import { AgentAddress } from '../components/AgentAddress';
 import { AsksLessChip } from '../components/AllowAlways';
@@ -14,7 +14,7 @@ import { FirstMessageLeft } from '../components/FirstMessageLeft';
 import { RunsInsideChip } from '../components/RunsInside';
 import { ModelChip, SharedChip } from '../components/ModelChip';
 import { ApprovalBanners } from '../components/ApprovalBanner';
-import { CloseAgentContext, CloseAgentMenu, CloseConfirm } from '../components/CloseAgent';
+import { CloseAgentContext, CloseConfirm } from '../components/CloseAgent';
 import { AgentMenuArea } from '../components/agentMenu';
 import { LastReplyContext } from '../components/LastReply';
 import { ChatActionsContext } from '../components/chatActions';
@@ -30,10 +30,7 @@ import { Details, type DetailsTab } from '../components/Inspector';
 import { LiveSummary } from '../components/LiveSummary';
 import { NoAskBadge } from '../components/NoAskBadge';
 import { PromptBox } from '../components/PromptBox';
-import { shownState, StateBadge } from '../components/StateBadge';
 import { ChangesPane, FilesPane, ManagerPane, TerminalPane, ToolChooser } from '../components/ToolPanes';
-import { MAX_SIZE, MIN_SIZE, setTerminalSize, terminalSize } from '../terminal/prefs';
-import { TerminalSettings } from '../terminal/TerminalSettings';
 import { ThemeEditor } from '../themes/ThemeEditor';
 import { ChipStrip } from './ChipStrip';
 import { Note } from './Note';
@@ -41,7 +38,6 @@ import { PreviewPane } from '../components/PreviewPane';
 import { FleetMap } from '../components/FleetMap';
 import { BUILTIN_PANELS, PANEL_INFO, TOOL_PANELS, type BuiltinPanel, type PanelActions, type PanelContext, type PanelDef, type PanelRender, type PanelState, type PanelSources, type ToolPanel, panelRegistry } from './panels';
 import { typingPlaces } from '../terminal/typingChoice';
-import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip';
 
 const Office = lazy(() => import('../office/Office'));
 /** t-2935: which header chips leave first when the row has no room: the account, the shared items, the model, then the rest; the
@@ -80,7 +76,7 @@ function CrumbFolder({ fleet, projectId }: { fleet: readonly AgentTileModel[]; p
 function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
   const { fleet, approvals, now, forgetError, resumeError, resuming } = ctx.state;
   const { loadDiff, loadHistory, filesOf, chatOf, helperGrants } = ctx.sources;
-  const { answers: banners, resolve: onResolve, openTool, openAgent: onOpen, history, review, browse, showChanges, showMessages, dismiss, forget, resume, start: onStart, sendPrompt, chooseOption, revokeGrant, removeWorkspaceOf } = ctx.actions;
+  const { answers: banners, resolve: onResolve, openTool, history, review, browse, showChanges, showMessages, dismiss, forget, resume, start: onStart, sendPrompt, chooseOption, revokeGrant, removeWorkspaceOf } = ctx.actions;
   const { terminal } = ctx;
 
   // What a chat agent waits on, pinned above its composer (a terminal agent's requests are a bar under its header).
@@ -91,11 +87,12 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
   };
   return (
     <div className="agent-body flex min-h-0 min-w-0 flex-1 flex-col">
-      {/* Redesign PR 7: in a narrow pane the machine and the branch leave this row (they stay in its tooltip) so the folder is read whole,
-          not three single letters, and the tools wrap inside the pane instead of running into the next one (app.css `.agent-body`). */}
-      <div className="flex min-h-9 flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-surface-1 px-3 py-1">
-        {/* t-3729: a right click on where the agent works opens the agent's menu. */}
-        <AgentMenuArea agent={a} where="pane" className="flex min-w-0 flex-1 basis-56 items-center gap-1.5 text-xs text-muted" title={`${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}`}>
+      {/* t-3977 (the pane strip, docs/ux/shell-chrome.md): the agent's info row, 24 px, one line cut from its end: where it works (the
+          machine, the folder, the branch) and its chips. Its state is the tab's dot, who may type into it is in the strip, and its tools
+          (the terminal's size and settings, Close agent) are in the pane's ⋯. In a narrow pane the machine and the branch leave first
+          (app.css `.agent-body`), so the folder is read whole. */}
+      <div className="agent-info flex h-6 flex-none items-center gap-3 overflow-hidden border-b border-line bg-surface-1 px-3" data-agent-info="">
+        <AgentMenuArea agent={a} where="pane" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs text-muted" title={`${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}`}>
           <span className="flex min-w-0 items-center gap-1.5" data-crumb="machine"><Icon name="machine" className="size-3.5 flex-none" /><span className="truncate">{visible(a.machine)}</span>
           <Icon name="chevron" className="size-3 flex-none rtl:rotate-180" /></span><CrumbFolder fleet={fleet} projectId={a.projectId} /><span className="min-w-[4ch] truncate">{visible(a.project || a.workspace)}</span>
           {a.branch && <span className="flex min-w-0 items-center gap-1.5" data-crumb="branch"><Icon name="branch" className="ms-1 size-3.5 flex-none" /><span className="truncate font-mono">{visible(a.branch)}</span></span>}
@@ -113,21 +110,9 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
             { key: 'account', node: <AccountChip agent={a} /> },
           ]} />
         </AgentMenuArea>
-        <div className="flex max-w-full flex-wrap items-center gap-1">
-          {(a.filesChanged ?? 0) > 0 && (loadDiff
-            ? <button type="button" className="ide-chip hover:text-ink" onClick={() => openTool('changes', a.id)} title={t('pane-open-changes')}>{t('changes-files', { count: a.filesChanged ?? 0 })}</button>
-            : <span className="ide-chip">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>)}
-          {(() => { const c = typingGrantChipFor(a); return c && <TypingGrantChip {...c} />; })()}
-          {!(a.terminal === false && !a.closed) && <StateBadge {...shownState(a)} failed={endedWithError(a)} />}
-          <CloseAgentMenu agent={a} />
-          {a.terminal !== false && !a.closed && <span className="flex items-center" role="group" aria-label={t('terminal-size')}>
-            <button type="button" className="ide-iconbtn w-6 text-xs font-semibold" onClick={() => setTerminalSize(terminalSize() - 1)} disabled={terminalSize() <= MIN_SIZE} aria-label={t('terminal-smaller')} title={t('terminal-smaller')}>A−</button>
-            <button type="button" className="ide-iconbtn w-6 text-[0.8125rem] font-semibold" onClick={() => setTerminalSize(terminalSize() + 1)} disabled={terminalSize() >= MAX_SIZE} aria-label={t('terminal-larger')} title={t('terminal-larger')}>A+</button>
-          </span>}
-          {a.terminal !== false && !a.closed && <TerminalSettings />}
-          {/* t-3977 (the pane strip): History is in the pane's ⋯, Files is one of its views, and a view beside it is Split right or down. */}
-          <button type="button" className="ide-iconbtn" onClick={() => onOpen(a.id)} aria-label={t('console-maximize')} title={t('console-maximize')}><Icon name="maximize" /></button>
-        </div>
+        {(a.filesChanged ?? 0) > 0 && (loadDiff
+          ? <button type="button" className="ide-chip flex-none hover:text-ink" onClick={() => openTool('changes', a.id)} title={t('pane-open-changes')}>{t('changes-files', { count: a.filesChanged ?? 0 })}</button>
+          : <span className="ide-chip flex-none">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>)}
       </div>
       <CloseConfirm agent={a} where="pane" />
       {!asksUnderHeader(a) ? null : <ApprovalBanners approvals={approvals.filter((x) => x.agentId === a.id)} agent={a} guard={banners} onResolve={onResolve} />}

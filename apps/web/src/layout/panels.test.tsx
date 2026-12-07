@@ -212,7 +212,9 @@ describe('a panel\'s drawing gets only its context', () => {
 });
 
 describe('a built-in panel sends commands only through its actions', () => {
-  it('closes an agent only when its actions can, whatever the app provides around it', () => {
+  // t-3977 (the pane strip): Close agent is in the pane's ⋯ (explorerRedesign.test.tsx), offered by the window's actions; the agent's own
+  // row offers no actions menu, whatever the app provides around it.
+  it('draws no actions menu in the agent\'s own row, whatever the app provides around it', () => {
     const running = { ...agent('n/c', 'gemini · rose'), terminal: false };
     const appClose = async () => undefined;
     const ctx = (closeAgent?: PanelContext['actions']['closeAgent']): PanelContext => Object.freeze({
@@ -225,7 +227,7 @@ describe('a built-in panel sends commands only through its actions', () => {
     expect(host.querySelector('.agent-body')).not.toBeNull();
     expect(menu()).toBeNull();
     act(() => root.render(<CloseAgentContext.Provider value={undefined}>{def.render(ctx(appClose))}</CloseAgentContext.Provider>));
-    expect(menu()).not.toBeNull();
+    expect(menu()).toBeNull();
   });
 });
 

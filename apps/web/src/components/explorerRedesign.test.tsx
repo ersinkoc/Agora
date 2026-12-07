@@ -139,11 +139,11 @@ describe('pane tabs and bars', () => {
   const panelState: PanelState = { fleet, machines: [], approvals: [], attention: [], changed: [], messages: [], boards: [], projects: [], now: 0, link: 'live' };
   const none = () => {};
   const actions: HostActions = { openAgent: none, openFromHome: none, openTool: none, review: none, history: none, browse: none, showNeeds: none, showChanges: none, dismiss: none, answers: {} as AnswerGuard, chat: {} };
-  function Harness({ ws, registry = panels }: { ws: WorkspaceState; registry?: typeof panels }) {
+  function Harness({ ws, registry = panels, with: more = {} }: { ws: WorkspaceState; registry?: typeof panels; with?: Partial<HostActions> }) {
     const [state, setState] = useStateRef(ws);
     return <div style={{ position: 'relative', width: 600, height: 400 }}>
       <Workspace ws={state} dispatch={(a: Action) => setState(a)} fleet={fleet} bindings={{ attention: new Map() }} narrow={false}
-        panels={registry} state={panelState} sources={{}} actions={actions} terminalFor={() => ({ connect: () => ({ sendInput() {}, resize() {}, close() {} }) })} welcome={null} />
+        panels={registry} state={panelState} sources={{}} actions={{ ...actions, ...more }} terminalFor={() => ({ connect: () => ({ sendInput() {}, resize() {}, close() {} }) })} welcome={null} />
     </div>;
   }
   const split = workspaceOf({ version: LAYOUT_VERSION, root: { type: 'split', direction: 'row', ratios: [0.5, 0.5], children: [tabs(['a1', 'a2']), { type: 'pane', id: 'p-solo', panel: 'agent', bind: { agent: 'laptop/a2' } }] } });
@@ -172,6 +172,27 @@ describe('pane tabs and bars', () => {
     for (const word of ['History', 'Split right', 'Split down', 'Copy agent name', 'Reopen closed tab', 'Close pane']) expect(at(word), word).toBeGreaterThanOrEqual(0);
     expect(at('History')).toBe(0);
     expect(at('Close pane')).toBe(rows.length - 1);
+  });
+
+  // t-3977 (the pane strip): ⋯ holds what the agent's own row offered. Close agent is last and the one danger, offered only where the
+  // window's actions can end an agent; a pane that shows a live terminal has the terminal's choices under its own heading.
+  it('ends an agent and sets its terminal from the pane\'s ⋯ only where the window can', () => {
+    const rowsOf = (closeAgent?: HostActions['closeAgent']) => {
+      act(() => root.render(<Harness ws={split} with={closeAgent ? { closeAgent } : {}} />));
+      const solo = [...host.querySelectorAll<HTMLElement>('.pane-bar')].find((b) => !b.querySelector('[role=tablist]')) as HTMLElement;
+      const trigger = solo.querySelector<HTMLElement>('[aria-haspopup=menu]') as HTMLElement;
+      act(() => trigger.click());
+      const rows = [...document.querySelectorAll<HTMLElement>('[role^=menuitem]')].map((r) => ({ text: r.textContent ?? '', danger: r.className.includes('danger') || r.hasAttribute('data-danger') }));
+      act(() => trigger.click());
+      return rows;
+    };
+    const without = rowsOf();
+    expect(without.some((r) => r.text.includes('Close agent'))).toBe(false);
+    for (const word of ['Smaller text', 'Larger text', 'Row height', 'Lines of history kept']) expect(without.some((r) => r.text.includes(word)), word).toBe(true);
+    const withClose = rowsOf(async () => undefined);
+    const last = withClose.at(-1);
+    expect(last?.text).toContain('Close agent');
+    expect(last?.danger).toBe(true);
   });
 
   it('names each agent tab with its avatar and its whole name, in its tooltip too', () => {

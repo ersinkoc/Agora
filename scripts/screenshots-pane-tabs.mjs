@@ -65,6 +65,14 @@ try {
       if (!checkOnly) await page.screenshot({ path: join(out, `pane-tabs-more-${theme}.png`), clip: { x: 0, y: 0, width: 1180, height: 420 } });
       await page.keyboard.press('Escape');
     }
+    // Slices B and C: the pane's views, and its ⋯ with the terminal's choices and the agent's own rows.
+    const tools = page.locator('.pane-bar').first().locator('[aria-haspopup=menu]').last();
+    await tools.click();
+    await page.waitForTimeout(200);
+    const menuRows = await page.locator('[role^=menuitem]').allInnerTexts();
+    check(menuRows.some((r) => r.includes('Smaller text')) && menuRows.some((r) => r.includes('Close pane')), `${theme}: ⋯ holds the terminal's choices and Close pane (${menuRows.length} rows)`);
+    if (!checkOnly) await page.screenshot({ path: join(out, `pane-tools-menu-${theme}.png`), clip: { x: 360, y: 0, width: 820, height: 760 } });
+    await page.keyboard.press('Escape');
     await context.close();
   }
 } finally {

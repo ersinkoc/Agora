@@ -14,6 +14,12 @@ import { Menu, type MenuItem } from './Menu';
 import { contextMenu, mergeHandlers } from './ContextMenu';
 import { hasClosed, takeClosed } from './closed';
 import { soundPrefs } from '../net/sounds';
+import { closeAsk } from '../net/closeAgent';
+import { lastReplyAsk } from '../net/lastReply';
+import { useSoundPrefs } from '../components/SoundSettings';
+import { canPlaySounds } from '../components/chime';
+import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip';
+import { LINE_HEIGHTS, MAX_SIZE, MIN_SIZE, SCROLLBACKS, setTerminalPrefs, setTerminalSize, terminalPrefs, terminalSize } from '../terminal/prefs';
 import { TabStrip } from './TabStrip';
 import { type Bindings, agentOf } from './streams';
 import { type Pane, MIN_RATIO, bindOf, followOf, panesOf } from './tree';
@@ -92,6 +98,11 @@ export interface WorkspaceProps {
 
 export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state, sources, actions, terminalFor, welcome, plusItems }: WorkspaceProps) {
   const host = useRef<HTMLDivElement>(null);
+  // t-3977 (the pane strip): what the agent's own row offered now sits in the pane's ⋯ (Close agent, its last reply, its sounds). Ending
+  // an agent is offered only where the window's actions can (never because the app provides it around the workspace).
+  const closeAgent = actions.closeAgent;
+  const lastReply = actions.lastReply;
+  const soundsOn = useSoundPrefs().on && canPlaySounds();
   const root = displayRoot(ws, narrow);
   const { frames, dividers } = useMemo(() => arrange(root), [root]);
   const visible = useMemo(() => new Set(visiblePanes(ws, narrow).map((p) => p.id)), [ws, narrow]);
@@ -158,13 +169,33 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     { label: t('layout-swap-with'), disabled: others(p).length === 0, why: t('menu-why-no-other-pane'), items: others(p).map((o) => ({ label: label(o), run: () => dispatch({ type: 'swap', a: p.id, b: o.id }) })) },
     ...(f.tabs && f.panes.length > 1 && !narrow ? [{ label: t('layout-move-out'), icon: 'single' as const, command: 'layout.move-out', run: () => dispatch({ type: 'detach', pane: p.id }) }] : []),
     // A plugin's pane offers the way out by the mouse too: the window again with no plugins and the built-in theme (ADR-0114).
+    ...(a && showsTerminal(p, a) ? terminalItems() : []),
     ...(a ? [
-      { label: t('agent-copy-name'), icon: 'copy' as const, command: 'agent.copy-name', divider: true, run: () => { void navigator.clipboard?.writeText(visibleText(a.name)).catch(() => undefined); } },
-      { label: t('keys-cmd-mute-agent'), icon: 'volume' as const, command: 'agent.mute-sounds', checked: soundPrefs.isMuted(a.id), run: () => soundPrefs.setMuted(a.id, !soundPrefs.isMuted(a.id)) },
+      ...(lastReply?.offered(a) ? [{ label: t('last-reply-copy'), icon: 'copy' as const, divider: true, run: () => lastReplyAsk.ask(a.id) }] : []),
+      { label: t('agent-copy-name'), icon: 'copy' as const, command: 'agent.copy-name', divider: !lastReply?.offered(a), run: () => { void navigator.clipboard?.writeText(visibleText(a.name)).catch(() => undefined); } },
+      ...(soundsOn && !a.closed ? [{ label: t('keys-cmd-mute-agent'), icon: 'volume' as const, command: 'agent.mute-sounds', checked: soundPrefs.isMuted(a.id), run: () => soundPrefs.setMuted(a.id, !soundPrefs.isMuted(a.id)) }] : []),
     ] : []),
     ...(panels.get(p.panel)?.plugin ? [{ label: t('safe-mode-open'), icon: 'puzzle' as const, divider: true, run: () => location.assign(safeAddress(location.href)) }] : []),
     { label: t('layout-reopen'), icon: 'history', command: 'layout.reopen', divider: true, disabled: !hasClosed(), why: t('menu-why-nothing-closed'), run: reopen },
     { label: t('layout-close-pane'), icon: 'close', command: 'layout.close-pane', run: () => dispatch({ type: 'close', pane: p.id }) },
+    // Ending the agent is the one danger here, last (closing the pane keeps it running); its confirm is the pane's (CloseConfirm).
+    ...(a && closeAgent && !a.closed ? [{ label: t('close-agent'), icon: 'close' as const, danger: true, divider: true, run: () => closeAsk.ask(a.id, 'pane') }] : []),
+    ];
+  };
+  // The terminal's own choices, for a pane that shows a live terminal (the agent's, or the terminal view), under a "Terminal" heading.
+  const showsTerminal = (p: Pane, a: AgentTileModel) => !a.closed && ((p.panel === 'agent' && a.terminal !== false) || p.panel === 'terminal');
+  const terminalItems = (): MenuItem[] => {
+    const size = terminalSize();
+    const prefs = terminalPrefs();
+    const number = (n: number, digits = 0) => new Intl.NumberFormat(document.documentElement.lang || undefined, { minimumFractionDigits: digits }).format(n);
+    return [
+      { heading: t('focus-terminal'), label: t('terminal-smaller'), divider: true, disabled: size <= MIN_SIZE, run: () => setTerminalSize(size - 1) },
+      { label: t('terminal-larger'), disabled: size >= MAX_SIZE, run: () => setTerminalSize(size + 1) },
+      { label: t('terminal-line-height'), hint: number(prefs.lineHeight, 1), items: LINE_HEIGHTS.map((h) => ({ label: number(h, 1), checked: prefs.lineHeight === h, run: () => setTerminalPrefs({ lineHeight: h }) })) },
+      { label: t('terminal-history'), hint: number(prefs.scrollback), items: SCROLLBACKS.map((n) => ({ label: number(n), checked: prefs.scrollback === n, run: () => setTerminalPrefs({ scrollback: n }) })) },
+      { label: t('terminal-readable'), checked: prefs.readable, run: () => setTerminalPrefs({ readable: !prefs.readable }) },
+      { label: t('terminal-copy-on-select'), checked: prefs.copyOnSelect, run: () => setTerminalPrefs({ copyOnSelect: !prefs.copyOnSelect }) },
+      { label: t('terminal-gpu'), checked: prefs.gpu, run: () => setTerminalPrefs({ gpu: !prefs.gpu }) },
     ];
   };
 
@@ -363,6 +394,9 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
           </div>
         )}
         {f.tabs && followOf(front) && <span className="ide-chip mx-1 flex-none self-center">{t(`layout-follows-${followOf(front)}`)}</span>}
+        {/* t-3977 (the pane strip): who may type into the agent is a security fact, so it stays in sight here, after the tabs and before
+            the tools, never in ⋯. */}
+        {(() => { const c = a ? typingGrantChipFor(a) : undefined; return c ? <span className="flex flex-none items-center px-1" data-pane-typing=""><TypingGrantChip {...c} /></span> : null; })()}
         {(() => {
           const tools = <>
             {barTools(front, f)}
