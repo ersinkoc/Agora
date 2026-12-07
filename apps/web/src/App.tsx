@@ -22,7 +22,7 @@ import { PairRequest } from './components/PairRequest';
 import { connectLive, type CommandBody, type Live, type LinkState } from './net/live';
 import { GrantDialog } from './components/GrantDialog';
 import { signGrant } from './net/grant';
-import { TypingGrantsContext, TypingOkContext, TypingOwnerContext, type GiveTypingOk, type TypingGrants } from './terminal/typingOk';
+import { MachineTypingContext, TypingGrantsContext, TypingOkContext, TypingOwnerContext, type GiveTypingOk, type MachineTypingSeen, type TypingGrants } from './terminal/typingOk';
 import { GrantReads, foldProjectId, grantsChanged, ownLost, type LostGrant } from './terminal/typingGrant';
 import { TypingRestoreCard } from './terminal/TypingRestoreCard';
 import { useGrantRereads } from './terminal/TypingGrantChip';
@@ -555,6 +555,11 @@ export function App() {
     end: async (m, id) => { await api.command(m, { grantRevoke: { grantId: id } }); },
     mine: mineSet,
   } : undefined), [api, grantReads, mineSet]);
+  // ADR-0041 Amendment C (t-3922): each machine's typing report (the demo machines' with no hub) for the bar's "Never ask" sheet, kept the same while no report, link or
+  // offline time changes (an online machine's last-heard time moves on every event and the sheet does not show it).
+  const typingSeenKey = JSON.stringify((live ? machines(live) : hub ? [] : demoMachines).flatMap((m) => (m.typing ? [[m.id, m.typing, m.online, m.online ? 0 : m.lastSeenMs]] : [])));
+  const machineTyping = useMemo<ReadonlyMap<string, MachineTypingSeen>>(() => new Map((JSON.parse(typingSeenKey) as [string, MachineTypingSeen['typing'], boolean, number][])
+    .map(([id, typing, online, lastSeenMs]) => [id, { typing, online, lastSeenMs }])), [typingSeenKey]);
   const grantAsk = grants.question;
   // ADR-0061: this browser registers its key and name with the hub on every connection (a candidate for the person's machines, never
   // trust by itself), then follows the person's devices: which wait for an approval, which machines trust which.
@@ -1297,6 +1302,7 @@ export function App() {
     <TypingOkContext.Provider value={giveTypingOk}>
     <TypingOwnerContext.Provider value={owner}>
     <TypingGrantsContext.Provider value={typingGrants}>
+    <MachineTypingContext.Provider value={machineTyping}>
     <AnswerHoldsProvider listed={heldIds}>
     <DefaultLoginAccess.Provider value={readDefaultLogin ? { read: readDefaultLogin, inventory: loginInventory } : undefined}>
     <QuotaProvider obs={quotaList} machines={quotaMachines}>
@@ -1429,6 +1435,7 @@ export function App() {
     </QuotaProvider>
     </DefaultLoginAccess.Provider>
     </AnswerHoldsProvider>
+    </MachineTypingContext.Provider>
     </TypingGrantsContext.Provider>
     </TypingOwnerContext.Provider>
     </TypingOkContext.Provider>

@@ -6,7 +6,7 @@ import type { TypingGate } from './source';
 import { TYPING_MINUTES, offeredScope, readTypingChoice, saveTypingChoice, typingAsk, type TypingChoice, type TypingMinutes, type TypingPlaces, type TypingScope } from './typingChoice';
 import { grantsChanged, onGrantsGiven } from './typingGrant';
 import { TypingNeverAsk } from './TypingNeverAsk';
-import { TypingOkContext, TypingOwnerContext } from './typingOk';
+import { MachineTypingContext, TypingOkContext, TypingOwnerContext } from './typingOk';
 
 const noState = { holding: false, held: 0, cut: false, answering: false };
 const never = () => () => {};
@@ -28,6 +28,8 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
   // The owner gives any OK; a member (t-3777) only for an agent in its own projects, never for the whole machine (the hub refuses
   // that). A window that cannot says why: no key on the owner's device, or only the owner can.
   const owner = useContext(TypingOwnerContext);
+  // ADR-0041 Amendment C (t-3922): what the machine last reported, for the sheet; the bar asks whatever it says.
+  const reported = useContext(MachineTypingContext).get(gate?.node ?? '');
   const state = useSyncExternalStore(gate ? gate.subscribe : never, gate ? gate.state : () => noState);
   const [failed, setFailed] = useState<string | undefined>();
   const busy = state.answering;
@@ -116,7 +118,7 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
     </div>
     {/* Outside the bar: its mousedown keeps the keyboard in the terminal, which the sheet's own controls must not inherit. Closed,
         it gives the keyboard back to the terminal as an answer does (`onAnswered`), and the keys still wait. */}
-    {owner && <TypingNeverAsk open={neverOpen} machine={places.machine} onClose={() => setNeverOpen(false)} onClosed={onAnswered} />}
+    {owner && <TypingNeverAsk open={neverOpen} machine={places.machine} reported={reported} onClose={() => setNeverOpen(false)} onClosed={onAnswered} />}
     </>
   );
 }

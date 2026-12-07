@@ -2,6 +2,7 @@
 // positioned events. Keys are hub-wide `<producer>/<local id>`. Pure: no sockets, no React.
 
 import { takeOverOf, type TakeOver } from './standbyGrant';
+import { machineTypingOf, type MachineTyping } from './machineTyping';
 import { agora } from '../gen/agora.js';
 import { outcomeOf, pendingOf, SIGN_INS_PER_NODE, type PendingSignIn, type SignInOutcome } from './signIn';
 import type { QuotaObs } from './quota';
@@ -54,7 +55,10 @@ export interface NodeV { hostname: string; os: string; online: boolean; lastEven
   // machine that keeps no copy.
   following?: StandbyFollowing;
   // ADR-0157 Amendment A: the folders of its own projects it could not open at its latest start; the owner's full window only.
-  missingProjects?: string[] }
+  missingProjects?: string[];
+  // ADR-0041 Amendment C (t-3922): how it last reported it gates typing (machineTyping.ts), kept while it is offline and forgotten at
+  // each new link until it says it again there, as the hub does; undefined: not known.
+  typing?: MachineTyping }
 
 /** ADR-0157 Amendment A: a machine's missing project folders as the window keeps them (the hub's caps: the first 64, an empty one or
  * one over 4,096 characters left out); `undefined` for none. */
@@ -445,6 +449,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(takeOverOf(n.nodeId ?? '', n.standbyGrant) ? { takeOver: takeOverOf(n.nodeId ?? '', n.standbyGrant) } : {}),
       ...(followingOf(n.standbyFollowing, num(n.standbyFollowingSinceMs)) ? { following: followingOf(n.standbyFollowing, num(n.standbyFollowingSinceMs)) } : {}),
       ...(missingOf(n.missingProjects) ? { missingProjects: missingOf(n.missingProjects) } : {}),
+      ...(machineTypingOf(n.typing) ? { typing: machineTypingOf(n.typing) } : {}),
     });
   }
   for (const n of s.nodes ?? []) if (n.trustedDeviceIds?.length) (v.trusted ??= new Map()).set(n.nodeId ?? '', [...n.trustedDeviceIds]);
@@ -671,7 +676,9 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
         // Neither does the owner's permission for it to take over, nor how its standby copy follows: only the hub's word changes them.
         ...(was?.takeOver ? { takeOver: was.takeOver } : {}), ...(was?.following ? { following: was.following } : {}),
         // ADR-0157 Amendment A: each start says them again, so a start that names none clears them.
-        ...(missingOf(b.missingProjects) ? { missingProjects: missingOf(b.missingProjects) } : {}) });
+        ...(missingOf(b.missingProjects) ? { missingProjects: missingOf(b.missingProjects) } : {}),
+        // ADR-0041 Amendment C: how it gates typing is its own report, said after its start; only a new link forgets it.
+        ...(was?.typing ? { typing: was.typing } : {}) });
       break;
     }
     // ADR-0070: the hub's record of a node's connection decides whether the machine is online; it never touches what the machine runs
@@ -696,6 +703,9 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
         // ADR-0132: a new link knows nothing yet, and the current link's end leaves nothing known.
         n.capabilities = undefined;
         n.takesUpdates = undefined;
+        // ADR-0041 Amendment C (t-3922): nor how it gates typing, until the machine says it again on this link; its end keeps the last
+        // report, shown as last known.
+        if (b.up) n.typing = undefined;
         // ADR-0073: a forgotten machine that connects again is shown again, with what it still runs; one that stopped while it was
         // hidden stays forgotten, as the hub's `remember_node` keeps it.
         if (b.up && n.forgotten) {
@@ -725,6 +735,14 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       break;
     }
     case 'nodeTrustedDevices': (v.trusted ??= new Map()).set(producer, [...(e.nodeTrustedDevices.deviceIds ?? [])]); break;
+    // ADR-0041 Amendment C (t-3922): the producer's own machine (the event names none, so no machine reports another); one that says
+    // nothing leaves a known report as it is.
+    case 'nodeTyping': {
+      const n = producer === 'hub' ? undefined : v.nodes.get(producer);
+      const said = machineTypingOf(e.nodeTyping);
+      if (n && said) n.typing = said;
+      break;
+    }
     case 'nodeOffline': {
       const n = v.nodes.get(e.nodeOffline.nodeId);
       if (n) n.online = false;
@@ -1425,12 +1443,12 @@ export function quotaObs(v: View): QuotaObs[] {
   return [...(v.quota?.values() ?? [])].flatMap((m) => [...m.values()]).map((q) => ({ machineId: q.nodeId, tool: q.tool, window: q.window, usedPercent: q.usedPercent, resetsAtMs: q.resetsAtMs, observedAtMs: q.observedAtMs }));
 }
 
-export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing; missingProjects?: string[] }
+export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing; missingProjects?: string[]; typing?: MachineTyping }
 
 // Online machines first, then by name.
 export function machines(v: View): MachineModel[] {
   return [...v.nodes.entries()]
-    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}) }))
+    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.typing ? { typing: n.typing } : {}) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 

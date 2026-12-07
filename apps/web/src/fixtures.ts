@@ -52,10 +52,11 @@ function demoStandbyBehind(): boolean {
 
 // Development only (demo window without a hub): enough machines and folders to try the "Start an agent" window.
 export const demoMachines = [
-  { id: 'laptop', name: 'Laptop', os: 'linux', online: true, agentsRunning: 3, lastSeenMs: Date.now() - 4000,
+  // ADR-0041 Amendment C (t-3922): what each demo machine reports of how it gates typing (the Windows PC is an older one: none).
+  { id: 'laptop', name: 'Laptop', os: 'linux', online: true, agentsRunning: 3, lastSeenMs: Date.now() - 4000, typing: { mode: 'asks' as const },
     machine: { cpuCount: 16, cpuBusy: 372, memTotal: 32 * 1024 ** 3, memAvailable: 19 * 1024 ** 3, workspaces: 12 * 1024 ** 3, atMs: Date.now() - 20_000,
       disks: [{ mount: '/', total: 512 * 1024 ** 3, free: 140 * 1024 ** 3, data: true, workspaces: true }] } },
-  { id: 'build', name: 'Build server', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: Date.now() - 4000,
+  { id: 'build', name: 'Build server', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: Date.now() - 4000, typing: { mode: 'team' as const },
     machine: { cpuCount: 4, cpuBusy: 910, memTotal: 8 * 1024 ** 3, memAvailable: 1.2 * 1024 ** 3, workspaces: 31 * 1024 ** 3, atMs: Date.now() - 20_000,
       disks: [{ mount: '/', total: 80 * 1024 ** 3, free: 2.4 * 1024 ** 3, data: true, workspaces: true }] },
     // ADR-0086 Amendment B (t-947): the owner let it take over this Agora; t-947 4d-4: its standby copy is up to date (behind for two

@@ -864,6 +864,15 @@ typing-never-again = Her seferinde yeniden sorulması için orada şunu çalış
 typing-never-status = Şu an nasıl ayarlı olduğunu görmek için:
 typing-never-team = { $machine } üzerindeki bir cihaz bazı projelerle sınırlıysa makine bunu reddeder ve sormaya devam eder.
 typing-never-close = Kapat
+# ADR-0041 Amendment C (t-3922): bir makinenin ajanlarına yazmayı nasıl kapıladığını bildirmesi. $state aşağıdaki machine-typing-* satırlarından biridir.
+machine-typing-reported = Bu makinenin bildirdiği: { $state }
+machine-typing-last-known = Bilinen son durum ({ $when }): { $state }
+machine-typing-last-known-undated = Bilinen son durum: { $state }
+machine-typing-asks = ajanlarına yazmak her seferinde onayınızı ister
+machine-typing-free = ajanlarına yazmak hiç onayınızı istemez
+machine-typing-team = ajanlarına yazmak her seferinde onay ister, çünkü üzerindeki bir cihaz bazı projelerle sınırlı
+machine-typing-unread = her şey onayınızı ister, çünkü politikası okunamıyor
+machine-typing-unread-line = her şey onayınızı ister, çünkü politikasındaki bir satır okunamıyor
 audit-title = Hareketler
 # t-935: changed with the English text; needs a native read.
 audit-intro = Agora'nızda kim ne yaptı? En yeni işlem en üstte gösterilir. Yalnızca sahibi görebilir.

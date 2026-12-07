@@ -299,3 +299,12 @@ Tests: the node says each mode and a change once; the hub keeps and restates it,
 window gets the mode without the reason on the live fan-out, a replay from the store, a resync's restatement and the snapshot; the
 window's row follows the snapshot, words an unknown reason code generally, marks an offline machine's report as last known, and its
 asking does not follow the row.
+
+**Built** (t-3922, agent-25, in four steps: the schema, the node, the hub, the window). One change from decision 5, decided by agora-ac
+under the standing approval: `PUBLISHED_CAPABILITIES` is full at 16 and `NodeCapabilitiesChanged` carries only published names, so the
+window cannot read `node.typing.v1` from `NodeSnapshot.capabilities`. Instead it shows the row whenever `NodeSnapshot.typing` (or a
+`NodeTyping` event) is present, and slice 1's words otherwise. The hub clears a machine's report at each new link, and the node says its
+last report again on each new link that agreed (a resumed one too), so a machine whose node no longer says it shows none. The cap of
+16 is kept. The window keeps the same report per machine (`apps/web/src/net/machineTyping.ts`, `view.ts`). It shows the report on the
+machine's Machines row and in the bar's "Never ask" sheet, as "This machine reports: …", or, while the machine is offline, as "Last
+known, as of <last heard>: …" (the report held until then, since the machine says each change).

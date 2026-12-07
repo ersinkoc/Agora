@@ -906,6 +906,15 @@ typing-never-again = To be asked each time again, run there:
 typing-never-status = To see how it is set now:
 typing-never-team = If a device on { $machine } is limited to some projects, the machine refuses this and keeps asking.
 typing-never-close = Close
+# ADR-0041 Amendment C (t-3922): how a machine reports it gates typing into its agents. $state is one of the machine-typing-* lines below.
+machine-typing-reported = This machine reports: { $state }
+machine-typing-last-known = Last known, as of { $when }: { $state }
+machine-typing-last-known-undated = Last known: { $state }
+machine-typing-asks = typing into its agents asks for your OK each time
+machine-typing-free = typing into its agents never asks for your OK
+machine-typing-team = typing into its agents asks each time, because a device on it is limited to some projects
+machine-typing-unread = everything asks for your OK, because its policy cannot be read
+machine-typing-unread-line = everything asks for your OK, because a line in its policy cannot be read
 audit-title = Activity
 audit-intro = Who did what in your Agora, newest first. Only the owner sees this.
 audit-person = Person

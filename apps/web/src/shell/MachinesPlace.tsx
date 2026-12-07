@@ -4,6 +4,7 @@
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { MachineGauges } from '../components/MachineGauges';
+import { MachineTypingLine } from '../components/MachineTyping';
 import { MachineFacts, MachineName, OsTile } from '../components/machineFacts';
 import { StateMark } from '../components/StateBadge';
 import { EmptyState, Pill } from '../components/kit';
@@ -34,6 +35,7 @@ function MachineRow({ m, agents, now, open, current }: { m: MachineModel; agents
           {!m.online && <Pill tone="plain">{t('shell-machine-offline')}</Pill>}
         </div>
         <div className="text-xs text-muted"><MachineFacts m={m} now={now} /></div>
+        <MachineTypingLine typing={m.typing} online={m.online} lastSeenMs={m.lastSeenMs} now={now} />
         <MachineGauges figures={m.machine} online={m.online} now={now} />
         <a className="kit-btn kit-btn--sm self-start" href={`#/machines/${encodeURIComponent(m.id)}`}><Icon name="settings" className="size-3.5" />{t('shell-machine-manage')}</a>
       </div>

@@ -1,5 +1,6 @@
 import { createContext } from 'react';
 import type { GrantAsk } from '../net/grant';
+import type { MachineTyping } from '../net/machineTyping';
 import type { ListedGrant } from './typingGrant';
 
 /** t-3728: give the machine `node` the owner's OK for `ask` (sign it with this device's key and send it). Absent when this window
@@ -21,3 +22,8 @@ export interface TypingGrants {
   mine?: ReadonlySet<string>;
 }
 export const TypingGrantsContext = createContext<TypingGrants | undefined>(undefined);
+
+/** ADR-0041 Amendment C (t-3922): what each machine last reported of how it gates typing, by machine id, with whether it is online and
+ *  when it was last heard (for "last known"). A machine that has not reported is absent. Words only: the bar's asking never follows it. */
+export interface MachineTypingSeen { typing: MachineTyping; online: boolean; lastSeenMs: number }
+export const MachineTypingContext = createContext<ReadonlyMap<string, MachineTypingSeen>>(new Map());

@@ -21,7 +21,9 @@ supplements under "Decided 2026-12-06" below (ADR-0086 Amendment E's and ADR-011
   the mode only. The window only shows it and never changes it or skips asking because of it. Options: yes; a `NodeOnline` field 13
   plus a change event (two places for one fact); or no row (the window keeps slice 1's words, which say what to run but not what the
   machine is set to). agora-ac read it and its three points are written in (0fb6ea3a9). Recommendation: yes. **Accepted
-  (item 5);** its schema step lands after 0.3.59 and unblocks the Machines row of Amendment B's A2.
+  (item 5);** its schema step lands after 0.3.59 and unblocks the Machines row of Amendment B's A2. Decision 5 as built (t-3922), decided by agora-ac under the standing approval: the window shows
+  the row when `NodeSnapshot.typing` is present, not by the capability (the published list is full at 16, and the cap is kept). The
+  hub clears the report at each new link until the node says it again.
 - [ADR-0156](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md) slice 3, t-3205 S11 (agent-193, D1
   of [the S11 plan](../reviews/2026-12-06-t3205-checkpoint-transfer-plan.md); agent-191 accepted D2 to D4): how the hub carries the
   leader's hand-on of a shared-board task to the target's machine, which checks the owner's grant itself. Options: (a) a new
