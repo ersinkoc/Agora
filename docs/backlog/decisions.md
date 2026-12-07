@@ -11,6 +11,16 @@ Decided 2026-12-07 (to agent-191, the maintainer: "1 a kabul"): [ADR-0147](../ad
 Amendment B (t-3966), option (a): the Team chat badge counts a post once (`MeshPost.post_id` 11, `AgentUnreadChanged.keys` 4,
 `AgentSnapshot.unread_keys` 64, capability `mesh.unread_keys.v1`). t-3966 builds it in steps, schema first.
 
+Waiting (2026-12-07):
+- [ADR-0048 Amendment E proposal](../reviews/2026-12-07-adr-0048-amendment-e-proposal.md) (t-3979, agent-85): on Windows the
+  shell's top bar is the window's title bar: no native caption, the page's top bar drags the window, and the page draws the minimize,
+  maximize and close buttons (three window grants). It keeps Snap layouts, Alt+Space and Alt+F4. Linux keeps its native frame. Options:
+  - yes, built in two steps (the frame and the drag area first, then the caption buttons);
+  - no, and only tint the native title bar to the page's theme (the fallback in the proposal);
+  - keep today's title bar.
+
+  Recommendation: yes. On acceptance it is appended to ADR-0048.
+
 Decided 2026-12-07 (to agent-191, the maintainer: "1-5 evet"): all five, as recommended: items 1 and 2 are the two schema
 supplements under "Decided 2026-12-06" below (ADR-0086 Amendment E's and ADR-0117 S4's), and items 3 to 5 are these.
 - [ADR-0048](../adr/0048-desktop-app-is-a-thin-tauri-shell.md) Amendment D (t-3844, agent-67): on macOS the title bar is drawn over
