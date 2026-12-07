@@ -187,8 +187,11 @@ signing (`shipped_manifests.rs`'s `the_detection_rule_list_replays_every_shipped
 release's manifest, `apply_for_replay`, reads every captured screen as it expects). S3c (t-3678): `agora update` keeps the
 release's list through `rule_updates::keep`, only under the node's own policy (off: nothing is fetched or written), after an update
 and, once a day, on the newest release; `agora hub releases add` keeps it beside the agent list (a clean 404 is no list, one that
-does not open refuses the release, `update.signature` with `rules_list`). Left: S3b, signing in the release workflow; the threat
-model's T6 row; S4, the hub's offer (its schema step).
+does not open refuses the release, `update.signature` with `rules_list`). S3b (t-3678): the release workflow's "Detection rules"
+step runs `scripts/build-rules-list.sh` (version and expiry as the agent list's; the replay must pass or no list is left), then
+signs it with `ssh-keygen -Y sign -n agora-detection-rules` and publishes `agora-detection-rules.json` and `.sig` beside the
+manifest; without the signing key the list is removed and not published. The threat model's T6 row covers the list. Left: S4, the
+hub's offer (its schema step).
 
 Decision 6 was written before [ADR-0142](0142-installing-an-agent-from-the-window-protocol.md) Amendment B. Decision 6 opens the rule
 list with `registry::open_signed` (raw Ed25519) under a key the owner places in `<AGORA_HOME>/rules-root-key`, and the node fetches it

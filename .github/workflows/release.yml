@@ -186,6 +186,12 @@ jobs:
           published=$(( $(date +%s) * 1000 ))
           echo "PUBLISHED_MS=$published" >> "$GITHUB_ENV"
           scripts/build-agent-list.sh "$published" "$(( published + 180 * 24 * 60 * 60 * 1000 ))" dist/agora-agent-list.json
+      # ADR-0117 Amendment A: the signed detection-rule list (scripts/build-rules-list.sh, from the built-in manifests' rule sections),
+      # the same version and lifetime as the agent list. The script replays every shipped fixture against the list's rules and removes
+      # the list unless the replay passes, so the release stops here and nothing is signed.
+      - name: Detection rules
+        run: |
+          scripts/build-rules-list.sh "$PUBLISHED_MS" "$(( PUBLISHED_MS + 180 * 24 * 60 * 60 * 1000 ))" dist/agora-detection-rules.json
       - name: Manifest
         env:
           TAG: ${{ github.ref_name }}
@@ -194,18 +200,23 @@ jobs:
         env:
           KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
-          # Without the key the agent list is not published at all: a node takes a list only with its signature, and a release never
-          # ships one without it.
-          [ -n "$KEY" ] || { echo "no RELEASE_SIGNING_KEY: publishing checksums only"; rm -f dist/agora-agent-list.json; exit 0; }
+          # Without the key neither list is published at all: a node takes a list only with its signature, and a release never ships
+          # one without it.
+          if [ -z "$KEY" ]; then
+            echo "no RELEASE_SIGNING_KEY: publishing checksums only"
+            rm -f dist/agora-agent-list.json dist/agora-detection-rules.json
+            exit 0
+          fi
           umask 077; printf '%s\n' "$KEY" > key
           for f in dist/agora-*; do
-            case "$f" in *.sha256|*.sig|*/agora-manifest.json|*/agora-agent-list.json) continue;; esac
+            case "$f" in *.sha256|*.sig|*/agora-manifest.json|*/agora-agent-list.json|*/agora-detection-rules.json) continue;; esac
             ssh-keygen -Y sign -f key -n file "$f"
           done
-          # The manifest and the agent list each under its own namespace, so no signature passes for another's. The step runs under
-          # `bash -e`: a signature that is not made fails the release, never publishing a manifest or a list without one.
+          # The manifest and each list under its own namespace, so no signature passes for another's. The step runs under `bash -e`:
+          # a signature that is not made fails the release, never publishing a manifest or a list without one.
           ssh-keygen -Y sign -f key -n agora-release-manifest dist/agora-manifest.json
           ssh-keygen -Y sign -f key -n agora-agent-list dist/agora-agent-list.json
+          ssh-keygen -Y sign -f key -n agora-detection-rules dist/agora-detection-rules.json
           rm -f key
       - name: Publish
         env:
