@@ -131,6 +131,18 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   then **⋯** with the rest: History; Split right, Split down, Maximize, Take out of the tabs; Copy agent name, Mute this agent's
   sounds; Reopen closed tab (`Ctrl Shift T`), Close pane (`Ctrl W`; not in the danger colour, since its agent keeps running). Every
   icon button has its name as a tooltip.
+- **The views switch what this pane shows**: the four buttons are one segmented control (`aria-pressed` on the one shown). Seeing a
+  view beside the pane is Split right or Split down, which open the same agent in a new pane.
+- **What today's agent row holds goes here** (it is the second toolbar the strip replaces):
+  - the machine › folder › branch crumbs and the chips (model, runs inside, no-ask…) stay visible in one slim info row under the strip:
+    24 px, muted, one line, cut from the end ("which machine, which branch" is the question asked most);
+  - the state badge becomes the tab's state dot, with the state's word in the tab's tooltip;
+  - the typing-grant chip stays in the strip, right after the tabs and before the tools: a security fact is never hidden in ⋯;
+  - A−/A+ and the terminal settings go into ⋯ under a "Terminal" heading, shown in the Terminal view only;
+  - Close agent… is the last row of ⋯, in the danger colour.
+- The ⋯ rows use the key registry's commands where they exist, so their keys show: `layout.move-out` (Take out of the tabs),
+  `agent.mute-sounds`, `layout.reopen` (`Ctrl Shift T`), `layout.split-right`, `layout.split-down`, `layout.maximize`,
+  `layout.close-pane`. Copy agent name is the only new action.
 
 ## Phone
 
