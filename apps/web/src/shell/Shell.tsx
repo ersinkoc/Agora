@@ -1,0 +1,70 @@
+// The window shell (t-3703): the top bar (search and Lock), the icon bar of places, the place's second area and its main area.
+// Everything comes in as props; the shell keeps no state of its own beyond what nav.ts remembers.
+import type { ReactNode } from 'react';
+import { t } from '../i18n';
+import { Icon } from '../components/Icon';
+import { badgeText } from '../components/rail';
+import type { Place, PlaceProps } from './place';
+import { useBarVariant } from './nav';
+import './shell.css';
+
+// `start`, `end`: the header's mark and its search field, and Lock; `status`: the window's own notes for the status line (an error,
+// the public link, plugins), after the shell's live facts.
+// `side`: whether the second area shows; clicking the current place's icon again (or Ctrl B) folds it (`onSide`).
+export function Shell({ places, props, start, end, status, side = true, onSide }: { places: readonly Place[]; props: PlaceProps; start: ReactNode; end: ReactNode; status?: ReactNode; side?: boolean; onSide?: (open: boolean) => void }) {
+  const variant = useBarVariant();
+  // Every place's badge, a hook's in the same order on every render (the list of places is fixed).
+  const counts = new Map(places.map((p) => [p.id, (p.useCount ? p.useCount(props.state) : p.count?.(props.state)) ?? 0]));
+  const place = places.find((p) => p.id === props.nav.place) ?? places[0];
+  if (!place) return null;
+  const { Main } = place;
+  const Second = side ? place.Second : undefined;
+  const item = props.nav.item !== undefined ? place.itemLabel?.(props.state, props.nav.item) : undefined;
+  const online = props.state.machines.filter((m) => m.online).length;
+  const usage = places.find((p) => p.id === 'usage');
+  const warnings = usage?.tone === 'warn' ? counts.get('usage') ?? 0 : 0;
+  const button = (p: Place) => {
+    const n = counts.get(p.id) ?? 0;
+    const name = t(p.labelKey);
+    const here = p.id === place.id;
+    if (p.href) return (
+      <a key={p.id} href={p.href} className={`shell-place${p.foot ? ' shell-place--foot' : ''}`} aria-label={name} title={name}>
+        <Icon name={p.icon} className="size-5" />
+        <em aria-hidden>{name}</em>
+      </a>
+    );
+    return (
+      <button key={p.id} type="button" className={`shell-place${p.foot ? ' shell-place--foot' : ''}`} aria-current={here ? 'page' : undefined}
+        aria-label={n > 0 ? `${name}, ${n}` : name} title={name} aria-expanded={here && place.Second ? side : undefined}
+        onClick={() => { if (here && place.Second && onSide) onSide(!side); else { props.nav.go(p.id); if (!side) onSide?.(true); } }}>
+        <Icon name={p.icon} className="size-5" />
+        <em aria-hidden>{name}</em>
+        {n > 0 && <span key={n} aria-hidden className={`shell-badge${p.tone === 'needs' ? ' shell-badge--needs' : ''}${p.tone === 'warn' ? ' shell-badge--warn' : ''}`}>{p.tone === 'warn' ? '!' : badgeText(n)}</span>}
+      </button>
+    );
+  };
+  return (
+    <div className="shell" data-bar={variant}>
+      <header className="shell-top">
+        {start}
+        <nav className="shell-crumb" aria-label={t('shell-crumb')}>
+          {item ? <button type="button" onClick={() => props.nav.go(place.id)}>{t(place.labelKey)}</button> : <span aria-current="location">{t(place.labelKey)}</span>}
+          {item && <><Icon name="chevron" className="size-3.5 text-muted rtl:-scale-x-100" /><span className="truncate" aria-current="location">{item}</span></>}
+        </nav>
+        {end}
+      </header>
+      <nav className="shell-bar" aria-label={t('shell-places')}>
+        {places.filter((p) => !p.foot).map(button)}
+        <span className="shell-bar__gap" />
+        {places.filter((p) => p.foot).map(button)}
+      </nav>
+      {Second && <aside key={place.id} className="shell-side" aria-label={t(place.labelKey)}><Second {...props} /></aside>}
+      <main data-place={place.id} className={`shell-main${Second ? '' : ' shell-main--wide'}`} aria-label={t(place.labelKey)}><Main key={place.id} {...props} /></main>
+      <footer className="shell-status" data-region="status-line" aria-label={t('console-activity')}>
+        <button type="button" onClick={() => props.nav.go('machines')}><span aria-hidden className={`shell-dot ${props.state.link === 'live' && online > 0 ? 'shell-dot--on' : ''}`} />{online === props.state.machines.length ? t('machines-online', { count: online }) : t('shell-machines-online-of', { online, count: props.state.machines.length })}</button>
+        {warnings > 0 && <button type="button" className="shell-status__warn" onClick={() => props.nav.go('usage')}><Icon name="warn" className="size-3.5" />{t('shell-plan-warnings', { count: warnings })}</button>}
+        {status}
+      </footer>
+    </div>
+  );
+}

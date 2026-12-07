@@ -66,10 +66,14 @@ export interface QueuedDialog {
 }
 const NO_DIALOGS: readonly QueuedDialog[] = [];
 
-export function AttentionLayer({ items, stale = false, phone = false, before = NO_DIALOGS, after, onResolve, onReview }: {
+export function AttentionLayer({ items, stale = false, phone = false, quiet = false, before = NO_DIALOGS, after, onResolve, onReview }: {
   items: readonly AttentionItem[];
   stale?: boolean;
   phone?: boolean;
+  // The window shell (t-3703, ADR-0024 Amendment A): a request has one home there (Home's card and the Needs you place), so this layer opens
+  // no card and shows no banner for it. Requests to join and the address card still open here; the tab title, the app badge and a
+  // background notification still count.
+  quiet?: boolean;
   // Floating requests to join precede attention; confirming the address follows it. The open card always keeps its place.
   before?: readonly QueuedDialog[];
   after?: QueuedDialog;
@@ -90,7 +94,7 @@ export function AttentionLayer({ items, stale = false, phone = false, before = N
   const external = useMemo(() => after ? [...before, after] : before, [before, after]);
   const externalKeys = useMemo(() => new Set(external.map((d) => d.key)), [external]);
   const candidates = useMemo(() => items.filter((i) => modalKind(i) && !later.has(i.key) && !externalKeys.has(i.key)), [items, later, externalKeys]);
-  const modalOn = mode === 'modal' && !phone;
+  const modalOn = mode === 'modal' && !phone && !quiet;
   const other = external.find((d) => d.key === openKey && !later.has(d.key));
   const open = modalOn && !other && !reviewing ? candidates.find((i) => i.key === openKey) : undefined;
   const active = !!other || !!open || !!reviewing;
@@ -201,7 +205,7 @@ export function AttentionLayer({ items, stale = false, phone = false, before = N
     }
     return result;
   } : undefined;
-  const showBanner = !phone && mode !== 'off' && !active && !listShown && (mode === 'banner' ? items.length > 0 : queued > 0);
+  const showBanner = !phone && !quiet && mode !== 'off' && !active && !listShown && (mode === 'banner' ? items.length > 0 : queued > 0);
   return (
     <>
       {showBanner && (

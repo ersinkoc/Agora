@@ -9,7 +9,7 @@ import { approvalName } from './net/approvalText';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
 import { ContextMenuHost } from './layout/ContextMenu';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
-import { demoAccounts, demoAgents, demoApprovals, demoMessages, demoLastReply, demoList, demoMachines, demoPreviewActions, demoPreviewState, demoProjects, demoQuota, demoSessions } from './fixtures';
+import { demoAccounts, demoAgents, demoApprovals, demoBoards, demoMessages, demoLastReply, demoList, demoMachines, demoPreviewActions, demoPreviewState, demoProjects, demoQuota, demoSessions } from './fixtures';
 import { QuotaProvider } from './components/Quota';
 import { DefaultLoginAccess, type LoginMachine } from './components/DefaultLogins';
 import { demoDiff, demoFiles } from './demoWorkspace';
@@ -105,13 +105,14 @@ import { rememberStarted } from './components/launchMemory';
 import { PhoneAgent, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview, PhoneTheme, usePhone } from './phone/Phone';
 import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, phoneScreen } from './phone/nav';
 import { AttentionLayer } from './components/AttentionLayer';
+import { useShellOn } from './shell/nav';
 import { AgentAlerts } from './components/AgentAlerts';
 import { canPlaySounds, unlockSounds } from './components/chime';
 import { soundPrefs } from './net/sounds';
 import { useOnScreen } from './net/onScreen';
 import { AnswerHoldsProvider } from './components/useAnswerGuard';
 import { attentionList } from './net/fleet';
-import { requestPanel, requestProject, requestTool } from './layout/requests';
+import { requestPanel, requestPlace, requestProject, requestTool } from './layout/requests';
 import { TOOL_PANELS } from './net/paneTools';
 import { GLOBAL_PANEL_COMMANDS, panelAvailable } from './layout/panels';
 import { decodeHash, isMachinesHash, isSettingsHash, machineOfHash, settingsSectionOf, paletteExtras, projectsOf } from './net/paletteExtras';
@@ -163,6 +164,10 @@ export function App() {
   const [hash, go] = useHash();
   // ADR-0067 rung 2: a phone gets one column (the list, then one agent); a tablet and a desktop keep the window.
   const phone = usePhone();
+  // Under the shell a request has one home (ADR-0024 Amendment A): Home's card, the Needs you place and its count; no card over the window.
+  const shellOn = useShellOn();
+  // The shell is drawn only by the window (Console) on a larger screen: pages without it (This device, My machines, …) keep every surface.
+  const shellDrawn = shellOn && !phone;
   const [palette, setPalette] = useState(false);
   // Plugins loaded from a local file, for development (ADR-0114): the palette opens the list, the loading and the install screen.
   const [pluginsOpen, setPluginsOpen] = useState(false);
@@ -817,7 +822,8 @@ export function App() {
     });
     return () => { current = false; };
   }, [anchorWorkspaceKeys]);
-  const boardList = useMemo(() => { void agentNames; return live ? boards(live, anchorWorkspaces) : []; }, [live, agentNames, anchorWorkspaces]);
+  // The development page and #/demo show sample boards (t-3703); a hub's window shows only its own.
+  const boardList = useMemo(() => { void agentNames; return live ? boards(live, anchorWorkspaces) : hub || !shellOn ? [] : demoBoards; }, [live, hub, shellOn, agentNames, anchorWorkspaces]);
   // ADR-0130 Amendment A: the accepted-task notices of each Review-enabled project, read by the owner's window alone (net/notices.ts), shown
   // as rows in Team chat; the owner chooses each project's channel on its board card.
   const noticesOwner = !!api && role === 'owner';
@@ -1072,14 +1078,23 @@ export function App() {
   // the attention dialog, a switch's card) is held on every other; an answer that went is forgotten when its request leaves this list.
   const heldIds = useMemo(() => approvalsNow.map((x) => x.id), [approvalsNow]);
   const reviewAttention = useCallback((it: (typeof attention)[number]) => {
-    const agent = it.kind === 'pair' ? undefined : it.agent;
-    if (agent) { open(agent.id); return; }
     // My machines shows every request to join in full: reviewing one there brings its card into view instead of leaving the page.
     const card = it.kind === 'pair' && isMachinesHash(hash) ? document.getElementById(`pair-request-${it.card.id}`)?.closest<HTMLElement>('section') : undefined;
     if (card) { card.scrollIntoView?.({ block: 'center' }); card.focus({ preventScroll: true }); return; }
+    // t-3703: under the shell a request's one home is the Needs you place, with the request chosen there; an agent that waits opens in
+    // Agents, and a request to join goes to Home, where the window for new machines is.
+    if (shellDrawn) {
+      if (!['', '#/', '#/demo'].includes(hash)) go('#/');
+      if (it.kind === 'approval') requestPlace('needs', it.approval.id);
+      else if (it.kind === 'agent') requestPlace('agents', it.agent.id);
+      else requestPlace('home');
+      return;
+    }
+    const agent = it.kind === 'pair' ? undefined : it.agent;
+    if (agent) { open(agent.id); return; }
     go('#/');
     if (!phone) requestPanel('fleet');
-  }, [go, open, phone, hash]);
+  }, [go, open, phone, hash, shellDrawn]);
   // The theme editor is a panel of the window: from any other page, back to the window first.
   // A phone has no panels: there the editor is a screen of its own (ADR-0067 rung 2).
   const editTheme = useCallback(() => { if (phone) { go('#/theme'); return; } if (!['', '#/', '#/demo'].includes(hash)) go('#/'); requestPanel('theme'); }, [go, hash, phone]);
@@ -1106,13 +1121,13 @@ export function App() {
   useEffect(() => () => { if (pairingFocusTimer.current !== undefined) window.clearTimeout(pairingFocusTimer.current); }, []);
   const showPairing = useCallback(() => {
     go('#/');
-    if (!phone) requestPanel('fleet');
+    if (shellDrawn) requestPlace('home'); else if (!phone) requestPanel('fleet');
     if (pairingFocusTimer.current !== undefined) window.clearTimeout(pairingFocusTimer.current);
     pairingFocusTimer.current = window.setTimeout(() => {
       pairingFocusTimer.current = undefined;
       document.querySelector<HTMLElement>('.pair-window button:not(:disabled)')?.focus();
     }, 50);
-  }, [go, phone]);
+  }, [go, phone, shellDrawn]);
   // Back to the window (the panes live there); from the window itself (the demo included) nothing moves.
   const toWindow = useCallback(() => { if (!['', '#/', '#/demo'].includes(hash)) go('#/'); }, [hash, go]);
   // The palette's searchable objects beside the commands: machines and projects by name (paletteExtras), and its three actions, which are
@@ -1124,7 +1139,7 @@ export function App() {
   useCommands({
     'palette.open': { run: () => setPalette((p) => !p) },
     'attention.next': { run: next },
-    'go.home': { run: () => { go('#/'); if (!phone) requestPanel('fleet'); } },
+    'go.home': { run: () => { go('#/'); if (shellDrawn) requestPlace('home'); else if (!phone) requestPanel('fleet'); } },
     'agent.start': hub && changes ? { run: () => { toWindow(); openStart(); } } : false,
     // ADR-0096: "Start Helper" with the default ready agent (Settings → Helper); without a usable preset it is not offered.
     'helper.start': hub && changes && helperPreset ? { run: () => { toWindow(); openReady(helperPreset); }, label: t('palette-start-ready', { name: readyName(helperPreset) }) } : false,
@@ -1303,7 +1318,7 @@ export function App() {
         ? <PhoneHome agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} approvals={approvalsNow} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
           link={hub ? link : 'live'} onRetry={api ? api.retry : undefined} onOpen={open} onCommand={() => setPalette(true)} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
           onStart={hub && api && live && changes ? () => openStart() : (!hub && import.meta.env.DEV ? () => openStart() : undefined)} />
-        : <Console agents={agents} machines={live ? machines(live) : []} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
+        : <Console shell={shellOn} agents={agents} machines={live ? machines(live) : hub || !shellOn ? [] : demoMachines} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
           approvals={live ? approvalList(live) : hub ? [] : demoApprovals} messages={live ? recentMessages(live) : hub ? [] : demoMessages} boards={boardList} locations={locations} terminalFor={terminalFor} chatOf={hub && api ? chatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
           onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={notice ? t(notice) : undefined} link={hub ? link : 'live'} onRetry={api ? api.retry : undefined}
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
@@ -1313,7 +1328,7 @@ export function App() {
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />
-      <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} onResolve={answerRequest} onReview={reviewAttention}
+      <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} quiet={shellDrawn && showsHome} onResolve={answerRequest} onReview={reviewAttention}
         before={floatingPairs.map((request) => ({ key: `pair:${request.id}`, render: (more, done) => <PairRequest request={request} offline={pairing.ui?.offline} moreWaiting={more} onLater={() => done()}
           onAnswer={async (approve, replace) => { const result = await pairing.ui!.onAnswer(request, approve, replace); if (result === 'ok') done(true); return result; }} /> }))}
         after={recordOwner && changes && !waiting[0] && !shownSignIn && recordToConfirm ? { key: `address:${recordDraftKey}`, render: (more, done) => <HubRecordCard draft={recordToConfirm} current={recordInForce ?? undefined} moreWaiting={more}

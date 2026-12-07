@@ -145,6 +145,9 @@ ADR-0024 amendment, drafted after the maintainer has seen the mockup.
 
 1. **Needs you is everywhere at once** (Home, the rail, the agent list, the status line, the phone's list and dock): see B,
    duplicates. Fix: one home (C), counts elsewhere; on the phone the dock only, with the list's section folded to a count.
+   Built in the shell (t-3703, agent-191's call, 2026-12-07): Home shows the first request and "N more in Needs you"; the window's
+   own card over everything and its corner banner are off under the shell (`AttentionLayer` `quiet`), while a request to join, the
+   address card, the tab title's count and a background notification stay. The old frame keeps both until it goes.
 2. **Plan limits reads as an engineering report** (`ProjectQuotaView.tsx`, shots `quota-view-*`, `project-quota-*`, 2026-12-06):
    uppercase section titles (line 31, against "section titles are sentence case"); **Little left** in red (`routeTone` → danger, while
    red means failed or destructive and the quota sign is amber with its triangle); agents shown by id (`laptop/agent-1`) instead of

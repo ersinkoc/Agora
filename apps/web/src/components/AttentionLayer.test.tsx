@@ -84,6 +84,12 @@ const typeInto = (tag: 'textarea' | 'input', cls = '') => {
   return el;
 };
 
+const queuedDialog = (key: string): QueuedDialog => ({
+  key, render: (more, done) => <section role="dialog" data-queued={key}><p>{key}</p><p>{more} waiting</p><button onClick={() => done()}>Put off {key}</button></section>,
+});
+const dialogs = () => document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+const queuedCard = (key: string) => document.querySelector(`[data-queued="${key}"]`);
+
 describe('the card opens for a plain request', () => {
   it('shows who asks and the whole ask, in the words of the window', async () => {
     mount(list(ask('r1')));
@@ -109,6 +115,33 @@ describe('the card opens for a plain request', () => {
     await wait(1000);
     expect(card()).toBeNull();
     expect(banner()).toBeNull();
+  });
+});
+
+// t-3703, ADR-0024 Amendment A: under the window shell a request has one home (Home's card, the Needs you place and its count), so the layer
+// draws nothing over the window for it, in either mode, in front or behind a field. A request to join still opens its own card.
+describe('under the shell a request opens no card and no banner', () => {
+  it('stays quiet with requests waiting, as a card would open or as a banner', async () => {
+    const typing = typeInto('textarea', 'xterm-helper-textarea');
+    mount(list(ask('r1'), ask('r2', { action: 'Run tests' })), { quiet: true });
+    await wait(3000);
+    expect(card()).toBeNull();
+    expect(banner()).toBeNull();
+    act(() => typing.blur());
+    await wait(TYPING_QUIET_MS + 1000);
+    expect(card()).toBeNull();
+    act(() => attentionPrefs.setMode('banner'));
+    await wait(1000);
+    expect(card()).toBeNull();
+    expect(banner()).toBeNull();
+    expect(dialogs()).toHaveLength(0);
+    expect(document.title).toContain('2');
+  });
+  it('still opens a request to join, which has no other home', async () => {
+    mount(list(ask('r1')), { quiet: true, before: [queuedDialog('pair:p1')] });
+    await wait(0);
+    expect(queuedCard('pair:p1')).not.toBeNull();
+    expect(card()).toBeNull();
   });
 });
 
@@ -699,11 +732,6 @@ describe('the setting for names', () => {
   });
 });
 
-const queuedDialog = (key: string): QueuedDialog => ({
-  key, render: (more, done) => <section role="dialog" data-queued={key}><p>{key}</p><p>{more} waiting</p><button onClick={() => done()}>Put off {key}</button></section>,
-});
-const dialogs = () => document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
-const queuedCard = (key: string) => document.querySelector(`[data-queued="${key}"]`);
 
 describe('one slot for join, attention and address cards (macOS F2)', () => {
   it('deduplicates joins and opens all of them, then attention, then the address, without stacking', async () => {

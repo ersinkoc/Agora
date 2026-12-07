@@ -6,6 +6,36 @@
 ![Full size](screens/window-full-dark.png)
 ![Start an agent](screens/start-redesign-agent-dark.png)
 
+## The window shell (t-3703, ADR-0024 Amendment A)
+
+The window's new frame (t-3703 S2; mockup: [mockups/2026-12-shell](mockups/2026-12-shell/index.html)). It replaces the left list,
+the right rail and the right panels; the panes, panels and dialogs inside it are the ones described below. For now it is opt-in:
+`agora.shell=on` in the browser's storage turns it on, and the old frame (the rest of this page) stays the default until the browser
+tests are ported and the default flips. A window narrower than 700 px keeps the phone's layout either way.
+
+- **Icon bar** (left, 76 px with labels, or icons only): Home, Needs you, Agents, Board, Team chat, Changes, Usage, Machines, Office, and
+  Settings at the foot. Each has its count as a badge (Needs you in the needs-you colour, with one pulse for a new request; Usage a "!"
+  for a plan at 80 % or more). Clicking the current place again, or Ctrl B, folds its second area.
+- **Second area** (288 px): what the place lists. Home: projects and machines. Needs you: each request, oldest deadline first, then
+  agents that wait without one. Agents: the agent list grouped by machine, project, kind or state, with Start. Board: the shared
+  boards with their open and doing counts. Team chat: all messages, then each agent. Changes: the projects with changes.
+- **Main area:** the place's view. Home is the fleet console with only the first request as a card and "N more in Needs you"; Needs you
+  shows the chosen request whole; Agents is the panes; Board is the chosen board's columns; Team chat, Changes and Office are today's
+  panels. Machines lists one machine per row (the hub's first, then a standby, then online before offline), its facts and gauges at
+  the start and its open projects, agents and terminals at the end, with Manage opening its page. Until their own slices land,
+  Usage shows today's Usage panel and Settings' icon opens today's Settings page (`#/device`).
+- **Top bar:** the mark (opens Home), where you are (place › item, each part but the last a link), the search and command field, the
+  connection only when it is not live, and Lock.
+- **Status bar:** live facts only, each opening its place ("2 of 3 machines online" → Machines, "N plans near their limits" → Usage),
+  then a failed forget, public reach, plugins and safe mode.
+- **One home for a request:** under the shell the attention card and banner (`AttentionLayer`) do not open; a request is Home's first
+  card, the Needs you place and its counts. A machine asking to join and the address card still open; the tab title, the app badge and
+  a notification in the background still count. Clicking that notification opens the Needs you place with the request chosen (an agent
+  that waits opens in Agents, a machine asking to join on Home), and the palette's Home goes to the Home place. A page that does not draw
+  the shell (This device, My machines, the audit log, the catalogs) keeps the card and the banner.
+- The window remembers the place, its item and the bar's form in this browser (`agora.shell.place`, `agora.shell.item`,
+  `agora.shell.bar`). Motion uses the motion tokens and stops under reduced motion; none runs in the terminal.
+
 ## Browsing folders
 
 ![Folder picker](screens/window-folder-picker-dark.png)
@@ -329,6 +359,7 @@ permanent section. Labels below use internal terms; the UI uses the vocabulary i
 
 ## Needs you, loudly
 
+(Under the window shell the card and the banner below do not open: see [The window shell](#the-window-shell-t-3703-adr-0024-amendment-a).)
 A blocked agent is never invisible. The Needs you tab, the fleet console, the status bar count, the tab title and (on a phone) the bar at the
 bottom always show it; nothing below can hide them. On top of that, **This device** chooses how loud the window is (kept in this browser
 only, default **A card over the window**): a card, a small banner only, or nothing extra.

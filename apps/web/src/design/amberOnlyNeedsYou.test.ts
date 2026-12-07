@@ -39,6 +39,10 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'components/Quota.tsx': { uses: 11, why: 'the quota warning sign (triangle and percentage)' },
   'components/UsagePanel.tsx': { uses: 1, why: 'a usage meter at 80 % or more: the quota warning sign family (the audit lists it under quota)' },
   'components/sessionChoice.ts': { uses: 2, why: 'the context meter at 80 % or more, the quota warning sign family' },
+  'shell/place.ts': { uses: 2, why: "a place badge's needs-you tone, in its type and its comment (t-3703)" },
+  'shell/places.tsx': { uses: 2, why: "Needs you's place: its badge tone and the bell of each waiting request (t-3703)" },
+  'shell/Shell.tsx': { uses: 1, why: "the icon bar draws a needs-you place's badge amber (t-3703)" },
+  'shell/shell.css': { uses: 9, why: "the Needs you badge and its one pulse for a new request, Usage's plan-near-its-limit mark and the status line's plan warning (the quota sign), a project's needs-you count and a waiting agent's dot (t-3703)" },
 };
 
 // Not amber: the rail's Needs you tab, whose id is the word `'needs'` too. Each file's count is exact, so a tone added beside a tab id fails
@@ -46,8 +50,12 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
 const TAB_ID: Record<string, { uses: number; why: string }> = {
   'components/rail.ts': { uses: 4, why: "the tab id: in the RailTab type, the tab's entry, the fallback tab and the tab order" },
   'components/Inspector.tsx': { uses: 3, why: 'the tab id: opening the Needs you tab and showing its list' },
-  'components/Console.tsx': { uses: 3, why: 'the tab id: the first tab, and Review and the status bar count opening it' },
+  'components/Console.tsx': { uses: 4, why: 'the tab id: the first tab, and Review and the status bar count opening it; the shell going to the Needs you place' },
+  'shell/nav.ts': { uses: 1, why: 'the place id: Needs you among the places this browser may remember (t-3703)' },
+  'shell/place.ts': { uses: 1, why: 'the place id: Needs you in the PlaceId type (t-3703)' },
+  'shell/places.tsx': { uses: 7, why: "the place id and the side panel's Needs you view it draws: its entry, a request chosen in it, Home's Review and its 'more in Needs you' going there, and the view's tab (t-3703)" },
   'layout/builtinPanels.tsx': { uses: 1, why: 'the tab id: the Needs you panel (approvals) draws that tab of the side panel' },
+  'App.tsx': { uses: 1, why: "the place id: a notification's click asks the shell for the Needs you place (t-3703)" },
 };
 
 const SRC = 'src';

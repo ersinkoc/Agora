@@ -4111,3 +4111,57 @@ agent-unread-open = Show them in Team chat
 team-chat-for = Messages to { $name }
 team-chat-for-all = All messages
 team-chat-for-none = No message to { $name } among the ones this window holds.
+
+# t-3703: the window shell: an icon bar of places, a second area, the main area (docs/ux/mockups/2026-12-shell).
+shell-places = Places
+shell-place-agents = Agents
+shell-place-board = Board
+shell-place-office = Office
+shell-group-machines = Machines
+shell-group-projects = Projects
+shell-group-agents = Agents
+shell-group-states = States
+shell-group-label = Show agents by
+shell-projects = Projects
+shell-machines = Machines
+shell-project-line =
+    { $count ->
+        [one] { $count } agent · { $machines }
+       *[other] { $count } agents · { $machines }
+    }
+shell-machine-offline = offline
+shell-all-projects = All projects
+shell-crumb = Where you are
+shell-plan-warnings =
+    { $count ->
+        [one] { $count } plan near its limit
+       *[other] { $count } plans near their limits
+    }
+shell-place-machines = Machines
+shell-machine-hub = Hub
+shell-machine-standby = Standby
+shell-machine-machine = Machine
+shell-machine-manage = Manage
+shell-machine-projects = Open projects
+shell-machine-agents = Agents
+shell-machine-none = Nothing open
+shell-machine-terminals =
+    { $count ->
+        [one] { $count } terminal open
+       *[other] { $count } terminals open
+    }
+shell-machines-online-of =
+    { $count ->
+        [one] { $online } of { $count } machine online
+       *[other] { $online } of { $count } machines online
+    }
+shell-machines-empty = No machines yet
+shell-machines-empty-hint = A machine appears here once it has joined this Agora.
+shell-agents-empty = Pick an agent
+shell-agents-empty-hint = Choose one in the list to see its terminal or conversation here.
+shell-needs-more =
+    { $count ->
+        [one] { $count } more in Needs you
+       *[other] { $count } more in Needs you
+    }
+

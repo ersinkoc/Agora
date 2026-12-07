@@ -61,3 +61,19 @@ export function takeOfficeRequest(): boolean {
   return w;
 }
 export const subscribeOfficeRequests = (l: () => void) => { officeListeners.add(l); return () => { officeListeners.delete(l); }; };
+
+// t-3703: a place of the window shell asked for from outside it (a notification's click, the palette's Home): which place, and the item in
+// it (a request in Needs you, an agent in Agents). Only a window that draws the shell takes it.
+export interface PlaceRequest { place: string; item?: string }
+let pendingPlace: PlaceRequest | undefined;
+const placeListeners = new Set<() => void>();
+export function requestPlace(place: string, item?: string) {
+  pendingPlace = item === undefined ? { place } : { place, item };
+  placeListeners.forEach((l) => l());
+}
+export function takePlaceRequest(): PlaceRequest | undefined {
+  const p = pendingPlace;
+  pendingPlace = undefined;
+  return p;
+}
+export const subscribePlaceRequests = (l: () => void) => { placeListeners.add(l); return () => { placeListeners.delete(l); }; };

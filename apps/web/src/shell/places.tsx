@@ -1,0 +1,209 @@
+// The shell's places, in the icon bar's order (t-3703; docs/ux/mockups/2026-12-shell). Each main area reuses today's panel for its
+// subject: Home is the fleet console, Needs you / Board / Team chat / Changes the side panel's views, Agents the window's panes, Office
+// the map's 3D Office. Usage and Settings are agent-199's (places/usage, places/settings).
+import { useMemo, useState } from 'react';
+import { t } from '../i18n';
+import { Details } from '../components/Inspector';
+import { BoardColumns } from '../components/BoardView';
+import { Icon } from '../components/Icon';
+import { ListRow, SegmentedControl } from '../components/kit';
+import { needsAttention } from '../model';
+import { askKind } from '../components/ApprovalRequest';
+import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
+import type { GroupBy } from '../net/fleet';
+import { FleetConsole } from '../components/FleetConsole';
+import type { PanelState } from '../layout/panels';
+import { settingsPlace } from './places/settings';
+import { usagePlace } from './places/usage';
+import { machinesPlace } from './MachinesPlace';
+import type { Place, PlaceProps } from './place';
+import { setChatFocus, useChatFocus } from '../components/chatFocus';
+import { AgentAvatar } from '../components/kit';
+
+// What needs you: every request, and every agent that waits without one (the same count as the window's status line).
+export function needsCount(s: Pick<PanelState, 'approvals' | 'fleet'>): number {
+  const attention = needsAttention([...s.fleet]);
+  return attention.length + s.approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length;
+}
+
+const running = (s: PanelState) => s.fleet.filter((a) => !a.closed).length;
+const doing = (s: PanelState) => s.boards.reduce((n, b) => n + (b.writer ? 0 : b.tasks.filter((x) => x.status === 'claimed').length), 0);
+
+function SideTitle({ labelKey, children }: { labelKey: string; children?: React.ReactNode }) {
+  return <header className="shell-side__head"><h2>{t(labelKey)}</h2>{children}</header>;
+}
+
+function Group({ label, count }: { label: string; count?: React.ReactNode }) {
+  return <div className="shell-group"><span>{label}</span>{count !== undefined && <span className="shell-group__count">{count}</span>}</div>;
+}
+
+// The projects the fleet has agents in: name, agents, machines, and how many of them need you.
+function useProjects(state: PanelState) {
+  return useMemo(() => {
+    const m = new Map<string, { id: string; name: string; agents: number; machines: Set<string>; needs: number }>();
+    for (const a of state.fleet) {
+      if (a.closed || !a.projectId) continue;
+      const p = m.get(a.projectId) ?? { id: a.projectId, name: a.project || a.projectId, agents: 0, machines: new Set<string>(), needs: 0 };
+      p.agents++;
+      p.machines.add(a.machine);
+      if (a.state === 'needs-you') p.needs++;
+      m.set(a.projectId, p);
+    }
+    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [state.fleet]);
+}
+
+function HomeSecond({ state, nav }: PlaceProps) {
+  const projects = useProjects(state);
+  const online = state.machines.filter((m) => m.online).length;
+  return <>
+    <SideTitle labelKey="home-title" />
+    <div className="shell-list">
+      <Group label={t('shell-projects')} />
+      {projects.map((p) => <ListRow key={p.id} leading={<Icon name="folder" className="size-4 text-muted" />} onClick={() => nav.go('board', p.id)}
+        label={<span className="shell-two"><b>{p.name}</b><span>{t('shell-project-line', { count: p.agents, machines: [...p.machines].join(', ') })}</span></span>}
+        meta={p.needs > 0 ? <span className="shell-count shell-count--needs">{p.needs}</span> : undefined} />)}
+      <Group label={t('shell-machines')} count={`${online}/${state.machines.length}`} />
+      {state.machines.map((m) => <ListRow key={m.id} href={`#/machines/${encodeURIComponent(m.id)}`} leading={<span aria-hidden className={`shell-dot ${m.online ? 'shell-dot--on' : ''}`} />}
+        label={<span className="shell-two"><b>{m.name}</b><span>{m.online ? t('ide-status-agents', { count: state.fleet.filter((a) => !a.closed && a.machineId === m.id).length }) : t('shell-machine-offline')}</span></span>} />)}
+    </div>
+  </>;
+}
+
+// Home: the first request as a card with "N more in Needs you", then the agents (ADR-0024 Amendment A).
+const HomeMain = ({ state, actions, nav }: PlaceProps) => (
+  <div className="min-h-0 flex-1 overflow-y-auto">
+    <FleetConsole fleet={state.fleet} machines={state.machines} approvals={state.approvals} usage={state.usage} link={state.link} now={state.now} onOpen={actions.openFromHome} onStart={actions.start} onResolve={actions.resolve}
+      onReview={() => nav.go('needs')} onMore={() => nav.go('needs')} onRetry={actions.retry} pairing={actions.pairing} guest={state.guest} watching={state.watching} />
+  </div>
+);
+
+// The side panel's views as main areas, as their panes draw them.
+function DetailsMain({ tab, state, sources, actions }: PlaceProps & { tab: 'needs' | 'board' | 'messages' | 'changes' }) {
+  return <div className="shell-scroll">
+    <Details tab={tab} fleet={state.fleet} machines={state.machines} now={state.now} pairing={actions.pairing} attention={state.attention} approvals={state.approvals} notice={state.notice} changed={state.changed} boards={state.boards} messages={state.messages} usage={state.usage} projects={state.projects} onOpen={actions.openAgent}
+      onResolve={actions.resolve} stale={state.link !== 'live'} onReview={sources.loadDiff ? actions.review : undefined} onPane={sources.loadDiff ? (id) => actions.openTool('changes', id) : undefined} />
+  </div>;
+}
+
+// Needs you: the requests, the one that expires first on top.
+function NeedsSecond({ state, nav, actions }: PlaceProps) {
+  const list = [...state.approvals].sort((a, b) => a.expiresAtMs - b.expiresAtMs);
+  const waiting = state.attention.filter((a) => !state.approvals.some((x) => x.agentId === a.id));
+  return <>
+    <SideTitle labelKey="attention-title" />
+    <div className="shell-list">
+      {list.map((x) => <ListRow key={x.id} current={nav.item === x.id} onClick={() => nav.go('needs', x.id)} leading={<Icon name="bell" className="size-4 text-needs-you" />}
+        label={<span className="shell-two"><b>{x.agentName || x.machineName || x.action}</b><span>{t(`office-asks-${askKind(x)}`)}{x.machineName ? ` · ${x.machineName}` : ''}</span></span>} />)}
+      {waiting.map((a) => <ListRow key={a.id} onClick={() => actions.openAgent(a.id)} leading={<span aria-hidden className="shell-dot shell-dot--needs" />}
+        label={<span className="shell-two"><b>{a.name}</b><span>{a.machine}{a.project ? ` · ${a.project}` : ''}</span></span>} />)}
+    </div>
+  </>;
+}
+
+// The chosen request alone (its card answers it, as in the list); with none chosen, every request and every agent that waits.
+function NeedsMain(p: PlaceProps) {
+  const one = p.nav.item !== undefined ? p.state.approvals.find((x) => x.id === p.nav.item) : undefined;
+  if (!one) return <DetailsMain {...p} tab="needs" />;
+  return <DetailsMain {...p} state={{ ...p.state, approvals: [one], attention: [] }} actions={{ ...p.actions, pairing: undefined }} tab="needs" />;
+}
+
+// Team chat: everything, or the messages written to one agent (the same narrowing as an agent's unread chip, chatFocus.ts).
+const unread = (s: PanelState) => s.fleet.reduce((n, a) => n + (a.closed ? 0 : a.unreadMessages ?? 0), 0);
+function ChatSecond({ state, nav }: PlaceProps) {
+  const focus = useChatFocus();
+  const ids = new Set<string>();
+  for (const m of state.messages) { if (m.toId) ids.add(m.toId); for (const id of m.toIds ?? []) ids.add(id); }
+  const agents = state.fleet.filter((a) => ids.has(a.id) || (a.unreadMessages ?? 0) > 0);
+  const pick = (id?: string) => { setChatFocus(id); nav.go('chat', id); };
+  return <>
+    <SideTitle labelKey="ide-tab-messages" />
+    <div className="shell-list">
+      <ListRow current={!focus} onClick={() => pick(undefined)} leading={<Icon name="chat" className="size-4 text-muted" />} label={t('team-chat-for-all')} meta={<span className="shell-meta">{state.messages.length}</span>} />
+      {agents.map((a) => <ListRow key={a.id} current={focus === a.id} onClick={() => pick(a.id)} leading={<AgentAvatar accent={a.accent} kind={a.kind ?? ''} size="s" />}
+        label={<span className="shell-two"><b>{a.name}</b><span>{a.machine}{a.project ? ` · ${a.project}` : ''}</span></span>}
+        meta={(a.unreadMessages ?? 0) > 0 ? <span className="shell-count shell-count--plain">{a.unreadMessages}</span> : undefined} />)}
+    </div>
+  </>;
+}
+
+// Agents: one list, four groupings (the same preference Home's tiles follow).
+const GROUPS: { value: GroupBy; labelKey: string }[] = [
+  { value: 'machine', labelKey: 'shell-group-machines' }, { value: 'project', labelKey: 'shell-group-projects' },
+  { value: 'kind', labelKey: 'shell-group-agents' }, { value: 'state', labelKey: 'shell-group-states' },
+];
+function AgentsSecond({ host, actions }: PlaceProps) {
+  const by = useGroupBy();
+  return <>
+    <SideTitle labelKey="shell-place-agents">
+      {actions.start && <button type="button" className="kit-btn kit-btn--primary kit-btn--sm" onClick={() => actions.start?.()}><Icon name="plus" className="size-3.5" />{t('action-start-agent')}</button>}
+    </SideTitle>
+    <div className="shell-tabs"><SegmentedControl label={t('shell-group-label')} value={by} onChange={saveGroupBy} items={GROUPS.map((g) => ({ value: g.value, label: t(g.labelKey) }))} /></div>
+    <div className="shell-fill">{host.agentList(by)}</div>
+  </>;
+}
+const AgentsMain = ({ host }: PlaceProps) => <>{host.workspace()}</>;
+
+// Board: the projects with a board, how many tasks each has and how many are being done.
+function BoardSecond({ state, nav }: PlaceProps) {
+  const boards = state.boards.filter((b) => !b.writer);
+  return <>
+    <SideTitle labelKey="shell-place-board" />
+    <div className="shell-list">
+      <ListRow current={!nav.item} onClick={() => nav.go('board')} leading={<Icon name="board" className="size-4 text-muted" />} label={t('shell-all-projects')} />
+      {boards.map((b) => {
+        const open = b.tasks.filter((x) => x.status !== 'done');
+        const busy = b.tasks.filter((x) => x.status === 'claimed').length;
+        return <ListRow key={b.projectId} current={nav.item === b.projectId} onClick={() => nav.go('board', b.projectId)} leading={<Icon name="folder" className="size-4 text-muted" />}
+          label={<b>{b.project}</b>} meta={<span className="shell-meta">{open.length}{busy > 0 ? ` · ${busy}` : ''}</span>} />;
+      })}
+    </div>
+  </>;
+}
+// A chosen project shows its columns in the main area (a card's terminal opens in Agents); with none chosen, every project's board as the
+// side panel listed them.
+function BoardMain(p: PlaceProps) {
+  const board = p.nav.item ? p.state.boards.find((b) => b.projectId === p.nav.item && !b.writer) : undefined;
+  if (!board) return <DetailsMain {...p} tab="board" />;
+  return <div className="shell-scroll">
+    <h2 className="shell-main__title">{board.project}</h2>
+    <BoardColumns board={board} onNavigate={() => p.nav.go('agents')} />
+  </div>;
+}
+
+// Changes: the projects with folders that changed, and how many.
+function ChangesSecond({ state, nav }: PlaceProps) {
+  const by = new Map<string, { name: string; n: number }>();
+  for (const a of state.changed) { const k = a.projectId ?? ''; const e = by.get(k) ?? { name: a.project || t('fleet-no-project'), n: 0 }; e.n++; by.set(k, e); }
+  return <>
+    <SideTitle labelKey="ide-tab-changes" />
+    <div className="shell-list">
+      <ListRow current={!nav.item} onClick={() => nav.go('changes')} leading={<Icon name="diff" className="size-4 text-muted" />} label={t('shell-all-projects')} meta={<span className="shell-meta">{state.changed.length}</span>} />
+      {[...by.entries()].map(([id, e]) => <ListRow key={id} current={nav.item === id} onClick={() => nav.go('changes', id)} leading={<Icon name="folder" className="size-4 text-muted" />} label={<b>{e.name}</b>} meta={<span className="shell-meta">{e.n}</span>} />)}
+    </div>
+  </>;
+}
+function ChangesMain(p: PlaceProps) {
+  const changed = p.nav.item !== undefined ? p.state.changed.filter((a) => (a.projectId ?? '') === p.nav.item) : p.state.changed;
+  return <DetailsMain {...p} state={{ ...p.state, changed }} tab="changes" />;
+}
+
+// Office: the map's 3D Office in the main area (the map's own switch still offers the flat map).
+const MAP_VIEW_KEY = 'agora.map.view';
+function OfficeMain({ host }: PlaceProps) {
+  useState(() => { try { localStorage.setItem(MAP_VIEW_KEY, 'office'); } catch { /* the map's own default */ } return 0; });
+  return <>{host.panel('map')}</>;
+}
+
+export const PLACES: readonly Place[] = [
+  { id: 'home', icon: 'home', labelKey: 'home-title', Second: HomeSecond, Main: HomeMain },
+  { id: 'needs', icon: 'bell', labelKey: 'attention-title', count: needsCount, tone: 'needs', itemLabel: (s, id) => s.approvals.find((x) => x.id === id)?.agentName || undefined, Second: NeedsSecond, Main: NeedsMain },
+  { id: 'agents', icon: 'agents', labelKey: 'shell-place-agents', count: running, itemLabel: (s, id) => s.fleet.find((a) => a.id === id)?.name, Second: AgentsSecond, Main: AgentsMain },
+  { id: 'board', icon: 'board', labelKey: 'shell-place-board', count: doing, itemLabel: (s, id) => s.boards.find((b) => b.projectId === id)?.project, Second: BoardSecond, Main: BoardMain },
+  { id: 'chat', icon: 'chat', labelKey: 'ide-tab-messages', count: unread, itemLabel: (s, id) => s.fleet.find((a) => a.id === id)?.name, Second: ChatSecond, Main: (p) => <DetailsMain {...p} tab="messages" /> },
+  { id: 'changes', icon: 'diff', labelKey: 'ide-tab-changes', count: (s) => s.changed.length, Second: ChangesSecond, Main: ChangesMain },
+  usagePlace,
+  machinesPlace,
+  { id: 'office', icon: 'office', labelKey: 'shell-place-office', Main: OfficeMain },
+  settingsPlace,
+];

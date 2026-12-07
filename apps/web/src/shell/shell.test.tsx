@@ -1,0 +1,129 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { setLanguage, t } from '../i18n';
+import { demoAgents, demoApprovals, demoBoards, demoMachines } from '../fixtures';
+import type { PanelState } from '../layout/panels';
+import type { HostActions } from '../layout/builtinPanels';
+import type { MachineModel } from '../net/view';
+import { Icon, type IconName } from '../components/Icon';
+import { LUCIDE } from '../components/iconSet';
+import { loadBarVariant, loadPlace, parsePlace, savePlace } from './nav';
+import { PLACES, needsCount } from './places';
+import { machineOrder, machineRole } from './MachinesPlace';
+import { Shell } from './Shell';
+import type { PlaceProps } from './place';
+
+beforeEach(() => setLanguage('en'));
+
+const kv = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) }; };
+
+const state = (over: Partial<PanelState> = {}): PanelState => ({
+  fleet: demoAgents, machines: demoMachines as MachineModel[], approvals: demoApprovals, attention: [], changed: [], messages: [], boards: [], projects: [],
+  now: 0, link: 'live', ...over,
+});
+
+describe('the shell places', () => {
+  it('lists the places in the bar order, Settings at the foot', () => {
+    expect(PLACES.map((p) => p.id)).toEqual(['home', 'needs', 'agents', 'board', 'chat', 'changes', 'usage', 'machines', 'office', 'settings']);
+    expect(PLACES.filter((p) => p.foot).map((p) => p.id)).toEqual(['settings']);
+  });
+  it('names every place in English and Turkish', () => {
+    for (const lang of ['en', 'tr'] as const) {
+      setLanguage(lang);
+      for (const p of PLACES) expect(t(p.labelKey), `${lang} ${p.labelKey}`).not.toBe(p.labelKey);
+    }
+  });
+  it('counts what needs you once: an agent with a request is one thing, not two', () => {
+    const waiting = demoAgents.find((a) => a.id === demoApprovals[0]?.agentId);
+    expect(waiting).toBeDefined();
+    const s = state({ fleet: demoAgents.map((a) => (a.id === waiting?.id ? { ...a, state: 'needs-you' as const } : { ...a, state: 'working' as const })) });
+    expect(needsCount(s)).toBe(1);
+    expect(needsCount({ ...s, approvals: [] })).toBe(1);
+    expect(needsCount({ fleet: s.fleet.map((a) => ({ ...a, state: 'working' as const })), approvals: [] })).toBe(0);
+  });
+});
+
+describe('where the shell is', () => {
+  it('remembers the place and falls back to Home for anything else', () => {
+    const store = kv();
+    expect(loadPlace(store)).toBe('home');
+    savePlace('board', undefined, { ...store, removeItem: () => {} });
+    expect(loadPlace(store)).toBe('board');
+    store.setItem('agora.shell.place', 'nowhere');
+    expect(loadPlace(store)).toBe('home');
+    expect(parsePlace('machines')).toBe('machines');
+  });
+  it('draws the icon bar with labels unless icons only was chosen', () => {
+    expect(['labels', 'icons']).toContain(loadBarVariant(kv()));
+  });
+});
+
+describe('the Machines place', () => {
+  const m = (id: string, over: Partial<MachineModel> = {}): MachineModel => ({ id, name: id, os: 'linux', online: true, agentsRunning: 0, lastSeenMs: 0, ...over });
+  it('puts the hub first, then a standby, then online machines before offline ones, by name', () => {
+    const list = [m('zeta'), m('alpha', { online: false }), m('standby', { following: {} as MachineModel['following'] }), m('beta'), m('hub', { hubLocal: true })];
+    expect(machineOrder(list).map((x) => x.id)).toEqual(['hub', 'standby', 'beta', 'zeta', 'alpha']);
+    expect(machineRole(list[4] as MachineModel)).toBe('hub');
+    expect(machineRole(list[0] as MachineModel)).toBe('machine');
+  });
+});
+
+describe('the frame', () => {
+  const props = (place: PlaceProps['nav']['place']): PlaceProps => ({
+    state: state(), sources: {}, actions: {} as HostActions, nav: { place, go: () => {} },
+    host: { workspace: () => null, panel: () => null, agentList: () => null },
+  });
+  it('takes a badge from a place\'s hook, and a warning place\'s count to the status bar', () => {
+    const places = PLACES.map((p) => (p.id === 'usage' ? { ...p, tone: 'warn' as const, count: undefined, useCount: () => 2 } : p));
+    const html = renderToStaticMarkup(<Shell places={places} props={props('home')} start={null} end={null} />);
+    expect(html).toContain('aria-label="Usage, 2"');
+    expect(html).toContain(t('shell-plan-warnings', { count: 2 }));
+  });
+  it('marks the current place, badges its count and shows its name in the breadcrumb', () => {
+    const html = renderToStaticMarkup(<Shell places={PLACES} props={props('machines')} start={null} end={null} />);
+    expect(html).toContain('aria-current="page" aria-label="Machines"');
+    expect(html).toMatch(/aria-label="Agents, \d+"/);
+    expect(html).toContain('class="shell-crumb"');
+    expect(html).toContain('data-place="machines"');
+  });
+});
+
+describe('the icon set', () => {
+  it('draws every icon from one set (Lucide), the systems a machine runs excepted', () => {
+    const own = ['windows', 'apple', 'linux', 'osLinux', 'osMac', 'osWindows'];
+    for (const name of Object.keys(LUCIDE) as IconName[]) expect(renderToStaticMarkup(<Icon name={name} />)).toContain('viewBox="0 0 24 24"');
+    for (const name of own as IconName[]) expect(renderToStaticMarkup(<Icon name={name} />)).toContain('viewBox="0 0 16 16"');
+  });
+});
+
+describe('the Board place', () => {
+  const Main = PLACES.find((p) => p.id === 'board')?.Main;
+  const props = (item?: string): PlaceProps => ({
+    state: state({ boards: demoBoards }), sources: {}, actions: {} as HostActions, nav: { place: 'board', item, go: () => {} },
+    host: { workspace: () => null, panel: () => null, agentList: () => null },
+  });
+  it('shows the chosen project its columns with its own title, and only its tasks', () => {
+    if (!Main) throw new Error('no Board place');
+    const html = renderToStaticMarkup(<Main {...props('demo-login')} />);
+    expect(html).toContain('class="shell-main__title">login-fix</h2>');
+    expect(html).toContain('Keep the session cookie across a restart');
+    expect(html).not.toContain('Run the API suite against the new schema');
+  });
+  it('counts the tasks in progress for the icon bar, across the shared boards', () => {
+    expect(PLACES.find((p) => p.id === 'board')?.count?.(state({ boards: demoBoards }))).toBe(3);
+  });
+});
+
+describe('the Home place', () => {
+  it('shows the first request alone and leads to Needs you for the rest (ADR-0024 Amendment A)', () => {
+    const Main = PLACES.find((p) => p.id === 'home')?.Main;
+    if (!Main) throw new Error('no Home place');
+    const first = demoApprovals[0];
+    if (!first) throw new Error('no demo request');
+    const second = { ...first, id: 'demo/2', localId: '2', agentId: 'a2', agentName: 'codex · teal', action: 'Run npm test', detail: '' };
+    const html = renderToStaticMarkup(<Main state={state({ approvals: [first, second] })} sources={{}} actions={{ answers: { status: () => 'ready' } } as unknown as HostActions}
+      nav={{ place: 'home', go: () => {} }} host={{ workspace: () => null, panel: () => null, agentList: () => null }} />);
+    expect(html).toContain('1 more in Needs you');
+    expect(html).not.toContain('Run npm test');
+  });
+});

@@ -34,7 +34,7 @@ const agentId = (agent: AgentTileModel) => agent.id;
 type CardPlace = 'waiting' | 'list';
 
 // The left panel: machine → folder → agent, like a file explorer. Opening an agent puts it in a tab.
-export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, current, projects, project, onProject, onToggle, onStart, onCollapse, onDismiss, everyone, forgetError, onResume, resuming, resumeError, watching }: {
+export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, current, projects, project, onProject, onToggle, onStart, onCollapse, onDismiss, everyone, forgetError, onResume, resuming, resumeError, watching, embedded }: {
   // How the list is grouped (one choice with the fleet console) and where each project is open (net/fleet.ts `projectSpread`).
   by: GroupBy;
   onBy: (by: GroupBy) => void;
@@ -59,6 +59,8 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   resumeError?: { id: string; code: string };
   // ADR-0106: a viewer's window watches: no Start button, and the empty list does not ask them to start one.
   watching?: boolean;
+  // t-3703: drawn in the window shell's second area, which has its own title, Start button and grouping tabs.
+  embedded?: boolean;
   // What an agent is doing, for line two of its card: what it asks you, the board task it holds, or a chat agent's latest line.
   doingOf?: (agent: AgentTileModel) => string | undefined;
 }) {
@@ -314,13 +316,13 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
 
   // Under 1024 px the list stacks above the panes (Console.tsx): there it keeps a height of its own (up to about a third of the window,
   // never less than its tools and a few rows) and its agents scroll inside it, so the panes' tab bar never slides over its rows (#1069).
-  return <aside data-region="sidebar" className="flex min-h-0 flex-col border-sidebar-line bg-sidebar text-sidebar-ink max-lg:max-h-[max(35dvh,16rem)] max-lg:flex-none max-lg:border-b lg:border-e" aria-label={t('console-agents')}>
-    <div className="flex h-9 flex-none items-center gap-1 border-b border-line ps-3 pe-1">
+  return <aside data-region="sidebar" className={embedded ? 'flex min-h-0 flex-1 flex-col text-ink' : 'flex min-h-0 flex-col border-sidebar-line bg-sidebar text-sidebar-ink max-lg:max-h-[max(35dvh,16rem)] max-lg:flex-none max-lg:border-b lg:border-e'} aria-label={t('console-agents')}>
+    {!embedded && <div className="flex h-9 flex-none items-center gap-1 border-b border-line ps-3 pe-1">
       <h2 className="m-0 flex-1">{t(by === 'project' ? 'sidebar-projects-title' : 'console-agents')}</h2>
       {canAdd && <button type="button" className="ide-iconbtn" onClick={() => setAddOpen(true)} aria-label={t('project-add')} title={t('project-add')} data-project-add-open="header"><Icon name="folder" /></button>}
       {!watching && <button type="button" className="ide-iconbtn" disabled={!onStart} onClick={() => onStart?.()} aria-label={t('action-start-agent')} title={t('action-start-agent')}><Icon name="plus" /></button>}
       <button type="button" className="ide-iconbtn" onClick={onCollapse} aria-label={t('ide-hide-panel')} title={t('ide-hide-panel')}><Icon name="panelLeft" /></button>
-    </div>
+    </div>}
     <div className="flex-none p-2">
       <label className="flex items-center gap-2 rounded-xs border border-line bg-surface-0 px-2 text-muted focus-within:border-accent">
         <Icon name="search" className="size-3.5" />
@@ -331,7 +333,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     {projects.length > 0 && <label className="flex-none px-2 pb-2 text-xs text-muted"><span className="sr-only">{t('filter-project')}</span>
       <select value={project} onChange={e => onProject(e.target.value)} className="w-full rounded-xs py-1 text-[0.8125rem]"><option value="">{t('filter-all-projects')}</option>{projects.map(([id, p]) => <option key={id} value={id}>{t('filter-project-machines', { name: visible(p.name), count: p.machines.size })}</option>)}</select>
     </label>}
-    <div className="@container flex-none px-2 pb-2"><GroupByControl by={by} onChange={onBy} /></div>
+    {!embedded && <div className="@container flex-none px-2 pb-2"><GroupByControl by={by} onChange={onBy} /></div>}
     <nav ref={setViewport} data-agent-count={fleet.length} className="min-h-0 flex-1 overflow-y-auto px-1 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
       {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t('machines-empty')}</p>}
       {removed && <p role="status" data-project-removed className="m-0 mx-1 mb-1.5 flex items-center gap-2 rounded-s border border-line bg-surface-1 px-2 py-1 text-xs">

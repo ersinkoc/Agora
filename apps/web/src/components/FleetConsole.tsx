@@ -103,7 +103,7 @@ interface RowModel {
 // A plain yes or no has Allow and Deny in its card (the same answer, signed the same way, as the banner above the terminal); anything with
 // something to read opens the agent, where the whole request is. A start or a switch (#1070) opens Review here, over Home: the same dialog
 // the agent's card opens, so it takes one Review wherever it is seen.
-export function AttentionQueue({ items, machines, now, onOpen, onResolve, onReview, stale, pairing, numbers: given }: {
+export function AttentionQueue({ items, machines, now, onOpen, onResolve, onReview, stale, pairing, numbers: given, onMore }: {
   items: readonly AttentionItem[];
   machines: readonly MachineModel[];
   now: number;
@@ -118,6 +118,8 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
   pairing?: PairingUi;
   // t-2346: the agents' numbers, worked out over everything shown with the queue (else over the queue's own agents).
   numbers?: ReadonlyMap<string, AgentNumberLabel>;
+  // t-3703 (ADR-0024 Amendment A): the shell's Home shows the first request only, and the rest is one link to the Needs you place.
+  onMore?: () => void;
 }) {
   const own = useMemo(() => (given ? undefined : agentNumberLabels(items.flatMap((it) => (it.kind !== 'pair' && it.agent ? [it.agent] : [])))), [given, items]);
   const numbers = given ?? own ?? new Map<string, AgentNumberLabel>();
@@ -128,7 +130,7 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
   const [all, setAll] = useState(false);
   const [each, setEach] = useState<ReadonlySet<string>>(new Set());
   const rows = useMemo(() => collapseAttention(items), [items]);
-  const shown = all ? rows : rows.slice(0, ATTENTION_SHOWN);
+  const shown = onMore ? rows.slice(0, 1) : all ? rows : rows.slice(0, ATTENTION_SHOWN);
   // How long it has waited is shown on every row or on none: a list where some rows say it and others do not reads as if those were fresh.
   const knownWait = items.length > 0 && items.every((x) => x.kind !== 'pair' && !!x.sinceMs);
   const toggleEach = (key: string) => setEach((cur) => { const next = new Set(cur); if (!next.delete(key)) next.add(key); return next; });
@@ -251,7 +253,8 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
             <Button size="sm" aria-expanded={each.has(row.key)} onClick={() => toggleEach(row.key)}>{each.has(row.key) ? t('fleet-collapse') : t('fleet-review-each')}</Button>))}
         </ul>
       )}
-      {rows.length > ATTENTION_SHOWN && <Button className="fleet-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>{all ? t('fleet-attention-less') : t('fleet-attention-more', { count: rows.length - ATTENTION_SHOWN })}</Button>}
+      {onMore && rows.length > 1 && <Button className="fleet-more" onClick={onMore}>{t('shell-needs-more', { count: rows.length - 1 })}</Button>}
+      {!onMore && rows.length > ATTENTION_SHOWN && <Button className="fleet-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>{all ? t('fleet-attention-less') : t('fleet-attention-more', { count: rows.length - ATTENTION_SHOWN })}</Button>}
       {/* Its own dwell and guards (a start's `useAnswerGuard`, a switch's `useSkipAnswer`), in this list's holds (the window's), with the
           raw answer: the dialog's guard holds the request, so this list's guard must not hold it first. */}
       {reviewed && <ShareHolds holds={guard.holds}>
@@ -349,7 +352,7 @@ export function FleetEmpty({ kind, machines, onStart, onRetry, pairing, guest, w
 
 // Home: the fleet as a console (docs/ux/visual-language.md, "Glance"). Everything is derived from the props (render is pure): the counts,
 // the queue of what needs you and the tiles are one memoised pass over the list; the clock only moves the times.
-export function FleetConsole({ fleet, machines, approvals, usage, link, now, onOpen, onStart, onResolve, onReview, onRetry, pairing, guest, watching }: {
+export function FleetConsole({ fleet, machines, approvals, usage, link, now, onOpen, onStart, onResolve, onReview, onRetry, pairing, guest, watching, onMore }: {
   fleet: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   approvals: readonly ApprovalModel[];
@@ -366,6 +369,8 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   // The hub said this session is not the owner's (see FleetEmpty).
   guest?: boolean;
   watching?: boolean;
+  // t-3703: the shell's Home: the first request only, and a link to the Needs you place for the rest.
+  onMore?: () => void;
 }) {
   const view = useMemo(() => fleetView(fleet, approvals, machines, pairing?.cards), [fleet, approvals, machines, pairing?.cards]);
   const [filter, setFilter] = useState<FleetFilter | undefined>();
@@ -389,14 +394,14 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   const body = empty ? (
     <>
       <DiskAlertsBlock alerts={disks} />
-      {view.attention.length > 0 && <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} />}
+      {view.attention.length > 0 && <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} onMore={onMore} />}
       {pairing && <PairRecentList recent={pairing.recent} />}
       <FleetEmpty kind={empty} machines={machines} onStart={onStart} onRetry={onRetry} pairing={pairing && (empty === 'empty' || empty === 'first-run') && link === 'live' ? pairing : undefined} guest={guest} watching={watching} />
     </>
   ) : (
     <>
       <DiskAlertsBlock alerts={disks} />
-      <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} />
+      <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} onMore={onMore} />
       {pairing && <PairRecentList recent={pairing.recent} />}
       {pairing?.window?.open && <PairWindowControl ui={pairing} />}
       <section className="fleet-groups" aria-label={t('fleet-panel')}>

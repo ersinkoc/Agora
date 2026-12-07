@@ -3,6 +3,7 @@ import type { AccountRow } from './net/accounts';
 import type { SessionRow } from './net/sessions';
 import type { Workspace } from './net/workspaces';
 import type { AgentTileModel } from './model';
+import type { BoardModel, BoardTaskModel } from './net/view';
 import type { MachineModel, MessageModel } from './net/view';
 import type { QuotaObs } from './net/quota';
 
@@ -252,3 +253,29 @@ export const demoLastReply = [
   'Then sign in with a wrong password: the email stays, and the message says what went wrong.',
   'All 214 tests pass. I did not touch the sign-up form; it has the same problem, if you want me to fix it too.',
 ].join('\n');
+
+// The development page's shared boards (t-3703, the shell's Board place): two projects, tasks in every column, held by the demo agents.
+const demoTask = (projectId: string, n: number, title: string, status: BoardTaskModel['status'], holder?: { id: string; name: string; kind: string; accent: string; machine: { id: string; name: string } }): BoardTaskModel => ({
+  id: `${projectId}/t-${n}`, taskId: `t-${n}`, title, status, owner: holder?.name ?? '',
+  ...(holder ? { ownerId: holder.id, ownerAvatar: { kind: holder.kind, accent: holder.accent }, ownerState: 'working' as const, machine: holder.machine } : {}),
+});
+const amber = { id: 'a1', name: 'claude · amber', kind: 'claude', accent: 'var(--agent-amber)', machine: { id: 'laptop', name: 'Laptop' } };
+const tealBuild = { id: 'a2', name: 'codex · teal', kind: 'codex', accent: 'var(--agent-teal)', machine: { id: 'build', name: 'Build server' } };
+const sky = { id: 'a9', name: 'claude-code · sky', kind: 'claude-code', accent: 'var(--agent-sky)', machine: { id: 'laptop', name: 'Laptop' } };
+export const demoBoards: BoardModel[] = [
+  { projectId: 'demo-login', project: 'login-fix', folders: [{ nodeId: 'laptop', machine: 'Laptop', path: '~/src/login-fix' }, { nodeId: 'winpc', machine: 'Windows PC', path: 'C:\\src\\login-fix' }], leases: [],
+    tasks: [
+      demoTask('demo-login', 1, 'Keep the session cookie across a restart', 'claimed', amber),
+      demoTask('demo-login', 2, 'Read the auth flow and list the edge cases', 'claimed', sky),
+      demoTask('demo-login', 3, 'Add a test for an expired token', 'open'),
+      demoTask('demo-login', 4, 'Show the sign-in error in the UI vocabulary', 'open'),
+      demoTask('demo-login', 5, 'Rename the session module', 'review', amber),
+      demoTask('demo-login', 6, 'Move the login form to the new layout', 'done'),
+    ] },
+  { projectId: 'demo-api-tests', project: 'api-tests', folders: [{ nodeId: 'build', machine: 'Build server', path: '~/src/api-tests' }], leases: [],
+    tasks: [
+      demoTask('demo-api-tests', 1, 'Run the API suite against the new schema', 'claimed', tealBuild),
+      demoTask('demo-api-tests', 2, 'Retry flaky network tests once', 'open'),
+      demoTask('demo-api-tests', 3, 'Report the slowest ten tests', 'done'),
+    ] },
+];

@@ -3993,3 +3993,37 @@ agent-unread-open = Ekip sohbetinde göster
 team-chat-for = { $name } ajanına yazılanlar
 team-chat-for-all = Tüm mesajlar
 team-chat-for-none = Bu pencerenin tuttuğu mesajlarda { $name } ajanına yazılan yok.
+
+# t-3703: the window shell: an icon bar of places, a second area, the main area (docs/ux/mockups/2026-12-shell).
+shell-places = Yerler
+shell-place-agents = Ajanlar
+shell-place-board = Pano
+shell-place-office = Ofis
+shell-group-machines = Makineler
+shell-group-projects = Projeler
+shell-group-agents = Ajanlar
+shell-group-states = Durumlar
+shell-group-label = Ajanları göster
+shell-projects = Projeler
+shell-machines = Makineler
+shell-project-line = { $count } ajan · { $machines }
+shell-machine-offline = çevrimdışı
+shell-all-projects = Tüm projeler
+shell-crumb = Bulunduğunuz yer
+shell-plan-warnings = { $count } plan sınırına yakın
+shell-place-machines = Makineler
+shell-machine-hub = Hub
+shell-machine-standby = Yedek
+shell-machine-machine = Makine
+shell-machine-manage = Yönet
+shell-machine-projects = Açık projeler
+shell-machine-agents = Ajanlar
+shell-machine-none = Açık bir şey yok
+shell-machine-terminals = { $count } terminal açık
+shell-machines-online-of = { $count } makineden { $online } tanesi çevrimiçi
+shell-machines-empty = Henüz makine yok
+shell-machines-empty-hint = Bir makine bu Agora'ya katıldığında burada görünür.
+shell-agents-empty = Bir ajan seçin
+shell-agents-empty-hint = Terminalini ya da konuşmasını burada görmek için listeden birini seçin.
+shell-needs-more = Sizi bekleyenlerde { $count } tane daha
+

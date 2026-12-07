@@ -21,6 +21,7 @@ import type { CommitItem } from '../net/history';
 import type { DiffSource } from '../net/diff';
 import type { WorkspaceFiles } from '../net/files';
 import { Explorer } from './Explorer';
+import { EmptyState } from './EmptyState';
 import type { PairingUi } from './Pairing';
 import { HeaderLinks } from './HeaderLinks';
 import { Icon } from './Icon';
@@ -52,7 +53,7 @@ import { LAYOUT_VERSION, bindOf, followOf, panesOf } from '../layout/tree';
 import { Workspace } from '../layout/Workspace';
 import { arrangementKey } from '../layout/geometry';
 import { LayoutMenu } from '../layout/LayoutMenu';
-import { subscribePanelRequests, subscribeProjectRequests, subscribeToolRequests, takePanelRequest, takeProjectRequest, takeToolRequests, type ToolRequest } from '../layout/requests';
+import { subscribePanelRequests, subscribePlaceRequests, subscribeProjectRequests, subscribeToolRequests, takePanelRequest, takePlaceRequest, takeProjectRequest, takeToolRequests, type ToolRequest } from '../layout/requests';
 import { type ToolPanel, changedFolders, isToolPanel, soleTarget, toolTarget } from '../net/paneTools';
 import { Menu, type MenuItem } from '../layout/Menu';
 import { BUILTIN_REGISTRY, type HostActions, homeView } from '../layout/builtinPanels';
@@ -67,6 +68,10 @@ import { LastReplyContext } from './LastReply';
 import { ChatActionsContext } from './chatActions';
 import { setChatFocus } from './chatFocus';
 import { GiveContext } from './GiveTask';
+import { Shell } from '../shell/Shell';
+import { PLACES } from '../shell/places';
+import { isNarrow, loadItem, loadPlace, parsePlace, savePlace, subscribeNarrow } from '../shell/nav';
+import type { PlaceId, PlaceProps, SettingsHost } from '../shell/place';
 
 const MAX_AUTO_PINNED = 4;
 // The icon rail of the right panel (rem, so it grows with the text size like the rail itself, `w-11`), always there; the panel's own width comes on top when it is open.
@@ -74,15 +79,12 @@ const RAIL_WIDTH = '2.75rem';
 const homeWorkspace = () => workspaceOf({ version: LAYOUT_VERSION, root: { type: 'pane', id: 'p1', panel: 'fleet' } });
 const wide = () => typeof window === 'undefined' || !window.matchMedia || window.matchMedia('(min-width: 1024px)').matches;
 // Below this width the panes are tabs of one group (no tiling on a phone; ADR-0068).
-const NARROW = '(max-width: 699px)';
-const subscribeNarrow = (cb: () => void) => { const m = typeof window !== 'undefined' ? window.matchMedia?.(NARROW) : undefined; m?.addEventListener?.('change', cb); return () => m?.removeEventListener?.('change', cb); };
-const isNarrow = () => typeof window !== 'undefined' && !!window.matchMedia?.(NARROW).matches;
 
 export interface ConsoleProject { id: string; name: string }
 
 // The one window, laid out like an editor: the agents on the left as a tree, the terminals you are watching as tabs in the
 // middle (or side by side), details on the right, and a status bar. Everything is derived from props.
-export function Console({ agents, machines, usage, projects = [], approvals, messages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces }: {
+export function Console({ agents, machines, usage, projects = [], approvals, messages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces, settings, shell = false }: {
   agents: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   usage?: UsageSummary;
@@ -130,6 +132,10 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   projectScope?: { selected?: ConsoleProject; select: (project?: ConsoleProject) => void };
   /** ADR-0064 decision 3: the owner's workspace clean-up, for Remove workspace on a closed agent. */
   workspaces?: WorkspaceActions;
+  /** t-3703: one Settings section as the shell's Settings place draws it (the app's Settings page, that section only). */
+  settings?: SettingsHost;
+  /** t-3703: the window shell instead of the old frame, as App read it once for this page (useShellOn). */
+  shell?: boolean;
 }) {
   const cleared = useSyncExternalStore(subscribeDismissed, dismissedIds, dismissedIds);
   // What was cleared stays hidden only while the agent is closed: one that runs again (a new run under the same id) is back in the list.
@@ -165,6 +171,10 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     return subscribePanelRequests(take);
   }, [dispatch]);
   const narrow = useSyncExternalStore(subscribeNarrow, isNarrow, () => false);
+  // t-3703: the window shell (an icon bar of places, a second area, the main area) in place of the agent list and the right panels.
+  const shellOn = shell && !narrow;
+  const [shellAt, setShellAt] = useState<{ place: PlaceId; item?: string }>(() => ({ place: loadPlace(), item: loadItem() }));
+  const goPlace = useCallback((place: PlaceId, item?: string) => { setShellAt({ place, item }); savePlace(place, item); }, []);
   const [selection, setSelection] = useState<string | undefined>();
   const [localProject, setLocalProject] = useState('');
   const selectedProject = projectScope?.selected;
@@ -225,6 +235,15 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       return next === cur.ws ? cur : { ...cur, ws: next };
     });
   }, [fleet, stored.touched]);
+
+  useEffect(() => {
+    if (!shellOn) return;
+    setStored((cur) => {
+      let next = cur.ws;
+      for (const p of panesOf(next.layout.root)) if (p.panel === 'fleet') next = reduce(next, { type: 'close', pane: p.id });
+      return next === cur.ws ? cur : { ...cur, ws: next };
+    });
+  }, [shellOn, ws]);
 
   // Panes that follow attention each show a different agent that needs you, oldest first, and keep it while it still does.
   const attentionPanes = useMemo(() => panesOf(ws.layout.root).filter((p) => followOf(p) === 'attention').map((p) => p.id), [ws.layout]);
@@ -397,6 +416,19 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     if (allPanes.some((p) => followOf(p) === 'selection')) return;
     dispatch({ type: 'open', agent: id });
   };
+  // A place asked for from outside the shell (App: a notification's click, the palette's Home); an agent asked for there opens as from Home.
+  useEffect(() => {
+    if (!shellOn) return;
+    const take = () => {
+      const r = takePlaceRequest();
+      const place = parsePlace(r?.place);
+      if (!r || !place) return;
+      if (place === 'agents' && r.item) openFromFleet(r.item);
+      goPlace(place, r.item);
+    };
+    take();
+    return subscribePlaceRequests(take);
+  });
   // What the panes' panels may see and do (ADR-0068 rung 3, layout/panels.ts): read-only slices of this window's state, the reads the
   // window can make, and its own paths for every command (those the app installs as context included). The panels get nothing else.
   const [removing, setRemoving] = useState<AgentTileModel>();
@@ -426,7 +458,17 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     resolve: onResolve, sendPrompt, chooseOption, revokeGrant, answers: banners, pairing, closeAgent, lastReply, chat: chatActions, give,
     previews: previews?.actions, removeWorkspaceOf,
   });
-  const welcome = homeView(panelState, panelActions);
+  // In the shell the old right panel's subjects are places: what asked for one goes there, and an agent opens in Agents' panes.
+  const shellActions: HostActions = shellOn ? Object.freeze({
+    ...panelActions,
+    openAgent: (id: string) => { openFromFleet(id); goPlace('agents', id); },
+    openFromHome: (id: string) => { openFromFleet(id); goPlace('agents', id); },
+    openTool: (panel: ToolPanel, agentId?: string) => { openTool(panel, agentId); goPlace('agents'); },
+    showNeeds: () => goPlace('needs'), showChanges: () => goPlace('changes'),
+    showMessages: (id: string) => { setChatFocus(id); goPlace('chat', id); },
+  }) : panelActions;
+  // In the shell, Home is a place of its own: the panes hold agents and tools, never a second Home, and an empty window says to pick an agent.
+  const welcome = shellOn ? <EmptyState icon="agents" title={t('shell-agents-empty')} hint={t('shell-agents-empty-hint')} /> : homeView(panelState, panelActions);
   // The panels: the built-ins, then the panels of the plugins this browser loaded and the person granted (ADR-0114; none in safe mode).
   const plugins = usePlugins();
   const panels = useMemo(() => withPlugins(BUILTIN_REGISTRY, plugins.plugins), [plugins]);
@@ -461,10 +503,11 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // that calls through to this render's actions, so a tile drawn earlier (Home's tiles are memoized) never acts on an old layout.
   const agentMenuNow: AgentMenuActions = {
     // Shown, never closed (selecting the agent in focus closes it; the menu's Open does not).
-    open: (id) => { if (!find(id)) return; setSelection(id); if (!allPanes.some((p) => followOf(p) === 'selection')) dispatch({ type: 'open', agent: id }); },
-    openInNewPane: (id) => { if (ws.focus && !narrow) dispatch({ type: 'split', pane: ws.focus, direction: 'row', panel: 'agent', bind: { agent: id } }); else dispatch({ type: 'open', agent: id }); },
+    open: (id) => { if (!find(id)) return; setSelection(id); if (!allPanes.some((p) => followOf(p) === 'selection')) dispatch({ type: 'open', agent: id }); if (shellOn) goPlace('agents', id); },
+    openInNewPane: (id) => { if (ws.focus && !narrow) dispatch({ type: 'split', pane: ws.focus, direction: 'row', panel: 'agent', bind: { agent: id } }); else dispatch({ type: 'open', agent: id }); if (shellOn) goPlace('agents', id); },
     ...(resume ? { restart: resume } : {}),
-    showBoard: () => dispatch({ type: 'show', panel: 'tasks' }),
+    // In the shell the board is a place of its own (t-3703).
+    showBoard: () => { if (shellOn) goPlace('board'); else dispatch({ type: 'show', panel: 'tasks' }); },
     showMachine: (a) => { if (a.machineId) location.hash = machinesHash(a.machineId); },
   };
   const agentMenuRef = useRef(agentMenuNow);
@@ -477,6 +520,55 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     showBoard: () => agentMenuRef.current.showBoard?.(),
     showMachine: (a) => agentMenuRef.current.showMachine?.(a),
   }), [canRestart]);
+  const workspaceView = (actions: HostActions) => <Workspace ws={ws} dispatch={dispatch} fleet={fleet} bindings={bindings} narrow={narrow} panels={panels}
+    state={panelState} sources={panelSources} actions={actions} terminalFor={terminalFor} plusItems={plusItems} welcome={welcome} />;
+  if (shellOn) {
+    const shellProps: PlaceProps = {
+      state: panelState, sources: panelSources, actions: shellActions,
+      // In Agents the item is the agent in the focused pane, so the breadcrumb follows the panes.
+      nav: { place: shellAt.place, item: shellAt.place === 'agents' ? current?.id ?? shellAt.item : shellAt.item, go: goPlace },
+      host: {
+        workspace: () => workspaceView(shellActions),
+        panel: (id) => { const def = panels.get(id); return def?.render ? def.render({ pane: `shell-${id}`, panel: id, state: panelState, sources: panelSources, actions: { ...shellActions, rebind: () => {} } }) : undefined; },
+        ...(settings ? { settings } : {}),
+        agentList: (by) => <Explorer embedded doingOf={doingOf} watching={watching} by={by} onBy={saveGroupBy} spread={spread} fleet={projectFilter ? fleet.filter((a) => a.projectId === projectFilter) : fleet} machines={machines} projects={projectOptions} project={projectFilter} onProject={chooseProject} open={shownAgents} current={current?.id} onToggle={select} onStart={onStart} onCollapse={() => {}} onDismiss={removeClosed} everyone={!!onForget} forgetError={forgetError} onResume={resume} resuming={resuming} resumeError={resumeError} />,
+      },
+    };
+    return (
+      <BoardTaskNavigation.Provider value={taskNavigation}>
+      <Arrangement.Provider value={arrangement}>
+      <AgentMenuContext.Provider value={agentMenu}>
+        <Shell places={PLACES} props={shellProps} side={showAgents} onSide={setShowAgents}
+          start={<button type="button" onClick={() => goPlace('home')} aria-label={t('home-title')} title={t('home-title')} className="grid size-6 flex-none place-items-center rounded-xs bg-accent text-xs font-bold text-on-accent">A</button>}
+          end={<>
+            <button type="button" onClick={onCommand} disabled={!onCommand} className="mx-auto flex h-8 min-w-0 max-w-lg flex-1 items-center gap-2 rounded-s border border-line bg-surface-0 px-3 text-start text-muted transition-colors duration-150 hover:border-accent hover:text-ink">
+              <Icon name="search" className="size-3.5" /><span className="min-w-0 flex-1 truncate">{t('ide-command')}</span>{paletteKey && <kbd className="ide-kbd">{paletteKey}</kbd>}
+            </button>
+            {link !== 'live' && <span role="status" className="ide-chip">{t(link === 'offline' ? 'link-offline' : 'link-connecting')}</span>}
+            {link === 'offline' && onRetry && <button type="button" className="ide-chip whitespace-nowrap hover:border-accent hover:text-ink" onClick={onRetry}>{t('link-retry')}</button>}
+            {onLock && <button type="button" className="ide-chip whitespace-nowrap hover:text-ink" onClick={onLock} title={t('lock-now-hint')}><Icon name="lock" className="size-3.5" />{t('lock-now')}</button>}
+          </>}
+          status={<>
+            {forgetError && <span role="alert" className="truncate text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</span>}
+            <PublicReach variant="bar" />
+            <PluginPresentation plugins={plugins.plugins} panes={allPanes} openPane={(id) => {
+              goPlace('agents');
+              if (ws.zoom && ws.zoom !== id) dispatch({ type: 'restore' });
+              dispatch({ type: 'activate', pane: id });
+            }} narrow={narrow} />
+            {SAFE && <span className="flex-1" />}
+            {SAFE && <SafeModeNote bar />}
+          </>} />
+        {start}
+        {history && loadHistory && find(history) && <HistoryDialog agent={find(history) as AgentTileModel} load={loadHistory} onClose={() => setHistory(undefined)} />}
+        {browsing && filesOf && find(browsing) && filesOf(find(browsing) as AgentTileModel) && <FilesDialog agent={find(browsing) as AgentTileModel} files={filesOf(find(browsing) as AgentTileModel) as WorkspaceFiles} load={loadDiff} onClose={() => setBrowsing(undefined)} />}
+        {removing && workspaces && <WorkspaceCleanup machine={{ id: removing.machineId ?? '', name: removing.machine }} actions={workspaces} only={{ branch: removing.worktree?.branch ?? '', folder: removing.worktree?.path ?? '' }} onClose={() => setRemoving(undefined)} />}
+        {reviewing && loadDiff && find(reviewing) && <DiffDialog agent={find(reviewing) as AgentTileModel} load={loadDiff} read={filesOf?.(find(reviewing) as AgentTileModel)?.read} onClose={() => setReviewing(undefined)} />}
+      </AgentMenuContext.Provider>
+      </Arrangement.Provider>
+      </BoardTaskNavigation.Provider>
+    );
+  }
 
   return (
     <BoardTaskNavigation.Provider value={taskNavigation}>
