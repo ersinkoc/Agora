@@ -1,5 +1,19 @@
 # Screenshots
 
+## The window in 0.3.60
+
+The window shell on a throw-away hub with two machines, "Laptop" and "Build server", and one project, "webshop" (`0.3.60/`,
+`scripts/screenshots-readme.mjs`; 1440 × 900 and a phone at 390 × 844, both at 2×). Home with a request waiting and the right
+sidebar on Needs you; Agents with a shell's terminal in the main area and Team chat in the right sidebar; the phone's Home. The
+agents shown as Claude Code and Codex are the test agent (`agora-fake-agent`), and every name in them is made up. The repository
+README shows `home-dark.png`, `agents-light.png` and `phone-dark.png`.
+
+![](0.3.60/home-dark.png) ![](0.3.60/home-light.png)
+![](0.3.60/agents-dark.png) ![](0.3.60/agents-light.png)
+![](0.3.60/phone-dark.png) ![](0.3.60/phone-light.png)
+
+## The component gallery
+
 The component gallery (`#/gallery`) in both themes, on a desktop and a phone viewport. UI pull requests
 refresh these with `scripts/screenshots.mjs` (see its header for how to run it).
 
@@ -169,4 +183,5 @@ waiting message is above its own answer, and the input no longer says it waits:
 Every main screen in both themes at a phone and a desktop width (`visual-pass-2026-11/`, `scripts/screenshots-visual-pass.mjs`), listed
 with the findings in [the review](../reviews/2026-11-26-visual-pass.md).
 
-The repository README shows `home-desktop-dark.png` from this pass; a later pass that replaces it updates the README's link in the same commit.
+The repository README showed `home-desktop-dark.png` from this pass until 0.3.60 (see [The window in 0.3.60](#the-window-in-0360));
+a later pass that replaces the README's pictures updates its links in the same commit.

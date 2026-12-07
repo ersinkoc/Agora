@@ -3,13 +3,13 @@
 **One console for your coding agents across Linux, macOS, and Windows.**
 
 Run a **node** on each machine that runs agents, then connect the nodes to one **hub**. Open the hub in
-a browser, terminal client, or desktop app to see which agents are working, answer approvals, and review
-workspace changes. Nodes keep agents running and buffer events when the hub is unreachable.
+a browser, terminal client, or desktop app to see which agents are working, answer approvals, review
+workspace changes, and write to your agents. Nodes keep agents running and buffer events when the hub is unreachable.
 
 Pre-alpha. See the [changelog](CHANGELOG.md) for released changes and the [capability matrix](docs/capabilities.md)
 for what's implemented and where it has been tested.
 
-[![Home: what needs you first, then the agents working, finished and failed across your machines](docs/screenshots/visual-pass-2026-11/home-desktop-dark.png)](docs/screenshots/README.md)
+[![Home in the window: an agent that wants to run a command comes first, then the project's agents on two machines; the right sidebar shows the same request with Deny and Allow](docs/screenshots/0.3.60/home-dark.png)](docs/screenshots/README.md#the-window-in-0360)
 
 ## Get started
 
@@ -58,15 +58,22 @@ For an SSH-only machine, the hub can maintain a reverse tunnel and install and e
 
 ## What works today
 
-- **Supervise agents.** View live terminals side by side, see agent state and pending approvals, and browse
-  workspace files, Git diffs, and commit history. The Usage panel shows tokens and context where available,
-  including subscription plan limits for Codex. [Screenshots](docs/screenshots/README.md)
+<a href="docs/screenshots/0.3.60/agents-light.png"><img src="docs/screenshots/0.3.60/agents-light.png" width="74%" alt="Agents: the list of agents grouped by project on the left, a shell's live terminal in the main area, and Team chat with the agents' posts and a box to write to them on the right"></a>
+<a href="docs/screenshots/0.3.60/phone-dark.png"><img src="docs/screenshots/0.3.60/phone-dark.png" width="21%" alt="On a phone: Home with the counts, the request waiting with Deny and Allow at the bottom, and the agent working on another machine"></a>
+
+- **One window for every agent.** An icon bar of places (Home, Needs you, Agents, Board, Team chat, Changes, Usage,
+  Machines, Office), a list beside the main area, and a right sidebar with Needs you, Changes, Projects, Team chat and Usage.
+  View live terminals and conversations side by side, answer requests, and browse workspace files, Git diffs, and
+  commit history. Usage shows tokens and context where available, including subscription plan limits for Codex.
+  [The window](docs/ux/shell-chrome.md) · [Screenshots](docs/screenshots/README.md)
 - **Start agents on any connected machine.** Choose a folder and, where the agent kind supports them, set
   model, effort, and launch options in the web app. **Settings → Agents** shows which tools each machine
-  reports. Run `agora doctor` on the machine for local diagnostics. [Agent manifests](manifests/agents/README.md)
+  reports and installs an agent from the signed list a machine keeps. Run `agora doctor` on the machine for
+  local diagnostics. [Agent manifests](manifests/agents/README.md)
 - **Coordinate across machines.** Agents use MCP to exchange messages, claim shared tasks and file leases,
-  and hand off work. From a Backlog card on the web board, give a task to a running agent in that project
-  or start a new agent for it. In the TUI, `b` opens the board and gives a Backlog task to a running agent.
+  and hand off work. Write to them in Team chat, to everyone in a project or to one agent; they read it as
+  information, not as an order. From a Backlog card on the web board, give a task to a running agent in that
+  project or start a new agent for it. In the TUI, `b` opens the board and gives a Backlog task to a running agent.
   Agents can request a helper on their own node with signed approval.
   [Task board](docs/ux/task-board.md) · [Mesh tools](docs/specs/mesh-tools.md) ·
   [Board and dispatch decision](docs/adr/0095-a-project-has-a-kanban-board-and-a-task-can-be-dispatched-to-an-agent.md)
@@ -78,8 +85,9 @@ For an SSH-only machine, the hub can maintain a reverse tunnel and install and e
   (it needs you), exited or timeout; `agora agent wait ID --until blocked` and `agora events --json` follow agents
   from a shell. [Script agents from a shell](docs/getting-started.md#script-agents-from-a-shell)
 - **Choose a client.** The embedded web app works on desktop and phone-sized screens and ships in English
-  and Turkish. The TUI covers terminals, chat, and approvals. The Tauri desktop app wraps the web app and
-  pins the hub CA. [Desktop setup](apps/desktop/README.md)
+  and Turkish. The TUI covers terminals, chat, Team chat, and approvals. The Tauri desktop app wraps the web
+  app and pins the hub CA. On macOS and Windows its top bar is the window's title bar; it zooms from the
+  keyboard or the command palette, and **Open in Safe Mode** starts it without plugins. [Desktop setup](apps/desktop/README.md)
 - **Make it yours.** Layouts, twenty built-in and starter themes in both clients (and colour files imported
   from iTerm2, Alacritty, Ghostty, Windows Terminal and VS Code), themes synced through the hub between your
   windows, keybindings as data with a full command palette, and sandboxed plugin panels with an author kit
@@ -103,17 +111,18 @@ tool calls, diffs, and approvals. See the [integration guide](docs/architecture.
 
 ## Project direction
 
-- **Agent setup.** Use `agora agent install NAME --list FILE --root-key KEY` to install a
-  single executable from a signed package list, with confirmation at the local terminal. Terminal agent kinds
-  can use the installed executable. Installation and updates from the web app are planned.
+- **Agent setup.** A machine that keeps a signed agent list installs an agent from it: **Install** in
+  **Settings → Agents** (you read and sign its plan first), or `agora agent install NAME --list FILE --root-key KEY`
+  at the machine's terminal. Terminal agent kinds can use the installed executable.
   [Agent package decision](docs/adr/0087-install-and-update-coding-agents-from-the-window.md)
-- **Session tools.** A structured agent's transcript is kept on the node (30 days), and an agent taken up from
-  the holder or resumed shows its earlier turns. An agent's local web server opens in a Preview pane through
-  the hub, on an origin of its own per forward. Paging through that history in the window is planned.
+- **Session tools.** A structured agent's transcript is kept on the node (30 days); an agent taken up from
+  the holder or resumed shows its earlier turns, and "Load earlier messages" pages back through it. An agent's
+  local web server opens in a Preview pane through the hub, on an origin of its own per forward.
   [Chat history decision](docs/adr/0089-the-chat-history-survives-the-node-and-is-read-in-pages.md) ·
   [Web preview decision](docs/adr/0088-preview-an-agents-local-web-server-in-the-window.md)
-- **Remote operations.** Signed binary updates and automatic certificate renewal are implemented. Live node
-  upgrades and standby hub takeover are still on the roadmap. Terminal streams currently relay through one
+- **Remote operations.** Signed binary updates and automatic certificate renewal are implemented. A standby hub
+  keeps a copy and becomes the hub with `agora hub takeover --from-standby` when the hub's machine is lost;
+  automatic takeover and live node upgrades are still on the roadmap. Terminal streams currently relay through one
   authoritative hub. [Capabilities](docs/capabilities.md) · [Roadmap](docs/roadmap.md)
 
 The [three-machine LAN test](docs/backlog/lan-test-findings.md) records cross-node messaging and shared
