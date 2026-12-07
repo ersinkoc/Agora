@@ -3,6 +3,8 @@
 //! env` still wins; an agent that is not confined keeps them. Negative controls throughout: the same node environment, no scrub.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "agent_temps/mod.rs"]
+mod agent_temps;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -13,6 +15,13 @@ use agora_node::supervisor::{
     NodeLimits, RestartPolicy, StartRequest, Supervisor, SupervisorConfig,
 };
 use agora_node::terminal::TerminalOptions;
+
+/// Removes a test's folder, and first the private temp folders of the confined agents it started there (before, every run left
+/// `agora-agent-*` folders in the temp folder).
+fn remove_all(dir: impl AsRef<std::path::Path>) {
+    agent_temps::remove_below(dir.as_ref());
+    let _ = std::fs::remove_dir_all(dir);
+}
 
 const NAMES: [&str; 6] = [
     "SSH_AUTH_SOCK",
@@ -42,7 +51,7 @@ fn git(dir: &Path, args: &[&str]) {
 fn env_seen(policy: SandboxPolicy, extra: &str, tag: &str) -> String {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("sockenv-{}-{tag}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    remove_all(&dir);
     let repo = dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
@@ -83,7 +92,7 @@ fn env_seen(policy: SandboxPolicy, extra: &str, tag: &str) -> String {
     }
     let text = read();
     drop(sup);
-    let _ = std::fs::remove_dir_all(dir);
+    remove_all(dir);
     assert!(text.contains("done"), "the agent did not finish: {text}");
     text
 }
