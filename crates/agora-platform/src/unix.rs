@@ -761,7 +761,7 @@ fn start_piped_through(s: &crate::PipedStart, step: &std::path::Path) -> io::Res
     let (input, to_input) = std::io::pipe()?;
     let (from_output, output) = std::io::pipe()?;
     let error = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned()?;
-    let mut child = crate::linuxstep::start(
+    let (mut child, _) = crate::linuxstep::start(
         step,
         &plan,
         crate::linuxstep::Streams::Pipes([input.into(), output.into(), error]),
@@ -848,6 +848,10 @@ pub(crate) struct TerminalSteps {
     /// ADR-0151: the agent's own user and mount namespace.
     #[cfg(target_os = "linux")]
     pub(crate) namespaces: Option<crate::linux::NamespacePlan>,
+    /// t-4050: where a terminal space of its own was entered, the socket that takes the master of the agent's own terminal, made
+    /// there ([`crate::linux::make_own_terminal`]) in place of the node's pair.
+    #[cfg(target_os = "linux")]
+    pub(crate) own_terminal: Option<libc::c_int>,
     /// ADR-0079 decision 8: `SIGHUP` when the process that started it ends (Linux).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) die_with_parent: bool,
@@ -859,7 +863,7 @@ pub(crate) struct TerminalSteps {
 
 impl TerminalSteps {
     /// Applies the steps to the calling process, whose descriptor 0 is its terminal: the held folder, every descriptor from 3
-    /// close-on-exec, the namespaces, the parent-death signal, a session of its own with the terminal as its controlling one, the
+    /// close-on-exec, the namespaces (with a terminal space, the agent's own terminal made in it), the parent-death signal, a session of its own with the terminal as its controlling one, the
     /// limits and Landlock, in that order.
     ///
     /// # Safety
@@ -890,6 +894,16 @@ impl TerminalSteps {
                 },
                 None => None,
             };
+            // t-4050: the node's terminal has no name in a terminal space of its own (F2423): the agent gets one of that space, and
+            // the node its master. Before `setsid`, so that terminal becomes the controlling one. Where `unshare` was refused the
+            // node is told so, never left to guess from silence; any failure here ends the start.
+            #[cfg(target_os = "linux")]
+            if let Some(back) = self.own_terminal {
+                match entered {
+                    Some(true) => crate::linux::make_own_terminal(back)?,
+                    _ => crate::linux::say_node_pair(back)?,
+                }
+            }
             #[cfg(target_os = "linux")]
             if self.die_with_parent {
                 cvt(libc::prctl(
@@ -1036,22 +1050,31 @@ pub(crate) fn start_child(
             ruleset_handled: ruleset.as_ref().map(|r| r.parts().1),
             pipes: false,
         };
-        let child = crate::linuxstep::start(
+        let (child, own) = crate::linuxstep::start(
             step,
             &plan,
             crate::linuxstep::Streams::Terminal(slave),
             held,
             ruleset.as_ref(),
         )?;
-        return Ok((child, File::from(master)));
+        // t-4050: the master of the agent's own terminal, when the step made one in its terminal space.
+        return Ok((child, File::from(own.unwrap_or(master))));
     }
     #[cfg(not(target_os = "linux"))]
     let _ = step;
     cmd.stdin(Stdio::from(slave.try_clone()?));
     cmd.stdout(Stdio::from(slave.try_clone()?));
     cmd.stderr(Stdio::from(slave));
+    // t-4050: with a terminal space of its own the child sends back the master of the terminal it makes there.
+    #[cfg(target_os = "linux")]
+    let back = match &namespaces {
+        Some(plan) if plan.terminals() => Some(crate::linuxstep::socket_pair()?),
+        _ => None,
+    };
     let steps = TerminalSteps {
         held,
+        #[cfg(target_os = "linux")]
+        own_terminal: back.as_ref().map(|(_, theirs)| theirs.as_raw_fd()),
         #[cfg(target_os = "linux")]
         namespaces,
         die_with_parent,
@@ -1073,6 +1096,22 @@ pub(crate) fn start_child(
     }
     let child = cmd.spawn()?;
     drop(cmd); // closes the parent's copies of the slave side, so EOF/EIO reaches the reader on exit
+               // The `exec` succeeded, so what the child said about its terminal is already there: the master of its own (the node's pair is
+               // then closed here), or that it stays on the node's pair (a refused `unshare`). Anything else is a failed start.
+    #[cfg(target_os = "linux")]
+    if let Some((ours, theirs)) = back {
+        drop(theirs);
+        match crate::linux::take_start_terminal(ours.as_raw_fd()) {
+            Ok(crate::linux::StartTerminal::Own(own)) => return Ok((child, File::from(own))),
+            Ok(crate::linux::StartTerminal::NodePair) => {}
+            Err(e) => {
+                let mut child = child;
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
+        }
+    }
 
     Ok((child, File::from(master)))
 }

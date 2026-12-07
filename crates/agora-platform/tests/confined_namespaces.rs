@@ -189,8 +189,8 @@ fn with_a_terminal_space_of_its_own_the_agents_terminal_keeps_its_name() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// With a terminal space of its own the agent makes terminals (openpty: the slave opened from its master, not by name) that are not
-/// the machine's, and it cannot open another terminal of the machine's by name, even one that exists and is open.
+/// With a terminal space of its own the agent makes terminals (openpty, and TIOCGPTPEER on /dev/ptmx, t-4050) that are not the
+/// machine's, and it cannot open another terminal of the machine's by name, even one that exists and is open.
 #[test]
 fn a_terminal_space_of_its_own_makes_terminals_and_reaches_no_other() {
     if let Some(why) = skip() {
@@ -222,8 +222,11 @@ fn a_terminal_space_of_its_own_makes_terminals_and_reaches_no_other() {
     let other = std::fs::read_link(format!("/proc/self/fd/{slave}")).unwrap();
     let dir = scratch("pts");
     let script = format!(
-        "python3 -c 'import os; m, s = os.openpty(); print(\"NEW-TTY\" if os.isatty(s) else \"NEW-NOT-A-TTY\")'; \
-         ls /dev/shm/.pts | tr \"\\n\" \" \" | sed \"s/^/PRIVATE: /\"; echo; \
+        "python3 -c 'import os; m, s = os.openpty(); print(\"NEW-\" + (\"TTY\" if os.isatty(s) else \"NOT-A-TTY\"))'; \
+         python3 -c 'import os, fcntl, struct; m = os.open(\"/dev/ptmx\", os.O_RDWR | os.O_NOCTTY); \
+         fcntl.ioctl(m, 0x40045431, struct.pack(\"i\", 0)); p = fcntl.ioctl(m, 0x5441, os.O_RDWR | os.O_NOCTTY); \
+         print(\"PEER-\" + (\"TTY\" if os.isatty(p) else \"NOT-A-TTY\"))'; \
+         ls /dev/pts | tr \"\\n\" \" \" | sed \"s/^/PRIVATE: /\"; echo; \
          (exec 3<>{other}) 2>/dev/null && echo OPENED-OTHER || echo OTHER-REFUSED; echo P-DONE",
         other = other.display()
     );
@@ -234,7 +237,12 @@ fn a_terminal_space_of_its_own_makes_terminals_and_reaches_no_other() {
         libc::close(slave);
     }
     assert!(out.contains("P-DONE"), "{out}");
+    // The markers are built from parts: a failing python prints its source line, which must not pass for one.
     assert!(out.contains("NEW-TTY"), "a new terminal was made: {out}");
+    assert!(
+        out.contains("PEER-TTY"),
+        "its /dev/ptmx hands out the peer (TIOCGPTPEER): {out}"
+    );
     assert!(
         out.contains("OTHER-REFUSED") && !out.contains("OPENED-OTHER"),
         "{} refused: {out}",

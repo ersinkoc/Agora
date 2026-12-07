@@ -681,18 +681,16 @@ impl Ruleset {
         Ok(())
     }
 
-    /// ADR-0151: after [`enter_namespaces`] the paths `/dev/shm` (with, for `terminals`, the private devpts on a folder of it) and
-    /// `/dev/ptmx` lead to new mounts, which the rules made before the fork (for what those paths led to then) do not name. They are
-    /// granted again by the path that now leads to the new mounts: `/dev/shm` whole, `ptmx` as a file. The machine's `/dev/pts` is
-    /// never granted here (F2423): such a start's rules were made without the grants that reach it, and only the agent's own terminal
-    /// is given, by its descriptor. Only async-signal-safe calls, between the mounts and [`Self::enforce`].
+    /// ADR-0151: after [`enter_namespaces`] the paths `/dev/shm` and, for `terminals`, `/dev/pts` (the private devpts, t-4050) lead
+    /// to new mounts, which the rules made before the fork (for what those paths led to then) do not name. They are granted again by
+    /// the path that now leads to the new mounts: `/dev/shm` and the private `/dev/pts` whole, `/dev/ptmx` (which opens the private
+    /// instance) as a file. The machine's `/dev/pts` is never granted (F2423): such a start's rules were made without the grants that
+    /// reach it, and it is hidden here. Only async-signal-safe calls, between the mounts and [`Self::enforce`].
     pub(crate) fn allow_mounted(&self, terminals: bool) -> io::Result<()> {
         self.allow_path(c"/dev/shm", self.handled)?;
         if terminals {
-            self.allow_path(
-                c"/dev/ptmx",
-                (READ_FILE_FS | (1 << 1) | TRUNCATE_FS) & self.handled,
-            )?;
+            self.allow_path(PRIVATE_PTS, self.handled)?;
+            self.allow_path(PTMX, (READ_FILE_FS | (1 << 1) | TRUNCATE_FS) & self.handled)?;
         }
         Ok(())
     }
@@ -5254,10 +5252,12 @@ fn shm_size() -> u64 {
     (total / 4).clamp(16 << 20, GIB)
 }
 
-/// Where an agent's own terminal space (its `devpts` instance) is mounted: a folder of its private `/dev/shm`, so the machine's
-/// `/dev/pts`, where the agent's own terminal has its name, stays as it is (F2423).
-pub(crate) const PRIVATE_PTS: &std::ffi::CStr = c"/dev/shm/.pts";
-const PRIVATE_PTMX: &std::ffi::CStr = c"/dev/shm/.pts/ptmx";
+/// Where an agent's own terminal space (its `devpts` instance) is mounted: on `/dev/pts`, so the kernel finds it from `/dev/ptmx`
+/// (t-4050: with the instance elsewhere and `/dev/ptmx` bound to its `ptmx`, `TIOCGPTPEER` answered `ENODEV`, because the kernel
+/// walks a single-file bind up to `/dev` and looks for `pts` there). The agent's own terminal is made in it ([`make_own_terminal`]),
+/// so it keeps its name (F2423).
+const PRIVATE_PTS: &std::ffi::CStr = c"/dev/pts";
+const PTMX: &std::ffi::CStr = c"/dev/ptmx";
 
 /// The steps of [`enter_namespaces`], in order; the probe reports the one that failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5285,7 +5285,7 @@ const NAMESPACE_STEPS: [NamespaceStep; 8] = [
 
 /// Enters a user and a mount namespace of its own and mounts what `plan` says: the agent's own ids mapped to themselves, every mount
 /// made private (nothing mounted here reaches the user's namespace), a tmpfs on `/dev/shm`, and with `terminals` a `devpts` instance
-/// on [`PRIVATE_PTS`] with `/dev/ptmx` bound to its `ptmx`. Only async-signal-safe system calls on values made before the fork, so it may
+/// on [`PRIVATE_PTS`], which `/dev/ptmx` then opens. Only async-signal-safe system calls on values made before the fork, so it may
 /// run between fork and exec; it must run before Landlock, which then refuses the agent any mount of its own.
 pub(crate) fn enter_namespaces(plan: &NamespacePlan) -> Result<(), (NamespaceStep, i32)> {
     fn errno() -> i32 {
@@ -5332,35 +5332,223 @@ pub(crate) fn enter_namespaces(plan: &NamespacePlan) -> Result<(), (NamespaceSte
             return Err((NamespaceStep::Shm, errno()));
         }
         if plan.terminals {
-            // F2423: on a folder of the private /dev/shm, never on /dev/pts. The machine's /dev/pts stays visible, so the agent's own
-            // terminal (a pty of the machine's devpts, opened by the node) keeps its name there (`tty`, `ttyname`); Landlock gives no
-            // pty of it but the agent's own. New terminals come from the private `ptmx`.
-            if libc::mkdir(PRIVATE_PTS.as_ptr(), 0o755) != 0 {
-                return Err((NamespaceStep::Devpts, errno()));
-            }
+            // t-4050: on /dev/pts itself, where the kernel looks for the instance of a master opened by `/dev/ptmx`. The agent's
+            // own terminal, a pty of the machine's devpts, has no name here: it is replaced by one of this instance
+            // ([`make_own_terminal`], F2423). At most 64 terminals, so one agent cannot use up the machine's (`kernel.pty.max`
+            // counts every instance).
             if libc::mount(
                 c"devpts".as_ptr(),
                 PRIVATE_PTS.as_ptr(),
                 c"devpts".as_ptr(),
                 libc::MS_NOSUID | libc::MS_NOEXEC,
-                c"newinstance,ptmxmode=0666,mode=0620".as_ptr().cast(),
+                c"newinstance,ptmxmode=0666,mode=0620,max=64"
+                    .as_ptr()
+                    .cast(),
             ) != 0
             {
                 return Err((NamespaceStep::Devpts, errno()));
             }
-            if libc::mount(
-                PRIVATE_PTMX.as_ptr(),
-                c"/dev/ptmx".as_ptr(),
-                null,
-                libc::MS_BIND,
-                std::ptr::null(),
-            ) != 0
-            {
-                return Err((NamespaceStep::Ptmx, errno()));
-            }
         }
     }
     Ok(())
+}
+
+/// The byte that carries the master of an agent's own terminal back to the node ([`make_own_terminal`]), its descriptor attached.
+pub(crate) const OWN_TERMINAL: u8 = 0x7e;
+/// The byte that says no terminal space was entered (a refused `unshare`): the node's own pair stays the agent's terminal. Sent with
+/// no descriptor; the node never takes silence for it (t-4050, agora-ac's D1).
+pub(crate) const NODE_PAIR: u8 = 0x7d;
+
+/// Which terminal a start with a terminal space of its own ended up on, as its child said ([`OWN_TERMINAL`] or [`NODE_PAIR`]).
+#[derive(Debug)]
+pub(crate) enum StartTerminal {
+    /// No terminal space was entered: the node's own pair.
+    NodePair,
+    /// The master of the agent's own terminal, made in its terminal space.
+    Own(std::os::fd::OwnedFd),
+}
+
+/// Reads what the child said about its terminal: exactly [`NODE_PAIR`] with no descriptor, or exactly [`OWN_TERMINAL`] with one
+/// descriptor that is a pty's master. Anything else (another byte, no or more descriptors, a descriptor that is no master) is refused,
+/// and every descriptor that came is closed.
+pub(crate) fn start_terminal(
+    byte: u8,
+    mut fds: Vec<std::os::fd::OwnedFd>,
+) -> io::Result<StartTerminal> {
+    use std::os::fd::AsRawFd;
+    let refused = || io::Error::from(io::ErrorKind::InvalidData);
+    match (byte, fds.len()) {
+        (NODE_PAIR, 0) => Ok(StartTerminal::NodePair),
+        (OWN_TERMINAL, 1) => {
+            let fd = fds.pop().ok_or_else(refused)?;
+            let mut n: libc::c_uint = 0;
+            // SAFETY: an ioctl on a descriptor this function owns, with a pointer to a live integer: only a pty's master answers it.
+            if unsafe { libc::ioctl(fd.as_raw_fd(), libc::TIOCGPTN as _, &mut n) } != 0 {
+                return Err(refused());
+            }
+            Ok(StartTerminal::Own(fd))
+        }
+        _ => Err(refused()),
+    }
+}
+
+/// A new terminal of the private instance, opened through `/dev/ptmx`: its master (close-on-exec) and its slave taken from that
+/// master (`TIOCGPTPEER`, without close-on-exec: it becomes the agent's 0, 1 and 2). Async-signal-safe.
+fn open_private_pair() -> io::Result<(libc::c_int, libc::c_int)> {
+    // SAFETY: plain calls on a NUL-terminated constant and on the master opened here, which is closed on every failure.
+    unsafe {
+        let m = libc::open(
+            PTMX.as_ptr(),
+            libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
+        );
+        if m < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let unlock: libc::c_int = 0;
+        let s = if libc::ioctl(m, libc::TIOCSPTLCK as _, &unlock) == 0 {
+            libc::ioctl(m, libc::TIOCGPTPEER as _, libc::O_RDWR | libc::O_NOCTTY)
+        } else {
+            -1
+        };
+        if s < 0 {
+            let e = io::Error::last_os_error();
+            libc::close(m);
+            return Err(e);
+        }
+        Ok((m, s))
+    }
+}
+
+/// t-4050: makes the agent's own terminal in its private `devpts` (mounted by [`enter_namespaces`] with `terminals`), so it has a
+/// name there (`tty`, `ttyname`; F2423): a new pair of the size of the terminal on descriptor 0 (the one the node made), its slave on
+/// 0, 1 and 2, and its master sent to the node on `back` (one [`OWN_TERMINAL`] byte, the master attached). The node's own pair then
+/// serves nothing and is closed by the node. Only async-signal-safe calls, after the namespaces and before `setsid`.
+///
+/// # Safety
+/// Only in a process about to `exec`, whose descriptor 0 is its terminal; `back` is an open unix socket.
+pub(crate) unsafe fn make_own_terminal(back: libc::c_int) -> io::Result<()> {
+    use crate::unix::cvt;
+    // SAFETY: the caller's contract; every call takes descriptors this function holds or a live local.
+    unsafe {
+        let mut ws: libc::winsize = std::mem::zeroed();
+        let sized = libc::ioctl(0, libc::TIOCGWINSZ as _, &mut ws) == 0;
+        let (m, s) = open_private_pair()?;
+        let result = (|| {
+            if sized {
+                cvt(libc::ioctl(m, libc::TIOCSWINSZ as _, &ws))?;
+            }
+            for fd in 0..3 {
+                cvt(libc::dup2(s, fd))?;
+            }
+            send_descriptor(back, OWN_TERMINAL, m)
+        })();
+        if s > 2 {
+            libc::close(s);
+        }
+        libc::close(m);
+        result
+    }
+}
+
+/// Tells the node, on `back`, that no terminal space was entered ([`NODE_PAIR`]). Async-signal-safe.
+pub(crate) fn say_node_pair(back: libc::c_int) -> io::Result<()> {
+    // SAFETY: send of one byte from a live value on a descriptor the caller holds.
+    if unsafe { libc::send(back, [NODE_PAIR].as_ptr().cast(), 1, libc::MSG_NOSIGNAL) } != 1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Sends `byte` on the unix socket `socket` with `fd` attached (`SCM_RIGHTS`). Async-signal-safe: no allocation.
+fn send_descriptor(socket: libc::c_int, byte: u8, fd: libc::c_int) -> io::Result<()> {
+    let mut control = [0u64; 4];
+    let data = [byte];
+    // SAFETY: the header, the byte and the control buffer live for the call; CMSG_* compute within the buffer, which is larger than
+    // CMSG_SPACE of one descriptor.
+    unsafe {
+        let mut iov = libc::iovec {
+            iov_base: data.as_ptr() as *mut libc::c_void,
+            iov_len: 1,
+        };
+        let mut header: libc::msghdr = std::mem::zeroed();
+        header.msg_iov = &mut iov;
+        header.msg_iovlen = 1;
+        header.msg_control = control.as_mut_ptr().cast();
+        header.msg_controllen = libc::CMSG_SPACE(std::mem::size_of::<libc::c_int>() as u32) as _;
+        let cmsg = libc::CMSG_FIRSTHDR(&header);
+        (*cmsg).cmsg_level = libc::SOL_SOCKET;
+        (*cmsg).cmsg_type = libc::SCM_RIGHTS;
+        (*cmsg).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<libc::c_int>() as u32) as _;
+        std::ptr::write_unaligned(libc::CMSG_DATA(cmsg).cast::<libc::c_int>(), fd);
+        if libc::sendmsg(socket, &header, libc::MSG_NOSIGNAL) != 1 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+/// One `recvmsg` on `socket` with `flags`: how many bytes it put in `buf`, and the descriptors that came with them (close-on-exec,
+/// owned). 0 bytes: the other end closed.
+pub(crate) fn receive_some(
+    socket: libc::c_int,
+    buf: &mut [u8],
+    flags: libc::c_int,
+) -> io::Result<(usize, Vec<std::os::fd::OwnedFd>)> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let mut control = [0u64; 8];
+    let mut fds = Vec::new();
+    // SAFETY: the header, `buf` and the control buffer live for the call; the descriptors read back are fresh ones the kernel gave
+    // this process, never past the control buffer.
+    unsafe {
+        let mut iov = libc::iovec {
+            iov_base: buf.as_mut_ptr().cast(),
+            iov_len: buf.len(),
+        };
+        let mut header: libc::msghdr = std::mem::zeroed();
+        header.msg_iov = &mut iov;
+        header.msg_iovlen = 1;
+        header.msg_control = control.as_mut_ptr().cast();
+        header.msg_controllen = std::mem::size_of_val(&control) as _;
+        let n = loop {
+            let n = libc::recvmsg(socket, &mut header, flags | libc::MSG_CMSG_CLOEXEC);
+            if n < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            break n;
+        };
+        if n < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut cmsg = libc::CMSG_FIRSTHDR(&header);
+        while !cmsg.is_null() {
+            if (*cmsg).cmsg_level == libc::SOL_SOCKET && (*cmsg).cmsg_type == libc::SCM_RIGHTS {
+                let data = libc::CMSG_DATA(cmsg) as *const libc::c_int;
+                let end = (control.as_ptr() as usize + std::mem::size_of_val(&control))
+                    .min(cmsg as usize + (*cmsg).cmsg_len as usize);
+                let len = end.saturating_sub(data as usize);
+                for i in 0..len / std::mem::size_of::<libc::c_int>() {
+                    fds.push(OwnedFd::from_raw_fd(std::ptr::read_unaligned(data.add(i))));
+                }
+            }
+            cmsg = libc::CMSG_NXTHDR(&header, cmsg);
+        }
+        // Descriptors were cut off: refused, and those that came are closed (dropped).
+        if header.msg_flags & libc::MSG_CTRUNC != 0 {
+            return Err(io::Error::from(io::ErrorKind::InvalidData));
+        }
+        Ok((usize::try_from(n).unwrap_or(0), fds))
+    }
+}
+
+/// What the child of a fork-path start with a terminal space of its own said on `socket` before its `exec` (exactly one byte, see
+/// [`start_terminal`]): read without waiting, once the start returned (the `exec` succeeded, so the message is there and the child's
+/// end, close-on-exec, is closed). One read: nothing, more than one byte or anything refused is a failed start (D1, D3).
+pub(crate) fn take_start_terminal(socket: libc::c_int) -> io::Result<StartTerminal> {
+    let mut buf = [0u8; 2];
+    match receive_some(socket, &mut buf, libc::MSG_DONTWAIT)? {
+        (1, fds) => start_terminal(buf[0], fds),
+        _ => Err(io::Error::from(io::ErrorKind::InvalidData)),
+    }
 }
 
 /// Writes `bytes` to `path` in one write (a `/proc` map file takes its whole content at once). Async-signal-safe; the error is left
@@ -5452,7 +5640,8 @@ pub(crate) fn classify_namespaces(
 }
 
 /// [`crate::probe_agent_namespaces`] on Linux: a child forked for the purpose enters namespaces as a confined agent would (both mounts
-/// and the terminal space) and ends saying which step failed, if any; the calling process never enters one.
+/// and the terminal space, with a terminal made in it) and ends saying which step failed, if any; the calling process never enters
+/// one.
 pub(crate) fn probe_agent_namespaces() -> crate::NamespaceSupport {
     let plan = NamespacePlan::new(true);
     // SAFETY: the child only makes async-signal-safe system calls on `plan`, made before the fork, and ends with `_exit`.
@@ -5461,8 +5650,13 @@ pub(crate) fn probe_agent_namespaces() -> crate::NamespaceSupport {
         return crate::NamespaceSupport::Unavailable;
     }
     if pid == 0 {
+        // t-4050: and a terminal made there, as each such agent's own terminal is: a kernel where `/dev/ptmx` does not reach the
+        // private instance must not start agents that then have no terminal.
         let code = match enter_namespaces(&plan) {
-            Ok(()) => 0,
+            Ok(()) => match open_private_pair() {
+                Ok(_) => 0,
+                Err(e) => step_code(NamespaceStep::Ptmx, e.raw_os_error().unwrap_or(0)),
+            },
             Err((step, errno)) => step_code(step, errno),
         };
         // SAFETY: ends the forked child at once, running nothing of the parent's.
@@ -5491,6 +5685,127 @@ pub(crate) fn probe_agent_namespaces() -> crate::NamespaceSupport {
 mod namespace_tests {
     use super::*;
     use crate::NamespaceSupport as N;
+
+    /// A pty master (its slave dropped) and a pipe's end, for the intake tests.
+    fn a_master() -> std::os::fd::OwnedFd {
+        let ws = libc::winsize {
+            ws_row: 24,
+            ws_col: 80,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        open_pty(&ws).unwrap().expect("TIOCGPTPEER").0
+    }
+
+    fn a_pipe_end() -> std::os::fd::OwnedFd {
+        std::io::pipe().unwrap().0.into()
+    }
+
+    /// Sends `bytes` with `fds` attached, as many as asked (more than the node's control buffer holds, to cut them off).
+    fn send_with(socket: &std::os::fd::OwnedFd, bytes: &[u8], fds: &[libc::c_int]) {
+        use std::os::fd::AsRawFd;
+        let mut control = vec![0u64; 64];
+        // SAFETY: the header, bytes and control buffer live for the call; the buffer holds CMSG_SPACE of up to 100 descriptors.
+        unsafe {
+            let mut iov = libc::iovec {
+                iov_base: bytes.as_ptr() as *mut libc::c_void,
+                iov_len: bytes.len(),
+            };
+            let mut header: libc::msghdr = std::mem::zeroed();
+            header.msg_iov = &mut iov;
+            header.msg_iovlen = 1;
+            if !fds.is_empty() {
+                let len = std::mem::size_of_val(fds) as u32;
+                header.msg_control = control.as_mut_ptr().cast();
+                header.msg_controllen = libc::CMSG_SPACE(len) as _;
+                let cmsg = libc::CMSG_FIRSTHDR(&header);
+                (*cmsg).cmsg_level = libc::SOL_SOCKET;
+                (*cmsg).cmsg_type = libc::SCM_RIGHTS;
+                (*cmsg).cmsg_len = libc::CMSG_LEN(len) as _;
+                std::ptr::copy_nonoverlapping(
+                    fds.as_ptr(),
+                    libc::CMSG_DATA(cmsg).cast::<libc::c_int>(),
+                    fds.len(),
+                );
+            }
+            assert_eq!(
+                libc::sendmsg(socket.as_raw_fd(), &header, 0),
+                bytes.len() as isize
+            );
+        }
+    }
+
+    /// t-4050 (agora-ac's D3): the node takes exactly "the node's pair" with no descriptor, or exactly "its own terminal" with one
+    /// descriptor that is a pty's master; anything else is refused.
+    #[test]
+    fn the_node_takes_only_a_well_formed_word_about_the_agents_terminal() {
+        assert!(matches!(
+            start_terminal(NODE_PAIR, vec![]),
+            Ok(StartTerminal::NodePair)
+        ));
+        assert!(matches!(
+            start_terminal(OWN_TERMINAL, vec![a_master()]),
+            Ok(StartTerminal::Own(_))
+        ));
+        for (byte, fds, what) in [
+            (OWN_TERMINAL, vec![], "own terminal, no descriptor"),
+            (
+                OWN_TERMINAL,
+                vec![a_master(), a_master()],
+                "own terminal, two descriptors",
+            ),
+            (OWN_TERMINAL, vec![a_pipe_end()], "own terminal, not a pty"),
+            (NODE_PAIR, vec![a_master()], "node's pair with a descriptor"),
+            (0, vec![], "another byte"),
+            (0, vec![a_master()], "another byte with a master"),
+        ] {
+            assert!(start_terminal(byte, fds).is_err(), "{what} was taken");
+        }
+    }
+
+    /// t-4050 (D1, D3): on the fork path the node reads one message without waiting: a master sent the way a child sends it is
+    /// taken; silence, two bytes, and cut-off descriptors are failed starts.
+    #[test]
+    fn the_fork_path_intake_reads_one_message_and_fails_closed() {
+        use std::os::fd::AsRawFd;
+        let (ours, theirs) = crate::linuxstep::socket_pair().unwrap();
+        let master = a_master();
+        send_descriptor(theirs.as_raw_fd(), OWN_TERMINAL, master.as_raw_fd()).unwrap();
+        assert!(matches!(
+            take_start_terminal(ours.as_raw_fd()),
+            Ok(StartTerminal::Own(_))
+        ));
+
+        let (ours, theirs) = crate::linuxstep::socket_pair().unwrap();
+        say_node_pair(theirs.as_raw_fd()).unwrap();
+        assert!(matches!(
+            take_start_terminal(ours.as_raw_fd()),
+            Ok(StartTerminal::NodePair)
+        ));
+
+        let (ours, _theirs) = crate::linuxstep::socket_pair().unwrap();
+        assert!(take_start_terminal(ours.as_raw_fd()).is_err(), "silence");
+
+        let (ours, theirs) = crate::linuxstep::socket_pair().unwrap();
+        drop(theirs);
+        assert!(
+            take_start_terminal(ours.as_raw_fd()).is_err(),
+            "closed with nothing said"
+        );
+
+        let (ours, theirs) = crate::linuxstep::socket_pair().unwrap();
+        send_with(&theirs, &[NODE_PAIR, NODE_PAIR], &[]);
+        assert!(take_start_terminal(ours.as_raw_fd()).is_err(), "two bytes");
+
+        let (ours, theirs) = crate::linuxstep::socket_pair().unwrap();
+        let many: Vec<_> = (0..40).map(|_| a_pipe_end()).collect();
+        let raw: Vec<_> = many.iter().map(|f| f.as_raw_fd()).collect();
+        send_with(&theirs, &[OWN_TERMINAL], &raw);
+        assert!(
+            take_start_terminal(ours.as_raw_fd()).is_err(),
+            "descriptors cut off"
+        );
+    }
 
     /// The agent's own ids map to themselves, never to 0; the tmpfs is world-writable with the sticky bit and a bounded size.
     #[test]
@@ -5584,8 +5899,8 @@ mod namespace_tests {
     }
 
     /// Where the probe says yes: a child that entered the namespaces sees an empty `/dev/shm` of its own, and what it makes there
-    /// never reaches the machine's; with `terminals` it has a `devpts` of its own (on a folder of that `/dev/shm`) holding only its
-    /// `ptmx`. Skipped, saying why, where the probe says no.
+    /// never reaches the machine's; with `terminals` it has a `devpts` of its own on `/dev/pts` holding only its `ptmx`, and
+    /// `/dev/ptmx` makes terminals there. Skipped, saying why, where the probe says no.
     #[test]
     fn a_child_in_its_namespaces_has_a_dev_shm_and_terminals_of_its_own() {
         use std::os::unix::process::CommandExt;
@@ -5602,22 +5917,28 @@ mod namespace_tests {
         let mut cmd = std::process::Command::new("/bin/sh");
         cmd.args([
             "-c",
-            // Its own /dev/shm holds only the folder of its own devpts, which holds only its `ptmx` (the machine's lists every open
-            // terminal); the machine's /dev/pts is still there (F2423).
-            "test \"$(ls -A /dev/shm)\" = .pts && test \"$(ls /dev/shm/.pts)\" = ptmx && touch /dev/shm/$1 && test -e /dev/shm/$1 \
-             && test -d /dev/pts",
+            // Its own /dev/shm starts empty, and its /dev/pts is its own devpts, holding only its `ptmx` (the machine's lists every
+            // open terminal).
+            "test -z \"$(ls -A /dev/shm)\" && test \"$(ls /dev/pts)\" = ptmx && touch /dev/shm/$1 && test -e /dev/shm/$1",
             "sh",
             &name,
         ]);
         // SAFETY: the closure only makes async-signal-safe system calls on `plan`, made before the fork.
         unsafe {
             cmd.pre_exec(move || {
-                enter_namespaces(&plan).map_err(|(_, errno)| io::Error::from_raw_os_error(errno))
+                enter_namespaces(&plan)
+                    .map_err(|(_, errno)| io::Error::from_raw_os_error(errno))?;
+                // t-4050: `/dev/ptmx` makes a terminal of that devpts, its slave taken from the master (ENODEV on kernel 7.0 when the
+                // devpts sat elsewhere with `/dev/ptmx` bound to its `ptmx`).
+                let (m, s) = open_private_pair()?;
+                libc::close(m);
+                libc::close(s);
+                Ok(())
             })
         };
         assert!(
             cmd.status().unwrap().success(),
-            "inside: an empty /dev/shm of its own, a devpts with its own ptmx"
+            "inside: an empty /dev/shm of its own, a devpts with its own ptmx that /dev/ptmx opens"
         );
         assert!(
             !std::path::Path::new("/dev/shm").join(&name).exists(),

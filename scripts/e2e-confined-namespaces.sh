@@ -25,6 +25,7 @@ cat > "$T/probe.sh" <<'P'
 out="$PWD/out-$$.txt"
 {
   echo "SHM=[$(ls -A /dev/shm | tr '\n' ' ')]"
+  echo "PTS=[$(ls /dev/pts | tr '\n' ' ')]"
   touch "/dev/shm/e2e-$$" && echo "MADE=e2e-$$"
   grep -E '^(CapEff|CapPrm|NoNewPrivs):' /proc/self/status
   mount -t tmpfs none /dev/shm 2>/dev/null && echo DID-MOUNT || echo MOUNT-REFUSED
@@ -101,7 +102,9 @@ C=$(run_probe) || exit 1
 kill $HOLD 2>/dev/null
 if [ "$EXPECT" = expect-yes ]; then
   grep -q "TTY-RC=0" "$C" && ok "tty named with a terminal space of its own (F2423)" || bad "tty with terminals" "$(grep -B1 TTY "$C")"
-  grep -q "^SHM=\[.pts \]" "$C" && ok "its devpts on /dev/shm/.pts" || bad "private devpts" "$(grep SHM "$C")"
+  # t-4050: its devpts is on /dev/pts and holds only its own terminal (made there) and its ptmx.
+  grep -q "^SHM=\[\]" "$C" && grep -q "^PTS=\[0 ptmx \]" "$C" && ok "its devpts on /dev/pts, its own terminal in it" \
+    || bad "private devpts" "$(grep -E 'SHM|PTS' "$C")"
   grep -q OTHER-REFUSED "$C" && ok "another terminal of the machine refused ($E2E_OTHER)" || bad "other pty" "$(grep OTHER "$C")"
   grep -q NEW-TTY "$C" && ok "a new terminal made" || bad "new pty" "$(tail -3 "$C")"
 else

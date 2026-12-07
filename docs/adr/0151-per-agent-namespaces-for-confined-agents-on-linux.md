@@ -103,17 +103,17 @@ to say where the namespace applies.
     previous file is put back, or the new one removed when there was none, so the folder holds what the kernel still has loaded.
   - A failed write removes its `.agora.part`.
   - `apparmor_parser` runs with none of the caller's environment: only the system's `PATH` and `LANG=C`.
-- F2423 (agent-182's audit): with a terminal grant, a `devpts` mounted on `/dev/pts` hid the name of the agent's own terminal (a pty
-  of the machine's `devpts`), so `tty` and `ttyname` failed. The private `devpts` is now mounted on a folder of the agent's private
-  `/dev/shm` (`/dev/shm/.pts`, `/dev/ptmx` bound to its `ptmx`), and the machine's `/dev/pts` stays visible. Such an agent's rules are
-  made without the grants that reach `/dev/pts`: a private pty and a machine's pty share their device numbers (every `devpts` numbers
-  from 0 under the same major) and glibc names a pty `/dev/pts/N` wherever its `devpts` is, so a grant there would let a name meant
-  for a private pty open another terminal of the user. Only the agent's own terminal is given, by its descriptor. New terminals come
-  from `openpty`/`forkpty` (glibc 2.29 and later open the slave from the master, by no name: tmux, `script`, Python, node-pty).
-  Residual: a program that opens a new pty's slave by its name (`posix_openpt`, `ptsname`, then `open`) is refused (`EACCES`), never
-  given another terminal. A refused `unshare` starts such an agent without namespaces and without the terminal grant.
-  On kernel 7.0, the only one measured, that does not hold (t-2100, below): `TIOCGPTPEER` on a master opened through the bound
-  `/dev/ptmx` answers `ENODEV`, so `openpty` falls back to the slave's name and is refused.
+- F2423 (agent-182's audit): with a terminal grant, a `devpts` mounted on `/dev/pts` hid the name of the agent's own terminal (a pty of
+  the machine's `devpts`), so `tty` and `ttyname` failed. The private `devpts` was then mounted on a folder of the agent's private
+  `/dev/shm` (until t-4050, below) (`/dev/shm/.pts`, `/dev/ptmx` bound to its `ptmx`), and the machine's `/dev/pts` stays visible. Such
+  an agent's rules are made without the grants that reach `/dev/pts`: a private pty and a machine's pty share their device numbers
+  (every `devpts` numbers from 0 under the same major) and glibc names a pty `/dev/pts/N` wherever its `devpts` is, so a grant there
+  would let a name meant for a private pty open another terminal of the user. Only the agent's own terminal is given, by its
+  descriptor. New terminals come from `openpty`/`forkpty` (glibc 2.29 and later open the slave from the master, by no name: tmux,
+  `script`, Python, node-pty). Residual: a program that opens a new pty's slave by its name (`posix_openpt`, `ptsname`, then `open`) is
+  refused (`EACCES`), never given another terminal. A refused `unshare` starts such an agent without namespaces and without the
+  terminal grant. On kernel 7.0, the only one measured, that does not hold (t-2100, below): `TIOCGPTPEER` on a master opened through
+  the bound `/dev/ptmx` answers `ENODEV`, so `openpty` falls back to the slave's name and is refused.
 - t-2100 (2026-12-07, gmktec-ubuntu: stock Ubuntu, kernel 7.0.0-44, glibc 2.43, `apparmor_restrict_unprivileged_userns` 1). The person
   installed a root-owned copy as `/usr/libexec/agora-step/agora` and ran
   `sudo /usr/libexec/agora-step/agora confinement enable-namespaces`. Then
@@ -129,3 +129,16 @@ to say where the namespace applies.
   `/dev/pts`, not the private one. A second check, by hand, of two confined probe agents of a node run from that program: each had its
   own user and mount namespace, saw only its own `/dev/shm` object, and kept its terminal's name. The fix is follow-ups' "A confined
   agent with a terminal space of its own cannot make a terminal" (a platform fix, agent-22, t-4050).
+- t-4050 (2026-12-07, agent-22; agora-ac's design review D1–D6): measured in a plain user and mount namespace under the root-owned
+  program, without Landlock: with the private `devpts` on `/dev/shm/.pts` and `/dev/ptmx` bound to its `ptmx`, `TIOCGPTPEER` on
+  `/dev/ptmx` answers `ENODEV` and on `/dev/shm/.pts/ptmx` works; with the private `devpts` on `/dev/pts` and no bind, `/dev/ptmx`
+  opens the private instance and `TIOCGPTPEER` works, but the node's terminal loses its name (F2423). So the private `devpts` is
+  mounted on `/dev/pts` again (point 1 as written, `max=64` so one agent cannot use up the machine's `kernel.pty.max`, no bind), and
+  the agent's own terminal is made in it: right after the namespaces and before `setsid`, the child (or the start step) opens
+  `/dev/ptmx`, takes the slave by `TIOCGPTPEER`, gives it the size of the node's terminal, puts it on 0, 1 and 2 and sends the master
+  to the node on a socket (one byte, the master attached). Where `unshare` was refused it sends a byte that says so instead, and the
+  node's own pair stays; the node never infers either from silence. The node takes exactly one such message with one descriptor that
+  must be a pty's master (refused otherwise, every descriptor closed) and closes its own pair. Through the start step the byte follows
+  the acceptance on the step's socket. Landlock grants the private `/dev/pts` and `/dev/ptmx`; the machine's `/dev/pts` is hidden and
+  never granted. The node's probe also makes a terminal there, so a kernel where `/dev/ptmx` does not reach the private instance gets
+  no namespaces rather than agents without a terminal.

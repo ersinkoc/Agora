@@ -444,14 +444,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `sandbox.write = /dev/pts` still opens every terminal of the user (`agora doctor` says which applies). Where namespaces apply, a program
   that opens a new pty's slave by its name is refused (F2423's residual). The machine's card does not show it (a schema field; a
   decision line). Measured on stock Ubuntu after the root step (t-2100, gmktec, 2026-12-07; ADR-0151's build notes): every check of
-  `scripts/e2e-confined-namespaces.sh` passes but a new terminal (the next item).
-- **A confined agent with a terminal space of its own cannot make a terminal on kernel 7.0** (t-2100, agent-22, 2026-12-07; high, the
-  fix is agent-22's, t-4050). With namespaces and `sandbox.write = /dev/pts`, `openpty`/`forkpty` fail (`EACCES`), so tmux, `script`,
-  Python's `pty` and node-pty do not work in such an agent: `ioctl(TIOCGPTPEER)` on a master opened through the bound `/dev/ptmx`
-  answers `ENODEV` (likely the kernel's `devpts_mntget`, which walks a single-file bind mount up to `/dev` and finds the machine's
-  `/dev/pts` there), and glibc's fallback opens the slave by its name, which Landlock refuses. `scripts/e2e-confined-namespaces.sh`'s
-  "new pty" check is red on gmktec. The private `devpts` must be found from `/dev/ptmx` again without hiding the name of the agent's
-  own terminal (F2423): to be designed and checked on this kernel, with a red test first.
+  `scripts/e2e-confined-namespaces.sh` passed but a new terminal (fixed by t-4050). t-4050's own red/green ran its test binaries under
+  the installed step (kernel 7.0); `scripts/e2e-confined-namespaces.sh` and `crates/agora/tests/node_start_step.rs` still need the
+  root-installed step built from a tree with t-4050 (a person, or the 0.3.60 update on gmktec).
 - **ConPTY and Windows process review** (t-582, 2026-12-01, a static read; white/agent-73, see docs/reviews/2026-12-01-review-debt.md):
   (W1, a resize after the console was closed, W2, the process running before it was in its job, and W3, a bare program name looked up
   on the caller's PATH, W4, a kill that skipped the job once the root exited, and W6, a pipe's name left free after a failed

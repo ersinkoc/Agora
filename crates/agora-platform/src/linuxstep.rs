@@ -4,7 +4,9 @@
 //! input, one message: a 4-byte length, then the plan's bytes, with the descriptors attached by `SCM_RIGHTS` (the terminal's slave
 //! first, then the held folder and the Landlock ruleset when the plan says so). The step applies [`crate::unix::TerminalSteps`] and
 //! `exec`s the agent. It answers [`ACCEPTED`] once it has taken the plan; a failure before the agent's `exec` is reported after that
-//! on the same socket ([`Report`]), and a socket that closes after [`ACCEPTED`] alone means the agent's `exec` succeeded.
+//! on the same socket ([`Report`]), and a socket that closes after [`ACCEPTED`] alone means the agent's `exec` succeeded. With a terminal
+//! space of its own (ADR-0151, t-4050) the step sends one more byte before that `exec`, [`crate::linux::OWN_TERMINAL`], with the
+//! master of the agent's own terminal attached.
 //!
 //! The encoding is private to one agora binary and the step it starts (the same file on disk), never a published message: a plan of
 //! another version is refused, never guessed at. Its bytes are pinned by `fixtures/start-step-plan-v1.bin`; a change of them is a new
@@ -591,7 +593,7 @@ pub(crate) fn start(
     streams: Streams,
     held: Option<RawFd>,
     ruleset: Option<&crate::linux::Ruleset>,
-) -> io::Result<std::process::Child> {
+) -> io::Result<(std::process::Child, Option<OwnedFd>)> {
     let mut fds = streams.raw();
     fds.extend(held);
     fds.extend(ruleset.map(|r| r.parts().0.as_raw_fd()));
@@ -616,17 +618,38 @@ pub(crate) fn start(
         // SAFETY: `ours` is an open socket of this process; `shutdown` changes no memory.
         unsafe { libc::shutdown(ours.as_raw_fd(), libc::SHUT_WR) };
     }
-    let mut answer = Vec::new();
-    let read = std::fs::File::from(ours).take(64).read_to_end(&mut answer);
-    if sent.is_ok() && read.is_ok() && answer == [ACCEPTED] {
-        return Ok(child);
+    let (read, answer, fds) = read_answer(&ours);
+    // t-4050: a plan with a terminal space of its own is answered with one more byte (D1, D2): the agent's own terminal, its master
+    // attached, or that it stays on the node's pair. Without it, the start failed.
+    let terminals = plan.namespaces.as_ref().is_some_and(|n| n.terminals);
+    if sent.is_ok() && read.is_ok() {
+        match started(&answer, fds, terminals) {
+            Some(Ok(own)) => return Ok((child, own)),
+            Some(Err(e)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
+            None => {}
+        }
     }
     // Accepted, then a step or the `exec` failed; or refused before that. The step's own report says why, also when our send failed
     // because it ended early; without one, the send's or the read's error. An answer that is neither, or none (a program that is no
     // start step of this version: an older agora on disk ends at its unknown command), is a refused start, never a success.
     let report = read
         .is_ok()
-        .then(|| Report::decode(answer.strip_prefix(&[ACCEPTED]).unwrap_or(&answer)))
+        .then(|| {
+            let rest = answer.strip_prefix(&[ACCEPTED]).unwrap_or(&answer);
+            let rest = match rest {
+                [crate::linux::OWN_TERMINAL | crate::linux::NODE_PAIR, report @ ..]
+                    if terminals =>
+                {
+                    report
+                }
+                _ => rest,
+            };
+            Report::decode(rest)
+        })
         .flatten();
     let failed = match (report, sent, read) {
         (
@@ -651,6 +674,49 @@ pub(crate) fn start(
     let _ = child.kill();
     let _ = child.wait();
     Err(failed)
+}
+
+/// A whole answer that says the agent started: [`ACCEPTED`] alone with no descriptor, or, for a plan with a terminal space of its own
+/// (`terminals`), [`ACCEPTED`] and the byte that says which terminal it has ([`crate::linux::start_terminal`]: the master of its own,
+/// or the node's pair). `Some(Err)` for such an answer whose terminal is refused; `None` for any other answer (a report, a refusal,
+/// [`ACCEPTED`] alone on a terminals plan): a failed start, never a success. Descriptors not taken are closed.
+fn started(
+    answer: &[u8],
+    fds: Vec<OwnedFd>,
+    terminals: bool,
+) -> Option<io::Result<Option<OwnedFd>>> {
+    match (answer, terminals) {
+        ([ACCEPTED], false) if fds.is_empty() => Some(Ok(None)),
+        ([ACCEPTED, said], true) => {
+            Some(crate::linux::start_terminal(*said, fds).map(|t| match t {
+                crate::linux::StartTerminal::Own(own) => Some(own),
+                crate::linux::StartTerminal::NodePair => None,
+            }))
+        }
+        _ => None,
+    }
+}
+
+/// The step's whole answer, read to its end (the agent's `exec` closes the step's socket): at most 64 bytes, and every descriptor
+/// that came with them (t-4050: the master of the agent's own terminal; the caller checks there is exactly one, and where it belongs).
+/// Cut-off descriptors are an error (every one that came is closed).
+fn read_answer(socket: &OwnedFd) -> (io::Result<()>, Vec<u8>, Vec<OwnedFd>) {
+    let mut answer = Vec::new();
+    let mut fds = Vec::new();
+    let mut buf = [0u8; 64];
+    loop {
+        match crate::linux::receive_some(socket.as_raw_fd(), &mut buf, 0) {
+            Ok((0, _)) => return (Ok(()), answer, fds),
+            Ok((n, more)) => {
+                fds.extend(more);
+                answer.extend_from_slice(&buf[..n]);
+                if answer.len() > 64 {
+                    return (Ok(()), answer, fds);
+                }
+            }
+            Err(e) => return (Err(e), answer, fds),
+        }
+    }
 }
 
 /// A start the step refused: the plan or its descriptors were not what this binary takes (another version of agora on disk).
@@ -776,6 +842,12 @@ fn become_agent(socket: &OwnedFd) -> Report {
     } else {
         let steps = crate::unix::TerminalSteps {
             held: held.as_ref().map(|h| h.as_raw_fd()),
+            // t-4050: the master of a terminal made in the agent's terminal space goes back on the step's socket, before the `exec`
+            // closes it.
+            own_terminal: namespaces
+                .as_ref()
+                .filter(|n| n.terminals())
+                .map(|_| socket.as_raw_fd()),
             namespaces,
             die_with_parent: plan.die_with_parent,
             limits: plan.limits,
@@ -797,6 +869,47 @@ fn become_agent(socket: &OwnedFd) -> Report {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// t-4050 (agora-ac's D2): a plan with a terminal space of its own starts only on [`ACCEPTED`] and the byte saying which terminal
+    /// the agent has; [`ACCEPTED`] alone (no master after an acceptance) is a failed start, as is a master for a plan without one.
+    #[test]
+    fn a_terminals_plan_starts_only_when_the_step_says_which_terminal() {
+        use crate::linux::{NODE_PAIR, OWN_TERMINAL};
+        let master = || {
+            let ws = libc::winsize {
+                ws_row: 24,
+                ws_col: 80,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
+            crate::linux::open_pty(&ws).unwrap().expect("TIOCGPTPEER").0
+        };
+        assert!(matches!(
+            started(&[ACCEPTED], vec![], false),
+            Some(Ok(None))
+        ));
+        assert!(matches!(
+            started(&[ACCEPTED, OWN_TERMINAL], vec![master()], true),
+            Some(Ok(Some(_)))
+        ));
+        assert!(matches!(
+            started(&[ACCEPTED, NODE_PAIR], vec![], true),
+            Some(Ok(None))
+        ));
+        assert!(
+            started(&[ACCEPTED], vec![], true).is_none(),
+            "no word after an acceptance"
+        );
+        assert!(
+            started(&[ACCEPTED], vec![master()], false).is_none(),
+            "a master for a plan without a terminal space"
+        );
+        assert!(matches!(
+            started(&[ACCEPTED, OWN_TERMINAL], vec![], true),
+            Some(Err(_))
+        ));
+        assert!(started(&[ACCEPTED, OWN_TERMINAL, 0], vec![master()], true).is_none());
+    }
 
     fn full() -> Plan {
         Plan {
