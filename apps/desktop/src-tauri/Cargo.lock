@@ -10,14 +10,14 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agora-core"
-version = "0.3.59"
+version = "0.3.60"
 dependencies = [
  "unicode-normalization",
 ]
 
 [[package]]
 name = "agora-desktop"
-version = "0.3.59"
+version = "0.3.60"
 dependencies = [
  "agora-desktop-tunnel",
  "agora-i18n",
@@ -32,7 +32,7 @@ dependencies = [
 
 [[package]]
 name = "agora-desktop-tunnel"
-version = "0.3.59"
+version = "0.3.60"
 dependencies = [
  "agora-platform",
  "ring",
@@ -43,11 +43,11 @@ dependencies = [
 
 [[package]]
 name = "agora-i18n"
-version = "0.3.59"
+version = "0.3.60"
 
 [[package]]
 name = "agora-platform"
-version = "0.3.59"
+version = "0.3.60"
 dependencies = [
  "agora-core",
  "libc",

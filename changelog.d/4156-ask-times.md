@@ -1,1 +1,0 @@
-- Needs you's rows and each request card say how long the request has waited and how long it has left ("4 min · 2 min left"); its last minute counts down in seconds in the needs colour (t-4156).

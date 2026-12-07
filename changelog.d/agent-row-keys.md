@@ -1,1 +1,0 @@
-- In the agent list, a row's pencil and ⋯ now show while the row has keyboard focus, not only on hover, and stay shown while the ⋯ menu is open. Tab goes row, pencil, ⋯, next row (t-4157).

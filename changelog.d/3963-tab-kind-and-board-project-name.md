@@ -1,1 +1,0 @@
-- The window: an agent's pane tab keeps its colour word whole and shows a few letters of its kind or none, never "f.. · mint 1"; the Board names a project shared by several machines as Home does ("webshop"), not after one machine's folder ("desk-webshop") (t-3963).

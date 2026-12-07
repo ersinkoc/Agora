@@ -6,6 +6,104 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.60
+
+- Update the hub first, then the machines: several changes below need both on this version, and the hub serves the window that
+  offers them. A machine left on 0.3.59 keeps working with this hub; what it lacks stays unoffered or is refused with nothing moved.
+- The hub's database stays at store version 27, as in 0.3.59, so a hub can go back to 0.3.59 without a restore.
+- A team leader's permission given before 0.3.60 must be given again before a leader can hand work on (ADR-0156).
+- The window shell has its right sidebar back: Needs you, Changes, Projects, Team chat and Usage as tabs beside the main area, with
+  their counts and Alt+Shift+1…5, closing to a rail of the same icons, its width and subject remembered (t-3974).
+- The top bar's right side folds into More (⋯) when it does not fit, whatever it holds (the connection chip and its Retry, the Windows app's
+  window buttons), instead of below a fixed window width: its controls never lie on each other. Retry moves into More only when the bar has
+  no room for it, and More's rows hold still while the window retries.
+- While the window is still reaching the hub, Agents shows the shape of its list and pane in grey after 300 ms, instead of "no
+  machines" (t-4149).
+- The window shell's status bar says while a task you handed on is on its way ("Handing on Parser to Desk…"), until the other machine
+  takes it or says no; a click opens that project's Board (t-4140).
+- Needs you's rows and each request card say how long the request has waited and how long it has left ("4 min · 2 min left"); its last minute counts down in seconds in the needs colour (t-4156).
+- A pane's ⋯ has Restart…: it stops the agent after asking, then opens the Start window with its machine, folder, kind, account,
+  settings and conversation chosen, so starting it again is one click (t-4126).
+- In the agent list, a row's pencil and ⋯ now show while the row has keyboard focus, not only on hover, and stay shown while the ⋯ menu is open. Tab goes row, pencil, ⋯, next row (t-4157).
+- While the window shell can't reach your Agora, the Agents list says your agents keep running on their machines and what time the
+  view is from, and the list and the panes are dimmed until the link is back (t-4151).
+- The window: the panes keep at least 480 px. In a narrow window (as 1200 px at 150 %) the right sidebar folds to its rail by itself and says why, and opens again once there is room; the list on the left can no longer be dragged so wide that the panes are squeezed (t-4132).
+- The agent holding a board card opens in one click: a small Open button on the card, and an Open beside "Held by" in the card's details. The board closes so the agent is in view, and the card menu's "Open its agent" does the same now (t-4142).
+- On a phone, a project's Board shows one column at a time behind tabs that say each column's count, instead of every column one under another (t-4141).
+- The Linux desktop app has **Open in Safe Mode** again: under GNOME on Wayland it is in a menu button at the start of the window's title bar, which keeps its height, and it works while a plugin has frozen the page (t-4131).
+- The window: the Team chat badge and the status bar's unread count count a post that reached several agents once, on any machine, instead of once per agent (machines on 0.3.60 or later; an older machine's agents add their whole count) (ADR-0147 Amendment B, t-3966).
+- The window shell's list keeps its head whole at every width: its title is cut first, Start an agent becomes a + under 280 px, and
+  the button that folds it stays in reach; Usage's CPU and memory figures no longer break between the number and the % (t-3977).
+- An empty Needs you, Board, Team chat or Changes list says it is calm and what will appear there, in place of a blank column
+  (t-4126).
+- In the macOS desktop app the window's buttons sit in the middle of the top bar, not near its top edge, and a window made as narrow as a
+  phone keeps them clear of its top bar, which now moves the window (t-3844).
+- The window: the Agents list's head is the filter and an **All projects ▾** button on one row (the window's own menu, with each project's agent count), then **Machine · Project · Agent · State** as tabs that never cut a word; the agents are flat rows, and a hovered row's Rename and Close no longer sit on top of its marks (t-3977).
+- In the desktop app, the command palette and the end of the Layout menu have Zoom in, Zoom out and Actual size, so the page's size
+  can be changed on Windows and Linux without a View menu, also while a terminal has the keyboard (t-3985).
+- The Windows desktop app has no separate title bar any more: the top bar is the title bar. Drag it by its empty parts (double-click
+  to maximize, drag to an edge to snap); minimize, maximize and close sit after Lock. An older hub's page, safe mode and the connect
+  screen keep the system's title bar (t-4082, ADR-0048 Amendment E).
+- An agent pane has one bar: its state is the tab's dot, who may type into it stays in the bar, the terminal's size and settings and
+  Close agent are in the pane's ⋯, and where the agent works is one slim line under the bar (t-3977).
+- A pane's tab row says how many tabs are out of sight (**+3 ▾**), a tab's close button shows on the tab in front and on hover, and
+  tabs are at most 200 px wide (t-3977).
+- A pane's bar switches the agent between its terminal or conversation, its files and its changes with one segmented control, and its
+  ⋯ menu holds History, the splits, Maximize, Copy agent name, Mute and Reopen closed tab (t-3977).
+- Linux: a confined agent allowed to make terminals of its own (`sandbox.write = /dev/pts`) can do so again where it has namespaces of
+  its own: tmux, `script`, Python's `pty` and node-pty failed there on kernel 7.0. Its own terminal is now made in its own terminal
+  space, and keeps its name (t-4050, ADR-0151).
+- An agent started at the same moment as another no longer fails to start at once on Linux: each start gets a systemd scope
+  name of its own (t-3936).
+- Security: a replayed Preview feedback request (its send or its status read, signed by your device and refused by the machine as
+  already used) no longer renews that device's trust; only a request the machine accepts renews it (t-3969, ADR-0153).
+- On a project shared across machines, the leader you allow to move work on can now hand a task on at its holder's checkpoint, as
+  on one machine. The hub and the target's machine both check your permission, and the task's history names the leader that
+  acted with it. It needs the hub, the leader's machine and the target's machine on 0.3.60, and a permission given before this
+  version must be given again first (ADR-0156, t-3205).
+- In a window under 640 px high the shell's icon bar shows icons only (the names stay in their tooltips), so it rarely has to scroll
+  (t-3977).
+- On a Mac (the desktop app and Safari), a right-click on the name of a tab, an agent or a card opens its menu again, not the system's
+  Look Up menu for the word under the pointer (t-3844).
+- The window shell's status bar says what you started is still going: "Installing Claude Code on Laptop…" until the machine says it is
+  done, and "Updating Build server to 0.3.59…" while the machine updates; a click opens where you started it (t-3845).
+- You can now write in Team chat: to everyone in a project or to one of its agents, from the composer under the messages. The agents
+  read it as information, not as an order. A viewer cannot write, a member writes only to the agents they may give tasks to, and each
+  post shows as yours, with a Person tag (t-3741).
+- In the macOS desktop app the title bar is drawn over the window: its buttons sit in the top bar's corner beside the icon bar, the top
+  bar's empty parts move the window, and a double-click on them zooms it. A dark page no longer has a light strip above it (t-3844).
+- The window shell's breadcrumb uses the room beside the search before it cuts anything: the search narrows first, then the agent's name
+  is cut, then the project, which keeps a few letters; a short name leaves no gap after it (t-3977).
+- The window frame's top bar has the old title bar's right side again: Preview, **Tools ▾**, **Layout ▾**, **Choose theme**, the map,
+  Settings and Machines beside Lock; on a narrower window they fold into one **More ⋯** menu (t-3974).
+- Menus mark the chosen option with a check, can show each row's icon, its keyboard shortcut and why a row is unavailable, and a
+  typed letter jumps to the next row starting with it; on a phone a menu opens as a sheet from the bottom (t-3977).
+- The status bar also says how many agents are working, how many need you and how much of Team chat is unread; each opens its
+  place (t-3977).
+- Settings says "this window" for what a window keeps (themes, keys, the idle lock, plugin panels), so the desktop app reads right
+  (t-3977).
+- The window shell's icon bar no longer shows a horizontal scrollbar in a short window (125–150 % on a laptop): its own vertical
+  scrollbar narrows the places instead (t-3703).
+- **Team chat in the terminal client** shows a post to a channel once, "to #channel" with the text without the `[#channel]` the
+  copies carry, however many agents on the machine it reached (ADR-0039, t-979).
+- Stopping a machine's node (`agora down`) in the minute after an update no longer leaves the new release unchecked. When it starts
+  again, the update's start check finishes, and the previous program is put back if the new release still does not start (ADR-0019).
+- The window: an agent's pane tab keeps its colour word whole and shows a few letters of its kind or none, never "f.. · mint 1"; the Board names a project shared by several machines as Home does ("webshop"), not after one machine's folder ("desk-webshop") (t-3963).
+- The window shell's list beside the main area is no longer a fixed 288 px: drag its inner edge (or use the arrow keys, Home and End
+  on it; a double-click resets it), the width is remembered, and a button in its head folds it away
+  (t-3703).
+- The window: the agent list beside the panes scrolls only up and down; its rows cut their text, Resume and an offline machine's time take at most part of a row, and room for a scrollbar is kept so the rows do not move when one appears.
+- The desktop app on Windows and Linux has no View/Help menu bar under its title any more. Zoom with Ctrl+=, Ctrl+- and Ctrl+0 outside
+  a terminal; on Windows, **Open in Safe Mode** is in the window's system menu (Alt+Space, or a right-click on the title bar) (t-3979).
+- A task handed on at its checkpoint, whose branch the agent's machine had to fetch (`task.checkpoint_fetch = on`), now tells the
+  agent the private ref the branch was fetched into, so it can start from it (t-3933).
+- Under the window shell, an old Settings address (`#/device`, a link to one of its sections, Settings > Keyboard's way in) opens
+  the Settings place on that section, a saved agents-overview pane is only hidden there, so turning the shell off brings it back,
+  and the Agents place's list has one edge line, not two (t-3703).
+- Each machine now reports whether typing into its agents asks for your OK, never asks, or asks because a device there is limited to
+  some projects or its policy cannot be read. The window shows the report on the machine's row in Machines and in the "Never ask"
+  sheet, and shows an offline machine's report as last known (ADR-0041 Amendment C).
+
 ## 0.3.59
 
 - Update the hub first, then the machines: several changes below need both on this version, and the hub serves the window that
