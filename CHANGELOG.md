@@ -6,6 +6,80 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.58
+
+- Update the hub first, then the machines: several changes below need both on this version, and the hub serves the window that
+  offers them. A machine left on 0.3.57 keeps working with this hub; what it lacks stays unoffered or is refused with nothing moved.
+- The hub's database moves to store version 27 on its first start (each shared board kept one row per task). A hub of 0.3.57 or older
+  refuses the migrated file, and a standby of 0.3.57 waits until it is updated too. To be able to go back, copy `hub.db` or make a
+  backup before updating (`agora hub backup`), and restore it to go back (`agora hub restore`).
+- `agora update` keeps the signed update of how Agora reads agents' screens once a release carries one, on a machine whose node policy
+  says `manifests.updates = on` (off by default), and `agora hub releases add` keeps it beside the release (ADR-0117 Amendment A).
+- An agent whose role changes many times before it reads its inbox gets one "your role changed" notice, not one per change, so a
+  burst of team changes no longer pushes older messages out of its inbox (t-3669).
+- A machine that joined less than an hour before a hub takeover now gets its certificate from the new hub at once. Before, the new
+  hub refused with "too frequent" until that hour ended, and that machine's standby copy could not follow the new hub meanwhile
+  (ADR-0086, t-3616).
+- **Hand on at checkpoint…** works for tasks on the shared board too, once the hub runs this version. The owner hands the task to a
+  running agent of the project on any connected machine that takes it. That machine checks its copy first, which can take up to a
+  minute; a retry repeats the same request. A machine that needs an update, or did not answer, is named (ADR-0156, t-3205).
+- A machine can fetch a handed-on task's checkpoint from the project's remote when its policy file says
+  `task.checkpoint_fetch = on` (off by default). The branch goes into `refs/agora/checkpoint/…` only, over https or ssh, and is
+  never fetched when the copy's own Git config runs a program or changes how Git connects, and it runs no program the copy's own
+  config names (ADR-0156, t-3205, t-3596).
+- `agora task transfer` hands a shared project's task on at its holder's checkpoint too. The hub checks that the target machine's
+  checkout holds the checkpoint's commits, then moves the task in one step and tells the old holder to stop; a prompt for the task
+  still waiting for the old holder is dropped (ADR-0156, t-3205).
+- A signed request a node refuses (from a device limited to some projects, or not the owner's own) no longer renews the endorsed
+  device's trust; only an accepted one counts as a use (t-3542).
+- 3D Office: Campus's "Stalled" also lists a task in progress whose agent ended, with the agent, the task, where it ran and when it
+  ended ("ended 12 minutes ago"); the row opens that floor (Office round 5).
+- On Linux a node starts its adapters (L3 adapters and ACP agents) through the same small step as its terminal agents, without
+  copying the whole node, so their start no longer grows with the node's memory (ADR-0160, t-3343).
+- 3D Office: a "Just now" row about an agent's state says what it does in it, the task it took ("Working · Fix
+  the login · just now"), while that state is still its own (Office round 5).
+- A pinned public-key line (a release or publisher key, an allowed-signers line) with a second `ssh-ed25519` pair is refused even when
+  that pair is malformed; before, the malformed pair was skipped and the line read as one key.
+- An agent can record a checkpoint on a task of a shared project too: the hub keeps it with the task until the claim changes, so the
+  task can later be handed on from where its work stands (ADR-0156, t-3205).
+- On Linux a node starts its terminal agents through a small step of its own program instead of a copy of the whole node, so a
+  confined agent's start no longer holds the node's open files for milliseconds, and it still starts after an update replaced the
+  program on disk before the node restarted (ADR-0160, t-3343).
+- The hub keeps a shared board one row per task (store version 27, migrated on the first start): a task's change writes a few KB
+  instead of the whole board, and a big board no longer stops a standby's copy. Update a hub and its standbys together: a standby
+  waits until it runs the same version (t-3461).
+- An agent that keeps running while its machine's Agora restarts (an update, or `agora down` and start again) keeps the files it
+  reserved: another agent can no longer take them in between, and after a hub restart it can still release them (ADR-0124
+  Amendment B, t-3451).
+- The Team tab offers **Allow the leader** on a machine's own board too, once the hub runs this version (before, it was never offered
+  there). The permission can include handing a task on: the leader may then move a task from an agent that hit its plan limit to
+  another agent of the project on that machine, at its checkpoint, once its commits are checked and its files released. Handing a task
+  on needs that machine on this version too. It is never on by default (ADR-0155, ADR-0156, t-2128, t-3205).
+- 3D Office: a Traffic message's buttons read Show route, Sender and Recipient and fit one row in the rail, so the messages, not the
+  buttons, fill the list; a screen reader hears whom each one visits (Office round 5).
+- A confined agent whose confinement would reach the node's control token or secrets is refused before its start writes anything (its
+  worktree, its files), so a full disk no longer turns that refusal into an internal error (t-3447).
+- A standby no longer stops following its hub when one stored row is too large to send (a damaged shared board kept whole). The hub
+  sends it a fresh copy instead, at most once every 10 minutes, and its audit says `standby.table_too_large[table=settings]` (t-3446).
+- On Windows, a machine whose hub runs on the same machine is back within about 3 s of a hub restart, not 20-25 s: the machine's
+  own addresses, which the hub's name leads to, are tried at once and each given up after half a second (t-3387).
+- `agora task take-back TASK_ID --project PROJECT_ID --board MACHINE` takes a held task on a machine's own board back from its holder,
+  at its current claim: the task is open again, and the agent is told it no longer holds it (ADR-0156 slice 3, t-3205).
+- 3D Office: agents that share a workspace no longer each repeat its changed files on their desk tags and rows; the floor says it once
+  (`1 file changed in the workspace its agents share`), and an agent in a workspace of its own still shows its count (Office round 5).
+- 3D Office: a building's floor list counts the tasks in progress that the agents on that floor hold, so a project on several machines
+  no longer shows its whole board on every machine's floor (Office round 5).
+- The Projects screen lists, under each machine, the project folders that machine could not open at its start (moved, deleted, or
+  with no commit yet), with what to do, so a project does not vanish without a word; only the owner sees them (ADR-0157 Amendment A).
+- 3D Office: an agent's close-up shows, under each task it holds, the last checkpoint it wrote for that task, in its own words with
+  when it was written (`Checkpoint (12 min): …`) (Office round 5).
+- A held task's details show its checkpoint: the holder's own words, its commits, branch and files, whether the other copy has them,
+  and, on a machine's own board, who handed it on last. The owner can hand a task on a machine's own board to another running agent
+  there with **Hand on at checkpoint…**; a retry after a lost answer repeats the same request (ADR-0156, t-3205).
+- 3D Office: Campus lists "Needs you" in the same order as the window (the request that runs out first, then the longest wait), and
+  each row and the agent's desk tag say how long it has waited (`laptop · proj · 3 min`,
+  `Needs you · wants to run a command · 3 min`) (Office round 5).
+
 ## 0.3.57
 
 - 3D Office: Campus's "Just now" leaves out the agents listed under "Needs you" right above it, so it has room for what else
