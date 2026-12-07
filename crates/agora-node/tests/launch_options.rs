@@ -3,6 +3,8 @@
 //! window lists, and the events that carry the badge.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "agent_temps/mod.rs"]
+mod agent_temps;
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
 #[path = "private_home/mod.rs"]
@@ -21,6 +23,13 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+
+/// Removes a test's folder, and first the private temp folders of the confined agents it started there (before, every run left
+/// `agora-agent-*` folders in the temp folder).
+fn remove_all(dir: impl AsRef<std::path::Path>) {
+    agent_temps::remove_below(dir.as_ref());
+    let _ = std::fs::remove_dir_all(dir);
+}
 
 const FLAG: &str = "--fake-skip-permissions";
 
@@ -48,13 +57,13 @@ impl Env {
         // may write (ADR-0082), and `/tmp` is such a place on Linux.
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("launch-opt-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        remove_all(&root);
         std::fs::create_dir_all(root.join("manifests")).unwrap();
         std::fs::create_dir_all(root.join("data")).unwrap();
         // Outside the node's own folder: a confined node refuses to launch in that one.
         let folder =
             std::env::temp_dir().join(format!("launch-opt-work-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
+        remove_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         if let Some(policy) = policy {
             std::fs::write(root.join("data/policy"), policy).unwrap();
@@ -221,8 +230,8 @@ impl Env {
 impl Drop for Env {
     fn drop(&mut self) {
         self.node.take();
-        let _ = std::fs::remove_dir_all(&self.root);
-        let _ = std::fs::remove_dir_all(&self.folder);
+        remove_all(&self.root);
+        remove_all(&self.folder);
     }
 }
 
