@@ -128,6 +128,40 @@ fn max(db: &Path, sql: &str) -> i64 {
         .unwrap_or(-1)
 }
 
+/// Whether the hub of `db` last recorded `node`'s standby as up to date (`StandbyFollowingChanged`, the hub's own fact). It records that
+/// only once it counts the copy attached (ADR-0086 4d-4), which a copy whose database already matches the hub's may not be yet: it
+/// is attached from the hub's receipt of its acknowledgement, after the copy committed.
+fn hub_counts_attached(db: &Path, node: &str) -> bool {
+    use agora_protocol::v1::{event::Body, Event, StandbyFollowing};
+    use prost::Message as _;
+    let Ok(conn) =
+        rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
+        return false;
+    };
+    let Ok(mut rows) =
+        conn.prepare("SELECT payload FROM events WHERE producer = 'hub' ORDER BY pos")
+    else {
+        return false;
+    };
+    let Ok(payloads) = rows.query_map([], |r| r.get::<_, Vec<u8>>(0)) else {
+        return false;
+    };
+    let mut last = None;
+    for payload in payloads.flatten() {
+        if let Ok(Event {
+            body: Some(Body::StandbyFollowingChanged(f)),
+            ..
+        }) = Event::decode(payload.as_slice())
+        {
+            if f.node_id == node {
+                last = Some(f.state);
+            }
+        }
+    }
+    last == Some(StandbyFollowing::UpToDate as i32)
+}
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -344,8 +378,12 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     let (ok, out) = m.agora(&["hub", "standby", "enable"]);
     assert!(ok, "{out}");
     let copy = laptop.join("standby").join("standby.db");
+    // The hub counts the copy attached (it records it up to date) before the copy holding everything is enough: a direct writer asks
+    // the hub, and a copy not yet attached there reads as "no standby connected" (CI 47806312380, Windows).
     wait("the copy catching up", Duration::from_secs(30), || {
-        max(&copy, "SELECT MAX(pos) FROM events") == max(&hub_db, "SELECT MAX(pos) FROM events")
+        hub_counts_attached(&hub_db, "laptop")
+            && max(&copy, "SELECT MAX(pos) FROM events")
+                == max(&hub_db, "SELECT MAX(pos) FROM events")
             && max(&copy, "SELECT MAX(id) FROM audit") == max(&hub_db, "SELECT MAX(id) FROM audit")
     });
     // ADR-0086 Amendment C: with the standby attached, a direct writer returns with the copy already holding its change (no feed round
