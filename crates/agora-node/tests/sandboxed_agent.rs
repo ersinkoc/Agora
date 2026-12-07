@@ -1,6 +1,8 @@
 //! An agent started under the node's `sandbox` policy (ADR-0047) is confined, and one that cannot be confined is not started.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "agent_temps/mod.rs"]
+mod agent_temps;
 #[path = "private_home/mod.rs"]
 mod private_home;
 use std::path::{Path, PathBuf};
@@ -15,6 +17,13 @@ use agora_node::supervisor::{
 };
 use agora_node::terminal::TerminalOptions;
 use agora_protocol::ErrorCode;
+
+/// Removes a test's folder, and first the private temp folders of the confined agents it started there (before, every run left
+/// `agora-agent-*` folders in the temp folder).
+fn remove_all(dir: impl AsRef<std::path::Path>) {
+    agent_temps::remove_below(dir.as_ref());
+    let _ = std::fs::remove_dir_all(dir);
+}
 
 fn git(dir: &Path, args: &[&str]) {
     assert!(Command::new("git")
@@ -57,7 +66,7 @@ fn setup_in(
 ) -> (Supervisor, StartRequest, PathBuf) {
     private_home::init();
     let dir = base.join(format!("agora-sbx-agent-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    remove_all(&dir);
     let repo = dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
@@ -106,7 +115,7 @@ fn a_level_that_cannot_be_enforced_starts_nothing_and_leaves_no_worktree() {
     );
     assert_eq!(err.to_protocol().code, ErrorCode::AgentSandboxUnavailable);
     assert!(!dir.join("worktrees").exists() && !outside.exists());
-    let _ = std::fs::remove_dir_all(dir);
+    remove_all(dir);
 }
 
 #[test]
@@ -134,7 +143,7 @@ fn a_confined_agent_writes_in_its_worktree_and_not_outside_it() {
     std::thread::sleep(Duration::from_millis(300));
     assert!(!outside.exists(), "the agent wrote outside its worktree");
     drop(sup);
-    let _ = std::fs::remove_dir_all(dir);
+    remove_all(dir);
 }
 
 /// ADR-0047 decision 1: with confinement off by default, a line for the agent's kind confines it (it writes in its worktree only);
@@ -176,7 +185,7 @@ fn a_kind_line_confines_that_kind_alone() {
         );
         drop(sup);
         let _ = std::fs::remove_file(&outside);
-        let _ = std::fs::remove_dir_all(dir);
+        remove_all(dir);
     }
 }
 
@@ -209,7 +218,7 @@ fn a_confined_agent_has_a_writable_temp_folder_of_its_own_where_the_system_one_i
     );
     assert!(tmpdir.trim().contains("agora-agent-"), "{tmpdir}");
     drop(sup);
-    let _ = std::fs::remove_dir_all(dir);
+    remove_all(dir);
 }
 
 #[test]
@@ -275,7 +284,7 @@ fn an_offline_agent_works_in_its_worktree_but_reaches_no_other_machine() {
     let _ = tmux.kill();
     let _ = tmux.wait();
     let _ = std::fs::remove_file(tmp_socket);
-    let _ = std::fs::remove_dir_all(dir);
+    remove_all(dir);
 }
 
 /// ADR-0089 decision 7, review of #1103 (N9): a confined agent cannot read the chat transcripts in the node's data folder when that
@@ -323,8 +332,8 @@ fn a_confined_agent_cannot_read_the_nodes_chat_transcripts() {
         "the agent read the transcript"
     );
     drop(sup);
-    let _ = std::fs::remove_dir_all(dir);
-    let _ = std::fs::remove_dir_all(base);
+    remove_all(dir);
+    remove_all(base);
 }
 
 /// #1114: the node's paths as `agora node` gives them to the supervisor (`node_private_paths`), for a data folder, a control socket
@@ -382,9 +391,9 @@ fn a_data_folder_inside_a_folder_agents_may_reach_refuses_to_start_a_confined_ag
     );
     assert!(!worktrees.join("a/leaked").exists());
     drop(sup);
-    let _ = std::fs::remove_dir_all(dir);
-    let _ = std::fs::remove_dir_all(data_root);
-    let _ = std::fs::remove_dir_all(socket_dir);
+    remove_all(dir);
+    remove_all(data_root);
+    remove_all(socket_dir);
 }
 
 #[test]
@@ -396,7 +405,7 @@ fn a_node_folder_outside_every_grant_still_starts_a_confined_agent_that_cannot_r
     // The usual layout (`~/.agora`): data, socket, manifests and worktrees in one node folder, outside every folder agents are given.
     let home =
         PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("sbx-home-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    remove_all(&home);
     let data = home.join("data");
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("ledger"), "private").unwrap();
@@ -426,8 +435,8 @@ fn a_node_folder_outside_every_grant_still_starts_a_confined_agent_that_cannot_r
         "the agent read the node's data"
     );
     drop(sup);
-    let _ = std::fs::remove_dir_all(dir);
-    let _ = std::fs::remove_dir_all(home);
+    remove_all(dir);
+    remove_all(home);
 }
 
 /// Waits up to `secs` for `path`, ticking the supervisor.
@@ -517,7 +526,7 @@ fn a_confined_agent_commits_but_cannot_plant_a_hook_or_config_in_the_shared_git_
         .unwrap()
         .contains("[core]\n[core]"));
     drop(sup);
-    let _ = std::fs::remove_dir_all(dir);
+    remove_all(dir);
 }
 
 /// A confined agent's private temp folder (macOS, Windows) is its own: another confined agent of the same node can neither list nor
@@ -568,7 +577,7 @@ fn a_confined_agent_cannot_reach_another_agents_temp_folder() {
     );
     assert!(!Path::new(b_temp).join("from-other").exists());
     drop(sup);
-    let _ = std::fs::remove_dir_all(dir);
+    remove_all(dir);
 }
 
 /// ADR-0134 Amendment A (t-603): with the node's usual layout, a confined agent with account A reads and writes A's folder (beside
@@ -585,7 +594,7 @@ fn a_confined_agent_gets_its_own_account_folder_and_nothing_else_of_the_accounts
     }
     let home =
         PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("sbx-acct-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    remove_all(&home);
     let data = home.join("data");
     std::fs::create_dir_all(&data).unwrap();
     let store = agora_node::accounts::AccountStore::in_node(&data, Some(&home));
@@ -678,7 +687,7 @@ fn a_confined_agent_gets_its_own_account_folder_and_nothing_else_of_the_accounts
     let id = sup.start(&req, Instant::now()).unwrap();
     sup.stop(&id).unwrap();
     drop(sup);
-    let _ = std::fs::remove_dir_all(dir);
-    let _ = std::fs::remove_dir_all(dir2);
-    let _ = std::fs::remove_dir_all(home);
+    remove_all(dir);
+    remove_all(dir2);
+    remove_all(home);
 }
