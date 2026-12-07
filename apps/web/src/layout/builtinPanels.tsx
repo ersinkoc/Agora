@@ -35,7 +35,6 @@ import { ChangesPane, FilesPane, ManagerPane, TerminalPane, ToolChooser } from '
 import { MAX_SIZE, MIN_SIZE, setTerminalSize, terminalSize } from '../terminal/prefs';
 import { TerminalSettings } from '../terminal/TerminalSettings';
 import { ThemeEditor } from '../themes/ThemeEditor';
-import { Menu, type MenuItem } from './Menu';
 import { ChipStrip } from './ChipStrip';
 import { Note } from './Note';
 import { PreviewPane } from '../components/PreviewPane';
@@ -90,10 +89,6 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
     const agent = fleet.find((f) => f.id === agentId);
     return mine.length ? <div className="grid gap-2"><ApprovalBanners approvals={mine} agent={agent} guard={banners} onResolve={onResolve} pinned /></div> : undefined;
   };
-  // "Open beside" in an agent's header: its terminal (unless it is this one), changes, files and file manager, each as a pane next to it.
-  const beside = (): MenuItem[] => [
-    ...TOOL_PANELS.filter((p) => p !== 'terminal' && (p === 'changes' ? !!loadDiff : !!filesOf)).map((p) => ({ label: t(PANEL_INFO.label(p) as string), run: () => openTool(p, a.id) })),
-  ];
   return (
     <div className="agent-body flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Redesign PR 7: in a narrow pane the machine and the branch leave this row (they stay in its tooltip) so the folder is read whole,
@@ -130,9 +125,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
             <button type="button" className="ide-iconbtn w-6 text-[0.8125rem] font-semibold" onClick={() => setTerminalSize(terminalSize() + 1)} disabled={terminalSize() >= MAX_SIZE} aria-label={t('terminal-larger')} title={t('terminal-larger')}>A+</button>
           </span>}
           {a.terminal !== false && !a.closed && <TerminalSettings />}
-          {loadHistory && a.git !== false && <button type="button" className="ide-iconbtn" onClick={() => history(a.id)} aria-label={t('console-history')} title={t('console-history')}><Icon name="history" /></button>}
-          {filesOf && <button type="button" className="ide-iconbtn" onClick={() => openTool('files', a.id)} aria-label={t('console-files')} title={t('console-files')}><Icon name="files" /></button>}
-          {(filesOf || loadDiff) && !a.closed && <Menu label={t('pane-open-beside')} items={beside}><Icon name="splitRight" /></Menu>}
+          {/* t-3977 (the pane strip): History is in the pane's ⋯, Files is one of its views, and a view beside it is Split right or down. */}
           <button type="button" className="ide-iconbtn" onClick={() => onOpen(a.id)} aria-label={t('console-maximize')} title={t('console-maximize')}><Icon name="maximize" /></button>
         </div>
       </div>

@@ -86,7 +86,8 @@ function identity() {
     out.push({
       width: Math.round(box.width), avatar: visible(avatar, strip ? strip.getBoundingClientRect() : box), name: label.textContent,
       shown: hidden(label) ? 0 : nameWidth, hiddenName: hidden(label), tip,
-      folded: [...bar.querySelectorAll('[data-pane-tool]')].every((b) => getComputedStyle(b).display === 'none'),
+      // t-3977 (the pane strip): the views are what a narrow pane folds into ⋯ (split and maximize are always there).
+      folded: [...bar.querySelectorAll('[data-pane-views]')].every((b) => getComputedStyle(b).display === 'none'),
     });
   }
   const heads = [...document.querySelectorAll('.agent-body')].map((b) => {
@@ -173,7 +174,9 @@ for (const scheme of ['dark', 'light']) {
   for (const [setup, tabsFirst, solo] of [['A', [1, 3], /claude · teal/], ['B', [3, 1], /codex · teal/]]) {
     const { ctx, page } = await open({ width: 1100, height: 800 }, scheme);
     for (const n of tabsFirst) { await page.locator('[data-agent-row]').nth(n).click(); await page.waitForTimeout(250); }
-    await page.locator('.pane-bar [data-pane-tool="split"]').first().click();
+    // t-3977: Split right is in the pane's ⋯.
+    await page.locator('.pane-bar [aria-haspopup=menu]').last().click();
+    await page.getByRole('menuitem', { name: /^Split right/ }).click();
     await page.waitForTimeout(300);
     await page.getByRole('button', { name: solo }).last().click();
     await page.waitForTimeout(400);
@@ -181,7 +184,7 @@ for (const scheme of ['dark', 'light']) {
     const { bars, heads } = await page.evaluate(identity);
     check(bars.length >= 2, `${scheme} ${setup}: ${bars.length} narrow pane bars show an agent`, JSON.stringify(bars));
     const named = (b) => b.avatar && (b.shown >= 48 || (b.hiddenName && b.tip.includes(b.name)));
-    for (const b of bars) check(named(b) && b.folded, `${scheme} ${setup}: a ${b.width} px pane bar keeps the avatar and ${b.hiddenName ? 'the name as its tooltip' : `${b.shown} px of "${b.name}"`}, its split and maximize folded into ⋯`, JSON.stringify(b));
+    for (const b of bars) check(named(b) && b.folded, `${scheme} ${setup}: a ${b.width} px pane bar keeps the avatar and ${b.hiddenName ? 'the name as its tooltip' : `${b.shown} px of "${b.name}"`}, its views folded into ⋯`, JSON.stringify(b));
     for (const h of heads) check(h.crumbs === 0 && h.folder >= 24, `${scheme} ${setup}: a ${h.width} px agent header shows its folder (${h.folder} px), not single letters`, JSON.stringify(h));
     const r = await page.evaluate(inspect, '.tab-strip [role=tab]');
     check(r.problems.length === 0, `${scheme} ${setup}: narrow tabs have no bar on one side`, r.problems.join('\n  '));

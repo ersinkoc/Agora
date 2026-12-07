@@ -139,14 +139,40 @@ describe('pane tabs and bars', () => {
   const panelState: PanelState = { fleet, machines: [], approvals: [], attention: [], changed: [], messages: [], boards: [], projects: [], now: 0, link: 'live' };
   const none = () => {};
   const actions: HostActions = { openAgent: none, openFromHome: none, openTool: none, review: none, history: none, browse: none, showNeeds: none, showChanges: none, dismiss: none, answers: {} as AnswerGuard, chat: {} };
-  function Harness({ ws }: { ws: WorkspaceState }) {
+  function Harness({ ws, registry = panels }: { ws: WorkspaceState; registry?: typeof panels }) {
     const [state, setState] = useStateRef(ws);
     return <div style={{ position: 'relative', width: 600, height: 400 }}>
       <Workspace ws={state} dispatch={(a: Action) => setState(a)} fleet={fleet} bindings={{ attention: new Map() }} narrow={false}
-        panels={panels} state={panelState} sources={{}} actions={actions} terminalFor={() => ({ connect: () => ({ sendInput() {}, resize() {}, close() {} }) })} welcome={null} />
+        panels={registry} state={panelState} sources={{}} actions={actions} terminalFor={() => ({ connect: () => ({ sendInput() {}, resize() {}, close() {} }) })} welcome={null} />
     </div>;
   }
   const split = workspaceOf({ version: LAYOUT_VERSION, root: { type: 'split', direction: 'row', ratios: [0.5, 0.5], children: [tabs(['a1', 'a2']), { type: 'pane', id: 'p-solo', panel: 'agent', bind: { agent: 'laptop/a2' } }] } });
+
+  // t-3977 (the pane strip): the agent's views are one segmented control that switches what the pane shows, the one shown pressed.
+  it('switches a pane between the agent and its files and changes with one segmented control', () => {
+    const tool = (id: string, label: string): PanelDef => ({ id, label, kind: 'tool', binds: 'agent', streams: false, render: ({ agent }) => <p data-tool-view={id}>{agent?.name}</p> });
+    const withTools = panelRegistry<PanelDef>([
+      { id: 'agent', label: 'layout-panel-agent', kind: 'agent', binds: 'agent', streams: true, render: ({ agent }) => <p>{agent?.name}</p> },
+      tool('files', 'console-files'), tool('changes', 'ide-tab-changes'),
+    ]);
+    act(() => root.render(<Harness ws={split} registry={withTools} />));
+    const solo = () => [...host.querySelectorAll<HTMLElement>('.pane-bar')].find((b) => !b.querySelector('[role=tablist]')) as HTMLElement;
+    const views = () => [...solo().querySelectorAll<HTMLElement>('[data-pane-views] button')];
+    expect(views().map((b) => [b.dataset.paneView, b.getAttribute('aria-pressed'), b.getAttribute('aria-label')])).toEqual([
+      ['agent', 'true', 'Terminal'], ['files', 'false', 'Files'], ['changes', 'false', 'Changes'],
+    ]);
+    act(() => views()[1]?.click());
+    expect(views().map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
+    expect(host.querySelector('[data-tool-view="files"]')?.textContent).toBe('codex · teal');
+    // ⋯ holds what left the bar and the agent's row: History first, the layout, the agent's own items, Reopen and Close pane last.
+    const more = solo().querySelector<HTMLElement>('[aria-haspopup=menu]') as HTMLElement;
+    act(() => more.click());
+    const rows = [...document.querySelectorAll<HTMLElement>('[role^=menuitem]')].map((r) => r.textContent ?? '');
+    const at = (word: string) => rows.findIndex((r) => r.includes(word));
+    for (const word of ['History', 'Split right', 'Split down', 'Copy agent name', 'Reopen closed tab', 'Close pane']) expect(at(word), word).toBeGreaterThanOrEqual(0);
+    expect(at('History')).toBe(0);
+    expect(at('Close pane')).toBe(rows.length - 1);
+  });
 
   it('names each agent tab with its avatar and its whole name, in its tooltip too', () => {
     act(() => root.render(<Harness ws={split} />));
@@ -158,9 +184,12 @@ describe('pane tabs and bars', () => {
     expect(tab.querySelector('[data-pane-name] .pane-name__last')?.textContent).toBe('amber');
     expect(tab.title).toBe('claude · amber');
     expect(tab.querySelector('.kit-mark')).not.toBeNull();
-    // The bar is measured on its own (app.css `.pane-bar`), and its split and maximize can fold into ⋯ in a narrow pane.
+    // The bar is measured on its own (app.css `.pane-bar`). t-3977: split and maximize are in ⋯, not the bar; the bar's tools are the
+    // agent's views (one segmented control, the one shown pressed) and ⋯.
     const bar = tab.closest('.pane-bar') as HTMLElement;
-    expect(bar.querySelectorAll('[data-pane-tool="split"]')).toHaveLength(2);
+    expect(bar.querySelectorAll('[data-pane-tool]')).toHaveLength(0);
+    // With no other view of the agent, there is nothing to switch between.
+    expect(bar.querySelector('[data-pane-views]')).toBeNull();
     // A pane without tabs keeps the avatar (its tooltip is the name) and the name.
     const solo = [...host.querySelectorAll<HTMLElement>('.pane-bar')].find((b) => !b.querySelector('[role=tablist]')) as HTMLElement;
     expect(solo.querySelector('[title="codex · teal"] .kit-avatar')).not.toBeNull();
@@ -253,7 +282,7 @@ describe('no bar on one side (the stylesheet and the components)', () => {
 
   it('folds a narrow pane by its own width and keeps the avatar when the name goes', () => {
     expect(css).toMatch(/\.pane-bar \{ container: pane-bar \/ inline-size; \}/);
-    expect(css).toMatch(/@container pane-bar \(max-width: 26rem\) \{ \.pane-bar \[data-pane-tool='split'\] \{ display: none; \} \}/);
+    expect(css).toMatch(/@container pane-bar \(max-width: 26rem\) \{ \.pane-bar \[data-pane-views\] \{ display: none; \} \}/);
     expect(css).toMatch(/@container tab-strip \(max-width: 11rem\) \{[^}]*\{ min-width: auto; \}\s*\.ide-tab \[data-pane-name\] \{ @apply sr-only; \}/);
     expect(css).not.toMatch(/\[data-pane-name\] \{ display: none/); // hidden from sight only: it stays the tab's accessible name
   });

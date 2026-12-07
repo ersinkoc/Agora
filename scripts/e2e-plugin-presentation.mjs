@@ -129,7 +129,9 @@ try {
   }
   const barOf = (id) => page.locator('.pane-bar').filter({ has: page.getByText(id, { exact: true }) });
   const firstFrame = page.locator(`iframe[data-plugin-frame="${ids[0]}"]`);
-  await barOf(ids[1]).locator('[data-pane-tool="maximize"]').click();
+  // t-3977 (the pane strip): Maximize is in the pane's ⋯.
+  await barOf(ids[1]).locator('[aria-haspopup=menu]').last().click();
+  await page.getByRole('menuitem', { name: /^Maximize/ }).click();
   await firstFrame.waitFor({ state: 'detached' });
   await page.locator(`[data-plugin-status="${ids[0]}"]`).click();
   await firstFrame.waitFor();

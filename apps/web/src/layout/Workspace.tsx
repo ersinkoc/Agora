@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, typ
 import { assignMachineColours, knownMachineIds, machineColourVar, useMachineColours, type MachineColour } from '../net/machineColour';
 import { t } from '../i18n';
 import { agentKind, endedWithError, type AgentTileModel } from '../model';
-import { Icon } from '../components/Icon';
+import { Icon, type IconName } from '../components/Icon';
 import { AgentAvatar, StatusMark } from '../components/kit';
 import { shownState, StateMark } from '../components/StateBadge';
 import { NoAskBadge } from '../components/NoAskBadge';
@@ -13,6 +13,7 @@ import { frameAt, movesPanes, pastThreshold, placeIn } from './paneDrag';
 import { Menu, type MenuItem } from './Menu';
 import { contextMenu, mergeHandlers } from './ContextMenu';
 import { hasClosed, takeClosed } from './closed';
+import { soundPrefs } from '../net/sounds';
 import { TabStrip } from './TabStrip';
 import { type Bindings, agentOf } from './streams';
 import { type Pane, MIN_RATIO, bindOf, followOf, panesOf } from './tree';
@@ -144,8 +145,12 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   ];
   const others = (p: Pane) => all.filter((o) => o.id !== p.id);
   const places: [Place, string][] = [['start', 'layout-place-before'], ['end', 'layout-place-after'], ['top', 'layout-place-above'], ['bottom', 'layout-place-below'], ['center', 'layout-place-tab']];
-  const paneItems = (p: Pane, f: Frame): MenuItem[] => [
-    { label: t('layout-show'), icon: 'layout', items: showItems(p) },
+  const paneItems = (p: Pane, f: Frame): MenuItem[] => {
+    const a = agentFor(p);
+    return [
+    // t-3977 (the pane strip): what left the agent's own row (History) leads, then the layout, then the agent's own items.
+    ...(a && !a.closed ? [{ label: t('console-history'), icon: 'history' as const, disabled: !sources.loadHistory || a.git === false, why: t('menu-why-no-history'), run: () => actions.history(a.id) }] : []),
+    { label: t('layout-show'), icon: 'layout', divider: !!a && !a.closed, items: showItems(p) },
     { label: t('layout-split-right'), icon: 'splitRight', command: 'layout.split-right', divider: true, disabled: narrow, why: t('menu-why-narrow'), run: () => dispatch({ type: 'split', pane: p.id, direction: 'row' }) },
     { label: t('layout-split-down'), icon: 'splitDown', command: 'layout.split-down', disabled: narrow, why: t('menu-why-narrow'), run: () => dispatch({ type: 'split', pane: p.id, direction: 'column' }) },
     ws.zoom ? { label: t('layout-restore'), icon: 'restore', run: () => dispatch({ type: 'restore' }) } : { label: t('layout-maximize'), icon: 'maximize', command: 'layout.maximize', disabled: single, why: t('menu-why-only-pane'), run: () => dispatch({ type: 'maximize', pane: p.id }) },
@@ -153,9 +158,15 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     { label: t('layout-swap-with'), disabled: others(p).length === 0, why: t('menu-why-no-other-pane'), items: others(p).map((o) => ({ label: label(o), run: () => dispatch({ type: 'swap', a: p.id, b: o.id }) })) },
     ...(f.tabs && f.panes.length > 1 && !narrow ? [{ label: t('layout-move-out'), icon: 'single' as const, command: 'layout.move-out', run: () => dispatch({ type: 'detach', pane: p.id }) }] : []),
     // A plugin's pane offers the way out by the mouse too: the window again with no plugins and the built-in theme (ADR-0114).
+    ...(a ? [
+      { label: t('agent-copy-name'), icon: 'copy' as const, command: 'agent.copy-name', divider: true, run: () => { void navigator.clipboard?.writeText(visibleText(a.name)).catch(() => undefined); } },
+      { label: t('keys-cmd-mute-agent'), icon: 'volume' as const, command: 'agent.mute-sounds', checked: soundPrefs.isMuted(a.id), run: () => soundPrefs.setMuted(a.id, !soundPrefs.isMuted(a.id)) },
+    ] : []),
     ...(panels.get(p.panel)?.plugin ? [{ label: t('safe-mode-open'), icon: 'puzzle' as const, divider: true, run: () => location.assign(safeAddress(location.href)) }] : []),
-    { label: t('layout-close-pane'), icon: 'close', command: 'layout.close-pane', divider: true, run: () => dispatch({ type: 'close', pane: p.id }) },
-  ];
+    { label: t('layout-reopen'), icon: 'history', command: 'layout.reopen', divider: true, disabled: !hasClosed(), why: t('menu-why-nothing-closed'), run: reopen },
+    { label: t('layout-close-pane'), icon: 'close', command: 'layout.close-pane', run: () => dispatch({ type: 'close', pane: p.id }) },
+    ];
+  };
 
   // t-3729: a tab's and a pane bar's right-click menu. Closing a pane only closes the view: its agent keeps running, and the menu says so
   // where many close at once. Each item is also in the palette (keys/commands.ts) or the ⋯ menu.
@@ -184,18 +195,35 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   };
   const tabMenu = (p: Pane, f: Frame) => contextMenu(t('layout-tab-menu', { name: label(p) }), () => tabItems(p, f));
 
-  // Split and maximize are also in the ⋯ menu, so a narrow pane folds them away first (app.css `.pane-bar`) and keeps its name.
-  const barTools = (p: Pane, f: Frame) => (
-    <div className="flex flex-none items-center gap-0.5 px-1">
-      {!narrow && !ws.zoom && <>
-        <button type="button" data-pane-tool="split" className="ide-iconbtn" onClick={() => dispatch({ type: 'split', pane: p.id, direction: 'row' })} aria-label={t('layout-split-right')} title={t('layout-split-right')}><Icon name="splitRight" /></button>
-        <button type="button" data-pane-tool="split" className="ide-iconbtn" onClick={() => dispatch({ type: 'split', pane: p.id, direction: 'column' })} aria-label={t('layout-split-down')} title={t('layout-split-down')}><Icon name="splitDown" /></button>
-      </>}
-      {ws.zoom ? <button type="button" className="ide-iconbtn" aria-pressed onClick={() => dispatch({ type: 'restore' })} aria-label={t('layout-restore')} title={t('layout-restore')}><Icon name="restore" /></button>
-        : !single && <button type="button" data-pane-tool="maximize" className="ide-iconbtn" onClick={() => dispatch({ type: 'maximize', pane: p.id })} aria-label={t('layout-maximize')} title={t('layout-maximize')}><Icon name="maximize" /></button>}
-      <Menu label={t('layout-pane-menu', { name: label(p) })} items={() => paneItems(p, f)}><Icon name="more" /></Menu>
-    </div>
-  );
+  // t-3977 (the pane strip, docs/ux/shell-chrome.md): the views of the agent a pane shows, one segmented control that switches what the
+  // pane shows (the agent itself, as its terminal or its conversation, then its files and its changes, where the window has them). Seeing a
+  // view beside the pane is Split right or Split down in ⋯.
+  const viewsOf = (p: Pane): { panel: string; label: string; icon: IconName }[] => {
+    const a = agentFor(p);
+    if (!a || !bindOf(p) || a.closed) return [];
+    const has = (panel: string) => tools.some(({ id }) => id === panel);
+    return [
+      a.terminal === false ? { panel: 'agent', label: t('chat-log'), icon: 'chat' as const } : { panel: 'agent', label: t('focus-terminal'), icon: 'terminal' as const },
+      ...(has('files') ? [{ panel: 'files', label: t('console-files'), icon: 'files' as const }] : []),
+      ...(has('changes') ? [{ panel: 'changes', label: t('ide-tab-changes'), icon: 'diff' as const }] : []),
+    ];
+  };
+  // The pane's tools: its views, then ⋯ with the rest (split, maximize and the others leave the bar for it); a maximized pane keeps
+  // its way back in the bar.
+  const barTools = (p: Pane, f: Frame) => {
+    const views = viewsOf(p);
+    const bound = bindOf(p);
+    return (
+      <div className="flex flex-none items-center gap-0.5 px-1">
+        {views.length > 1 && bound && <span role="group" aria-label={t('pane-views')} className="pane-views" data-pane-views="">
+          {views.map((v) => <button key={v.panel} type="button" className="ide-iconbtn" data-pane-view={v.panel} aria-pressed={p.panel === v.panel} aria-label={v.label} title={v.label}
+            onClick={() => dispatch({ type: 'bind', pane: p.id, panel: v.panel, bind: { agent: bound } })}><Icon name={v.icon} /></button>)}
+        </span>}
+        {ws.zoom && <button type="button" className="ide-iconbtn" aria-pressed onClick={() => dispatch({ type: 'restore' })} aria-label={t('layout-restore')} title={t('layout-restore')}><Icon name="restore" /></button>}
+        <Menu label={t('layout-pane-menu', { name: label(p) })} items={() => paneItems(p, f)}><Icon name="more" /></Menu>
+      </div>
+    );
+  };
 
   // The drop target under (`x`, `y`) while a pane is dragged: the frame there (from the layout, never from the drop targets drawn over
   // it, which a fast move can outrun), the pane in front there and the place the pointer means in it.

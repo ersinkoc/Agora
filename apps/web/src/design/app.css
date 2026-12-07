@@ -668,8 +668,12 @@
 /* The size container of a tab strip is its whole row, "more" button included (t-2276): measured on the strip alone, the button's coming
    and going moved the strip across 11rem, the tabs' floors below flipped with it and the strip measured itself forever (a blank window). */
 .tab-row { container: tab-strip / inline-size; }
-@container pane-bar (max-width: 26rem) { .pane-bar [data-pane-tool='split'] { display: none; } }
-@container pane-bar (max-width: 18rem) { .pane-bar [data-pane-tool='maximize'] { display: none; } }
+/* t-3977 (the pane strip): the views are one segmented control (docs/ux/shell-chrome.md); a narrow pane folds them into ⋯ ("Show") first
+   and keeps its name. */
+.pane-views { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--radius-s); background: var(--surface-0); border: var(--line-width, 1px) solid var(--border); }
+.pane-views .ide-iconbtn { width: 1.625rem; height: 1.5rem; min-height: 0; }
+.pane-views .ide-iconbtn[aria-pressed='true'] { background: var(--tint-accent); color: var(--accent); }
+@container pane-bar (max-width: 26rem) { .pane-bar [data-pane-views] { display: none; } }
 @container pane-bar (max-width: 13rem) { .pane-bar [data-pane-name] { @apply sr-only; } }
 /* A narrow plugin pane keeps its "Plugin" marker whole (ADR-0114 decision 4): its own space comes first, the name and the pane's buttons
    give way, then the word "development" (still in the marker's tooltip), and in the narrowest pane the marker's icon. "development"
