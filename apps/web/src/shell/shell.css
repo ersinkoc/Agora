@@ -6,8 +6,8 @@
      below the window, and a long agent list scrolls the whole page. */
   position: relative;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-columns: var(--shell-bar-w) auto minmax(0, 1fr);
-  grid-template-areas: 'top top top' 'bar side main' 'status status status';
+  grid-template-columns: var(--shell-bar-w) auto minmax(0, 1fr) auto;
+  grid-template-areas: 'top top top top' 'bar side main end' 'status status status status';
 }
 .shell[data-bar='icons'] { --shell-bar-w: 52px; }
 
@@ -48,6 +48,13 @@
 }
 .shell[data-bar='icons'] .shell-place { height: 40px; }
 .shell[data-bar='icons'] .shell-place em { display: none; }
+/* A short window (under 640 px high, as a laptop at 125-150 %): the bar takes its icons-only form, so it rarely has to scroll; each
+   place keeps its name as its tooltip and accessible name (agent-191, t-3977). */
+@media (max-height: 640px) {
+  .shell { --shell-bar-w: 52px; }
+  .shell .shell-place { height: 40px; }
+  .shell .shell-place em { display: none; }
+}
 .shell-place em { font-style: normal; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: -0.01em; }
 .shell-place:hover { background: var(--surface-2); color: var(--text); }
 .shell-place[aria-current] { color: var(--accent); background: var(--tint-accent); font-weight: 600; }
@@ -97,6 +104,17 @@
 
 .shell-main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .shell-main--wide { grid-column: side / main; }
+/* The right sidebar (t-3974 part 1, docs/ux/shell-chrome.md): open, the old rail's subjects are a row of tabs under its title; closed, a
+   44 px rail of them. It takes its own column, so it never covers the main area; from 1024 px the open panel has the width the person
+   dragged (the resizer on its inner edge, 320 px at first). */
+.shell-end { grid-area: end; position: relative; display: flex; min-height: 0; }
+.shell-end > .inspector { flex: 1; }
+.inspector__tabs { display: flex; flex: none; gap: var(--space-1); padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--border); }
+.shell-end__resize { position: absolute; inset-block: 0; inset-inline-start: 0; z-index: 10; display: none; }
+@media (min-width: 1024px) {
+  .shell-end[data-open='true'] { width: var(--shell-end-w); }
+  .shell-end[data-open='true'] .shell-end__resize { display: block; }
+}
 .shell-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-4) var(--space-6); }
 
 /* Machines: one machine per full-width row; what is open on it wraps under its details on a narrow window. */

@@ -19,6 +19,12 @@ describe('the window shell is the default (t-3703 S5)', () => {
     expect(rule).toMatch(/overflow: hidden/);
     expect(rule).toMatch(/position: relative/);
   });
+  it('takes the icons-only form in a short window, so the bar rarely scrolls', () => {
+    const css = readFileSync('src/shell/shell.css', 'utf8');
+    const short = /@media \(max-height: 640px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+    expect(short).toMatch(/--shell-bar-w: 52px/);
+    expect(short).toMatch(/\.shell-place em \{ display: none; \}/);
+  });
   it('never scrolls the icon bar sideways: a short window\'s vertical scrollbar narrows the places instead', () => {
     const css = readFileSync('src/shell/shell.css', 'utf8');
     const bar = /\n\.shell-bar \{([^}]*)\}/.exec(css)?.[1] ?? '';

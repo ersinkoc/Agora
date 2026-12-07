@@ -77,13 +77,15 @@ area.
 
 The old right rail's five places as tabs, beside the main area, never over it (t-3974 part 1):
 
-- 320 px wide, a 40 px header with the tab's name and a close button, then five icon tabs (**Needs you, Projects, Changes, Team chat,
-  Usage**, `Alt Shift 1…5`, the counts as pills), then the tab's list.
+- 320 px wide at first (dragged on its inner edge, 260 to 560 px), a 40 px header with the tab's name and a close button, then
+  five icon tabs (**Needs you, Changes, Projects, Team chat, Usage**, `Alt Shift 1…5` in the old rail's order, so each key means
+  the same in both frames; the counts as pills), then the tab's list.
 - Closed, it keeps a 44 px rail of the same five icons with their counts; a click opens it on that tab. Open or closed and the tab are
   remembered per window.
 - The top bar's sidebar switch opens and closes it. Needs you shows compact request cards with Deny and Allow; the full card stays in
   the Needs you place.
-- Below 1200 px it is closed by default; at the phone width there is none (the phone has its tabs).
+- Below 1280 px it is closed by default (at 1200 px six panes beside it were too narrow for a chat); at the phone width there is
+  none (the phone has its tabs).
 
 ## Status bar
 

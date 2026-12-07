@@ -23,7 +23,8 @@ import './shell.css';
 // has no such script, and the app on other systems keeps its own title bar.
 const topDrag = (): { 'data-tauri-drag-region'?: '' } => (IS_MAC && inDesktopApp() ? { 'data-tauri-drag-region': '' } : {});
 
-export function Shell({ places, props, start, search, end, status, side = true, onSide }: { places: readonly Place[]; props: PlaceProps; start: ReactNode; search?: ReactNode; end: ReactNode; status?: ReactNode; side?: boolean; onSide?: (open: boolean) => void }) {
+// `aside`: the right sidebar (t-3974 part 1), beside the main area and never over it; the window draws it in the `shell-end` column.
+export function Shell({ places, props, start, search, end, status, side = true, onSide, aside }: { places: readonly Place[]; props: PlaceProps; start: ReactNode; search?: ReactNode; end: ReactNode; status?: ReactNode; side?: boolean; onSide?: (open: boolean) => void; aside?: ReactNode }) {
   const variant = useBarVariant();
   const sideWidth = useSideWidth();
   // Every place's badge, a hook's in the same order on every render (the list of places is fixed).
@@ -89,6 +90,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
         <div className="shell-side__edge"><Resizer side="start" value={sideWidth} min={SIDE_MIN} max={sideMax()} reset={SIDE_DEFAULT} onChange={saveSideWidth} /></div>
       </div>}
       <main data-place={place.id} className={`shell-main${Second ? '' : ' shell-main--wide'}`} aria-label={t(place.labelKey)}><Main key={place.id} {...props} /></main>
+      {aside}
       <footer className="shell-status" data-region="status-line" aria-label={t('console-activity')}>
         <button type="button" onClick={() => props.nav.go('machines')}><span aria-hidden className={`shell-dot ${props.state.link === 'live' && online > 0 ? 'shell-dot--on' : ''}`} />{online === props.state.machines.length ? t('machines-online', { count: online }) : t('shell-machines-online-of', { online, count: props.state.machines.length })}</button>
         {working > 0 && <button type="button" aria-label={t('shell-status-working-name', { count: working })} onClick={() => props.nav.go('agents')}><span aria-hidden className="shell-dot shell-dot--working" />{t('shell-status-working', { count: working })}</button>}

@@ -86,7 +86,8 @@ function withoutHomePanes(ws: WorkspaceState): WorkspaceState {
   return next;
 }
 const homeWorkspace = () => workspaceOf({ version: LAYOUT_VERSION, root: { type: 'pane', id: 'p1', panel: 'fleet' } });
-const wide = () => typeof window === 'undefined' || !window.matchMedia || window.matchMedia('(min-width: 1024px)').matches;
+const wideFrom = (px: number) => typeof window === 'undefined' || !window.matchMedia || window.matchMedia(`(min-width: ${px}px)`).matches;
+const wide = () => wideFrom(1024);
 // Below this width the panes are tabs of one group (no tiling on a phone; ADR-0068).
 
 export interface ConsoleProject { id: string; name: string }
@@ -221,12 +222,14 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const [, textSize] = useState(0); // the size buttons follow the stored choice
   useEffect(() => { const on = () => textSize((n) => n + 1); window.addEventListener('agora-terminal-size', on); return () => window.removeEventListener('agora-terminal-size', on); }, []);
   const [showAgents, setShowAgents] = useState(saved?.showAgents ?? wide());
-  const [showDetails, setShowDetails] = useState(saved?.showDetails ?? wide());
+  // The right panel starts open on a wide window; in the shell from 1280 px, since the icon bar and the second area take room too (at
+  // 1200 px six panes were 171 px wide, too narrow for a chat's log and its message box: e2e-pane-composer).
+  const [showDetails, setShowDetails] = useState(saved?.showDetails ?? (shell ? wideFrom(1280) : wide()));
   // The right panel's rail: which subject it opens on, remembered in this browser (whether it is open is part of the saved layout).
   const [railTab, setRailTabState] = useState<RailTab>(() => loadRailTab() ?? 'needs');
   const setRailTab = useCallback((x: RailTab, remember = true) => { setRailTabState(x); if (remember) saveRailTab(x); }, []);
   const [leftWidth, setLeftWidth] = useState(saved?.leftWidth ?? 272);
-  const [rightWidth, setRightWidth] = useState(saved?.rightWidth ?? 336);
+  const [rightWidth, setRightWidth] = useState(saved?.rightWidth ?? (shell ? 320 : 336));
   const [reviewing, setReviewing] = useState<string | undefined>();
   const [browsing, setBrowsing] = useState<string | undefined>();
   const [history, setHistory] = useState<string | undefined>();
@@ -527,6 +530,9 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // t-3974 (2): the shell's top bar offers the layout menu too, as a button and inside its "More" menu, with one set of dialogs.
   const shellLayout = useLayoutMenu({ ws, dispatch, agents: presetAgents, onReset: resetLayout, narrow });
   const [themeAsked, setThemeAsked] = useState(0);
+  // The right panel: the old frame's rail and subject, and in the shell its right sidebar (t-3974 part 1), the same in both.
+  const inspector = (tabs = false) => <Inspector tabs={tabs} fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={messages} usage={usage} projects={projects} onOpen={onOpen}
+          onResolve={onResolve} stale={link !== 'live'} onReview={loadDiff ? setReviewing : undefined} onPane={loadDiff ? (id) => openTool('changes', id) : undefined} open={showDetails} onOpenChange={setShowDetails} tab={railTab} onTab={setRailTab} />
   if (shellOn) {
     // A tool, a preset or the preview opens in the panes, and the panes are the Agents place: go there first.
     const inAgents = (items: MenuItem[]): MenuItem[] => items.map((item) => ({
@@ -559,6 +565,10 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       <Arrangement.Provider value={arrangement}>
       <AgentMenuContext.Provider value={agentMenu}>
         <Shell places={PLACES} props={shellProps} side={showAgents} onSide={setShowAgents}
+          aside={<div className="shell-end" data-open={showDetails} style={{ ['--shell-end-w' as string]: `${rightWidth}px` }}>
+            {showDetails && <div className="shell-end__resize"><Resizer side="end" value={rightWidth} min={260} max={560} reset={320} onChange={setRightWidth} /></div>}
+            {inspector(true)}
+          </div>}
           start={<button type="button" onClick={() => goPlace('home')} aria-label={t('home-title')} title={t('home-title')} className="grid size-6 flex-none place-items-center rounded-xs bg-accent text-xs font-bold text-on-accent">A</button>}
           search={<button type="button" onClick={onCommand} disabled={!onCommand} className="flex h-8 w-full min-w-0 items-center gap-2 rounded-s border border-line bg-surface-0 px-3 text-start text-muted transition-colors duration-150 hover:border-accent hover:text-ink">
             <Icon name="search" className="size-3.5" /><span className="min-w-0 flex-1 truncate">{t('ide-command')}</span>{paletteKey && <kbd className="ide-kbd">{paletteKey}</kbd>}
@@ -581,6 +591,9 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
             </span>
             {shellLayout.dialogs}
             {themeAsked > 0 && <ThemePicker key={themeAsked} trigger={false} open onOpenChange={(open) => { if (!open) setThemeAsked(0); }} />}
+            {/* The right sidebar's switch (docs/ux/shell-chrome.md, top bar item 7): pressed while it is open. */}
+            <button type="button" className="ide-iconbtn" data-sidebar-switch aria-pressed={showDetails} onClick={() => setShowDetails((open) => !open)}
+              aria-label={t(showDetails ? 'ide-hide-panel' : 'ide-show-details')} title={t(showDetails ? 'ide-hide-panel' : 'ide-show-details')}><Icon name="panelRight" /></button>
             {onLock && <button type="button" className="ide-chip whitespace-nowrap hover:text-ink" onClick={onLock} title={t('lock-now-hint')}><Icon name="lock" className="size-3.5" />{t('lock-now')}</button>}
           </>}
           status={<>
@@ -641,8 +654,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
         </main>
         </div>
 
-        <Inspector fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={messages} usage={usage} projects={projects} onOpen={onOpen}
-          onResolve={onResolve} stale={link !== 'live'} onReview={loadDiff ? setReviewing : undefined} onPane={loadDiff ? (id) => openTool('changes', id) : undefined} open={showDetails} onOpenChange={setShowDetails} tab={railTab} onTab={setRailTab} />
+        {inspector()}
       </div>
 
       <footer className="ide-bar h-6 flex-wrap border-t border-statusline-line bg-statusline text-xs text-statusline-ink" data-region="status-line" aria-label={t('console-activity')}>

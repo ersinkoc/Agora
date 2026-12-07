@@ -8,8 +8,8 @@
 
 ## The window shell (t-3703, ADR-0024 Amendment A)
 
-The window's new frame (t-3703 S2; mockup: [mockups/2026-12-shell](mockups/2026-12-shell/index.html)). It replaces the left list, the
-right rail and the right panels; the panes, panels and dialogs inside it are the ones described below. It is the default (t-3703 S5);
+The window's new frame (t-3703 S2; mockup: [mockups/2026-12-shell](mockups/2026-12-shell/index.html)). It replaces the left list and
+keeps the right panel as its right sidebar (t-3974); the panes, panels and dialogs inside it are the ones described below. It is the default (t-3703 S5);
 for now `agora.shell=off` in the browser's storage brings back the old frame (the rest of this page). A first load opens the Home place,
 so panes someone arranged before show in the Agents place, and a saved pane with the agents overview is not drawn (Home is that
 overview now); it stays saved, for the old frame. A browser test chooses its frame with `AGORA_E2E_FRAME=shell` or `old` (`scripts/e2e-frame.mjs`); without it the test gets the
@@ -17,11 +17,12 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
 
 - **Icon bar** (left, 76 px with labels, or icons only): Home, Needs you, Agents, Board, Team chat, Changes, Usage, Machines, Office, and
   Settings at the foot. Each has its count as a badge (Needs you in the needs-you colour, with one pulse for a new request; Usage a "!"
-  for a plan at 80 % or more). Clicking the current place again, or Ctrl B, folds its second area.
+  for a plan at 80 % or more). Clicking the current place again, or Ctrl B, folds its second area. A window under 640 px high gets
+  the icons-only form, so the bar rarely scrolls; if it does, it never scrolls sideways.
 - **Second area** (288 px at first; dragged wider or narrower on its inner edge, from 220 px to 560 px and at most 45 % of the window,
   also with the arrow keys, Home and End there, a double-click going back to 288 px; the width is remembered in this browser): what the
-  place lists. A click on the current place's icon or Ctrl+B folds it away and the icon bar stays; the heads of Usage and Settings
-  also have a button for it (the other places' heads next). Home: projects and machines. Needs you: each request, oldest deadline
+  place lists. A button in its head, a click on the current place's icon or Ctrl+B folds it away; the icon bar stays, and a click
+  on the place brings it back. Home: projects and machines. Needs you: each request, oldest deadline
   first, then
   agents that wait without one. Agents: the agent list grouped by machine, project, kind or state, with Start. Board: the shared
   boards, each (and All projects) with how many tasks are not done and, after a blue dot, how many are being worked on (the words in
@@ -32,6 +33,12 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   Notifications, Terminal, Keyboard), Agents (Agents, Helpers, Shared with agents, Plugins), Security (Sign-in and lock, Devices
   and trust, which says how many of your devices wait for your approval) and Advanced; a window without a hub lists only the
   sections it can use.
+- **Right sidebar** (t-3974 part 1, the maintainer's request; [shell-chrome.md](shell-chrome.md#right-sidebar)): the old frame's right
+  panel in a column of its own beside the main area, never over it. Open, it has the subject's title and a close button, a row of
+  icon tabs (Needs you, Changes, Projects, Team chat, Usage, with their counts and Alt+Shift+1…5), then the subject, at the width
+  dragged on its inner edge (320 px at first; a double-click resets it). Closed, a 44 px rail of the same icons stays; one opens it
+  on that subject, and the top bar's switch beside Lock opens and closes it. Open or
+  closed, the subject and the width are remembered in this browser; a window under 1280 px starts with it closed. The phone has none.
 - **Main area:** the place's view. Home is the fleet console with only the first request as a card and "N more in Needs you"; Needs you
   shows the chosen request whole; Agents is the panes; Board is the chosen board's columns; Team chat, Changes and Office are today's
   panels. Machines lists one machine per row (the hub's first, then a standby, then online before offline), its facts and gauges at

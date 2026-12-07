@@ -1,6 +1,7 @@
 // The shell's places, in the icon bar's order (t-3703; docs/ux/mockups/2026-12-shell). Each main area reuses today's panel for its
 // subject: Home is the fleet console, Needs you / Board / Team chat / Changes the side panel's views, Agents the window's panes, Office
 // the map's 3D Office. Usage and Settings are agent-199's (places/usage, places/settings).
+import { SideHead } from './sideHead';
 import { useMemo, useState } from 'react';
 import { t } from '../i18n';
 import { Details } from '../components/Inspector';
@@ -30,9 +31,8 @@ export function needsCount(s: Pick<PanelState, 'approvals' | 'fleet'>): number {
 const running = (s: PanelState) => s.fleet.filter((a) => !a.closed).length;
 const doing = (s: PanelState) => s.boards.reduce((n, b) => n + (b.writer ? 0 : b.tasks.filter((x) => x.status === 'claimed').length), 0);
 
-function SideTitle({ labelKey, children }: { labelKey: string; children?: React.ReactNode }) {
-  return <header className="shell-side__head"><h2>{t(labelKey)}</h2>{children}</header>;
-}
+// The second area's head, with the button that folds it away (sideHead.tsx).
+const SideTitle = SideHead;
 
 function Group({ label, count }: { label: string; count?: React.ReactNode }) {
   return <div className="shell-group"><span>{label}</span>{count !== undefined && <span className="shell-group__count">{count}</span>}</div>;

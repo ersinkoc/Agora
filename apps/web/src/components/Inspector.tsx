@@ -30,7 +30,7 @@ type Tab = RailTab;
 // time (at most two panels are ever visible, visual-language.md). On a wide window the subject sits in the layout; from 700 px up to
 // that it takes its own room and pushes the content aside, so it never covers a terminal (t-1149); below 700 px it is a drawer over the
 // content, so the rail never clips (app.css).
-export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, open, onOpenChange, tab, onTab, pairing }: {
+export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, open, onOpenChange, tab, onTab, pairing, tabs = false }: {
   fleet?: readonly AgentTileModel[];
   // The machines the person can see, for Usage's glance at each one's CPU, memory and disk.
   machines?: readonly MachineModel[];
@@ -59,6 +59,9 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   onTab: (tab: RailTab, remember?: boolean) => void;
   // ADR-0065: machines asking to join, answered in their full cards here.
   pairing?: PairingUi;
+  // The window shell's right sidebar (t-3974, docs/ux/shell-chrome.md): open, the subjects are a row of tabs under the panel's title,
+  // with no rail beside it; closed, the rail stays.
+  tabs?: boolean;
 }) {
   const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0);
   // Usage is offered once there is something to measure or any machine is known: its glance at each machine is always at hand.
@@ -68,7 +71,8 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   // Closing returns focus to the rail icon (the drawer is where focus went when it opened); opening by the person puts focus in the panel.
   const panel = useRef<HTMLElement>(null);
   const focusPanel = useRef(false);
-  const close = () => { onOpenChange(false); document.getElementById(`rail-${active}`)?.focus(); };
+  // In the tab form the tab unmounts with the panel: focus goes to its icon on the rail once that is drawn.
+  const close = () => { onOpenChange(false); if (tabs) setTimeout(() => document.getElementById(`rail-${active}`)?.focus(), 0); else document.getElementById(`rail-${active}`)?.focus(); };
   const press = (id: RailTab) => { if (open && id === active) close(); else { focusPanel.current = true; onTab(id); onOpenChange(true); } };
   useEffect(() => { if (open && focusPanel.current) panel.current?.focus(); focusPanel.current = false; }, [open, active]);
   // Something new that needs the user wins over a subject that is quietly open; one that goes away does not pull the user back.
@@ -82,45 +86,55 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
     return [`side.place-${i + 1}`, { run: () => { if (item) press(item.id); }, available: !!item, label: item ? t('keys-cmd-side-named', { name: t(item.labelKey) }) : undefined }];
   })));
   const keymap = useKeymap();
-  // The arrow keys walk the rail (a vertical tab list: Up and Down, Home and End); Escape closes the drawer and returns to its icon.
+  // The arrow keys walk the rail (a vertical tab list: Up and Down, Home and End; the tab form's row: the inline arrows); Escape closes
+  // the drawer and returns to its icon.
+  const across = tabs && open;
   const railKey = (e: ReactKeyboardEvent<HTMLElement>) => {
-    const tabs = [...(rail.current?.querySelectorAll<HTMLElement>('[role=tab]') ?? [])];
-    const at = tabs.indexOf(document.activeElement as HTMLElement);
+    const list = [...(rail.current?.querySelectorAll<HTMLElement>('[role=tab]') ?? [])];
+    const at = list.indexOf(document.activeElement as HTMLElement);
     if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); close(); return; }
-    const to = e.key === 'ArrowDown' ? (at + 1) % tabs.length : e.key === 'ArrowUp' ? (at - 1 + tabs.length) % tabs.length : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : undefined;
-    if (to !== undefined) { e.preventDefault(); tabs[to]?.focus(); }
+    const rtl = document.dir === 'rtl';
+    const next = across ? (rtl ? 'ArrowLeft' : 'ArrowRight') : 'ArrowDown';
+    const back = across ? (rtl ? 'ArrowRight' : 'ArrowLeft') : 'ArrowUp';
+    const to = e.key === next ? (at + 1) % list.length : e.key === back ? (at - 1 + list.length) % list.length : e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : undefined;
+    if (to !== undefined) { e.preventDefault(); list[to]?.focus(); }
+  };
+  // One subject's tab, on the rail or in the tab form's row: its name and count, its key, the subject open or not.
+  const tabButton = (x: (typeof items)[number], i: number) => {
+    const text = t(x.labelKey);
+    const selected = open && active === x.id;
+    const count = x.badge ? ` (${x.badge})` : '';
+    const key = shownKey(keymap, `side.place-${i + 1}`);
+    return <button key={x.id} id={`rail-${x.id}`} type="button" role="tab" aria-selected={selected} aria-controls={selected ? 'inspector-panel' : undefined} aria-label={railLabel(text, x.badge)}
+      aria-keyshortcuts={ariaKey(keymap, `side.place-${i + 1}`)} tabIndex={selected || (!open && active === x.id) ? 0 : -1} data-tip={key ? `${text}${count} · ${key}` : `${text}${count}`}
+      className="rail__btn" onClick={() => press(x.id)}>
+      <Icon name={x.icon} className="size-[1.125rem]" />
+      {!!x.badge && <span aria-hidden className={`rail__badge${x.alert ? ' rail__badge--alert' : ''}`}>{badgeText(x.badge)}</span>}
+    </button>;
   };
 
-  return <aside className="inspector" aria-label={t('console-activity')} data-open={open}>
+  return <aside className={`inspector${tabs ? ' inspector--tabs' : ''}`} aria-label={t('console-activity')} data-open={open}>
     {open && <section ref={panel} tabIndex={-1} className="inspector__panel" id="inspector-panel" role="tabpanel" aria-labelledby={`rail-${active}`}
       onKeyDown={(e) => { if (e.key === 'Escape' && e.currentTarget.contains(e.target as Node)) { e.stopPropagation(); close(); } }}>
-      <div className="flex h-9 flex-none items-center justify-between gap-2 border-b border-line ps-3 pe-1">
+      <div className={`flex ${tabs ? 'h-10' : 'h-9'} flex-none items-center justify-between gap-2 border-b border-line ps-3 pe-1`}>
         <h2 className="panel-title">{label}</h2>
         <button type="button" className="ide-iconbtn" onClick={close} aria-label={t('ide-hide-panel')} title={t('ide-hide-panel')}><Icon name="close" /></button>
       </div>
+      {across && <nav ref={rail} className="inspector__tabs" role="tablist" aria-orientation="horizontal" aria-label={t('ide-details')} onKeyDown={railKey}>
+        {items.map(tabButton)}
+      </nav>}
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         <Details tab={active} fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={messages} usage={usage} projects={projects} onOpen={onOpen} onResolve={onResolve} stale={stale} onReview={onReview} onPane={onPane} />
       </div>
     </section>}
-    <nav ref={rail} className="rail" role="tablist" aria-orientation="vertical" aria-label={t('ide-details')} onKeyDown={railKey}>
-      {items.map((x, i) => {
-        const text = t(x.labelKey);
-        const selected = open && active === x.id;
-        const count = x.badge ? ` (${x.badge})` : '';
-        const key = shownKey(keymap, `side.place-${i + 1}`);
-        return <button key={x.id} id={`rail-${x.id}`} type="button" role="tab" aria-selected={selected} aria-controls={selected ? 'inspector-panel' : undefined} aria-label={railLabel(text, x.badge)}
-          aria-keyshortcuts={ariaKey(keymap, `side.place-${i + 1}`)} tabIndex={selected || (!open && active === x.id) ? 0 : -1} data-tip={key ? `${text}${count} · ${key}` : `${text}${count}`}
-          className="rail__btn" onClick={() => press(x.id)}>
-          <Icon name={x.icon} className="size-[1.125rem]" />
-          {!!x.badge && <span aria-hidden className={`rail__badge${x.alert ? ' rail__badge--alert' : ''}`}>{badgeText(x.badge)}</span>}
-        </button>;
-      })}
+    {!across && <nav ref={rail} className="rail" role="tablist" aria-orientation="vertical" aria-label={t('ide-details')} onKeyDown={railKey}>
+      {items.map(tabButton)}
       <span className="flex-1" />
       <button type="button" className="rail__btn" onClick={() => onOpenChange(!open)} aria-expanded={open} aria-controls={open ? 'inspector-panel' : undefined}
         aria-label={t(open ? 'ide-hide-panel' : 'ide-show-details')} data-tip={t(open ? 'ide-hide-panel' : 'ide-show-details')}>
         <Icon name="panelRight" className="size-[1.125rem]" />
       </button>
-    </nav>
+    </nav>}
   </aside>;
 }
 
