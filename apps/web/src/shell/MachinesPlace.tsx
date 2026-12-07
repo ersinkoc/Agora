@@ -71,5 +71,7 @@ export const machinesPlace: Place = {
   id: 'machines',
   icon: 'machine',
   labelKey: 'shell-place-machines',
+  // t-3845: the breadcrumb names the machine a link chose (`#/machines/<id>`, the status bar, Home's list).
+  itemLabel: (state, item) => state.machines.find((m) => m.id === item)?.name,
   Main: MachinesMain,
 };

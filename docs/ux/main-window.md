@@ -32,8 +32,11 @@ tests are ported and the default flips. A window narrower than 700 px keeps the 
   chip per plan, saved when pressed (ADR-0156) and read-only without the owner's key. Settings shows one section at a time: Notifications,
   Terminal, Plugins and Advanced are drawn by the place, the others are that section's cards of This device's page (`#/device`, which
   stays for old links and the phone). Notifications has no Card/Banner choice, since under the shell no card or banner opens.
-- **Top bar:** the mark (opens Home), where you are (place › item, each part but the last a link), the search and command field, the
-  connection only when it is not live, and Lock.
+- **Top bar:** the mark (opens Home), where you are, the search and command field, the connection only when it is not live, and Lock.
+  Where you are reads place › the second area's choice › item, each part but the last a link (t-3845): Agents › the project › the
+  agent (the project is the chosen agent's own, else the project the list is narrowed to; it narrows the list again, and Agents alone
+  shows every project), Machines › the machine, Usage › the plan or the project, Board › the project, Team chat › the agent, Settings ›
+  the section. When the bar is short the middle parts shorten first, and the item keeps at least a few letters.
 - **Status bar:** live facts only, each opening its place ("2 of 3 machines online" → Machines, "N plans near their limits" → Usage),
   then a failed forget, public reach, plugins and safe mode.
 - **One home for a request:** under the shell the attention card and banner (`AttentionLayer`) do not open; a request is Home's first

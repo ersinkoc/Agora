@@ -68,6 +68,16 @@ const notSeen = (p: Plan, now: number): string => {
 };
 
 export const planItem = (p: Plan) => `plan:${p.key}`;
+/** t-3845: a plan's name from its key alone (`group:<tool>:<group>`, `machine:<tool>:<machine id>`), as `planName` gives it, for the
+ *  breadcrumb, which has no quota readings. */
+export function planLabel(state: Pick<PlaceProps['state'], 'machines'>, key: string): string | undefined {
+  const [kind, tool, ...rest] = key.split(':');
+  const what = rest.join(':');
+  if (!tool || !what) return undefined;
+  if (kind === 'group') return what;
+  if (kind === 'machine') return state.machines.find((m) => m.id === what)?.name ?? tool;
+  return undefined;
+}
 export const projectItem = (p: Pick<UsageProject, 'key'>) => `project:${p.key}`;
 
 function Percent({ value, warn }: { value: number; warn: boolean }) {
@@ -222,7 +232,7 @@ export const usagePlace: Place = {
   labelKey: 'ide-tab-usage',
   tone: 'warn',
   useCount: useUsageWarnings,
-  itemLabel: (_state, item) => (item.startsWith('project:') ? visible(item.slice('project:'.length)) : undefined),
+  itemLabel: (state, item) => (item.startsWith('project:') ? visible(item.slice('project:'.length)) : item.startsWith('plan:') ? planLabel(state, item.slice('plan:'.length)) : undefined),
   Second: UsageSecond,
   Main: UsageMain,
 };

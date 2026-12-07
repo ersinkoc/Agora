@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { badgeText } from '../components/rail';
-import type { Place, PlaceProps } from './place';
+import type { Crumb, Place, PlaceProps } from './place';
 import { useBarVariant } from './nav';
 import './shell.css';
 
@@ -19,7 +19,9 @@ export function Shell({ places, props, start, end, status, side = true, onSide }
   if (!place) return null;
   const { Main } = place;
   const Second = side ? place.Second : undefined;
-  const item = props.nav.item !== undefined ? place.itemLabel?.(props.state, props.nav.item) : undefined;
+  // The breadcrumb (t-3845): the place, what its second area chose, the item; every part but the last leads back to its level.
+  const itemLabel = props.nav.item !== undefined ? place.itemLabel?.(props.state, props.nav.item) : undefined;
+  const trail: readonly Crumb[] = place.trail ? place.trail(props) : itemLabel ? [{ label: itemLabel }] : [];
   const online = props.state.machines.filter((m) => m.online).length;
   const usage = places.find((p) => p.id === 'usage');
   const warnings = usage?.tone === 'warn' ? counts.get('usage') ?? 0 : 0;
@@ -42,8 +44,17 @@ export function Shell({ places, props, start, end, status, side = true, onSide }
       <header className="shell-top">
         {start}
         <nav className="shell-crumb" aria-label={t('shell-crumb')}>
-          {item ? <button type="button" onClick={() => props.nav.go(place.id)}>{t(place.labelKey)}</button> : <span aria-current="location">{t(place.labelKey)}</span>}
-          {item && <><Icon name="chevron" className="size-3.5 text-muted rtl:-scale-x-100" /><span className="truncate" aria-current="location">{item}</span></>}
+          {trail.length > 0
+            ? <button type="button" className="shell-crumb__place" onClick={() => { place.leave?.(props); props.nav.go(place.id); }}>{t(place.labelKey)}</button>
+            : <span className="shell-crumb__place" aria-current="location">{t(place.labelKey)}</span>}
+          {trail.map((c, i) => {
+            const last = i === trail.length - 1;
+            return <span key={i} className={`shell-crumb__part${last ? ' shell-crumb__part--here' : ''}`}>
+              <Icon name="chevron" className="size-3.5 flex-none text-muted rtl:-scale-x-100" />
+              {!last && c.go ? <button type="button" className="truncate" title={c.label} onClick={c.go}>{c.label}</button>
+                : <span className="truncate" title={c.label} aria-current={last ? 'location' : undefined}>{c.label}</span>}
+            </span>;
+          })}
         </nav>
         {end}
       </header>

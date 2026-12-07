@@ -28,6 +28,14 @@ export interface ShellHost {
   readonly agentList: (by: GroupBy) => ReactNode;
   /** The Settings place's seam: the sections this window offers, the devices waiting, one section drawn; undefined where the window has none. */
   readonly settings?: SettingsHost;
+  /** The Agents list's project filter (empty for every project) and choosing one, for the breadcrumb's middle part (t-3845). */
+  readonly project?: { readonly id: string; readonly choose: (id: string) => void };
+}
+
+/** One part of the header's breadcrumb after the place's name (t-3845): its words and, for every part but the last, where it leads. */
+export interface Crumb {
+  readonly label: string;
+  readonly go?: () => void;
 }
 
 /** Every place's drawings get the same props: read-only state, the window's reads and actions (as a pane's panel gets them), where the
@@ -56,6 +64,10 @@ export interface Place {
   readonly foot?: boolean;
   /** The chosen item's name for the header's breadcrumb (an agent's, a project's); undefined shows the place alone. */
   readonly itemLabel?: (state: PanelState, item: string) => string | undefined;
+  /** The breadcrumb after the place's name, where a place has more than the item to say (t-3845: Agents' project, then its agent), in
+   *  place of `itemLabel`; and what a click on the place's own name does besides going there (`leave`, Agents clears its filter). */
+  readonly trail?: (p: PlaceProps) => readonly Crumb[];
+  readonly leave?: (p: PlaceProps) => void;
   /** The second area; a place without one gives the main area the room (Office). */
   readonly Second?: ComponentType<PlaceProps>;
   readonly Main: ComponentType<PlaceProps>;

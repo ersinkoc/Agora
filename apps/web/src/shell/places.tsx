@@ -16,7 +16,8 @@ import type { PanelState } from '../layout/panels';
 import { settingsPlace } from './places/settings';
 import { usagePlace } from './places/usage';
 import { machinesPlace } from './MachinesPlace';
-import type { Place, PlaceProps } from './place';
+import type { Crumb, Place, PlaceProps } from './place';
+import { visible } from '../net/hidden';
 import { setChatFocus, useChatFocus } from '../components/chatFocus';
 import { AgentAvatar } from '../components/kit';
 
@@ -144,6 +145,21 @@ function AgentsSecond({ host, actions }: PlaceProps) {
 }
 const AgentsMain = ({ host }: PlaceProps) => <>{host.workspace()}</>;
 
+/** Agents' breadcrumb (t-3845): the project, then the agent in the focused pane. The project is the agent's, or the list's filter when no
+ *  agent is shown; it narrows the list to its agents. */
+export function agentsTrail({ state, nav, host }: PlaceProps): Crumb[] {
+  const agent = nav.item !== undefined ? state.fleet.find((a) => a.id === nav.item) : undefined;
+  const projectId = agent ? agent.projectId : host.project?.id || undefined;
+  const out: Crumb[] = [];
+  if (projectId) {
+    const name = (agent?.projectId === projectId && agent.project) || state.fleet.find((a) => a.projectId === projectId && a.project)?.project || projectId;
+    const choose = host.project?.choose;
+    out.push({ label: visible(name), ...(choose ? { go: () => choose(projectId) } : {}) });
+  }
+  if (agent) out.push({ label: agent.name });
+  return out;
+}
+
 // Board: the projects with a board, how many tasks each has and how many are being done.
 function BoardSecond({ state, nav }: PlaceProps) {
   const boards = state.boards.filter((b) => !b.writer);
@@ -198,7 +214,7 @@ function OfficeMain({ host }: PlaceProps) {
 export const PLACES: readonly Place[] = [
   { id: 'home', icon: 'home', labelKey: 'home-title', Second: HomeSecond, Main: HomeMain },
   { id: 'needs', icon: 'bell', labelKey: 'attention-title', count: needsCount, tone: 'needs', itemLabel: (s, id) => s.approvals.find((x) => x.id === id)?.agentName || undefined, Second: NeedsSecond, Main: NeedsMain },
-  { id: 'agents', icon: 'agents', labelKey: 'shell-place-agents', count: running, itemLabel: (s, id) => s.fleet.find((a) => a.id === id)?.name, Second: AgentsSecond, Main: AgentsMain },
+  { id: 'agents', icon: 'agents', labelKey: 'shell-place-agents', count: running, trail: agentsTrail, leave: ({ host }) => host.project?.choose(''), Second: AgentsSecond, Main: AgentsMain },
   { id: 'board', icon: 'board', labelKey: 'shell-place-board', count: doing, itemLabel: (s, id) => s.boards.find((b) => b.projectId === id)?.project, Second: BoardSecond, Main: BoardMain },
   { id: 'chat', icon: 'chat', labelKey: 'ide-tab-messages', count: unread, itemLabel: (s, id) => s.fleet.find((a) => a.id === id)?.name, Second: ChatSecond, Main: (p) => <DetailsMain {...p} tab="messages" /> },
   { id: 'changes', icon: 'diff', labelKey: 'ide-tab-changes', count: (s) => s.changed.length, Second: ChangesSecond, Main: ChangesMain },
