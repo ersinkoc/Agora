@@ -41,6 +41,31 @@ export function saveBarVariant(v: BarVariant, kv: Pick<Storage, 'setItem'> | und
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb); };
 export const useBarVariant = (): BarVariant => useSyncExternalStore(subscribe, () => loadBarVariant(), () => 'labels');
 
+/** The second area's width (the maintainer, 2026-12-07): dragged on its inner edge, remembered in this browser. At most 560 px and 45 %
+ *  of the window, at least 220 px; a double-click on the edge goes back to 288 px. */
+export const SIDE_DEFAULT = 288;
+export const SIDE_MIN = 220;
+const SIDE_MAX = 560;
+const SIDE_KEY = 'agora.shell.side.width';
+let sideWidth: number | undefined;
+export const sideMax = (windowWidth = typeof window !== 'undefined' ? window.innerWidth : 1280): number =>
+  Math.max(SIDE_MIN, Math.min(SIDE_MAX, Math.round(windowWidth * 0.45)));
+export function loadSideWidth(kv: Pick<Storage, 'getItem'> | undefined = storage()): number {
+  if (sideWidth !== undefined) return sideWidth;
+  let n = NaN;
+  try { n = Number(kv?.getItem(SIDE_KEY) ?? NaN); } catch { /* the default */ }
+  sideWidth = Number.isFinite(n) && n >= SIDE_MIN && n <= SIDE_MAX ? Math.round(n) : SIDE_DEFAULT;
+  return sideWidth;
+}
+export function saveSideWidth(px: number, kv: Pick<Storage, 'setItem'> | undefined = storage()): void {
+  sideWidth = Math.min(SIDE_MAX, Math.max(SIDE_MIN, Math.round(px)));
+  try { kv?.setItem(SIDE_KEY, String(sideWidth)); } catch { /* holds for this visit */ }
+  for (const l of listeners) l();
+}
+/** Only for tests: forget what was read, as a fresh page would. */
+export function forgetSideWidth() { sideWidth = undefined; }
+export const useSideWidth = (): number => useSyncExternalStore(subscribe, () => loadSideWidth(), () => SIDE_DEFAULT);
+
 // The shell replaces the old frame (agent list, right rail and panels), and is the default (t-3703 S5): `agora.shell=off` in this browser
 // brings the old frame back for now. Unit tests keep the old frame unless they ask.
 const SHELL_KEY = 'agora.shell';

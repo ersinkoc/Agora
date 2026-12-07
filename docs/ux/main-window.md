@@ -18,7 +18,11 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
 - **Icon bar** (left, 76 px with labels, or icons only): Home, Needs you, Agents, Board, Team chat, Changes, Usage, Machines, Office, and
   Settings at the foot. Each has its count as a badge (Needs you in the needs-you colour, with one pulse for a new request; Usage a "!"
   for a plan at 80 % or more). Clicking the current place again, or Ctrl B, folds its second area.
-- **Second area** (288 px): what the place lists. Home: projects and machines. Needs you: each request, oldest deadline first, then
+- **Second area** (288 px at first; dragged wider or narrower on its inner edge, from 220 px to 560 px and at most 45 % of the window,
+  also with the arrow keys, Home and End there, a double-click going back to 288 px; the width is remembered in this browser): what the
+  place lists. A click on the current place's icon or Ctrl+B folds it away and the icon bar stays; the heads of Usage and Settings
+  also have a button for it (the other places' heads next). Home: projects and machines. Needs you: each request, oldest deadline
+  first, then
   agents that wait without one. Agents: the agent list grouped by machine, project, kind or state, with Start. Board: the shared
   boards, each (and All projects) with how many tasks are not done and, after a blue dot, how many are being worked on (the words in
   its tooltip). Team chat: all messages, then each agent. Changes: the projects with changes. Usage: a

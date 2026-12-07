@@ -1,6 +1,7 @@
 // Usage (t-3703, agent-199's part of the shell; agent-197's frames `usage` and `usageProject`): the plans and the projects in the second
 // area; All plans, or the chosen project, in the main area. Plan limits are only what the tools reported (ADR-0091); tokens are since
 // each agent started; no money. The word is "plan", never "route".
+import { SideHead } from '../../sideHead';
 import { useEffect, useMemo, useState } from 'react';
 import { t } from '../../../i18n';
 import { Icon } from '../../../components/Icon';
@@ -126,6 +127,7 @@ function UsageSecond(props: PlaceProps) {
   const shownPlans = plans.filter((p) => matches(filter, planName(p), toolName(p.tool)));
   const shownProjects = projects.filter((p) => matches(filter, p.name));
   return <>
+    <SideHead labelKey="ide-tab-usage" />
     <label className="shell-usage__filter"><Icon name="search" className="size-3.5 text-muted" />
       <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t('shell-usage-filter')} aria-label={t('shell-usage-filter')} />
     </label>

@@ -39,10 +39,16 @@
 .shell-badge--needs { color: var(--surface-0); background: var(--state-needs-you); border-color: var(--state-needs-you); }
 .shell-badge--warn { color: var(--surface-0); background: var(--state-needs-you); border-color: var(--state-needs-you); }
 
+/* The second area: 288 px at first, then as wide as dragged on its inner edge (220 px to 560 px and 45 % of the window), remembered. */
+.shell-side-wrap {
+  grid-area: side; position: relative; display: flex; min-height: 0;
+  width: clamp(220px, var(--shell-side-w, 288px), max(220px, min(560px, 45vw)));
+}
 .shell-side {
-  grid-area: side; width: 288px; display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden;
   background: var(--surface-1); border-inline-end: 1px solid var(--border);
 }
+.shell-side__edge { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 10; }
 /* The agent list embedded in the Agents place is still the old frame's sidebar region, whose edge rule (app.css) would draw a second
    line beside this one, in the text colour since the embedded list sets none (white/agent-85, WebView2 and any Chromium >= 64rem). */
 .shell-side [data-region='sidebar'] { border-width: 0; }

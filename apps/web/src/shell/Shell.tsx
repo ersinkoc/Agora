@@ -5,7 +5,9 @@ import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { badgeText } from '../components/rail';
 import type { Crumb, Place, PlaceProps } from './place';
-import { useBarVariant } from './nav';
+import { SIDE_DEFAULT, SIDE_MIN, saveSideWidth, sideMax, useBarVariant, useSideWidth } from './nav';
+import { SideFold } from './sideHead';
+import { Resizer } from '../components/Resizer';
 import './shell.css';
 
 // `start`, `end`: the header's mark and its search field, and Lock; `status`: the window's own notes for the status line (an error,
@@ -13,6 +15,7 @@ import './shell.css';
 // `side`: whether the second area shows; clicking the current place's icon again (or Ctrl B) folds it (`onSide`).
 export function Shell({ places, props, start, end, status, side = true, onSide }: { places: readonly Place[]; props: PlaceProps; start: ReactNode; end: ReactNode; status?: ReactNode; side?: boolean; onSide?: (open: boolean) => void }) {
   const variant = useBarVariant();
+  const sideWidth = useSideWidth();
   // Every place's badge, a hook's in the same order on every render (the list of places is fixed).
   const counts = new Map(places.map((p) => [p.id, (p.useCount ? p.useCount(props.state) : p.count?.(props.state)) ?? 0]));
   const place = places.find((p) => p.id === props.nav.place) ?? places[0];
@@ -61,7 +64,13 @@ export function Shell({ places, props, start, end, status, side = true, onSide }
         <span className="shell-bar__gap" />
         {places.filter((p) => p.foot).map(button)}
       </nav>
-      {Second && <aside key={place.id} className="shell-side" aria-label={t(place.labelKey)}><Second {...props} /></aside>}
+      {/* The second area at the width dragged on its inner edge (arrows, Home and End on the edge too; a double-click resets it). */}
+      {Second && <div className="shell-side-wrap" style={{ ['--shell-side-w' as string]: `${sideWidth}px` }}>
+        <aside key={place.id} className="shell-side" aria-label={t(place.labelKey)}>
+          <SideFold.Provider value={onSide ? () => onSide(false) : undefined}><Second {...props} /></SideFold.Provider>
+        </aside>
+        <div className="shell-side__edge"><Resizer side="start" value={sideWidth} min={SIDE_MIN} max={sideMax()} reset={SIDE_DEFAULT} onChange={saveSideWidth} /></div>
+      </div>}
       <main data-place={place.id} className={`shell-main${Second ? '' : ' shell-main--wide'}`} aria-label={t(place.labelKey)}><Main key={place.id} {...props} /></main>
       <footer className="shell-status" data-region="status-line" aria-label={t('console-activity')}>
         <button type="button" onClick={() => props.nav.go('machines')}><span aria-hidden className={`shell-dot ${props.state.link === 'live' && online > 0 ? 'shell-dot--on' : ''}`} />{online === props.state.machines.length ? t('machines-online', { count: online }) : t('shell-machines-online-of', { online, count: props.state.machines.length })}</button>

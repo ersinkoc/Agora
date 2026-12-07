@@ -1,6 +1,7 @@
 // Settings (t-3703, agent-199's part of the shell; docs/reviews/2026-12-07-settings-regroup.md): the sections in four groups in the
 // second area, the chosen section in the main area. The window draws a section (its data lives there, host.settings); without that
 // seam the main area leads to today's Settings page.
+import { SideHead } from '../../sideHead';
 import { t } from '../../../i18n';
 import { Icon } from '../../../components/Icon';
 import { EmptyState, ListRow } from '../../../components/kit';
@@ -22,7 +23,8 @@ function SettingsSecond({ nav, host }: PlaceProps) {
   const reach = host.settings?.reach ?? ALONE;
   const here = chosenSection(nav.item, reach);
   const waiting = host.settings?.waiting ?? 0;
-  return (
+  return (<>
+    <SideHead labelKey="settings-link" />
     <nav className="shell-list" aria-label={t('shell-settings-sections')}>
       {shownGroups(reach).map((g, i) => (
         <div key={g.labelKey ?? `gap-${i}`} role="group" aria-label={g.labelKey ? t(g.labelKey) : undefined} className="shell-settings__group">
@@ -34,7 +36,7 @@ function SettingsSecond({ nav, host }: PlaceProps) {
         </div>
       ))}
     </nav>
-  );
+  </>);
 }
 
 function SettingsMain({ nav, host }: PlaceProps) {
