@@ -4324,7 +4324,7 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        rt.block_on(async {
+        let got = rt.block_on(async {
             let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = l.local_addr().unwrap();
             tokio::spawn(async move {
@@ -4483,7 +4483,11 @@ mod tests {
             )
             .await;
             (r, started.elapsed())
-        })
+        });
+        // The test's folder goes with it (before, every run left its agora-link-* folders in the temp folder).
+        drop(sink);
+        let _ = std::fs::remove_dir_all(&dir);
+        got
     }
 
     #[test]
