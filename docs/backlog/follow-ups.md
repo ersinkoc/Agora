@@ -354,11 +354,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   seen is the hook review's detail screen (`hook_review_detail`), where `t` trusts a hook, which can then run outside the sandbox, and
   any prompt holds a `t`. Whether any dialog can appear after the empty composer at Codex's start needs a real Codex startup (the
   maintainer can run one; tests stay synthetic). If one can, one remedy is for the node to check the screen again while it types.
-- A replayed bound input still renews its device's trust (agent-113's N1 on t-3542, 2026-12-06). Since t-3542 a signed request the
-  node refuses renews nothing (`check_device`, then `renew_use` once accepted), but `grants/bound_input.rs` `verify_bound_action`
-  still renews on a verified signature before its caller spends the nonce (`spend_bound_submit`/`spend_bound_status`), so a replay
-  the spend refuses has already renewed. Low: the device is trusted and signed it. Moving the renewal after the spend touches the
-  callers in the control path.
 - A download install needs `/bin/cp` or `/usr/bin/cp` (`agora-platform` `unix.rs` `copy_in_child`, F2451). A system with neither
   (NixOS) fails with NotFound. Fallback: `posix_spawn` of the node's own copier. Low; no fix now (agent-113, 2026-12-04).
 - **A divergent event ends the node's link with no code** ([the event resend audit](../reviews/2026-12-04-event-resend-audit.md), S5,

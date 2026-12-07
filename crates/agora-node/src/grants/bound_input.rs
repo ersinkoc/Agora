@@ -41,13 +41,20 @@ impl Grants {
                 .vouches(&a.device_id, message, &a.signature)
                 .map_or_else(invalid, |_| refusal));
         }
+        // A check, not a use (t-3542): the caller renews the device with `renew_bound_use` once the nonce's spend accepted the
+        // request, so a replay the spend refuses renews nothing.
         if !self
             .approvals
-            .verify_device(&a.device_id, message, &a.signature)
+            .check_device(&a.device_id, message, &a.signature)
         {
             return Err(invalid());
         }
         Ok(())
+    }
+
+    /// A bound action [`Self::verify_bound_action`] verified was accepted: its nonce was spent. That is a use (ADR-0061).
+    pub(crate) fn renew_bound_use(&self, a: &v1::DirectoryAuthorization) {
+        self.approvals.renew_use(&a.device_id);
     }
 
     /// Tag the nonce in the shared store so a different signed action can never look like an earlier accepted input.
@@ -218,6 +225,12 @@ mod tests {
         );
         assert_eq!(expires(), original_expiry);
         verify(now + 60_000, true).unwrap();
+        assert_eq!(
+            expires(),
+            original_expiry,
+            "a verified action is renewed only once it is accepted"
+        );
+        grants.renew_bound_use(&authorization(id, 1));
         assert!(expires() > original_expiry);
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -188,6 +188,7 @@ fn submit(
         Admission::Existing(existing) => Ok(receipt(existing)),
         Admission::Lost => Ok(unconfirmed(&key, &agent, run)),
         Admission::New(queued, ticket) => {
+            grants.renew_bound_use(auth);
             super::bound_delivery::schedule(shared, ticket, request.clone(), run, target);
             Ok(receipt(queued))
         }
@@ -222,6 +223,7 @@ fn status(
     if auth.nonce.eq_ignore_ascii_case(&nonce) || !grants.spend_bound_status(auth, now)? {
         return Err(signature_invalid());
     }
+    grants.renew_bound_use(auth);
     let key = Key {
         device: auth.device_id.clone(),
         input,
@@ -346,6 +348,126 @@ mod tests {
         assert!(authenticate_submit(&ctx, &request, now).is_ok());
         request.text.push('!');
         assert_eq!(run(&request), ErrorCode::ApprovalSignatureInvalid);
+    }
+
+    /// follow-ups.md (agent-113's N1 on t-3542): a status read whose nonce the spend refuses (a replay) is refused, and it renews
+    /// nothing, as every other refused signed request; one the spend accepts renews the device's trust (ADR-0061).
+    #[test]
+    fn a_status_replay_the_spend_refuses_renews_no_device_trust() {
+        use crate::approvals::{P256Verifier, TRUSTED_DEVICES_FILE};
+        use crate::device_trust::{confirm, endorse_message, read_entries, DeviceTrust};
+
+        let rng = SystemRandom::new();
+        let algorithm = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let key = || {
+            let material = EcdsaKeyPair::generate_pkcs8(algorithm, &rng).unwrap();
+            EcdsaKeyPair::from_pkcs8(algorithm, material.as_ref(), &rng).unwrap()
+        };
+        let (owner, device) = (key(), key());
+        let sign =
+            |key: &EcdsaKeyPair, bytes: &[u8]| key.sign(&rng, bytes).unwrap().as_ref().to_vec();
+        let mut random = [0; 8];
+        getrandom::getrandom(&mut random).unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "agora-bound-status-replay-{}",
+            crate::device_trust::hex(&random)
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join(TRUSTED_DEVICES_FILE);
+        confirm(&file, "fixture-owner", owner.public_key().as_ref(), true).unwrap();
+        let node = "fixture-node";
+        let id = "fixture-browser";
+        let now = crate::grants::now_ms();
+        let trust = Arc::new(DeviceTrust::new(node, &file));
+        let original_expiry = now + 24 * 60 * 60 * 1000;
+        let mut endorsement = v1::DeviceEndorsement {
+            device_id: id.into(),
+            name: "Fixture browser".into(),
+            public_key: device.public_key().as_ref().to_vec(),
+            endorser_device_id: "fixture-owner".into(),
+            issued_at_ms: now,
+            expires_at_ms: original_expiry,
+            ..Default::default()
+        };
+        endorsement.signature = sign(&owner, &endorse_message(&endorsement));
+        trust.endorse(&endorsement, now).unwrap();
+        let approvals = Arc::new(NodeApprovals::new(
+            node,
+            Box::new(P256Verifier::load(&file).0),
+        ));
+        approvals.follow_trust_file(&file);
+        approvals.set_device_trust(trust);
+        let grants = Arc::new(Grants::new(
+            node,
+            Arc::clone(&approvals),
+            SignedCommands(Vec::new()),
+        ));
+        let ctx = ControlContext::new(
+            Arc::new(Mutex::new(Supervisor::new(
+                crate::supervisor::SupervisorConfig {
+                    node: agora_core::NodeId::new(node),
+                    restart: Default::default(),
+                    terminal: Default::default(),
+                    limits: Default::default(),
+                },
+            ))),
+            Vec::new(),
+            root.join("control"),
+            node.into(),
+            None,
+            None,
+            Some(approvals),
+            Arc::new(crate::chat::ChatBoard::new()),
+        )
+        .with_local_review_grants(Arc::clone(&grants));
+        let expires = || {
+            read_entries(&file)
+                .0
+                .into_iter()
+                .find(|entry| entry.id == id)
+                .unwrap()
+                .expires_ms
+                .unwrap()
+        };
+        let read = |nonce: &str| {
+            let mut request = v1::AgentPromptBoundStatus {
+                agent_id: "fixture-agent".into(),
+                expected_run_id: vec![1; 16],
+                input_id: vec![2; 16],
+                authorization: Some(v1::DirectoryAuthorization {
+                    device_id: id.into(),
+                    nonce: nonce.into(),
+                    expires_at_ms: now + 60_000,
+                    signature: Vec::new(),
+                }),
+            };
+            let bytes = status_bytes(node, &request).unwrap();
+            request.authorization.as_mut().unwrap().signature = sign(&device, &bytes);
+            request
+        };
+
+        // The same signed read again: its nonce was spent by the first one.
+        let replay = read(&"a".repeat(32));
+        assert!(grants
+            .spend_bound_status(replay.authorization.as_ref().unwrap(), now)
+            .unwrap());
+        assert_eq!(
+            status(&ctx, &replay, now).unwrap_err().code,
+            ErrorCode::ApprovalSignatureInvalid
+        );
+        assert_eq!(
+            expires(),
+            original_expiry,
+            "a refused replay renewed the device's trust"
+        );
+
+        // Control: a read the spend accepts is a use (no such input is known, which is its answer).
+        assert_eq!(
+            status(&ctx, &read(&"b".repeat(32)), now).unwrap_err().code,
+            ErrorCode::AgentInputUnknown
+        );
+        assert!(expires() > original_expiry);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
