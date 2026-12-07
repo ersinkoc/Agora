@@ -318,6 +318,17 @@ run-time capability pinned to the tunnel's exact origin, not `capabilities/hub-p
 the system's title bar back (3 s after it loads, 10 s after it starts if it never finishes) instead of point 6's initialization-script
 strip. Snap layouts (point 4): measured that the flyout cannot appear on the page's button, and built without it, as the maintainer chose.
 
+*As built, item 7* (t-4131, measured on gmktec-ubuntu, GNOME Shell 50.1 on Wayland, GTK 3.24.52, WebKitGTK 2.52): **Open in Safe Mode**
+is the app's GTK application menu, which GTK shows as a button with the app's icon at the start of the title bar it draws itself (the
+`appmenu` slot of GNOME's button layout `appmenu:close`). The title bar stays GTK's own and keeps its height: 37 px with and without the
+menu, where a header bar of the app's own with a menu button measured 47 px, so the header bar was not built and no tray icon was
+needed. The window manager's keys, its window menu and a double-click on the title bar are unchanged, and F10 still reaches the page. With
+the hub's page busy in an endless loop, the item (activated through the accessibility interface) started the app again with `--safe`, the
+hub opened at `?safe`, and WebKit ended the busy web process; a language change renames the item. Where the window manager draws the frame
+(an X11 session, a desktop that asks for server-side frames) GTK would put the menu in a menu bar inside the window: the window's
+`show-menubar` is off, so nothing appears there and `--safe` stays the way in. `agora-platform` links no GTK: it finds the few GLib, GIO
+and GTK 3 functions in the running process (`gtkmenu.rs`), so the node and the hub are unchanged.
+
 *Built (t-4082):* measured on WHITE (Windows 11, WebView2) in the built app. Undecorated, the window keeps `CAPTION|SYSMENU|SIZEBOX` and
 its system menu with Open in Safe Mode; WebView2 answers `HTCAPTION` over the top bar's empty parts (also while the page spins) and
 `HTCLIENT` over its controls and the window buttons; the top edge answers `HTTOP`; maximized, the visible frame equals the monitor's work

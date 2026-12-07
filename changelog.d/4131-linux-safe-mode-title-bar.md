@@ -1,0 +1,1 @@
+- The Linux desktop app has **Open in Safe Mode** again: under GNOME on Wayland it is in a menu button at the start of the window's title bar, which keeps its height, and it works while a plugin has frozen the page (t-4131).

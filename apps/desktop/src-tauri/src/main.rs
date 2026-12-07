@@ -167,7 +167,7 @@ fn on_a_mac() -> bool {
 }
 
 /// The menu bar (`menu.rs`): on a Mac the system's standard menus, with native zoom in View and safe mode in Help. Other systems get
-/// none (t-3979): zoom is the page's keys (`page_zoom`), and on Windows safe mode is in the window's system menu (`add_safe_mode_item`). A language change builds the bar again (`use_locale`): AppKit copies the full-screen item's ⌃⌘F
+/// none (t-3979): zoom is the page's keys (`page_zoom`), and safe mode is in the window's frame (`add_safe_mode_item`). A language change builds the bar again (`use_locale`): AppKit copies the full-screen item's ⌃⌘F
 /// alternate when the bar is set, so renaming the items would leave that copy in the first language (measured).
 fn add_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     if !on_a_mac() {
@@ -868,6 +868,12 @@ fn use_locale(app: tauri::AppHandle, locale: State<'_, Locale>, tag: String) {
                 menu::SAFE_MODE_COMMAND,
                 &safe_mode_word(&app),
             );
+        } else if !on_a_mac() {
+            let word = safe_mode_word(&app);
+            let _ = app.run_on_main_thread(move || {
+                // SAFETY: `run_on_main_thread` runs this on the main thread, GTK's (measured: the item is renamed).
+                unsafe { agora_platform::rename_title_bar_menu_item(&word) }
+            });
         }
     }
 }
@@ -892,15 +898,20 @@ fn native_window<R: Runtime>(window: &tauri::WebviewWindow<R>) -> Option<*mut st
     }
 }
 
-/// Windows has no menu bar (t-3979), so **Open in Safe Mode** goes into the window's system menu (Alt+Space, a right-click on the title
-/// bar): drawn and run by the app's process, it answers while a plugin keeps the page busy for good, as the Mac's Help item does
-/// (`open_safe`). Other systems add nothing (`agora_platform::add_system_menu_item`).
+/// Windows and Linux have no menu bar (t-3979), so **Open in Safe Mode** goes into the window's own frame: on Windows its system menu
+/// (Alt+Space, a right-click on the title bar), on Linux the menu at the start of the title bar GTK draws (GNOME on Wayland; ADR-0048
+/// Amendment E item 7, `agora_platform::add_title_bar_menu_item`). Drawn and run by the app's process, it answers while a plugin keeps
+/// the page busy for good, as the Mac's Help item does (`open_safe`). Elsewhere nothing is added.
 fn add_safe_mode_item(window: &tauri::WebviewWindow) {
-    let Some(h) = native_window(window) else {
-        return;
-    };
     let app = window.app_handle().clone();
     let word = safe_mode_word(&app);
+    let Some(h) = native_window(window) else {
+        // SAFETY: called from the app's `setup`, which runs on the main thread, GTK's (measured: the item is added and answers).
+        unsafe {
+            agora_platform::add_title_bar_menu_item(&word, Box::new(move || open_safe(&app)));
+        }
+        return;
+    };
     agora_platform::add_system_menu_item(
         h,
         menu::SAFE_MODE_COMMAND,

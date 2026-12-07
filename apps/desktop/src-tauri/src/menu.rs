@@ -1,7 +1,8 @@
 //! The Mac's menu bar, as the app builds it (the default Tauri gives a Mac app lacks Show All and Bring All to Front, and lists Close
 //! Window twice). The shape is plain data here so it is tested on every system; `main.rs` turns it into native items. Other systems get
 //! no menu bar (t-3979, the maintainer: the window's title and the shell's own bars take room enough): zoom is the page's keys
-//! (ADR-0048 Amendment C), and on Windows **Open in Safe Mode** is in the window's system menu ([`SAFE_MODE_COMMAND`]).
+//! (ADR-0048 Amendment C), and **Open in Safe Mode** is in the window's system menu on Windows ([`SAFE_MODE_COMMAND`]) and in the menu
+//! at the start of the title bar GTK draws on Linux (ADR-0048 Amendment E item 7).
 
 /// One menu of the bar, left to right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

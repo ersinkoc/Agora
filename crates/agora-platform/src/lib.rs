@@ -42,6 +42,8 @@ mod winservice;
 use winproc as procinfo;
 
 #[cfg(target_os = "linux")]
+mod gtkmenu;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 mod linuxstep;
@@ -4479,6 +4481,44 @@ pub fn rename_system_menu_item(window: *mut std::ffi::c_void, command: usize, la
     #[cfg(not(windows))]
     {
         let _ = (window, command, label);
+    }
+}
+
+/// An item of the app's own in the menu at the start of the window's title bar (Linux: the GTK application's menu, which GTK shows there
+/// where it draws the title bar itself, as under GNOME on Wayland; ADR-0048 Amendment E item 7, t-4131, the desktop app's **Open in Safe
+/// Mode**). The item is drawn and run by the app's own process, so it answers while the window's web content does not. `picked` runs on
+/// the GTK main thread when the item is chosen. Call it once per process, after the window is made: where the window manager draws the
+/// frame, the in-window menu bar of the windows there now is turned off and nothing appears (a window made later would show it). In a
+/// process without GTK 3 (a node, a test) and on other systems nothing is added. Whether it was added.
+///
+/// # Safety
+/// Call it on the GTK main thread only: GTK and GObject are not thread-safe, and `picked` (not `Send`) is called on that thread.
+pub unsafe fn add_title_bar_menu_item(label: &str, picked: Box<dyn Fn()>) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: on the GTK main thread, the caller's contract.
+        unsafe { gtkmenu::add(label, picked) }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (label, picked);
+        false
+    }
+}
+
+/// The words of the item [`add_title_bar_menu_item`] added, after the language changed. Otherwise nothing.
+///
+/// # Safety
+/// Call it on the GTK main thread only, as [`add_title_bar_menu_item`].
+pub unsafe fn rename_title_bar_menu_item(label: &str) {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: on the GTK main thread, the caller's contract.
+        unsafe { gtkmenu::rename(label) };
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = label;
     }
 }
 

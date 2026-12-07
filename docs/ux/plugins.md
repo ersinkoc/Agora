@@ -476,8 +476,9 @@ app, which shows no address.
 the page (as it can in WebKit, the app's webview on macOS and Linux, below):
 
 - **Open in Safe Mode** in the app's own menu: on a Mac, the Help menu of the menu bar; on Windows, the window's system menu (Alt+Space,
-  or a right-click on the title bar), as the app has no menu bar there (t-3979), and it takes no key from a terminal. Linux has no
-  such menu: only `--safe` below. The menu is drawn and run by the app, while the
+  or a right-click on the title bar), as the app has no menu bar there (t-3979), and it takes no key from a terminal; on Linux, the menu
+  button at the start of the title bar GTK draws (GNOME on Wayland; ADR-0048 Amendment E item 7, t-4131). Where the window manager draws
+  the frame (an X11 session, a desktop that asks for server-side frames) Linux has no such menu: only `--safe` below. The menu is drawn and run by the app, while the
   page runs in the webview's separate web process, so it answers while the page cannot. It starts the app again with `--safe`, and
   the hub opens again in safe mode at its start page; asking the frozen page to load `?safe` does nothing, as the web process handles
   the load and never comes back to it. With WebKitGTK 2.52 on Linux (while Linux still had the item, before t-3979), with a frame looping for good, the item (activated through the
