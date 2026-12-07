@@ -33,6 +33,8 @@ mod windows;
 #[cfg(windows)]
 mod winhold;
 #[cfg(windows)]
+mod winmenu;
+#[cfg(windows)]
 mod winproc;
 #[cfg(windows)]
 mod winservice;
@@ -4441,6 +4443,49 @@ pub fn open_url(url: &str) -> io::Result<()> {
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+}
+
+/// An item of the app's own at the end of a window's system menu, after a separator (Windows: the menu of Alt+Space and of a
+/// right-click on the title bar; t-3979, the desktop app's **Open in Safe Mode**). The system draws and runs that menu in the window's
+/// process, so the item answers while the window's web content does not. `window` is the window's native handle (`HWND`), `command`
+/// the item's `WM_SYSCOMMAND` id (see [`system_menu_command_ok`]), and `picked` runs on the window's thread when the item is chosen.
+/// Call it once per window and command, on the window's thread. Other systems have no such menu: nothing is added. Whether it was added.
+pub fn add_system_menu_item(
+    window: *mut std::ffi::c_void,
+    command: usize,
+    label: &str,
+    picked: Box<dyn Fn()>,
+) -> bool {
+    if !system_menu_command_ok(command) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        winmenu::add(window, command, label, picked)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, label, picked);
+        false
+    }
+}
+
+/// The words of an item [`add_system_menu_item`] added, after the language changed. Other systems: nothing.
+pub fn rename_system_menu_item(window: *mut std::ffi::c_void, command: usize, label: &str) {
+    #[cfg(windows)]
+    {
+        winmenu::rename(window, command, label);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, command, label);
+    }
+}
+
+/// A command an app may give its own system-menu item: not 0, below the system's own (`0xF000` and up), with the low four bits clear,
+/// as the system uses those itself.
+pub const fn system_menu_command_ok(command: usize) -> bool {
+    command != 0 && command < 0xF000 && command & 0xF == 0
 }
 
 #[cfg(test)]

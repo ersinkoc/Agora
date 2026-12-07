@@ -22,6 +22,7 @@ dependencies = [
  "agora-desktop-tunnel",
  "agora-i18n",
  "agora-platform",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "tauri",

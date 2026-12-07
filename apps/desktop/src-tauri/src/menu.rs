@@ -1,6 +1,7 @@
 //! The Mac's menu bar, as the app builds it (the default Tauri gives a Mac app lacks Show All and Bring All to Front, and lists Close
 //! Window twice). The shape is plain data here so it is tested on every system; `main.rs` turns it into native items. Other systems get
-//! only the View and Help menus, with no accelerators, so no menu key takes one a terminal needs.
+//! no menu bar (t-3979, the maintainer: the window's title and the shell's own bars take room enough): zoom is the page's keys
+//! (ADR-0048 Amendment C), and on Windows **Open in Safe Mode** is in the window's system menu ([`SAFE_MODE_COMMAND`]).
 
 /// One menu of the bar, left to right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,7 +95,7 @@ impl Entry {
 #[cfg(test)]
 pub fn words() -> Vec<&'static str> {
     let mut all: Vec<&'static str> = Vec::new();
-    for (top, entries) in MAC.iter().chain(OTHER) {
+    for (top, entries) in MAC {
         for w in top
             .word()
             .into_iter()
@@ -132,8 +133,10 @@ pub const MAC: &[(Top, &[Entry])] = &[
     (Top::Help, &[SafeMode]),
 ];
 
-/// The menus other systems get: no system items, and no accelerators.
-pub const OTHER: &[(Top, &[Entry])] = &[(Top::View, &[Zoom]), (Top::Help, &[SafeMode])];
+/// Windows: the `WM_SYSCOMMAND` id of **Open in Safe Mode** in the window's system menu (Alt+Space, a right-click on the title bar),
+/// where the item takes the word of the Mac's Help menu item (`desktop-menu-safe-mode`). The system draws and runs that menu in the
+/// app's process, so it answers while a plugin keeps the page busy for good, as the Mac's menu bar does.
+pub const SAFE_MODE_COMMAND: usize = 0x0A50;
 
 /// "Open in Safe Mode" shows the key the page already reserves for it (ADR-0114 decision 4, `window.safe-mode`); on other systems the
 /// menu has no accelerators (Control belongs to terminal programs), and the page's own Ctrl+Alt+Shift+S still works.
@@ -233,14 +236,14 @@ mod tests {
     }
 
     #[test]
-    fn other_systems_get_view_and_help_only_and_no_accelerator() {
-        assert_eq!(
-            OTHER.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
-            [Top::View, Top::Help]
+    fn other_systems_get_no_bar_and_safe_mode_in_the_system_menu() {
+        assert!(agora_platform::system_menu_command_ok(SAFE_MODE_COMMAND));
+        assert!(
+            items(MAC, Top::Help).contains(&SafeMode),
+            "the Mac keeps it in Help"
         );
         assert_eq!(safe_mode_accelerator(false), None);
         assert_eq!(safe_mode_accelerator(true), Some("Cmd+Alt+Shift+KeyS"));
-        assert!(!OTHER.iter().any(|(_, e)| e.contains(&Settings)));
         assert_eq!(settings_accelerator(false), None);
         assert_eq!(settings_accelerator(true), Some("Cmd+Comma"));
     }
@@ -289,7 +292,7 @@ mod tests {
 
     #[test]
     fn every_menu_and_item_but_the_app_menu_zoom_and_separators_has_a_word() {
-        for (top, entries) in MAC.iter().chain(OTHER) {
+        for (top, entries) in MAC {
             assert_eq!(top.word().is_none(), *top == Top::App, "{top:?}");
             for e in *entries {
                 assert_eq!(e.word().is_none(), matches!(e, Zoom | Separator), "{e:?}");

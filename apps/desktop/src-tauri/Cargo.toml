@@ -23,6 +23,9 @@ agora-i18n = { path = "../../../crates/agora-i18n" }
 # t-832: a link the page opens in a new window goes to the person's browser through the system's opener (`open_url`, checked by
 # `is_openable_url`); a workspace crate already in this tree through the tunnel, so no new crate.
 agora-platform = { path = "../../../crates/agora-platform" }
+# t-3979: the window's native handle for its system menu's safe-mode item (`native_window`), through the trait Tauri implements for its
+# windows; the same crate and version Tauri already brings in, so no new crate.
+raw-window-handle = "0.6"
 # ADR-0048 decision 5 and Amendment A: the app's own notification on every system (macOS posts as the app, not as Script Editor), and the
 # click reported back so it brings the window forward. Tauri's official plugin for its version; used from Rust only, the page is granted
 # none of its commands.

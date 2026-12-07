@@ -159,11 +159,13 @@ fn on_a_mac() -> bool {
     agora_platform::platform_key().is_some_and(|platform| platform.starts_with("darwin-"))
 }
 
-/// The menu bar (`menu.rs`): on a Mac the system's standard menus, with native zoom in View and safe mode in Help; other systems get
-/// those two menus only, so no edit shortcut (copy, paste, close) takes a key the page's terminals need. Zoom runs in Rust: the hub page
-/// gets no additional IPC grant. A language change builds the bar again (`use_locale`): AppKit copies the full-screen item's ⌃⌘F
+/// The menu bar (`menu.rs`): on a Mac the system's standard menus, with native zoom in View and safe mode in Help. Other systems get
+/// none (t-3979): zoom is the page's keys (`page_zoom`), and on Windows safe mode is in the window's system menu (`add_safe_mode_item`). A language change builds the bar again (`use_locale`): AppKit copies the full-screen item's ⌃⌘F
 /// alternate when the bar is set, so renaming the items would leave that copy in the first language (measured).
 fn add_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
+    if !on_a_mac() {
+        return Ok(());
+    }
     let tag = app
         .state::<Locale>()
         .0
@@ -207,7 +209,7 @@ fn add_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
         ..Default::default()
     };
     let bar = Menu::new(app)?;
-    for (top, entries) in if command { menu::MAC } else { menu::OTHER } {
+    for (top, entries) in menu::MAC {
         let text = top.word().map_or_else(|| name.clone(), say);
         // The system puts its search field in the menu with `HELP_SUBMENU_ID`, and lists the open windows in the one with
         // `WINDOW_SUBMENU_ID`.
@@ -751,7 +753,55 @@ fn use_locale(app: tauri::AppHandle, locale: State<'_, Locale>, tag: String) {
     drop(l);
     if again {
         let _ = add_app_menu(&app);
+        if let Some(window) = app
+            .get_webview_window("main")
+            .as_ref()
+            .and_then(native_window)
+        {
+            agora_platform::rename_system_menu_item(
+                window,
+                menu::SAFE_MODE_COMMAND,
+                &safe_mode_word(&app),
+            );
+        }
     }
+}
+
+/// **Open in Safe Mode** in the language the app speaks now (`Locale`), as the Mac's Help menu has it.
+fn safe_mode_word(app: &tauri::AppHandle) -> String {
+    let tag = app
+        .state::<Locale>()
+        .0
+        .lock()
+        .map(|l| l.clone())
+        .unwrap_or_default();
+    menu_word(&tag, "desktop-menu-safe-mode", &app.package_info().name)
+}
+
+/// The window's native handle where the system has one an item can be added to (Windows: its `HWND`); nothing elsewhere.
+fn native_window<R: Runtime>(window: &tauri::WebviewWindow<R>) -> Option<*mut std::ffi::c_void> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get() as *mut std::ffi::c_void),
+        _ => None,
+    }
+}
+
+/// Windows has no menu bar (t-3979), so **Open in Safe Mode** goes into the window's system menu (Alt+Space, a right-click on the title
+/// bar): drawn and run by the app's process, it answers while a plugin keeps the page busy for good, as the Mac's Help item does
+/// (`open_safe`). Other systems add nothing (`agora_platform::add_system_menu_item`).
+fn add_safe_mode_item(window: &tauri::WebviewWindow) {
+    let Some(h) = native_window(window) else {
+        return;
+    };
+    let app = window.app_handle().clone();
+    let word = safe_mode_word(&app);
+    agora_platform::add_system_menu_item(
+        h,
+        menu::SAFE_MODE_COMMAND,
+        &word,
+        Box::new(move || open_safe(&app)),
+    );
 }
 
 /// The window's saved frame (`place`): beside `hub.json`, so Forget leaves it.
@@ -1033,6 +1083,9 @@ fn main() {
             // went nowhere until a click. When full screen comes or goes, the page gets the keyboard back (where it already has it,
             // nothing changes).
             restore_frame(&window, saved_frame);
+            if !on_a_mac() {
+                add_safe_mode_item(&window);
+            }
             let full = AtomicBool::new(window.is_fullscreen().unwrap_or(false));
             let focusing = window.clone();
             let moved = frame_saver(window.clone());

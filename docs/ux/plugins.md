@@ -475,11 +475,12 @@ app, which shows no address.
 **In the desktop app** two more ways into safe mode belong to the app itself, not the page, so they work even when a plugin has frozen
 the page (as it can in WebKit, the app's webview on macOS and Linux, below):
 
-- **Open in Safe Mode** in the app's **Help** menu (on a Mac, the Help menu of the menu bar; on Windows and Linux, the window's own
-  menu bar, which has only that menu, so no menu shortcut takes a key from a terminal). The menu is drawn and run by the app, while the
+- **Open in Safe Mode** in the app's own menu: on a Mac, the Help menu of the menu bar; on Windows, the window's system menu (Alt+Space,
+  or a right-click on the title bar), as the app has no menu bar there (t-3979), and it takes no key from a terminal. Linux has no
+  such menu: only `--safe` below. The menu is drawn and run by the app, while the
   page runs in the webview's separate web process, so it answers while the page cannot. It starts the app again with `--safe`, and
   the hub opens again in safe mode at its start page; asking the frozen page to load `?safe` does nothing, as the web process handles
-  the load and never comes back to it. With WebKitGTK 2.52 on Linux, with a frame looping for good, the item (activated through the
+  the load and never comes back to it. With WebKitGTK 2.52 on Linux (while Linux still had the item, before t-3979), with a frame looping for good, the item (activated through the
   accessibility interface) started the app again in safe mode, and WebKit ended the frozen web process about 10 s after the old app
   quit; macOS is not tested. On the connect screen the item makes the hub open in safe mode once connected.
 - **`--safe`** at start (`agora-desktop --safe`; on a Mac `open -a Agora --args --safe`) opens the hub in safe mode before any

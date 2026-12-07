@@ -27,7 +27,8 @@ The window's title follows the page's, so the number of approvals waiting that t
 
 **The menu bar** (`src-tauri/src/menu.rs`): on macOS the app builds the standard menus itself (the app's menu with Settings… <kbd>⌘</kbd><kbd>,</kbd>,
 which opens the hub page's Settings, then Hide, Hide Others, Show All and Quit; File with Close Pane <kbd>⌘</kbd><kbd>W</kbd>, Reopen Closed Tab <kbd>⇧</kbd><kbd>⌘</kbd><kbd>T</kbd> and Close Window <kbd>⇧</kbd><kbd>⌘</kbd><kbd>W</kbd>; Edit; View; Window with Minimize, Zoom and Bring All to Front; Help). On Windows and Linux
-the window has a menu bar of its own with View and Help only, and no menu accelerators. The menus' words follow the system language
+the window has no menu bar (t-3979): zoom is the page's keys (below), and on Windows **Open in Safe Mode** is in the window's system
+menu (Alt+Space, or a right-click on the title bar). The menus' words follow the system language
 (`locales/<lang>/desktop.ftl`, English or Turkish), and so do the items macOS adds to them itself (Start Dictation, Emoji & Symbols,
 AutoFill), as the app's `Info.plist` lists both languages (`CFBundleLocalizations`).
 
@@ -55,7 +56,9 @@ backtick or a double quote, which some shell would still read inside the quotes;
 typographic quotes), says so and nothing is sent. A browser window gets no paths, so nothing changes there.
 
 **View → Zoom In, Zoom Out, Actual Size** changes the whole page's size: <kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd>,
-<kbd>⌘</kbd><kbd>0</kbd> on macOS. On Windows and Linux, use the menu; Control shortcuts stay available to terminal programs.
+<kbd>⌘</kbd><kbd>0</kbd> on macOS. On Windows and Linux, <kbd>Ctrl</kbd><kbd>=</kbd>, <kbd>Ctrl</kbd><kbd>-</kbd> and
+<kbd>Ctrl</kbd><kbd>0</kbd> while no terminal has the keyboard (the page's keys, ADR-0048 Amendment C); inside a terminal those keys stay the
+program's, so click outside it first.
 Zoom runs from 50% to 300%, in steps of 10%; Actual Size returns to 100%. It stays across Forget and reconnect, and resets to 100%
 when the app restarts.
 
@@ -73,7 +76,8 @@ send the browser anywhere else. The person signs in there as that browser's devi
 preview's opener. No entry ticket ever leaves the page.
 
 Safe mode (no plugins, the built-in theme; `docs/ux/plugins.md`): **Open in Safe Mode** in the app's Help menu (the Mac menu bar's, with
-<kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>S</kbd>, the page's own key for it; on Windows and Linux a menu bar of the window's own with View and Help), and `--safe` at start (`cargo run -- --safe`;
+<kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>S</kbd>, the page's own key for it; on Windows the window's system menu, Alt+Space or a right-click on the title bar; Linux has no such menu,
+only `--safe`), and `--safe` at start (`cargo run -- --safe`;
 on a Mac `open -a Agora --args --safe`). Both are the shell's, not the page's, so they work when a plugin has frozen the page: in WebKit
 a plugin's frame runs on the page's own thread (threat model T63). The menu item starts the app again with `--safe` (a frozen page
 never loads another address), and the hub opens at its start page with `?safe`. The menu's words are in `locales/<lang>/desktop.ftl`.
