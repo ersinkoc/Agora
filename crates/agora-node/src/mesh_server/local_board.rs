@@ -1344,11 +1344,40 @@ mod tests {
         assert_eq!(written, live);
     }
 
-    fn fresh_dir(name: &str) -> PathBuf {
+    /// A test's folder, removed when the test ends (before, every run left an lb-* folder in the temp folder). Bind it before what is
+    /// started or opened in it, so that has ended by then.
+    struct Tmp(std::path::PathBuf);
+
+    impl std::ops::Deref for Tmp {
+        type Target = std::path::PathBuf;
+        fn deref(&self) -> &std::path::PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<std::path::Path> for Tmp {
+        fn as_ref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl AsRef<std::ffi::OsStr> for Tmp {
+        fn as_ref(&self) -> &std::ffi::OsStr {
+            self.0.as_os_str()
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fresh_dir(name: &str) -> Tmp {
         let dir = std::env::temp_dir().join(format!("lb-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
-        dir
+        Tmp(dir)
     }
 
     /// ADR-0155: a project adopted for its team keeps its rows and owners and stays without Review, through a restart; only then is the
