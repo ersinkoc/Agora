@@ -209,11 +209,16 @@
   .toggle.toggle--off::after { inset-inline-end: auto; inset-inline-start: 2px; background: var(--text-muted); }
 
   /* ---- phone ---- */
-  .phone { width: 390px; height: 844px; display: grid; grid-template-rows: 52px 1fr 64px; overflow: hidden; border-radius: 28px; border: 1px solid var(--border); }
+  .phone { width: 390px; height: 844px; display: grid; grid-template-rows: 52px 1fr 64px; overflow: hidden; border-radius: 28px; border: 1px solid var(--border); background: var(--surface-0); color: var(--text); }
   .phone .main { padding: var(--space-4); gap: var(--space-3); overflow: hidden; }
   .phone .ask { grid-template-columns: auto 1fr; }
   .phone .ask .acts { grid-column: 1 / -1; display: flex; gap: var(--space-2); }
   .phone .ask .btn { flex: 1; height: 44px; justify-content: center; }
+  /* On the phone a setting row stacks: label and help, then the control at full width. */
+  .phone .phone-set .setrow { flex-wrap: wrap; }
+  .phone .phone-set .setrow > .grow { flex-basis: 100%; }
+  .phone .phone-set .setrow > :last-child:not(.grow) { margin-inline-start: 0; }
+  .phone .phone-set .seg { flex-wrap: wrap; }
   .ptabs { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--border); background: var(--surface-1); }
   .ptabs a { display: grid; justify-items: center; align-content: center; gap: 3px; color: var(--text-muted); font-size: var(--text-12); position: relative; }
   .ptabs a[aria-current] { color: var(--accent); font-weight: 600; }

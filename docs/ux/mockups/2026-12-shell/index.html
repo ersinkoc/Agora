@@ -77,8 +77,8 @@
     <p>A phone has no room for the icon bar and the second area side by side: its bottom bar holds the first places, More holds the
       rest in the same order, and a place opens as its second area (a list) and then its main area (a screen).</p>
     <div class="phones" data-frame="phone"></div>
-    <h4>Needs you, Agents and Board on the phone</h4>
-    <div class="phones" data-frame="phoneNeeds"></div><div class="phones" data-frame="phoneAgents"></div><div class="phones" data-frame="phoneBoard"></div><div class="phones" data-frame="phoneChat"></div><div class="phones" data-frame="phoneMore"></div>
+    <h4>Needs you, Agents, Board, Team chat, More and Settings on the phone</h4>
+    <div class="phones" data-frame="phoneNeeds"></div><div class="phones" data-frame="phoneAgents"></div><div class="phones" data-frame="phoneBoard"></div><div class="phones" data-frame="phoneChat"></div><div class="phones" data-frame="phoneMore"></div><div class="phones" data-frame="phoneSettings"></div><div class="phones" data-frame="phoneSettingsSection"></div>
   </section>
 
   <section class="sec">
@@ -264,6 +264,14 @@ const FRAMES = {
     ${[['amber', 'I am taking src/auth.rs. Please stay out of it until I push.', '9:02'], ['sky', 'Parser is on main. Next: the lexer error positions.', '9:20'], ['you', 'Please finish the checkout fix before the parser review.', '9:33'], ['teal', 'Will do: about ten minutes.', '9:34']].map(([k, t, at]) => `<div class="row" style="align-items:start">${av(k)}<div style="min-width:0"><b class="small">${nm(k)}</b> <span class="muted small">${at}</span><div>${t}</div></div></div>`).join('')}
     <div class="field" style="margin-top:auto">Write to everyone…<span class="btn btn--sm btn--primary" style="margin-inline-start:auto">${I('send')}</span></div>`),
 
+  // Phone Settings: the same eleven sections as a list, then one section per screen; rows stack their control under the label.
+  phoneSettings: () => pshell('Settings', 'More', `<div class="card" style="gap:2px;padding-block:var(--space-1)">${SET_GROUPS.map(([g, items]) => (g ? `<div class="sgrp" style="padding-inline:var(--space-2)">${g}</div>` : '<div class="sgrp"></div>') + items.map((x) => `<div class="li"><span class="two"><b>${x}</b></span>${x === 'Devices and trust' ? '<span class="warn small">1 waiting</span>' : ''}${I('chevr')}</div>`).join('')).join('')}</div>`),
+  phoneSettingsSection: () => pshell('Notifications', 'More', `<span class="row muted small">${I('chevl')}Settings</span><div class="set card phone-set">
+    <div class="setrow"><span class="grow"><b>When an agent needs you</b><div class="muted small">A card while you are here; otherwise a banner</div></span><div class="seg"><span aria-checked="true">Card</span><span>Banner</span><span>Nothing extra</span></div></div>
+    <div class="setrow"><span class="grow"><b>In the background</b><div class="muted small">May show on a locked screen</div></span><div class="seg"><span>Off</span><span aria-checked="true">Without names</span><span>With names</span></div></div>
+    <div class="setrow"><span class="grow"><b>Sounds</b><div class="muted small">Never for the agent you are looking at</div></span><span class="toggle"></span></div>
+    <div class="setrow"><span class="grow"><b>Tell me when</b></span><div style="display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;width:100%"><span class="cbox" aria-checked="true">${I('check')}</span>An agent needs you<span class="btn btn--sm btn--ghost">Play</span><span class="cbox" aria-checked="true">${I('check')}</span>An agent finishes<span class="btn btn--sm btn--ghost">Play</span></div></div>
+  </div>`),
   phoneMore: () => pshell('More', 'More', `<div class="card" style="gap:2px">${[['chat', 'Team chat', '8 new'], ['diff', 'Changes', '14 files'], ['gauge', 'Usage', 'team-max 84 %'], ['machine', 'Machines', '3 of 4 online'], ['office', 'Office', ''], ['settings', 'Settings', ''], ['lock', 'Lock', '']].map(([i, n, d]) => `<div class="li">${I(i)}<span class="two"><b>${n}</b>${d ? `<span>${d}</span>` : ''}</span>${I('chevr')}</div>`).join('')}</div>`),
 
   fixNeeds: () => `<div><p class="flabel">Before: the same request in six places at once</p><div class="card" style="gap:8px">

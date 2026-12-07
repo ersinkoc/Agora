@@ -59,7 +59,7 @@ map](../../../reviews/2026-12-07-ui-navigation-map.md); each line names the fram
 - The places that do not fit the bottom bar, in the icon bar's order, each with its live fact (8 new, 14 files, team-max 84 %, 3 of 4
   online), then Lock.
 
-## Settings (`settings` and the ten `settings…` frames)
+## Settings (`settings`, the ten `settings…` frames, `phoneSettings`, `phoneSettingsSection`)
 
 - Today: one page of fourteen cards; its side menu looks like navigation but scrolls the page. The terminal's settings hide in a
   pane's `…`, Plugins and Activity are reached from the palette only.
@@ -68,17 +68,19 @@ map](../../../reviews/2026-12-07-ui-navigation-map.md); each line names the fram
   rows after the merges), Sign-in and lock (Activity linked there), Appearance, Devices and trust (a waiting device marked in the
   second area and offered **Review**), Terminal (from the pane's menu), Keyboard (search, Import, Export and Reset all in one row),
   Agents (one machine at a time), Helpers, Shared with agents, Plugins (moved from the palette-only dialog) and Advanced.
+- Rows: the label and help on the left, the control in one column at the row's end; an off switch has a neutral track.
+- Phone: the same sections as one list under More › Settings (Devices and trust marked when one waits), then one section per screen
+  with a back link; each row stacks its control under the label at full width.
 
 ## Header and status bar (every frame)
 
 - Today: the title bar holds up to a dozen controls, several of them icons named on hover only; the status line repeats the agents and
   requests counts.
-- Frame: the mark, the breadcrumb (place › choice › item), search and commands, Offline with **Retry** only while the link is down,
-  and Lock. The status bar: machines online, a plan near its limit, and work in progress (on the Board frame, a hand-on waiting for
-  the other machine's check); each opens its place.
+- Frame: the mark, the breadcrumb (place › choice › item; the second area has no title that repeats the place), search and commands,
+  Offline with **Retry** only while the link is down, and Lock. The status bar: machines online, a plan near its limit, and work in
+  progress (on the Board frame, a hand-on waiting for the other machine's check); each opens its place.
 
 ## Not drawn yet
 
 - Icons: the frames use Lucide from the window's own vendored set (`iconSet.ts`), plus a few mockup-only Lucide icons for agent-197's
   pages; the build adds those to its map when it draws them.
-- The phone's Settings sections (a list, then one section per screen, as on the desktop).
