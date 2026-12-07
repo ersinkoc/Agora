@@ -1,0 +1,145 @@
+# Window chrome: bars, sidebars and the one menu (t-3977)
+
+Status: **design for review** (step 1 of t-3977; agent-191 approves the shots before anything is built). Mockup:
+[mockups/2026-12-chrome](mockups/2026-12-chrome/index.html), on the token values of the shell kit
+([mockups/2026-12-shell](mockups/2026-12-shell/index.html)). It folds in t-3974: the old title bar's right side in the top bar (part 2,
+already drafted) and the right sidebar (part 1). The rules are [visual-language.md](visual-language.md) (ADR-0024 and its Amendment A):
+design tokens only, the UI vocabulary, no thick coloured left bars, short sidebar text, some colour, the 4/8 px steps.
+
+The maintainer (2026-12-07), on the 0.3.59 shell: "daha da iyi olmalı tüm menüler sidebars, top ve bottom barlar her şey". Every
+menu, both sidebars, the top bar and the status bar should be better, as one kit.
+
+## Gaps in today's shell, ranked
+
+Measured on agent-192's 0.3.59 smoke shots (both themes, 1440 × 900 and 390 × 844) and on the menu code.
+
+| # | Gap | Where | Fix (section) |
+| --- | --- | --- | --- |
+| 1 | The top bar's right side is empty: Preview, Tools, Layout, the theme, the map, Settings and Machines of the old title bar are gone. | top bar | [Top bar](#top-bar) (t-3974 part 2) |
+| 2 | There is no right sidebar: Needs you, Projects, Changes, Team chat and Usage beside the work are gone. | frame | [Right sidebar](#right-sidebar) (t-3974 part 1) |
+| 3 | Agents' second area: "Group by" is a segmented control that cuts "Machin…" and marks the choice with a bright outline unlike Home's; rows and groups are boxed cards with double borders; "All projects" is the browser's native select; filter and select take two rows. | second area | [Second area](#second-area) |
+| 4 | The status bar says only "2 machines online": nothing about who works, who waits, what is unread, or the plan. | status bar | [Status bar](#status-bar) |
+| 5 | Menus have no icons, no shortcuts, no reason on a disabled row (only a 40 % fade), no submenu chevron, no danger colour, and no typing a letter to jump. | every menu | [The one menu](#the-one-menu) |
+| 6 | Pane tabs cut their names ("claude-c…", "f.. · mint 1") and leave a gap where the kind was; the tab strip and the pane header are two toolbars; the header's small icons (history, file, split, full size) have no names. | panes | [Pane strip](#pane-strip) |
+| 7 | Icon bar counts differ in shape and colour from place to place, and no tooltip names the place when the labels are off. | icon bar | [Icon bar](#icon-bar) |
+| 8 | On a phone a menu is a small popover over the content (the Tools menu covers the list), with 28 px rows. | phone | [Phone](#phone) |
+
+## One button kit for every bar
+
+Two buttons, used by the top bar, the sidebars, the status bar and the pane headers alike:
+
+- **Icon button** 28 × 28 px (16 px icon, `radius-s`), and **text button** 28 px high (icon, label, a 14 px chevron when it opens a menu).
+- **States**, the same everywhere: rest (muted text, no fill); hover (`surface-2`, text colour); keyboard focus (a 2 px accent ring, 1 px
+  off); pressed (text mixed 12 % into the surface); open or current (`tint-accent` fill, accent colour, `aria-expanded` or
+  `aria-current`).
+- A count sits on the icon's top corner as a 15 px pill: neutral (`surface-2`) for counts, `state-needs-you` for what waits on the person.
+- Every icon button has its name as a tooltip and an `aria-label`; the tooltip shows the shortcut from the key registry when the
+  command has one (theme, map, Settings, Machines, the sidebar switch and Lock included).
+- Motion: menus, sheets and tooltips fade and drop 2 px in 120 ms, and not at all under `prefers-reduced-motion`.
+
+## Top bar
+
+Left to right, on a three-column grid so the search is centred on the window (as built in t-3974 part 2):
+
+1. The mark (Home) and where you are (place › choice › item, unchanged from t-3845).
+2. The search and command field, centred, 12–28 rem wide, with its `Ctrl K` key.
+3. The connection, only while the link is not live: `Connecting…` or `Offline`, with **Retry**.
+4. **Preview** as a chip (`tint-accent`, a green dot, the address) while a preview exists; it opens the Preview pane in Agents.
+5. **Tools ▾** (the four tools beside the focused agent, then the right sidebar's five tabs with `Alt Shift 1…5`) and **Layout ▾** as
+   text buttons; a separator.
+6. Icon buttons: **Choose theme**, **Map and 3D Office** (the Office place), **Settings**, **Machines** (their places, marked when open).
+7. A separator, the **right sidebar** switch (current while it is open), **Lock**.
+
+Below 1360 px, items 4–6 fold into one **More ⋯** icon button whose menu has the same items in the same order (Tools and Layout as
+submenus); the connection, the sidebar switch and Lock stay. Nothing wraps; the crumbs shorten first.
+
+## Icon bar
+
+As built (t-3703): the places with a label under each icon (or icons only). Changes: one count pill everywhere (neutral, or the
+needs-you colour for Needs you), and a tooltip with the place's name on hover and focus in both variants.
+
+## Second area
+
+For Agents (the others follow the same parts):
+
+- The title row: **Agents** and **Start**.
+- One row: the filter field and a **project** text button (`All projects ▾`) that opens the shell's own menu: All projects (checked by
+  default), then each project with a check and its agent count at the right, then **Open a project…**. It replaces the native select.
+- Group by as four short tabs, **Machine · Project · Agent · State**, with a 2 px accent underline on the chosen one; no word is ever cut.
+- Flat rows (40 px, `radius-s`, the current one in `tint-accent`), group headers with a count, no boxed cards and no double borders.
+
+## Right sidebar
+
+The old right rail's five places as tabs, beside the main area, never over it (t-3974 part 1):
+
+- 320 px wide, a 40 px header with the tab's name and a close button, then five icon tabs (**Needs you, Projects, Changes, Team chat,
+  Usage**, `Alt Shift 1…5`, the counts as pills), then the tab's list.
+- Closed, it keeps a 44 px rail of the same five icons with their counts; a click opens it on that tab. Open or closed and the tab are
+  remembered per window.
+- The top bar's sidebar switch opens and closes it. Needs you shows compact request cards with Deny and Allow; the full card stays in
+  the Needs you place.
+- Below 1200 px it is closed by default; at the phone width there is none (the phone has its tabs).
+
+## Status bar
+
+24 px, `text-12`, each part a button with the bar's hover state, the focus ring and an `aria-label` that says the fact in words
+("3 agents need you"), and a way in:
+
+- left: **3 of 4 machines** (Machines), **4 working** (Agents, State tab), **3 need you** in the needs-you colour (Needs you),
+  **8 unread** (Team chat), and a running hand-on or update while it lasts;
+- right: the plan warning in the needs-you colour when a plan is near its limit (Usage), then the version.
+- With the link down: `Reconnecting… since 12:04 · what you see is as of then`, and the version.
+
+## The one menu
+
+`layout/Menu.tsx` already draws every menu (19 files; context menus through `contextMenu()`), with arrows, Home, End, Esc, submenus that
+replace the list, right-to-left, and tiles. The upgrade adds optional fields only, so its callers stay as they are until they opt in:
+
+```ts
+interface MenuItem {
+  // … today's fields (label, run, items, checked, disabled, divider, lead, hint, tile) unchanged
+  icon?: IconName;        // a 16 px icon in the first column (the column stays when a row has none, so labels line up)
+  command?: string;       // a key-registry id: the shortcut shown at the right is the person's own binding (keys/commands.ts)
+  why?: string;           // on a disabled row: one short line under the label saying why
+  danger?: boolean;       // Delete, Reset, Close: the danger colour, last in its group
+  heading?: string;       // a muted heading above this row, naming a group
+}
+```
+
+- A row is 28 px: icon column, label, then at the right a count or `hint`, the shortcut, or the submenu chevron.
+- Hover `surface-2`; keyboard focus `tint-accent` with the icon in the accent colour; pressed a stronger accent tint; checked rows show
+  a check in the icon column.
+- Keys: as today, plus typing a letter moves to the next row starting with it. A disabled row is skipped by the arrows; its reason is
+  visible text, so a screen reader reads it.
+- Every menu-like control moves onto it: Tools, Layout, More, the project picker, the pane and tab menus, the agent and card context
+  menus, and TerminalSettings' own popover.
+
+## Pane strip
+
+A pane has one strip, 36 px, that holds its tabs and its tools (it replaces today's tab strip plus header):
+
+- **A tab**: the agent's mark (18 px), the name, a state dot, and a close button (shown on the chosen tab and on hover, `Ctrl W`). It is
+  120–200 px wide and cuts only the end of the name; the chosen tab sits on `surface-0` with a 1 px border, a hovered one on `surface-2`.
+- When the tabs don't fit, a **+N ▾** text button lists the hidden ones (the one menu).
+- **Tools**, at the right: the four views (Terminal, Conversation, Files, Changes) as one segmented group of icon buttons, Restart, then
+  **⋯** with the rest: History; Split right, Split down, Maximize, Take out of the tabs; Copy agent name, Mute this agent's sounds;
+  Reopen closed tab (`Ctrl Shift T`), Close pane (`Ctrl W`, danger). Every icon button has its name as a tooltip.
+
+## Phone
+
+Under 700 px every menu is the same rows as a bottom sheet: a grab handle, the title, 44 px rows with 20 px icons, a dimmed screen
+behind, closed by a drag down, a tap outside or Back. No shortcuts are shown.
+
+## Build split
+
+Each piece: a red-first vitest, the Docker visual baselines updated on purpose, e2e in both frames, screens in both themes,
+[main-window.md](main-window.md) updated; white/agent-85 checks WebView2.
+
+| Piece | Owner |
+| --- | --- |
+| Top bar (t-3974 part 2, then this spec's buttons), status bar, the one menu (`Menu.tsx` fields, typeahead, sheet) | agent-199 |
+| Right sidebar (t-3974 part 1), icon bar | agent-192 |
+| Second area and lists (project picker on the menu, tabs, flat rows), then the pane strip | agent-188 |
+| Joins after t-3205 S11 | agent-193 |
+
+Order: the menu fields first (the others use them), then the top bar and the status bar; the sidebars and the second area in parallel.

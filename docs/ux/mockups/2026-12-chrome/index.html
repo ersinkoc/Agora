@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<!-- t-3977 mockup, docs only (not product code): the window chrome as one kit (top bar, icon bar, second area, right sidebar, status bar
+     and the one menu), folding in t-3974 (the old title bar's right side and the right sidebar). The spec is docs/ux/shell-chrome.md.
+     Self-contained: ../2026-12-shell/kit.css carries the token values of apps/web/src/design/tokens.css and app.css; no font, script or
+     picture is loaded from anywhere. Demo data with generic names. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Window chrome mockup: bars, sidebars and the one menu (t-3977)</title>
+<link rel="stylesheet" href="../2026-12-shell/kit.css">
+<link rel="stylesheet" href="chrome.css">
+</head>
+<body data-theme="dark">
+
+<div class="page">
+  <header>
+    <h1>The window chrome as one kit: bars, sidebars and the one menu</h1>
+    <p>The maintainer (2026-12-07): every menu, both sidebars, the top bar and the status bar should be better. This draws them as one
+      set on the 0.3.59 shell: one icon button and one text button with the same hover, focus, pressed and open states everywhere, one
+      menu with icons, shortcuts, separators, submenus and a reason on each disabled row, the old title bar's right side back in the top
+      bar, the right sidebar back, and a status bar that says what the fleet is doing. Spec and ranked gaps:
+      <code>docs/ux/shell-chrome.md</code>. Demo data, token values only; nothing here is built yet.</p>
+    <div class="row" style="gap:16px;flex-wrap:wrap">
+      <div class="switch" role="group" aria-label="Theme"><button type="button" data-theme-set="dark" aria-pressed="true">Dark</button><button type="button" data-theme-set="light" aria-pressed="false">Light</button><button type="button" data-theme-set="both" aria-pressed="false">Both</button></div>
+    </div>
+  </header>
+
+  <section class="sec" id="wide">
+    <h2>1. A wide window (1440 px): the whole chrome</h2>
+    <p>Top bar: the mark and where you are at the left, the search centred on the window, then Preview (while one exists), Tools ▾,
+      Layout ▾, Choose theme, Map and 3D Office, Settings, Machines, the right sidebar switch and Lock. The right sidebar is open on Needs
+      you. The pointer rests on Board in the icon bar: its tooltip names it. The status bar says what the fleet is doing, each part a way in.</p>
+    <div class="frames" data-frame="wide"></div>
+  </section>
+
+  <section class="sec" id="tools">
+    <h2>2. Tools ▾ opened from the keyboard</h2>
+    <p>Enter or ↓ on Tools opens it with the first row focused (the accent tint, no outline inside the list); ↑ ↓ move, Home and End
+      jump, a letter jumps to the next row starting with it, Esc closes and gives the focus back to Tools. The places the old Tools menu
+      opened as panes are now the right sidebar's tabs, with their keys. The sidebar is closed here, to its rail of the same five icons.</p>
+    <div class="frames" data-frame="tools"></div>
+  </section>
+
+  <section class="sec" id="layout">
+    <h2>3. Layout ▾: presets with a check, a disabled row that says why, a submenu, the danger row last</h2>
+    <div class="frames" data-frame="layout"></div>
+  </section>
+
+  <section class="sec" id="folded">
+    <h2>4. A narrower window (1200 px): the right side folds into More ⋯</h2>
+    <p>Below 1360 px the Preview, Tools, Layout, theme, map, Settings and Machines buttons fold into one More menu, in the same order;
+      Lock, the sidebar switch and the connection stay outside it. A submenu replaces the list, with Back at its top (→ and ← work too).</p>
+    <div class="frames" data-frame="folded"></div>
+    <div class="frames" data-frame="foldedSub"></div>
+  </section>
+
+  <section class="sec" id="second">
+    <h2>5. The second area: one row for the filter and the project, tabs that never cut a word, flat rows</h2>
+    <p>The native “All projects” select becomes the shell's own button and menu (a check on the chosen project, the agent count at the
+      right). Group by is four short tabs with an accent underline, not a segmented control that cuts “Machin…”. Rows are flat, with the
+      current one tinted, not boxed cards with double borders.</p>
+    <div class="frames" data-frame="project"></div>
+  </section>
+
+  <section class="sec" id="menu">
+    <h2>6. The one menu, row by row, and the button states</h2>
+    <div class="frames" data-frame="anatomy"></div>
+  </section>
+
+  <section class="sec" id="status">
+    <h2>7. The status bar and the connection</h2>
+    <div class="frames" data-frame="status"></div>
+  </section>
+
+  <section class="sec" id="phone">
+    <h2>8. A phone (390 px): every menu is a sheet of 44 px rows</h2>
+    <p>The same rows, icons and reasons, from the bottom, over a dimmed screen; a drag down or a tap outside closes it. No shortcuts on a phone.</p>
+    <div class="phones" data-frame="phoneMenus"></div>
+  </section>
+  <section class="sec" id="pane">
+    <h2>9. A pane: one strip for its tabs and its tools</h2>
+    <p>One tab anatomy: the agent's mark, the name (120–200 px, cut only at its end), a state dot, and a close button that shows on the
+      chosen tab and on hover. When the tabs don't fit, a chevron with the count of the hidden ones lists them. The tools are icon buttons
+      with tooltips, grouped: the four views as one segmented group, then ⋯ with the rest (History, Split right, Split down, Maximize,
+      Take out of the tabs, Close pane). The strip is the pane's header, so a pane has one toolbar, not two.</p>
+    <div class="frames" data-frame="pane"></div>
+  </section>
+</div>
+<script src="../2026-12-shell/shell.js"></script>
+<script src="chrome.js"></script>
+<script>
+const tip = (x, y, label, kbd) => `<span class="tip" style="top:${y}px;left:${x}px">${label}${kbd ? `<kbd>${kbd}</kbd>` : ''}</span>`;
+const FRAMES = {
+  wide: () => cwin({ over: tip(80, 232, 'Board') }),
+  tools: () => cwin({ side: 'closed', state: { tools: 'is-open' }, over: menu(TOOLS('term'), 'top:38px;right:232px;width:300px') }),
+  layout: () => cwin({ side: 'closed', state: { layout: 'is-open' }, over: menu(LAYOUT({ noFocus: true }), 'top:38px;right:150px;width:300px') }),
+  folded: () => cwin({ narrow: true, folded: true, side: 'closed', state: { more: 'is-open' }, over: menu(MORE('layout'), 'top:38px;right:84px;width:280px') }),
+  foldedSub: () => cwin({ narrow: true, folded: true, side: 'closed', state: { more: 'is-open' }, over: menu([`<div class="mback">${I('chevl')}Layout</div>`, ...LAYOUT({ focus: 'max' })], 'top:38px;right:84px;width:280px') }),
+  project: () => cwin({ side: 'closed', projOpen: true, over: menu([mi('', 'All projects', { checked: true, end: '10' }), msep, ...PROJECTS.map((p) => mi('folder', p, { checked: false, end: String(FLEET.filter((x) => x[4] === p).length) })), msep, mi('plus', 'Open a project…')], 'top:118px;left:220px;width:240px') }),
+  anatomy: () => `<div class="anat"><div style="position:relative">${menu([
+      mhead('A heading names a group'),
+      mi('term', 'A row: icon, label', { state: 'is-hover', end: 'hover' }),
+      mi('diff', 'The focused row (keyboard)', { state: 'is-focus' }),
+      mi('files', 'Pressed', { state: 'is-pressed' }),
+      mi('', 'A chosen option', { checked: true }),
+      mi('history', 'A shortcut at the right', { kbd: 'Ctrl Shift T' }),
+      mi('layout', 'A submenu', { sub: true, end: '3' }),
+      msep,
+      mi('maximize', 'A disabled row', { disabled: 'Says why under the label, in the muted colour' }),
+      mi('trash', 'A danger row, last in its group', { danger: true }),
+    ], '', 'menu--static')}</div>
+    <div class="box"><h3>Rules for every menu</h3><ol class="callouts">
+      <li>One component (<code>layout/Menu.tsx</code>) draws every menu, context menu and picker; a phone draws the same rows as a sheet.</li>
+      <li>A row is 28 px (44 px on a phone): a 16 px icon column (kept empty when the row has none, so labels line up), the label, then at the right a count, a hint, the shortcut or a submenu chevron.</li>
+      <li>The shortcut is the person's own binding from the key registry, never typed into a menu; a row without one shows none.</li>
+      <li>A disabled row stays in place and says why in one short line; it is skipped by ↑ ↓ but read by a screen reader.</li>
+      <li>Separators split groups; a heading only where a group needs a name. Danger rows (Delete, Reset, Close) come last in their group, in the danger colour.</li>
+      <li>Hover: surface-2. Keyboard focus: the accent tint. Pressed: a stronger accent tint. Open trigger: the accent tint and colour. No coloured left bar anywhere.</li>
+      <li>It opens in ≤120 ms with a 2 px fade-and-drop, and without motion when reduced motion is asked for.</li>
+    </ol></div></div>
+    <p class="flabel" style="margin-top:var(--space-4)">The buttons of every bar, rest · hover · keyboard focus · pressed · open</p>
+    <div class="statesrow">${['', 'is-hover', 'is-focus', 'is-pressed', 'is-open'].map((s) => `<figure><span class="ib ${s}">${I('palette')}</span><figcaption>${s.replace('is-', '') || 'rest'}</figcaption></figure>`).join('')}
+      <span class="vsep"></span>${['', 'is-hover', 'is-focus', 'is-pressed', 'is-open'].map((s) => `<figure><span class="tb ${s}">${I('term')}Tools${I('chev')}</span><figcaption>${s.replace('is-', '') || 'rest'}</figcaption></figure>`).join('')}</div>`,
+  status: () => `<div style="display:grid;gap:var(--space-4);width:1440px">
+    <div><p class="flabel">At rest: machines, working, needs you, unread, then the plan warning and the version at the right</p><div style="border:1px solid var(--border);border-radius:8px;overflow:hidden">${cstatus()}</div></div>
+    <div><p class="flabel">Pointer on “3 need you” (opens Needs you); a running hand-on shows while it lasts</p><div style="border:1px solid var(--border);border-radius:8px;overflow:hidden">${cstatus({ hover: 'needs', activity: 'Handing on “Port the parser”… checking studio-mac' })}</div></div>
+    <div><p class="flabel">The link is down: the top bar says Connecting… with Retry, the status bar since when</p><div style="border:1px solid var(--border);border-radius:8px;overflow:hidden">${ctop(['Agents', 'shop-api', 'claude · sky'], { offline: true })}${cstatus({ offline: true })}</div></div></div>`,
+  pane: () => { const tab = (k, s, sel, hov) => `<span class="ptab ${hov ? 'is-hover' : ''}" role="tab" aria-selected="${!!sel}">${av(k)}<span class="nm">${nm(k)}</span>${sd(s)}<span class="x" title="Close the tab  Ctrl W">${I('x')}</span></span>`;
+    return `<div class="pane"><div class="pstrip" role="tablist">${tab('sky', 'working', true)}${tab('teal', 'working', false, true)}${tab('amber', 'needs')}${tab('mint', 'working')}
+      <span class="tb" title="3 more tabs">+3${I('chev')}</span><span class="grow"></span>
+      <span class="seg2"><span class="ib is-open" title="Terminal">${I('term')}</span><span class="ib" title="Conversation">${I('chat')}</span><span class="ib" title="Files">${I('files')}</span><span class="ib" title="Changes">${I('diff')}</span></span>
+      <span class="vsep"></span><span class="ib" title="Restart">${I('restart')}</span><span class="ib is-open" title="More">${I('more')}</span></div><div class="term">${TERM}</div>
+      ${menu([mi('history', 'History'), msep, mi('splitRight', 'Split right'), mi('layout', 'Split down'), mi('maximize', 'Maximize'), mi('external', 'Take out of the tabs'), msep, mi('copy', 'Copy agent name'), mi('volume', 'Mute this agent\'s sounds'), msep, mi('history', 'Reopen closed tab', { kbd: 'Ctrl Shift T' }), mi('x', 'Close pane', { kbd: 'Ctrl W', danger: true })], 'top:34px;right:4px;width:270px')}</div>`; },
+  phoneMenus: () => {
+    const sheet = (title, rows) => `<div class="scrimp" style="position:absolute;inset:0"></div><div class="sheet" role="menu"><span class="grab"></span><div class="stitle">${title}</div>${rows.join('')}</div>`;
+    const withSheet = (html, s) => html.replace(/<\/div>$/, `${s}</div>`);
+    const a = withSheet(pshell('Agents', 'Agents', `<div class="flist">${FLEET.slice(0, 7).map((x) => agentLi(x, false, x[2])).join('')}</div>`),
+      sheet(nm('sky'), [mi('term', 'Open the terminal'), mi('chat', 'Write to this agent'), mi('pencil', 'Rename'), mi('copy', 'Copy last reply'), mi('volume', 'Mute this agent\'s sounds'), msep, mi('stop', 'Close agent', { danger: true })]));
+    const b = withSheet(pshell('Board', 'Board', `<div class="flist">${['Port the parser to the new API', 'Profile the diff view', 'Release notes for 0.4'].map((x) => `<div class="li"><span class="two"><b>${x}</b><span>shop-api</span></span></div>`).join('')}</div>`),
+      sheet('Port the parser to the new API', [mi('hand', 'Take this task'), mi('send', 'Hand it on…'), mi('flag', 'Mark done', { disabled: 'Only who holds it can: codex · teal holds it' }), msep, mi('archive', 'Archive', { danger: true })]));
+    return a + b;
+  },
+};
+boot();
+</script>
+</body>
+</html>
