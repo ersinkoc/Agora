@@ -2893,6 +2893,268 @@ async fn a_member_browses_and_starts_only_inside_a_project_granted_on_that_machi
     );
 }
 
+/// The next command the machine gets, answered with `answer`; returns what it was.
+async fn node_answers(
+    node: &mut Conn<TcpStream>,
+    answer: command_ok::Result,
+) -> command_request::Command {
+    let got = recv(node).await;
+    let forwarded = v1::CommandRequest::decode(got.payload.as_slice()).unwrap();
+    node.send(&f(
+        STREAM_COMMANDS,
+        1,
+        v1::CommandResponse {
+            request_id: forwarded.request_id,
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(answer),
+            })),
+        }
+        .encode_to_vec(),
+    ))
+    .await
+    .unwrap();
+    forwarded.command.expect("a command")
+}
+
+/// t-3777 (ADR-0049), through a real hub: a member granted `n1/mine` gives a grant for its project and its agent, never
+/// for the whole machine or another project; sees only those grants of the machine's list; and ends one only after the machine's own
+/// list shows it is theirs (the machine ends a grant by its id alone), so another's grant, a helper's and a remote one stay.
+/// t-3777: registers device `id` to `user` on the hub, signed with a fresh key, as a window does when it first signs in.
+fn register_device(hub: &Hub, user: &str, id: &str) {
+    use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+    let rng = ring::rand::SystemRandom::new();
+    let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+    let pair =
+        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap();
+    let public_key = pair.public_key().as_ref().to_vec();
+    let (name, at) = ("Browser".to_string(), server::now_ms());
+    let message = agora_hub::devices::register_message(id, &name, &public_key, at);
+    let signature = pair.sign(&rng, &message).unwrap().as_ref().to_vec();
+    let r = v1::DeviceRegister {
+        device_id: id.into(),
+        name,
+        public_key,
+        signed_at_ms: at,
+        signature,
+    };
+    agora_hub::devices::Devices::new(hub.store())
+        .register(user, &r, at)
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_member_gives_sees_and_ends_only_the_grants_of_its_own_projects() {
+    let st = Arc::new(ServerState {
+        hub: Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()),
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![],
+            required: vec![],
+        },
+        ca: None,
+        lockout: Arc::new(Lockout::new()),
+        auth: Box::new(Scoped),
+        assets: None,
+        sessions: None,
+    });
+    // eda's window, and the owner's phone, which signed a grant for eda's project too.
+    register_device(&st.hub, "eda", "eda-laptop");
+    register_device(&st.hub, "owner", "owner-phone");
+    let addr = start(Arc::clone(&st)).await;
+    let (mut node, _t) = node_conn(&st, "n1").await;
+    let hello = v1::Hello {
+        known_hub_epoch: 0,
+        hub_record: None,
+        role: v1::Role::Node as i32,
+        protocol_generations: vec![1],
+        capabilities: vec![],
+        build: "t".into(),
+        locale: None,
+    };
+    node.send(&f(STREAM_CONTROL, kinds::HELLO, hello.encode_to_vec()))
+        .await
+        .unwrap();
+    assert_eq!(recv(&mut node).await.kind, kinds::WELCOME);
+    node.send(&f(
+        STREAM_CONTROL,
+        kinds::RESUME,
+        v1::Resume::default().encode_to_vec(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(recv(&mut node).await.kind, kinds::RESUME_OK);
+    for (seq, body) in [
+        (1, online("n1")),
+        (2, started("a-mine", "mine")),
+        (3, started("a-theirs", "theirs")),
+    ] {
+        node.send(&f(STREAM_EVENTS, kinds::EVENT, event("n1", seq, body)))
+            .await
+            .unwrap();
+        next_ack(&mut node).await;
+    }
+    let mut client = dial(addr, Some("good-token")).await;
+    subscribe(&mut client, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut client).await.kind, kinds::SNAPSHOT);
+    let create = |scope: &str| {
+        command_request::Command::GrantCreate(v1::GrantCreate {
+            grant_id: format!("g-{scope}"),
+            scope: scope.into(),
+            commands: vec!["terminal.input".into()],
+            expires_at_ms: 1,
+            signer_device_id: "eda-laptop".into(),
+            signature: vec![1],
+        })
+    };
+    let revoke = |id: &str| {
+        command_request::Command::GrantRevoke(v1::GrantRevoke {
+            grant_id: id.into(),
+        })
+    };
+    let empty = || command_ok::Result::Empty(v1::Empty {});
+    // Refused at the hub: the machine hears nothing.
+    for (id, command) in [
+        ("x1", create("node")),
+        ("x2", create("project:theirs")),
+        ("x3", create("agent:a-theirs")),
+    ] {
+        client
+            .send(&command_frame(id, "n1", command))
+            .await
+            .unwrap();
+        let r = response(&mut client).await;
+        assert_eq!(
+            (r.request_id.as_str(), err_code(&r)),
+            (id, "auth.forbidden")
+        );
+    }
+    for (id, scope) in [("c1", "project:mine"), ("c2", "agent:a-mine")] {
+        let r = answered(&mut client, &mut node, id, create(scope), empty()).await;
+        assert!(
+            matches!(r.result, Some(command_response::Result::Ok(_))),
+            "{r:?}"
+        );
+    }
+    // The machine's list, as it would answer anyone; the member gets the grants they signed of it.
+    let info = |id: &str, scope: &str| v1::GrantInfo {
+        grant_id: id.into(),
+        scope: scope.into(),
+        commands: vec!["terminal.input".into()],
+        expires_at_ms: 9,
+        signer_device_id: "eda-laptop".into(),
+        ..Default::default()
+    };
+    let owners = v1::GrantInfo {
+        signer_device_id: "owner-phone".into(),
+        ..info("g-owners", "project:mine")
+    };
+    let machine_list = || {
+        let mut helper = info("approval-1", "agent:a-mine");
+        helper.kind = "shell".into();
+        helper.folder = "/srv/mine".into();
+        command_ok::Result::GrantList(v1::GrantListResult {
+            grants: vec![
+                info("g-mine", "project:mine"),
+                info("g-node", "node"),
+                info("g-theirs", "project:theirs"),
+                helper,
+                owners.clone(),
+            ],
+            remote_grants: vec![v1::RemoteGrantInfo {
+                grant_id: "r-1".into(),
+                ..Default::default()
+            }],
+        })
+    };
+    let r = answered(
+        &mut client,
+        &mut node,
+        "l1",
+        command_request::Command::GrantList(v1::GrantList {}),
+        machine_list(),
+    )
+    .await;
+    let Some(command_response::Result::Ok(v1::CommandOk {
+        result: Some(command_ok::Result::GrantList(l)),
+    })) = r.result
+    else {
+        panic!("expected the grants: {r:?}");
+    };
+    let ids: Vec<&str> = l.grants.iter().map(|g| g.grant_id.as_str()).collect();
+    assert_eq!(ids, ["g-mine"]);
+    assert!(l.remote_grants.is_empty());
+    // Ending another's grant (the owner's for this very project too), a helper's, a remote one or an unknown id: the hub reads the
+    // machine's list, then refuses; the machine is never asked to end it (the next command it gets is the next list).
+    for (id, grant) in [
+        ("r1", "g-node"),
+        ("r2", "g-theirs"),
+        ("r3", "approval-1"),
+        ("r4", "r-1"),
+        ("r5", "missing"),
+        ("r7", "g-owners"),
+    ] {
+        client
+            .send(&command_frame(id, "n1", revoke(grant)))
+            .await
+            .unwrap();
+        let asked = node_answers(&mut node, machine_list()).await;
+        assert!(
+            matches!(asked, command_request::Command::GrantList(_)),
+            "{asked:?}"
+        );
+        let r = response(&mut client).await;
+        assert_eq!(
+            (r.request_id.as_str(), err_code(&r)),
+            (id, "auth.forbidden"),
+            "{grant}"
+        );
+    }
+    // Their own: the list first, then the end itself, and the machine's answer to it reaches the member.
+    client
+        .send(&command_frame("r6", "n1", revoke("g-mine")))
+        .await
+        .unwrap();
+    let asked = node_answers(&mut node, machine_list()).await;
+    assert!(matches!(asked, command_request::Command::GrantList(_)));
+    let asked = node_answers(&mut node, empty()).await;
+    assert!(
+        matches!(&asked, command_request::Command::GrantRevoke(g) if g.grant_id == "g-mine"),
+        "{asked:?}"
+    );
+    let r = response(&mut client).await;
+    assert_eq!(r.request_id, "r6");
+    assert!(
+        matches!(r.result, Some(command_response::Result::Ok(_))),
+        "{r:?}"
+    );
+    // The audit trail says how each ended.
+    let rows = agora_hub::audit::Audit::new(st.hub.store())
+        .list(0, Some("eda"), 100)
+        .unwrap();
+    let seen: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|e| (e.action.as_str(), e.outcome.as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("GrantCreate", "auth.forbidden"),
+            ("GrantCreate", "auth.forbidden"),
+            ("GrantCreate", "auth.forbidden"),
+            ("GrantCreate", "ok"),
+            ("GrantCreate", "ok"),
+            ("GrantList", "ok"),
+            ("GrantRevoke", "auth.forbidden"),
+            ("GrantRevoke", "auth.forbidden"),
+            ("GrantRevoke", "auth.forbidden"),
+            ("GrantRevoke", "auth.forbidden"),
+            ("GrantRevoke", "auth.forbidden"),
+            ("GrantRevoke", "auth.forbidden"),
+            ("GrantRevoke", "ok"),
+        ]
+    );
+}
+
 async fn get_audit(addr: std::net::SocketAddr, token: Option<&str>, query: &str) -> (u16, String) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let auth = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));

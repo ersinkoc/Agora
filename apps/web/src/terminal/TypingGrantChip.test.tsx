@@ -109,6 +109,8 @@ describe('the typing grant chip (t-3728)', () => {
 
 describe('Extend, offered in a grant\'s last minutes (t-3816, ADR-0041 Amendment B, C: ask ahead, not on refusal)', () => {
   afterEach(() => localStorage.removeItem('agora.typingOk.v1'));
+  /** The owner's own devices, as the hub lists them (t-3777). */
+  const MINE: ReadonlySet<string> = new Set(['phone', 'laptop-1']);
 
   /** The owner's machine: Extend signs a new grant, which the machine then lists (with the id it was given). */
   function owner(list: ListedGrant[]) {
@@ -116,15 +118,15 @@ describe('Extend, offered in a grant\'s last minutes (t-3816, ADR-0041 Amendment
     const asked: GrantAsk[] = [];
     const give = vi.fn(async (_node: string, ask: GrantAsk) => {
       asked.push(ask);
-      list.push({ grantId: `g${list.length + 10}`, scope: ask.scope, commands: ask.commands, expiresAtMs: Date.now() + (ask.ttlMs ?? 0) });
+      list.push({ grantId: `g${list.length + 10}`, scope: ask.scope, commands: ask.commands, expiresAtMs: Date.now() + (ask.ttlMs ?? 0), signerDeviceId: 'phone' });
     });
     return { ...m, asked, give };
   }
 
   it('shows from 5 minutes before the end, signs the same reach and commands for the last chosen length, and ends the old grant', async () => {
     localStorage.setItem('agora.typingOk.v1', JSON.stringify({ minutes: 240, scope: 'project', messages: true }));
-    const o = owner([{ grantId: 'g1', scope: 'project:p-9', commands: ['terminal.input', 'agent.prompt'], expiresAtMs: NOW + 6 * 60_000 }]);
-    show({ list: (x) => o.reads.list(x), end: o.end }, undefined, o.give);
+    const o = owner([{ grantId: 'g1', scope: 'project:p-9', commands: ['terminal.input', 'agent.prompt'], expiresAtMs: NOW + 6 * 60_000, signerDeviceId: 'phone' }]);
+    show({ list: (x) => o.reads.list(x), end: o.end, mine: MINE }, undefined, o.give);
     await flush();
     expect(chip()?.textContent).toContain('6 min');
     expect(button('Extend 4 h')).toBeUndefined();
@@ -148,8 +150,8 @@ describe('Extend, offered in a grant\'s last minutes (t-3816, ADR-0041 Amendment
   });
 
   it('two presses in one tick sign once (agora-ac\'s n1): no second grant that End would leave running', async () => {
-    const o = owner([{ grantId: 'g1', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 4 * 60_000 }]);
-    show({ list: (x) => o.reads.list(x), end: o.end }, undefined, o.give);
+    const o = owner([{ grantId: 'g1', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 4 * 60_000, signerDeviceId: 'phone' }]);
+    show({ list: (x) => o.reads.list(x), end: o.end, mine: MINE }, undefined, o.give);
     await flush();
     const extend = button('Extend 1 h')!;
     await act(async () => { extend.click(); extend.click(); });
@@ -164,25 +166,25 @@ describe('Extend, offered in a grant\'s last minutes (t-3816, ADR-0041 Amendment
   });
 
   it('is not offered to a window that cannot sign, nor for a grant wider than typing', async () => {
-    const o = owner([{ grantId: 'g1', scope: 'node', commands: ['terminal.*'], expiresAtMs: NOW + 3 * 60_000 }]);
-    show({ list: (x) => o.reads.list(x), end: o.end }, undefined, o.give);
+    const o = owner([{ grantId: 'g1', scope: 'node', commands: ['terminal.*'], expiresAtMs: NOW + 3 * 60_000, signerDeviceId: 'phone' }]);
+    show({ list: (x) => o.reads.list(x), end: o.end, mine: MINE }, undefined, o.give);
     await flush();
     expect(chip()?.textContent).toContain('3 min');
     expect(button('Extend 1 h')).toBeUndefined();
-    o.list[0] = { grantId: 'g2', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 3 * 60_000 };
+    o.list[0] = { grantId: 'g2', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 3 * 60_000, signerDeviceId: 'phone' };
     act(() => grantsChanged('n1'));
     await flush();
     expect(button('Extend 1 h')).toBeDefined();
-    show({ list: (x) => o.reads.list(x), end: o.end }, undefined, undefined);
+    show({ list: (x) => o.reads.list(x), end: o.end, mine: MINE }, undefined, undefined);
     await flush();
     expect(button('Extend 1 h')).toBeUndefined();
     o.reads.close();
   });
 
   it('a failed Extend says so and keeps the old grant; the press keeps the keyboard where it is', async () => {
-    const o = owner([{ grantId: 'g1', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 2 * 60_000 }]);
+    const o = owner([{ grantId: 'g1', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 2 * 60_000, signerDeviceId: 'phone' }]);
     const give = vi.fn(async () => { throw Object.assign(new Error('bad'), { code: 'approval.signature_invalid' }); });
-    show({ list: (x) => o.reads.list(x), end: o.end }, undefined, give);
+    show({ list: (x) => o.reads.list(x), end: o.end, mine: MINE }, undefined, give);
     await flush();
     const extend = button('Extend 1 h')!;
     const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
@@ -193,6 +195,32 @@ describe('Extend, offered in a grant\'s last minutes (t-3816, ADR-0041 Amendment
     expect(chip()?.querySelector('[role="alert"]')?.textContent).toBeTruthy();
     expect(o.end).not.toHaveBeenCalled();
     expect(o.list.map((g) => g.grantId)).toEqual(['g1']);
+    o.reads.close();
+  });
+
+  it('never re-signs a grant a member signed: it shows End and runs out, and the owner\'s own grant comes first (t-3777)', async () => {
+    // The owner's window lists the grants members signed too. Extending one would make it the owner's and its member could not end it.
+    const o = owner([{ grantId: 'gm', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 3 * 60_000, signerDeviceId: 'eda-laptop' }]);
+    show({ list: (x) => o.reads.list(x), end: o.end, mine: MINE }, undefined, o.give);
+    await flush();
+    expect(chip()?.textContent).toContain('3 min');
+    expect(button('Extend 1 h')).toBeUndefined();
+    expect(button('End')).toBeDefined();
+    // Without the person's devices known, nothing is extended either.
+    show({ list: (x) => o.reads.list(x), end: o.end }, undefined, o.give);
+    await flush();
+    expect(button('Extend 1 h')).toBeUndefined();
+    // A grant of the owner's own, even one ending sooner, is the one the chip shows and extends.
+    o.list.push({ grantId: 'go', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 2 * 60_000, signerDeviceId: 'laptop-1' });
+    show({ list: (x) => o.reads.list(x), end: o.end, mine: MINE }, undefined, o.give);
+    act(() => grantsChanged('n1'));
+    await flush();
+    expect(chip()?.textContent).toContain('2 min');
+    await act(async () => { button('Extend 1 h')!.click(); });
+    await flush();
+    expect(o.end).toHaveBeenCalledWith('n1', 'go');
+    expect(o.end).not.toHaveBeenCalledWith('n1', 'gm');
+    expect(o.list.map((g) => g.grantId)).toEqual(['gm', 'g12']);
     o.reads.close();
   });
 });

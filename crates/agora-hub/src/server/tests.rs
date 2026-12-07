@@ -2571,6 +2571,7 @@ mod audit_cleanup_tests {
                 quota_word: None,
                 github_prepare: None,
                 rollup: None,
+                grant_check: None,
             }],
         )
         .await;
@@ -2638,6 +2639,7 @@ mod audit_cleanup_tests {
             quota_word: None,
             github_prepare: None,
             rollup: None,
+            grant_check: None,
         }];
         let (client, server) = tokio::io::duplex(64 * 1024);
         let accepting = tokio::spawn(async move {
@@ -2713,6 +2715,7 @@ mod audit_cleanup_tests {
             quota_word: None,
             github_prepare: None,
             rollup: None,
+            grant_check: None,
         };
         // The newer request listed in front of an older pending one (as answer_ready's swap_remove once left them, and as a held answer
         // with a later deadline can still be).
@@ -2769,6 +2772,7 @@ mod audit_cleanup_tests {
                 quota_word: None,
                 github_prepare: None,
                 rollup: None,
+                grant_check: None,
             });
         }
         let (client, server) = tokio::io::duplex(64 * 1024);
@@ -2947,6 +2951,7 @@ mod opening_tests {
             quota_word: None,
             github_prepare: None,
             rollup: None,
+            grant_check: None,
         };
         finish_unanswered(&hub, vec![item]).await;
         // The answer taken off the channel already is the outcome; awaiting the spent channel again would record `node.offline`.

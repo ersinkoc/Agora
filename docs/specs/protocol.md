@@ -741,6 +741,15 @@ turned it on (`agora hub fleet on`), and otherwise with the tool error `board.no
   ADR-0041 Amendment A: the node matches a `signed_commands` line and a grant's `commands` against the effect class "terminal input"
   (`terminal.input`, `agent.prompt` to a terminal agent, `task.dispatch`): naming any member covers all three; `GrantListResult` lists a
   grant's commands with the class spelled out. The signed bytes (`agora-grant-v1`) are unchanged.
+  t-3777 (ADR-0049): a member's window sends them too, held to its projects by the hub. `GrantCreate` passes only for
+  `project:<id>` of a project the member holds on that machine (folded as the machine folds it) or `agent:<id>` of an agent in one;
+  `node` or any other scope is refused (`auth.forbidden`, `action` `GrantCreate`), and the machine still holds the signer's device to its
+  own limits. `GrantList` reaches a member with only the grants of those scopes whose `signer_device_id` is one of the member's own
+  devices (registered to them on this hub, `DeviceRegister`): not the owner's or another member's, no helper grant (ADR-0057) and no
+  `remote_grants`. A member's `GrantRevoke` is sent on only after the hub has read that machine's `GrantList` and found exactly one grant
+  of that id, one the member may see, and no helper or remote grant of the same id (the machine ends every grant of an id); any other id
+  is refused alike. A viewer's
+  `GrantCreate` and `GrantRevoke` stay refused.
 
 ### Agents that start agents (ADR-0057)
 

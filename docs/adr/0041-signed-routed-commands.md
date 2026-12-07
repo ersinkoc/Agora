@@ -47,12 +47,19 @@ a stretch of use.
    typed is lost: the refused key and every key typed while the bar shows wait in order and are typed once the grant is given (Not now
    drops them). The bar offers the length (15 min to 8 h, signed 5 minutes under the node's cap for clock skew), the scope (this
    agent, its project, its machine) and, for a wider scope, messages to agents without a terminal (`agent.prompt`), and its sentence
-   states exactly the grant signed. A live grant shows as a chip in the agent's pane with the minutes left and End. Only the owner's
-   window offers Allow and the chip (the hub refuses a member's Grant* commands); a member's bar asks it to have the owner allow it.
+   states exactly the grant signed. A live grant shows as a chip in the agent's pane with the minutes left and End. The owner's window
+   offers every scope; since t-3777 (ADR-0049) a member's window offers Allow and the chip too, for an agent in its own
+   projects or one of those projects, never its machine: the hub lets a member's `GrantCreate` through only for those scopes, shows it
+   only the grants of `GrantList` that its own devices signed for them, and sends its `GrantRevoke` only after the machine's own list
+   shows the grant is one of those; a grant the owner or another member signed for the same project is not the member's to see or end. A
+   member's bar for a terminal that names no agent (a machine-wide ask) asks it to have the owner allow it.
    *Slice 4 (t-3816):* asking ahead is Extend: from 5 minutes before a live grant ends, the chip offers to sign it again (same scope,
    same typing commands, the device's last chosen length) with one press that leaves the keyboard in the terminal, then ends the old
    grant; only a grant of typing alone is extended. The chip reads the grants again after the window's link or the machine comes back.
-   Asking once, in one card, for the grants a restarted machine held is the slice left of C.
+   Since t-3777 the chip prefers a grant one of the person's own devices signed, and Extend is offered only for such a grant: one a
+   member signed, seen in the owner's window, shows End and runs out, so the owner never takes over a member's grant, which its signer
+   could then no longer end. *Slice 5 (t-3818):* after a machine restart, one card asks once to allow again the typing grants it held that
+   the person's own devices signed.
 
 ## Security
 - Closes T1 for the listed commands: a compromised hub cannot create a grant, so it cannot start or drive an agent on a node whose policy

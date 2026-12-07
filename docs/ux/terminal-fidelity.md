@@ -363,11 +363,14 @@ too) and End (GrantRevoke); the machine's grant list is read once for all its pa
 after the window links to its hub again and when the machine comes back online (a restart ends its grants)
 (`terminal/TypingGrantChip.tsx`, `terminal/typingGrant.ts`). In the last 5 minutes the chip turns neutral and offers Extend (t-3816):
 one press, which leaves the keyboard in the terminal, signs the same grant again (same reach, same typing commands) for this device's
-last chosen length and then ends the old one; only a grant of typing alone is extended, never a wider one made elsewhere.
+last chosen length and then ends the old one; only a grant of typing alone is extended, never a wider one made elsewhere. The chip
+prefers a grant one of the person's own devices signed, and offers Extend only for one of those (t-3777): a grant a member signed,
+seen in the owner's window, shows End and runs out rather than becoming the owner's.
 When a machine comes back without any of the grants the window had listed there (a restart ends them all), one card (t-3818,
 `terminal/TypingRestoreCard.tsx`) offers again the typing grants your own devices signed, each with its reach and time left; Allow
 signs them again with the same end, and a bar still holding keys on that machine types them once they are back.
-Only the owner's window gives the OK and shows the chip: the hub refuses a member's grant and grant list, so a member's bar says only
-the owner can allow typing there and offers Try again (agent-191's decision (b); letting a member's project grants through is t-3777).
+The owner's window and a member's give the OK and show the chip (t-3777): a member's bar offers this agent or its project, never the
+machine, since the hub lets a member grant only inside its own projects and shows it only the grants it signed itself; for a terminal
+that names no agent a member's bar says only the owner can allow typing there and offers Try again. A viewer's window gives no OK.
 Tested in `scripts/e2e-terminal-typing-grant.mjs` (Chromium, a program asking DA and CPR with focus reports on: no question until a
 key; three keys typed at once wait in the bar, and after Allow all three and the next reply reach it, in order).

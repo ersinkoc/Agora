@@ -6,9 +6,9 @@ import type { ListedGrant } from './typingGrant';
  *  cannot: no hub link, no device key, or a person who may not change anything. */
 export type GiveTypingOk = (node: string, ask: GrantAsk) => Promise<void>;
 export const TypingOkContext = createContext<GiveTypingOk | undefined>(undefined);
-/** t-3728: whether this window is the owner's (or an older hub's, which names no role). Only the owner gives the typing OK: the hub
- *  refuses a member's grant (its scope rule lists no Grant* command), so a member's bar asks it to have the owner allow it, offers no
- *  machine-wide choice, and reads no grants (agent-191, decision (b); letting a member's project grants through is t-3777). */
+/** t-3728: whether this window is the owner's (or an older hub's, which names no role). The owner gives any typing OK; a member's
+ *  window (t-3777) gives one only for an agent in its own projects or one of those projects, so its bar offers no machine-wide choice
+ *  and, for a terminal that names no agent (a machine-wide ask), asks it to have the owner allow it. */
 export const TypingOwnerContext = createContext(true);
 
 /** t-3728: a machine's grants as it lists them (shared reads, typingGrant.ts `GrantReads`) and ending one. Absent with no hub link
@@ -16,5 +16,8 @@ export const TypingOwnerContext = createContext(true);
 export interface TypingGrants {
   list(machine: string): Promise<readonly ListedGrant[]>;
   end?: (machine: string, grantId: string) => Promise<void>;
+  /** t-3777: the ids of this person's own devices. The chip prefers a grant one of them signed and offers Extend only for such a
+   *  grant: re-signing one a member signed would make it the owner's, and its signer could no longer end it. */
+  mine?: ReadonlySet<string>;
 }
 export const TypingGrantsContext = createContext<TypingGrants | undefined>(undefined);

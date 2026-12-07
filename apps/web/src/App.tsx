@@ -528,18 +528,24 @@ export function App() {
   // The owner allowed it: sign the grant with this device's key, send it to the machine, then repeat what was refused (net/useGrantFlow.ts).
   const grants = useGrantFlow({ command: api?.command, device, sign: device ? (node, ask) => signGrant(device, node, ask, Date.now()) : undefined });
   // t-3728: the OK a terminal's own bar asks for when its machine refused typing (terminal/TypingBar.tsx): signed and sent here, then
-  // the bar types the held keys. Only the owner's window gives it (an older hub names no role: its one person is the owner, as for
-  // forgetting a machine); the hub refuses a member's grant, so a member's bar asks it to have the owner allow it and offers Try again
-  // (TypingOwnerContext).
+  // the bar types the held keys. The owner's window gives it (an older hub names no role: its one person is the owner, as for
+  // forgetting a machine), and since t-3777 a member's too, for an agent in its own projects or one of those projects: the hub lets
+  // those through and refuses the whole machine, so a member's bar offers no machine-wide choice (TypingOwnerContext). A viewer's
+  // window gives none.
   const owner = role === 'owner' || role === 'unspecified';
-  const giveTypingOk = useMemo<GiveTypingOk | undefined>(() => (api && device && owner
+  const grantor = owner || role === 'member';
+  const giveTypingOk = useMemo<GiveTypingOk | undefined>(() => (api && device && grantor
     ? async (node, ask) => { await api.command(node, { grantCreate: await signGrant(device, node, ask, Date.now()) }); grantsChanged(node); }
-    : undefined), [api, device, owner]);
+    : undefined), [api, device, grantor]);
   // t-3728: the machines' grants for the typing chip in each agent's pane (terminal/TypingGrantChip.tsx), read once per machine for all
-  // its panes, and ending one (no signature needed). The owner's window only: the hub refuses GrantList and GrantRevoke to a member
-  // and a viewer, and writes each refusal down (ADR-0106).
-  const grantReads = useMemo(() => (api && owner ? new GrantReads(async (m) => (await api.command(m, { grantList: {} })).grantList?.grants ?? []) : undefined), [api, owner]);
+  // its panes, and ending one (no signature needed). The owner's window and a member's: the hub shows a member only the grants of its
+  // own projects and ends only those (t-3777); it refuses a viewer's list and End and writes each refusal down (ADR-0106).
+  const grantReads = useMemo(() => (api && grantor ? new GrantReads(async (m) => (await api.command(m, { grantList: {} })).grantList?.grants ?? []) : undefined), [api, grantor]);
   useEffect(() => () => grantReads?.close(), [grantReads]);
+  // t-3777: this person's devices (the hub's device list, and this one before the list is read), by which the chip knows the grants
+  // they signed themselves: it prefers those and extends only those.
+  const mineIds = [...new Set([device?.id ?? '', ...mine.map((d) => d.deviceId ?? '')])].filter(Boolean).sort().join('\n');
+  const mineSet = useMemo<ReadonlySet<string>>(() => new Set(mineIds ? mineIds.split('\n') : []), [mineIds]);
   // t-3818: the typing grants a machine lost while it was away (a restart ends them), offered again in one card, once.
   const [lostGrants, setLostGrants] = useState<readonly { machine: string; lost: LostGrant[] }[]>([]);
   useEffect(() => grantReads?.onLost((machine, lost) => setLostGrants((l) => [...l.filter((x) => x.machine !== machine), { machine, lost }])), [grantReads]);
@@ -547,7 +553,8 @@ export function App() {
   const typingGrants = useMemo<TypingGrants | undefined>(() => (api && grantReads ? {
     list: (m) => grantReads.list(m),
     end: async (m, id) => { await api.command(m, { grantRevoke: { grantId: id } }); },
-  } : undefined), [api, grantReads]);
+    mine: mineSet,
+  } : undefined), [api, grantReads, mineSet]);
   const grantAsk = grants.question;
   // ADR-0061: this browser registers its key and name with the hub on every connection (a candidate for the person's machines, never
   // trust by itself), then follows the person's devices: which wait for an approval, which machines trust which.
@@ -1074,7 +1081,7 @@ export function App() {
   const grantAgentId = grantAsk?.ask.scope.startsWith('agent:') ? `${grantAsk.node}/${grantAsk.ask.scope.slice('agent:'.length)}` : '';
   const grantAgentName = agents.find((a) => a.id === grantAgentId)?.name ?? grantAgentId.slice(grantAgentId.indexOf('/') + 1);
   // t-3818: the restore card offers only the grants the person's own devices signed (typingGrant.ts `ownLost`).
-  const restoring = ownLost(lostGrants, new Set([...mine.map((d) => d.deviceId ?? ''), device?.id ?? '']));
+  const restoring = ownLost(lostGrants, mineSet);
   // Its words for a grant's agent (its tile's name) or project (its name as the agents there show it).
   const restoreName = (machine: string, scope: string) => {
     if (scope.startsWith('agent:')) {

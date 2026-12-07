@@ -13,7 +13,8 @@ import { TypingGrantsContext, TypingOkContext } from './typingOk';
 // window linked to its hub again, or the machine came back (App.tsx).
 // In the last minutes (`EXTEND_BEFORE_MS`) the owner's chip offers Extend, one press while typing goes on (ADR-0041 Amendment B, C:
 // ask ahead, not on refusal): it signs the same grant again (same reach, same typing commands) for this device's last chosen length,
-// then ends the old one, so End on the chip still ends typing there. Only a grant of typing alone is extended (`extendable`).
+// then ends the old one, so End on the chip still ends typing there. Only a grant of typing alone is extended (`extendable`), and
+// only one this person's own devices signed (t-3777).
 export function TypingGrantChip({ machine, agent, projectId, project, machineName }: {
   /** The agent's machine (its id), the agent's own id there, and where it runs, for the words. */
   machine?: string; agent: string; projectId?: string; project?: string; machineName?: string;
@@ -37,7 +38,7 @@ export function TypingGrantChip({ machine, agent, projectId, project, machineNam
         if (!live || n !== reads.current) return;
         const at = Date.now();
         setNow(at);
-        setGrant(typingGrantFor(g, `agent:${agent}`, projectId, at));
+        setGrant(typingGrantFor(g, `agent:${agent}`, projectId, at, grants.mine));
       }, () => { /* the chip waits for the next change: no grant shown is the safe side */ });
     };
     read();
@@ -61,7 +62,9 @@ export function TypingGrantChip({ machine, agent, projectId, project, machineNam
   const endingSoon = grant.expiresAtMs - now <= EXTEND_BEFORE_MS;
   // The length is read at each render, so it is the one the press signs (the bar may have saved a new choice meanwhile).
   const length = readTypingChoice().minutes;
-  const offerExtend = !!give && endingSoon && extendable(grant);
+  // t-3777: only a grant this person's own devices signed: re-signing one a member signed (the owner's window lists those too) would
+  // make it the owner's, and the member could no longer end it. Such a grant shows End and runs out; the bar asks again then.
+  const offerExtend = !!give && endingSoon && extendable(grant) && !!grants?.mine?.has(grant.signer);
   const stop = async () => {
     if (!end || inFlight.current) return;
     inFlight.current = true;

@@ -24,6 +24,8 @@ export interface TypingGrant {
   /** As the machine lists them: what Extend signs again (`extendable`). */
   scope: string;
   commands: string[];
+  /** The device that signed it (t-3777: Extend re-signs only a grant this person's own devices signed). */
+  signer: string;
 }
 
 const TYPING_CLASS = ['terminal.input', 'agent.prompt', 'task.dispatch'];
@@ -38,12 +40,15 @@ function ms(v: ListedGrant['expiresAtMs']): number {
 }
 
 /**
- * The grant that covers typing into `agentScope`'s agent (`agent:<id>`) in `projectId` on its machine at `now`: the one that lasts
- * longest, preferring the narrowest reach when two end together. A helper grant (`expires_at_ms` 0) never counts.
+ * The grant that covers typing into `agentScope`'s agent (`agent:<id>`) in `projectId` on its machine at `now`: one that this person's
+ * own devices (`mine`) signed if there is one (t-3777: the owner's window also lists the grants members signed), then the one that
+ * lasts longest, preferring the narrowest reach when two end together. A helper grant (`expires_at_ms` 0) never counts.
  */
-export function typingGrantFor(grants: readonly ListedGrant[], agentScope: string, projectId: string | undefined, now: number): TypingGrant | undefined {
+export function typingGrantFor(grants: readonly ListedGrant[], agentScope: string, projectId: string | undefined, now: number,
+  mine?: ReadonlySet<string>): TypingGrant | undefined {
   let best: TypingGrant | undefined;
   const rank = { agent: 0, project: 1, machine: 2 };
+  const own = (g: TypingGrant) => !!mine?.has(g.signer);
   for (const g of grants) {
     const expiresAtMs = ms(g.expiresAtMs);
     if (!g.grantId || expiresAtMs <= now) continue;
@@ -54,8 +59,10 @@ export function typingGrantFor(grants: readonly ListedGrant[], agentScope: strin
     else if (scope === 'node') reach = 'machine';
     else if (projectId && scope.startsWith('project:') && sameProject(scope.slice('project:'.length), projectId)) reach = 'project';
     if (!reach) continue;
-    if (!best || expiresAtMs > best.expiresAtMs || (expiresAtMs === best.expiresAtMs && rank[reach] < rank[best.reach])) {
-      best = { id: g.grantId, reach, expiresAtMs, scope, commands: [...(g.commands ?? [])] };
+    const next: TypingGrant = { id: g.grantId, reach, expiresAtMs, scope, commands: [...(g.commands ?? [])], signer: g.signerDeviceId ?? '' };
+    if (!best || (own(next) !== own(best) ? own(next)
+      : expiresAtMs > best.expiresAtMs || (expiresAtMs === best.expiresAtMs && rank[reach] < rank[best.reach]))) {
+      best = next;
     }
   }
   return best;

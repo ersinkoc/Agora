@@ -7,7 +7,7 @@ const MIN = 60_000;
 describe('the live typing grant of an agent (t-3728)', () => {
   it('finds a grant for this agent, its project or its machine that covers typing and has not ended', () => {
     expect(typingGrantFor([{ grantId: 'g1', scope: 'agent:a1', commands: ['terminal.input'], expiresAtMs: NOW + 52 * MIN }], 'agent:a1', 'p-9', NOW))
-      .toEqual({ id: 'g1', reach: 'agent', expiresAtMs: NOW + 52 * MIN, scope: 'agent:a1', commands: ['terminal.input'] });
+      .toEqual({ id: 'g1', reach: 'agent', expiresAtMs: NOW + 52 * MIN, scope: 'agent:a1', commands: ['terminal.input'], signer: '' });
     expect(typingGrantFor([{ grantId: 'g2', scope: 'project:p-9', commands: ['terminal.input', 'agent.prompt'], expiresAtMs: NOW + MIN }], 'agent:a1', 'p-9', NOW)?.reach)
       .toBe('project');
     expect(typingGrantFor([{ grantId: 'g3', scope: 'node', commands: ['terminal.*'], expiresAtMs: NOW + MIN }], 'agent:a1', undefined, NOW)?.reach).toBe('machine');
@@ -37,11 +37,23 @@ describe('the live typing grant of an agent (t-3728)', () => {
     expect(typingGrantFor(grants.slice(0, 2), 'agent:a1', undefined, NOW)?.id).toBe('wide');
   });
 
+  it('prefers a grant this person\'s own devices signed over a longer one a member signed (t-3777)', () => {
+    const grants = [
+      { grantId: 'member', scope: 'project:p-9', commands: ['terminal.input'], expiresAtMs: NOW + 60 * MIN, signerDeviceId: 'eda-laptop' },
+      { grantId: 'mine', scope: 'agent:a1', commands: ['terminal.input'], expiresAtMs: NOW + 5 * MIN, signerDeviceId: 'phone' },
+    ];
+    expect(typingGrantFor(grants, 'agent:a1', 'p-9', NOW, new Set(['phone']))).toMatchObject({ id: 'mine', signer: 'phone' });
+    // Only a member's grant: it is shown (End is the owner's to use), named by its signer.
+    expect(typingGrantFor(grants.slice(0, 1), 'agent:a1', 'p-9', NOW, new Set(['phone']))).toMatchObject({ id: 'member', signer: 'eda-laptop' });
+    // With no devices known, the longest as before.
+    expect(typingGrantFor(grants, 'agent:a1', 'p-9', NOW)?.id).toBe('member');
+  });
+
   it('reads a 64-bit end and a project id in another case', () => {
     const long = { toNumber: () => NOW + 10 * MIN };
     expect(typingGrantFor([{ grantId: 'g', scope: 'project:github.com/Acme/Shop#r', commands: ['terminal.input'], expiresAtMs: long }],
       'agent:a1', 'github.com/acme/shop#r', NOW)).toEqual({ id: 'g', reach: 'project', expiresAtMs: NOW + 10 * MIN, scope: 'project:github.com/Acme/Shop#r',
-      commands: ['terminal.input'] });
+      commands: ['terminal.input'], signer: '' });
   });
 
   it('folds case only where the machine does (ADR-0115): a project on another host or a folder is compared exactly', () => {

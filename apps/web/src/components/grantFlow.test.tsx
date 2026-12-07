@@ -126,12 +126,15 @@ class TypingHub implements Socket {
   onclose: (() => void) | null = null;
   granted = false;
   grants = 0;
+  /** The machine's refusal of a grant, when set (a device it does not trust). */
+  refuse?: string;
   typed: string[] = [];
   send(d: Uint8Array) {
     const f = decodeFrame(d);
     if (!f || f.streamId !== STREAM_COMMANDS || f.kind !== 0) return;
     const c = agora.v1.CommandRequest.decode(f.payload);
     const answer = (r: agora.v1.ICommandResponse) => queueMicrotask(() => this.deliver(STREAM_COMMANDS, 1, agora.v1.CommandResponse.encode({ requestId: c.requestId, ...r }).finish()));
+    if (c.grantCreate && this.refuse) { answer({ err: { code: this.refuse } }); return; }
     if (c.grantCreate) { this.granted = true; this.grants++; answer({ ok: {} }); return; }
     if (c.terminalInput) {
       if (!this.granted) { answer({ err: { code: 'approval.grant_required' } }); return; }
@@ -147,14 +150,14 @@ class TypingHub implements Socket {
 }
 
 describe('typing into an agent whose machine asks first (t-3728)', () => {
-  const open = (withKey = true, places?: TypingPlaces, owner = true) => {
+  const open = (withKey = true, places?: TypingPlaces, owner = true, terminal = 't-a-1') => {
     let hub!: TypingHub;
     const asked: string[] = [];
     const live = connectLive({ url: 'ws://hub/', token: 't', backoffMs: () => 0, socket: () => (hub = new TypingHub()), onState: () => {}, onView: () => {},
       onGrantRequired: (_n, b) => asked.push(Object.keys(b)[0] ?? '') });
     hub.onopen?.();
     hub.deliver(STREAM_CONTROL, CONTROL_KIND.WELCOME, agora.v1.Welcome.encode({ chosenGeneration: 1, personRole: agora.v1.PersonRole.PERSON_ROLE_OWNER }).finish());
-    const session = live.terminal('n1', 't-a-1').connect(() => {});
+    const session = live.terminal('n1', terminal).connect(() => {});
     const give = vi.fn(async (node: string, ask: { scope: string; commands: string[] }) => {
       await live.command(node, { grantCreate: { grantId: 'gr-1', scope: ask.scope, commands: ask.commands, expiresAtMs: 1, signerDeviceId: 'd', signature: new Uint8Array() } });
     });
@@ -216,20 +219,64 @@ describe('typing into an agent whose machine asks first (t-3728)', () => {
     localStorage.removeItem('agora.typingOk.v1');
   });
 
-  it('a member\'s bar offers no Allow, asks it to have the owner allow it, and Try again types what waits once allowed (decision (b))', async () => {
-    // App gives a member's window no typing OK (the hub refuses its grant): no Allow, no choices, the member's words.
-    const o = open(false, { projectId: 'p-9', project: 'shop-api', machine: 'laptop' }, false);
+  it('a member\'s bar allows its own agent or project, never the whole machine, and falls back from a remembered machine (t-3777)', async () => {
+    // A machine-wide choice remembered from an owner's window on this device is not offered to a member: it asks for this agent.
+    localStorage.setItem('agora.typingOk.v1', JSON.stringify({ minutes: 60, scope: 'machine', messages: false }));
+    const o = open(true, { projectId: 'p-9', project: 'shop-api', machine: 'laptop' }, false);
+    o.type('ls');
+    await flush();
+    const means = () => bar()?.querySelector('[data-typing-means]')?.textContent;
+    expect(means()).toBe('Allows typing into claude · a-1 and sending it messages for 1 hour.');
+    expect(button('All in shop-api')).toBeDefined();
+    expect(button('All on laptop')).toBeUndefined();
+    act(() => { button('All in shop-api')!.click(); });
+    await act(async () => { button('Allow')!.click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    await flush();
+    expect(o.give).toHaveBeenCalledWith('n1', { scope: 'project:p-9', commands: ['terminal.input'], kind: 'typing', ttlMs: 3_600_000 });
+    expect(o.hub().typed.join('')).toBe('ls');
+    o.live.close();
+    localStorage.removeItem('agora.typingOk.v1');
+  });
+
+  it('a member\'s Allow from a device the machine does not trust says so, keeps the keys and allows once it is trusted (t-3777)', async () => {
+    const o = open(true, { projectId: 'p-9', project: 'shop-api', machine: 'laptop' }, false);
+    o.hub().refuse = 'approval.signature_invalid';
+    o.type('ls');
+    await flush();
+    await act(async () => { button('Allow')!.click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    await flush();
+    expect(bar()?.querySelector('[role="alert"]')?.textContent).toBe(
+      'This device is not trusted by that machine yet. Open "This device" and run the command it shows on the machine.');
+    expect(o.hub().typed.join('')).toBe('');
+    o.hub().refuse = undefined; // the machine now trusts this device
+    await act(async () => { button('Allow')!.click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    await flush();
+    expect(o.hub().typed.join('')).toBe('ls');
+    o.live.close();
+  });
+
+  it('a member\'s bar for a terminal that names no agent (a machine-wide ask) offers no Allow and keeps Try again (t-3777)', async () => {
+    const o = open(true, { machine: 'laptop' }, false, 'shell-1');
     o.type('ls');
     await flush();
     expect(bar()?.textContent).toContain('Only the owner can allow typing here.');
-    expect(bar()?.textContent).not.toContain('it has no key on this device');
     expect(button('Allow')).toBeUndefined();
     expect(bar()?.querySelector('[role="radiogroup"]')).toBeNull();
     o.hub().granted = true; // the owner allowed it from their window
     await act(async () => { button('Try again')!.click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
     await flush();
     expect(o.hub().typed.join('')).toBe('ls');
-    expect(bar()).toBeNull();
+    expect(o.give).not.toHaveBeenCalled();
+    o.live.close();
+  });
+
+  it('a viewer\'s bar (no OK to give) says only the owner can allow it', async () => {
+    const o = open(false, { projectId: 'p-9', project: 'shop-api', machine: 'laptop' }, false);
+    o.type('ls');
+    await flush();
+    expect(bar()?.textContent).toContain('Only the owner can allow typing here.');
+    expect(bar()?.textContent).not.toContain('it has no key on this device');
+    expect(button('Allow')).toBeUndefined();
     o.live.close();
   });
 

@@ -22,7 +22,8 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
   gate: TypingGate | undefined; agent?: string; places?: TypingPlaces; onAnswered: () => void;
 }) {
   const give = useContext(TypingOkContext);
-  // Only the owner gives the OK (App gives no `give` to anyone else); this picks the words of a window that cannot.
+  // The owner gives any OK; a member (t-3777) only for an agent in its own projects, never for the whole machine (the hub refuses
+  // that). A window that cannot says why: no key on the owner's device, or only the owner can.
   const owner = useContext(TypingOwnerContext);
   const state = useSyncExternalStore(gate ? gate.subscribe : never, gate ? gate.state : () => noState);
   const [failed, setFailed] = useState<string | undefined>();
@@ -43,7 +44,8 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
   if (!gate || !state.holding) return null;
   // Only an agent's typing can widen to its project or machine; a terminal that names no agent asks for what it asked.
   const forAgent = gate.ask.scope.startsWith('agent:');
-  const scope = forAgent ? offeredScope(choice.scope, places) : 'agent';
+  const can = !!give && (owner || forAgent);
+  const scope = forAgent ? offeredScope(!owner && choice.scope === 'machine' ? 'agent' : choice.scope, places) : 'agent';
   const ask = typingAsk(gate.ask, { ...choice, scope: forAgent ? scope : 'agent' }, places);
   const length = t('typing-ok-length', { minutes: choice.minutes });
   // The sentence names what is signed: a terminal that names no agent was refused for the whole machine, so it says the machine.
@@ -55,9 +57,9 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
   });
   const scopes: { value: TypingScope; label: string }[] = [{ value: 'agent', label: t('typing-ok-scope-agent') }];
   if (forAgent && places.projectId) scopes.push({ value: 'project', label: t('typing-ok-scope-project', { project: places.project ?? '' }) });
-  if (forAgent && places.machine) scopes.push({ value: 'machine', label: t('typing-ok-scope-machine', { machine: places.machine }) });
+  if (forAgent && places.machine && owner) scopes.push({ value: 'machine', label: t('typing-ok-scope-machine', { machine: places.machine }) });
   const allow = async () => {
-    if (!give || busy) return;
+    if (!give || !can || busy) return;
     gate.answer(true);
     setFailed(undefined);
     try {
@@ -81,7 +83,7 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
           <strong id={`${id}-title`}>{agent ? t('typing-bar-title', { agent }) : t('typing-bar-title-here')}</strong>
           <span className="text-muted">{state.cut ? t('typing-bar-held-cut', { count: state.held }) : t('typing-bar-held', { count: state.held })}</span>
         </div>
-        {give && (
+        {can && (
           <div className="terminal-typing__choices">
             <SegmentedControl<string> label={t('typing-ok-for')} disabled={busy} value={String(choice.minutes)}
               items={TYPING_MINUTES.map((m) => ({ value: String(m), label: t('typing-ok-length-short', { minutes: m }) }))}
@@ -96,14 +98,14 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
             </span>}
           </div>
         )}
-        {give && <span data-typing-means>{means}</span>}
-        {!give && <span>{t(owner ? 'typing-bar-cannot' : 'typing-bar-cannot-member')}</span>}
+        {can && <span data-typing-means>{means}</span>}
+        {!can && <span>{t(owner && !give ? 'typing-bar-cannot' : 'typing-bar-cannot-member')}</span>}
         {failed && <span role="alert">{t(failed)}</span>}
       </div>
       <div className="terminal-typing__actions">
         <button type="button" className="button" disabled={busy} onClick={later}>{t('typing-bar-later')}</button>
-        {give && <button type="button" className="button button--primary" disabled={busy} onClick={() => void allow()}>{busy ? t('grant-allowing') : t('typing-bar-allow')}</button>}
-        {!give && <button type="button" className="button" onClick={retry}>{t('typing-bar-retry')}</button>}
+        {can && <button type="button" className="button button--primary" disabled={busy} onClick={() => void allow()}>{busy ? t('grant-allowing') : t('typing-bar-allow')}</button>}
+        {!can && <button type="button" className="button" onClick={retry}>{t('typing-bar-retry')}</button>}
       </div>
     </div>
   );

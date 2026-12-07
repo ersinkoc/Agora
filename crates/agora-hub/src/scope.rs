@@ -718,7 +718,14 @@ impl Scope {
     /// [`Self::answers_confined`] names)? The machine answers with the folder it really opened, links followed, so a link inside the
     /// project that leads out of it is refused here (false: the caller sends `auth.forbidden` instead). A listing whose way up leads
     /// out of the project keeps no way up. A refusal from the machine passes; an answer of any other kind is no folder of theirs.
-    pub fn confine_answer(&self, node: &str, resp: &mut v1::CommandResponse) -> bool {
+    /// t-3777: a machine's grant list is confined too, to the grants the member's own devices (`signers`) signed; without them it
+    /// is refused.
+    pub fn confine_answer(
+        &self,
+        node: &str,
+        resp: &mut v1::CommandResponse,
+        signers: Option<&BTreeSet<String>>,
+    ) -> bool {
         use v1::command_ok::Result as Ok_;
         use v1::command_response::Result as R;
         match &mut resp.result {
@@ -736,6 +743,13 @@ impl Scope {
             Some(R::Ok(v1::CommandOk {
                 result: Some(Ok_::DirectoryInfo(i)),
             })) => self.granted_folder(node, &i.path).is_some(),
+            // t-3777: a machine's grants, only those the member signed for their own projects and their agents.
+            Some(R::Ok(v1::CommandOk {
+                result: Some(Ok_::GrantList(l)),
+            })) => signers.is_some_and(|signers| {
+                self.confine_grants(node, l, signers);
+                true
+            }),
             Some(R::Err(_)) => true,
             _ => false,
         }
@@ -743,7 +757,56 @@ impl Scope {
 
     /// The commands whose answer a member gets only through [`Self::confine_answer`].
     pub fn answers_confined(command: &C) -> bool {
-        matches!(command, C::DirectoryList(_) | C::DirectoryInspect(_))
+        matches!(
+            command,
+            C::DirectoryList(_) | C::DirectoryInspect(_) | C::GrantList(_)
+        )
+    }
+
+    /// t-3777 (ADR-0049): is a grant's scope on `node` one the person holds? A project of theirs there (folded as the
+    /// machine folds it, ADR-0115) or an agent in one. The whole machine (`node`), an empty id or any other kind of scope is not.
+    fn grant_scope_held(&self, node: &str, scope: &str) -> bool {
+        match scope.split_once(':') {
+            Some(("project", p)) if !p.is_empty() => self.projects.contains(&pq(node, p)),
+            Some(("agent", a)) if !a.is_empty() => {
+                self.granted(self.agents.get(&qualified(node, a)))
+            }
+            _ => false,
+        }
+    }
+
+    /// t-3777: what a member sees of a machine's grants: the typing and command grants they signed, with a device of theirs
+    /// (`signers`), for their own projects and agents. A grant the owner or another member signed for the same project is theirs, not
+    /// this member's. A helper's grant (ADR-0057, with a kind and a folder) is the owner's answer to an agent's ask, and a standing
+    /// grant for another machine's starts (ADR-0119) concerns the whole machine: neither is shown.
+    fn confine_grants(&self, node: &str, l: &mut v1::GrantListResult, signers: &BTreeSet<String>) {
+        l.grants.retain(|g| self.grant_theirs(node, g, signers));
+        l.remote_grants.clear();
+    }
+
+    /// t-3777: a typing or command grant (no helper's kind) one of the member's devices signed, for a scope they hold.
+    fn grant_theirs(&self, node: &str, g: &v1::GrantInfo, signers: &BTreeSet<String>) -> bool {
+        g.kind.is_empty()
+            && signers.contains(&g.signer_device_id)
+            && self.grant_scope_held(node, &g.scope)
+    }
+
+    /// t-3777: may a member end grant `id` on `node`, judged on that machine's own list of its grants (the machine ends a grant by its
+    /// id alone)? Only when the list has exactly one grant of that id, of the member's, and nothing else of that id: ending an id
+    /// also ends a helper's or a remote grant of the same id, which is never the member's. Theirs: signed with one of their devices
+    /// (`signers`) for a scope they hold.
+    pub fn may_revoke(
+        &self,
+        node: &str,
+        list: &v1::GrantListResult,
+        id: &str,
+        signers: &BTreeSet<String>,
+    ) -> bool {
+        if id.is_empty() || list.remote_grants.iter().any(|r| r.grant_id == id) {
+            return false;
+        }
+        let mut same = list.grants.iter().filter(|g| g.grant_id == id);
+        matches!((same.next(), same.next()), (Some(g), None) if self.grant_theirs(node, g, signers))
     }
 
     /// Whether an agent named by a mesh event is in a granted project. The hub writes hub-wide agent keys; a node writes the ids
@@ -830,6 +893,12 @@ impl Scope {
             }
             // What agents a machine can start is not private to a project, but only for machines the person works on.
             C::AgentKinds(_) => self.node_visible(node),
+            // t-3777 (ADR-0049): a grant for a project of the person's on this machine, or an agent in one; the machine
+            // holds the signer's device to its own limits too. Listing and ending go to a machine they work on: the list is confined
+            // to the grants their own devices signed (`confine_answer`), and an end is sent only after the machine's list shows the
+            // grant is theirs (`may_revoke`, server/commands.rs).
+            C::GrantCreate(c) => self.grant_scope_held(node, &c.scope),
+            C::GrantList(_) | C::GrantRevoke(_) => self.node_visible(node),
             // ADR-0113 decision 6: the community theme catalog belongs to no project; every signed-in person may read it (the hub
             // answers it itself and refuses one that names a machine).
             C::ThemeCatalogList(_) | C::ThemeCatalogGet(_) => true,
@@ -1583,6 +1652,186 @@ mod tests {
         assert!(!scope.command_allowed("n1", &dispatch("other")));
         assert!(!scope.command_allowed("n1", &dispatch("missing")));
         assert!(!scope.command_allowed("n2", &dispatch("same")));
+    }
+
+    /// t-3777 (ADR-0049): a member's window gives grants only for what it holds: a project of theirs on that machine (in any
+    /// spelling the machine folds alike) or an agent in one. A grant for the whole machine, another machine's project, a project or an
+    /// agent outside theirs, an empty id or an unknown kind of scope is refused.
+    fn member_grants() -> (Scope, View) {
+        let folded = "github.com/team/repo#root";
+        let mut full = View::default();
+        for event in [
+            agent("n1", "mine", "github.com/Team/Repo#root"),
+            agent("n1", "theirs", "other"),
+            agent("n2", "far", folded),
+        ] {
+            full.apply(&event);
+        }
+        (
+            Scope::from_view([format!("n1/{folded}")].into(), &full),
+            full,
+        )
+    }
+
+    fn grant_info(id: &str, scope: &str) -> v1::GrantInfo {
+        v1::GrantInfo {
+            grant_id: id.into(),
+            scope: scope.into(),
+            commands: vec!["terminal.input".into()],
+            expires_at_ms: 10,
+            signer_device_id: "d".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_member_may_grant_only_for_its_own_projects_and_their_agents() {
+        let (s, _) = member_grants();
+        let create = |scope: &str| {
+            C::GrantCreate(v1::GrantCreate {
+                grant_id: "g".into(),
+                scope: scope.into(),
+                commands: vec!["terminal.input".into()],
+                ..Default::default()
+            })
+        };
+        for ok in [
+            "project:github.com/team/repo#root",
+            "project:github.com/Team/Repo#root",
+            "agent:mine",
+        ] {
+            assert!(s.command_allowed("n1", &create(ok)), "{ok}");
+        }
+        for refused in [
+            "node",
+            "project:other",
+            "project:",
+            "agent:theirs",
+            "agent:far",
+            "agent:missing",
+            "agent:",
+            "machine:n1",
+            "",
+            "project",
+        ] {
+            assert!(!s.command_allowed("n1", &create(refused)), "{refused}");
+        }
+        assert!(!s.command_allowed("n2", &create("project:github.com/team/repo#root")));
+        assert!(!s.command_allowed("n2", &create("agent:far")));
+        // Listing and ending go to a machine the person works on; what they show and end is checked against the machine's own list.
+        assert!(s.command_allowed("n1", &C::GrantList(v1::GrantList {})));
+        assert!(s.command_allowed(
+            "n1",
+            &C::GrantRevoke(v1::GrantRevoke {
+                grant_id: "g".into()
+            })
+        ));
+        assert!(!s.command_allowed("n3", &C::GrantList(v1::GrantList {})));
+        assert!(!s.command_allowed(
+            "n3",
+            &C::GrantRevoke(v1::GrantRevoke {
+                grant_id: "g".into()
+            })
+        ));
+        assert!(Scope::answers_confined(&C::GrantList(v1::GrantList {})));
+    }
+
+    #[test]
+    fn a_member_sees_and_ends_only_the_grants_of_its_own_projects() {
+        let (s, _) = member_grants();
+        let mut helper = grant_info("approval-1", "agent:mine");
+        helper.commands = vec!["mesh.agent_start".into()];
+        helper.kind = "claude-code".into();
+        helper.folder = "/home/owner/p".into();
+        // The member's own devices are `d` (see `grant_info`); the owner's phone and another member's laptop signed grants for the
+        // same project and agent.
+        let signers: BTreeSet<String> = ["d".to_string(), "d-old".to_string()].into();
+        let signed = |id: &str, scope: &str, by: &str| v1::GrantInfo {
+            signer_device_id: by.into(),
+            ..grant_info(id, scope)
+        };
+        let listed = || v1::GrantListResult {
+            grants: vec![
+                grant_info("g-project", "project:github.com/Team/Repo#root"),
+                grant_info("g-agent", "agent:mine"),
+                grant_info("g-node", "node"),
+                grant_info("g-other", "project:other"),
+                grant_info("g-theirs", "agent:theirs"),
+                helper.clone(),
+                signed(
+                    "g-owners",
+                    "project:github.com/Team/Repo#root",
+                    "owner-phone",
+                ),
+                signed("g-colleague", "agent:mine", "d2"),
+                signed("g-old-device", "agent:mine", "d-old"),
+            ],
+            remote_grants: vec![v1::RemoteGrantInfo {
+                grant_id: "r-1".into(),
+                ..Default::default()
+            }],
+        };
+        let mut resp = v1::CommandResponse {
+            request_id: "c".into(),
+            result: Some(v1::command_response::Result::Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::GrantList(listed())),
+            })),
+        };
+        assert!(s.confine_answer("n1", &mut resp, Some(&signers)));
+        let Some(v1::command_response::Result::Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::GrantList(l)),
+        })) = &resp.result
+        else {
+            panic!("not a grant list: {resp:?}");
+        };
+        let ids: Vec<&str> = l.grants.iter().map(|g| g.grant_id.as_str()).collect();
+        assert_eq!(ids, ["g-project", "g-agent", "g-old-device"]);
+        assert!(l.remote_grants.is_empty());
+        // Without the member's devices the list is not theirs to see at all.
+        let mut unknown = v1::CommandResponse {
+            request_id: "c".into(),
+            result: Some(v1::command_response::Result::Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::GrantList(listed())),
+            })),
+        };
+        assert!(!s.confine_answer("n1", &mut unknown, None));
+        // The same machine's list on another machine's name shows nothing: the scopes are that machine's.
+        let mut elsewhere = v1::CommandResponse {
+            request_id: "c".into(),
+            result: Some(v1::command_response::Result::Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::GrantList(listed())),
+            })),
+        };
+        assert!(s.confine_answer("n2", &mut elsewhere, Some(&signers)));
+        assert!(
+            matches!(&elsewhere.result, Some(v1::command_response::Result::Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::GrantList(l)) })) if l.grants.is_empty())
+        );
+        // Ending: only an id the machine lists as one of theirs; a helper grant, a remote one, one the owner or another member signed,
+        // or an unknown id is refused.
+        for id in ["g-project", "g-agent", "g-old-device"] {
+            assert!(s.may_revoke("n1", &listed(), id, &signers), "{id}");
+        }
+        for id in [
+            "g-node",
+            "g-other",
+            "g-theirs",
+            "g-owners",
+            "g-colleague",
+            "approval-1",
+            "r-1",
+            "missing",
+            "",
+        ] {
+            assert!(!s.may_revoke("n1", &listed(), id, &signers), "{id}");
+        }
+        // An id listed twice (a grant and a remote grant of the same id) is never ended for a member: ending it ends both.
+        let mut twice = listed();
+        twice.remote_grants[0].grant_id = "g-agent".into();
+        assert!(!s.may_revoke("n1", &twice, "g-agent", &signers));
+        let mut helper_twin = listed();
+        helper_twin.grants[5].grant_id = "g-project".into();
+        assert!(!s.may_revoke("n1", &helper_twin, "g-project", &signers));
     }
 
     #[test]
@@ -2608,11 +2857,11 @@ mod tests {
         for s in folder_scopes() {
             // Inside: as answered, with the way up while it stays inside.
             let mut r = entries("/srv/mine/api", "/srv/mine");
-            assert!(s.confine_answer("n1", &mut r));
+            assert!(s.confine_answer("n1", &mut r, None));
             assert_eq!(r, entries("/srv/mine/api", "/srv/mine"));
             // At the project's own folder the way up leads out of it, so it is left out.
             let mut r = entries("/srv/mine", "/srv");
-            assert!(s.confine_answer("n1", &mut r));
+            assert!(s.confine_answer("n1", &mut r, None));
             assert_eq!(r, entries("/srv/mine", ""));
             // A link inside the project that led the machine elsewhere: refused, whatever was asked.
             for mut r in [
@@ -2621,11 +2870,11 @@ mod tests {
                 entries("/srv/mine/vendor", "/srv/mine"),
                 info("/home/eda"),
             ] {
-                assert!(!s.confine_answer("n1", &mut r), "{r:?}");
+                assert!(!s.confine_answer("n1", &mut r, None), "{r:?}");
             }
-            assert!(!s.confine_answer("n2", &mut entries("/srv/mine", "/srv")));
+            assert!(!s.confine_answer("n2", &mut entries("/srv/mine", "/srv"), None));
             let mut r = info("/srv/mine/api");
-            assert!(s.confine_answer("n1", &mut r));
+            assert!(s.confine_answer("n1", &mut r, None));
             // A refusal from the machine passes as it is; an answer of another kind is not a folder the member may see.
             let mut refused = v1::CommandResponse {
                 request_id: "r".into(),
@@ -2634,8 +2883,12 @@ mod tests {
                     ..Default::default()
                 })),
             };
-            assert!(s.confine_answer("n1", &mut refused));
-            assert!(!s.confine_answer("n1", &mut ok(command_ok::Result::Empty(v1::Empty {}))));
+            assert!(s.confine_answer("n1", &mut refused, None));
+            assert!(!s.confine_answer(
+                "n1",
+                &mut ok(command_ok::Result::Empty(v1::Empty {})),
+                None
+            ));
         }
     }
 

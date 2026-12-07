@@ -286,8 +286,8 @@ describe('a viewer\'s window offers no other change the hub would refuse (ADR-01
     expect(buttons(document.body)).not.toContain(t('device-remove'));
   });
 
-  it('the typing grant chip is the owner\'s alone (and an older hub\'s window keeps it): the hub refuses the list and End to others (t-3728)', async () => {
-    for (const [role, shown] of [[OWNER, true], [UNSPECIFIED, true], [MEMBER, false], [VIEWER, false]] as const) {
+  it('the typing grant chip shows in the owner\'s and a member\'s window (and an older hub\'s), never a viewer\'s: the hub refuses the list and End to a viewer (t-3728, t-3777)', async () => {
+    for (const [role, shown] of [[OWNER, true], [UNSPECIFIED, true], [MEMBER, true], [VIEWER, false]] as const) {
       await windowAs(role, '#/agent/n1%2Fa1');
       await until(() => expect(document.querySelector('[data-agent-row="n1/a1"], h1')).not.toBeNull());
       if (shown) await until(() => expect(document.querySelector('[data-typing-grant]')?.textContent).toContain('You can type'));

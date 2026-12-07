@@ -401,21 +401,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - **No keyboard path to Allow.** The bar's choices and Allow keep the keyboard in the terminal (a press is a mouse press), so a
     keyboard-only user cannot reach them from the terminal. Add a key (or a focusable bar on a chord) that does not take keys meant
     for the program.
-  - **A member's window still reads grants for an agent's helper list.** Clicking an agent row sends `grantList`
-    (`appViewerGates.test.tsx`, "a helper's grants are not listed to be revoked"), which the hub refuses to a member and writes down
-    (ADR-0106). Make that read owner-only too, as the typing chip's is.
-  - **Extend and a grant another device signed** (agora-ac, t-3816 review, N1). The node's gate does not look at the signer, so once
-    member grants land (t-3777) the owner's chip may pick a grant a member signed (the owner's GrantList is not confined to its own),
-    and Extend re-signs it under the owner's device and ends the member's: the same reach and commands, no widening, but the member
-    can then no longer End it (t-3777's `may_revoke` allows only grants of the member's own devices). Whichever of t-3816 and t-3777
-    lands second decides: Extend leaves a grant signed by another device to run out (5 minutes at most), or the chip prefers grants
-    signed by the owner's own devices.
   - **Extend and the restore card re-sign what the hub lists** (agora-ac, t-3818 review, N1). Every row's scope, commands and signer
     come from the hub's GrantList answers. In a client whose code the hub does not serve (the desktop app, T55's distinction), a
     compromised hub could list a fake typing-only grant under one of the person's device ids (a `node` scope, say), then "lose" it
     after a restart, and the restore card would offer to sign it with one press (Extend likewise for a listed grant). The words show
     its reach ("All on box2"), so it is not silent. Stronger: offer only what this device itself signed, recorded locally when it
     signs (scope, commands, end).
+- **A machine takes a grant id that a helper or a remote grant already holds** (t-3777, agora-ac, 2026-12-07). The node's
+  `GrantCreate` checks the id only against its own typing and command grants, not a live helper grant's id (an approval id) or a remote
+  grant's, and `GrantRevoke` ends every grant of an id, the remote store first. The hub keeps a member's End away from such a twin
+  (`Scope::may_revoke` refuses an id listed twice), but the owner's End of a crafted twin still ends both. The node should refuse a
+  `GrantCreate` whose id a live helper or remote grant holds, and `GrantRevoke` should end only the typing or command grant of that id,
+  or say which store it ended.
 
 ## Windows (**win**)
 

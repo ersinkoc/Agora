@@ -31,6 +31,26 @@ pub(super) struct Inflight {
     /// K14: terminal input that may roll up into its minute's audit row: no `sent` row was written for it (`audit` is `None`); its
     /// answer counts it ([`Hub::audit_rollup_answered`]).
     pub(super) rollup: Option<crate::audit::RollupCandidate>,
+    /// t-3777: a member's `GrantList` or `GrantRevoke`, judged by the devices that are theirs. A list shows only the grants those
+    /// devices signed (`Scope::confine_answer`). An end is held while the machine's own grant list is read and is sent only when
+    /// that list shows the grant is theirs (`Scope::may_revoke`), since a machine ends a grant by its id alone.
+    pub(super) grant_check: Option<Box<GrantCheck>>,
+}
+
+/// t-3777: the member's own devices, as the hub registered them, and their `GrantRevoke` waiting for the machine's grant list with
+/// the action a refusal names.
+pub(super) struct GrantCheck {
+    pub(super) signers: std::collections::BTreeSet<String>,
+    pub(super) revoke: Option<(v1::CommandRequest, String)>,
+}
+
+/// t-3777: the devices registered to `user` on this hub, revoked ones too: a grant one of them signed is still the person's to see
+/// and end. A store that cannot be read gives none, so the person sees and ends no grant.
+fn own_devices(hub: &Hub, user: &str) -> std::collections::BTreeSet<String> {
+    crate::devices::Devices::new(hub.store())
+        .list_for(user)
+        .map(|devices| devices.into_iter().map(|d| d.device_id).collect())
+        .unwrap_or_default()
 }
 
 /// Resolves when a command on its way has its answer (or lost its node), keeping it in [`Inflight::answered`]: a client gets an
@@ -143,6 +163,7 @@ fn held_answer(
         quota_word: None,
         github_prepare: None,
         rollup: None,
+        grant_check: None,
     }
 }
 
@@ -808,6 +829,7 @@ where
         audit_target.set_verified_preview(&source.forward_id);
     }
     let outcome = (|| {
+        let mut grant_check: Option<Box<GrantCheck>> = None;
         let node = crate::router::forwardable(&req)?.to_string();
         if !known {
             return Err(Error::new(ErrorCode::NodeUnknown).with("node_id", node.as_str()));
@@ -856,7 +878,27 @@ where
                     return Err(e);
                 }
             }
+        } else if let (Some(_), Some(command_request::Command::GrantRevoke(_))) =
+            (scope, &req.command)
+        {
+            // t-3777: a member's end of a grant: the machine's list first, then the end itself if the grant is theirs (`answer_ready`).
+            let list = v1::CommandRequest {
+                command: Some(command_request::Command::GrantList(v1::GrantList {})),
+                idempotency_key: String::new(),
+                ..req.clone()
+            };
+            grant_check = Some(Box::new(GrantCheck {
+                signers: own_devices(hub, &who.user),
+                revoke: Some((req.clone(), command_name(&req))),
+            }));
+            (hub.router().send(&node, list)?, None)
         } else {
+            if let (Some(_), Some(command_request::Command::GrantList(_))) = (scope, &req.command) {
+                grant_check = Some(Box::new(GrantCheck {
+                    signers: own_devices(hub, &who.user),
+                    revoke: None,
+                }));
+            }
             // ADR-0115: a project in the spelling that node knows it by.
             (
                 hub.router()
@@ -886,6 +928,7 @@ where
             quota_word: req.command.as_ref().and_then(crate::quota_words::Word::of),
             github_prepare: None,
             rollup: None,
+            grant_check,
         })
     })();
     match outcome {
@@ -1024,6 +1067,45 @@ fn settle(
     match got {
         Ok(mut r) => {
             r.request_id.clone_from(&item.client_request_id);
+            // t-3777: the machine's list for a member's end of a grant: the end goes out only for a grant of theirs, on this same
+            // entry (its new reply and deadline, still on its way: `None`); any other id is refused alike (an unknown one too), and
+            // the machine's own refusal to list passes as it is.
+            if let Some((revoke, action)) = item.grant_check.as_mut().and_then(|c| c.revoke.take())
+            {
+                let signers = item.grant_check.as_ref().map(|c| &c.signers);
+                let theirs = {
+                    let id = match &revoke.command {
+                        Some(command_request::Command::GrantRevoke(g)) => g.grant_id.as_str(),
+                        _ => "",
+                    };
+                    match &r.result {
+                        Some(v1::command_response::Result::Ok(v1::CommandOk {
+                            result: Some(v1::command_ok::Result::GrantList(l)),
+                        })) => scope
+                            .zip(signers)
+                            .is_some_and(|(s, signers)| s.may_revoke(&item.node, l, id, signers)),
+                        _ => false,
+                    }
+                };
+                if theirs {
+                    match hub
+                        .router()
+                        .send(&item.node, hub.spelled_for(&item.node, revoke))
+                    {
+                        Ok(reply) => {
+                            item.reply = reply;
+                            item.deadline = tokio::time::Instant::now() + COMMAND_DEADLINE;
+                            return None;
+                        }
+                        Err(e) => r = error_response(&item.client_request_id, &e),
+                    }
+                } else if !matches!(r.result, Some(v1::command_response::Result::Err(_))) {
+                    r = error_response(
+                        &item.client_request_id,
+                        &Error::new(ErrorCode::AuthForbidden).with("action", action.as_str()),
+                    );
+                }
+            }
             if let Some(pending) = &item.github_prepare {
                 if let Err(error) = pending.verify(hub, access().as_ref(), &r) {
                     r = error_response(&item.client_request_id, &error);
@@ -1044,7 +1126,8 @@ fn settle(
             }
             // A member's folder answer: only a folder inside their projects (a scope is always there when this is set).
             if let Some(action) = &item.confined {
-                if !scope.is_some_and(|s| s.confine_answer(&item.node, &mut r)) {
+                let signers = item.grant_check.as_ref().map(|c| &c.signers);
+                if !scope.is_some_and(|s| s.confine_answer(&item.node, &mut r, signers)) {
                     r = error_response(
                         &item.client_request_id,
                         &Error::new(ErrorCode::AuthForbidden).with("action", action.as_str()),
