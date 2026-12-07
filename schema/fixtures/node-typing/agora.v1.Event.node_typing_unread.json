@@ -1,0 +1,8 @@
+{
+  "producerId": "laptop",
+  "seq": "5",
+  "nodeTyping": {
+    "mode": "NODE_TYPING_MODE_UNREAD",
+    "reason": "policy.signed_commands_unparseable"
+  }
+}

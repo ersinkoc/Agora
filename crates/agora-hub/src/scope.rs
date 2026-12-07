@@ -697,6 +697,9 @@ impl Scope {
             | Body::TaskPickedUp(_) => false,
             // ADR-0156 slice 1: a machine's plan on its owner's routes; the owner's unscoped windows only until slice 2's project view.
             Body::QuotaRouteObserved(_) => false,
+            // ADR-0041 Amendment C: no window yet; the hub's build step (t-3922) shows it to windows that see the machine, its
+            // reason to the owner's full window only.
+            Body::NodeTyping(_) => false,
             // ADR-0130 Amendment B: never through the log; the hub hands it to the recipient's own connections only.
             Body::PersonalNoticesChanged(_) => false,
             // ADR-0122: shared items are the owner's (they reach every agent on every machine).

@@ -149,6 +149,25 @@ hub drops it and an older window ignores it, which all read as none missing. The
 within the caps (`agora_protocol::missing_projects_kept`), in the event it sends the owner's full window too. Golden fixtures:
 `schema/fixtures/missing-projects/`.
 
+Under ADR-0041 Amendment C (capability `node.typing.v1`), `NodeTyping` (Event body 129) says how the machine gates typing into its
+terminals, as its node applies its own `signed_commands` line: `mode` is `ASKS` (each routed keystroke needs a live grant), `FREE` (no
+grant needed; the owner ran `agora node typing free` there, or never listed the class), `TEAM` (gated because a device of the machine is
+limited to projects, whatever the line says) or `UNREAD` (gated, with every command that changes something, because the line cannot be
+read), and `UNSPECIFIED` is not known. `reason` is set for `UNREAD` only, a code from a closed set (`policy.unreadable`,
+`policy.signed_commands_unparseable`), never words. The node is the producer, so the event carries no node id and the hub files it under
+the link's own machine. The node says it at its start, restates the last one on every resync, and says it again when the mode it applies
+changes (one that gates at once, one that ungates once it applies, read twice in a row), at most one every 2 s. The hub does not trust
+the fields: before it stores a row it clears a `reason` that is not code-shaped (at most 64 bytes of `[a-z._]`) or that comes with any
+mode but `UNREAD`, so each row stays a few dozen bytes; it keeps only the newest report per machine, and a report of `UNSPECIFIED` leaves
+a known mode as it is.
+`NodeSnapshot.typing` (29) is the hub's copy of the newest, kept while the machine is offline as the last known; absent, not known. Only
+the owner's full window receives `reason`: the hub clears it for every other window that sees the machine (`redact_account`, on the live
+fan-out, on replay from the store, on a resync's restatement and in the snapshot alike). It is a report for display only: a window never
+changes the mode, never skips asking because of it, and learns that a grant is needed only from `approval.grant_required`. Golden
+fixtures: `schema/fixtures/node-typing/`. The arm is gated (`gated_events::GATED`, t-2547): a hub that did not agree on
+`node.typing.v1` gets the event without its body. Schema step only (t-3922): nothing sends or keeps it yet, and the capability is
+offered by neither side until the node and hub steps.
+
 SSH stdio transport (ADR-0011): `agora node stdio` copies the node's local-socket frames to stdin/stdout, so a person or a
 tool can reach a node with `ssh host agora node stdio` and no open port. Frames are exactly those of the local control
 socket, so whoever speaks them has the owner's own authority there (the routed-command checks, grants included, apply to the

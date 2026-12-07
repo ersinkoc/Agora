@@ -1,0 +1,8 @@
+{
+  "nodeId": "laptop",
+  "hostname": "laptop",
+  "online": true,
+  "typing": {
+    "mode": "NODE_TYPING_MODE_TEAM"
+  }
+}

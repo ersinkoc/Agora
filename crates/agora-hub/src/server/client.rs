@@ -403,6 +403,8 @@ fn fitted_window_snapshot(
                 } else {
                     Vec::new()
                 },
+                // ADR-0041 Amendment C: filled from the hub's build step on (t-3922).
+                typing: None,
             })
             .collect(),
         checkouts: view

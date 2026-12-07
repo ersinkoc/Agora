@@ -938,7 +938,8 @@ pub(crate) mod tests {
     #[test]
     fn a_blanked_gated_arm_and_its_resend_are_one_event_for_every_gated_arm() {
         use agora_protocol::v1::{
-            AgentUnreadChanged, NodeResources, QuotaRouteObserved, TeamChanged,
+            AgentUnreadChanged, NodeResources, NodeTyping, NodeTypingMode, QuotaRouteObserved,
+            TeamChanged,
         };
         let at = |seq: u64, at_ms: u64, body: Option<Body>| {
             Event {
@@ -964,6 +965,10 @@ pub(crate) mod tests {
                 route: "team-max".into(),
                 kind: "claude-code".into(),
                 ..Default::default()
+            }),
+            Body::NodeTyping(NodeTyping {
+                mode: NodeTypingMode::Asks.into(),
+                reason: String::new(),
             }),
         ];
         assert_eq!(arms.len(), agora_protocol::gated_events::GATED.len());

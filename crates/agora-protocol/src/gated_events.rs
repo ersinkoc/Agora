@@ -33,6 +33,8 @@ pub const GATED: &[(u32, &str)] = &[
     (125, handshake::TEAM_V1),
     // ADR-0156 slice 1: `QuotaRouteObserved`.
     (126, handshake::QUOTA_ROUTES_V1),
+    // ADR-0041 Amendment C (t-3922): `NodeTyping`.
+    (129, handshake::NODE_TYPING_V1),
 ];
 
 /// `Event.body`'s `AgentStarted` arm, whose items not given go only on a link that agreed on [`handshake::SHARE_ITEMS_NOT_GIVEN`].
@@ -160,6 +162,13 @@ mod tests {
                 Body::QuotaRouteObserved(Default::default()),
                 handshake::QUOTA_ROUTES_V1,
             ),
+            (
+                Body::NodeTyping(v1::NodeTyping {
+                    mode: v1::NodeTypingMode::Free.into(),
+                    reason: String::new(),
+                }),
+                handshake::NODE_TYPING_V1,
+            ),
         ];
         assert_eq!(arms.len(), GATED.len());
         for (body, cap) in arms {
@@ -184,12 +193,20 @@ mod tests {
                 }),
                 handshake::MESH_UNREAD_V1,
             ),
+            (
+                Body::NodeTyping(v1::NodeTyping {
+                    mode: v1::NodeTypingMode::Unread.into(),
+                    reason: "policy.unreadable".into(),
+                }),
+                handshake::NODE_TYPING_V1,
+            ),
         ] {
             let full = event(Some(body)).encode_to_vec();
             let other = [
                 handshake::TEAM_V1,
                 handshake::MESH_UNREAD_V1,
                 handshake::QUOTA_ROUTES_V1,
+                handshake::NODE_TYPING_V1,
             ]
             .into_iter()
             .filter(|c| *c != cap)

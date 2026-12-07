@@ -764,6 +764,9 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         // did not agree `usage.quota_routes.v1` (t-2154, agent-113's Q-A): refusing it here would end the node's session and stall its
         // link.
         Body::QuotaRouteObserved(_) => return Ok(None),
+        // ADR-0041 Amendment C: how the producer's own machine gates typing (it has no node field, so no machine can report another).
+        // Named in the schema step (t-3922); the hub keeps it from its own build step on.
+        Body::NodeTyping(_) => return Ok(None),
         Body::LegacyTaskRetired(_) => return Err("legacy_task_retired"),
         // ADR-0122: the hub's word on a shared item; a node speaks only for itself when it refuses one.
         Body::ShareItemChanged(_) => return Err("share_item_changed"),
@@ -1965,6 +1968,8 @@ impl View {
                 self.remember_github_delivery(producer, receipt, pos);
             }
             Body::GithubDeliveryObserved(_) => {}
+            // ADR-0041 Amendment C: kept as `NodeSnapshot.typing` from the hub's build step on (t-3922); the schema step keeps nothing.
+            Body::NodeTyping(_) => {}
             Body::TaskParentLinked(e) if producer == RESERVED_HUB_ID => {
                 if let Some(child) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
                     child.parent_task_id = Some(e.parent_task_id.clone());

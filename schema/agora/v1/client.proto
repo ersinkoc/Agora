@@ -82,6 +82,9 @@ message NodeSnapshot {
   // ADR-0157 Amendment A: `NodeOnline.missing_projects` of this node's latest start; the owner's full snapshot only, never set for
   // anyone else. Empty: none missing, or not known (an older node or hub).
   repeated string missing_projects = 28;
+  // ADR-0041 Amendment C: the newest `NodeTyping` this machine said (kept while it is offline: the last known). Absent: not known (an
+  // older node or hub, or none said yet). `reason` is the owner's full snapshot only, cleared for every other window.
+  NodeTyping typing = 29;
 }
 
 message CheckoutSnapshot {

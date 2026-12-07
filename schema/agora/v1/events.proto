@@ -122,6 +122,9 @@ message Event {
     // ADR-0156 slice 3 (t-3205), capability `task.transfer.v1`: a shared-board task's checkpoint written or cleared, by the hub.
     TaskCheckpointChanged task_checkpoint_changed = 127;
     PersonMessagePosted person_message_posted = 128; // t-3741, hub only.
+    // ADR-0041 Amendment C, capability `node.typing.v1`: how typing into this machine's terminals is gated, from its node (the
+    // producer; no node id). The owner's full window gets it whole; any other window that sees the machine gets `mode` alone.
+    NodeTyping node_typing = 129;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -286,6 +289,31 @@ message DiskUsage {
 // or a revocation was applied, an endorsement expired). The node is the event's producer. Ids only, sorted; never keys.
 message NodeTrustedDevices {
   repeated string device_ids = 1;
+}
+
+// ADR-0041 Amendment C: how this machine gates typing into its terminals (the terminal-input class of Amendment A), as its node
+// applies its own policy line (`signed_commands`, changed only on the machine: `agora node typing ask|free`). The node is the producer
+// and says it at its start, again on every resync, and when the mode it applies changes (one that ungates only once it applies). A report
+// for display only: a window never changes it, and never skips asking because of it.
+message NodeTyping {
+  NodeTypingMode mode = 1;
+  // The reason code of `NODE_TYPING_MODE_UNREAD`, from a closed set: `policy.unreadable` (the policy file cannot be read) or
+  // `policy.signed_commands_unparseable` (its `signed_commands` line cannot be parsed); empty for every other mode. Never words: a window
+  // words a code it knows and any other as "cannot be read". The owner's full window only; cleared for every other window.
+  string reason = 2;
+}
+
+enum NodeTypingMode {
+  // Not known: an older node, or none said yet.
+  NODE_TYPING_MODE_UNSPECIFIED = 0;
+  // Each routed keystroke needs a live grant.
+  NODE_TYPING_MODE_ASKS = 1;
+  // Routed typing needs no grant here (the owner ran `agora node typing free` on the machine, or never listed the class).
+  NODE_TYPING_MODE_FREE = 2;
+  // Gated because a device of this machine is limited to projects (ADR-0049), whatever the line says.
+  NODE_TYPING_MODE_TEAM = 3;
+  // Gated, with every command that changes something, because the node cannot read its `signed_commands` line (`reason` says why).
+  NODE_TYPING_MODE_UNREAD = 4;
 }
 
 message CheckoutDiscovered {
