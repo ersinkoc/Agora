@@ -166,15 +166,23 @@ function BoardSecond({ state, nav }: PlaceProps) {
   return <>
     <SideTitle labelKey="shell-place-board" />
     <div className="shell-list">
-      <ListRow current={!nav.item} onClick={() => nav.go('board')} leading={<Icon name="board" className="size-4 text-muted" />} label={t('shell-all-projects')} />
-      {boards.map((b) => {
-        const open = b.tasks.filter((x) => x.status !== 'done');
-        const busy = b.tasks.filter((x) => x.status === 'claimed').length;
-        return <ListRow key={b.projectId} current={nav.item === b.projectId} onClick={() => nav.go('board', b.projectId)} leading={<Icon name="folder" className="size-4 text-muted" />}
-          label={<b>{b.project}</b>} meta={<span className="shell-meta">{open.length}{busy > 0 ? ` · ${busy}` : ''}</span>} />;
-      })}
+      <ListRow current={!nav.item} onClick={() => nav.go('board')} leading={<Icon name="board" className="size-4 text-muted" />} label={t('shell-all-projects')}
+        meta={<BoardCounts tasks={boards.flatMap((b) => b.tasks)} />} />
+      {boards.map((b) => <ListRow key={b.projectId} current={nav.item === b.projectId} onClick={() => nav.go('board', b.projectId)} leading={<Icon name="folder" className="size-4 text-muted" />}
+        label={<b>{b.project}</b>} meta={<BoardCounts tasks={b.tasks} />} />)}
     </div>
   </>;
+}
+/** A board's counts in its row (t-3845): the tasks not done, then those being worked on after the working dot; the words in the tooltip
+ *  and for a screen reader. */
+export function BoardCounts({ tasks }: { tasks: readonly { status: string }[] }) {
+  const total = tasks.filter((x) => x.status !== 'done').length;
+  const count = tasks.filter((x) => x.status === 'claimed').length;
+  const words = t('shell-board-counts', { total, count });
+  return <span className="shell-meta shell-board-counts" title={words} role="img" aria-label={words}>
+    <span>{total}</span>
+    {count > 0 && <span className="shell-board-counts__doing"><span aria-hidden className="shell-dot shell-dot--working" />{count}</span>}
+  </span>;
 }
 // A chosen project shows its columns in the main area (a card's terminal opens in Agents); with none chosen, every project's board as the
 // side panel listed them.

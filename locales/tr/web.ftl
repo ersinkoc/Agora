@@ -4051,6 +4051,7 @@ shell-machines = Makineler
 shell-project-line = { $count } ajan · { $machines }
 shell-machine-offline = çevrimdışı
 shell-all-projects = Tüm projeler
+shell-board-counts = { $total } bitmemiş, { $count } üzerinde çalışılıyor
 shell-crumb = Bulunduğunuz yer
 shell-plan-warnings = { $count } plan sınırına yakın
 shell-status-plan = { $name } %{ $percent } · { $when } sıfırlanır

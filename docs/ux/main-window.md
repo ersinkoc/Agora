@@ -18,7 +18,8 @@ tests are ported and the default flips. A window narrower than 700 px keeps the 
   for a plan at 80 % or more). Clicking the current place again, or Ctrl B, folds its second area.
 - **Second area** (288 px): what the place lists. Home: projects and machines. Needs you: each request, oldest deadline first, then
   agents that wait without one. Agents: the agent list grouped by machine, project, kind or state, with Start. Board: the shared
-  boards with their open and doing counts. Team chat: all messages, then each agent. Changes: the projects with changes. Usage: a
+  boards, each (and All projects) with how many tasks are not done and, after a blue dot, how many are being worked on (the words in
+  its tooltip). Team chat: all messages, then each agent. Changes: the projects with changes. Usage: a
   filter, All plans (how many, and how many at 80 % or more), each plan, then each project. Settings: eleven short sections in four
   groups (`docs/reviews/2026-12-07-settings-regroup.md`): This window (Appearance, Notifications, Terminal, Keyboard), Agents (Agents,
   Helpers, Shared with agents, Plugins), Security (Sign-in and lock, Devices and trust, which says how many of your devices wait for
