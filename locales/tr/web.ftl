@@ -3915,6 +3915,10 @@ board-task-add = Görev ekle
 board-task-edit = Görevi düzenle
 board-task-save = Değişiklikleri kaydet
 board-task-details = Ayrıntılar
+# t-4142: a card's holder opens in one click, from the card and from its details.
+board-card-open-holder = Aç
+board-card-open-holder-for = Aç: { $agent }
+board-task-holder = Üstlenen
 # t-3729: a board card's right-click menu.
 board-menu = Görev: { $title }
 board-menu-open-agent = Ajanını aç

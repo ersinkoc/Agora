@@ -22,7 +22,7 @@ import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
 import { hubNow } from '../net/hubClock';
 import { PRIORITIES, priorityKey } from '../net/boardEdit';
-import { BoardEditContext, BoardTaskDialog, taskIsStale, type TaskIntent } from './BoardTaskDetails';
+import { BoardEditContext, BoardTaskDialog, openableHolder, taskIsStale, type TaskIntent } from './BoardTaskDetails';
 import { BoardRecoverNotice, asksRecovery } from './BoardRecover';
 import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
 import { contextMenu, mergeHandlers } from '../layout/ContextMenu';
@@ -137,13 +137,15 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
   ];
   const menuItems = (): MenuItem[] => [
     ...(onDetails ? [{ label: t('board-task-details'), run: () => onDetails(card.current as HTMLElement) }] : []),
-    ...(agentMenu.open && context?.agentId && context.online && !task.ownerHidden ? [{ label: t('board-menu-open-agent'), run: () => agentMenu.open?.(context.agentId as string) }] : []),
+    ...(agentMenu.open && context?.agentId && context.online && !task.ownerHidden ? [{ label: t('board-menu-open-agent'), run: () => { agentMenu.open?.(context.agentId as string); onNavigate?.(); } }] : []),
     ...(context && !context.anchor ? CONTEXT_ACTIONS.filter(action => navigate[action] && canOpenTaskContext(context, action)).map(action => ({
       label: t(CONTEXT_LABEL[action]), run: () => { if (navigate[action]?.({ projectId, taskId: task.id, agentId: context.agentId })) onNavigate?.(); } })) : []),
     ...(give ? [{ label: t('give-action'), divider: true, run: () => giveAsk.ask(giveTaskOf(give, task)) }] : []),
     ...(moves.length ? [{ label: t('board-menu-move-to'), divider: !give, items: moves }] : []),
     ...(task.taskId ? [{ label: t('board-menu-copy-id'), divider: !give && !moves.length, hint: task.taskId, run: () => { void navigator.clipboard?.writeText(task.taskId as string).catch(() => undefined); } }] : []),
   ];
+  // t-4142: the holder opens in one click, and the board makes way for it.
+  const holder = agentMenu.open && openableHolder(task);
   const parentTitle = task.parent && (visible(task.parent.title).trim() || t('board-task-untitled'));
   const parentId = task.parent?.id;
   return (
@@ -181,6 +183,8 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
       <div ref={actions} id={actionsId} role="group" aria-label={t('board-card-actions')} className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
         {onDetails && <Button size="sm" variant="ghost" aria-label={t('board-task-details-for', { title })}
           onClick={event => onDetails(event.currentTarget)}>{t('board-task-details')}</Button>}
+        {holder && <Button size="sm" variant="ghost" aria-label={t('board-card-open-holder-for', { agent: visible(task.owner) })}
+          onClick={() => { agentMenu.open?.(holder); onNavigate?.(); }}><Icon name="terminal" className="size-3.5" />{t('board-card-open-holder')}</Button>}
         <OwnerActions task={task} projectId={projectId} onNavigate={onNavigate} />
         {task.review && task.taskId && <BoardReview key={(task.review.reportRevision ?? task.review.revision).toString()} projectId={projectId} taskId={task.taskId} review={task.review} writer={writer} frozen={frozen} ask={reviewAsk} />}
         {give && <GiveButton task={giveTaskOf(give, task)} />}
@@ -338,7 +342,7 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const dialogTask = dialog?.task ? board.tasks.find(task => task.id === dialog.task) : undefined;
   const activeDialog = dialog && api && (!dialog.task || dialogTask) &&
     <BoardTaskDialog key={dialog.task ?? (dialog.lookup ? 'lookup' : 'create')} board={board} task={dialogTask} api={api}
-      lookup={dialog.lookup} intent={dialog.intent} returnFocus={dialog.trigger} fallbackFocus={() => root.current}
+      lookup={dialog.lookup} intent={dialog.intent} returnFocus={dialog.trigger} fallbackFocus={() => root.current} onNavigate={onNavigate}
       onClose={() => setDialog(current => current === dialog ? undefined : current)} />;
   const projectMachines = useMemo(() => {
     const ids = new Set(board.folders.map(folder => folder.nodeId));

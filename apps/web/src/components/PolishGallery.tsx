@@ -8,6 +8,7 @@ import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel } from '..
 import { ApprovalBanner } from './ApprovalBanner';
 import { GiveContext, type GiveApi } from './GiveTask';
 import { BoardEditContext } from './BoardTaskDetails';
+import { AgentMenuContext } from './agentMenu';
 import type { BoardEditApi } from '../net/boardEdit';
 import { PromptBox } from './PromptBox';
 import { QuotaGroupWordsContext, QuotaProvider } from './Quota';
@@ -61,8 +62,13 @@ const board: BoardModel = {
     { id: 't3', taskId: 't3', title: 'Pass the clock into Token::is_expired', status: 'claimed', owner: 'codex · teal',
       ownerId: 'laptop/a2', ownerState: 'finished', ownerEnded: true, fields: { priority: 4, labels: ['Authentication'] } },
     { id: 't4', taskId: 't4', title: 'Update the README for short-lived tokens', status: 'done', owner: 'claude · violet' },
+    // t-4142: a holder on an online machine opens in one click.
+    { id: 't6', taskId: 't6', title: 'Cover expired and valid tokens in one suite', status: 'claimed', owner: 'claude · teal',
+      ownerId: 'laptop/a1', ownerState: 'working', ownerAvatar: { kind: 'claude', accent: 'teal' },
+      context: { agentId: 'laptop/a1', path: '/home/ada/login-fix', branch: 'tokens', online: true, conversation: false } },
   ],
 };
+const openAgent = { open: () => {} };
 const boardEditing: BoardEditApi = {
   read: async (_projectId, taskId) => ({
     detail: 'Keep token validation independent of the system clock. Cover expired and valid tokens in the same suite.',
@@ -229,7 +235,7 @@ export function PolishGallery() {
       <div data-polish-chat="plugin-draft-risky" className="h-[24rem] max-w-2xl"><PluginDraftDemo risky /></div>
       <div data-polish-chat="acts-freely" className="h-[24rem] max-w-2xl"><PromptBox agent={chatAgent({ id: 'polish/free', session: session('bypassPermissions') })} source={free} send={async () => true} choose={async () => true} /></div>
       <div data-polish-board className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line" aria-label={t('board-view-title', { name: board.project })}>
-        <GiveContext.Provider value={give}><BoardEditContext.Provider value={boardEditing}><BoardColumns board={board} /></BoardEditContext.Provider></GiveContext.Provider>
+        <AgentMenuContext.Provider value={openAgent}><GiveContext.Provider value={give}><BoardEditContext.Provider value={boardEditing}><BoardColumns board={board} /></BoardEditContext.Provider></GiveContext.Provider></AgentMenuContext.Provider>
       </div>
       <div data-polish-notices className="grid max-w-3xl grid-cols-1 gap-4 md:grid-cols-2">
         <BoardNoticesContext.Provider value={noticesApi}><BoardPickupContext.Provider value={pickupApi}><SharedBoards boards={[noticeBoard]} /></BoardPickupContext.Provider></BoardNoticesContext.Provider>

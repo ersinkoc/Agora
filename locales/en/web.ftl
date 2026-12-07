@@ -4031,6 +4031,10 @@ board-task-add = Add task
 board-task-edit = Edit task
 board-task-save = Save changes
 board-task-details = Details
+# t-4142: a card's holder opens in one click, from the card and from its details.
+board-card-open-holder = Open
+board-card-open-holder-for = Open { $agent }
+board-task-holder = Held by
 # t-3729: a board card's right-click menu.
 board-menu = Task: { $title }
 board-menu-open-agent = Open its agent

@@ -1,0 +1,1 @@
+- The agent holding a board card opens in one click: a small Open button on the card, and an Open beside "Held by" in the card's details. The board closes so the agent is in view, and the card menu's "Open its agent" does the same now (t-4142).

@@ -13,13 +13,40 @@ import { backlog } from './boardChores';
 import { belowAnotherDialog } from './dialogStack';
 import { canReplaceOn, GiveContext } from './GiveTask';
 import { Icon } from './Icon';
-import { Button, Tag } from './kit';
+import { AgentAvatar, Button, StatusPill, Tag } from './kit';
+import { AgentMenuContext } from './agentMenu';
 import { RouteAdviceSection } from './ProjectQuotaView';
 import { CheckpointSection } from './TaskCheckpoint';
 import { leaderOfLine } from '../net/taskTransfer';
 import { useQuotaViewAccess } from '../net/quotaView';
 
 export const BoardEditContext = createContext<BoardEditApi | undefined>(undefined);
+
+/** t-4142: the agent that holds a claimed or waiting card, when one click can open it: shown to this person, on a machine that is online,
+ *  and the agent the card's context names (an anchored card may name another). */
+export const openableHolder = (task: BoardTaskModel): string | undefined =>
+  (task.status === 'claimed' || task.status === 'review') && task.ownerId && !task.ownerHidden && task.context?.online
+    && task.context.agentId === task.ownerId ? task.ownerId : undefined;
+
+/** The details' "Held by" row: who holds the card, how it is doing, and Open when that is one click away. */
+function Holder({ task, onOpened }: { task: BoardTaskModel; onOpened: () => void }) {
+  const open = useContext(AgentMenuContext).open;
+  if (task.status !== 'claimed' && task.status !== 'review') return null;
+  if (!task.owner && !task.ownerHidden) return null;
+  const id = open && openableHolder(task);
+  const name = task.owner ? visible(task.owner) : t('board-owner-elsewhere');
+  return <section data-task-holder="" className="flex min-w-0 flex-wrap items-center gap-2 rounded-m border border-line bg-surface-1 px-3 py-2">
+    <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('board-task-holder')}</h3>
+    {/* The name is never cut: on a narrow window the state moves to the next line instead. */}
+    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
+      {task.ownerAvatar ? <AgentAvatar {...task.ownerAvatar} size="s" /> : <Icon name="terminal" className="size-3.5 shrink-0 text-muted" />}
+      <bdi className="min-w-0 wrap-anywhere">{name}</bdi>
+      {task.ownerState && <StatusPill state={task.ownerState} />}
+    </span>
+    {id && <Button size="sm" aria-label={t('board-card-open-holder-for', { agent: name })}
+      onClick={() => { open?.(id); onOpened(); }}><Icon name="terminal" className="size-3.5" />{t('board-card-open-holder')}</Button>}
+  </section>;
+}
 
 const STALE_MS = 30 * 60 * 1000;
 export function taskIsStale(task: BoardTaskModel, now: number): boolean {
@@ -168,7 +195,7 @@ type Confirmation = { kind: 'archive' } | { kind: 'take-back'; revision: ClaimRe
  *  Backlog", t-3918). Asked once; Cancel, an error or a re-read never ask it again. */
 export type TaskIntent = 'take-back';
 
-function TaskDetails({ api, board, task, close, intent }: { api: BoardEditApi; board: BoardModel; task: BoardTaskModel & { taskId: string }; close: () => void; intent?: TaskIntent }) {
+function TaskDetails({ api, board, task, close, intent, onOpened }: { api: BoardEditApi; board: BoardModel; task: BoardTaskModel & { taskId: string }; close: () => void; intent?: TaskIntent; onOpened: () => void }) {
   const give = useContext(GiveContext);
   // ADR-0156 slice 2 (t-2155): where the task could go, when the hub answers it (the project shares plan limits).
   const quotaView = useQuotaViewAccess();
@@ -242,6 +269,7 @@ function TaskDetails({ api, board, task, close, intent }: { api: BoardEditApi; b
 
   const nameOf = (id: string) => give?.agents.find(agent => agent.id === id)?.name ?? id;
   return <div className="grid gap-4">
+    <Holder task={task} onOpened={onOpened} />
     {!state && read && <p role="status" className="m-0 text-sm text-muted">{t('board-task-loading')}</p>}
     {state && 'error' in state && <div className="flex flex-wrap items-center gap-2">
       <p role="alert" className="m-0 text-sm text-danger">{t(state.error)}</p>
@@ -306,22 +334,27 @@ function TaskLookup({ onPick }: { onPick: (id: string) => void }) {
   </form>;
 }
 
-export function BoardTaskDialog({ board, task, api, lookup, intent, onClose, returnFocus, fallbackFocus }: {
+export function BoardTaskDialog({ board, task, api, lookup, intent, onClose, onNavigate, returnFocus, fallbackFocus }: {
   board: BoardModel;
   task?: BoardTaskModel;
   api: BoardEditApi;
   lookup?: boolean;
   intent?: TaskIntent;
   onClose: () => void;
+  /** Called after the details opened something elsewhere (the holder): the place the board sits in makes way for it. */
+  onNavigate?: () => void;
   returnFocus?: HTMLElement;
   fallbackFocus?: () => HTMLElement | null;
 }) {
   const content = useRef<HTMLDivElement>(null);
+  // An opened agent keeps the focus it took: the details do not hand it back to the card.
+  const navigated = useRef(false);
+  const opened = () => { navigated.current = true; onClose(); onNavigate?.(); };
   const [found, setFound] = useState<string>();
   const picked = task ?? (found ? { id: found, taskId: found, title: t('board-task-by-id', { id: found }), status: 'open' as const, owner: '' } : undefined);
   const title = picked ? visible(picked.title).trim() || t('board-task-untitled') : t(lookup ? 'board-task-find' : 'board-task-add');
   let body: ReactNode;
-  if (picked?.taskId) body = <TaskDetails api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} />;
+  if (picked?.taskId) body = <TaskDetails api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} onOpened={opened} />;
   else if (lookup) body = <TaskLookup onPick={setFound} />;
   else if (!task && api.edit) body = <TaskEditor board={board} edit={api.edit} onDone={onClose} onCancel={onClose} />;
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
@@ -331,6 +364,7 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, onClose, ret
         onEscapeKeyDown={event => { if (belowAnotherDialog(content.current)) event.preventDefault(); }}
         onKeyDown={event => { if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) event.stopPropagation(); }}
         onCloseAutoFocus={event => {
+          if (navigated.current) { event.preventDefault(); return; }
           const focus = returnFocus?.isConnected ? returnFocus : fallbackFocus?.();
           if (focus) { event.preventDefault(); focus.focus(); }
         }}

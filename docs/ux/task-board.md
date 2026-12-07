@@ -10,6 +10,14 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   last folder segment. Claimed cards also show the owner's live state. The full workspace path and branch are available on hover. **Conversation**, **Files**, and **History** are
   labelled icon buttons when the corresponding context is available. The live context follows ownership changes. Ended agents and
   offline machines keep their recorded context.
+- A card in Doing or Review whose holder is shown and on an online machine has a small **Open** button that opens that agent in one click;
+  the card's details name the holder (avatar, name and live state) under **Held by**, with the same **Open**. Opening it, or the card
+  menu's **Open its agent**, closes the board so the agent is in view (t-4142). A holder on a machine this person does not hold the
+  project on is named as such, with no button.
+
+  ![A card's details naming its holder with Open, light](screens/board-open-holder-light.png)
+  ![A card's details naming its holder with Open, dark](screens/board-open-holder-dark.png)
+
 - A parent card shows progress and the accepted/total count. A child's parent link scrolls to and focuses the parent, clearing a
   filter if needed to show it. **Files held** expands to show the paths. **Picked up** and **Does not ask** appear as small tags.
 
