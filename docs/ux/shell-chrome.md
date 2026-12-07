@@ -101,7 +101,7 @@ interface MenuItem {
   icon?: IconName;        // a 16 px icon in the first column (the column stays when a row has none, so labels line up)
   command?: string;       // a key-registry id: the shortcut shown at the right is the person's own binding (keys/commands.ts)
   why?: string;           // on a disabled row: one short line under the label saying why
-  danger?: boolean;       // Delete, Reset, Close: the danger colour, last in its group
+  danger?: boolean;       // Delete, Reset, Close agent: the danger colour, last in its group (closing a pane or a tab is not: the agent keeps running)
   heading?: string;       // a muted heading above this row, naming a group
 }
 ```
@@ -121,9 +121,10 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
 - **A tab**: the agent's mark (18 px), the name, a state dot, and a close button (shown on the chosen tab and on hover, `Ctrl W`). It is
   120–200 px wide and cuts only the end of the name; the chosen tab sits on `surface-0` with a 1 px border, a hovered one on `surface-2`.
 - When the tabs don't fit, a **+N ▾** text button lists the hidden ones (the one menu).
-- **Tools**, at the right: the four views (Terminal, Conversation, Files, Changes) as one segmented group of icon buttons, Restart, then
-  **⋯** with the rest: History; Split right, Split down, Maximize, Take out of the tabs; Copy agent name, Mute this agent's sounds;
-  Reopen closed tab (`Ctrl Shift T`), Close pane (`Ctrl W`, danger). Every icon button has its name as a tooltip.
+- **Tools**, at the right: the four views (Terminal, Conversation, Files, Changes) as one segmented group of icon buttons, Restart,
+  then **⋯** with the rest: History; Split right, Split down, Maximize, Take out of the tabs; Copy agent name, Mute this agent's
+  sounds; Reopen closed tab (`Ctrl Shift T`), Close pane (`Ctrl W`; not in the danger colour, since its agent keeps running). Every
+  icon button has its name as a tooltip.
 
 ## Phone
 

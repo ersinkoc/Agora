@@ -29,9 +29,9 @@ export function CloseAgentMenu({ agent, where = 'pane' }: { agent: AgentTileMode
   // ADR-0150: the agent's last reply, where its machine and its kind can read it.
   const reply = !!useContext(LastReplyContext)?.offered(agent);
   const items: MenuItem[] = [
-    ...(reply ? [{ label: t('last-reply-copy'), run: () => lastReplyAsk.ask(agent.id) }] : []),
+    ...(reply ? [{ label: t('last-reply-copy'), icon: 'copy' as const, run: () => lastReplyAsk.ask(agent.id) }] : []),
     ...(sounds ? [{ label: t('agent-sounds-mute'), checked: muted, divider: reply, run: () => soundPrefs.setMuted(agent.id, !muted) }] : []),
-    ...(can ? [{ label: t('close-agent'), divider: sounds || reply, run: () => closeAsk.ask(agent.id, where) }] : []),
+    ...(can ? [{ label: t('close-agent'), icon: 'close' as const, danger: true, divider: sounds || reply, run: () => closeAsk.ask(agent.id, where) }] : []),
   ];
   if (items.length === 0) return null;
   return <Menu label={t('agent-actions', { name: visible(agent.name) })} items={items}><Icon name="more" /></Menu>;

@@ -1467,6 +1467,14 @@ layout-close-group = Buradaki tüm sekmeleri kapat
 layout-close-all = Tümünü kapat
 layout-close-keeps-running = ajanlar çalışmaya devam eder
 layout-reopen = Kapatılan sekmeyi yeniden aç
+# Why a menu row is unavailable (t-3977), said under the row.
+menu-why-narrow = Daha geniş bir pencere gerekir
+menu-why-only-pane = Tek bölme bu
+menu-why-no-other-pane = Başka bölme yok
+menu-why-no-other-tab = Burada başka sekme yok
+menu-why-none-after = Bundan sonra sekme yok
+menu-why-nothing-closed = Henüz kapatılan yok
+menu-why-one-tab = Burada tek sekme var
 layout-tab-menu = Sekme seçenekleri: { $name }
 agent-copy-name = Ajanın adını kopyala
 agent-copy-name-of = { $name } adını kopyala

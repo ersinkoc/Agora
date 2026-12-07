@@ -1502,6 +1502,14 @@ layout-close-group = Close all tabs here
 layout-close-all = Close all
 layout-close-keeps-running = agents keep running
 layout-reopen = Reopen closed tab
+# Why a menu row is unavailable (t-3977), said under the row.
+menu-why-narrow = Needs a wider window
+menu-why-only-pane = This is the only pane
+menu-why-no-other-pane = No other pane
+menu-why-no-other-tab = No other tab here
+menu-why-none-after = No tab after this one
+menu-why-nothing-closed = Nothing closed yet
+menu-why-one-tab = Only one tab here
 layout-tab-menu = Tab options: { $name }
 agent-copy-name = Copy agent name
 agent-copy-name-of = Copy the name of { $name }

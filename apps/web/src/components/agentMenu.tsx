@@ -46,10 +46,10 @@ export function agentMenuItems(a: AgentTileModel, f: AgentMenuFacts): MenuItem[]
   const items: (MenuItem | false | undefined)[] = [
     actions.open && { label: t('agent-menu-open'), run: () => actions.open?.(a.id) },
     actions.openInNewPane && !a.closed && { label: t('agent-menu-open-new-pane'), run: () => actions.openInNewPane?.(a.id) },
-    f.rename && { label: t('agent-rename-short'), hint: 'F2', run: f.rename },
-    f.lastReply && { label: t('last-reply-copy'), divider: true, run: () => lastReplyAsk.ask(a.id) },
+    f.rename && { label: t('agent-rename-short'), icon: 'pencil', hint: 'F2', run: f.rename },
+    f.lastReply && { label: t('last-reply-copy'), icon: 'copy', divider: true, run: () => lastReplyAsk.ask(a.id) },
     restart && { label: t(RESTART_LABEL[restart]), divider: !f.lastReply, run: () => actions.restart?.(a, restart) },
-    f.canClose && !a.closed && { label: t('close-agent'), hint: t('agent-menu-asks-first'), run: () => closeAsk.ask(a.id, f.where) },
+    f.canClose && !a.closed && { label: t('close-agent'), icon: 'close', danger: true, hint: t('agent-menu-asks-first'), run: () => closeAsk.ask(a.id, f.where) },
     actions.showBoard && { label: t('agent-menu-show-board'), divider: true, run: () => actions.showBoard?.() },
     actions.showMachine && !!a.machineId && { label: t('agent-menu-show-machine', { machine: visible(a.machine) }), run: () => actions.showMachine?.(a) },
   ];

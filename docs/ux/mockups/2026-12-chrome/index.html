@@ -115,7 +115,7 @@ const FRAMES = {
       <li>A row is 28 px (44 px on a phone): a 16 px icon column (kept empty when the row has none, so labels line up), the label, then at the right a count, a hint, the shortcut or a submenu chevron.</li>
       <li>The shortcut is the person's own binding from the key registry, never typed into a menu; a row without one shows none.</li>
       <li>A disabled row stays in place and says why in one short line; it is skipped by ↑ ↓ but read by a screen reader.</li>
-      <li>Separators split groups; a heading only where a group needs a name. Danger rows (Delete, Reset, Close) come last in their group, in the danger colour.</li>
+      <li>Separators split groups; a heading only where a group needs a name. Danger rows (Delete, Reset, Close agent) come last in their group, in the danger colour; closing a pane is not one, its agent keeps running.</li>
       <li>Hover: surface-2. Keyboard focus: the accent tint. Pressed: a stronger accent tint. Open trigger: the accent tint and colour. No coloured left bar anywhere.</li>
       <li>It opens in ≤120 ms with a 2 px fade-and-drop, and without motion when reduced motion is asked for.</li>
     </ol></div></div>
@@ -131,7 +131,7 @@ const FRAMES = {
       <span class="tb" title="3 more tabs">+3${I('chev')}</span><span class="grow"></span>
       <span class="seg2"><span class="ib is-open" title="Terminal">${I('term')}</span><span class="ib" title="Conversation">${I('chat')}</span><span class="ib" title="Files">${I('files')}</span><span class="ib" title="Changes">${I('diff')}</span></span>
       <span class="vsep"></span><span class="ib" title="Restart">${I('restart')}</span><span class="ib is-open" title="More">${I('more')}</span></div><div class="term">${TERM}</div>
-      ${menu([mi('history', 'History'), msep, mi('splitRight', 'Split right'), mi('layout', 'Split down'), mi('maximize', 'Maximize'), mi('external', 'Take out of the tabs'), msep, mi('copy', 'Copy agent name'), mi('volume', 'Mute this agent\'s sounds'), msep, mi('history', 'Reopen closed tab', { kbd: 'Ctrl Shift T' }), mi('x', 'Close pane', { kbd: 'Ctrl W', danger: true })], 'top:34px;right:4px;width:270px')}</div>`; },
+      ${menu([mi('history', 'History'), msep, mi('splitRight', 'Split right'), mi('layout', 'Split down'), mi('maximize', 'Maximize'), mi('external', 'Take out of the tabs'), msep, mi('copy', 'Copy agent name'), mi('volume', 'Mute this agent\'s sounds'), msep, mi('history', 'Reopen closed tab', { kbd: 'Ctrl Shift T' }), mi('x', 'Close pane', { kbd: 'Ctrl W' })], 'top:34px;right:4px;width:270px')}</div>`; },
   phoneMenus: () => {
     const sheet = (title, rows) => `<div class="scrimp" style="position:absolute;inset:0"></div><div class="sheet" role="menu"><span class="grab"></span><div class="stitle">${title}</div>${rows.join('')}</div>`;
     const withSheet = (html, s) => html.replace(/<\/div>$/, `${s}</div>`);

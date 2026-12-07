@@ -119,6 +119,18 @@
   /* The row in front (the Agents list, the Files tree, a section list): an accent tint and a bolder label, never a bar on its edge (ADR-0102,
      redesign PR 7). */
   .ide-row[aria-current='true'] { @apply font-semibold text-ink; background: var(--tint-accent); }
+  /* A row of the one menu (t-3977, docs/ux/shell-chrome.md): hover surface-2 (ide-row), the keyboard's row the accent tint with a quiet
+     accent line inside, pressed a stronger tint; a check or icon in the accent colour on the keyboard's row; danger rows in the danger
+     colour; a disabled row muted, its reason under it. */
+  .menu-row:focus-visible { outline: none; background: var(--tint-accent); box-shadow: inset 0 0 0 1px var(--line-accent); }
+  .menu-row:focus-visible [data-menu-icon], .menu-row[aria-checked='true'] [data-menu-icon] { color: var(--accent); }
+  .menu-row:active:not(:disabled) { background: color-mix(in oklab, var(--accent) 24%, var(--surface-1)); }
+  .menu-row [data-menu-icon] { color: var(--text-muted); }
+  .menu-row[data-danger], .menu-row[data-danger] [data-menu-icon] { color: var(--danger); }
+  .menu-row:disabled { @apply text-muted; cursor: default; }
+  .menu-row:disabled:hover { background: transparent; }
+  .menu-row:disabled [data-menu-icon] { opacity: 0.6; }
+  .menu-row__key { @apply rounded-xs border border-line px-1 text-xs font-medium text-muted; font-family: inherit; line-height: 1.25rem; }
   /* An agent in the Agents list is a framed card of two lines (the maintainer, 2026-12-03): a quiet frame, the one in front a tint and a ring. */
   .ide-card { @apply my-0.5 items-start rounded-s border border-line bg-surface-1 px-2 py-1.5; }
   .ide-card:hover { @apply border-line-strong; }

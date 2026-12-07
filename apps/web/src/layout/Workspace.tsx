@@ -145,16 +145,16 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   const others = (p: Pane) => all.filter((o) => o.id !== p.id);
   const places: [Place, string][] = [['start', 'layout-place-before'], ['end', 'layout-place-after'], ['top', 'layout-place-above'], ['bottom', 'layout-place-below'], ['center', 'layout-place-tab']];
   const paneItems = (p: Pane, f: Frame): MenuItem[] => [
-    { label: t('layout-show'), items: showItems(p) },
-    { label: t('layout-split-right'), divider: true, disabled: narrow, run: () => dispatch({ type: 'split', pane: p.id, direction: 'row' }) },
-    { label: t('layout-split-down'), disabled: narrow, run: () => dispatch({ type: 'split', pane: p.id, direction: 'column' }) },
-    ws.zoom ? { label: t('layout-restore'), run: () => dispatch({ type: 'restore' }) } : { label: t('layout-maximize'), disabled: single, run: () => dispatch({ type: 'maximize', pane: p.id }) },
-    { label: t('layout-move-to'), disabled: others(p).length === 0, items: others(p).map((o) => ({ label: label(o), items: places.map(([place, key]) => ({ label: t(key), run: () => dispatch({ type: 'move', pane: p.id, target: o.id, place }) })) })) },
-    { label: t('layout-swap-with'), disabled: others(p).length === 0, items: others(p).map((o) => ({ label: label(o), run: () => dispatch({ type: 'swap', a: p.id, b: o.id }) })) },
-    ...(f.tabs && f.panes.length > 1 && !narrow ? [{ label: t('layout-move-out'), run: () => dispatch({ type: 'detach', pane: p.id }) }] : []),
+    { label: t('layout-show'), icon: 'layout', items: showItems(p) },
+    { label: t('layout-split-right'), icon: 'splitRight', command: 'layout.split-right', divider: true, disabled: narrow, why: t('menu-why-narrow'), run: () => dispatch({ type: 'split', pane: p.id, direction: 'row' }) },
+    { label: t('layout-split-down'), icon: 'splitDown', command: 'layout.split-down', disabled: narrow, why: t('menu-why-narrow'), run: () => dispatch({ type: 'split', pane: p.id, direction: 'column' }) },
+    ws.zoom ? { label: t('layout-restore'), icon: 'restore', run: () => dispatch({ type: 'restore' }) } : { label: t('layout-maximize'), icon: 'maximize', command: 'layout.maximize', disabled: single, why: t('menu-why-only-pane'), run: () => dispatch({ type: 'maximize', pane: p.id }) },
+    { label: t('layout-move-to'), icon: 'move', disabled: others(p).length === 0, why: t('menu-why-no-other-pane'), items: others(p).map((o) => ({ label: label(o), items: places.map(([place, key]) => ({ label: t(key), run: () => dispatch({ type: 'move', pane: p.id, target: o.id, place }) })) })) },
+    { label: t('layout-swap-with'), disabled: others(p).length === 0, why: t('menu-why-no-other-pane'), items: others(p).map((o) => ({ label: label(o), run: () => dispatch({ type: 'swap', a: p.id, b: o.id }) })) },
+    ...(f.tabs && f.panes.length > 1 && !narrow ? [{ label: t('layout-move-out'), icon: 'single' as const, command: 'layout.move-out', run: () => dispatch({ type: 'detach', pane: p.id }) }] : []),
     // A plugin's pane offers the way out by the mouse too: the window again with no plugins and the built-in theme (ADR-0114).
-    ...(panels.get(p.panel)?.plugin ? [{ label: t('safe-mode-open'), divider: true, run: () => location.assign(safeAddress(location.href)) }] : []),
-    { label: t('layout-close-pane'), divider: true, run: () => dispatch({ type: 'close', pane: p.id }) },
+    ...(panels.get(p.panel)?.plugin ? [{ label: t('safe-mode-open'), icon: 'puzzle' as const, divider: true, run: () => location.assign(safeAddress(location.href)) }] : []),
+    { label: t('layout-close-pane'), icon: 'close', command: 'layout.close-pane', divider: true, run: () => dispatch({ type: 'close', pane: p.id }) },
   ];
 
   // t-3729: a tab's and a pane bar's right-click menu. Closing a pane only closes the view: its agent keeps running, and the menu says so
@@ -167,19 +167,19 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const count = (which: CloseMany) => closeTargets(ws.layout, p.id, which).length;
     const keeps = t('layout-close-keeps-running');
     return [
-      { label: t(f.tabs ? 'layout-close-tab' : 'layout-close-pane'), run: () => dispatch({ type: 'close', pane: p.id }) },
+      { label: t(f.tabs ? 'layout-close-tab' : 'layout-close-pane'), icon: 'close', command: 'layout.close-pane', run: () => dispatch({ type: 'close', pane: p.id }) },
       ...(f.tabs ? [
-        { label: t('layout-close-others'), disabled: count('others') === 0, run: () => closeMany(p, 'others') },
-        { label: t('layout-close-after'), disabled: count('after') === 0, run: () => closeMany(p, 'after') },
-        { label: t('layout-close-group'), hint: keeps, run: () => closeMany(p, 'group') },
+        { label: t('layout-close-others'), command: 'tabs.close-others', disabled: count('others') === 0, why: t('menu-why-no-other-tab'), run: () => closeMany(p, 'others') },
+        { label: t('layout-close-after'), command: 'tabs.close-after', disabled: count('after') === 0, why: t('menu-why-none-after'), run: () => closeMany(p, 'after') },
+        { label: t('layout-close-group'), command: 'tabs.close-group', hint: keeps, run: () => closeMany(p, 'group') },
       ] : []),
-      { label: t('layout-close-all'), hint: keeps, disabled: single && p.panel === 'empty', run: () => closeMany(p, 'all') },
-      { label: t('layout-reopen'), disabled: !hasClosed(), run: reopen },
-      { label: t('layout-split-right'), divider: true, disabled: narrow, run: () => dispatch({ type: 'split', pane: p.id, direction: 'row' }) },
-      { label: t('layout-split-down'), disabled: narrow, run: () => dispatch({ type: 'split', pane: p.id, direction: 'column' }) },
-      ...(f.tabs ? [{ label: t('layout-move-out'), disabled: narrow || f.panes.length < 2, run: () => dispatch({ type: 'detach', pane: p.id }) }] : []),
-      ws.zoom ? { label: t('layout-restore'), run: () => dispatch({ type: 'restore' }) } : { label: t('layout-maximize'), disabled: single, run: () => dispatch({ type: 'maximize', pane: p.id }) },
-      ...(a ? [{ label: t('agent-copy-name'), divider: true, run: () => { void navigator.clipboard?.writeText(visibleText(a.name)).catch(() => undefined); } }] : []),
+      { label: t('layout-close-all'), command: 'layout.close-all', hint: keeps, disabled: single && p.panel === 'empty', run: () => closeMany(p, 'all') },
+      { label: t('layout-reopen'), icon: 'history', command: 'layout.reopen', disabled: !hasClosed(), why: t('menu-why-nothing-closed'), run: reopen },
+      { label: t('layout-split-right'), icon: 'splitRight', command: 'layout.split-right', divider: true, disabled: narrow, why: t('menu-why-narrow'), run: () => dispatch({ type: 'split', pane: p.id, direction: 'row' }) },
+      { label: t('layout-split-down'), icon: 'splitDown', command: 'layout.split-down', disabled: narrow, why: t('menu-why-narrow'), run: () => dispatch({ type: 'split', pane: p.id, direction: 'column' }) },
+      ...(f.tabs ? [{ label: t('layout-move-out'), icon: 'single' as const, command: 'layout.move-out', disabled: narrow || f.panes.length < 2, why: t(narrow ? 'menu-why-narrow' : 'menu-why-one-tab'), run: () => dispatch({ type: 'detach', pane: p.id }) }] : []),
+      ws.zoom ? { label: t('layout-restore'), icon: 'restore', run: () => dispatch({ type: 'restore' }) } : { label: t('layout-maximize'), icon: 'maximize', command: 'layout.maximize', disabled: single, why: t('menu-why-only-pane'), run: () => dispatch({ type: 'maximize', pane: p.id }) },
+      ...(a ? [{ label: t('agent-copy-name'), icon: 'copy' as const, command: 'agent.copy-name', divider: true, run: () => { void navigator.clipboard?.writeText(visibleText(a.name)).catch(() => undefined); } }] : []),
     ];
   };
   const tabMenu = (p: Pane, f: Frame) => contextMenu(t('layout-tab-menu', { name: label(p) }), () => tabItems(p, f));

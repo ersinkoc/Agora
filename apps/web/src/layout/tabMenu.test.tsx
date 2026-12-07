@@ -76,6 +76,17 @@ describe('a tab\'s right-click menu', () => {
     rightClick(tab('p3'));
     expect(item('Close tabs to the right').disabled).toBe(true);
   });
+  it('draws the one menu\'s rows (t-3977): icons, the keys the person has now, and why a row is unavailable', () => {
+    draw();
+    rightClick(tab('p3'));
+    expect(item('Close tab').querySelector('[data-menu-icon] svg')).not.toBeNull();
+    expect(item('Close tab').querySelector('kbd')?.textContent).toMatch(/W$/);
+    expect(item('Reopen closed tab').querySelector('kbd')?.textContent).toMatch(/T$/);
+    expect(item('Reopen closed tab').textContent).toContain('Nothing closed yet');
+    expect(item('Close tabs to the right').textContent).toContain('No tab after this one');
+    // A row that can be chosen says no reason.
+    expect(item('Split right').textContent).not.toContain('Needs a wider window');
+  });
   it('Close other tabs closes the rest of the group in one step and keeps the tab; Reopen brings the newest back', () => {
     const dispatched = draw();
     rightClick(tab('p1'));

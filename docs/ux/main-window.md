@@ -53,6 +53,13 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   agent (the project is the chosen agent's own, else the project the list is narrowed to; it narrows the list again, and Agents alone
   shows every project), Machines › the machine, Usage › the plan or the project, Board › the project, Team chat › the agent, Settings ›
   the section. When the bar is short the middle parts shorten first, and the item keeps at least a few letters.
+- **Menus** (one component, `layout/Menu.tsx`; [shell-chrome.md](shell-chrome.md#the-one-menu), t-3977): a row may have an icon in a
+  first column that the list keeps for every row once one has it, the key the person has now for its command at the right (from
+  Settings › Keyboard; none when it has none), a short reason under a disabled row (also its description), the danger colour (Delete,
+  Reset, Close agent; closing a pane or a tab is not, its agent keeps running) and a heading above a group. The pane, tab and agent menus
+  use them. A chosen option has a check. Hover is `surface-2`, the keyboard's row the accent tint with a
+  quiet accent line, pressed a stronger tint. Arrows, Home, End, Esc and submenus as before; a letter typed goes to the next row starting
+  with it.
 - **Status bar:** live facts only, each opening its place: "2 of 3 machines online" → Machines; while a plan is at 80 % or more, the
   fullest one named with its percentage and when that window resets ("team-max 84 % · resets 12:08", "+1" for each other plan near its
   limit; its tooltip names the window) → Usage with that plan chosen (t-3845); then a failed forget, public reach, plugins and safe mode.

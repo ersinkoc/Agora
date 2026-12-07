@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { t } from '../i18n';
 import { visible } from '../net/view';
 import { placeMenu } from './placement';
-import { Icon } from '../components/Icon';
+import { Icon, type IconName } from '../components/Icon';
+import { ariaKey, shownKey, useKeymap } from '../keys/view';
 
 export interface MenuItem {
   label: string;
@@ -15,6 +16,22 @@ export interface MenuItem {
   lead?: ReactNode; // a mark before the label (a state)
   hint?: string; // quiet words after the label (the state, in words)
   tile?: ReactNode; // drawn as a tile in a grid with the neighbouring tiles (a picture; the label is its name for tooltip and screen readers)
+  // The one menu (t-3977, docs/ux/shell-chrome.md): all optional, so a menu that sets none of them looks as before.
+  icon?: IconName; // in a first column, which every row of the list keeps (empty when a row has none) once one row has an icon or a check
+  command?: string; // a key-registry id: the key the person has for it now is shown at the right (none when it has none)
+  why?: string; // on a disabled row: one short line under the label saying why, also its description
+  danger?: boolean; // Delete, Reset, Close: the danger colour, last in its group
+  heading?: string; // a muted heading above this row, naming the group it starts
+}
+
+// The next enabled row, after `from` and round again, whose label starts with `letter` (typed in a menu, as in a native one).
+export function nextByLetter(labels: readonly string[], from: number, letter: string): number {
+  const want = letter.toLocaleLowerCase();
+  for (let step = 1; step <= labels.length; step++) {
+    const i = (from + step) % labels.length;
+    if ((labels[i] ?? '').trimStart().toLocaleLowerCase().startsWith(want)) return i;
+  }
+  return -1;
 }
 
 const TILE_COLUMNS = 3;
@@ -38,6 +55,10 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
   const [hint, setHint] = useState<string | undefined>(); // the name of the tile the pointer or focus is on
   const list = useRef<HTMLDivElement>(null);
   const page = trail.length ? (trail[trail.length - 1]?.items ?? []) : root;
+  const keymap = useKeymap();
+  const ids = useId();
+  // The icon column, for the whole list once one row needs it, so the labels line up.
+  const iconColumn = page.some((x) => !x.tile && (x.icon || x.checked !== undefined));
   // Placed by the room there is: below the anchor when it fits, above when that has more room, clamped to the visible viewport (above
   // a software keyboard too), with its own scroll when it is taller than the room. In a portal, so no ancestor's overflow clips it.
   const place = useCallback(() => {
@@ -110,6 +131,10 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     else if (e.key === back && trail.length) { e.preventDefault(); setTrail((cur) => cur.slice(0, -1)); }
     else if (e.key === (rtl ? 'ArrowLeft' : 'ArrowRight')) { const item = page[Number((document.activeElement as HTMLElement)?.dataset.index)]; if (item?.items) { e.preventDefault(); choose(item); } }
     else if (e.key === 'Tab') close(false);
+    else if (e.key.length === 1 && e.key.trim() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const i = nextByLetter(all.map((x) => x.dataset.label ?? ''), at, e.key);
+      if (i >= 0) { e.preventDefault(); all[i]?.focus(); }
+    }
   };
 
   return createPortal(
@@ -140,15 +165,24 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
         )
       ) : (
         <div key={`${i}-${item.label}`} className={item.divider ? 'mt-1 border-t border-line pt-1' : ''}>
+          {item.heading && <div data-menu-heading role="presentation" className="px-2 pb-0.5 pt-1.5 text-xs font-semibold text-muted">{visible(item.heading)}</div>}
           <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} aria-haspopup={item.items ? 'menu' : undefined}
-            data-index={i} disabled={item.disabled} className="ide-row justify-between disabled:opacity-40" onClick={() => choose(item)}>
+            aria-keyshortcuts={item.command ? ariaKey(keymap, item.command) : undefined} aria-describedby={item.disabled && item.why ? `${ids}-${i}-why` : undefined}
+            data-index={i} data-label={visible(item.label)} data-danger={item.danger || undefined} disabled={item.disabled}
+            className="ide-row menu-row justify-between" onClick={() => choose(item)}>
             <span className="flex min-w-0 items-center gap-2">
-              {item.checked !== undefined && <span aria-hidden className={`size-1.5 flex-none rounded-full ${item.checked ? 'bg-accent' : ''}`} />}
+              {iconColumn && <span data-menu-icon aria-hidden className="grid size-4 flex-none place-items-center">{item.checked ? <Icon name="check" /> : item.icon && <Icon name={item.icon} />}</span>}
               {item.lead}
-              <span className="truncate">{visible(item.label)}</span>
+              <span className="min-w-0">
+                <span className="block truncate">{visible(item.label)}</span>
+                {item.disabled && item.why && <span id={`${ids}-${i}-why`} className="block text-xs text-muted">{visible(item.why)}</span>}
+              </span>
             </span>
-            {item.hint && <span className="flex-none text-xs text-muted">{visible(item.hint)}</span>}
-            {item.items && <Icon name="chevron" className="size-3 rtl:rotate-180" />}
+            {(item.hint || item.command || item.items) && <span className="flex flex-none items-center gap-1.5">
+              {item.hint && <span className="text-xs text-muted">{visible(item.hint)}</span>}
+              {item.command && shownKey(keymap, item.command) && <kbd className="menu-row__key">{shownKey(keymap, item.command)}</kbd>}
+              {item.items && <Icon name="chevron" className="size-3 rtl:rotate-180" />}
+            </span>}
           </button>
         </div>
       ))}
