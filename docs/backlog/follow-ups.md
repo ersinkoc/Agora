@@ -416,8 +416,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     after a restart, and the restore card would offer to sign it with one press (Extend likewise for a listed grant). The words show
     its reach ("All on box2"), so it is not silent. Stronger: offer only what this device itself signed, recorded locally when it
     signs (scope, commands, end).
-  - The node types a terminal's keys in order, but the window may get the answers out of order (a, c, b). This is benign: the hold
-    sends everything at once after the OK, and `scripts/e2e-terminal-typing-grant.mjs` checks the order the program read.
 
 ## Windows (**win**)
 

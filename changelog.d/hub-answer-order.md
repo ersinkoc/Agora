@@ -1,0 +1,1 @@
+- When several answers to a window's commands are ready at once, the hub now sends them in the order the commands came, so a terminal's typed keys are confirmed in order.

@@ -2714,7 +2714,8 @@ mod audit_cleanup_tests {
             github_prepare: None,
             rollup: None,
         };
-        // answer_ready uses swap_remove: a completed first request moves the newest one in front of an older pending request.
+        // The newer request listed in front of an older pending one (as answer_ready's swap_remove once left them, and as a held answer
+        // with a later deadline can still be).
         let inflight = vec![
             pending(newer_id, newer_reply, now + Duration::from_secs(1)),
             pending(older_id, older_reply, older_deadline),
@@ -2734,6 +2735,72 @@ mod audit_cleanup_tests {
         assert_eq!(audit.outcome(newer_id).as_deref(), Some("ok"));
         assert_eq!(audit.outcome(older_id).as_deref(), Some("node.timeout"));
         Ok(())
+    }
+
+    /// Answers that are ready together leave in the order their commands came (agent-188's e2e saw a burst of `terminal.input`
+    /// answers reach the window as a, c, b: a ready answer was taken out with `swap_remove`, which moved the newest in front).
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    #[tokio::test]
+    async fn answers_ready_together_leave_in_the_order_their_commands_came() {
+        let hub = Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
+        let ids = ["a", "b", "c", "d", "e"];
+        let mut inflight = Vec::new();
+        for id in ids {
+            let (send, reply) = tokio::sync::oneshot::channel();
+            assert!(send
+                .send(v1::CommandResponse {
+                    request_id: String::new(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk::default())),
+                })
+                .is_ok());
+            inflight.push(Inflight {
+                client_request_id: id.into(),
+                node: "n".into(),
+                relay: None,
+                audit: None,
+                fresh_command: false,
+                approval_decision: None,
+                reply,
+                answered: None,
+                deadline: tokio::time::Instant::now() + Duration::from_secs(5),
+                confined: None,
+                dispatch_ref: None,
+                starter: None,
+                quota_word: None,
+                github_prepare: None,
+                rollup: None,
+            });
+        }
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let accepting = tokio::spawn(async move {
+            agora_protocol::ws::accept_with_token(server)
+                .await
+                .unwrap()
+                .0
+        });
+        let mut window = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        let mut conn = accepting.await.unwrap();
+        let access = || None;
+        answer_ready(&mut conn, &mut inflight, &hub, None, &access)
+            .await
+            .unwrap();
+        assert!(inflight.is_empty());
+        let mut got = Vec::new();
+        for _ in ids {
+            let f = tokio::time::timeout(Duration::from_secs(2), window.recv())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            got.push(
+                v1::CommandResponse::decode(f.payload.as_slice())
+                    .unwrap()
+                    .request_id,
+            );
+        }
+        assert_eq!(got, ids);
     }
 }
 

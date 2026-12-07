@@ -1698,12 +1698,11 @@ fn a_clients_terminal_is_relayed_through_the_hub_with_input_and_close() {
                 out.extend_from_slice(&fr.payload);
             }
         }
-        // Keystrokes arrive as one command each; the node must run them in the order they were sent, or typing scrambles.
+        // Keystrokes arrive as one command each; the node must run them in the order they were sent, or typing scrambles. Their
+        // answers reach the client in that order too (agent-188 saw a, c, b: the hub took ready answers out with `swap_remove`).
         out.clear();
-        for (i, b) in b"echo ordered-0123456789abcdefghijklmnopqrstuv\n"
-            .iter()
-            .enumerate()
-        {
+        let typed = b"echo ordered-0123456789abcdefghijklmnopqrstuv\n";
+        for (i, b) in typed.iter().enumerate() {
             client
                 .send(&routed(
                     &format!("k{i}"),
@@ -1715,12 +1714,30 @@ fn a_clients_terminal_is_relayed_through_the_hub_with_input_and_close() {
                 .await
                 .unwrap();
         }
-        while !String::from_utf8_lossy(&out).contains("ordered-0123456789abcdefghijklmnopqrstuv") {
+        let mut answered = Vec::new();
+        while !String::from_utf8_lossy(&out).contains("ordered-0123456789abcdefghijklmnopqrstuv")
+            || answered.len() < typed.len()
+        {
             let fr = next_frame(&mut client).await;
             if fr.stream_id == 5 && fr.kind == 0 {
                 out.extend_from_slice(&fr.payload);
+            } else if (fr.stream_id, fr.kind) == (STREAM_COMMANDS, 1) {
+                let r = v1::CommandResponse::decode(fr.payload.as_slice()).unwrap();
+                assert!(
+                    matches!(r.result, Some(command_response::Result::Ok(_))),
+                    "{r:?}"
+                );
+                // The first input's answer ("in") may still be on its way.
+                if r.request_id.starts_with('k') {
+                    answered.push(r.request_id);
+                }
             }
         }
+        let sent: Vec<String> = (0..typed.len()).map(|i| format!("k{i}")).collect();
+        assert_eq!(
+            answered, sent,
+            "answers in the order the keystrokes were sent"
+        );
         // Closing the stream tells the node to stop writing on it.
         client.send(&f(5, STREAM_CLOSE, Vec::new())).await.unwrap();
     });
