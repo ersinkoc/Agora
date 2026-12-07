@@ -1,1 +1,0 @@
-- In a typing grant's last 5 minutes its chip offers Extend: one press, without leaving the terminal, allows typing there again for your last chosen length. The chip also catches up after the window reconnects or a machine restarts (t-3816).

@@ -1,1 +1,0 @@
-- The typing OK bar lets you choose how long it holds (15 minutes to 8 hours) and whether it covers this agent, every agent in its project or every agent on its machine; a wider choice can include sending messages to agents without a terminal. The sentence under the choices says exactly what you allow, and your last choice is the next default on this device (t-3728).

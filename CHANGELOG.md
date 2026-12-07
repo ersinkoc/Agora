@@ -6,6 +6,90 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.59
+
+- Update the hub first, then the machines: several changes below need both on this version, and the hub serves the window that
+  offers them. A machine left on 0.3.58 keeps working with this hub; what it lacks stays unoffered or is refused with nothing moved.
+- The hub's database stays at store version 27, as in 0.3.58, so a hub can go back to 0.3.58 without a restore.
+- A new window frame, now the default (set `agora.shell` to `off` in the browser's storage for the old one): an icon bar of places on
+  the left (Home, Needs you, Agents, Board, Team chat, Changes, Usage, Machines, Office, and Settings at the foot) with counts, a
+  second area for the chosen place and the main area beside it. The top bar shows where you are and the search; the status bar shows
+  live facts, each opening its place. Machines lists every machine with what is open on it. A request waiting for you has one home:
+  Home shows the first one and "N more in Needs you", and no card or banner opens over the window. A saved pane with the agents
+  overview is closed, since the overview is the Home place now (ADR-0024 Amendment A, t-3703).
+- Security: the hub, the machines and the desktop app use serde_json 1.0.157, which fixes two published advisories in reading JSON:
+  a crafted value could get past the nesting limit and overflow the stack, and a raw value read from a map could hold more than one
+  JSON value (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
+- Team chat shows a post to a channel once, as "to #channel", also when the agents it reached are on other machines: their machines'
+  copies no longer make one row per recipient, each starting with "[#channel]".
+- A board card's right-click menu has **Move to**: it lists the columns the card can go to with an action you already have there,
+  and runs that action with its usual question. Doing gives the task to an agent; Backlog takes a held task back, or returns its
+  review; Done accepts its review, after the report is read on the card (t-3918).
+- On a phone, a working agent without a task also says in one line what it is doing, on its row and at the top of its page
+  (ADR-0161).
+- An agent pane whose header chip is wider than the room it has no longer stops the window: the chip went into "+N" and came back
+  forever (React error #185). A long agent list in the new window frame no longer scrolls the whole page (t-3703).
+- `agora doctor` names a policy key that looks like a misspelled `signed_commands` (`signed_command`, `Signed_Commands`,
+  `signed-commands`): as written it makes no command need a signature (agora-ac's N2 on the unreadable-policy step).
+- A machine that opted in to detection-rule updates (`manifests.updates = on`) now gets the newest signed detection-rule list from
+  its hub, checked once a day, without a new program: the hub offers the list that `agora hub releases add` kept, and the machine
+  checks it under its own release key as before (ADR-0117).
+- The window shell's Board list says what its numbers count: the tasks not done and, after a blue dot, those being worked on, with the
+  words in the tooltip; All projects shows the totals (t-3845).
+- The window shell's Team chat list draws each agent's avatar from its kind, also where only the agent's name says it, instead of a
+  "?" (t-3845).
+- The window shell's status bar names the plan nearest its limit, with its percentage and when it resets ("team-max 84 % · resets
+  12:08", "+1" for each other plan near its limit); a click opens Usage on that plan (t-3845).
+- On Windows, a Git lookup the node gives up on now also stops the helpers Git started (a remote or credential helper, `ssh`),
+  instead of leaving them running (follow-ups, white/agent-85).
+- The terminal's "Needs your OK" bar offers the machine's owner "Never ask on this machine…": the command to run on that machine
+  (`agora node typing free`), how to be asked again (`agora node typing ask`) and how to check it (`agora node typing status`). Asking
+  is turned off only on the machine itself, never from a window (t-3854).
+- The terminal client (`agora tui`) now also says what a working agent without a task is doing ("Editing …/src/main.rs"): under its
+  state in the inspector and the plain list, and in its tab's title (ADR-0161).
+- The window shell's top bar says where you are in full: Agents › the project › the agent, Machines › the machine, Usage › the plan.
+  The project part narrows the agent list to that project, and Agents alone shows every project again (t-3845).
+- A working agent without a task now says in one line what it is doing ("Editing …/src/main.rs", "Running a command") on its Office
+  desk, its rows and the Agents list, from its tool calls and plan steps (ADR-0161).
+- In the macOS desktop app, File → Close Pane (⌘W) closes the pane in focus, a terminal's too, and Reopen Closed Tab (⇧⌘T) opens the
+  last closed tab again; Close Window moves to ⇧⌘W. Settings… (⌘,) opens the Settings place of the new window layout when it is on.
+  The window's own Reduced motion setting now stills the new layout's entrances and badges too, as the system's setting does (t-3844).
+- A task handed on at its holder's checkpoint on the shared board now shows its last hand-on, as on a machine's own board: `agora task
+  checkpoint` names who handed it on, from whom, to whom and when, and the card's details in the window show it at once (ADR-0156,
+  t-3704).
+- A node whose policy file cannot be read, or whose `signed_commands` line has no `=` or a value that is not command names separated by commas, now asks for a grant for every command that changes something, and `agora node typing status` and `agora doctor` say why; `agora node typing` no longer writes through a policy file that is a link, has a second name or belongs to another user.
+- A member can now allow typing into the agents of their own projects from the terminal's bar, and see and end those grants in the agent's pane; allowing typing on a whole machine stays the owner's (t-3777).
+- On macOS and Windows, `agora doctor` no longer leaves an `agora-agent-nonexistent-agora-doctor-…` folder in the system temp folder.
+- When several answers to a window's commands are ready at once, the hub now sends them in the order the commands came, so a terminal's typed keys are confirmed in order.
+- `agora node typing ask|free|status` chooses, at the machine itself, whether typing into its terminal agents through the hub asks for a grant each time or never; the node takes the change within seconds with no restart, and `agora doctor` says which (ADR-0041 Amendment B, A2).
+- When a machine restarts, the typing you had allowed there ends; when it is back, one card offers to allow it again as it was, until the same time as before, with one press (t-3818).
+- The window shell gets its own Settings place: eleven short sections in four groups (This window, Agents, Security,
+  Advanced), one at a time beside the list, with a mark on Devices and trust while another of your devices waits for your approval
+  (t-3703).
+- On macOS and Windows, a confined agent start that the node refuses or that fails no longer leaves the agent's private temp folder
+  (`agora-agent-…`) in the system temp folder. A folder an agent was already using is kept.
+- The window shell gets its own Usage place: every plan with what the tools last reported for each of its windows, the
+  agents on it and where it is signed in, tokens by project and the fullest contexts; a project shows its plans and the plans it may
+  use, chosen with one chip each (t-3703).
+- On a project shared across machines, the project's leader can give an open task to an agent on another machine (`task_give` with
+  `machine/agent_id`), under the owner's permission (the Team tab's **Allow the leader…**, or `agora team grant`). The hub checks the leader's run and the permission, and the
+  receiving machine checks the permission again with the owner's devices it trusts. That machine takes gives from leaders of other
+  machines only when its policy says `team.leader_give = other_machines`, and a machine that asks for signed typing also needs a person's
+  grant for that agent. All machines involved need this version (ADR-0155, t-2128).
+- In a typing grant's last 5 minutes its chip offers Extend: one press, without leaving the terminal, allows typing there again for your last chosen length. The chip also catches up after the window reconnects or a machine restarts (t-3816).
+- While you may type into an agent, its pane shows how long that lasts ("You can type · 52 min", and how far it reaches when it covers a whole project or machine), with End to stop it at once. A member's window no longer offers an Allow the hub would refuse: it says only the owner can allow typing there (t-3728).
+- A machine whose team the hub refused offers it again an hour after the refusal on its own clock, so a hub whose clock runs ahead
+  no longer makes it wait longer (t-3669).
+- The window's icons come from one set (Lucide), drawn the same way everywhere, and an empty list or page shows a small line drawing
+  instead of a lone icon (t-3703).
+- Typing into an agent on a machine that asks for your OK first no longer loses keys: the bar over the agent's terminal says how many keys wait, Allow types them all in order, and Not now (or Esc) drops them. The question no longer covers the whole window (t-3728).
+- The typing OK bar lets you choose how long it holds (15 minutes to 8 hours) and whether it covers this agent, every agent in its project or every agent on its machine; a wider choice can include sending messages to agents without a terminal. The sentence under the choices says exactly what you allow, and your last choice is the next default on this device (t-3728).
+- Right-click menus: a tab's menu closes the other tabs, the tabs to the right, the tabs of that group or all of them in one step
+  (the agents keep running), and Reopen closed tab (also Ctrl+Shift+T) brings the last one back; Ctrl+W closes the pane. An agent's row,
+  its tile on Home and its pane's header share one menu (open, open in a new pane, rename, copy the last reply, resume, close, show on
+  the board, show its machine), and board cards, file rows, Team chat messages and machine cards have their own. Shift+F10, the menu
+  key and a long press open them too; text fields and terminals keep the browser's menu. (t-3729)
+
 ## 0.3.58
 
 - Update the hub first, then the machines: several changes below need both on this version, and the hub serves the window that

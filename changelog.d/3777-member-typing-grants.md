@@ -1,1 +1,0 @@
-- A member can now allow typing into the agents of their own projects from the terminal's bar, and see and end those grants in the agent's pane; allowing typing on a whole machine stays the owner's (t-3777).
