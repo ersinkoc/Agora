@@ -86,6 +86,28 @@ describe('the right-click menu', () => {
     expect(e.defaultPrevented).toBe(false);
     expect(menu()).toBeNull();
   });
+  it('text the person selected keeps the browser\'s own menu; the word a Mac selects on the right press itself does not', () => {
+    act(() => root.render(<Row items={[{ label: 'Open' }]} />));
+    const word = row().firstChild as Text;
+    const select = () => { const r = document.createRange(); r.setStart(word, 0); r.setEnd(word, 3); getSelection()?.removeAllRanges(); getSelection()?.addRange(r); };
+    // Selected before the press: the browser's menu, to copy it.
+    select();
+    fire(row(), 'mousedown', { button: 2 });
+    let e = fire(row(), 'contextmenu', { button: 2, clientX: 5, clientY: 5 });
+    expect(e.defaultPrevented).toBe(false);
+    expect(menu()).toBeNull();
+    // Nothing selected at the press, the word selected by WebKit before the menu event: the window's menu, and the highlight goes.
+    getSelection()?.removeAllRanges();
+    for (const press of [{ button: 2 }, { button: 0, ctrlKey: true }]) {
+      fire(row(), 'mousedown', press);
+      select();
+      e = fire(row(), 'contextmenu', { button: 2, clientX: 5, clientY: 5 });
+      expect(e.defaultPrevented).toBe(true);
+      expect(labels()).toEqual(['Open']);
+      expect(getSelection()?.isCollapsed).toBe(true);
+      act(() => closeContextMenu());
+    }
+  });
   it('a long press on a touch screen opens it, and that press is not also a click', () => {
     vi.useFakeTimers();
     const click = vi.fn();

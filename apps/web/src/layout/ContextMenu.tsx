@@ -1,7 +1,7 @@
 // Right-click menus (t-3729): the window's own menu on a tab, a pane, an agent, a card or a row, opened by a right click, by Shift+F10 or
 // the Menu key on the focused element, and by a long press on a touch screen. Every item is also somewhere else (a ⋯ menu, the
 // palette), so this menu is a shortcut, never the only route. One menu is open at a time, drawn by the one host the window mounts.
-import { useCallback, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { type MenuItem, MenuList } from './Menu';
 
 interface Open { id: number; label: string; items: MenuItem[]; x: number; y: number; opener: HTMLElement | null; at: number }
@@ -33,6 +33,10 @@ export function ContextMenuHost() {
   const x = open?.x ?? 0;
   const y = open?.y ?? 0;
   const anchor = useCallback(() => ({ left: x, right: x, top: y, bottom: y, width: 0, height: 0, x, y, toJSON() {} }) as DOMRect, [x, y]);
+  useEffect(() => {
+    document.addEventListener('mousedown', notePress, true);
+    return () => document.removeEventListener('mousedown', notePress, true);
+  }, []);
   if (!open) return null;
   return (
     <MenuList key={open.id} label={open.label} root={open.items} anchor={anchor} align="start"
@@ -43,12 +47,27 @@ export function ContextMenuHost() {
 // A right click inside these keeps the browser's own menu: a text field's copy and paste, a terminal's own selection, a link's "open in
 // new tab", and text the person selected to copy.
 const NATIVE = 'input, textarea, select, [contenteditable=""], [contenteditable=true], .xterm, a[href]';
+// On macOS, WebKit selects the word under the pointer on a right press, before the menu event comes. That word is not text the person
+// selected, so what counts is the selection as it was when the button went down (a Control-click is the same press on a Mac).
+const PRESS_FRESH_MS = 2000;
+let rightPress: { at: number; selected: boolean } | undefined;
+const pageSelection = () => (typeof window !== 'undefined' ? window.getSelection() : null);
+function notePress(e: MouseEvent) {
+  if (e.button !== 2 && !(e.button === 0 && e.ctrlKey)) return;
+  const sel = pageSelection();
+  rightPress = { at: Date.now(), selected: !!sel && !sel.isCollapsed };
+}
 function wantsNative(e: ReactMouseEvent<HTMLElement>): boolean {
   const target = e.target as Element | null;
   const native = target?.closest?.(NATIVE);
   if (native && native !== e.currentTarget && e.currentTarget.contains(native)) return true;
-  const sel = typeof window !== 'undefined' ? window.getSelection() : null;
-  return !!sel && !sel.isCollapsed && !!sel.anchorNode && e.currentTarget.contains(sel.anchorNode);
+  const sel = pageSelection();
+  if (!sel || sel.isCollapsed || !sel.anchorNode || !e.currentTarget.contains(sel.anchorNode)) return false;
+  if (rightPress && Date.now() - rightPress.at < PRESS_FRESH_MS && !rightPress.selected) {
+    sel.collapseToStart(); // the word WebKit selected goes, so the menu is not drawn over a highlight the person did not make
+    return false;
+  }
+  return true;
 }
 
 // A long press: a finger held still this long opens the menu where it is. A move past a few pixels is a scroll or a drag and cancels it.
