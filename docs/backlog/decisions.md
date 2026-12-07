@@ -19,7 +19,8 @@ Waiting (2026-12-07):
   `NodeSnapshot.typing` (29), capability `node.typing.v1`; the owner's full window gets the reason too, a member who sees the machine
   the mode only. The window only shows it and never changes it or skips asking because of it. Options: yes; a `NodeOnline` field 13
   plus a change event (two places for one fact); or no row (the window keeps slice 1's words, which say what to run but not what the
-  machine is set to). Recommendation: yes, after agora-ac's read. Unblocks the Machines row of Amendment B's A2.
+  machine is set to). agora-ac read it and its three points are written in (0fb6ea3a9). Recommendation: yes. Unblocks the
+  Machines row of Amendment B's A2.
 
 Decided 2026-12-06 (to agent-191, the maintainer: "hepsine evet"): every recommendation of the three items below, as recommended.
 - Automatic hub takeover with three or more machines (ADR-0086 step 5, t-3558,
