@@ -241,6 +241,9 @@ for this amendment.
 1. *One node event, said like `NodeTrustedDevices`.* A new `NodeTyping` event (Event body 129, producer the node, so it carries no node
    id one machine could set for another): `mode` (enum `NodeTypingMode`: `UNSPECIFIED` 0, `ASKS` 1, `FREE` 2, `TEAM` 3, `UNREAD` 4) and
    `reason` (the reason code of `UNREAD`: `policy.unreadable` or `policy.signed_commands_unparseable`; empty for every other mode).
+   `reason` is a stable code from that closed set, never words: the window shows only a code it knows, through its Fluent key, and
+   words any other as the general "cannot be read"; it never puts the string itself on screen, so neither a hostile hub nor a machine
+   can put words in the row.
    The node says it at its start, restates the last one on every resync (as it does the trusted devices, so one lost with the rest is
    not wrong until the next change), and says it again when the mode it applies changes: on the 2 s policy read, after the change has
    taken effect (a change that ungates is said only once it applies, read twice in a row; one that gates at once). It reports what the
@@ -252,12 +255,16 @@ for this amendment.
 4. *Who receives it.* The owner's full window: the event and the snapshot field whole. Any other window that sees the machine (a
    member's or a scoped device's, `Scope::node_visible`: it hosts a granted project): the `mode` only, `reason` cleared, since a
    member's bar needs to know whether it will ask, not why the owner's file cannot be read. No window that does not see the machine
-   gets either.
+   gets either. A scoped device of the owner counts as "not full", as for `NodeOnline.missing_projects` (T120). The clearing is done
+   where that list's is, in `scope::redact_account` beside `Scope::admit` and `Scope::filter_view`, so it covers every way the
+   event reaches a window: the live fan-out, the events a resuming or reconnecting window is sent again from the store, the copies the
+   node restates after each resync, and `NodeSnapshot.typing`. Each of the four paths gets its own test.
 5. *Capability.* The node publishes `node.typing.v1` on its link; the window shows the row only for a machine whose link has it
    (`NodeSnapshot.capabilities`), and slice 1's words for any other (an older node, or one that has not said it yet).
 6. *The window only shows it.* The row reads "Typing: asks each time", "never asks", "asks: a device here is limited to projects" or
    "asks for everything: the machine's policy cannot be read", with the command to run on that machine (`agora node typing free`,
-   `ask`, `status`) to change or check it. The window never changes the mode, never skips asking because a report says "never asks",
+   `ask`, `status`) to change or check it. For a machine that is offline the row shows the last report as last known, with the time
+   it was said, never as the machine's state now. The window never changes the mode, never skips asking because a report says "never asks",
    and still learns that a grant is needed only from the node's `approval.grant_required` refusal.
 
 **Field numbers, checked free on main at fda4366a4.** Event body: the highest taken is 127 (`TaskCheckpointChanged`); 128 is named
@@ -270,8 +277,10 @@ names either message. The numbers are checked again on the tree the schema step 
   mode is changed only by the owner's hand on the machine (Amendment B, A2), and no routed command reads or writes it.
 - *A compromised hub lies about it.* It can drop the report, hold an old one or forge one for the windows it serves. The worst is a
   row that says "asks each time" on a machine whose owner freed it, or the reverse; the window's behaviour does not follow the row
-  (decision 6), so a forged "never asks" skips no grant and a forged "asks" blocks nothing the node lets through. A hub that can type
-  into a freed machine could already do so before this amendment. The machine's own `agora node typing status` and `agora doctor` stay
+  (decision 6), so a forged "never asks" skips no grant and a forged "asks" blocks nothing the node lets through. A forged "asks" can
+  lead the person to sign a typing grant they do not need; that widens nothing, since on a machine that takes typing unsigned a grant
+  adds no reach, and the grant is the same 8-hour, memory-only one the bar asks for today. A hub that can type into a freed machine
+  could already do so before this amendment. The machine's own `agora node typing status` and `agora doctor` stay
   the authority, and the row's words say "this machine reports".
 - *Another machine lies about it.* The event has no node id: the hub records it under the link's own node, so a machine reports only
   itself.
@@ -279,9 +288,14 @@ names either message. The numbers are checked again on the tree the schema step 
   it always reads `TEAM`, since such a node keeps typing gated whatever the line says; elsewhere a member whose typing passes without
   a grant learns the same at the first key today. The reason code, which describes the owner's policy file, is the owner's alone.
 - *T55.* No change: nothing here is signed by any device key.
+- *Event-store volume.* Each change and each resync's restatement is one stored row. Changes are bounded by the node's 2 s policy read
+  (4 s for one that ungates, read twice), and the policy file is a protected path an agent cannot write, so it cannot be used to
+  flood the store.
 
 **Cost.** Schema: the message, enum, Event body 129, `NodeSnapshot` 29, the capability, golden fixtures. Node: say it at start and
 resync, and on a change of the applied mode from the policy read it already does. Hub: keep the latest per node, the snapshot field,
-`Scope` clearing `reason` for every window but the owner's full one. Window: the Machines row and the typing bar's sheet read it.
+`redact_account` clearing `reason` for every window but the owner's full one on all four paths of decision 4. Window: the Machines row and the typing bar's sheet read it.
 Tests: the node says each mode and a change once; the hub keeps and restates it, records it under the link's node, and a member's
-window gets the mode without the reason; the window's row follows the snapshot and its asking does not.
+window gets the mode without the reason on the live fan-out, a replay from the store, a resync's restatement and the snapshot; the
+window's row follows the snapshot, words an unknown reason code generally, marks an offline machine's report as last known, and its
+asking does not follow the row.
