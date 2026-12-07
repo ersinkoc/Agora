@@ -142,6 +142,7 @@
 .shell-dot--working { background: var(--state-working); box-shadow: none; }
 .shell-status__warn { min-width: 0; }
 .shell-status__more { flex: none; font-variant-numeric: tabular-nums; }
+.shell-status__work { min-width: 0; }
 .shell-count--plain { color: var(--text); background: var(--surface-2); }
 
 /* Motion (tokens.css, t-3703): the place's areas come in when the place changes, a count that changes pops once, a new request in Needs you

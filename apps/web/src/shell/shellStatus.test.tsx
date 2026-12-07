@@ -5,7 +5,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
+import { resetInstalls, startInstall } from '../net/installing';
 import { demoAgents, demoApprovals, demoMachines } from '../fixtures';
 import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
@@ -20,7 +21,7 @@ import type { Place, PlaceId } from './place';
 let host: HTMLElement;
 let root: Root;
 beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
-afterEach(() => { act(() => root.unmount()); host.remove(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); resetInstalls(); });
 
 const fleet: AgentTileModel[] = [
   ...demoAgents.slice(0, 3).map((a) => ({ ...a, state: 'working' as const, closed: false })),
@@ -67,5 +68,19 @@ describe('the status bar\'s live facts (t-3977)', () => {
     expect(bar.querySelectorAll('button').length).toBeGreaterThan(0); // the machines stay
     const again = draw(1, 0);
     expect(again.fact(/^1 agent needs you$/)?.className).toContain('shell-status__needs');
+  });
+
+  it('puts the work in progress with the live facts at the left, before the places\' own facts (t-3845 2b)', () => {
+    startInstall({ node: 'laptop', installId: 'i1', name: 'Claude Code', startedMs: 0 });
+    const { bar } = draw(0, 8);
+    const text = t('shell-work-install', { name: 'Claude Code', machine: 'Laptop' });
+    const work = [...bar.querySelectorAll('button')].find((b) => b.textContent === text);
+    const gap = bar.querySelector('.shell-status__gap');
+    expect(work).toBeDefined();
+    expect(gap).not.toBeNull();
+    // After the unread fact, before the gap that pushes the places' facts to the right.
+    const unread = [...bar.querySelectorAll('button')].find((b) => b.textContent === '8 unread') as HTMLElement;
+    expect(unread.compareDocumentPosition(work as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((work as HTMLElement).compareDocumentPosition(gap as Element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

@@ -10,6 +10,7 @@ import { SideFold } from './sideHead';
 import { Resizer } from '../components/Resizer';
 import { inDesktopApp } from '../net/desktopNotify';
 import { IS_MAC } from '../keys/strokes';
+import { WorkStatus } from './WorkStatus';
 import './shell.css';
 
 // `start`, `search`, `end`: the header's mark (before where you are), its search field (centred in the window) and what follows it at
@@ -93,6 +94,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
         {working > 0 && <button type="button" aria-label={t('shell-status-working-name', { count: working })} onClick={() => props.nav.go('agents')}><span aria-hidden className="shell-dot shell-dot--working" />{t('shell-status-working', { count: working })}</button>}
         {needs > 0 && <button type="button" className="shell-status__needs" aria-label={t('shell-status-needs-name', { count: needs })} onClick={() => props.nav.go('needs')}><Icon name="bell" className="size-3.5" />{t('shell-status-needs', { count: needs })}</button>}
         {unread > 0 && <button type="button" aria-label={t('shell-status-unread-name', { count: unread })} onClick={() => props.nav.go('chat')}><Icon name="chat" className="size-3.5" />{t('shell-status-unread', { count: unread })}</button>}
+        <WorkStatus state={props.state} nav={props.nav} />
         <span className="shell-status__gap" aria-hidden />
         {places.map((p) => p.Status && <p.Status key={p.id} {...props} />)}
         {status}

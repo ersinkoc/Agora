@@ -31,6 +31,7 @@ import type { TerminalSource } from './terminal/source';
 import { signDirectory, signWorkspacesClean, type DirectoryInfo, type DirectoryListing } from './net/directory';
 import { outcomesOf, workspacesOf } from './net/workspaces';
 import { packagesOf, planOf, signInstall } from './net/agentInstall';
+import { settleInstalls, startInstall } from './net/installing';
 import type { InstallActions } from './components/AgentInstall';
 import type { WorkspaceActions } from './components/WorkspaceCleanup';
 import { StartAgent, readyName, type KindChoice } from './components/StartAgent';
@@ -343,9 +344,14 @@ export function App() {
       const ok = await api.command(node, { agentInstall: { name: plan.action.name, version, actionHash: plan.hash, authorization } });
       const id = ok.agentInstallStarted?.installId ?? '';
       if (!id) throw { code: 'protocol.capability_missing' };
+      // t-3845: the shell's status bar says it is installing until the machine's finished event for it.
+      startInstall({ node, installId: id, name: plan.action.display || plan.action.name, startedMs: Date.now() });
       return id;
     },
   } : undefined), [api, device]);
+  // t-3845: an install the machine says is finished leaves the status bar.
+  const finishedInstalls = live?.installsFinished;
+  useEffect(() => { if (finishedInstalls) settleInstalls(finishedInstalls); }, [finishedInstalls]);
   // The ordinary start command (ADR-0052, ADR-0059, ADR-0066), signed by this device: the new agent's id on its machine, or the refusal's
   // locale key. "Start an agent" and "Start a new agent for this task" (ADR-0095 step 3) both start through this and nothing else.
   const launchAgent = useCallback(async (node: string, info: DirectoryInfo, kind: string, separateWorktree: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][]; account?: string; session?: string }): Promise<{ agentId: string } | { failure: string }> => {
