@@ -4,7 +4,7 @@
 // starting with it. All of it optional, so a menu that sets none of these looks as before.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import { EMPTY_FILE } from '../keys/file';
 import { keyStore } from '../keys/store';
@@ -26,6 +26,7 @@ afterEach(() => {
   host.remove();
   keyStore.set(EMPTY_FILE);
   window.localStorage.clear();
+  vi.unstubAllGlobals();
 });
 
 const open = (items: MenuItem[]) => {
@@ -101,5 +102,25 @@ describe('the one menu\'s rows (t-3977)', () => {
     expect(document.activeElement).toBe(row(menu, 'Reset'));
     key(document.activeElement as Element, 'x');
     expect(document.activeElement).toBe(row(menu, 'Reset'));
+  });
+  it('is a sheet from the bottom on a phone, with its title, a dimmed screen behind that closes it, and the same rows', () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('699px'), media: q, addEventListener() {}, removeEventListener() {} }));
+    const menu = open([{ label: 'Rename', icon: 'pencil' }, { label: 'Close agent', icon: 'close', danger: true, divider: true }]);
+    expect(menu.hasAttribute('data-menu-sheet')).toBe(true);
+    expect(menu.querySelector('[data-menu-sheet-title]')?.textContent).toBe('Things');
+    expect(menu.style.top).toBe('');
+    expect(row(menu, 'Close agent').hasAttribute('data-danger')).toBe(true);
+    const scrim = document.body.querySelector<HTMLElement>('[data-menu-scrim]');
+    expect(scrim).not.toBeNull();
+    act(() => { scrim?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
+    expect(document.body.querySelector('[role=menu]')).toBeNull();
+    expect(document.body.querySelector('[data-menu-scrim]')).toBeNull();
+  });
+
+  it('stays a list beside its button on a wider window', () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }));
+    const menu = open([{ label: 'Rename' }]);
+    expect(menu.hasAttribute('data-menu-sheet')).toBe(false);
+    expect(document.body.querySelector('[data-menu-scrim]')).toBeNull();
   });
 });

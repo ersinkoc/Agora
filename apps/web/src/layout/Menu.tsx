@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { t } from '../i18n';
 import { visible } from '../net/view';
 import { placeMenu } from './placement';
 import { Icon, type IconName } from '../components/Icon';
 import { ariaKey, shownKey, useKeymap } from '../keys/view';
+import { PHONE_QUERY } from '../phone/nav';
 
 export interface MenuItem {
   label: string;
@@ -36,6 +37,10 @@ export function nextByLetter(labels: readonly string[], from: number, letter: st
 
 const TILE_COLUMNS = 3;
 
+// On a phone every menu is a sheet from the bottom (t-3977, docs/ux/shell-chrome.md "Phone"): the same rows, 44 px high.
+const subscribeSheet = (cb: () => void) => { const m = typeof window !== 'undefined' ? window.matchMedia?.(PHONE_QUERY) : undefined; m?.addEventListener?.('change', cb); return () => m?.removeEventListener?.('change', cb); };
+const isSheet = () => typeof window !== 'undefined' && !!window.matchMedia?.(PHONE_QUERY)?.matches;
+
 // The tiles that follow one another from `from`.
 const run = (items: MenuItem[], from: number): MenuItem[] => {
   const out: MenuItem[] = [];
@@ -56,6 +61,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
   const list = useRef<HTMLDivElement>(null);
   const page = trail.length ? (trail[trail.length - 1]?.items ?? []) : root;
   const keymap = useKeymap();
+  const sheet = useSyncExternalStore(subscribeSheet, isSheet, () => false);
   const ids = useId();
   // The icon column, for the whole list once one row needs it, so the labels line up.
   const iconColumn = page.some((x) => !x.tile && (x.icon || x.checked !== undefined));
@@ -64,7 +70,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
   const place = useCallback(() => {
     const el = list.current;
     const r = anchor();
-    if (!el || !r) return;
+    if (!el || !r || sheet) return; // a sheet sits at the bottom by its style
     const vv = window.visualViewport;
     const view = vv ? { left: vv.offsetLeft, top: vv.offsetTop, right: vv.offsetLeft + vv.width, bottom: vv.offsetTop + vv.height } : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
     el.style.maxHeight = 'none';
@@ -73,7 +79,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     el.style.left = `${p.left}px`;
     el.style.top = `${p.top}px`;
     el.style.maxHeight = `${Math.min(p.maxHeight, 384)}px`;
-  }, [align, anchor]);
+  }, [align, anchor, sheet]);
   const close = (refocus = true) => { setTrail([]); setHint(undefined); onClose(refocus); };
 
   useEffect(() => {
@@ -87,6 +93,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     const again = (e?: Event) => {
       if (e?.target instanceof Node && list.current?.contains(e.target)) return;
       const r = anchor();
+      if (sheet) return; // a sheet stays where it is
       if (!r || r.bottom < 0 || r.top > window.innerHeight) { close(false); return; } // the anchor scrolled out of sight or went away
       place();
     };
@@ -96,7 +103,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     vv?.addEventListener('resize', again);
     vv?.addEventListener('scroll', again);
     return () => { window.removeEventListener('resize', again); document.removeEventListener('scroll', again, true); vv?.removeEventListener('resize', again); vv?.removeEventListener('scroll', again); };
-  }, [place]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [place, sheet]); // eslint-disable-line react-hooks/exhaustive-deps
   // The first item takes focus whenever a list opens.
   useEffect(() => { list.current?.querySelector<HTMLElement>('[role^=menuitem]:not([disabled])')?.focus({ preventScroll: true }); }, [trail]);
 
@@ -137,10 +144,14 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     }
   };
 
-  return createPortal(
-    <div ref={list} role="menu" aria-label={visible((trail.length ? trail[trail.length - 1]?.label : label) ?? '')} onKeyDown={onKey}
-      style={{ position: 'fixed', left: 0, top: 0 }}
-      className="z-50 grid min-w-56 max-w-[min(20rem,calc(100vw-1rem))] gap-px overflow-y-auto overscroll-contain rounded-s border border-line bg-surface-1 p-1 text-[0.8125rem] text-ink shadow-card">
+  const title = visible((trail.length ? trail[trail.length - 1]?.label : label) ?? '');
+  return createPortal(<>
+    {/* A sheet's dimmed screen: a press on it is outside the list, so it closes the menu as any press outside does. */}
+    {sheet && <div data-menu-scrim aria-hidden className="menu-scrim" />}
+    <div ref={list} role="menu" aria-label={title} onKeyDown={onKey} data-menu-sheet={sheet || undefined}
+      style={sheet ? undefined : { position: 'fixed', left: 0, top: 0 }}
+      className={sheet ? 'menu-sheet' : 'z-50 grid min-w-56 max-w-[min(20rem,calc(100vw-1rem))] gap-px overflow-y-auto overscroll-contain rounded-s border border-line bg-surface-1 p-1 text-[0.8125rem] text-ink shadow-card'}>
+      {sheet && <><span aria-hidden className="menu-sheet__grab" /><p data-menu-sheet-title aria-hidden className="menu-sheet__title">{title}</p></>}
       {trail.length > 0 && (
         <button type="button" role="menuitem" className="ide-row gap-1.5 text-muted" onClick={() => setTrail((cur) => cur.slice(0, -1))}>
           <Icon name="chevron" className="size-3 rotate-180 rtl:rotate-0" />{t('layout-menu-back')}
@@ -186,7 +197,8 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
           </button>
         </div>
       ))}
-    </div>,
+    </div>
+  </>,
     document.body,
   );
 }

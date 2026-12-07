@@ -130,6 +130,17 @@
   .menu-row:disabled { @apply text-muted; cursor: default; }
   .menu-row:disabled:hover { background: transparent; }
   .menu-row:disabled [data-menu-icon] { opacity: 0.6; }
+  /* A phone's menu (t-3977): the same list as a sheet from the bottom over a dimmed screen, no shortcuts. */
+  .menu-scrim { position: fixed; inset: 0; z-index: 49; background: color-mix(in oklab, var(--surface-0) 55%, transparent); }
+  .menu-sheet { @apply grid gap-px overflow-y-auto overscroll-contain border-t border-line bg-surface-1 text-ink shadow-card; position: fixed; inset: auto 0 0 0;
+    z-index: 50; max-height: 70dvh; padding: var(--space-2) var(--space-2) calc(var(--space-4) + env(safe-area-inset-bottom)); border-radius: var(--radius-l) var(--radius-l) 0 0;
+    font-size: var(--text-14); }
+  .menu-sheet__grab { width: 36px; height: 4px; border-radius: 999px; background: var(--border-strong); justify-self: center; margin-bottom: var(--space-2); }
+  .menu-sheet__title { @apply m-0 truncate font-semibold; padding: 0 var(--space-3) var(--space-2); }
+  .menu-sheet .menu-row { padding-inline: var(--space-3); } /* 44 px on touch, from the coarse block below, as every row */
+  .menu-sheet .menu-row__key { display: none; }
+  @media (prefers-reduced-motion: no-preference) { .menu-sheet { animation: menu-sheet-in 150ms ease-out; } }
+  @keyframes menu-sheet-in { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
   .menu-row__key { @apply rounded-xs border border-line px-1 text-xs font-medium text-muted; font-family: inherit; line-height: 1.25rem; }
   /* An agent in the Agents list is a framed card of two lines (the maintainer, 2026-12-03): a quiet frame, the one in front a tint and a ring. */
   .ide-card { @apply my-0.5 items-start rounded-s border border-line bg-surface-1 px-2 py-1.5; }

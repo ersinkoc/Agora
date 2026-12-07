@@ -59,7 +59,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   Reset, Close agent; closing a pane or a tab is not, its agent keeps running) and a heading above a group. The pane, tab and agent menus,
   Tools, Layout and More use them. A chosen option has a check. Hover is `surface-2`, the keyboard's row the accent tint with a
   quiet accent line, pressed a stronger tint. Arrows, Home, End, Esc and submenus as before; a letter typed goes to the next row starting
-  with it.
+  with it. On a phone (the phone's width) a menu is a sheet from the bottom with its title, no
+  shortcuts and, on touch, 44 px rows, over a dimmed screen that closes it.
 - **Status bar:** live facts only, each a button opening its place, with a focus ring and a name that says it in words: "2 of 3 machines
   online" → Machines; then, while not zero (t-3977), "4 working" → Agents, "3 need you" in the needs colour → Needs you, "8 unread" →
   Team chat; at the right, while a plan is at 80 % or more, the fullest one named with its percentage and when that window resets
