@@ -1,16 +1,16 @@
 // t-3703: which frame a test window draws, the window shell or the old one, chosen with AGORA_E2E_FRAME=shell|old (unset keeps the app's
-// default). Under the shell the window opens on the Agents place, the agent list beside the panes, which is what the scripts written for
-// the old frame look for. A choice already in the page's storage is kept, so a place the script goes to survives a reload.
+// default, the shell). Under the shell the window opens on the Agents place, the agent list beside the panes, which is what the scripts
+// written for the old frame look for. A choice already in the page's storage is kept, so a place the script goes to survives a reload.
 export const E2E_FRAME = process.env.AGORA_E2E_FRAME === 'shell' || process.env.AGORA_E2E_FRAME === 'old' ? process.env.AGORA_E2E_FRAME : undefined;
 
 export async function chooseFrame(context, frame = E2E_FRAME) {
-  if (!frame) return;
-  await context.addInitScript((shell) => {
+  await context.addInitScript((frame) => {
     try {
-      if (localStorage.getItem('agora.shell') === null) localStorage.setItem('agora.shell', shell ? 'on' : 'off');
-      if (shell && localStorage.getItem('agora.shell.place') === null) localStorage.setItem('agora.shell.place', 'agents');
+      if (frame && localStorage.getItem('agora.shell') === null) localStorage.setItem('agora.shell', frame === 'shell' ? 'on' : 'off');
+      // The shell, chosen or the default, starts on Agents (the old frame never reads the place).
+      if (frame !== 'old' && localStorage.getItem('agora.shell.place') === null) localStorage.setItem('agora.shell.place', 'agents');
     } catch { /* the default then */ }
-  }, frame === 'shell');
+  }, frame ?? null);
 }
 
 /** Whether the window draws the shell (its icon bar of places), once either frame is on the page. */

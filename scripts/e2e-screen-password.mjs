@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
+import { chooseFrame } from './e2e-frame.mjs';
 
 const FIRST = 'first-screen-pass';
 const SECOND = 'second-screen-pass';
@@ -21,7 +22,9 @@ try {
   await section.getByRole('button', { name: 'Set password', exact: true }).waitFor();
 
   // A second window on this machine sets the password; every other session ends.
-  const other = await (await page.context().browser().newContext({ ignoreHTTPSErrors: true })).newPage();
+  const otherContext = await page.context().browser().newContext({ ignoreHTTPSErrors: true });
+  await chooseFrame(otherContext);
+  const other = await otherContext.newPage();
   await other.goto(`${origin}/`);
   await other.fill('input', code());
   await other.click('button[type=submit]');

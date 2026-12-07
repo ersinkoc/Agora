@@ -2,6 +2,9 @@
 .shell {
   --shell-bar-w: 76px;
   display: grid; height: 100dvh; min-height: 0; overflow: hidden; background: var(--surface-0); color: var(--text); font-size: var(--text-13);
+  /* The containing block of absolute parts without a positioned parent (a list row's screen-reader state): else they escape the clip
+     below the window, and a long agent list scrolls the whole page. */
+  position: relative;
   grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-columns: var(--shell-bar-w) auto minmax(0, 1fr);
   grid-template-areas: 'top top top' 'bar side main' 'status status status';

@@ -41,12 +41,15 @@ export function saveBarVariant(v: BarVariant, kv: Pick<Storage, 'setItem'> | und
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb); };
 export const useBarVariant = (): BarVariant => useSyncExternalStore(subscribe, () => loadBarVariant(), () => 'labels');
 
-// The shell replaces the old frame (agent list, right rail and panels). For now it is opt-in: `agora.shell=on` in this browser turns it
-// on, until the browser tests are ported to it and the default flips (t-3703). Tests keep the old frame unless they ask.
+// The shell replaces the old frame (agent list, right rail and panels), and is the default (t-3703 S5): `agora.shell=off` in this browser
+// brings the old frame back for now. Unit tests keep the old frame unless they ask.
 const SHELL_KEY = 'agora.shell';
+/** What this browser's storage asks for: the shell unless `agora.shell=off` (storage blocked: the default). */
+export function shellWanted(kv: Pick<Storage, 'getItem'> | undefined): boolean {
+  try { return kv?.getItem(SHELL_KEY) !== 'off'; } catch { return true; }
+}
 export function shellEnabled(kv: Pick<Storage, 'getItem'> | undefined = storage()): boolean {
-  if (import.meta.env.MODE === 'test') return false;
-  try { return kv?.getItem(SHELL_KEY) === 'on'; } catch { return false; }
+  return import.meta.env.MODE === 'test' ? false : shellWanted(kv);
 }
 
 // A narrow window keeps the phone-sized frame, never the shell: one query for the window and the shell.

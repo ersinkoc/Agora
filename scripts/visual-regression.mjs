@@ -47,13 +47,14 @@ const pages = [
   { name: 'home', hash: '#/demo', ready: '.fleet-summary', quiet: true },
   // The window with one empty pane: the welcome alone, with no pane bar (layout.md). Its background is the window's, never the line colour
   // between tiled panes (the review of #1206).
-  // A phone has no panes (phone.md), so it is captured on a desktop only.
+  // A phone has no panes (phone.md), so it is captured on a desktop only. The window shell (t-3703) shows the panes in its Agents place.
   { name: 'welcome', hash: '#/demo', ready: '[data-layout-root]:not([data-tiled])', quiet: true, only: 'desktop',
-    storage: { 'agora.workspace.v1': JSON.stringify({ version: 1, layout: { version: 1, root: { type: 'pane', id: 'p1', panel: 'empty' } }, focus: 'p1', touched: true }) } },
+    storage: { 'agora.shell.place': 'agents', 'agora.workspace.v1': JSON.stringify({ version: 1, layout: { version: 1, root: { type: 'pane', id: 'p1', panel: 'empty' } }, focus: 'p1', touched: true }) } },
   // A plugin's panel (ADR-0114, docs/ux/plugins.md): the sample plugin, loaded for development and granted, beside Usage; the window's
   // pane bar with the plugin's name and its marker above the sandboxed frame. Captured once the plugin has drawn.
   { name: 'plugin', hash: '#/demo', ready: 'iframe[data-plugin-frame]', frameReady: 'body[data-ready]', quiet: true, only: 'desktop',
     storage: {
+      'agora.shell.place': 'agents',
       'agora.plugins.dev.v1': JSON.stringify([{ text: pack(join(root, 'apps/web/plugins/sample')) }]),
       'agora.plugins.grants.v1': JSON.stringify({ 'sample-agents': { version: '0.1.0', seen: ['agents.read', 'theme.read'], granted: ['agents.read', 'theme.read'] } }),
       'agora.workspace.v1': JSON.stringify({ version: 1, layout: { version: 1, root: { type: 'split', direction: 'row', ratios: [0.6, 0.4], children: [{ type: 'pane', id: 'p1', panel: 'plugin.sample-agents.list' }, { type: 'pane', id: 'p2', panel: 'usage' }] } }, focus: 'p1', touched: true }),
@@ -69,6 +70,7 @@ function packPages() {
   const harbour = { 'agora-theme': 2, name: 'Harbour', inherits: 'slate', dark: { tokens: { accent: '#5cc8c2' } }, light: { tokens: { accent: '#0b6e69', 'on-accent': '#ffffff' } } };
   const review = { version: 1, root: { type: 'split', direction: 'row', ratios: [0.5, 0.5], children: [{ type: 'pane', id: 'p1', panel: 'changes', bind: { follow: 'selection' } }, { type: 'pane', id: 'p2', panel: 'plugin.clock.face' }] } };
   const storage = {
+    'agora.shell.place': 'agents',
     'agora.workspace.v1': JSON.stringify({ version: 1, layout: { version: 1, root: { type: 'pane', id: 'p1', panel: 'theme' } }, focus: 'p1', touched: true }),
     'agora.themes.v1': JSON.stringify([{ id: 'user-1', file: harbour }]),
     'agora.layouts.v1': JSON.stringify({ version: 1, items: [{ name: 'Review', layout: review }] }),

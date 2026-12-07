@@ -8,11 +8,12 @@
 
 ## The window shell (t-3703, ADR-0024 Amendment A)
 
-The window's new frame (t-3703 S2; mockup: [mockups/2026-12-shell](mockups/2026-12-shell/index.html)). It replaces the left list,
-the right rail and the right panels; the panes, panels and dialogs inside it are the ones described below. For now it is opt-in:
-`agora.shell=on` in the browser's storage turns it on, and the old frame (the rest of this page) stays the default until the browser
-tests are ported and the default flips. A browser test chooses its frame with `AGORA_E2E_FRAME=shell` or `old`
-(`scripts/e2e-frame.mjs`); without it the test gets the default. A window narrower than 700 px keeps the phone's layout either way.
+The window's new frame (t-3703 S2; mockup: [mockups/2026-12-shell](mockups/2026-12-shell/index.html)). It replaces the left list, the
+right rail and the right panels; the panes, panels and dialogs inside it are the ones described below. It is the default (t-3703 S5);
+for now `agora.shell=off` in the browser's storage brings back the old frame (the rest of this page). A first load opens the Home place,
+so panes someone arranged before show in the Agents place, and a saved pane with the agents overview is closed (Home is that overview
+now). A browser test chooses its frame with `AGORA_E2E_FRAME=shell` or `old` (`scripts/e2e-frame.mjs`); without it the test gets the
+default, the shell. A window narrower than 700 px keeps the phone's layout either way.
 
 - **Icon bar** (left, 76 px with labels, or icons only): Home, Needs you, Agents, Board, Team chat, Changes, Usage, Machines, Office, and
   Settings at the foot. Each has its count as a badge (Needs you in the needs-you colour, with one pulse for a new request; Usage a "!"

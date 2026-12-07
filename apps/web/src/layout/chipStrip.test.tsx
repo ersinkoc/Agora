@@ -80,4 +80,27 @@ describe('ChipStrip', () => {
       if (client) Object.defineProperty(Element.prototype, 'clientWidth', client);
     }
   });
+
+  it('measures a chip that left at its own width, so one wider than the row stays out instead of coming back forever', () => {
+    // As a browser lays it out: a 187 px chip in a 124 px row; out of the row (absolute) it is no wider than the row unless it is laid
+    // out at its own width (w-max). Measured at 124 it would fit, come back at 187, leave again, … (React #185, t-3703 S5).
+    const width = (el: HTMLElement) => {
+      if (!el.dataset.chipSlot) return 0;
+      const out = el.className.includes('absolute') && !el.className.includes('w-max');
+      return out ? 124 : 187;
+    };
+    const off = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+    const client = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth');
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { return width(this as HTMLElement); } });
+    Object.defineProperty(Element.prototype, 'clientWidth', { configurable: true, get() { return (this as HTMLElement).dataset?.chipStrip !== undefined ? 124 : 0; } });
+    try {
+      act(() => root.render(<ChipStrip cutFirst={['confined']} slots={[{ key: 'confined', node: <span>Not confined · restart to apply</span> }]} />));
+      act(() => root.render(<ChipStrip cutFirst={['confined']} slots={[{ key: 'confined', node: <span>Not confined · restart to apply</span> }]} />));
+      expect(host.querySelector<HTMLElement>('[data-chip-cut]')?.dataset.chipSlot).toBe('confined');
+      expect(host.querySelector('[data-chip-more] button')?.textContent).toBe('+1');
+    } finally {
+      if (off) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', off);
+      if (client) Object.defineProperty(Element.prototype, 'clientWidth', client);
+    }
+  });
 });
