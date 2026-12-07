@@ -71,7 +71,9 @@ export function Shell({ places, props, start, search, end, status, side = true, 
             : <span className="shell-crumb__place" aria-current="location">{t(place.labelKey)}</span>}
           {trail.map((c, i) => {
             const last = i === trail.length - 1;
-            return <span key={i} className={`shell-crumb__part${last ? ' shell-crumb__part--here' : ''}`}>
+            // A name no longer than its floor (shell.css) is never cut and holds no empty room (mac/agent-67).
+            const short = [...c.label].length <= (last ? 6 : 8);
+            return <span key={i} className={`shell-crumb__part${last ? ' shell-crumb__part--here' : ''}${short ? ' shell-crumb__part--short' : ''}`}>
               <Icon name="chevron" className="size-3.5 flex-none text-muted rtl:-scale-x-100" />
               {!last && c.go ? <button type="button" className="truncate" title={c.label} onClick={c.go}>{c.label}</button>
                 : <span className="truncate" title={c.label} aria-current={last ? 'location' : undefined}>{c.label}</span>}

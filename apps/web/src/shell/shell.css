@@ -173,10 +173,13 @@
 .shell-crumb button { border: 0; background: transparent; padding: 0; font: inherit; color: var(--text-muted); cursor: pointer; }
 .shell-crumb button:hover { color: var(--text); text-decoration: underline; }
 /* The place keeps its name; on a narrow row the item (the last part) is cut first, then the middle part (a project), which keeps a few
-   letters (t-3845, agent-191 after the t-3977 top bar). */
+   letters (t-3845, agent-191 after the t-3977 top bar). A name no longer than its floor (8 letters, the item 6) is never cut: its part
+   has no floor, so it holds no empty room after it (mac/agent-67). A floor set as the part's width instead is no good: the crumb then
+   takes the floors, not the names, as its own width and cuts with room free. */
 .shell-crumb__place { flex: none; }
 .shell-crumb__part { display: flex; align-items: center; gap: var(--space-1); min-width: 8ch; flex: 0 1 auto; }
 .shell-crumb__part--here { min-width: 6ch; flex-shrink: 100000; }
+.shell-crumb__part--short { min-width: 0; flex: none; }
 .shell-status {
   grid-area: status; display: flex; align-items: center; gap: var(--space-4); min-height: 24px; padding: 0 var(--space-3);
   border-top: 1px solid var(--border); background: var(--surface-1); color: var(--text-muted); font-size: var(--text-12);

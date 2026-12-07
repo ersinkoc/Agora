@@ -25,4 +25,12 @@ describe('the breadcrumb\'s room in the top bar', () => {
     expect(shrink(here)).toBeGreaterThanOrEqual(50 * shrink(part));
     expect(prop(part, 'min-width')).toBe('8ch');
   });
+  // A floor holds room a short name does not fill (mac/agent-67: about 26 px after "proj" at 1200 px), so a name no longer than its
+  // floor has none and is never cut. It comes after the item's rule, which it overrides.
+  it('gives a short name no floor and never cuts it', () => {
+    const short = rule('.shell-crumb__part--short');
+    expect(prop(short, 'min-width')).toBe('0');
+    expect(prop(short, 'flex')).toBe('none');
+    expect(css.indexOf('\n.shell-crumb__part--short {')).toBeGreaterThan(css.indexOf('\n.shell-crumb__part--here {'));
+  });
 });

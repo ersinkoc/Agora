@@ -75,6 +75,16 @@ describe('the header breadcrumb', () => {
     expect(choose).toHaveBeenLastCalledWith('');
     expect(go).toHaveBeenCalledWith('agents');
   });
+  it('marks a name no longer than its floor as short (mac/agent-67): 8 letters for a project, 6 for the item', () => {
+    act(() => root.render(<Shell places={PLACES} props={props('agents', 'a3', { id: '', choose: () => {} })} start={null} end={null} />));
+    expect(crumbs()).toEqual(['Agents', 'docs', 'claude · violet']);
+    let parts = host.querySelectorAll('.shell-crumb__part');
+    expect(parts[0]?.classList.contains('shell-crumb__part--short')).toBe(true);
+    expect(parts[1]?.classList.contains('shell-crumb__part--short')).toBe(false);
+    act(() => root.render(<Shell places={PLACES} props={props('agents', 'a1', { id: '', choose: () => {} })} start={null} end={null} />));
+    parts = host.querySelectorAll('.shell-crumb__part');
+    expect(parts[0]?.classList.contains('shell-crumb__part--short')).toBe(false);
+  });
   it('draws a place with nothing chosen as plain text where you are', () => {
     act(() => root.render(<Shell places={PLACES} props={props('agents', undefined, { id: '', choose: () => {} })} start={null} end={null} />));
     expect(crumbs()).toEqual(['Agents']);

@@ -64,7 +64,7 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   shows every project), Machines › the machine, Usage › the plan or the project, Board › the project, Team chat › the agent, Settings ›
   the section. It takes the room beside the search before it cuts anything (the search narrows first, down to 15rem, and stays
   centred); then the item is cut first, down to a few letters, then the middle parts, which keep a few letters too; the place's word is
-  never cut.
+  never cut, and a short name holds no empty room after it.
 - **Menus** (one component, `layout/Menu.tsx`; [shell-chrome.md](shell-chrome.md#the-one-menu), t-3977): a row may have an icon in a
   first column that the list keeps for every row once one has it, the key the person has now for its command at the right (from
   Settings › Keyboard; none when it has none), a short reason under a disabled row (also its description), the danger colour (Delete,
