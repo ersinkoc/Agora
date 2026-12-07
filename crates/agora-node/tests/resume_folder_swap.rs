@@ -255,6 +255,10 @@ impl Drop for Env {
     fn drop(&mut self) {
         self.node.take();
         let _ = std::fs::remove_file(&self.socket);
+        // And the lock the node's listener leaves beside its socket (before, every run left an rfs-*.sock.lock in the temp folder).
+        let mut lock = self.socket.clone().into_os_string();
+        lock.push(".lock");
+        let _ = std::fs::remove_file(lock);
         let _ = std::fs::remove_dir_all(&self.base);
     }
 }
