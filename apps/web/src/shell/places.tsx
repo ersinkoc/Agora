@@ -34,6 +34,12 @@ const doing = (s: PanelState) => s.boards.reduce((n, b) => n + (b.writer ? 0 : b
 // The second area's head, with the button that folds it away (sideHead.tsx).
 const SideTitle = SideHead;
 
+/** An empty place's second area (docs/ux/shell-chrome.md): its calm line and one hint, muted, at the top; it never collapses, so the main
+ *  area does not jump when something arrives. */
+function SideCalm({ line, hint }: { line: string; hint: string }) {
+  return <div className="shell-calm" role="status"><p>{line}</p><p>{hint}</p></div>;
+}
+
 function Group({ label, count }: { label: string; count?: React.ReactNode }) {
   return <div className="shell-group"><span>{label}</span>{count !== undefined && <span className="shell-group__count">{count}</span>}</div>;
 }
@@ -112,6 +118,7 @@ function NeedsSecond({ state, nav, actions }: PlaceProps) {
         label={<span className="shell-two"><b>{x.agentName || x.machineName || x.action}</b><span>{t(`office-asks-${askKind(x)}`)}{x.machineName ? ` · ${x.machineName}` : ''}</span></span>} />)}
       {waiting.map((a) => <ListRow key={a.id} onClick={() => actions.openAgent(a.id)} leading={<span aria-hidden className="shell-dot shell-dot--needs" />}
         label={<span className="shell-two"><b>{a.name}</b><span>{a.machine}{a.project ? ` · ${a.project}` : ''}</span></span>} />)}
+      {list.length === 0 && waiting.length === 0 && <SideCalm line={t('attention-empty')} hint={t('shell-calm-needs-hint')} />}
     </div>
   </>;
 }
@@ -138,6 +145,7 @@ function ChatSecond({ state, nav }: PlaceProps) {
       {agents.map((a) => <ListRow key={a.id} current={focus === a.id} onClick={() => pick(a.id)} leading={<AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" />}
         label={<span className="shell-two"><b>{a.name}</b><span>{a.machine}{a.project ? ` · ${a.project}` : ''}</span></span>}
         meta={(a.unreadMessages ?? 0) > 0 ? <span className="shell-count shell-count--plain">{a.unreadMessages}</span> : undefined} />)}
+      {state.messages.length === 0 && agents.length === 0 && <SideCalm line={t('empty-messages-title')} hint={t('empty-messages-hint')} />}
     </div>
   </>;
 }
@@ -179,6 +187,7 @@ function BoardSecond({ state, nav }: PlaceProps) {
         meta={<BoardCounts tasks={boards.flatMap((b) => b.tasks)} />} />
       {boards.map((b) => <ListRow key={b.projectId} current={nav.item === b.projectId} onClick={() => nav.go('board', b.projectId)} leading={<Icon name="folder" className="size-4 text-muted" />}
         label={<b>{b.project}</b>} meta={<BoardCounts tasks={b.tasks} />} />)}
+      {boards.length === 0 && <SideCalm line={t('board-view-empty-title')} hint={t('board-view-empty-hint')} />}
     </div>
   </>;
 }
@@ -214,6 +223,7 @@ function ChangesSecond({ state, nav }: PlaceProps) {
     <div className="shell-list">
       <ListRow current={!nav.item} onClick={() => nav.go('changes')} leading={<Icon name="diff" className="size-4 text-muted" />} label={t('shell-all-projects')} meta={<span className="shell-meta">{state.changed.length}</span>} />
       {[...by.entries()].map(([id, e]) => <ListRow key={id} current={nav.item === id} onClick={() => nav.go('changes', id)} leading={<Icon name="folder" className="size-4 text-muted" />} label={<b>{e.name}</b>} meta={<span className="shell-meta">{e.n}</span>} />)}
+      {by.size === 0 && <SideCalm line={t('empty-changes-title')} hint={t('empty-changes-hint')} />}
     </div>
   </>;
 }

@@ -4112,6 +4112,7 @@ shell-all-projects = Tüm projeler
 shell-board-counts = { $total } bitmemiş, { $count } üzerinde çalışılıyor
 shell-crumb = Bulunduğunuz yer
 shell-top-more = Diğer
+shell-calm-needs-hint = Ajanlarınızın soruları ve onay istekleri burada görünür.
 shell-window = Pencere
 shell-window-minimize = Simge durumuna küçült
 shell-window-maximize = Ekranı kapla

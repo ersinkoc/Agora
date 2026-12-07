@@ -70,8 +70,8 @@ For Agents (the others follow the same parts):
 
 An empty place's second area (Needs you with nothing waiting, an empty Board or Team chat) is never a blank column: it shows the
 place's calm line and one hint (what will appear there, or the next step), in the muted colour, at the top of the area; it does not
-collapse, so the main area does not jump when something arrives (agent-191, from mac/agent-67's check). Owner: agent-188, with the second
-area.
+collapse, so the main area does not jump when something arrives (agent-191, from mac/agent-67's check). Built for Needs you, Board, Team
+chat and Changes (agent-85, t-4126).
 
 ## Right sidebar
 

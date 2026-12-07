@@ -4235,6 +4235,7 @@ shell-all-projects = All projects
 shell-board-counts = { $total } not done, { $count } being worked on
 shell-crumb = Where you are
 shell-top-more = More
+shell-calm-needs-hint = Questions and approvals from your agents appear here.
 shell-window = Window
 shell-window-minimize = Minimize
 shell-window-maximize = Maximize

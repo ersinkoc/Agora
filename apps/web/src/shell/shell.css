@@ -117,6 +117,10 @@
 .shell-side [data-agent-actions] { inset-block: 1px; height: auto; margin-block: 0; padding-inline-start: var(--space-1); background: var(--surface-2); box-shadow: -14px 0 10px -4px var(--surface-2); }
 .shell-side .group:has(> .ide-card[aria-current='true']) [data-agent-actions] { background: linear-gradient(var(--tint-accent), var(--tint-accent)), var(--surface-1); box-shadow: none; }
 .shell-list { display: grid; gap: 1px; align-content: start; padding: 0 var(--space-2) var(--space-3); overflow-y: auto; min-height: 0; }
+/* An empty place says what is calm and what will appear here, muted, at the top (docs/ux/shell-chrome.md). */
+.shell-calm { padding: var(--space-2) var(--space-2) 0; color: var(--text-muted); font-size: var(--text-12); line-height: 1.4; }
+.shell-calm p { margin: 0; }
+.shell-calm p:first-child { color: var(--text); font-size: var(--text-13); margin-bottom: var(--space-1); }
 .shell-fill { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .shell-group { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-2) var(--space-1); color: var(--text-muted); font-size: var(--text-12); font-weight: 600; }
 .shell-group__count { margin-inline-start: auto; font-weight: 500; }
