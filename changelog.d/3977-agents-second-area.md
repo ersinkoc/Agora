@@ -1,0 +1,1 @@
+- The window: the Agents list's head is the filter and an **All projects ▾** button on one row (the window's own menu, with each project's agent count), then **Machine · Project · Agent · State** as tabs that never cut a word; the agents are flat rows, and a hovered row's Rename and Close no longer sit on top of its marks (t-3977).

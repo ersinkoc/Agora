@@ -192,10 +192,10 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const selectedProject = projectScope?.selected;
   const projectFilter = projectScope ? selectedProject?.id ?? '' : localProject;
   const projectOptions = useMemo(() => {
-    const groups = new Map<string, { name: string; machines: Set<string> }>();
-    for (const a of fleet) if (a.projectId) { const group = groups.get(a.projectId) ?? { name: a.project || a.projectId, machines: new Set<string>() }; group.machines.add(machineKey(a)); groups.set(a.projectId, group); }
+    const groups = new Map<string, { name: string; machines: Set<string>; agents: number }>();
+    for (const a of fleet) if (a.projectId) { const group = groups.get(a.projectId) ?? { name: a.project || a.projectId, machines: new Set<string>(), agents: 0 }; group.machines.add(machineKey(a)); if (!a.closed) group.agents++; groups.set(a.projectId, group); }
     // Keep an explicit project selected while a reconnect or a finished agent leaves the fleet without it.
-    if (selectedProject && !groups.has(selectedProject.id)) groups.set(selectedProject.id, { name: selectedProject.name, machines: new Set() });
+    if (selectedProject && !groups.has(selectedProject.id)) groups.set(selectedProject.id, { name: selectedProject.name, machines: new Set(), agents: 0 });
     return [...groups.entries()];
   }, [fleet, selectedProject]);
   useEffect(() => {

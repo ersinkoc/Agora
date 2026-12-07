@@ -24,7 +24,10 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   place lists. A button in its head, a click on the current place's icon or Ctrl+B folds it away; the icon bar stays, and a click
   on the place brings it back. Home: projects and machines. Needs you: each request, oldest deadline
   first, then
-  agents that wait without one. Agents: the agent list grouped by machine, project, kind or state, with Start. Board: the shared
+  agents that wait without one. Agents: Start; the filter and the project on one row (the project a button, **All projects ▾**, whose
+  menu checks the chosen one and counts each project's agents, then Add a project); **Machine · Project · Agent · State** as tabs with
+  an accent underline that never cut a word; then the list in flat 40 px rows (the one in front tinted, no framed cards), which scrolls
+  only up and down; a hovered row's Rename and Close cover its end on the row's colour (t-3977, `docs/ux/shell-chrome.md`). Board: the shared
   boards, each (and All projects) with how many tasks are not done and, after a blue dot, how many are being worked on (the words in
   its tooltip); a project is named as Home names it (its first open agent's name for it), also in its title, the crumb and All
   projects, though its folder may be named differently on each machine (t-3963). Team chat: all messages, then each agent. Changes:

@@ -16,9 +16,12 @@ try {
   if(await fleetTab.count()) await fleetTab.first().locator('button').click();
   const tabs=()=>document.querySelectorAll('main [role=tab]').length;
   await page.waitForFunction(n=>document.querySelectorAll('main [role=tab]').length===n,2);
+  // The old frame's project select, or the window shell's project picker (t-3977).
   const filter=page.locator('aside select');
-  const project=await filter.locator('option').nth(1).getAttribute('value');
-  await filter.selectOption(project);
+  const picker=page.locator('aside .agent-list-head__project');
+  await filter.or(picker).first().waitFor();
+  if(await filter.count()) await filter.selectOption(await filter.locator('option').nth(1).getAttribute('value'));
+  else { await picker.click(); await page.getByRole('menu').getByRole('menuitemradio').nth(1).click(); }
   for(let remaining=2;remaining>0;remaining--) {
     await page.locator('main [role=tab] button').first().click();
     await page.waitForFunction(n=>document.querySelectorAll('main [role=tab]').length===n,remaining-1);

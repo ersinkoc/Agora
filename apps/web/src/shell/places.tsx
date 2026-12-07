@@ -7,11 +7,11 @@ import { t } from '../i18n';
 import { Details } from '../components/Inspector';
 import { BoardColumns } from '../components/BoardView';
 import { Icon } from '../components/Icon';
-import { ListRow, SegmentedControl } from '../components/kit';
+import { ListRow } from '../components/kit';
 import { needsAttention } from '../model';
 import { askKind } from '../components/ApprovalRequest';
-import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
-import { agentKindOf, type GroupBy } from '../net/fleet';
+import { useGroupBy } from '../net/fleetPrefs';
+import { agentKindOf } from '../net/fleet';
 import { FleetConsole } from '../components/FleetConsole';
 import type { PanelState } from '../layout/panels';
 import { settingsPlace } from './places/settings';
@@ -142,18 +142,13 @@ function ChatSecond({ state, nav }: PlaceProps) {
   </>;
 }
 
-// Agents: one list, four groupings (the same preference Home's tiles follow).
-const GROUPS: { value: GroupBy; labelKey: string }[] = [
-  { value: 'machine', labelKey: 'shell-group-machines' }, { value: 'project', labelKey: 'shell-group-projects' },
-  { value: 'kind', labelKey: 'shell-group-agents' }, { value: 'state', labelKey: 'shell-group-states' },
-];
+// Agents: one list, four groupings (the same preference Home's tiles follow); its head (filter, project, tabs) is the list's own.
 function AgentsSecond({ host, actions }: PlaceProps) {
   const by = useGroupBy();
   return <>
     <SideTitle labelKey="shell-place-agents">
       {actions.start && <button type="button" className="kit-btn kit-btn--primary kit-btn--sm" onClick={() => actions.start?.()}><Icon name="plus" className="size-3.5" />{t('action-start-agent')}</button>}
     </SideTitle>
-    <div className="shell-tabs"><SegmentedControl label={t('shell-group-label')} value={by} onChange={saveGroupBy} items={GROUPS.map((g) => ({ value: g.value, label: t(g.labelKey) }))} /></div>
     <div className="shell-fill">{host.agentList(by)}</div>
   </>;
 }

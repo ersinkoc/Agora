@@ -54,16 +54,30 @@ try {
   const first = await launch('laptop', proj);
   const second = await launch('desktop', copy);
   await page.goto(`${origin}/#/`);
+  // The old frame's project select, or the window shell's project picker (t-3977): one project, counted on both machines.
   const projectFilter = page.locator('aside select');
-  await projectFilter.locator('option').nth(1).waitFor({ state: 'attached' });
-  const projectOptions = await projectFilter.locator('option').allTextContents();
-  check(projectOptions.length === 2 && projectOptions[1].includes('2 machines'), 'one logical project counts two node identities even with identical host names');
+  const picker = page.locator('aside .agent-list-head__project');
+  await projectFilter.or(picker).first().waitFor();
+  const shellPicker = !(await projectFilter.count());
+  if (shellPicker) {
+    await picker.click();
+    const rows = page.getByRole('menu').getByRole('menuitemradio');
+    await rows.nth(1).waitFor();
+    const projectRows = await rows.allTextContents();
+    check(projectRows.length === 2 && /2\s*$/.test(projectRows[1]), 'one logical project counts the agents of two node identities even with identical host names');
+    await page.keyboard.press('Escape');
+  } else {
+    await projectFilter.locator('option').nth(1).waitFor({ state: 'attached' });
+    const projectOptions = await projectFilter.locator('option').allTextContents();
+    check(projectOptions.length === 2 && projectOptions[1].includes('2 machines'), 'one logical project counts two node identities even with identical host names');
+  }
   const machineSections = await page.locator('aside section[data-machine-id]').evaluateAll(sections => sections.map(section => section.dataset.machineId));
   check(machineSections.length === 2 && machineSections.includes('laptop') && machineSections.includes('desktop'),
     'same-named machines remain separate in navigation');
   check(first === 'laptop/agent-1' && second === 'desktop/agent-1', 'sessions keep their own node-qualified addresses');
   check(!existsSync(join(copy, 'local-only.txt')), 'portable identity never synchronizes local edits');
-  await projectFilter.selectOption(await projectFilter.locator('option').nth(1).getAttribute('value'));
+  if (shellPicker) { await picker.click(); await page.getByRole('menu').getByRole('menuitemradio').nth(1).click(); }
+  else await projectFilter.selectOption(await projectFilter.locator('option').nth(1).getAttribute('value'));
   // WebKit (E2E_ENGINE=webkit) knows no clipboard permissions: there the page may use the clipboard without them.
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   await showOnHome(first);

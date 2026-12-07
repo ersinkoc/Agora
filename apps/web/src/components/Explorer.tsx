@@ -27,6 +27,7 @@ import { useCommands } from '../keys/registry';
 import { ProjectPlus, ProjectStartNotes, startMenuItems, useProjectStarterOfWindow } from './ProjectStart';
 import { agentNumberLabels, matchesAgentNumber } from '../net/agentNumber';
 import { AgentNumber } from './AgentNumber';
+import { GroupTabs, ProjectPicker } from './AgentListHead';
 
 const LARGE_FLEET = 120;
 const agentId = (agent: AgentTileModel) => agent.id;
@@ -43,7 +44,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   machines: readonly MachineModel[];
   open: readonly string[];
   current?: string;
-  projects: readonly (readonly [string, { name: string; machines: ReadonlySet<string> }])[];
+  projects: readonly (readonly [string, { name: string; machines: ReadonlySet<string>; agents?: number }])[];
   project: string;
   onProject: (id: string) => void;
   onToggle: (id: string) => void;
@@ -246,7 +247,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     </button>}
     {/* Rename and Close agent: the target is this card's agent. Shown on hover or focus; always on a touch screen. Where they show only
         on hover or focus they take no room of the card (they lie over its end as a chip); on a touch screen they have room of their own. */}
-    {!isNaming(a.id, place) && <span className="absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
+    {!isNaming(a.id, place) && <span data-agent-actions className="absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
       <button type="button" className="ide-iconbtn size-6" data-agent-rename={a.id} onClick={() => startNaming(a.id, place)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
       <CloseAgentMenu agent={a} where="row" />
     </span>}
@@ -323,14 +324,17 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
       {!watching && <button type="button" className="ide-iconbtn" disabled={!onStart} onClick={() => onStart?.()} aria-label={t('action-start-agent')} title={t('action-start-agent')}><Icon name="plus" /></button>}
       <button type="button" className="ide-iconbtn" onClick={onCollapse} aria-label={t('ide-hide-panel')} title={t('ide-hide-panel')}><Icon name="panelLeft" /></button>
     </div>}
-    <div className="flex-none p-2">
-      <label className="flex items-center gap-2 rounded-xs border border-line bg-surface-0 px-2 text-muted focus-within:border-accent">
+    {/* The window shell (t-3977): the filter and the project on one row, then the tabs; the old frame keeps a row each and its select. */}
+    <div className={embedded ? 'agent-list-head flex flex-none items-center gap-2' : 'flex-none p-2'}>
+      <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xs border border-line bg-surface-0 px-2 text-muted focus-within:border-accent">
         <Icon name="search" className="size-3.5" />
         <input type="search" value={filter} onChange={e => setFilter(e.target.value)} placeholder={t('filter-short')} aria-label={t('filter-placeholder')}
           className="min-w-0 flex-1 border-0 bg-transparent px-0 py-1.5 text-[0.8125rem] focus-visible:outline-none" />
       </label>
+      {embedded && projects.length > 0 && <ProjectPicker projects={projects} project={project} onProject={onProject} onAdd={adding && !watching ? () => setAddOpen(true) : undefined} />}
     </div>
-    {projects.length > 0 && <label className="flex-none px-2 pb-2 text-xs text-muted"><span className="sr-only">{t('filter-project')}</span>
+    {embedded && <GroupTabs by={by} onChange={onBy} />}
+    {!embedded && projects.length > 0 && <label className="flex-none px-2 pb-2 text-xs text-muted"><span className="sr-only">{t('filter-project')}</span>
       <select value={project} onChange={e => onProject(e.target.value)} className="w-full rounded-xs py-1 text-[0.8125rem]"><option value="">{t('filter-all-projects')}</option>{projects.map(([id, p]) => <option key={id} value={id}>{t('filter-project-machines', { name: visible(p.name), count: p.machines.size })}</option>)}</select>
     </label>}
     {!embedded && <div className="@container flex-none px-2 pb-2"><GroupByControl by={by} onChange={onBy} /></div>}
