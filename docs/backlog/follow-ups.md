@@ -383,15 +383,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   call's title or a plan step, never a screen), cut for secrets as chat items are and rate-limited, would need a new message or
   snapshot field: proposed as [ADR-0161](../adr/0161-an-agent-says-in-one-line-what-it-is-doing.md).
 
-- **Confined-start tests fail in a checkout under `/tmp`** (gmktec, 2026-12-07, agent-22, t-3669's gates). A `git archive` export under
-  `/tmp/claude-1000/…` with its own `CARGO_TARGET_DIR` there fails every test that starts a confined agent, the same on a clean export
-  of origin/main: `SandboxRefused(…, "worktree", "protected_path_reachable")` or `"control_token_reachable"`, or
-  `agent.sandbox_unavailable`. In `agora-node`: `sandboxed_agent` (6), `git_config_cleanup` (5), `confined_git_config` (3),
-  `adapter_shared_skills` (2), `credentials` (2), and one each in `adapter_agents`, `directory_launch` and `launch_options`; in
-  `agora`: `confined_agent_sign_in` (2) and `node_start_step` (2). CI runs them from a checkout outside `/tmp` and passes; a gmktec
-  checkout under the home folder was not run to compare. Suspected: the test's worktree grant covers a folder that also holds the
-  node's protected paths when everything sits under one `/tmp` tree; not verified. Find which grant contains which protected path (the
-  refusal names the grant, not the path), then either say so in the test's failure or make the refusal name the path.
 - **The typing OK bar (t-3728; slices 1–5 on main, the last the restore card, t-3818).** Leftovers:
   - **No keyboard path to Allow.** The bar's choices and Allow keep the keyboard in the terminal (a press is a mouse press), so a
     keyboard-only user cannot reach them from the terminal. Add a key (or a focusable bar on a chord) that does not take keys meant
