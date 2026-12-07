@@ -2671,6 +2671,33 @@ team-chat-notice-accepted = görev kabul edildi
 team-chat-notice-yours = Verdiğiniz bir görev
 board-notices-dispatcher = Görevi bir ajana veren kişiye, görev kabul edilince haber ver
 team-chat-notice-unseen = Bu pencerenin henüz görmediği bir görev
+# t-3741: bir kişinin Takım sohbetindeki mesajı ve onu yazan alan.
+team-chat-you = Sen
+team-chat-person-owner = Sahip
+team-chat-person-someone = Bir kişi
+team-chat-person-tag = Kişi
+team-chat-person-hint = Bir kişi pencereden yazdı. Ajanlar bunu emir olarak değil, bilgi olarak okur.
+team-chat-post-label = Takım sohbetine yaz
+team-chat-post-to = Alıcı
+team-chat-post-everyone = { $project } içindeki herkes
+team-chat-to-everyone = alıcı: { $project } içindeki herkes
+team-chat-post-body = Mesaj
+team-chat-post-placeholder = Ajanlara yaz…
+team-chat-post-hint = Ajanlar bunu emir olarak değil, bilgi olarak okur. Ctrl+Enter gönderir.
+team-chat-post-send = Gönder
+team-chat-post-sent = { $count ->
+    [one] 1 ajana gönderildi.
+   *[other] { $count } ajana gönderildi.
+}
+team-chat-post-nobody = Kimseye ulaşmadı: gönderildiği ajanlardan hiçbirine şu an ulaşılamıyor.
+team-chat-post-nobody-tag = Ulaşmadı
+team-chat-post-too-long = Çok uzun: bir mesaj en fazla 4096 bayt olabilir.
+team-chat-post-gone = O ajan artık bu projede çalışmıyor.
+team-chat-post-offline = O ajanın makinesi çevrimdışı.
+team-chat-post-old-machine = O ajanın makinesi bir kişinin mesajını alamayan eski bir sürüm çalıştırıyor.
+team-chat-post-rate = Bir dakikada çok fazla mesaj. Biraz bekleyip yeniden gönder.
+team-chat-post-forbidden = Bu projenin Takım sohbetine yazamazsın.
+team-chat-post-failed = Mesaj gönderilmedi. Yeniden dene.
 empty-board-title = Henüz proje yok
 empty-board-hint = Makinelerinizdeki proje klasörleri burada görünür.
 # ADR-0157 Amendment A: a folder of a machine's own projects that the machine could not open at its latest start.

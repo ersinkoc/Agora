@@ -247,3 +247,16 @@ Slice H2: the view keeps the hub's `PersonMessagePosted` in a ring of its projec
 reserved hub id no machine can take), sent in `Snapshot.recent_messages`; `MessageRings::cut` keeps a scoped window's by
 `Scope::sees_person_message`, never by a project grant on the ring key. `client_welcome` offers `team_chat.post.v1` to owner and member
 windows. Next: the window step (section 7.3).
+
+## Window step
+
+agent-197, 2026-12-07. The window registers `net/teamChatPost` while the hub's `Welcome` lists `team_chat.post.v1` to a window that is
+not a viewer's; `TeamChatComposer` under Team chat (in every place that shows it) offers, per project with a running agent this window
+lists, everyone first and then its agents by name. A draft keeps one `idempotency_key` until it changes or is sent, so a retry after a
+refusal or a lost answer is the first post; refusals are said in words by their code. The view folds `PersonMessagePosted` from the
+producer `hub` only, live and from `Snapshot.recent_messages`, one row per `message_id`, from the person to the agent or to everyone
+in the project (named as the window names it, and counted for each agent of the project it lists, by the folded id, as their unread
+chips count it), with a **Person** tag, and **Not delivered** when `delivered_to` is 0. `node.offline` without a `node_id` is the
+window's own lost link, said as "not sent" (the draft and its key stay). A window is not told its own person id, so "You" marks the posts
+this window wrote (their ids, in memory); another window of the same person shows their name. Shots:
+`docs/ux/screens/team-chat-post{,-sent,-phone}-{dark,light}.png` (the demo window with `?demo-team-post`, which sends nothing).

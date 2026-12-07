@@ -16,6 +16,7 @@ import { Icon } from './Icon';
 import { SharedBoards } from './SharedBoards';
 import { StateBadge } from './StateBadge';
 import { ChannelNotices, TeamChat } from './TeamChat';
+import { TeamChatComposer } from './TeamChatComposer';
 
 import { PairCards, type PairingUi } from './Pairing';
 import { pathParts } from '../net/paneTools';
@@ -181,6 +182,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
     {tab === 'board' && boards.length > 0 && <SharedBoards boards={boards} />}
     {tab === 'board' && <MissingProjects machines={machines ?? []} below={boards.length > 0} />}
     {tab === 'messages' && (messages.length === 0 && notices.length === 0 ? <EmptyState icon="chat" title={t('empty-messages-title')} hint={t('empty-messages-hint')} /> : <TeamChat messages={messages} notices={notices} fleet={fleet} now={now} />)}
+    {tab === 'messages' && <TeamChatComposer fleet={fleet} />}
     {tab === 'usage' && <UsagePanel fleet={fleet} now={now} machines={machines} />}
     {tab === 'board' && boards.length === 0 && !machines?.some((m) => m.missingProjects?.length) && <EmptyState icon="folder" title={t('empty-board-title')} hint={t('empty-board-hint')} />}
   </>;

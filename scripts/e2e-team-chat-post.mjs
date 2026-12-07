@@ -1,0 +1,99 @@
+// t-3741: a person writes in Team chat from the window, against a real hub and node. The owner's window shows the composer (the hub
+// offers `team_chat.post.v1`), posts to everyone in the project, and sees the row as theirs; each agent finds it in its inbox as a
+// person's message (provenance kind `person`, Team chat's `[#team]` prefix), never as another agent's; a reload shows it once, from the
+// hub's snapshot. (A viewer's window is not offered the composer: the hub's `Welcome` test in crates/agora-hub/tests/server.rs.)
+//
+//   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run gen && npm run build)
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-team-chat-post.mjs
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { relaySocket, startStack } from './browser-harness.mjs';
+import { goPlace, shellShown } from './e2e-frame.mjs';
+
+let failed = false;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
+
+// An MCP client on an agent's mesh socket, as the agent itself would use it: through the fake agent's relay (ADR-0158, `meshRelay`).
+function mesh(bin, env, socket) {
+  const child = spawn(bin, ['mesh', 'stdio', '--socket', socket], { env, stdio: ['pipe', 'pipe', 'ignore'] });
+  const pending = new Map();
+  let next = 0;
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    const reply = JSON.parse(line);
+    const p = pending.get(reply.id);
+    if (p) { pending.delete(reply.id); clearTimeout(p.timer); reply.error ? p.reject(new Error(JSON.stringify(reply.error))) : p.resolve(reply.result); }
+  });
+  const call = (method, params, ms = 30000) => new Promise((resolve, reject) => {
+    const id = ++next;
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, ms);
+    pending.set(id, { resolve, reject, timer });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+  return {
+    init: () => call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e-team-chat-post', version: '1' } }),
+    tool: async (name, args) => {
+      const r = await call('tools/call', { name, arguments: args });
+      return { error: !!r.isError, value: r.content.find((c) => c.type === 'text')?.text };
+    },
+    close: () => child.kill(),
+  };
+}
+
+const body = 'written by a person from the window';
+let stack;
+const clients = [];
+try {
+  stack = await startStack({ meshRelay: true });
+  const { page, run, bin, env, home, proj, origin } = stack;
+  page.setDefaultTimeout(15000);
+  const id = (out) => out.match(/agent-\d+/)?.[0];
+  const live = () => page.waitForFunction(() => document.querySelectorAll('aside button[aria-pressed]').length >= 2
+    || !!document.querySelector('nav.shell-bar button[aria-label^="Agents, 2"]'), null, { timeout: 30000 });
+  const a = id(run(['agent', 'start', 'shell', '--cwd', proj]));
+  const b = id(run(['agent', 'start', 'shell', '--cwd', proj]));
+  check(!!(a && b), `two agents started: ${a}, ${b}`);
+  await page.goto(`${origin}/#/`);
+  await live();
+  const teamChat = async () => {
+    if (await shellShown(page)) { if (!(await page.locator('main[data-place="chat"]').count())) await goPlace(page, 'Team chat'); }
+    else await page.locator('[data-tip^="Team chat"]').locator('visible=true').first().click();
+  };
+  await teamChat();
+  const composer = page.locator('form.team-composer');
+  check(await composer.waitFor({ timeout: 15000 }).then(() => true, () => false), 'the owner\'s window shows the composer');
+  const to = await composer.locator('select option:checked').textContent();
+  check(/^Everyone in /.test(to ?? ''), `it writes to everyone in the project first (${to})`);
+  await composer.locator('textarea').fill(body);
+  await composer.locator('button[type="submit"]').click();
+  const said = composer.locator('[role="status"]', { hasText: 'Sent to 2 agents.' });
+  check(await said.waitFor({ timeout: 15000 }).then(() => true, () => false), `the composer says both agents got it (${await composer.locator('[role="status"]').textContent()})`);
+  const row = page.locator('.team-msg', { hasText: body });
+  check(await row.first().waitFor({ timeout: 15000 }).then(() => true, () => false), 'Team chat shows the post');
+  check((await row.first().locator('.team-msg__from').textContent()) === 'You', 'the row says it is this window\'s own');
+  check((await row.first().getByText('Person', { exact: true }).count()) === 1, 'the row carries the Person tag');
+  for (const agent of [a, b]) {
+    const c = mesh(bin, env, await relaySocket(home, agent));
+    clients.push(c);
+    await c.init();
+    const got = await c.tool('inbox', {});
+    const items = got.error ? [] : JSON.parse(got.value ?? '[]');
+    const m = items.find((x) => typeof x.body === 'string' && x.body.endsWith(body));
+    check(!!m, `${agent}'s inbox has the post (${(got.value ?? '').slice(0, 160)})`);
+    check(m?.body === `[#team] ${body}`, `it carries Team chat's prefix (${m?.body})`);
+    check(m?.provenance?.kind === 'person' && String(m?.from ?? '').startsWith('person:'), `it is a person's, not an agent's (${JSON.stringify(m?.provenance)})`);
+  }
+  for (const round of [1, 2]) {
+    await page.reload();
+    await live();
+    if ((await page.getByText(body).count()) === 0) await teamChat();
+    check(await page.getByText(body).first().waitFor({ timeout: 15000 }).then(() => true, () => false), `Team chat shows the post after reload ${round}`);
+    check((await page.getByText(body).count()) === 1, `the post is shown once after reload ${round}`);
+  }
+  check(stack.errors.length === 0, `no page errors: ${stack.errors.join(' | ')}`);
+} catch (e) {
+  check(false, e.message.split('\n')[0]);
+} finally {
+  for (const c of clients) c.close();
+  await stack?.close();
+}
+process.exit(failed ? 1 : 0);

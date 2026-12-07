@@ -1,0 +1,90 @@
+import { useId, useMemo, useRef, useState } from 'react';
+import { t } from '../i18n';
+import type { AgentTileModel } from '../model';
+import { visible } from '../net/hidden';
+import { foldProjectId } from '../terminal/typingGrant';
+import { postBytes, postErrorKey, TEAM_CHAT_MAX_BYTES, useTeamChatPostAccess } from '../net/teamChatPost';
+
+// t-3741: Team chat's composer. The person writes to everyone in a project or to one of its running agents, chosen beside the field;
+// the hub says who may write to whom and hands the text to the agents as information, never as an order. Shown only while the hub offers
+// `team_chat.post.v1` to this window (the owner's and members', never a viewer's). The draft keeps one idempotency key until it is sent,
+// so sending it again after a lost answer answers the first post instead of writing it twice.
+
+/** One place to write to: everyone in a project (`agentId` empty) or one of its running agents. */
+export interface Recipient { projectId: string; agentId: string; label: string }
+
+/** Every project with a running agent this window lists: "Everyone" first, then its agents by name. Two machines may spell one project
+ *  differently (case, `.git`); the hub folds the id, so the window groups them as one, under the first id and name it met. */
+export function recipients(fleet: readonly AgentTileModel[]): { project: string; projectId: string; options: Recipient[] }[] {
+  const byProject = new Map<string, { projectId: string; project: string; agents: AgentTileModel[] }>();
+  for (const a of fleet) {
+    if (a.closed || !a.projectId) continue;
+    const key = foldProjectId(a.projectId);
+    const p = byProject.get(key) ?? { projectId: a.projectId, project: a.project || a.projectId, agents: [] };
+    p.agents.push(a);
+    byProject.set(key, p);
+  }
+  return [...byProject.values()]
+    .sort((a, b) => a.project.localeCompare(b.project))
+    .map(({ projectId, ...p }) => ({
+      project: p.project, projectId,
+      options: [
+        { projectId, agentId: '', label: t('team-chat-post-everyone', { project: visible(p.project) }) },
+        ...p.agents.sort((a, b) => a.name.localeCompare(b.name)).map((a) => ({ projectId, agentId: a.id, label: visible(a.name) })),
+      ],
+    }));
+}
+
+const keyOf = (r: Recipient) => `${r.projectId}\n${r.agentId}`;
+const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`);
+
+export function TeamChatComposer({ fleet }: { fleet: readonly AgentTileModel[] }) {
+  const access = useTeamChatPostAccess();
+  const groups = useMemo(() => recipients(fleet), [fleet]);
+  const all = groups.flatMap((g) => g.options);
+  const [to, setTo] = useState('');
+  const [body, setBody] = useState('');
+  const [state, setState] = useState<{ busy: boolean; said?: string; error?: boolean }>({ busy: false });
+  const draftKey = useRef(newKey());
+  const id = useId();
+  if (!access || all.length === 0) return null;
+  const chosen = all.find((r) => keyOf(r) === to) ?? all[0]!;
+  const bytes = postBytes(body);
+  const tooLong = bytes > TEAM_CHAT_MAX_BYTES;
+  const canSend = !state.busy && bytes > 0 && !tooLong;
+  // A changed draft is a new post: it gets a new key.
+  const edit = (f: () => void) => { f(); draftKey.current = newKey(); setState({ busy: false }); };
+  const send = async () => {
+    if (!canSend) return;
+    setState({ busy: true });
+    try {
+      const posted = await access.post(chosen.projectId, chosen.agentId, body.trim(), draftKey.current);
+      setBody('');
+      draftKey.current = newKey();
+      setState({ busy: false, said: posted.delivered === 0 ? t('team-chat-post-nobody') : t('team-chat-post-sent', { count: posted.delivered }) });
+    } catch (e) {
+      const err = e as { code?: string; params?: Record<string, string> } | undefined;
+      setState({ busy: false, error: true, said: t(postErrorKey(err?.code ?? '', err?.params)) });
+    }
+  };
+  return <form className="team-composer" aria-label={t('team-chat-post-label')} onSubmit={(e) => { e.preventDefault(); void send(); }}>
+    <div className="team-composer__to">
+      <label htmlFor={`${id}-to`} className="team-composer__label">{t('team-chat-post-to')}</label>
+      <select id={`${id}-to`} className="team-composer__select" value={keyOf(chosen)} disabled={state.busy} onChange={(e) => edit(() => setTo(e.target.value))}>
+        {groups.map((g) => <optgroup key={g.projectId} label={visible(g.project)}>
+          {g.options.map((r) => <option key={keyOf(r)} value={keyOf(r)}>{r.label}</option>)}
+        </optgroup>)}
+      </select>
+    </div>
+    <textarea id={`${id}-body`} className="team-composer__body" rows={2} dir="auto" value={body} disabled={state.busy}
+      aria-label={t('team-chat-post-body')} placeholder={t('team-chat-post-placeholder')} aria-invalid={tooLong || undefined}
+      onChange={(e) => edit(() => setBody(e.target.value))}
+      onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} />
+    <div className="team-composer__foot">
+      <span className={`team-composer__said${state.error || tooLong ? ' text-danger' : ''}`} role="status" aria-live="polite">
+        {tooLong ? t('team-chat-post-too-long') : state.said ?? t('team-chat-post-hint')}
+      </span>
+      <button type="submit" className="kit-btn kit-btn--sm kit-btn--primary" disabled={!canSend}>{t('team-chat-post-send')}</button>
+    </div>
+  </form>;
+}

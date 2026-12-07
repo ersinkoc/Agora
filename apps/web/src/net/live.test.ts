@@ -644,6 +644,16 @@ describe('commands and terminals', () => {
     await expect(bad).rejects.toMatchObject({ code: 'node.offline' });
   });
 
+  it('sends a command\'s idempotency key on the wire, and none when it has none (t-3741)', async () => {
+    const { live, sentFrames } = setup();
+    void live.command('', { teamChatPost: { projectId: 'p1', toAgentId: '', body: 'hi' } }, 'draft-1').catch(() => undefined);
+    const req = v1.CommandRequest.decode(sentFrames().at(-1)?.payload as Uint8Array);
+    expect(req.idempotencyKey).toBe('draft-1');
+    expect(req.teamChatPost).toMatchObject({ projectId: 'p1', body: 'hi' });
+    void live.command('laptop', { agentList: {} }).catch(() => undefined);
+    expect(v1.CommandRequest.decode(sentFrames().at(-1)?.payload as Uint8Array).idempotencyKey).toBe('');
+  });
+
   it('tells the window which command a machine refused until the owner grants it', async () => {
     const asked: Array<[string, unknown]> = [];
     const { live, s, sentFrames } = setup((node, body) => asked.push([node, body]));

@@ -14,6 +14,7 @@ import { detailLaunchOptions, type StartOption } from './approval';
 import { ALWAYS_LIST_MAX, alwaysOffer, type AlwaysOffer } from './always';
 import { type AgentTileModel, type CommandModel, type ConfigCategory, type ConfigOptionModel, type SessionModel, type SessionOptionModel, type UiState, uiState } from '../model';
 import { visible } from './hidden';
+import { sameProject } from '../terminal/typingGrant';
 import { activityOf, shownActivity, type ActivityV } from './activity';
 import { BOUND_PREVIEW_FEEDBACK } from './previewFeedback';
 import { applyForward, type Forward, type PreviewSuggestion } from './preview';
@@ -355,7 +356,12 @@ export interface LeaseV { agentId: string; path: string; expiresAtMs: number }
 // `producer` is the machine that recorded it; `paired` marks a copy already matched with its twin (#905). `via` is the machine whose
 // word alone names the sender: a copy recorded by another machine than the sender's (a receiver's, or a forged one) that neither the
 // sender's machine nor the hub has confirmed.
-export interface MessageV { from: string; to: string; body: string; atMs: number; producer?: string; paired?: boolean; via?: string }
+export interface MessageV { from: string; to: string; body: string; atMs: number; producer?: string; paired?: boolean; via?: string; person?: PersonV }
+/** t-3741: what a person wrote in Team chat from a window, as the hub recorded it (`PersonMessagePosted`). `projectId` is the hub's
+ *  (folded); `project` is the project's name as this window lists it, set in rows. */
+export interface PersonV { messageId: string; personId: string; name: string; delivered: number; projectId: string; project?: string }
+/** t-3741: the channel a person's post to everyone in a project goes to (`[#team]` at the agents). */
+export const TEAM_CHANNEL = '#team';
 
 export interface View {
   pos: number;
@@ -572,6 +578,20 @@ function postMessage(v: View, producer: string, at: number, b: agora.v1.MessageP
   if (v.messages.length > MAX_MESSAGES) v.messages.shift();
 }
 
+// t-3741: a person's Team chat message. Only the hub records one; any other producer's is dropped. It is one row (the hub sent each
+// agent its copy and recorded it once), from the person, to one agent or to everyone in the project (`#team`).
+function personMessage(v: View, producer: string, at: number, b: agora.v1.PersonMessagePosted.$Properties): void {
+  if (producer !== 'hub') return;
+  const messageId = String(b.messageId ?? '');
+  if (messageId && v.messages.some((m) => m.person?.messageId === messageId)) return;
+  const personId = String(b.personId ?? '');
+  v.messages.push({
+    from: `person:${personId}`, to: b.toAgentId ? String(b.toAgentId) : TEAM_CHANNEL, body: b.body ?? '', atMs: at, producer,
+    person: { messageId, personId, name: String(b.personName ?? ''), delivered: num(b.deliveredTo), projectId: String(b.projectId ?? '') },
+  });
+  if (v.messages.length > MAX_MESSAGES) v.messages.shift();
+}
+
 // ADR-0103: the snapshot's newest messages, oldest first, folded in as the live ones are (pairing, `via`, the cap), but not through
 // `applyEvent`'s position rule: their positions are at or before the snapshot's, which it would drop. Each position is folded once;
 // one after the snapshot's is left to the live stream, which brings it. Any other body is ignored: history carries messages only.
@@ -582,10 +602,14 @@ function foldRecentMessages(v: View, recent: readonly agora.v1.PositionedEvent.$
     .filter((x) => x.pos <= v.pos)
     .sort((a, b) => a.pos - b.pos);
   for (const { pos, ev } of entries) {
-    const b = ev?.messagePosted;
-    if (!ev || !b || folded.has(pos)) continue;
-    folded.add(pos);
-    postMessage(v, ev.producerId ?? '', num(ev.atMs), b);
+    if (!ev || folded.has(pos)) continue;
+    if (ev.messagePosted) {
+      folded.add(pos);
+      postMessage(v, ev.producerId ?? '', num(ev.atMs), ev.messagePosted);
+    } else if (ev.personMessagePosted) {
+      folded.add(pos);
+      personMessage(v, ev.producerId ?? '', num(ev.atMs), ev.personMessagePosted);
+    }
   }
 }
 
@@ -1041,6 +1065,9 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
     }
     case 'messagePosted':
       postMessage(v, producer, at, e.messagePosted);
+      break;
+    case 'personMessagePosted':
+      personMessage(v, producer, at, e.personMessagePosted);
       break;
     // The hub writes board events with ids that are already `<node>/<agent>`.
     case 'taskHandoffDeliveryChanged':
@@ -1500,7 +1527,7 @@ export function projectChoices(v: View): ProjectChoice[] {
 // call itself after the sender's machine.
 // `fromId` is the sender's key, so the team chat can draw its avatar; `toMachine` names the recipient's machine on a message between machines.
 // `toIds`: on a row that folds a channel post's copies, the agents it reached (`toId` names the one agent of any other row).
-export interface MessageModel { from: string; to: string; body: string; atMs: number; crossMachine: boolean; via?: string; fromId?: string; toId?: string; toMachine?: string; toIds?: readonly string[] }
+export interface MessageModel { from: string; to: string; body: string; atMs: number; crossMachine: boolean; via?: string; fromId?: string; toId?: string; toMachine?: string; toIds?: readonly string[]; person?: PersonV }
 
 /** Whether `m` was written to agent `id`: to it alone, or a channel post that reached it (t-2314). */
 export function messageFor(m: MessageModel, id: string): boolean {
@@ -1525,6 +1552,19 @@ export function recentMessages(v: View, limit = 5): MessageModel[] {
   // Every held message is looked at (at most MAX_MESSAGES), so a post's copies fold even when other messages came between them.
   for (let i = v.messages.length - 1; i >= 0; i--) {
     const m = v.messages[i]!;
+    // t-3741: a person's post is one row as it came: from the person (no agent of this window), to an agent or to `#team`. A post to
+    // everyone is for each agent of its project this window lists (an agent's unread chip counts it), named as the window names it.
+    if (m.person) {
+      const p = m.person;
+      if (m.to === TEAM_CHANNEL) {
+        const of = [...byId.values()].filter((a) => !!a.projectId && sameProject(a.projectId, p.projectId));
+        out.push({ from: p.name, to: TEAM_CHANNEL, toIds: of.map((a) => a.id), body: m.body, atMs: m.atMs, crossMachine: false,
+          person: { ...p, project: of.find((a) => a.project)?.project ?? p.projectId } });
+      } else {
+        out.push({ from: p.name, to: label(m.to), toId: m.to, body: m.body, atMs: m.atMs, crossMachine: false, person: p });
+      }
+      continue;
+    }
     const crossMachine = m.to.includes('/') && machine(m.from) !== machine(m.to);
     const copy = CHANNEL_COPY.exec(m.body);
     if (copy) {

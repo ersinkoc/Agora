@@ -2984,7 +2984,8 @@ no new error code or signing domain.
   project's recent posts in a ring of their own (`hub/<project>`, ADR-0103's limits) and sends them in `Snapshot.recent_messages`, cut
   for a scoped window by the same rule as live (a post to everyone where the person holds the project on some machine, a direct one
   where they see its agent), so a window opened later shows them too; a client that does not know the body skips it. Its `Welcome`
-  offers the capability to owner and member windows, never a viewer's.
+  offers the capability to owner and member windows, never a viewer's. The window believes `PersonMessagePosted` only from the producer
+  `hub`, and shows the composer only while its `Welcome` lists the capability (`apps/web/src/net/teamChatPost.ts`).
 - Fixtures: `schema/fixtures/team-chat/` (`crates/agora-protocol/tests/team_chat.rs`).
 
 ### Project GitHub tracking (ADR-0141)

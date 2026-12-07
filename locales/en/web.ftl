@@ -2778,6 +2778,33 @@ team-chat-notice-accepted = task accepted
 team-chat-notice-yours = A task you gave
 board-notices-dispatcher = Tell whoever gave a task to an agent when it is accepted
 team-chat-notice-unseen = A task this window has not seen yet
+# t-3741: a person's message in Team chat, and the composer that writes one.
+team-chat-you = You
+team-chat-person-owner = Owner
+team-chat-person-someone = A person
+team-chat-person-tag = Person
+team-chat-person-hint = Written by a person from a window. Agents read it as information, not as an order.
+team-chat-post-label = Write in Team chat
+team-chat-post-to = To
+team-chat-post-everyone = Everyone in { $project }
+team-chat-to-everyone = to everyone in { $project }
+team-chat-post-body = Message
+team-chat-post-placeholder = Write to the agents…
+team-chat-post-hint = Agents read this as information, not as an order. Ctrl+Enter sends.
+team-chat-post-send = Send
+team-chat-post-sent = { $count ->
+    [one] Sent to 1 agent.
+   *[other] Sent to { $count } agents.
+}
+team-chat-post-nobody = Nobody got it: no agent it was for can be reached now.
+team-chat-post-nobody-tag = Not delivered
+team-chat-post-too-long = Too long: a message is at most 4096 bytes.
+team-chat-post-gone = That agent is not running in this project any more.
+team-chat-post-offline = That agent's machine is offline.
+team-chat-post-old-machine = That agent's machine runs an older version that cannot take a person's message.
+team-chat-post-rate = Too many messages in a minute. Wait a moment, then send it again.
+team-chat-post-forbidden = You cannot write in this project's Team chat.
+team-chat-post-failed = The message was not sent. Try again.
 empty-board-title = No projects yet
 empty-board-hint = Project folders from your machines appear here.
 # ADR-0157 Amendment A: a folder of a machine's own projects that the machine could not open at its latest start.

@@ -58,7 +58,8 @@ export type CommandBody = Omit<agora.v1.CommandRequest.$Properties, 'requestId' 
 export interface Live {
   close(): void;
   // Runs a command on a node through the hub (ADR-0029). Rejects with the error code (`node.offline`, ...).
-  command(node: string, body: CommandBody): Promise<agora.v1.CommandOk.$Properties>;
+  // `idempotencyKey`: a retry with the same key answers the first outcome (t-3741's Team chat post keeps one per draft).
+  command(node: string, body: CommandBody, idempotencyKey?: string): Promise<agora.v1.CommandOk.$Properties>;
   // A terminal on a node, relayed by the hub. Re-subscribes by itself after a reconnect or when the hub ended the relay.
   terminal(node: string, terminalId: string): TerminalSource;
   // The conversation of an agent that has no terminal (ADR-0038), relayed and resubscribed like a terminal.
@@ -217,12 +218,12 @@ export function connectLive(o: LiveOptions): Live {
     return entries.delete(stream);
   };
 
-  const request = (stream: number, node: string, body: CommandBody, quiet = false): Promise<agora.v1.CommandOk.$Properties> =>
+  const request = (stream: number, node: string, body: CommandBody, quiet = false, idempotencyKey = ''): Promise<agora.v1.CommandOk.$Properties> =>
     new Promise((resolve, reject) => {
       if (!isOpen || !sock) { reject(new CommandError('node.offline')); return; }
       const requestId = `c${++requests}`;
       pending.set(requestId, { resolve, reject, node, body, quiet });
-      const payload = agora.v1.CommandRequest.encode({ ...body, requestId, targetNode: node }).finish();
+      const payload = agora.v1.CommandRequest.encode({ ...body, requestId, targetNode: node, ...(idempotencyKey ? { idempotencyKey } : {}) }).finish();
       sock.send(encodeFrame({ streamId: stream, kind: 0, payload }));
     });
 
@@ -497,7 +498,7 @@ export function connectLive(o: LiveOptions): Live {
 
   start();
   return {
-    command: (node, body) => request(STREAM_COMMANDS, node, body),
+    command: (node, body, idempotencyKey) => request(STREAM_COMMANDS, node, body, false, idempotencyKey),
     terminal: (node, terminalId) => ({
       connect(onEvent, options) {
         const stream = nextStream++;

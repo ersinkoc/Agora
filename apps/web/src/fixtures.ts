@@ -6,6 +6,7 @@ import type { AgentTileModel } from './model';
 import type { BoardModel, BoardTaskModel } from './net/view';
 import type { MachineModel, MessageModel } from './net/view';
 import type { QuotaObs } from './net/quota';
+import { markMine, type TeamChatPostAccess } from './net/teamChatPost';
 
 // Demo data for the gallery and the first Home screen until the hub connection feeds the store.
 // ADR-0134 decision 4 (M3.10): the demo machine's accounts for Codex, for the start window's Account row and an agent's pane.
@@ -38,8 +39,26 @@ export const demoAgents: AgentTileModel[] = [
   { id: 'a21', name: 'codex · slate', accent: 'var(--agent-slate)', machine: 'Build server', machineId: 'build', workspace: '/srv/web', project: 'web', state: 'finished', preview: '', closed: true, interrupted: { resumable: false }, startedMs: Date.now() - 2_000_000, endedMs: Date.now() - 120_000 },
 ];
 
+/** `?demo-team-post` (screenshots only, as `?demo-standby-behind`): Team chat shows a person's message and its composer (t-3741). */
+export function demoTeamPost(): boolean {
+  try { return new URLSearchParams(location.search).has('demo-team-post'); } catch { return false; }
+}
+
+/** t-3741: the composer's stand-in for the hub under `?demo-team-post`: nothing is sent; it answers as a hub would. */
+export const demoTeamChatPost: TeamChatPostAccess = {
+  async post(_projectId, toAgentId) {
+    const messageId = `demo-tc-${Date.now()}`;
+    markMine(messageId);
+    return { messageId, delivered: toAgentId ? 1 : 2 };
+  },
+};
+
 // t-2314: the demo window's Team chat, newest first: two messages written to "wrongstack · rose" (its 2 unread), one to another agent.
+// t-3741: with `?demo-team-post`, first a person's post to everyone in a project.
 export const demoMessages: MessageModel[] = [
+  ...(demoTeamPost() ? [{ from: 'Deniz', to: '#team', atMs: Date.now() - 2 * 60_000, crossMachine: false,
+    body: 'Release notes are due at five. Please put your changes in a changelog fragment.',
+    person: { messageId: 'demo-tc-1', personId: 'person-2', name: 'Deniz', delivered: 2, projectId: 'demo-login', project: 'login-fix' } }] : []),
   { from: 'claude · amber', fromId: 'a1', to: 'wrongstack · rose', toId: 'a4', atMs: Date.now() - 4 * 60_000, crossMachine: true, toMachine: 'Windows PC', body: 'The login form is merged. Can you check the focus ring on the new button in both themes?' },
   { from: 'codex · teal', fromId: 'a2', to: 'claude · amber', toId: 'a1', atMs: Date.now() - 5 * 60_000, crossMachine: true, toMachine: 'Laptop', body: 'The API tests pass on the build server. The token expiry case is in.' },
   { from: 'claude · amber', fromId: 'a1', to: 'wrongstack · rose', toId: 'a4', atMs: Date.now() - 6 * 60_000, crossMachine: true, toMachine: 'Windows PC', body: 'I am taking src/auth.rs. Please stay out of it until I am done.' },

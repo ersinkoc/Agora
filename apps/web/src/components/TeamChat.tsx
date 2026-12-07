@@ -7,11 +7,12 @@ import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { ago } from '../net/time';
 import type { NoticeRowModel } from '../net/notices';
-import { messageFor, type MessageModel } from '../net/view';
+import { messageFor, TEAM_CHANNEL, type MessageModel } from '../net/view';
 import { setChatFocus, useChatFocus } from './chatFocus';
 import { OWNER_MAX, plain, TITLE_MAX } from './boardColumns';
 import { Icon } from './Icon';
 import { AgentAvatar, Tag } from './kit';
+import { isMine, useMineVersion } from '../net/teamChatPost';
 
 // The team chat (the mesh, in the UI's words): what agents wrote to each other, newest first. Each row is the sender's avatar, who wrote to
 // whom, how long ago, and the text cut to two lines; the row opens the whole text in a reading view (Esc closes it). Agent text is untrusted
@@ -22,8 +23,12 @@ import { AgentAvatar, Tag } from './kit';
 // new messages sees them).
 // ADR-0147 Amendment A point 5 (t-2314): after a click on an agent's unread chip it shows only the messages written to that agent (to it
 // alone, or a channel post that reached it; no notices), under a line that names the agent and shows all again.
+// t-3741: a person's post (from a window's composer, `TeamChatComposer`) is a row too, from the person ("You" for this window's own),
+// marked as a person's, and marked when no agent got it.
 export function TeamChat({ messages: all, notices: allNotices = [], fleet = [], now }: { messages: readonly MessageModel[]; notices?: readonly NoticeRowModel[]; fleet?: readonly AgentTileModel[]; now: number }) {
   const focus = useChatFocus();
+  // t-3741: a post this window just wrote says "You" once the hub answered.
+  useMineVersion();
   const messages = focus === undefined ? all : all.filter((m) => messageFor(m, focus));
   const notices = focus === undefined ? allNotices : [];
   const focusName = focus === undefined ? undefined : visible(fleet.find((a) => a.id === focus)?.name ?? focus);
@@ -84,8 +89,25 @@ function Avatar({ m, agent, size }: { m: MessageModel; agent?: AgentTileModel; s
   return <AgentAvatar accent={agent?.accent ?? 'var(--agent-slate)'} kind={agent?.kind ?? m.from.split('/').pop() ?? m.from} size={size} />;
 }
 
+/** To whom: an agent's name or a channel, or for a person's post to everyone (t-3741) the project as this window names it. */
+export function toLabel(m: MessageModel): string {
+  if (m.person && m.to === TEAM_CHANNEL) return t('team-chat-to-everyone', { project: visible(m.person.project ?? m.person.projectId) });
+  return t('team-chat-to', { name: visible(m.to) });
+}
+
+/** Who wrote it: an agent's name, or for a person's post (t-3741) "You" when this window wrote it, else their name. A hub that names
+ *  nobody (outside team mode) writes as its owner. */
+export function fromLabel(m: MessageModel): string {
+  if (!m.person) return visible(m.from);
+  if (isMine(m.person.messageId)) return t('team-chat-you');
+  if (m.person.name) return visible(m.person.name);
+  return m.person.personId === 'owner' ? t('team-chat-person-owner') : t('team-chat-person-someone');
+}
+
 function Meta({ m }: { m: MessageModel }) {
   return <>
+    {m.person ? <span className="team-msg__tag" title={t('team-chat-person-hint')}><Tag>{t('team-chat-person-tag')}</Tag></span> : null}
+    {m.person?.delivered === 0 ? <span className="team-msg__tag" title={t('team-chat-post-nobody')}><Tag>{t('team-chat-post-nobody-tag')}</Tag></span> : null}
     {m.crossMachine ? <span className="team-msg__tag" title={t('message-cross')}><Tag>{m.toMachine ? visible(m.toMachine) : t('message-cross')}</Tag><span className="sr-only">{t('message-cross')}</span></span> : null}
     {m.via ? <span className="team-msg__tag" title={t('message-via', { machine: visible(m.via) })}><Tag>{t('message-via', { machine: visible(m.via) })}</Tag></span> : null}
   </>;
@@ -114,7 +136,7 @@ function MessageRow({ m, agent, now, onOpen }: { m: MessageModel; agent?: AgentT
   // composer; each item is also the row's click or the sender's row in the agent list.
   const open = useContext(AgentMenuContext).open;
   const row = useRef<HTMLButtonElement>(null);
-  const menu = contextMenu(t('team-chat-menu', { name: visible(m.from) }), () => [
+  const menu = contextMenu(t('team-chat-menu', { name: fromLabel(m) }), () => [
     { label: t('team-chat-show-all'), run: () => { if (row.current) onOpen(row.current); } },
     { label: t('team-chat-copy-text'), run: () => { void navigator.clipboard?.writeText(m.body).catch(() => undefined); } },
     ...(agent && open && !agent.closed ? [{ label: t('team-chat-show-sender', { name: visible(agent.name) }), divider: true, run: () => open(agent.id) }] : []),
@@ -122,12 +144,12 @@ function MessageRow({ m, agent, now, onOpen }: { m: MessageModel; agent?: AgentT
   return <button ref={row} type="button" className="team-msg" aria-haspopup="dialog" onClick={(e) => onOpen(e.currentTarget)} {...menu}>
     <Avatar m={m} agent={agent} />
     <span className="team-msg__line">
-      <span className="team-msg__from">{visible(m.from)}</span>
-      <span className="team-msg__to">{t('team-chat-to', { name: visible(m.to) })}</span>
+      <span className="team-msg__from">{fromLabel(m)}</span>
+      <span className="team-msg__to">{toLabel(m)}</span>
       <When atMs={m.atMs} now={now} style="short" />
     </span>
     <span ref={body} className="team-msg__body" data-team-msg-body>{visible(m.body)}</span>
-    {(cut || m.crossMachine || m.via) && <span className="team-msg__foot">
+    {(cut || m.crossMachine || m.via || m.person) && <span className="team-msg__foot">
       {cut && <span className="team-msg__more" aria-hidden>{t('team-chat-show-all')}</span>}
       <Meta m={m} />
     </span>}
@@ -146,8 +168,8 @@ function MessageReader({ m, agent, now, onClose, returnTo }: { m: MessageModel; 
           <header className="team-reader__head">
             <Avatar m={m} agent={agent} size="l" />
             <div className="min-w-0 flex-1">
-              <Dialog.Title className="team-reader__title">{visible(m.from)}</Dialog.Title>
-              <p className="team-msg__line m-0"><span className="team-msg__to">{t('team-chat-to', { name: visible(m.to) })}</span><Meta m={m} /><When atMs={m.atMs} now={now} style="long" /></p>
+              <Dialog.Title className="team-reader__title">{fromLabel(m)}</Dialog.Title>
+              <p className="team-msg__line m-0"><span className="team-msg__to">{toLabel(m)}</span><Meta m={m} /><When atMs={m.atMs} now={now} style="long" /></p>
             </div>
             <Dialog.Close className="ide-iconbtn flex-none" aria-label={t('team-chat-close')} title={t('team-chat-close')}><Icon name="close" /></Dialog.Close>
           </header>

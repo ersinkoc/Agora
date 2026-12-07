@@ -450,6 +450,15 @@
   .team-msg__time { @apply ms-auto flex-none whitespace-nowrap ps-1; }
   .team-msg__body { @apply col-start-2 line-clamp-2 min-w-0 break-words; }
   .team-msg__more { @apply flex-none text-accent; }
+  /* t-3741: the composer under Team chat, where a person writes to a project's agents. */
+  .team-composer { @apply mt-2 grid min-w-0 gap-1.5 border-t border-line pt-2; }
+  .team-composer__to { @apply flex min-w-0 items-center gap-2; }
+  .team-composer__label { @apply flex-none text-muted; font-size: var(--text-caption); }
+  .team-composer__select { @apply min-w-0 flex-1 rounded-xs py-1 text-xs; }
+  .team-composer__body { @apply min-h-14 w-full min-w-0 resize-y rounded-s border border-line bg-surface-0 p-2 text-ink; font-size: var(--text-body); }
+  .team-composer__foot { @apply flex min-w-0 items-center gap-2; }
+  .team-composer__said { @apply min-w-0 flex-1 text-muted; font-size: var(--text-caption); }
+  .team-composer__said.text-danger { @apply text-danger; }
   .team-reader { @apply fixed z-50 flex flex-col overflow-hidden rounded-l border border-line text-ink; inset-inline: 1rem; inset-block-start: 10vh; max-height: 80vh; margin-inline: auto; max-width: 40rem; background: var(--surface-raised); box-shadow: var(--shadow-pop); }
   .team-reader__head { @apply flex flex-none items-start gap-3 border-b border-line px-5 py-4; }
   .team-reader__title { @apply m-0 truncate font-semibold tracking-normal text-ink normal-case; font-size: var(--text-title); }

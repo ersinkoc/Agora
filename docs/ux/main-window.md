@@ -110,6 +110,16 @@ More sizes and themes: `screens/panels-redesign-*` (desktop and narrow, dark and
   no clickable links), without control or bidirectional characters, in the rows and in the reading view. A window that opens, reloads
   or reconnects shows the recent messages from the hub (ADR-0103: up to 50); a person given a project sees its recent messages from
   before the grant too, as they see its board and agents, and only the messages an agent of a project they were given sent.
+- **Writing in Team chat (t-3741):** the owner's and a member's window (never a viewer's) has a composer under Team chat while the hub
+  offers it: **To** (everyone in a project, or one of its running agents, by project), the text (Ctrl+Enter or Cmd+Enter sends, at
+  most 4096 bytes), a line that says what the agents do with it ("information, not an order") and then what became of the post ("Sent
+  to 2 agents", "Nobody got it", or why it was refused, in words), and **Send**. The post is one row from the person (their name, or
+  **You** for this window's own posts) with a **Person** tag, "to everyone in" the project or to the agent; a post to everyone counts
+  for each agent of the project (their unread chips open it; the chip's count is the agent's own inbox, but Team chat opened at an agent
+  also lists a post to everyone that did not reach it, as when its machine runs an older version; the composer said how many agents
+  got it when it was sent); a post that reached nobody also says **Not delivered**. The hub decides who may write to whom and gives each agent its copy as information. Sending the same draft again after a
+  lost answer is the same post, never a second one. Screens: `docs/ux/screens/team-chat-post{,-sent,-phone}-{dark,light}.png`
+  (`scripts/screenshots-team-chat-post.mjs`).
 - **Empty lists** (Changes, Team chat, Projects, Usage, and the layout's panels that show them) all use the kit's empty
   state: an icon in a tinted chip, a short title, one line on what will appear. Usage's own empty state names the plan limits, so no
   second note sits under it; plan limits a tool did report still show.

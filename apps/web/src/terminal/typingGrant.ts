@@ -87,7 +87,8 @@ export function foldProjectId(id: string): string {
   return `${host}/${path}${id.slice(hash)}`;
 }
 
-function sameProject(a: string, b: string): boolean {
+/** Whether two project ids name one project, as the machine compares them. */
+export function sameProject(a: string, b: string): boolean {
   return a === b || foldProjectId(a) === foldProjectId(b);
 }
 
