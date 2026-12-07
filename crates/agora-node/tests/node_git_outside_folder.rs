@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn git(dir: &Path, args: &[&str]) -> String {
+    // Newer git starts a detached `git maintenance run --auto` after `git commit`, which prunes a worktree admin folder whose
+    // `gitdir` file is not written yet: the hand-built worktrees below would lose their folder mid-setup (macOS CI, git 2.56).
     let o = Command::new("git")
+        .args(["-c", "maintenance.auto=false"])
         .arg("-C")
         .arg(dir)
         .args(args)
