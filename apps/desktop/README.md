@@ -37,6 +37,13 @@ run the hub page's own commands, as its Ctrl+W and Ctrl+Shift+T do in a browser,
 (`apps/web/src/net/desktopCommand.ts`), which takes those two and Settings only. A terminal in focus still closes: <kbd>⌘</kbd> keys are
 the app's on a Mac, never the program's. With no pane to close, <kbd>⌘</kbd><kbd>W</kbd> does nothing; on the connect screen it closes the window.
 
+**The title bar on Windows** (ADR-0048 Amendment E, t-4082): the window starts with the system's title bar, and the shell's top bar takes it
+over when it is shown: the page claims the frame (`window_frame`, `src-tauri/src/winframe.rs`), the app sets the window undecorated with
+the page's area unchanged, the top bar's empty parts become the system's caption (CSS `app-region: drag`: move, double-click, snap, the
+system menu) and the page draws minimize, maximize/restore and close after Lock. A page that does not claim it within 3 seconds (an
+older hub, safe mode, the connect screen) gets the system's title bar back. The Snap layouts flyout does not open on the page's maximize
+button; Win+Z and dragging to an edge still snap.
+
 **The title bar on macOS** (ADR-0048 Amendment D, t-3844): the window's title bar is drawn over the page (`titleBarStyle` Overlay, the
 title hidden but kept for the Window menu, Mission Control and the Dock), with the traffic lights in the top-left corner, centred in the
 shell's 44 px top bar (`src-tauri/src/titlebar.rs`). An initialization script gives the page `--agora-title-bar-height` and

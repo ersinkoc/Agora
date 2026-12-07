@@ -10,6 +10,8 @@ import { SideFold } from './sideHead';
 import { Resizer } from '../components/Resizer';
 import { inDesktopApp } from '../net/desktopNotify';
 import { IS_MAC } from '../keys/strokes';
+import { useOwnFrame } from '../net/desktopFrame';
+import { WindowButtons } from './WindowButtons';
 import { WorkStatus } from './WorkStatus';
 import './shell.css';
 
@@ -22,10 +24,13 @@ import './shell.css';
 // The bar and each of its three boxes carry it, as the script only takes a press on the element that has it. Nowhere else: a browser
 // has no such script, and the app on other systems keeps its own title bar.
 const topDrag = (): { 'data-tauri-drag-region'?: '' } => (IS_MAC && inDesktopApp() ? { 'data-tauri-drag-region': '' } : {});
+// ADR-0048 Amendment E: in the Windows desktop app the top bar is the window's title bar once the app gave the page the frame (`useOwnFrame`):
+// its empty parts are the system's caption (CSS `app-region`, shell.css), and the window's own three buttons follow Lock.
 
 // `aside`: the right sidebar (t-3974 part 1), beside the main area and never over it; the window draws it in the `shell-end` column.
 export function Shell({ places, props, start, search, end, status, side = true, onSide, aside }: { places: readonly Place[]; props: PlaceProps; start: ReactNode; search?: ReactNode; end: ReactNode; status?: ReactNode; side?: boolean; onSide?: (open: boolean) => void; aside?: ReactNode }) {
   const variant = useBarVariant();
+  const ownFrame = useOwnFrame();
   const sideWidth = useSideWidth();
   // Every place's badge, a hook's in the same order on every render (the list of places is fixed).
   const counts = new Map(places.map((p) => [p.id, (p.useCount ? p.useCount(props.state) : p.count?.(props.state)) ?? 0]));
@@ -57,7 +62,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   };
   return (
     <div className="shell" data-bar={variant}>
-      <header className="shell-top" {...topDrag()}>
+      <header className="shell-top" data-own-frame={ownFrame ? '' : undefined} {...topDrag()}>
         <div className="shell-top__start" {...topDrag()}>
         {start}
         <nav className="shell-crumb" aria-label={t('shell-crumb')}>
@@ -75,7 +80,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
         </nav>
         </div>
         <div className="shell-top__search" {...topDrag()}>{search}</div>
-        <div className="shell-top__end" {...topDrag()}>{end}</div>
+        <div className="shell-top__end" {...topDrag()}>{end}{ownFrame && <WindowButtons />}</div>
       </header>
       <nav className="shell-bar" aria-label={t('shell-places')}>
         {places.filter((p) => !p.foot).map(button)}

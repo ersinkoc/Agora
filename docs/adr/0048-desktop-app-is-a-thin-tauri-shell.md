@@ -261,3 +261,67 @@ strip over a dark page, for two window-frame actions the person can already do w
   the zoom. At an unlocked Mac, with real mouse events: the top bar's empty part drags the window and a double-click zooms it, a drag
   that starts on a control does not, full screen sets the values to 0, and `start_dragging` called with no button held leaves the window
   where it is, so the 500 ms guard was not needed.
+
+## Amendment E (Accepted 2026-12-07, t-3979, t-4082): on Windows the shell's top bar is the window's title bar
+
+Status: Accepted 2026-12-07 (the maintainer, to agent-191, ~20:00 EET: "Amendment E evet, devam et"). Proposed by white/agent-85 in
+[the proposal](../reviews/2026-12-07-adr-0048-amendment-e-proposal.md), which keeps the full reasoning, costs and alternatives. Item 6 was
+refined the same day (agent-191, under the maintainer's acceptance); item 4 was decided after its measurement (the maintainer: "Böyle
+yap"). Built in 0.3.60 by t-4082.
+
+**Why.** The maintainer, looking at the Windows app: the system's title bar above the shell's own top bar only takes room ("hem title vs
+ile zaten yer kaplıyoruz"). t-3979's first step removed the View/Help menu bar; this removes the title bar.
+
+**Decision.**
+1. **Windows: the page may take the system's caption away.** The window starts with the system's title bar. When the shell's top bar is
+   shown, the page claims the frame (`window_frame`, below) and the app sets the window undecorated, keeping the page's area as large as
+   it was (so the saved size never grows by a title bar from one run to the next). Undecorated, the window keeps `WS_CAPTION`,
+   `WS_SYSMENU` and its resize edges (tao): the system menu, with the app's **Open in Safe Mode**, stays.
+2. **The drag area costs no grant.** The shell's top bar marks itself `app-region: drag` and every control in it `no-drag`. WebView2
+   (`IsNonClientRegionSupportEnabled`, which wry turns on) hands those parts to the system as caption, so the system moves the window,
+   maximizes it on a double-click, snaps it at an edge or corner and shows the system menu on a right-click, also while the page's script
+   is busy.
+3. **The window's own buttons are the page's.** Minimize, maximize/restore and close sit after Lock at the top bar's end: 46 px wide, the
+   system's glyphs (Segoe Fluent Icons, or MDL2 Assets on Windows 10), close in the danger colour on hover. They call Tauri's own
+   `minimize`, `toggle_maximize` and `close`. The middle button's Restore is read from the window's own geometry, so no other command is
+   needed. Close is the window's close as before: the app ends and keeps its place.
+4. **No Snap layouts flyout on the page's maximize button.** The flyout appears only over a part that answers `HTMAXBUTTON`. Chromium has
+   no `app-region` value for it, and WebView2's window answers `HTCLIENT` over the button (measured), so it cannot appear there. Win+Z and
+   dragging to an edge or corner still snap. The proposal's own-window fallback (an overlay window answering `WM_NCHITTEST`) was not taken:
+   the maintainer chose the frame without the flyout over the tinted title bar and over an overlay window.
+5. **Keyboard and the system menu stay.** Alt+Space (also with the keyboard in a terminal), Alt+F4 and Win+arrows work as with the
+   system's frame.
+6. **(refined) A page that does not claim the frame keeps the system's title bar.** The app gives the title bar back when a page loads and
+   does not claim the frame within 3 seconds, and when the page gives it back. So an older hub's page, an error page, an unreachable
+   hub, safe mode and the shell's own connect screen keep the system's title bar, and no page is ever left without a way to move and close
+   the window. The page draws its buttons only once the app answered yes to its claim; a browser, another system or an older app answers
+   no or refuses, and nothing changes. The accepted text had an initialization-script strip with three buttons instead; a script that
+   draws into the page and calls the app was not wanted (as Amendment D's), so the native frame is the fallback.
+7. **Linux keeps its native frame**; closing its frozen-page gap (a header-bar menu button) is a later step.
+8. **macOS** is Amendment D.
+
+**Grants.** `window_frame(own: bool)` is the shell's own command: it takes only the bool, answers only the main window's page while it is
+the current tunnel's, and answers false on every system but Windows. It and Tauri's `core:window:allow-minimize`,
+`core:window:allow-toggle-maximize` and `core:window:allow-close` are granted when a tunnel opens, for that tunnel's exact origin, the main
+window and Windows only (`apps/desktop/src-tauri/src/winframe.rs`, beside Amendment D's `titlebar::grant`), never in
+`capabilities/hub-page.json`. Nothing is granted to the shell's own screen.
+
+**Threat note** (T55: a compromised hub already gives the window its page). The three window commands act on the page's own window: a
+hostile page could close the window (the app ends, as its close button does) or minimize it again and again, an annoyance the person
+sees, ended by quitting. A hostile page can toggle the frame with `window_frame`, an annoyance only. `app-region: drag` needs no command:
+a page that marks itself all caption only stops its own clicks. None of them reaches another window, another app, the file system, the
+network, a process or a setting, or carries data from the page. A plugin's frame is an opaque origin and calls none of them.
+
+*As built, against the accepted text* (all equal or stricter; agora-ac's review): the window starts decorated and the page takes the
+caption away through a fourth shell command, `window_frame` (the bool only), instead of `decorations: false` at creation; the grant is a
+run-time capability pinned to the tunnel's exact origin, not `capabilities/hub-page.json`; and a page that does not claim the frame gets
+the system's title bar back (3 s after it loads, 10 s after it starts if it never finishes) instead of point 6's initialization-script
+strip. Snap layouts (point 4): measured that the flyout cannot appear on the page's button, and built without it, as the maintainer chose.
+
+*Built (t-4082):* measured on WHITE (Windows 11, WebView2) in the built app. Undecorated, the window keeps `CAPTION|SYSMENU|SIZEBOX` and
+its system menu with Open in Safe Mode; WebView2 answers `HTCAPTION` over the top bar's empty parts (also while the page spins) and
+`HTCLIENT` over its controls and the window buttons; the top edge answers `HTTOP`; maximized, the visible frame equals the monitor's work
+area; the page's buttons minimize, maximize and restore (the middle button's name follows) and close (the app ends); a page in the old
+frame gets the title bar back after 3 s with the same inner size, and the shell takes it again; two launches keep the same inner size. By
+hand (the person, on the measurement build with the same frame and drag area): dragging from the empty top bar, a double-click, edge and corner snapping, the system menu on a right-click, and
+Alt+Space with the keyboard in a terminal. Not measured: two displays at different scales, high contrast.

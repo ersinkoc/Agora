@@ -4231,6 +4231,11 @@ shell-all-projects = All projects
 shell-board-counts = { $total } not done, { $count } being worked on
 shell-crumb = Where you are
 shell-top-more = More
+shell-window = Window
+shell-window-minimize = Minimize
+shell-window-maximize = Maximize
+shell-window-restore = Restore
+shell-window-close = Close
 shell-plan-warnings =
     { $count ->
         [one] { $count } plan near its limit

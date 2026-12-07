@@ -13,9 +13,8 @@ Amendment B (t-3966), option (a): the Team chat badge counts a post once (`MeshP
 
 Decided 2026-12-07 (to agent-191, the maintainer, ~20:00 EET: "Amendment E evet, devam et"): [ADR-0048](../adr/0048-desktop-app-is-a-thin-tauri-shell.md)
 Amendment E (t-3979, agent-85, [proposal](../reviews/2026-12-07-adr-0048-amendment-e-proposal.md)): on Windows the shell's top bar is
-the window's title bar. It is built after the 0.3.60 tag in two steps (the frame and the drag area, then the caption buttons, taking
-the proposal's fallback if Snap layouts or Alt+Space fail); Linux is its own later step. It is appended to ADR-0048 once that file's
-lease (t-3844) is free.
+the window's title bar. Built in 0.3.60 (t-4082) and appended to ADR-0048 as Amendment E: item 6 refined (the system's title bar stays
+until the page claims the frame), item 4 without the Snap layouts flyout (the maintainer: "Böyle yap"); Linux is its own later step.
 
 Decided 2026-12-07 (to agent-191, the maintainer: "1-5 evet"): all five, as recommended: items 1 and 2 are the two schema
 supplements under "Decided 2026-12-06" below (ADR-0086 Amendment E's and ADR-0117 S4's), and items 3 to 5 are these.

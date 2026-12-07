@@ -13,6 +13,7 @@ mod nav;
 mod notify;
 mod place;
 mod titlebar;
+mod winframe;
 mod zoom;
 
 use std::path::PathBuf;
@@ -425,21 +426,86 @@ fn title_bar_values<R: Runtime>(window: &tauri::WebviewWindow<R>) {
     let _ = window.eval(titlebar::update(zoom, full));
 }
 
-/// ADR-0048 Amendment D: on a Mac, the page of the tunnel on `port` may drag and zoom the main window (`titlebar::grant`), once per
-/// port this run. A grant cannot be taken back while the app runs; the window still goes only to the current tunnel's page (`place`).
+/// ADR-0048 Amendments D and E: the page of the tunnel on `port` may drag and zoom the main window on a Mac (`titlebar::grant`), and
+/// claim its frame and use its three buttons on Windows (`winframe::grant`), once per port this run. A grant cannot be taken back while
+/// the app runs; the window still goes only to the current tunnel's page (`place`).
 fn grant_window_frame<R: Runtime>(app: &tauri::AppHandle<R>, port: u16) {
-    if !on_a_mac() {
+    let grant = if on_a_mac() {
+        titlebar::grant(port)
+    } else if winframe::here() {
+        winframe::grant(port)
+    } else {
         return;
-    }
+    };
     let Some(state) = app.try_state::<FrameGrants>() else {
         return;
     };
     let Ok(mut granted) = state.0.lock() else {
         return;
     };
-    if !granted.contains(&port) && app.add_capability(titlebar::grant(port)).is_ok() {
+    if !granted.contains(&port) && app.add_capability(grant).is_ok() {
         granted.push(port);
     }
+}
+
+/// ADR-0048 Amendment E (`winframe`): the page claims the window's frame (`own`), so the system's title bar goes and the page draws
+/// the window's buttons, or gives it back. Taken only from the main window's page while it is the current tunnel's (the shell's own
+/// screen keeps the system's title bar). The answer is whether the page now has the frame: false on every system but Windows, where nothing changes. A hostile page can
+/// only toggle the frame, an annoyance the person sees; it carries nothing else and reaches nothing else.
+#[tauri::command]
+fn window_frame<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    webview: tauri::Webview<R>,
+    own: bool,
+) -> Result<bool, String> {
+    let refused = || "refused".to_string();
+    let url = webview.url().map_err(|_| refused())?;
+    if webview.label() != "main" || !on_hub_page(&app, &url) {
+        return Err(refused());
+    }
+    if !winframe::here() {
+        return Ok(false);
+    }
+    let window = app.get_webview_window("main").ok_or_else(refused)?;
+    set_own_frame(&window, own).map_err(|_| refused())?;
+    app.state::<winframe::Claim>().set(own);
+    Ok(own)
+}
+
+/// Takes the system's title bar away (`own`) or gives it back, keeping the page's area as large as it was, so the window's saved size
+/// (its inner size, `place`) never grows by a title bar from one run to the next.
+fn set_own_frame<R: Runtime>(window: &tauri::WebviewWindow<R>, own: bool) -> tauri::Result<()> {
+    // Already as asked: the page owns the frame exactly when the window has no decorations.
+    if window.is_decorated()? == !own {
+        return Ok(());
+    }
+    let before = window.inner_size()?;
+    let maximized = window.is_maximized()?;
+    window.set_decorations(!own)?;
+    if !maximized {
+        window.set_size(before)?;
+    }
+    Ok(())
+}
+
+/// ADR-0048 Amendment E: after `wait`, the system's title bar comes back unless page load `load` has claimed the frame by then (or a
+/// later load is shown, which has its own wait).
+fn frame_back_unless_claimed<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
+    load: u64,
+    wait: std::time::Duration,
+) {
+    std::thread::spawn(move || {
+        std::thread::sleep(wait);
+        // The check and the change run together on the main thread, as `window_frame` does, so a claim that lands at the same moment is
+        // seen either before (and the title bar stays away) or after (and the page takes it again), never in between.
+        let w = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if w.app_handle().state::<winframe::Claim>().unclaimed(load) {
+                let _ = set_own_frame(&w, false);
+            }
+        });
+    });
 }
 
 /// The number of waiting approvals the hub's page shows in its title (`(N) …`, `apps/web/src/net/alert.ts`); 0 without one.
@@ -1036,6 +1102,7 @@ fn main() {
         .manage(AppOrigin::default())
         .manage(PageZoom::default())
         .manage(FrameGrants::default())
+        .manage(winframe::Claim::default())
         // The app's notifications, from Rust only: the page is granted none of the plugin's commands (`capabilities/`).
         .plugin(tauri_plugin_notification::init())
         .manage(Locale(Mutex::new(agora_i18n::catalog::locale_from_env())))
@@ -1111,6 +1178,23 @@ fn main() {
                             title_bar_values(&window);
                         }
                     });
+            } else if winframe::here() {
+                // ADR-0048 Amendment E: the system's title bar stays until the page claims the frame, and comes back when a page loads
+                // and does not claim it in time (`winframe`).
+                builder = builder.on_page_load(|window, payload| {
+                    let claim = window.app_handle().state::<winframe::Claim>();
+                    match payload.event() {
+                        // A load that never finishes (it hangs, or its renderer is gone) gets it back too, after a longer wait.
+                        tauri::webview::PageLoadEvent::Started => {
+                            let load = claim.loading();
+                            frame_back_unless_claimed(window, load, winframe::LOAD_WAIT);
+                        }
+                        tauri::webview::PageLoadEvent::Finished => {
+                            let load = claim.load_now();
+                            frame_back_unless_claimed(window, load, winframe::CLAIM_WAIT);
+                        }
+                    }
+                });
             }
             let window = builder
                 .on_navigation(move |url| place(&navigating, url) == nav::Nav::Allow)
@@ -1190,7 +1274,8 @@ fn main() {
             use_locale,
             notify_agents,
             open_hub_in_browser,
-            page_zoom
+            page_zoom,
+            window_frame
         ])
         .build(tauri::generate_context!())
         .expect("the desktop shell could not start")
@@ -1834,6 +1919,130 @@ mod tests {
             url("http://127.0.0.1:4101/")
         )));
         for cmd in never {
+            assert!(
+                refused(call(&main, cmd, own.clone())),
+                "{cmd} on the own screen"
+            );
+        }
+    }
+
+    /// ADR-0048 Amendment E: on Windows the tunnel's page may minimize, maximize or restore and close its own window and claim its frame,
+    /// from that tunnel's exact origin in the main window only; nothing else of the window plugin, and on other systems nothing at all.
+    #[test]
+    fn the_tunnels_page_may_use_its_windows_three_buttons_and_claim_its_frame_on_windows_and_nothing_else(
+    ) {
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        use tauri::webview::InvokeRequest;
+        use tauri::Manager;
+        // The shell's own command answers too once allowed (here 'refused': no tunnel is open), so its state is there.
+        let app = tauri::test::mock_builder()
+            .manage(super::Tunnels::default())
+            .manage(super::AppOrigin::default())
+            .manage(super::winframe::Claim::default())
+            .invoke_handler(tauri::generate_handler![super::window_frame])
+            .build(tauri::generate_context!(test = true))
+            .unwrap();
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let other = tauri::WebviewWindowBuilder::new(&app, "other", Default::default())
+            .build()
+            .unwrap();
+        // `plugin:window|<cmd>` for the window plugin's commands, the bare name for the shell's own `window_frame`.
+        let call =
+            |w: &tauri::WebviewWindow<tauri::test::MockRuntime>, cmd: &str, from: super::Url| {
+                let (cmd, body) = if cmd == "window_frame" {
+                    (cmd.to_string(), serde_json::json!({ "own": true }))
+                } else {
+                    (format!("plugin:window|{cmd}"), serde_json::json!({}))
+                };
+                tauri::test::get_ipc_response(
+                    w,
+                    InvokeRequest {
+                        cmd,
+                        callback: CallbackFn(0),
+                        error: CallbackFn(1),
+                        url: from,
+                        body: InvokeBody::Json(body),
+                        headers: Default::default(),
+                        invoke_key: tauri::test::INVOKE_KEY.into(),
+                    },
+                )
+            };
+        let refused = |r: Result<tauri::ipc::InvokeResponseBody, serde_json::Value>| {
+            r.err()
+                .is_some_and(|e| e.to_string().contains("not allowed"))
+        };
+        let page = url("http://127.0.0.1:4100/?safe#/agent/n%2F1");
+        let granted = ["minimize", "toggle_maximize", "close", "window_frame"];
+        // What the window plugin also offers and the page never gets.
+        let never = [
+            "destroy",
+            "hide",
+            "show",
+            "maximize",
+            "unmaximize",
+            "set_fullscreen",
+            "set_position",
+            "set_size",
+            "set_title",
+            "set_decorations",
+            "set_always_on_top",
+            "set_ignore_cursor_events",
+            "start_dragging",
+            "start_resize_dragging",
+            "internal_toggle_maximize",
+            "set_focus",
+        ];
+        for cmd in granted.iter().chain(never.iter()) {
+            assert!(
+                refused(call(&main, cmd, page.clone())),
+                "{cmd} before the grant"
+            );
+        }
+        app.add_capability(super::winframe::grant(4100)).unwrap();
+        let windows =
+            tauri::utils::platform::Target::current() == tauri::utils::platform::Target::Windows;
+        for cmd in granted {
+            for from in [
+                "http://127.0.0.1:4100/",
+                "http://127.0.0.1:4100/?safe#/agent/n%2F1",
+            ] {
+                assert_eq!(
+                    !refused(call(&main, cmd, url(from))),
+                    windows,
+                    "{cmd} from {from}"
+                );
+            }
+            for from in [
+                "http://127.0.0.1:4101/",
+                "http://127.0.0.1:41000/",
+                "https://127.0.0.1:4100/",
+                "http://localhost:4100/",
+                "http://127.0.0.2:4100/",
+                "http://127.0.0.1.evil.example:4100/",
+                "http://evil.example/",
+                // A plugin's frame is sandboxed without allow-same-origin: its origin is opaque, sent as `null`.
+                "null:",
+            ] {
+                if let Ok(u) = from.parse::<super::Url>() {
+                    assert!(refused(call(&main, cmd, u)), "{cmd} from {from}");
+                }
+            }
+            assert!(
+                refused(call(&other, cmd, page.clone())),
+                "{cmd} in another window"
+            );
+        }
+        for cmd in never {
+            assert!(
+                refused(call(&main, cmd, page.clone())),
+                "{cmd} after the grant"
+            );
+        }
+        // The shell's own screen gets none of these four from the grant (its own capability, `core:default`, is unchanged).
+        let own = main.url().unwrap();
+        for cmd in granted {
             assert!(
                 refused(call(&main, cmd, own.clone())),
                 "{cmd} on the own screen"

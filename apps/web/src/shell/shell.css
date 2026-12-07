@@ -22,6 +22,20 @@
    variables (0 in full screen), and the shell says it places itself around them, so the app does not push the page down. */
 :root:has(.shell) { --agora-title-bar-inset: 0px; }
 .shell-top { padding-left: max(var(--space-4), var(--agora-traffic-lights-width, 0px)); }
+/* ADR-0048 Amendment E: in the Windows desktop app, once the app gave the page the frame, the top bar is the window's title bar. Its empty
+   parts are the system's caption (WebView2 hands 'app-region: drag' to the system: move, double-click, snap, the system menu on a
+   right-click); every control in it stays the page's. The window's three buttons sit at the end, flush with the window's edge. */
+.shell-top[data-own-frame] { app-region: drag; padding-right: 0; }
+.shell-top[data-own-frame] :is(button, a, input, select, textarea, [role='search'], [tabindex]) { app-region: no-drag; }
+.shell-window { display: flex; align-self: stretch; margin-inline-start: var(--space-2); }
+.shell-window__btn {
+  width: 46px; display: grid; place-items: center; border: 0; background: transparent; color: var(--text);
+  font: 10px 'Segoe Fluent Icons', 'Segoe MDL2 Assets'; cursor: default; app-region: no-drag;
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.shell-window__btn:hover { background: var(--surface-2); }
+.shell-window__btn--close:hover { background: var(--diff-removed); color: var(--on-danger); }
+.shell-window__btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .shell-top__start, .shell-top__end, .shell-top__wide { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .shell-top__end { justify-content: flex-end; }
 .shell-top__wide { gap: var(--space-1); }
