@@ -13,8 +13,9 @@
 
 .shell-top {
   grid-area: top; display: grid; align-items: center; gap: var(--space-3); min-height: 44px; padding: 0 var(--space-4);
-  /* The search stays in the window's centre (t-3974): both sides take the same share of what is left. */
-  grid-template-columns: minmax(0, 1fr) minmax(12rem, 28rem) minmax(0, 1fr);
+  /* The search stays in the window's centre (t-3974): both sides take the same share of what is left. It narrows first as the window
+     does, from 28rem down to 15rem, so the breadcrumb beside it keeps its room (white/agent-85's finding, t-3977). */
+  grid-template-columns: minmax(0, 1fr) clamp(15rem, 100vw - 52rem, 28rem) minmax(0, 1fr);
   border-bottom: 1px solid var(--border); background: var(--surface-1);
 }
 .shell-top__start, .shell-top__end, .shell-top__wide { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
@@ -114,13 +115,14 @@
 .shell-machine__agent:hover { background: var(--surface-2); }
 
 /* The header's breadcrumb and the status line (live facts only, each one a way to its place). */
-.shell-crumb { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-1); min-width: 0; max-width: 45%; font-weight: 600; color: var(--text); }
+.shell-crumb { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-1); min-width: 0; font-weight: 600; color: var(--text); }
 .shell-crumb button { border: 0; background: transparent; padding: 0; font: inherit; color: var(--text-muted); cursor: pointer; }
 .shell-crumb button:hover { color: var(--text); text-decoration: underline; }
-/* t-3845: the place keeps its name; on a narrow row the middle part (a project) is shortened first, then the item. */
+/* The place keeps its name; on a narrow row the item (the last part) is cut first, then the middle part (a project), which keeps a few
+   letters (t-3845, agent-191 after the t-3977 top bar). */
 .shell-crumb__place { flex: none; }
-.shell-crumb__part { display: flex; align-items: center; gap: var(--space-1); min-width: 3ch; flex: 0 4 auto; }
-.shell-crumb__part--here { min-width: 6ch; flex-shrink: 1; }
+.shell-crumb__part { display: flex; align-items: center; gap: var(--space-1); min-width: 8ch; flex: 0 1 auto; }
+.shell-crumb__part--here { min-width: 6ch; flex-shrink: 100000; }
 .shell-status {
   grid-area: status; display: flex; align-items: center; gap: var(--space-4); min-height: 24px; padding: 0 var(--space-3);
   border-top: 1px solid var(--border); background: var(--surface-1); color: var(--text-muted); font-size: var(--text-12);

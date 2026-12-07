@@ -52,7 +52,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   Where you are reads place › the second area's choice › item, each part but the last a link (t-3845): Agents › the project › the
   agent (the project is the chosen agent's own, else the project the list is narrowed to; it narrows the list again, and Agents alone
   shows every project), Machines › the machine, Usage › the plan or the project, Board › the project, Team chat › the agent, Settings ›
-  the section. When the bar is short the middle parts shorten first, and the item keeps at least a few letters.
+  the section. It takes the room beside the search before it cuts anything (the search narrows first, down to 15rem, and stays
+  centred); then the item is cut first, down to a few letters, then the middle parts, which keep a few letters too; the place's word is
+  never cut.
 - **Menus** (one component, `layout/Menu.tsx`; [shell-chrome.md](shell-chrome.md#the-one-menu), t-3977): a row may have an icon in a
   first column that the list keeps for every row once one has it, the key the person has now for its command at the right (from
   Settings › Keyboard; none when it has none), a short reason under a disabled row (also its description), the danger colour (Delete,
