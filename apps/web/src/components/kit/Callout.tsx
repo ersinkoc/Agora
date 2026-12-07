@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from 'react';
+import { EmptyArt } from './EmptyArt';
 import { Icon, type IconName } from '../Icon';
 
 // A notice or a request in a tinted box: an icon chip, a title, a body and actions at the end. Colour is the surface, never a bar on one side.
@@ -26,7 +27,7 @@ export function Callout({ tone = 'info', icon, title, children, actions, alert }
 export function EmptyState({ icon, title, line, action, ok }: { icon: IconName; title: ReactNode; line: ReactNode; action?: ReactNode; ok?: boolean }) {
   return (
     <div className={`kit-empty kit-tone-${ok ? 'finished' : 'accent'}`} role="status">
-      <span aria-hidden className="kit-chip"><Icon name={icon} className="size-5" /></span>
+      <EmptyArt icon={icon} ok={ok} />
       <p className="kit-empty__title">{title}</p>
       <p className="kit-empty__hint">{line}</p>
       {action ? <div className="kit-empty__action">{action}</div> : null}

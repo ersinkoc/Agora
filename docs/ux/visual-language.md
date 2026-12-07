@@ -146,9 +146,13 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   global `h2`, the theme editor's sections, the Agents list's title and Settings' side index are sentence case at the strong step
   (visual pass 2026-11, finding 12). Amber
   means only "needs you" everywhere (PR 3).
-- **Motion:** 150–250 ms, ease-out for entering, spring for layout changes; nothing decorative loops except
-  the working pulse.
-- **Icons:** one outline icon set, one stroke width.
+- **Motion:** three durations and two easings as tokens (`--duration-1/2/3` = 120/200/320 ms, `--ease-standard`, `--ease-emphasis`),
+  only with a purpose (a place change, a new request, a count that changes, the working state, a success tick, a drag); never in the
+  terminal or a hot path; all of it off under reduced motion (the durations become 0). Nothing decorative loops except the working pulse
+  (t-3703).
+- **Icons:** one outline icon set, one stroke width: Lucide (ISC), vendored into `components/iconSet.ts` by `scripts/vendor-icons.mjs`
+  with no runtime package, on its 24-unit grid. The marks of the systems a machine runs (Windows, macOS, Linux) are our own, on a
+  16-unit grid (t-3703).
 
 ## 3. Design system in code
 - **Tokens first:** colors, type, spacing, radius, motion, and state colors defined once in `design/tokens`
@@ -162,7 +166,8 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   the first letter of its kind: identity lives here, not on a tile's edge), Card, ListRow (the current row is an accent tint, no bar),
   SettingRow, SegmentedControl (a radio group: arrows move and choose; red when its chosen item lets an agent act without asking), Toggle (a switch; red when it lets an agent act without asking),
   StatTile (only Needs you is tinted, and only above zero), Callout (a tinted box with an icon chip, never a side bar), EmptyState
-  (icon, title, one line, at most one action; Home's first run, the one page-sized empty state, has a primary and a secondary action),
+  (a small line drawing in the icons' style from `kit/EmptyArt.tsx`, title, one line, at most one action; Home's first run, the one
+  page-sized empty state, has a primary and a secondary action),
   CopyChip (a command or id in mono with Copy; where the clipboard is missing or refuses, it selects the text and says to copy it with
   the keyboard), Tooltip, KeyValue and ConfirmDialog (a question before something destructive: an overlay with a red icon chip, the safe
   answer first and focused, the destructive answer as a red button). They use tokens only and logical properties, grow to the 44 px

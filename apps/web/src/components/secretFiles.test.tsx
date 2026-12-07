@@ -25,7 +25,7 @@ describe('secret files in the file tree', () => {
     expect(r).toContain('aria-label=".env, kept private"');
     expect(r).toContain('title="Kept private: it may hold a secret"');
     expect(r).not.toMatch(/\sdisabled(=|\s|>)/);
-    expect(tree().match(/M4 7\.5h8v6H4z/g)).toHaveLength(1); // one lock icon, on the secret row only
+    expect(tree().match(/M7 11V7a5 5 0 0 1 10 0v4/g)).toHaveLength(1); // one lock icon (Lucide lock), on the secret row only
   });
 
   it('negative control: an ordinary file is a plain, openable row', () => {

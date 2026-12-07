@@ -3,6 +3,7 @@
 | Component | Use | License | Source |
 | --- | --- | --- | --- |
 | Three.js | WebGL renderer and camera controls for the optional 3D Office | MIT, Copyright © 2010–2026 three.js authors | https://github.com/mrdoob/three.js |
+| Lucide | The window's line icons, vendored as element data (no package) in `apps/web/src/components/iconSet.ts` by `scripts/vendor-icons.mjs` (t-3703) | ISC, Copyright (c) 2026 Lucide Icons and Contributors; the icons Lucide took from Feather: MIT, Copyright (c) 2013-present Cole Bemis | https://github.com/lucide-icons/lucide |
 | models.dev | Model metadata and per-token prices (ADR-0021); a trimmed snapshot is embedded in the hub (`crates/agora-hub/data/prices.json`) | MIT | https://github.com/sst/models.dev |
 | Catppuccin palette | Colour values of Catppuccin Mocha in the starter theme `apps/web/src/themes/starter/catppuccin-mocha.json` | MIT, Copyright (c) 2021 Catppuccin | https://github.com/catppuccin/palette |
 | Dracula | Colour values of Dracula (its palette, and its terminal colours from the official Alacritty port) in `apps/web/src/themes/starter/dracula.json` | MIT, Copyright (c) 2023 Dracula Theme (`dracula-theme`), Copyright (c) 2018 Dracula Theme (`alacritty`) | https://github.com/dracula/dracula-theme, https://github.com/dracula/alacritty |
@@ -28,3 +29,16 @@ the notice kept: each project's copyright line is in the table, and the MIT lice
 Tokyo Night's Apache-2.0 is the project's own licence (`LICENSE`); the repository has no `NOTICE` file to carry.
 
 The other palettes listed as project-original in [Starter themes](docs/ux/themes.md#starter-themes) use this repository's Apache-2.0 licence.
+
+**Lucide icons** (`apps/web/src/components/iconSet.ts`) are copied as path data with this notice kept. Lucide's ISC licence:
+
+> Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that
+> the above copyright notice and this permission notice appear in all copies. THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS
+> ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+> AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA
+> OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+> PERFORMANCE OF THIS SOFTWARE.
+
+The icons Lucide derived from Feather (of those used here: check, chevron-down, chevron-right, arrow-up, arrow-right, clock, download,
+lock, maximize, minimize-2, monitor, moon, plus, search, server, smartphone, square, trash-2, upload, x and others in Lucide's list) are
+also under Feather's MIT licence, Copyright (c) 2013-present Cole Bemis, whose text is the MIT text above.

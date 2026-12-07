@@ -35,6 +35,13 @@
   --motion-fast: 150ms;
   --motion-base: 250ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* t-3703: motion with a purpose only (a place change, a new request, a count that changes, the working state, a success tick, a drag).
+     Three durations and two easings; never in the terminal or any hot path, never in the way of input (ADR-0022). */
+  --duration-1: 120ms;
+  --duration-2: 200ms;
+  --duration-3: 320ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-emphasis: cubic-bezier(0.05, 0.7, 0.1, 1);
 }
 
 :root,
@@ -138,5 +145,8 @@
   :root {
     --motion-fast: 0ms;
     --motion-base: 0ms;
+    --duration-1: 0ms;
+    --duration-2: 0ms;
+    --duration-3: 0ms;
   }
 }

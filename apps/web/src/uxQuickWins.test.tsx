@@ -217,7 +217,7 @@ describe('quick win: the safety badge is one sign and says all of it on demand',
       expect(html).toContain('role="img"');
       expect(html).toContain('text-risk');
       expect(html).not.toContain('needs-you'); // amber is "needs you" and the quota chip
-      expect(html).toMatch(/<path d="M9 1\.5L3\.5 9H8l-1 5\.5L12\.5 7H8z"/); // the bolt, not the warning sign
+      expect(html).toContain('<path d="M15.914 4a1.5 1.5 0 00-2.474-1.561l-9 9'); // the bolt (Lucide zap), not the warning sign
       expect(html.replace(/<[^>]*>/g, '')).toBe(''); // no visible words
       expect(html).not.toContain('Acts freely');
     }

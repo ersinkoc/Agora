@@ -78,7 +78,7 @@ describe('Inspector', () => {
     const usage = railItems({ needs: 0, changed: 0, messages: 0, hasUsage: true }).find((x) => x.id === 'usage');
     expect(usage?.icon).toBe('gauge');
     // The icon set has no coin or dollar glyph left to pick by mistake, and no rail item uses one.
-    expect(renderToStaticMarkup(<Icon name="gauge" />)).toContain('M2.5 13.5h11');
+    expect(renderToStaticMarkup(<Icon name="gauge" />)).toContain('M13 17V5'); // Lucide chart-column: three bars on an axis
     expect(Object.keys(railItems({ needs: 1, changed: 1, messages: 1, hasUsage: true })).length).toBeGreaterThan(0);
     expect(railItems({ needs: 1, changed: 1, messages: 1, hasUsage: true }).map((x) => x.icon as string)).not.toContain('coin');
   });

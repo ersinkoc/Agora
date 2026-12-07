@@ -72,7 +72,7 @@ describe('untrusted task text', () => {
     expect(html).toContain('No tasks yet');
     expect(html).not.toMatch(/claim|lease|mesh/i);
     // The kit's empty state (a tinted icon chip, a title and one line), and no empty columns under it.
-    expect(html).toMatch(/class="kit-empty kit-tone-accent" role="status"><span aria-hidden="true" class="kit-chip">/);
+    expect(html).toMatch(/class="kit-empty kit-tone-accent" role="status"><svg viewBox="0 0 96 72" class="kit-art"/);
     expect(html).toContain('Tasks that agents add for this project appear here.');
     expect(html).not.toContain('data-column');
   });

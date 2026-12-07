@@ -857,6 +857,12 @@
 
   .kit-empty { @apply grid justify-items-center gap-1.5 px-4 py-7 text-center; }
   .kit-empty > .kit-chip { @apply mb-1 rounded-m; width: 2.75rem; height: 2.75rem; background: var(--kit-tint); }
+  /* t-3703: the empty state's line drawing (kit/EmptyArt.tsx): the sheet in the border colour, faint rows, the subject in the tone. */
+  .kit-art { @apply mb-1; width: 6rem; height: 4.5rem; }
+  .kit-art__sheet { stroke: var(--border-strong); fill: var(--surface-1); }
+  .kit-art__soft { stroke: var(--border-strong); }
+  .kit-art__tint { stroke: var(--kit-line); fill: var(--kit-tint); }
+  .kit-art__ink { stroke: var(--kit-fg); fill: none; }
   .kit-empty__title { @apply m-0 font-semibold text-ink; font-size: var(--text-strong); }
   .kit-empty__hint { @apply m-0 max-w-64 text-muted; }
   .kit-empty__action { @apply mt-2; }
