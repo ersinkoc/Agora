@@ -36,12 +36,11 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
-/// yet: ADR-0156 slice 3's `team.move_on_quota.target.v1` (t-3205 S11a: while the node's mesh writes teams and its
-/// `team.leader_give` is not `off`), which S11b's hub agrees on. Earlier: ADR-0156 slice 1's `usage.quota_routes.v1`, agreed on
-/// since t-2809; ADR-0155 slice 2's `team.leader_give.target.v1`, agreed on since t-2128 S7c.
+/// yet. None now. Earlier: ADR-0156 slice 1's `usage.quota_routes.v1`, agreed on since t-2809; ADR-0155 slice 2's
+/// `team.leader_give.target.v1`, agreed on since t-2128 S7c; ADR-0156 slice 3's `team.move_on_quota.target.v1`, agreed on since
+/// t-3205 S11b.
 #[cfg(test)]
-const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] =
-    &[agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1];
+const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's
@@ -99,6 +98,10 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0156 slice 3 (t-3205 S7b): the node's board acts on a leader's grant holding `move_on_quota`. Offered with the team writer
     // (so not in `agora_node::uplink_client::CAPABILITIES`); the hub routes nothing for it and publishes it to the windows.
     agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1,
+    // ADR-0156 slice 3 (t-3205 S11b): the hub takes a leader's `task_transfer` on a shared board and sends its probe and dispatch, with
+    // `leader_transfer`, only to a machine that agreed on this (one that checks the hand-on itself, S11a). A node offers it under its
+    // policy (so not in `agora_node::uplink_client::CAPABILITIES`).
+    agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1,
     // ADR-0156 slice 2 (t-2155): the hub answers a project's quota view, a task's route advice and the owner's group words.
     agora_protocol::handshake::QUOTA_VIEW_V1,
     // ADR-0156 slice 3 (t-3205 S5): the owner's transfer of a node board's card, forwarded to that node (`agora_hub::dispatch::
@@ -4676,6 +4679,17 @@ mod tests {
         let c = agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1;
         assert!(HUB_CAPABILITIES.contains(&c));
         assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S11a, S11b): a node offers to check a leader's hand-on of a shared-board task under its policy (never
+    /// in the fixed list); the hub agrees on it since it carries those hand-ons, and sends one only to a machine that agreed on it.
+    #[test]
+    fn the_hub_agrees_on_a_leaders_hand_on_target() {
+        let c = agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+        assert!(!OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB.contains(&c));
         assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 

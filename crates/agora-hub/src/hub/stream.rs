@@ -23,6 +23,7 @@ impl Hub {
             events: Vec::new(),
             handoff: None,
             give: None,
+            transfer: None,
             fanout: None,
             notices: Vec::new(),
         };
@@ -319,9 +320,14 @@ impl Hub {
             .collect();
         self.store_hub_events(g, bodies, &all, remove, now_ms)?;
         for task in purged {
-            let key = super::task_transfer::receipts_key(project, &task);
-            if let Err(e) = self.store.remove_setting(&key) {
-                crate::log_line!("transfer receipts not removed: {e:?}");
+            // t-3205 S11b: the leader's receipts go with the owner's.
+            for key in [
+                super::task_transfer::receipts_key(project, &task),
+                super::task_transfer::leader_receipts_key(project, &task),
+            ] {
+                if let Err(e) = self.store.remove_setting(&key) {
+                    crate::log_line!("transfer receipts not removed: {e:?}");
+                }
             }
         }
         Ok(())

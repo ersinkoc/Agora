@@ -5,7 +5,8 @@
 //!
 //! Receipts are settings rows, one per task (`task-transfer.<project>.<task>`, never under the `board.` prefix), at most
 //! [`agora_core::task_transfer::MAX_RECEIPTS`] transfer ids each: a retried transfer replays its first result instead of moving the task
-//! again. A failed check moves nothing and records nothing. The row goes when archive retention purges its task.
+//! again. A failed check moves nothing and records nothing. The row goes when archive retention purges its task. t-3205 S11b: a leader's
+//! hand-ons are kept the same way in a row of their own (`task-transfer-leader.<project>.<task>`), each with its grant version.
 
 use super::*;
 use agora_core::task_transfer::{Receipt, Receipts, TransferOutcome, TransferRequest};
@@ -13,8 +14,12 @@ use agora_core::team::AgentIdentity;
 use agora_core::{AgentId, NodeId, RunId};
 use agora_protocol::{Error, ErrorCode};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 const RECEIPTS_PREFIX: &str = "task-transfer.";
+/// t-3205 S11b (agora-ac's P3 and Q1): a leader's transfers are kept in a row of their own, so a leader's id never answers with an
+/// owner's receipt (or the other way round) and neither evicts the other's.
+const LEADER_RECEIPTS_PREFIX: &str = "task-transfer-leader.";
 /// The longest `paths` parameter of `task.leases_held`, as on a node's board.
 const MAX_HELD_PATHS_BYTES: usize = 512;
 
@@ -38,6 +43,11 @@ fn unhex16(text: &str) -> Option<[u8; 16]> {
     Some(out)
 }
 
+/// t-3205 S11b: the settings key of `task`'s leader transfer receipts in `project`.
+pub(crate) fn leader_receipts_key(project: &str, task: &str) -> String {
+    format!("{LEADER_RECEIPTS_PREFIX}{project}.{task}")
+}
+
 /// The row that keeps `receipts` for `task` of `project` (its key and bytes).
 pub(crate) fn receipts_row(project: &str, task: &str, receipts: &Receipts) -> (String, Vec<u8>) {
     let entries: Vec<Value> = receipts
@@ -59,36 +69,48 @@ pub(crate) fn receipts_row(project: &str, task: &str, receipts: &Receipts) -> (S
     (receipts_key(project, task), value.to_string().into_bytes())
 }
 
-fn parse_receipts(bytes: &[u8], project: &str, task: &str) -> Option<Receipts> {
+type Entry = ([u8; 16], TransferRequest, TransferOutcome);
+
+/// A row's receipts, each with the grant version a leader's row binds it to (`None` in the owner's row).
+fn parse_entries(bytes: &[u8], project: &str, task: &str) -> Option<Vec<(Entry, Option<u64>)>> {
     let value = serde_json::from_slice::<Value>(bytes).ok()?;
     if value["project"] != project || value["task"] != task {
         return None;
     }
-    let entries = value["receipts"]
+    value["receipts"]
         .as_array()?
         .iter()
         .map(|entry| {
             let text = |k: &str| entry[k].as_str();
             let number = |k: &str| entry[k].as_u64().filter(|n| *n > 0);
             Some((
-                unhex16(text("id")?)?,
-                TransferRequest {
-                    task_id: task.to_owned(),
-                    claim_revision: number("claim_revision")?,
-                    target: AgentIdentity {
-                        node: NodeId::new(text("target_node")?),
-                        agent: AgentId::new(text("target_agent")?),
-                        first_run: RunId::new(unhex16(text("target_first_run")?)?),
+                (
+                    unhex16(text("id")?)?,
+                    TransferRequest {
+                        task_id: task.to_owned(),
+                        claim_revision: number("claim_revision")?,
+                        target: AgentIdentity {
+                            node: NodeId::new(text("target_node")?),
+                            agent: AgentId::new(text("target_agent")?),
+                            first_run: RunId::new(unhex16(text("target_first_run")?)?),
+                        },
+                        target_run: RunId::new(unhex16(text("target_run")?)?),
                     },
-                    target_run: RunId::new(unhex16(text("target_run")?)?),
-                },
-                TransferOutcome {
-                    claim_revision: number("outcome")?,
-                },
+                    TransferOutcome {
+                        claim_revision: number("outcome")?,
+                    },
+                ),
+                number("grant_version"),
             ))
         })
-        .collect::<Option<Vec<_>>>()?;
-    Some(Receipts::from_entries(entries))
+        .collect()
+}
+
+fn parse_receipts(bytes: &[u8], project: &str, task: &str) -> Option<Receipts> {
+    let entries = parse_entries(bytes, project, task)?;
+    Some(Receipts::from_entries(
+        entries.into_iter().map(|(entry, _)| entry).collect(),
+    ))
 }
 
 /// `task`'s transfer receipts in `project`. A row that does not read (damaged, or another task's) keeps none: a transfer id it held is
@@ -124,6 +146,150 @@ pub(crate) fn request(
     }
 }
 
+/// t-3205 S11b: whose receipts a transfer is kept in: the owner's, or the leader's under the grant version it is bound to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Book {
+    Owner,
+    Leader { grant_version: u64 },
+}
+
+/// The id a leader's transfer is kept under: its own id, under the grant's bound run (agora-ac's P3), so two leaders (or two runs)
+/// never share one.
+pub(crate) fn leader_book_id(bound_run: &[u8; 16], transfer_id: &[u8; 16]) -> [u8; 16] {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::new()
+        .chain_update(b"leader")
+        .chain_update(bound_run)
+        .chain_update(transfer_id)
+        .finalize();
+    let mut id = [0u8; 16];
+    id.copy_from_slice(&digest[..16]);
+    id
+}
+
+/// A task's receipts in one book, with the grant version of each leader's receipt.
+#[derive(Debug, Default)]
+pub(crate) struct Kept {
+    receipts: Receipts,
+    versions: BTreeMap<[u8; 16], u64>,
+}
+
+impl Kept {
+    /// What transfer `id` for `request` finds: a leader's receipt replays only under the grant version it was made at; under any other
+    /// one the id is reused, never a fresh move (agora-ac's Q1).
+    pub(crate) fn lookup(&self, id: &[u8; 16], request: &TransferRequest, book: Book) -> Receipt {
+        match (self.receipts.lookup(id, request), book) {
+            (Receipt::Replay(_), Book::Leader { grant_version })
+                if self.versions.get(id) != Some(&grant_version) =>
+            {
+                Receipt::Reused
+            }
+            (found, _) => found,
+        }
+    }
+
+    /// These receipts without the moves that ended at `revision` (a hand-on whose prompt could not be sent gave the task back), and
+    /// whether any went.
+    pub(crate) fn without_outcome(&self, revision: u64) -> (Kept, bool) {
+        let left = Receipts::from_entries(
+            self.receipts
+                .entries()
+                .iter()
+                .filter(|(_, _, outcome)| outcome.claim_revision != revision)
+                .cloned()
+                .collect(),
+        );
+        let gone = left.entries().len() != self.receipts.entries().len();
+        let versions = self
+            .versions
+            .iter()
+            .filter(|(id, _)| left.entries().iter().any(|(kept, _, _)| kept == *id))
+            .map(|(id, v)| (*id, *v))
+            .collect();
+        (
+            Kept {
+                receipts: left,
+                versions,
+            },
+            gone,
+        )
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        id: [u8; 16],
+        request: TransferRequest,
+        outcome: TransferOutcome,
+        book: Book,
+    ) {
+        self.receipts.record(id, request, outcome);
+        if let Book::Leader { grant_version } = book {
+            self.versions.insert(id, grant_version);
+        }
+        let kept: std::collections::BTreeSet<[u8; 16]> = self
+            .receipts
+            .entries()
+            .iter()
+            .map(|(id, _, _)| *id)
+            .collect();
+        self.versions.retain(|id, _| kept.contains(id));
+    }
+}
+
+/// `task`'s receipts in `book`, read as [`receipts`] reads the owner's.
+pub(crate) fn kept(
+    store: &SqliteStore,
+    project: &str,
+    task: &str,
+    book: Book,
+) -> Result<Kept, StoreError> {
+    match book {
+        Book::Owner => Ok(Kept {
+            receipts: receipts(store, project, task)?,
+            versions: BTreeMap::new(),
+        }),
+        Book::Leader { .. } => {
+            let entries = store
+                .setting(&leader_receipts_key(project, task))?
+                .and_then(|bytes| parse_entries(&bytes, project, task))
+                .unwrap_or_default();
+            let versions = entries
+                .iter()
+                .filter_map(|((id, _, _), version)| Some((*id, (*version)?)))
+                .collect();
+            Ok(Kept {
+                receipts: Receipts::from_entries(entries.into_iter().map(|(e, _)| e).collect()),
+                versions,
+            })
+        }
+    }
+}
+
+/// The row that keeps `kept` in `book` for `task` of `project`.
+pub(crate) fn kept_row(project: &str, task: &str, kept: &Kept, book: Book) -> (String, Vec<u8>) {
+    let (key, bytes) = receipts_row(project, task, &kept.receipts);
+    match book {
+        Book::Owner => (key, bytes),
+        Book::Leader { .. } => {
+            let mut value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            if let Some(entries) = value["receipts"].as_array_mut() {
+                for entry in entries {
+                    let version = entry["id"]
+                        .as_str()
+                        .and_then(unhex16)
+                        .and_then(|id| kept.versions.get(&id).copied())
+                        .unwrap_or(0);
+                    entry["grant_version"] = json!(version);
+                }
+            }
+            (
+                leader_receipts_key(project, task),
+                value.to_string().into_bytes(),
+            )
+        }
+    }
+}
+
 /// The checkpoint a task is handed on at, as the target's claim answer carries it (its node writes it into the prompt, as untrusted data).
 pub(crate) fn checkpoint_json(checkpoint: &v1::TaskCheckpoint) -> Value {
     json!({
@@ -146,7 +312,7 @@ pub(crate) enum Ready {
     Go {
         holder: String,
         checkpoint: Box<v1::TaskCheckpoint>,
-        receipts: Receipts,
+        receipts: Kept,
     },
 }
 
@@ -156,7 +322,8 @@ fn invalid(field: &str) -> Error {
 
 impl Hub {
     /// ADR-0156 slice 3 (t-3205 S8b): whether transfer `id` (`request`) of a task on the shared board of `project` can go on, read under
-    /// the hub's lock, as a node's board reads it (S5): its receipts first (a replay answers whatever the task did since), then the claim
+    /// the hub's lock, as a node's board reads it (S5): its receipts in `book` first (a replay answers whatever the task did since; t-3205
+    /// S11b: a leader's in its own row, under its grant version), then the claim
     /// at the revision asked, held by another agent than the target, the holder's checkpoint at that revision, no live lease of the
     /// holder in the project, and the target running in this project under the first run and the run named, as the hub's view shows it.
     pub(super) fn transfer_ready(
@@ -165,6 +332,7 @@ impl Hub {
         project: &str,
         id: &[u8; 16],
         request: &TransferRequest,
+        book: Book,
         now_ms: u64,
     ) -> Result<Ready, Error> {
         let task = request.task_id.as_str();
@@ -177,9 +345,9 @@ impl Hub {
             .get(&format!("{project}/{task}"))
             .filter(|row| row.board_revision.is_some() && row.legacy_writer.is_none())
             .ok_or_else(|| Error::new(ErrorCode::TaskNotFound).with("task_id", task))?;
-        let receipts = receipts(self.store(), project, task)
+        let receipts = kept(self.store(), project, task, book)
             .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "board.store"))?;
-        match receipts.lookup(id, request) {
+        match receipts.lookup(id, request, book) {
             Receipt::Replay(outcome) => return Ok(Ready::Replay(outcome)),
             Receipt::Reused => {
                 return Err(Error::new(ErrorCode::TaskTransferReused).with("task_id", task))
@@ -248,6 +416,61 @@ pub(crate) enum TransferStart {
 pub(crate) enum TransferActor {
     /// The unscoped owner, by their own `TaskTransfer` (S8b).
     Owner { user: String },
+    /// t-3205 S11b: the project's leader, by its `task_transfer` under the owner's grant (checked by
+    /// [`Hub::leader_transfer_call`]), acting for `for_owner`, the person who set that grant.
+    Leader(Box<LeaderActor>),
+}
+
+/// What a leader's hand-on carries to the target's machine (`TeamLeaderTransfer`) and binds its reference to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LeaderActor {
+    /// The leader's hub-wide key (`node/agent`).
+    pub(crate) key: String,
+    /// The grant's bound run, which made the call.
+    pub(crate) run: [u8; 16],
+    pub(crate) team_version: u64,
+    pub(crate) grant: v1::TeamGrant,
+    pub(crate) grant_version: u64,
+    pub(crate) for_owner: String,
+    /// The call's transfer id (or the one the hub picked), as the leader names it; kept under [`leader_book_id`].
+    pub(crate) transfer_id: [u8; 16],
+    /// The target as the leader named it, for the answer.
+    pub(crate) to: String,
+}
+
+/// t-3205 S11b (agora-ac's Q2): the text of the hub's `TRANSFERRED` line for a leader's move: `leader:` and the leader's hub-wide key.
+pub(crate) fn leader_line(key: &str) -> String {
+    format!("leader:{key}")
+}
+
+/// The leader a hub's `TRANSFERRED` line names, read strictly: `leader:` and a valid hub-wide agent key, nothing else.
+pub(crate) fn leader_of_line(text: &str) -> Option<&str> {
+    let key = text.strip_prefix("leader:")?;
+    let (node, agent) = crate::projection::split_key(key)?;
+    (!node.is_empty()
+        && !node.contains('/')
+        && !node.chars().any(char::is_control)
+        && crate::projection::plain_agent_id(agent))
+    .then_some(key)
+}
+
+impl TransferActor {
+    fn book(&self) -> Book {
+        match self {
+            Self::Owner { .. } => Book::Owner,
+            Self::Leader(l) => Book::Leader {
+                grant_version: l.grant_version,
+            },
+        }
+    }
+}
+
+/// t-3205 S11b: a leader's hand-on whose checks held under the lock, for `server::node_calls` to probe and dispatch outside it.
+#[derive(Debug)]
+pub(crate) struct Pending {
+    pub(crate) actor: TransferActor,
+    pub(crate) asked: Asked,
+    pub(crate) checkpoint: v1::TaskCheckpoint,
 }
 
 /// A transfer as asked, its fields checked: the project (folded), the task, the claim revision it replaces, the target and the
@@ -263,10 +486,11 @@ pub(crate) struct Asked {
     pub(crate) request: TransferRequest,
 }
 
-/// Everything the owner's transfer carries from its checks to its dispatch: the probe and the dispatch already spelled for the target's
-/// node, the reference's binding, and the checkpoint the answer reports.
+/// Everything a transfer carries from its checks to its dispatch: the probe and the dispatch already spelled for the target's node, the
+/// reference's binding, the book its receipt is kept in, and the checkpoint the answer reports.
 pub(crate) struct SharedTransfer {
     pub(crate) user: String,
+    pub(crate) book: Book,
     pub(crate) node: String,
     pub(crate) agent: String,
     pub(crate) project: String,
@@ -314,7 +538,12 @@ fn owner_asked(t: &v1::TaskTransfer) -> Result<Asked, Error> {
         .as_slice()
         .try_into()
         .map_err(|_| invalid("target_run_id"))?;
-    let bound = crate::dispatch_ref::Transfer { id, first_run, run };
+    let bound = crate::dispatch_ref::Transfer {
+        id,
+        first_run,
+        run,
+        leader: None,
+    };
     let request = request(
         &t.task_id,
         t.claim_revision,
@@ -354,7 +583,7 @@ impl Hub {
             for notice in &notices {
                 crate::server::board_notice(self, notice);
             }
-            self.transfer_start_as(&g, &asked, now_ms)?
+            self.transfer_start_as(&g, &asked, Book::Owner, now_ms)?
         };
         match ready {
             Ready::Replay(outcome) => Ok(TransferStart::Replayed(outcome.claim_revision)),
@@ -376,9 +605,17 @@ impl Hub {
         &self,
         g: &Inner,
         asked: &Asked,
+        book: Book,
         now_ms: u64,
     ) -> Result<Ready, Error> {
-        self.transfer_ready(g, &asked.project, &asked.bound.id, &asked.request, now_ms)
+        self.transfer_ready(
+            g,
+            &asked.project,
+            &asked.bound.id,
+            &asked.request,
+            book,
+            now_ms,
+        )
     }
 
     /// The probe and the replacing dispatch of a transfer whose checks held, spelled for the target's node, outside the hub's lock
@@ -389,6 +626,19 @@ impl Hub {
         asked: Asked,
         checkpoint: v1::TaskCheckpoint,
     ) -> Result<SharedTransfer, Error> {
+        // t-3205 S11b: a leader's hand-on goes only to a machine that checks it (agora-ac's n1: an older one would take the probe as the
+        // owner's), named first so the refusal says which word is missing.
+        if matches!(actor, TransferActor::Leader(_))
+            && !self.router.has_capability(
+                &asked.node,
+                agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1,
+            )
+        {
+            return Err(Error::new(ErrorCode::ProtocolCapabilityMissing).with(
+                "capability",
+                agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1,
+            ));
+        }
         // The target's node answers the probe and claims under the transfer reference (`task.transfer.target.v1`, offered while its
         // mesh reaches the hub, whatever boards it writes); the dispatch, the hub's reference and the board's history.
         for capability in [
@@ -403,7 +653,28 @@ impl Hub {
                 );
             }
         }
-        let TransferActor::Owner { user } = actor;
+        // The checkpoint is the one at the claim the hand-on replaces (`transfer_ready` holds it to that; agora-ac's S11b note).
+        if checkpoint.claim_revision != asked.revision {
+            return Err(Error::new(ErrorCode::Internal).with("incident_id", "transfer.revision"));
+        }
+        let book = actor.book();
+        // The leader's hand-on, as the target's machine checks it (S11a): the dispatch's own replaced claim stays 0, the one replaced
+        // goes inside it.
+        let (user, leader_transfer, replace) = match actor {
+            TransferActor::Owner { user } => (user, None, asked.revision),
+            TransferActor::Leader(l) => (
+                l.for_owner.clone(),
+                Some(Box::new(v1::TeamLeaderTransfer {
+                    team_version: l.team_version,
+                    from_run_id: l.run.to_vec(),
+                    grant: Some(l.grant.clone()),
+                    task_id: asked.task.clone(),
+                    replace_claim_revision: asked.revision,
+                    transfer_id: l.transfer_id.to_vec(),
+                })),
+                0,
+            ),
+        };
         use agora_protocol::v1::command_request::Command;
         let command = |command: Command| {
             self.spelled_for(
@@ -416,7 +687,7 @@ impl Hub {
             )
         };
         let probe = command(Command::TaskCheckpointProbe(v1::TaskCheckpointProbe {
-            leader_transfer: None,
+            leader_transfer: leader_transfer.clone(),
             project_id: asked.project.clone(),
             checkpoint: Some(checkpoint.clone()),
             agent_id: asked.agent.clone(),
@@ -426,11 +697,13 @@ impl Hub {
             task_id: asked.task.clone(),
             agent_id: asked.agent.clone(),
             by_user: user.clone(),
-            replace_claim_revision: asked.revision,
+            replace_claim_revision: replace,
+            leader_transfer,
             ..Default::default()
         }));
         Ok(SharedTransfer {
             user,
+            book,
             node: asked.node,
             agent: asked.agent,
             project: asked.project,
@@ -486,8 +759,14 @@ pub(crate) mod tests {
     /// A project on two machines (its board the hub's), each running agent `a` (first run and run `[1; 16]` on alpha, `[2; 16]` on
     /// beta), and one task claimed by `alpha/a`.
     pub(crate) fn held() -> (Hub, String) {
+        held_by(&[("alpha", "a", 1), ("beta", "a", 2)])
+    }
+
+    /// [`held`] with `agents` (machine, agent, first run and run) running in the project, each machine with its checkout; the task is
+    /// claimed by the first one.
+    pub(crate) fn held_by(agents: &[(&str, &str, u8)]) -> (Hub, String) {
         let store = SqliteStore::open_in_memory().unwrap();
-        for (node, run) in [("alpha", 1), ("beta", 2)] {
+        for &(node, agent, run) in agents {
             let bodies = [
                 Body::CheckoutDiscovered(CheckoutDiscovered {
                     project_id: "p".into(),
@@ -498,7 +777,7 @@ pub(crate) mod tests {
                 Body::AgentStarted(AgentStarted {
                     project_id: "p".into(),
                     node_id: node.into(),
-                    agent_id: "a".into(),
+                    agent_id: agent.into(),
                     kind: "fixture".into(),
                     run_id: vec![run; 16],
                     first_run_id: vec![run; 16],
@@ -516,7 +795,7 @@ pub(crate) mod tests {
             }
         }
         let hub = Hub::open(store).unwrap();
-        for node in ["alpha", "beta"] {
+        for &(node, _, _) in agents {
             hub.node_link_opened(node, Vec::new(), 20).unwrap();
         }
         let task = hub
@@ -603,6 +882,7 @@ pub(crate) mod tests {
             id: ID,
             first_run: [2; 16],
             run: [run; 16],
+            leader: None,
         };
         let reference = hub
             .dispatch_refs
@@ -681,6 +961,7 @@ pub(crate) mod tests {
             id: ID,
             first_run: [2; 16],
             run: [2; 16],
+            leader: None,
         };
         assert_eq!(
             kept.lookup(&ID, &request(&task, revision, "beta", "a", &bound)),
@@ -724,6 +1005,7 @@ pub(crate) mod tests {
                 "p",
                 &ID,
                 &request(&task, revision, "beta", "a", &bound),
+                Book::Owner,
                 42,
             )
             .unwrap();
@@ -919,6 +1201,7 @@ pub(crate) mod tests {
             id: ID,
             first_run: [2; 16],
             run: [2; 16],
+            leader: None,
         };
         let mut kept = Receipts::default();
         kept.record(
@@ -935,6 +1218,7 @@ pub(crate) mod tests {
                 "p",
                 &ID,
                 &request(&task, revision, "beta", "a", &bound),
+                Book::Owner,
                 40,
             )
             .unwrap_err();
@@ -948,6 +1232,7 @@ pub(crate) mod tests {
             id: ID,
             first_run: [2; 16],
             run: [3; 16],
+            leader: None,
         };
         let mut kept = Receipts::default();
         for i in 1..=20u8 {
@@ -1117,8 +1402,10 @@ pub(crate) mod tests {
                     id: ID,
                     first_run: [2; 16],
                     run: [2; 16],
+                    leader: None,
                 },
             ),
+            Book::Owner,
             42,
         );
         assert!(matches!(retry, Err(e) if e.code == ErrorCode::ProtocolInvalidMessage));

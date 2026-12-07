@@ -131,6 +131,12 @@ impl Hub {
                 if entry.kind() == Kind::Checkpoint {
                     entry.text.clear();
                 }
+                // t-3205 S11b (agora-ac's Q2): a hand-on's line names the leader and the owner it acted for, which stay the owner's as
+                // the card's last hand-on does (scope.rs): a scoped window sees that the task was handed on, and when.
+                if entry.kind() == Kind::Transferred {
+                    entry.text.clear();
+                    entry.actor_user_id.clear();
+                }
                 for agent in [&mut entry.actor_agent_id, &mut entry.assignee_agent_id] {
                     if !agent.is_empty() && !scope.shared_agent_visible(agent, &project) {
                         agent.clear();
@@ -306,19 +312,20 @@ impl Hub {
             );
             // ADR-0156 slice 3 (t-3205 S8b): a transfer whose prompt could not be sent gives the task back, and its receipt goes in the
             // same commit, so a retry is refused at the claim revision and never replays a move the board no longer holds.
-            let kept = super::task_transfer::receipts(self.store(), project, task)
-                .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "board.store"))?;
-            let left = agora_core::task_transfer::Receipts::from_entries(
-                kept.entries()
-                    .iter()
-                    .filter(|(_, _, outcome)| outcome.claim_revision != revision)
-                    .cloned()
-                    .collect(),
-            );
-            let settings: Vec<(String, Vec<u8>)> = (left.entries().len() != kept.entries().len())
-                .then(|| super::task_transfer::receipts_row(project, task, &left))
-                .into_iter()
-                .collect();
+            // t-3205 S11b: in either book, the owner's or the leader's (whose row keeps each receipt's grant version).
+            let mut settings: Vec<(String, Vec<u8>)> = Vec::new();
+            for book in [
+                super::task_transfer::Book::Owner,
+                super::task_transfer::Book::Leader { grant_version: 0 },
+            ] {
+                let kept = super::task_transfer::kept(self.store(), project, task, book).map_err(
+                    |_| Error::new(ErrorCode::Internal).with("incident_id", "board.store"),
+                )?;
+                let (left, gone) = kept.without_outcome(revision);
+                if gone {
+                    settings.push(super::task_transfer::kept_row(project, task, &left, book));
+                }
+            }
             self.release_shared_claim(
                 g, project, key, task, &agent, revision, entry, &settings, now_ms,
             )

@@ -3493,12 +3493,15 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   old holder's machine gets the board's fixed notice from the hub, sent from that commit, once for each move. The answer is the node's refusal, `node.timeout` (a retry replays a
   move that went through), or `TaskTransferResult` with the checkpoint carrying the probe's check. The hub keeps the receipts as a
   settings row per task (`task-transfer.<project>.<task>`), removed when archive retention purges the task. The card's last hand-on
-  is read from that `TRANSFERRED` line, which comes right after the move in the hub's log. It is `by` `owner` (only the owner hands on
-  on the hub's board), `from_agent_id` and `to_agent_id` the line's holder and assignee, and `claim_revision` the move's. It is kept
+  is read from that `TRANSFERRED` line, which comes right after the move in the hub's log. It is `by` `owner` for the owner's own move
+  (whose line has an empty `text`), `from_agent_id` and `to_agent_id` the line's holder and assignee, and `claim_revision` the move's. It is kept
   through later writes, as a node board keeps it, and sent in the owner's `TaskSnapshot.last_transfer`, never to a scoped window. The
   owner's open window takes it from the line itself (t-3704). Only the hub's own line counts: a machine's line, and the hand-on a card
-  had on a machine's board before that board joined the hub's, are not kept. A leader's move on the shared board (S11) will set `by`
-  and `for_owner` from its line.
+  had on a machine's board before that board joined the hub's, are not kept. A leader's move on the shared board (S11b) writes
+  `leader:<node>/<agent>` in its line's `text` and the owner it acted for as the line's `actor_user_id`; the card's last hand-on is then
+  `by` that `leader:<node>/<agent>` and `for_owner` that person, read only from the hub's own line whose `text` is exactly `leader:` and
+  a hub-wide agent key and whose `actor_user_id` is set (anything else reads as the owner's). A scoped window's `TaskRead` gets a
+  `TRANSFERRED` line without its `text` and `actor_user_id`, as it gets no last hand-on.
 - **`TaskCheckpointProbe`** (`CommandRequest` 200), hub to the target's node, never forwarded from a client: `project_id`, `checkpoint`, `agent_id` (an agent of that
   node, whose checkout is looked in). Answered with `CommandOk.task_checkpoint_check` (92).
 - **The leader's hand-on on the shared board, schema step (S11)**, the accepted
@@ -3522,6 +3525,25 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   `leader:<leader>`; held or queued, it is dropped and the task given back when the grant ends or expires before it reaches the agent.
   A node without a carrier of gives answers `protocol.capability_missing` `team.move_on_quota.target.v1`. The hub sends neither until
   it agrees on the word (S11b).
+- **The hub carries a leader's hand-on on the shared board (S11b).** The hub agrees on `team.move_on_quota.target.v1`. A leader's node
+  sends `task_transfer` as a `BoardCall` stamped with the calling run (`from_run_id`); its arguments are those of the mesh tool, with
+  `to` an agent of the leader's machine or `node/agent`. The hub checks, in the order of a leader's give: the board is not joining
+  (`team.joining`); the grant in force names this leader on the machine the call came in on, holds `move_on_quota`, and its bound run is
+  the stamped one and live in the hub's view (`team.not_leader`); it has not expired by the hub's clock (`team.grant_expired`); the target
+  runs in the project and is not the leader (`mesh.recipient_unknown`, `protocol.invalid_message` `field` `to`); its machine agreed on
+  `team.move_on_quota.target.v1` (`protocol.capability_missing`, and nothing is sent to it: an older node would take the probe as the
+  owner's); the hub knows who set that grant (`team.grant_refused` `reason` `version` otherwise); then the rates shared with the leader's
+  gives (`mesh.rate_limited`). Then it reads the board as for the owner's transfer, with the claim revision the call names or the card's
+  now and the transfer id it names or a new one, and probes and dispatches as above, each carrying `TeamLeaderTransfer`; the dispatch's
+  own `replace_claim_revision` is 0, and its reference is the owner's it acted for. At the target's claim the hub checks the grant
+  again under its lock: the same version, the same leader, unexpired, `move_on_quota` (`team.not_leader`, `team.grant_expired`). A
+  leader's receipts are kept in their own settings row (`task-transfer-leader.<project>.<task>`), under an id made from the grant's
+  bound run and the leader's transfer id, each bound to the grant version it was made at: the same id under another version is
+  `task.transfer_reused`. The leader's tool answer is as on a node's own board (`task_id`, `to`, `transfer_id`, `from_claim_revision`,
+  `claim_revision`, `replayed`, and the checkpoint with the probe's check on a move). The hub's `TeamChanged` that sets a shared grant
+  names the person whose device signed it (`actor_person_id`, the owner's window only), and the hub keeps that person with the grant
+  in the stored board: the owner a leader's hand-on acts for. A grant set before has none, and a leader's hand-on under it is refused
+  until the owner renews it.
 - **`TaskTakeBack.local_board_node_id`** (4): the owner's Take back of a task on a node's own board, at that board's assignment
   revision; empty is the shared board, as before. It is the recovery from a holder that cannot yield, so no checkpoint is needed (S6). That
   node refuses it as it refuses a transfer (`protocol.capability_missing` with no board of its own or for the shared board,

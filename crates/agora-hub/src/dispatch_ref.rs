@@ -55,6 +55,16 @@ pub(crate) struct Transfer {
     pub(crate) id: [u8; 16],
     pub(crate) first_run: [u8; 16],
     pub(crate) run: [u8; 16],
+    /// t-3205 S11b: the leader whose hand-on this is (`None`: the owner's own), its grant checked again at the claim by this version.
+    pub(crate) leader: Option<TransferLeader>,
+}
+
+/// t-3205 S11b: the leader a transfer reference is bound to, and the version of the grant it acted under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TransferLeader {
+    /// The leader's hub-wide key (`node/agent`).
+    pub(crate) key: String,
+    pub(crate) grant_version: u64,
 }
 
 /// What the node's answer to a routed dispatch means for its claim's provenance.

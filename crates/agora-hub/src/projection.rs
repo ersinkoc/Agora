@@ -2048,11 +2048,10 @@ impl View {
                 }
             }
             Body::TaskAnchorChanged(_) => {}
-            // ADR-0156 slice 3 (t-3704): the hub's `TRANSFERRED` line is the card's last hand-on. Only the owner transfers on the hub's
-            // board (`server::task_transfer::start`), so it is the owner's own. The line comes after the move's `TaskChanged` in one
-            // transaction: the row is then held by the line's assignee, and its claim revision is the move's. A leader's give (S7c) writes
-            // no such line; when a leader's move on the shared board lands (ADR-0156 decision 16, S11), `by` and `for_owner` must come
-            // from that line (`leader:<agent>`, the owner it acted for), as a node board's record has them.
+            // ADR-0156 slice 3 (t-3704): the hub's `TRANSFERRED` line is the card's last hand-on: the owner's (`server::task_transfer::start`)
+            // or, from t-3205 S11b, a leader's under the owner's grant (`leader:<node>/<agent>` in its text, the owner it acted for as its
+            // person). The line comes after the move's `TaskChanged` in one transaction: the row is then held by the line's assignee, and
+            // its claim revision is the move's. A leader's give (S7c) writes no such line.
             Body::TaskHistoryRecorded(e) if producer == RESERVED_HUB_ID => {
                 if let Some(entry) = e.entry.as_ref().filter(|entry| {
                     entry.kind == agora_protocol::v1::TaskHistoryKind::Transferred as i32
@@ -2064,9 +2063,19 @@ impl View {
                             && !entry.actor_agent_id.is_empty()
                             && entry.actor_agent_id != entry.assignee_agent_id
                         {
+                            // t-3205 S11b (agora-ac's Q2): a leader's move names the leader in the line's text (read strictly) and the
+                            // owner it acted for as its person; any other line is the owner's own.
+                            let (by, for_owner) = match crate::hub::task_transfer::leader_of_line(
+                                &entry.text,
+                            ) {
+                                Some(_) if !entry.actor_user_id.is_empty() => {
+                                    (entry.text.clone(), entry.actor_user_id.clone())
+                                }
+                                _ => ("owner".to_owned(), String::new()),
+                            };
                             task.last_transfer = Some(agora_protocol::v1::TaskTransferRecord {
-                                by: "owner".to_owned(),
-                                for_owner: String::new(),
+                                by,
+                                for_owner,
                                 from_agent_id: entry.actor_agent_id.clone(),
                                 to_agent_id: entry.assignee_agent_id.clone(),
                                 at_ms: entry.at_ms,

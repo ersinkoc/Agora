@@ -80,6 +80,9 @@ pub struct Answer {
     /// ADR-0155 slice 2 (t-2128 S7c): a leader's give the hub decided to carry, sent outside the lock to the target's machine, whose
     /// answer becomes the tool's.
     pub give: Option<LeaderGive>,
+    /// ADR-0156 slice 3 (t-3205 S11b): a leader's hand-on the hub decided to carry, probed and dispatched outside the lock; the
+    /// transfer's result becomes the tool's.
+    pub(crate) transfer: Option<Box<crate::hub::task_transfer::Pending>>,
     /// Board notices for agents to send with the answer (ADR-0115: the owners of tasks a merge of older boards gave new ids, #1150).
     pub notices: Vec<Notice>,
 }
@@ -97,6 +100,7 @@ pub(crate) fn answer(verdict: Verdict) -> Answer {
         events: Vec::new(),
         handoff: None,
         give: None,
+        transfer: None,
         fanout: None,
         notices: Vec::new(),
     }
@@ -1974,6 +1978,7 @@ impl Boards {
             events,
             handoff,
             give: None,
+            transfer: None,
             fanout: None,
             notices: Vec::new(),
         }

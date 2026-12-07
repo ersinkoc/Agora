@@ -639,8 +639,11 @@ pub(super) fn board_for_node(
 ) {
     use crate::board::Verdict;
     use std::sync::atomic::Ordering;
-    // A handoff (and a leader's give, t-2128 S7c) waits for the receiving node, so it counts against the same cap as a mesh post.
-    if (call.tool == "handoff" || call.tool == agora_mesh::mcp::TASK_GIVE_TOOL)
+    // A handoff (and a leader's give, t-2128 S7c, or hand-on, t-3205 S11b) waits for the receiving node, so it counts against the same
+    // cap as a mesh post.
+    if (call.tool == "handoff"
+        || call.tool == agora_mesh::mcp::TASK_GIVE_TOOL
+        || call.tool == agora_mesh::mcp::TASK_TRANSFER_TOOL)
         && open.load(Ordering::Relaxed) >= MAX_NODE_POSTS
     {
         let e = Error::new(ErrorCode::NodeResourceLimit)
@@ -702,6 +705,10 @@ pub(super) fn board_for_node(
     }
     if let Some(give) = a.give {
         carry_leader_give(hub, rid, give, open, answers);
+        return;
+    }
+    if let Some(pending) = a.transfer {
+        carry_leader_transfer(hub, rid, *pending, open, answers);
         return;
     }
     let Some(handoff) = a.handoff else {
@@ -849,6 +856,89 @@ fn carry_leader_give(
             _ => tool(
                 agora_mesh::mcp::protocol_error_result(
                     &Error::new(ErrorCode::NodeOffline).with("node_id", node.as_str()),
+                ),
+                true,
+            ),
+        };
+        let _ = answers.send(resp);
+    });
+}
+
+/// ADR-0156 slice 3 (t-3205 S11b): the leader's hand-on the board decided on, run outside the hub's lock as the owner's transfer runs
+/// ([`super::task_transfer::run`]: the probe, the reference, the replacing dispatch, the receipt), each command carrying
+/// `TeamLeaderTransfer`; its result becomes the leader's tool result, as `task_transfer` answers on a node's own board, and a refusal
+/// (the hub's, or the target machine's as it gave it) the tool's error.
+fn carry_leader_transfer(
+    hub: &Arc<Hub>,
+    rid: &str,
+    pending: crate::hub::task_transfer::Pending,
+    open: &Arc<std::sync::atomic::AtomicUsize>,
+    answers: tokio::sync::mpsc::UnboundedSender<v1::CommandResponse>,
+) {
+    use crate::hub::task_transfer::TransferActor;
+    use std::sync::atomic::Ordering;
+    let rid = rid.to_string();
+    let tool = move |result: serde_json::Value, is_error: bool| {
+        let (result_json, is_error) = bounded_board_result(result.to_string(), is_error);
+        v1::CommandResponse {
+            request_id: rid.clone(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::BoardResult(v1::BoardResult {
+                    shared: true,
+                    result_json,
+                    is_error,
+                })),
+            })),
+        }
+    };
+    let TransferActor::Leader(leader) = &pending.actor else {
+        let _ = answers.send(tool(
+            agora_mesh::mcp::protocol_error_result(
+                &Error::new(ErrorCode::Internal).with("incident_id", "board.transfer_not_carried"),
+            ),
+            true,
+        ));
+        return;
+    };
+    let (task, to, id, from) = (
+        pending.asked.task.clone(),
+        leader.to.clone(),
+        leader.transfer_id,
+        pending.asked.revision,
+    );
+    open.fetch_add(1, Ordering::Relaxed);
+    let (hub, open) = (Arc::clone(hub), Arc::clone(open));
+    tokio::spawn(async move {
+        let response = match hub.transfer_prepare(pending.actor, pending.asked, pending.checkpoint)
+        {
+            Ok(shared) => super::task_transfer::run(shared).await,
+            Err(e) => error_response("", &e),
+        };
+        open.fetch_sub(1, Ordering::Relaxed);
+        let resp = match response.result {
+            Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::TaskTransfer(r)),
+            })) => {
+                let mut answer = crate::hub::leader_transfer_answer(
+                    &task,
+                    &to,
+                    &id,
+                    from,
+                    r.claim_revision,
+                    r.replayed,
+                );
+                if let Some(checkpoint) = &r.checkpoint {
+                    answer["checkpoint"] = crate::hub::task_transfer::checkpoint_json(checkpoint);
+                }
+                tool(agora_mesh::mcp::ok_tool_result(&answer), false)
+            }
+            Some(command_response::Result::Err(info)) => tool(
+                agora_mesh::mcp::protocol_error_result(&error_of(&info)),
+                true,
+            ),
+            _ => tool(
+                agora_mesh::mcp::protocol_error_result(
+                    &Error::new(ErrorCode::Internal).with("incident_id", "transfer.answer"),
                 ),
                 true,
             ),

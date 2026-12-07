@@ -321,6 +321,16 @@ impl super::Boards {
         Some((team.grant()?.version, user))
     }
 
+    /// Puts `team` in place on `project`'s board, as a stored board's load does.
+    #[cfg(test)]
+    pub(crate) fn install_team_for_test(&self, project: &str, team: TeamState) {
+        let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        boards
+            .entry(project.to_owned())
+            .or_insert_with(|| agora_mesh::broker::Mesh::new(agora_mesh::broker::Limits::default()))
+            .install_team(project, team);
+    }
+
     /// `project`'s team on this board now.
     pub(crate) fn team(&self, project: &str) -> TeamState {
         self.by_project

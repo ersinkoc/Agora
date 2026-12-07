@@ -5,7 +5,7 @@
 //! answer is replayed by a retry, never moved twice.
 
 use super::*;
-use crate::hub::task_transfer::{receipts, SharedTransfer, TransferStart};
+use crate::hub::task_transfer::{kept, SharedTransfer, TransferStart};
 use agora_core::task_transfer::Receipt;
 
 /// How long the target's node may take to look for the checkpoint.
@@ -60,7 +60,7 @@ async fn ask(
     }
 }
 
-async fn run(s: SharedTransfer) -> v1::CommandResponse {
+pub(super) async fn run(s: SharedTransfer) -> v1::CommandResponse {
     let refuse = |e: Error| error_response("", &e);
     // The look in the target's checkout, read only, outside any lock; the claim below proves the claim, not the checkout (T119).
     let check = match ask(&s, s.probe.clone(), PROBE_WAIT).await {
@@ -119,8 +119,8 @@ async fn run(s: SharedTransfer) -> v1::CommandResponse {
     );
     crate::dispatch_ref::settle_answer(&s.refs, &s.store, &reference, dispatched);
     // Whether the task moved is the receipt's to say: written with the move, dropped when the target's prompt could not be sent.
-    let moved = match receipts(&s.store, &s.project, &s.task) {
-        Ok(kept) => match kept.lookup(&s.bound.id, &s.request) {
+    let moved = match kept(&s.store, &s.project, &s.task, s.book) {
+        Ok(kept) => match kept.lookup(&s.bound.id, &s.request, s.book) {
             Receipt::Replay(outcome) => Some(outcome.claim_revision),
             Receipt::New | Receipt::Reused => None,
         },
@@ -285,6 +285,29 @@ mod tests {
         assert_eq!(post.to, "a");
         assert_eq!(post.body, agora_mesh::broker::task_moved_body(&task));
         assert_eq!(post.origin, crate::ca::RESERVED_HUB_ID);
+        // t-3205 S11b (agora-ac's Q2 b): the owner's own line carries no text, whatever the transfer asked, so it never reads as a
+        // leader's; the card's last hand-on is the owner's.
+        let line = hub
+            .task_read(
+                &v1::TaskRead {
+                    project_id: "p".into(),
+                    task_id: task.clone(),
+                },
+                None,
+                50,
+            )
+            .unwrap()
+            .history
+            .into_iter()
+            .rev()
+            .find(|e| e.kind() == v1::TaskHistoryKind::Transferred)
+            .unwrap();
+        assert_eq!(
+            (line.text.as_str(), line.actor_user_id.as_str()),
+            ("", "owner")
+        );
+        let last = row(&hub, &task).last_transfer.unwrap();
+        assert_eq!((last.by.as_str(), last.for_owner.as_str()), ("owner", ""));
         // The same transfer again: its first result, replayed, with nothing sent to any node.
         let super::super::replica::Answer::Now(again) =
             start(&hub, "owner", &transfer(&task, revision))
@@ -350,5 +373,141 @@ mod tests {
             .setting(&crate::hub::task_transfer::receipts_key("p", &task))
             .unwrap()
             .is_none());
+    }
+    /// t-3205 S11b, end to end with a fake target machine: the leader's hand-on, carried outside the lock, probes the target's checkout
+    /// with `leader_transfer` (the grant, the stamped run, the task, the claim it replaces and the leader's transfer id), then routes the
+    /// dispatch with it and the hub's reference (its own replaced claim 0, as S11a's node requires); the target's claim moves the task,
+    /// the answer is the leader's tool answer, and a repeat with the same id and claim is replayed by the board call itself.
+    #[tokio::test]
+    async fn a_leaders_hand_on_probes_then_moves_the_task_and_a_repeat_replays() {
+        use crate::hub::leader_transfer::tests::{ask, lead, led, target_caps, FAR, LEAD};
+        use crate::hub::task_transfer::TransferActor;
+        let (hub, task) = led();
+        checkpoint(&hub, &task, 30);
+        let revision = row(&hub, &task).board_revision.unwrap();
+        lead(&hub, 5, &["move_on_quota"], FAR, Some("owner"));
+        let (_beta, mut beta) = hub
+            .router()
+            .register_with_capabilities("beta", target_caps(true));
+        let (_alpha, _alpha_rx) = hub.router().register("alpha");
+        let carried = ask(&hub, json!({"task_id": task, "to": "beta/a"}), &LEAD, 31);
+        let pending = carried.transfer.unwrap();
+        let TransferActor::Leader(leader) = &pending.actor else {
+            panic!("not the leader's")
+        };
+        let id = leader.transfer_id;
+        let shared = hub
+            .transfer_prepare(pending.actor, pending.asked, pending.checkpoint)
+            .unwrap();
+        assert_eq!(
+            shared.user, "owner",
+            "the reference is the owner's it acted for"
+        );
+        let answer = tokio::spawn(run(shared));
+        let Some(ToNode::Command { request, reply, .. }) = beta.recv().await else {
+            panic!("no probe");
+        };
+        let Some(command_request::Command::TaskCheckpointProbe(probe)) = request.command else {
+            panic!("{request:?}")
+        };
+        let t = probe.leader_transfer.unwrap();
+        assert_eq!(
+            (
+                t.task_id.as_str(),
+                t.replace_claim_revision,
+                t.transfer_id.as_slice(),
+                t.from_run_id.as_slice(),
+                t.team_version,
+            ),
+            (task.as_str(), revision, &id[..], &LEAD[..], 5)
+        );
+        assert_eq!(t.grant.as_ref().unwrap().bound_run_id, LEAD.to_vec());
+        reply
+            .send(ok(command_ok::Result::TaskCheckpointCheck(
+                v1::TaskCheckpointCheck {
+                    node_id: "beta".into(),
+                    checked_at_ms: 35,
+                    reach: v1::TaskCheckpointReach::Reachable as i32,
+                    missing: String::new(),
+                },
+            )))
+            .unwrap();
+        let Some(ToNode::Command { request, reply, .. }) = beta.recv().await else {
+            panic!("no dispatch");
+        };
+        let Some(command_request::Command::TaskDispatch(d)) = request.command else {
+            panic!("{request:?}")
+        };
+        assert_eq!(d.replace_claim_revision, 0);
+        assert!(!d.dispatch_ref.is_empty() && d.leader_give.is_none());
+        assert_eq!(d.leader_transfer.as_deref(), Some(&*t));
+        // The target's claim, as S11a's node makes it after its own checks.
+        let claimed = hub.board_call(
+            "beta",
+            &v1::BoardCall {
+                project_id: "p".into(),
+                from_agent: "a".into(),
+                tool: "task_claim".into(),
+                arguments_json:
+                    json!({"task_id": task, "replace_claim_revision": revision.to_string()})
+                        .to_string(),
+                from_run_id: vec![2; 16],
+                dispatch_ref: d.dispatch_ref.clone(),
+                ..Default::default()
+            },
+            40,
+        );
+        assert!(
+            matches!(
+                claimed.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ),
+            "{:?}",
+            claimed.verdict
+        );
+        reply
+            .send(ok(command_ok::Result::TaskDispatch(
+                v1::TaskDispatchResult::default(),
+            )))
+            .unwrap();
+        let answered = answer.await.unwrap();
+        let Some(command_response::Result::Ok(v1::CommandOk {
+            result: Some(command_ok::Result::TaskTransfer(result)),
+        })) = answered.result
+        else {
+            panic!("{answered:?}")
+        };
+        assert!(!result.replayed);
+        assert_eq!(row(&hub, &task).owner, "beta/a");
+        assert_eq!(
+            row(&hub, &task).last_transfer.unwrap().by,
+            "leader:gamma/lead"
+        );
+        // The same hand-on again, by its id and claim: replayed at once, nothing sent.
+        let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
+        let again = ask(
+            &hub,
+            json!({"task_id": task, "to": "beta/a", "transfer_id": hex, "claim_revision": revision.to_string()}),
+            &LEAD,
+            2_000,
+        );
+        assert!(again.transfer.is_none());
+        let crate::board::Verdict::Done { result, is_error } = again.verdict else {
+            panic!("{:?}", again.verdict)
+        };
+        assert!(!is_error, "{result}");
+        let said: serde_json::Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(said["replayed"], true);
+        assert_eq!(said["transfer_id"], hex);
+        assert_eq!(said["claim_revision"], result_claim(&hub, &task));
+        assert!(beta.try_recv().is_err());
+    }
+
+    fn result_claim(hub: &Hub, task: &str) -> serde_json::Value {
+        json!(row(hub, task).board_revision.unwrap().to_string())
     }
 }

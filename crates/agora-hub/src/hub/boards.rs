@@ -513,6 +513,7 @@ impl Hub {
             events: Vec::new(),
             handoff: None,
             give: None,
+            transfer: None,
             fanout: None,
             notices: Vec::new(),
         };
@@ -527,6 +528,7 @@ impl Hub {
                 events: Vec::new(),
                 handoff: None,
                 give: None,
+                transfer: None,
                 fanout: None,
                 notices: Vec::new(),
             };
@@ -579,6 +581,12 @@ impl Hub {
         // ADR-0156 slice 3 (t-3205 S8): the holder's checkpoint, kept by the hub as its own event (the board record is not rewritten).
         if call.tool == super::task_checkpoint::TOOL {
             let mut answer = self.checkpoint_call(&mut g, node, call, project, now_ms);
+            answer.notices.extend(notices);
+            return answer;
+        }
+        // ADR-0156 slice 3 (t-3205 S11b): a leader's hand-on, decided here and carried outside the lock (`server::node_calls`).
+        if call.tool == super::leader_transfer::TOOL {
+            let mut answer = self.leader_transfer_call(&g, node, call, project, now_ms);
             answer.notices.extend(notices);
             return answer;
         }
@@ -658,13 +666,27 @@ impl Hub {
         })) {
             let request =
                 super::task_transfer::request(task, revision, node, &call.from_agent, &bound);
-            let ready = if call.from_run_id.as_slice() == bound.run {
-                self.transfer_ready(&g, project, &bound.id, &request, now_ms)
-            } else {
+            // t-3205 S11b: a leader's hand-on is kept in the leader's book, and its grant is checked again here, under the lock (the
+            // expiry sweep or the owner's Remove can have ended it since the leader's call).
+            let book = match &bound.leader {
+                None => super::task_transfer::Book::Owner,
+                Some(leader) => super::task_transfer::Book::Leader {
+                    grant_version: leader.grant_version,
+                },
+            };
+            let ready = if call.from_run_id.as_slice() != bound.run {
                 Err(
                     agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolInvalidMessage)
                         .with("field", "target_run_id"),
                 )
+            } else if let Some(Err(e)) = bound
+                .leader
+                .as_ref()
+                .map(|leader| self.leader_grant_holds(project, leader, now_ms))
+            {
+                Err(e)
+            } else {
+                self.transfer_ready(&g, project, &bound.id, &request, book, now_ms)
             };
             let error = match ready {
                 Ok(super::task_transfer::Ready::Go {
@@ -672,7 +694,15 @@ impl Hub {
                     checkpoint,
                     receipts,
                 }) => {
-                    transferring = Some((bound.id, request, holder, checkpoint, receipts));
+                    transferring = Some((
+                        bound.id,
+                        request,
+                        holder,
+                        checkpoint,
+                        receipts,
+                        book,
+                        bound.leader.clone(),
+                    ));
                     None
                 }
                 // The transfer went through meanwhile (its reference is single-use): nothing more moves.
@@ -790,8 +820,14 @@ impl Hub {
                 if change.task_id == task && change.claimed_by_agent_id == agent && !change.done)
                 })
             {
-                if let Some((_, _, holder, _, _)) = &transferring {
+                if let Some((_, _, holder, _, _, _, leader)) = &transferring {
                     transfer_noted = true;
+                    // t-3205 S11b (agora-ac's Q2): a leader's move names the leader in the line's text, only the hub writes it, and
+                    // its person is the owner it acted for (the reference's); the owner's own line keeps an empty text.
+                    let by = leader
+                        .as_ref()
+                        .map(|l| super::task_transfer::leader_line(&l.key))
+                        .unwrap_or_default();
                     events.push(super::task_history::history(
                         project,
                         task,
@@ -800,7 +836,7 @@ impl Hub {
                         &user,
                         holder,
                         &agent,
-                        "",
+                        &by,
                     ));
                 } else if let Some((_, displaced)) = &replaced {
                     events.push(super::task_history::history(
@@ -939,7 +975,7 @@ impl Hub {
         // transaction; never a receipt without its line (agora-ac N2).
         let mut handed_on = None;
         let mut moved_from = None;
-        if let Some((id, request, holder, checkpoint, mut receipts)) = transferring {
+        if let Some((id, request, holder, checkpoint, mut receipts, book, _)) = transferring {
             let (Some(revision), Some(task), true) = (claim_revision, task, transfer_noted) else {
                 if let Some(board) = before {
                     self.boards.restore(project, board);
@@ -954,8 +990,11 @@ impl Hub {
                 agora_core::task_transfer::TransferOutcome {
                     claim_revision: revision,
                 },
+                book,
             );
-            settings.push(super::task_transfer::receipts_row(project, task, &receipts));
+            settings.push(super::task_transfer::kept_row(
+                project, task, &receipts, book,
+            ));
             handed_on = Some(super::task_transfer::checkpoint_json(&checkpoint));
             moved_from = Some((holder, task.to_owned()));
         }
