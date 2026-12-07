@@ -4227,6 +4227,29 @@ shell-machines-online-of =
         [one] { $online } of { $count } machine online
        *[other] { $online } of { $count } machines online
     }
+# The status bar's live facts (t-3977): the short words, and the name a screen reader says.
+shell-status-working = { $count } working
+shell-status-working-name =
+    { $count ->
+        [one] { $count } agent working
+       *[other] { $count } agents working
+    }
+shell-status-needs =
+    { $count ->
+        [one] { $count } needs you
+       *[other] { $count } need you
+    }
+shell-status-needs-name =
+    { $count ->
+        [one] { $count } agent needs you
+       *[other] { $count } agents need you
+    }
+shell-status-unread = { $count } unread
+shell-status-unread-name =
+    { $count ->
+        [one] { $count } unread message in Team chat
+       *[other] { $count } unread messages in Team chat
+    }
 shell-machines-empty = No machines yet
 shell-machines-empty-hint = A machine appears here once it has joined this Agora.
 shell-agents-empty = Pick an agent

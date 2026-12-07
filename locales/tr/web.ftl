@@ -4092,6 +4092,13 @@ shell-machine-agents = Ajanlar
 shell-machine-none = Açık bir şey yok
 shell-machine-terminals = { $count } terminal açık
 shell-machines-online-of = { $count } makineden { $online } tanesi çevrimiçi
+# The status bar's live facts (t-3977): the short words, and the name a screen reader says.
+shell-status-working = { $count } çalışıyor
+shell-status-working-name = { $count } ajan çalışıyor
+shell-status-needs = { $count } sizi bekliyor
+shell-status-needs-name = { $count } ajan sizi bekliyor
+shell-status-unread = { $count } okunmamış
+shell-status-unread-name = Ekip sohbetinde { $count } okunmamış mesaj
 shell-machines-empty = Henüz makine yok
 shell-machines-empty-hint = Bir makine bu Agora'ya katıldığında burada görünür.
 shell-agents-empty = Bir ajan seçin

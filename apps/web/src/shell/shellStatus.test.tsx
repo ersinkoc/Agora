@@ -1,0 +1,71 @@
+// @vitest-environment jsdom
+// t-3977 (docs/ux/shell-chrome.md "Status bar"): the status bar says what the fleet is doing now, each fact a way in with a name that
+// says it in words: the machines, the agents working, those that need you and Team chat's unread, then (at the right) a place's own
+// fact such as a plan near its limit.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setLanguage } from '../i18n';
+import { demoAgents, demoApprovals, demoMachines } from '../fixtures';
+import type { PanelState } from '../layout/panels';
+import type { HostActions } from '../layout/builtinPanels';
+import type { MachineModel } from '../net/view';
+import type { AgentTileModel } from '../model';
+import { PLACES } from './places';
+import { Shell } from './Shell';
+import type { Place, PlaceId } from './place';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+const fleet: AgentTileModel[] = [
+  ...demoAgents.slice(0, 3).map((a) => ({ ...a, state: 'working' as const, closed: false })),
+  { ...(demoAgents[0] as AgentTileModel), id: 'gone', state: 'working', closed: true },
+  { ...(demoAgents[0] as AgentTileModel), id: 'calm', state: 'idle' },
+];
+const state = (over: Partial<PanelState> = {}): PanelState => ({
+  fleet, machines: demoMachines as MachineModel[], approvals: demoApprovals, attention: [], changed: [], messages: [], boards: [], projects: [],
+  now: 0, link: 'live', ...over,
+});
+const places = (needs: number, unread: number): Place[] => PLACES.map((p) => p.id === 'needs' ? { ...p, useCount: undefined, count: () => needs }
+  : p.id === 'chat' ? { ...p, useCount: undefined, count: () => unread } : p);
+const draw = (needs: number, unread: number, s = state()) => {
+  const went: PlaceId[] = [];
+  act(() => root.render(<Shell places={places(needs, unread)} props={{ state: s, sources: {}, actions: {} as HostActions, host: { workspace: () => null, panel: () => null, agentList: () => null }, nav: { place: 'home', go: (p) => { went.push(p); } } }} start={null} end={null} />));
+  const bar = host.querySelector('footer.shell-status') as HTMLElement;
+  return { bar, went, fact: (name: RegExp) => [...bar.querySelectorAll('button')].find((b) => name.test(b.getAttribute('aria-label') ?? '')) };
+};
+
+describe('the status bar\'s live facts (t-3977)', () => {
+  it('counts the agents working (a closed one is not), those that need you and the unread, each a way to its place', () => {
+    const { bar, went, fact } = draw(2, 8);
+    const working = fact(/^3 agents working$/);
+    const needs = fact(/^2 agents need you$/);
+    const unread = fact(/^8 unread messages in Team chat$/);
+    expect(working?.textContent).toBe('3 working');
+    expect(needs?.textContent).toBe('2 need you');
+    expect(unread?.textContent).toBe('8 unread');
+    // In that order, after the machines.
+    const labels = [...bar.querySelectorAll('button')].map((b) => b.textContent);
+    expect(labels.indexOf('3 working')).toBeLessThan(labels.indexOf('2 need you'));
+    expect(labels.indexOf('2 need you')).toBeLessThan(labels.indexOf('8 unread'));
+    act(() => working?.click());
+    act(() => needs?.click());
+    act(() => unread?.click());
+    expect(went).toEqual(['agents', 'needs', 'chat']);
+  });
+
+  it('leaves a fact out while it is zero, and the needs fact in the needs colour', () => {
+    const { bar, fact } = draw(0, 0, state({ fleet: fleet.filter((a) => a.state !== 'working') }));
+    expect(fact(/working/)).toBeUndefined();
+    expect(fact(/need you/)).toBeUndefined();
+    expect(fact(/unread/)).toBeUndefined();
+    expect(bar.querySelectorAll('button').length).toBeGreaterThan(0); // the machines stay
+    const again = draw(1, 0);
+    expect(again.fact(/^1 agent needs you$/)?.className).toContain('shell-status__needs');
+  });
+});

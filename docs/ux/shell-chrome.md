@@ -87,8 +87,9 @@ The old right rail's five places as tabs, beside the main area, never over it (t
 
 - left: **3 of 4 machines** (Machines), **4 working** (Agents, State tab), **3 need you** in the needs-you colour (Needs you),
   **8 unread** (Team chat), and a running hand-on or update while it lasts;
-- right: the plan warning in the needs-you colour when a plan is near its limit (Usage), then the version.
-- With the link down: `Reconnecting… since 12:04 · what you see is as of then`, and the version.
+- right: the plan warning in the needs-you colour when a plan is near its limit (Usage), then the window's own notes (public reach,
+  plugins, safe mode). The version is not shown: the window does not know the hub's version (built in t-3977 without it).
+- With the link down: `Reconnecting… since 12:04 · what you see is as of then`.
 
 ## The one menu
 

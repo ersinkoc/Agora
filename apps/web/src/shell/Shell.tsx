@@ -27,6 +27,10 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   const itemLabel = props.nav.item !== undefined ? place.itemLabel?.(props.state, props.nav.item) : undefined;
   const trail: readonly Crumb[] = place.trail ? place.trail(props) : itemLabel ? [{ label: itemLabel }] : [];
   const online = props.state.machines.filter((m) => m.online).length;
+  // The status bar's live facts (t-3977): the agents working, those that need you (Needs you's count) and Team chat's unread.
+  const working = props.state.fleet.filter((a) => a.state === 'working' && !a.closed).length;
+  const needs = counts.get('needs') ?? 0;
+  const unread = counts.get('chat') ?? 0;
   const button = (p: Place) => {
     const n = counts.get(p.id) ?? 0;
     const name = t(p.labelKey);
@@ -78,6 +82,10 @@ export function Shell({ places, props, start, search, end, status, side = true, 
       <main data-place={place.id} className={`shell-main${Second ? '' : ' shell-main--wide'}`} aria-label={t(place.labelKey)}><Main key={place.id} {...props} /></main>
       <footer className="shell-status" data-region="status-line" aria-label={t('console-activity')}>
         <button type="button" onClick={() => props.nav.go('machines')}><span aria-hidden className={`shell-dot ${props.state.link === 'live' && online > 0 ? 'shell-dot--on' : ''}`} />{online === props.state.machines.length ? t('machines-online', { count: online }) : t('shell-machines-online-of', { online, count: props.state.machines.length })}</button>
+        {working > 0 && <button type="button" aria-label={t('shell-status-working-name', { count: working })} onClick={() => props.nav.go('agents')}><span aria-hidden className="shell-dot shell-dot--working" />{t('shell-status-working', { count: working })}</button>}
+        {needs > 0 && <button type="button" className="shell-status__needs" aria-label={t('shell-status-needs-name', { count: needs })} onClick={() => props.nav.go('needs')}><Icon name="bell" className="size-3.5" />{t('shell-status-needs', { count: needs })}</button>}
+        {unread > 0 && <button type="button" aria-label={t('shell-status-unread-name', { count: unread })} onClick={() => props.nav.go('chat')}><Icon name="chat" className="size-3.5" />{t('shell-status-unread', { count: unread })}</button>}
+        <span className="shell-status__gap" aria-hidden />
         {places.map((p) => p.Status && <p.Status key={p.id} {...props} />)}
         {status}
       </footer>

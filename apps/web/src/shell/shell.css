@@ -128,6 +128,12 @@
 .shell-status button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
 .shell-status button:hover { color: var(--text); text-decoration: underline; }
 .shell-status__warn { color: var(--state-needs-you) !important; }
+/* t-3977: the live facts at the left, a place's own facts (a plan near its limit) and the window's notes at the right; each fact is a
+   button with the bar's focus ring. */
+.shell-status__needs { color: var(--state-needs-you) !important; font-weight: 600; }
+.shell-status__gap { flex: 1; }
+.shell-status button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: var(--radius-xs); }
+.shell-dot--working { background: var(--state-working); box-shadow: none; }
 .shell-status__warn { min-width: 0; }
 .shell-status__more { flex: none; font-variant-numeric: tabular-nums; }
 .shell-count--plain { color: var(--text); background: var(--surface-2); }

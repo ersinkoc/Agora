@@ -60,9 +60,11 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   use them. A chosen option has a check. Hover is `surface-2`, the keyboard's row the accent tint with a
   quiet accent line, pressed a stronger tint. Arrows, Home, End, Esc and submenus as before; a letter typed goes to the next row starting
   with it.
-- **Status bar:** live facts only, each opening its place: "2 of 3 machines online" → Machines; while a plan is at 80 % or more, the
-  fullest one named with its percentage and when that window resets ("team-max 84 % · resets 12:08", "+1" for each other plan near its
-  limit; its tooltip names the window) → Usage with that plan chosen (t-3845); then a failed forget, public reach, plugins and safe mode.
+- **Status bar:** live facts only, each a button opening its place, with a focus ring and a name that says it in words: "2 of 3 machines
+  online" → Machines; then, while not zero (t-3977), "4 working" → Agents, "3 need you" in the needs colour → Needs you, "8 unread" →
+  Team chat; at the right, while a plan is at 80 % or more, the fullest one named with its percentage and when that window resets
+  ("team-max 84 % · resets 12:08", "+1" for each other plan near its limit; its tooltip names the window) → Usage with that plan chosen
+  (t-3845); then a failed forget, public reach, plugins and safe mode.
 - **One home for a request:** under the shell the attention card and banner (`AttentionLayer`) do not open; a request is Home's first
   card, the Needs you place and its counts. A machine asking to join and the address card still open; the tab title, the app badge and
   a notification in the background still count. Clicking that notification opens the Needs you place with the request chosen (an agent
