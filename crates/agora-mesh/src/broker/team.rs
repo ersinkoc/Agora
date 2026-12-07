@@ -269,6 +269,7 @@ impl Mesh {
                 kind: info.kind.clone(),
                 node: info.node.clone(),
                 project: info.project.clone(),
+                name: String::new(),
             },
             to: info.id.as_str().to_string(),
             body: TEAM_NOTICE.to_string(),

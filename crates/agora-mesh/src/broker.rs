@@ -59,6 +59,29 @@ pub struct Limits {
     pub tasks_per_window: usize,
 }
 
+/// t-3741: the longest person id and display name a node takes from the hub (`MeshPost.from_person`, `from_person_name`).
+pub const MAX_PERSON_ID: usize = 128;
+pub const MAX_PERSON_NAME: usize = 64;
+
+/// t-3741: the id in a person's sender `person:<id>` when it and their display name keep their bounds, else none. The id is not empty,
+/// at most [`MAX_PERSON_ID`] bytes, with no '/', ':' or control character, so it can name neither an agent of another node nor an
+/// agent here (a node's own agent ids never hold ':'); the name, which may be empty, is at most [`MAX_PERSON_NAME`] bytes with no
+/// control character and no '/'. Neither holds a character that is not drawn or reorders what follows (agora-ac's n1: zero-width
+/// marks, bidi embeddings, overrides and isolates, word joiners, the byte order mark), so a name cannot be made to read as another.
+/// Refused, never trimmed.
+pub fn person_sender<'a>(person: &'a str, name: &str) -> Option<&'a str> {
+    let unseen = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+    };
+    let id = person.strip_prefix("person:")?;
+    let id_ok = !id.is_empty()
+        && id.len() <= MAX_PERSON_ID
+        && !id.chars().any(|c| c == '/' || c == ':' || unseen(c));
+    let name_ok = name.len() <= MAX_PERSON_NAME && !name.chars().any(|c| c == '/' || unseen(c));
+    (id_ok && name_ok).then_some(id)
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Self {
@@ -117,6 +140,9 @@ pub struct Provenance {
     pub kind: String,
     pub node: String,
     pub project: String,
+    /// t-3741: a person's display name when they wrote from a window (`kind` `person`, `from` `person:<id>`), for showing only: never
+    /// an address and never who sent it. Empty for every other sender.
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -714,6 +740,7 @@ impl Mesh {
                 kind: String::new(),
                 node: origin.to_string(),
                 project: String::new(),
+                name: String::new(),
             },
             to: recipient.id.as_str().to_string(),
             body: if team {
@@ -750,6 +777,57 @@ impl Mesh {
         };
         let id = m.id.clone();
         self.deliver(std::slice::from_ref(&recipient.id), &m);
+        Ok(id)
+    }
+
+    /// t-3741: a person's Team chat message the hub handed on (`MeshPost.from_person`, `team_chat.post.v1`). The caller has checked
+    /// the link and the post with [`person_sender`]; `person` is the whole `person:<id>`. It is filed as a `message` (unread, it
+    /// wakes `inbox_wait`) whose provenance is the person: kind `person`, node `hub`, their display name. It carries no refs and
+    /// answers nothing, and no `MessagePosted` is written for it: the hub's `PersonMessagePosted` is its record. Untrusted data like
+    /// every mesh message. Rate limited per person and recipient, so a channel post to many agents of this machine is not refused
+    /// part way.
+    pub fn deliver_person(
+        &mut self,
+        person: &str,
+        name: &str,
+        to: &AgentId,
+        body: &str,
+        now_ms: u64,
+    ) -> Result<String, MeshError> {
+        if person_sender(person, name).is_none() {
+            return Err(MeshError::RecipientUnknown(to.as_str().to_string()));
+        }
+        self.check_content(body, &[])?;
+        let Some(recipient) = self.agents.get(to).cloned() else {
+            return Err(MeshError::RecipientUnknown(to.as_str().to_string()));
+        };
+        if !self.message_ids_open() {
+            return Err(MeshError::IdsUnreserved);
+        }
+        self.check_rate(
+            &AgentId::new(format!("{person}>{}", recipient.id.as_str())),
+            now_ms,
+        )?;
+        let m = Message {
+            id: self.id("m"),
+            provenance: Provenance {
+                from: AgentId::new(person),
+                kind: "person".to_string(),
+                node: "hub".to_string(),
+                project: String::new(),
+                name: name.to_string(),
+            },
+            to: recipient.id.as_str().to_string(),
+            body: body.to_string(),
+            refs: Vec::new(),
+            at_ms: now_ms,
+            reply_to: None,
+            kind: "message",
+            task_acceptance: None,
+            remote: None,
+        };
+        let id = m.id.clone();
+        self.file(std::slice::from_ref(&recipient.id), &m);
         Ok(id)
     }
 
@@ -794,6 +872,7 @@ impl Mesh {
                     .map(|(n, _)| n.to_string())
                     .unwrap_or_default(),
                 project: String::new(),
+                name: String::new(),
             },
             to: info.id.as_str().to_string(),
             body: code.to_string(),
@@ -921,6 +1000,7 @@ impl Mesh {
                     kind: subject.kind.clone(),
                     node: subject.node.clone(),
                     project: subject.project.clone(),
+                    name: String::new(),
                 },
                 to: r.id.as_str().to_string(),
                 body,
@@ -1324,6 +1404,17 @@ impl Mesh {
     }
 
     fn deliver(&mut self, to: &[AgentId], m: &Message) {
+        self.file(to, m);
+        self.events.push(Body::MessagePosted(MessagePosted {
+            message_id: m.id.clone(),
+            from_agent_id: m.provenance.from.as_str().to_string(),
+            to: m.to.clone(),
+            body: m.body.clone(),
+        }));
+    }
+
+    /// Puts `m` in each recipient's inbox, the oldest item dropped past the inbox's capacity. Writes no event.
+    fn file(&mut self, to: &[AgentId], m: &Message) {
         for r in to {
             let inbox = self.inboxes.entry(r.clone()).or_default();
             inbox.push_back(m.clone());
@@ -1331,12 +1422,6 @@ impl Mesh {
                 inbox.pop_front();
             }
         }
-        self.events.push(Body::MessagePosted(MessagePosted {
-            message_id: m.id.clone(),
-            from_agent_id: m.provenance.from.as_str().to_string(),
-            to: m.to.clone(),
-            body: m.body.clone(),
-        }));
     }
 
     fn local_address<'a>(&self, info: &AgentInfo, to: &'a str) -> &'a str {
@@ -1380,6 +1465,7 @@ impl Mesh {
                         kind: info.kind,
                         node: info.node,
                         project: info.project,
+                        name: String::new(),
                     },
                     to: to.to_string(),
                     body: body.to_string(),
@@ -1436,6 +1522,7 @@ impl Mesh {
                 kind: info.kind,
                 node: info.node,
                 project: info.project,
+                name: String::new(),
             },
             to: to.to_string(),
             body: body.to_string(),
@@ -2587,6 +2674,7 @@ impl Mesh {
                 kind: info.kind.clone(),
                 node: info.node.clone(),
                 project: info.project.clone(),
+                name: String::new(),
             },
             to: info.id.as_str().to_string(),
             body: body(task_id),
@@ -3274,6 +3362,7 @@ mod tests {
                 kind: "remote".into(),
                 node: "mac".into(),
                 project: "p".into(),
+                name: String::new(),
             },
             to: "a".into(),
             body: body.into(),
@@ -3492,6 +3581,134 @@ mod tests {
         // The sender's own inbox is not touched, and nobody in another project sees it.
         assert!(m.inbox(&id("a"), None, 10).unwrap().is_empty());
         assert!(m.inbox(&id("c"), None, 10).unwrap().is_empty());
+    }
+
+    /// t-3741: a person's Team chat message is filed as an unread `message` whose provenance is the person (kind `person`, node
+    /// `hub`, their display name), with no refs, answering nothing, and no `MessagePosted`: the hub's own event is its record.
+    #[test]
+    fn a_persons_post_is_an_unread_message_from_the_person_and_writes_no_event() {
+        let mut m = mesh();
+        m.take_events();
+        let mid = m
+            .deliver_person("person:person-2", "Deniz", &id("b"), "Run the tests.", 10)
+            .unwrap();
+        let got = m.inbox(&id("b"), None, 10).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].id, mid);
+        assert_eq!(
+            got[0].provenance,
+            Provenance {
+                from: id("person:person-2"),
+                kind: "person".into(),
+                node: "hub".into(),
+                project: String::new(),
+                name: "Deniz".into(),
+            }
+        );
+        assert_eq!(
+            (got[0].kind, got[0].body.as_str(), got[0].refs.len()),
+            ("message", "Run the tests.", 0)
+        );
+        assert!(got[0].reply_to.is_none() && got[0].remote.is_none());
+        assert_eq!(m.unread(&id("b")).map(|u| u.count), Some(1));
+        assert!(m
+            .take_events()
+            .iter()
+            .all(|e| !matches!(e, Body::MessagePosted(_))));
+        assert!(m.take_outbound().is_empty());
+    }
+
+    /// t-3741: only a well-formed person reaches an inbox: the `person:` form, an id that can name no agent, a bounded name. Refused,
+    /// never trimmed; nothing is filed.
+    #[test]
+    fn a_malformed_person_is_refused_and_files_nothing() {
+        let long_id = format!("person:{}", "p".repeat(MAX_PERSON_ID + 1));
+        let long_name = "n".repeat(MAX_PERSON_NAME + 1);
+        for (person, name) in [
+            ("person-2", "Deniz"),
+            ("person:", "Deniz"),
+            ("person:a/b", "Deniz"),
+            ("person:a:b", "Deniz"),
+            ("person:a\u{7}", "Deniz"),
+            (long_id.as_str(), "Deniz"),
+            ("person:p", "De/niz"),
+            ("person:p", "De\nniz"),
+            ("person:p", long_name.as_str()),
+            ("person:p", "Den\u{202E}zin"),
+            ("person:p", "Den\u{2066}iz\u{2069}"),
+            ("person:p", "De\u{200B}niz"),
+            ("person:p", "\u{FEFF}Deniz"),
+            ("person:p\u{2060}2", "Deniz"),
+            ("laptop/agent-1", ""),
+            ("agent-1", ""),
+        ] {
+            let mut m = mesh();
+            assert!(
+                m.deliver_person(person, name, &id("b"), "x", 10).is_err(),
+                "{person:?} {name:?}"
+            );
+            assert!(m.inbox(&id("b"), None, 10).unwrap().is_empty());
+        }
+        assert_eq!(person_sender("person:p", ""), Some("p"));
+        assert_eq!(
+            person_sender(
+                &format!("person:{}", "p".repeat(MAX_PERSON_ID)),
+                &"n".repeat(MAX_PERSON_NAME)
+            ),
+            Some("p".repeat(MAX_PERSON_ID).as_str())
+        );
+        // An unknown recipient and a body over the limit are refused as for any post.
+        let mut m = mesh();
+        assert!(m
+            .deliver_person("person:p", "", &id("zz"), "x", 10)
+            .is_err());
+        let big = "x".repeat(Limits::default().max_body_bytes + 1);
+        assert!(m
+            .deliver_person("person:p", "", &id("b"), &big, 10)
+            .is_err());
+    }
+
+    /// t-3741: the rate limit counts a person's posts per recipient, so one channel post (one post per agent of this machine) never
+    /// stops part way; one recipient flooded by one person is still bounded.
+    #[test]
+    fn a_persons_posts_are_rate_limited_per_recipient() {
+        let mut m = mesh();
+        let limit = Limits::default().messages_per_window;
+        for i in 0..limit {
+            m.deliver_person("person:p", "", &id("a"), "x", 10 + i as u64)
+                .unwrap();
+            m.deliver_person("person:p", "", &id("b"), "x", 10 + i as u64)
+                .unwrap();
+        }
+        assert!(matches!(
+            m.deliver_person("person:p", "", &id("b"), "x", 100),
+            Err(MeshError::RateLimited)
+        ));
+        // Another person is counted apart.
+        m.deliver_person("person:q", "", &id("b"), "x", 100)
+            .unwrap();
+    }
+
+    /// t-3741: an agent cannot write to a person (a direct answer is a later step): `person:<id>` is no address here, a reply to the
+    /// person's message included, and nothing is queued for another node.
+    #[test]
+    fn an_agent_cannot_address_a_person() {
+        let mut m = mesh();
+        m.deliver_person("person:p", "Deniz", &id("b"), "x", 10)
+            .unwrap();
+        let from_person = m.inbox(&id("b"), None, 10).unwrap()[0].id.clone();
+        assert!(matches!(
+            m.send_message(
+                &id("b"),
+                "person:p",
+                "hi",
+                &[],
+                Some(from_person.as_str()),
+                20
+            ),
+            Err(MeshError::RecipientUnknown(_))
+        ));
+        assert!(m.take_outbound().is_empty());
     }
 
     #[test]

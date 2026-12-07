@@ -111,6 +111,8 @@ pub const CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::AGENT_ACTIVITY_V1,
     // ADR-0041 Amendment C (t-3922): says how it gates typing (`NodeTyping`); a hub that did not agree gets it without its body.
     agora_protocol::handshake::NODE_TYPING_V1,
+    // t-3741: takes a person's Team chat message (`MeshPost.from_person`) only from a hub that agreed, into the agent's inbox.
+    agora_protocol::handshake::TEAM_CHAT_POST_V1,
 ];
 
 /// #915: the longest a mesh post or board call waits for the hub's answer on one connection before its sender is told `node.timeout`.
@@ -1911,11 +1913,17 @@ where
                     if matches!(&req.command, Some(command_request::Command::MeshPost(_))) {
                         let (mesh, grants, tx) = (mesh.clone(), grants.clone(), answers_tx.clone());
                         let (here, routed) = (sink.node_id().to_string(), commands.is_some());
+                        // t-3741: a person's post is taken only on a link whose hub agreed `team_chat.post.v1`.
+                        let persons = welcome
+                            .capabilities
+                            .iter()
+                            .any(|c| c == agora_protocol::handshake::TEAM_CHAT_POST_V1);
                         tokio::task::spawn_blocking(move || {
                             let _ = tx.send(mesh_post_answer(
                                 mesh.as_deref(),
                                 grants.as_deref(),
                                 routed,
+                                persons,
                                 &here,
                                 req,
                             ));
@@ -2567,10 +2575,16 @@ fn handoff_answer(
 /// The hub's `MeshPost` (ADR-0031, t-3086): the same checks, in the same order, as when it ran through the control socket. Without a
 /// control socket for routed commands it is refused as any routed command is; a `signed_commands` line that lists `mesh.post` gates
 /// it (ADR-0041); it must name its origin; then the mesh takes it as from that node.
-fn mesh_post_answer(
+///
+/// t-3741: a post that names a person (`from_person` or `from_person_name` set) takes the person path only, and every condition must
+/// hold or it is refused: the link agreed `team_chat.post.v1` (`persons`), `origin` is `hub`, `from_agent` is empty, it carries no refs
+/// and answers nothing, and `from_person` is `person:<id>` with the id and the name in their bounds (`agora_mesh::broker::
+/// person_sender`). It is never delivered as an agent's message.
+pub(crate) fn mesh_post_answer(
     mesh: Option<&crate::mesh_server::MeshServer>,
     grants: Option<&crate::grants::Grants>,
     routed: bool,
+    persons: bool,
     here: &str,
     req: CommandRequest,
 ) -> CommandResponse {
@@ -2590,6 +2604,43 @@ fn mesh_post_answer(
         }
         if post.origin.is_empty() {
             return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "origin"));
+        }
+        if !post.from_person.is_empty() || !post.from_person_name.is_empty() {
+            let invalid =
+                |field: &str| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field);
+            if !persons {
+                return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+                    .with("capability", agora_protocol::handshake::TEAM_CHAT_POST_V1));
+            }
+            if post.origin != "hub" {
+                return Err(invalid("origin"));
+            }
+            if !post.from_agent.is_empty() {
+                return Err(invalid("from_agent"));
+            }
+            if !post.refs.is_empty() {
+                return Err(invalid("refs"));
+            }
+            if !post.reply_to.is_empty() || !post.reply_to_node.is_empty() {
+                return Err(invalid("reply_to"));
+            }
+            if agora_mesh::broker::person_sender(&post.from_person, &post.from_person_name)
+                .is_none()
+            {
+                return Err(invalid("from_person"));
+            }
+            let Some(mesh) = mesh else {
+                return Err(
+                    Error::new(ErrorCode::MeshRecipientUnknown).with("to", post.to.as_str())
+                );
+            };
+            mesh.deliver_person(
+                &post.from_person,
+                &post.from_person_name,
+                &agora_core::AgentId::new(&post.to),
+                &post.body,
+            )?;
+            return Ok(Ok_::Empty(agora_protocol::v1::Empty {}));
         }
         let Some(mesh) = mesh else {
             return Err(Error::new(ErrorCode::MeshRecipientUnknown).with("to", post.to.as_str()));

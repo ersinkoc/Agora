@@ -2953,7 +2953,8 @@ no new error code or signing domain.
   was written; `to_agent_id` 5, empty for everyone; `body` 6; `delivered_to` 7), hub only, scoped as the project's other events, so
   every window entitled to the project shows it, also one opened later. A node never writes it.
 - **The delivery.** The hub hands the message to each recipient's node as a `MeshPost` with `origin` `hub`, `from_agent` empty and
-  `from_person` (9) `person:<person_id>` with `from_person_name` (10), at most 64 bytes, no control characters, no '/', for showing only.
+  `from_person` (9) `person:<person_id>` with `from_person_name` (10), at most 64 bytes, no control characters, no '/', for showing only
+  (the node also refuses zero-width, bidi and byte-order characters in it and in the id).
   A channel post's `body` carries the channel's prefix (`[#login-fix] …`, as an agent's channel copies do); a direct one has none;
   `reply_to` is empty. A node takes a person post only on a hub link that agreed the capability, with `origin` `hub`, `from_agent`
   empty, `from_person` `person:` and an id with no '/', ':' or control character, and the name within its bounds; it refuses everything
@@ -2962,7 +2963,11 @@ no new error code or signing domain.
   pass for a person.
 - **Capability `team_chat.post.v1`** (`handshake::TEAM_CHAT_POST_V1`), on both links: a node offers it and the hub hands person posts
   only to the nodes whose link agreed it (an older node never sees the fields); the hub lists it in its `Welcome` to windows, and a
-  window shows the composer only then. Named in the schema step; no node or hub offers it until the build steps (node, hub, window).
+  window shows the composer only then. A node offers it since the node step (`agora_node::uplink_client::mesh_post_answer`,
+  `agora_mesh::broker::Mesh::deliver_person`), which refuses a post that names a person but fails any condition above with
+  `protocol.invalid_message` (`field`) or, on a link that did not agree, `protocol.capability_missing`, and under `mesh.remote = false`
+  with `node.policy_denied` as for another node's post; it counts a person's posts per recipient against the mesh's message rate. The hub
+  agrees it in its build step, then the window.
 - Fixtures: `schema/fixtures/team-chat/` (`crates/agora-protocol/tests/team_chat.rs`).
 
 ### Project GitHub tracking (ADR-0141)

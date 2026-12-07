@@ -686,7 +686,9 @@ counts as unread and wakes `inbox_wait` like any message. Only its `provenance` 
 `person:<person_id>` (the hub's id for the person, a form no agent id can take), `node` is `hub` and `name` is the person's display
 name, for showing only. A channel post's body starts with the channel's prefix (`[#login-fix] …`); a direct one has none; `reply_to` is
 empty. It is information, like every mesh message: no approval, lease, task or grant follows from it. The agent can answer on the
-project channel; a direct answer to a person is a later step. Named in the schema step; a node delivers it from its build step.
+project channel; a direct answer to a person is a later step (`send_message` to `person:<id>` is `mesh.recipient_unknown`). A node
+delivers it since t-3741's node step; it is counted against the message rate per person and recipient, so one channel post to several
+agents of a machine is not cut short.
 
 ## A terminal agent reports its own state (ADR-0118)
 

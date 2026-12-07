@@ -591,6 +591,10 @@ fn inbox_items(ms: &[crate::broker::Message]) -> Value {
             "provenance": {"agent": m.provenance.from.as_str(), "kind": m.provenance.kind,
                            "node": m.provenance.node, "project": m.provenance.project},
             });
+            // t-3741: a person who wrote from a window: their display name, for showing only (`agent` is the sender).
+            if !m.provenance.name.is_empty() {
+                row["provenance"]["name"] = json!(m.provenance.name);
+            }
             if let Some(notice) = &m.task_acceptance {
                 row["task_acceptance"] = json!({
                     "project_id": notice.project_id, "task_id": notice.task_id,
@@ -2636,6 +2640,38 @@ mod tests {
             c.handle(r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#, &mut m, 0),
             Outcome::Reply(Message::Response { .. })
         ));
+    }
+
+    /// t-3741: a person's message reads as any message in `inbox`, its provenance naming the person: kind `person`, node `hub`, the
+    /// `person:` id as the sender and the display name apart. An agent's message has no name.
+    #[test]
+    fn a_persons_message_names_the_person_in_its_provenance() {
+        let (mut m, mut a, mut b) = setup();
+        m.deliver_person(
+            "person:person-2",
+            "Deniz",
+            &AgentId::new("b"),
+            "Run the tests.",
+            10,
+        )
+        .unwrap();
+        let (_, err) = payload(call(
+            &mut a,
+            &mut m,
+            11,
+            "send_message",
+            json!({"to": "b", "body": "hi"}),
+        ));
+        assert!(!err);
+        let (inbox, _) = payload(call(&mut b, &mut m, 12, "inbox", json!({})));
+        assert_eq!(inbox[0]["kind"], "message");
+        assert_eq!(inbox[0]["from"], "person:person-2");
+        assert_eq!(
+            inbox[0]["provenance"],
+            json!({"agent": "person:person-2", "kind": "person", "node": "hub", "project": "", "name": "Deniz"})
+        );
+        assert_eq!(inbox[1]["from"], "a");
+        assert!(inbox[1]["provenance"].get("name").is_none());
     }
 
     #[test]

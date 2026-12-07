@@ -55,7 +55,7 @@ fn kind(word: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn encode(m: &Message) -> Vec<u8> {
-    let v = json!({
+    let mut v = json!({
         "id": m.id,
         "from": m.provenance.from.as_str(),
         "from_kind": m.provenance.kind,
@@ -73,6 +73,10 @@ pub(crate) fn encode(m: &Message) -> Vec<u8> {
         })),
         "remote": m.remote.as_ref().map(|r| json!({"node": r.node, "id": r.id})),
     });
+    // t-3741: a person's display name, only on a person's message: every other item is written as before it.
+    if !m.provenance.name.is_empty() {
+        v["from_name"] = json!(m.provenance.name);
+    }
     let body = v.to_string().into_bytes();
     let mut out = Vec::with_capacity(4 + body.len());
     out.extend_from_slice(&u32::try_from(body.len()).unwrap_or(u32::MAX).to_be_bytes());
@@ -108,6 +112,10 @@ fn decode(bytes: &[u8]) -> Option<Message> {
             kind: s("from_kind")?,
             node: s("node")?,
             project: s("project")?,
+            name: match v.get("from_name") {
+                Some(Value::Null) | None => String::new(),
+                Some(n) => n.as_str()?.to_string(),
+            },
         },
         to: s("to")?,
         body: s("body")?,
@@ -421,6 +429,7 @@ mod tests {
                 kind: "remote".into(),
                 node: "mac".into(),
                 project: "p".into(),
+                name: String::new(),
             },
             to: "agent-1".into(),
             body: body.into(),
@@ -507,6 +516,40 @@ mod tests {
         assert!(read_records(&other).0.is_empty());
         assert!(read_records(b"").0.is_empty());
         assert!(read_records(&bytes[..5]).0.is_empty());
+    }
+
+    /// t-3741: a person's message keeps its sender, kind and display name across a restart; an item written before the name (no
+    /// `from_name`) reads back with none, and an agent's item is written without the key, as before.
+    #[test]
+    fn a_persons_message_keeps_its_name_and_an_older_record_reads_without_one() {
+        let person = Message {
+            provenance: Provenance {
+                from: AgentId::new("person:person-2"),
+                kind: "person".into(),
+                node: "hub".into(),
+                project: String::new(),
+                name: "Deniz".into(),
+            },
+            refs: Vec::new(),
+            reply_to: None,
+            ..message(9, "Run the tests.")
+        };
+        let mut one = MAGIC.to_vec();
+        one.extend(encode(&person));
+        assert_eq!(read_records(&one).0, vec![person]);
+        let agent = encode(&message(5, "first"));
+        assert!(!String::from_utf8_lossy(&agent).contains("from_name"));
+        // A record written before the field: the same bytes an older node wrote.
+        let older = br#"{"id":"m-4","from":"mac/agent-40","from_kind":"remote","node":"mac","project":"p","to":"agent-1","body":"old","refs":[],"at_ms":7,"reply_to":null,"kind":"message","task_acceptance":null,"remote":null}"#;
+        let mut file = MAGIC.to_vec();
+        file.extend(u32::try_from(older.len()).unwrap().to_be_bytes());
+        file.extend(older);
+        let got = read_records(&file).0;
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            (got[0].body.as_str(), got[0].provenance.name.as_str()),
+            ("old", "")
+        );
     }
 
     /// A run bound with no file starts one from the ring; appends follow; past the ring's count the file is written again (through a

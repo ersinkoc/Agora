@@ -749,6 +749,205 @@ mod server_tests {
         );
     }
 
+    /// t-3741: the hub's `MeshPost` that names a person takes the person path only: each condition refused on its own (the link
+    /// did not agree, another origin, an agent named too, refs, a reply, a malformed person or name, `mesh.remote` off), nothing filed
+    /// for any of them; a well-formed one is an unread message from the person. A routed post without a person is an agent's, as before.
+    #[test]
+    fn a_persons_post_is_taken_only_whole_on_an_agreed_hub_link() {
+        use agora_protocol::v1::{command_request, command_response, CommandRequest, MeshPost};
+        use agora_protocol::ErrorCode;
+        let dir = TempDir::new("person-post");
+        let node = handoff_node(&dir.0, &[("a", 1)]);
+        let a = AgentId::new("a");
+        let good = || MeshPost {
+            to: "a".into(),
+            body: "[#shop] Run the tests.".into(),
+            origin: "hub".into(),
+            from_person: "person:person-2".into(),
+            from_person_name: "Deniz".into(),
+            ..Default::default()
+        };
+        let answer = |post: MeshPost, persons: bool| {
+            let req = CommandRequest {
+                request_id: "r".into(),
+                command: Some(command_request::Command::MeshPost(post)),
+                ..Default::default()
+            };
+            match crate::uplink_client::mesh_post_answer(
+                Some(&node),
+                None,
+                true,
+                persons,
+                "here",
+                req,
+            )
+            .result
+            {
+                Some(command_response::Result::Ok(_)) => Ok(()),
+                Some(command_response::Result::Err(e)) => Err((
+                    e.code,
+                    e.params.get("field").and_then(|p| match &p.value {
+                        Some(agora_protocol::v1::param_value::Value::Str(f)) => Some(f.clone()),
+                        _ => None,
+                    }),
+                )),
+                None => panic!("no answer"),
+            }
+        };
+        let field = |f: &str| Some(f.to_string());
+        let refused: Vec<(MeshPost, bool, ErrorCode, Option<String>)> = vec![
+            (good(), false, ErrorCode::ProtocolCapabilityMissing, None),
+            (
+                MeshPost {
+                    origin: "laptop".into(),
+                    ..good()
+                },
+                true,
+                ErrorCode::ProtocolInvalidMessage,
+                field("origin"),
+            ),
+            (
+                MeshPost {
+                    from_agent: "agent-7".into(),
+                    ..good()
+                },
+                true,
+                ErrorCode::ProtocolInvalidMessage,
+                field("from_agent"),
+            ),
+            (
+                MeshPost {
+                    refs: vec!["a.rs".into()],
+                    ..good()
+                },
+                true,
+                ErrorCode::ProtocolInvalidMessage,
+                field("refs"),
+            ),
+            (
+                MeshPost {
+                    reply_to: "m-1".into(),
+                    ..good()
+                },
+                true,
+                ErrorCode::ProtocolInvalidMessage,
+                field("reply_to"),
+            ),
+            (
+                MeshPost {
+                    reply_to_node: "n1".into(),
+                    ..good()
+                },
+                true,
+                ErrorCode::ProtocolInvalidMessage,
+                field("reply_to"),
+            ),
+            (
+                MeshPost {
+                    from_person: "person-2".into(),
+                    ..good()
+                },
+                true,
+                ErrorCode::ProtocolInvalidMessage,
+                field("from_person"),
+            ),
+            (
+                MeshPost {
+                    from_person: "person:a/b".into(),
+                    ..good()
+                },
+                true,
+                ErrorCode::ProtocolInvalidMessage,
+                field("from_person"),
+            ),
+            (
+                MeshPost {
+                    from_person: "person:a:b".into(),
+                    ..good()
+                },
+                true,
+                ErrorCode::ProtocolInvalidMessage,
+                field("from_person"),
+            ),
+            (
+                MeshPost {
+                    from_person: String::new(),
+                    ..good()
+                },
+                true,
+                ErrorCode::ProtocolInvalidMessage,
+                field("from_person"),
+            ),
+            (
+                MeshPost {
+                    from_person_name: "De/niz".into(),
+                    ..good()
+                },
+                true,
+                ErrorCode::ProtocolInvalidMessage,
+                field("from_person"),
+            ),
+            (
+                MeshPost {
+                    from_person_name: "x".repeat(65),
+                    ..good()
+                },
+                true,
+                ErrorCode::ProtocolInvalidMessage,
+                field("from_person"),
+            ),
+        ];
+        for (post, persons, code, f) in refused {
+            let what = format!("{post:?} {persons}");
+            assert_eq!(
+                answer(post, persons).unwrap_err(),
+                (code.as_str().to_string(), f),
+                "{what}"
+            );
+        }
+        assert!(node
+            .mesh
+            .lock()
+            .unwrap()
+            .inbox(&a, None, 10)
+            .unwrap()
+            .is_empty());
+        // The whole post: an unread message from the person.
+        answer(good(), true).unwrap();
+        {
+            let mesh = node.mesh.lock().unwrap();
+            let got = mesh.inbox(&a, None, 10).unwrap();
+            assert_eq!(got.len(), 1);
+            assert_eq!(
+                (
+                    got[0].provenance.from.as_str(),
+                    got[0].provenance.kind.as_str(),
+                    got[0].provenance.name.as_str()
+                ),
+                ("person:person-2", "person", "Deniz")
+            );
+            assert_eq!(mesh.unread(&a).map(|u| u.count), Some(1));
+        }
+        // An agent's post on the same link is as before.
+        answer(
+            MeshPost {
+                origin: "laptop".into(),
+                from_agent: "agent-7".into(),
+                body: "hi".into(),
+                to: "a".into(),
+                ..Default::default()
+            },
+            true,
+        )
+        .unwrap();
+        // `mesh.remote = false`: a person's post is refused as another node's is.
+        node.set_remote_allowed(false);
+        assert_eq!(
+            answer(good(), true).unwrap_err().0,
+            ErrorCode::NodePolicyDenied.as_str()
+        );
+    }
+
     fn handoff_node(dir: &Path, agents: &[(&str, u8)]) -> MeshServer {
         handoff_node_with(dir, agents, Limits::default())
     }

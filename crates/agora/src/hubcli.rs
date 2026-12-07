@@ -22,18 +22,19 @@ use crate::{home, Opts, Say};
 pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 
 /// What a node offers that this hub does not agree on yet, so it refuses every command that needs it. Each one names the step that
-/// takes it out of here and adds it to `HUB_CAPABILITIES`. None now: ADR-0041 Amendment C's `node.typing.v1` left with its hub step
-/// (t-3922 step 3), ADR-0161's `agent.activity.v1` with its own.
+/// takes it out of here and adds it to `HUB_CAPABILITIES`: t-3741's `team_chat.post.v1` (the node takes a person's post since its
+/// node step; the hub step agrees it). Earlier ones left: ADR-0041 Amendment C's `node.typing.v1` with its hub step (t-3922 step 3),
+/// ADR-0161's `agent.activity.v1` with its hub step.
 #[cfg(test)]
-const NOT_YET_ON_THE_HUB: &[&str] = &[];
+const NOT_YET_ON_THE_HUB: &[&str] = &[agora_protocol::handshake::TEAM_CHAT_POST_V1];
 
-/// Named by the protocol ahead of its writer, and offered by neither side yet: t-3741's `team_chat.post.v1` (its schema step; the
-/// node and then the hub offer it in their build steps). Earlier ones left: ADR-0041 Amendment C's `node.typing.v1` with its node
-/// step (t-3922), ADR-0161's `agent.activity.v1` with its node step, ADR-0156 slice 3's `task.transfer.v1` with t-3205 S5 (a node
-/// with local boards takes the owner's transfer of their cards), ADR-0156 slice 2's `usage.quota_view.v1` with t-2155's build step,
-/// ADR-0155 slice 2's `team.leader_give.v1` with t-2128 S5a.
+/// Named by the protocol ahead of its writer, and offered by neither side yet. None now. Earlier ones left: t-3741's
+/// `team_chat.post.v1` with its node step, ADR-0041 Amendment C's `node.typing.v1` with its node step (t-3922), ADR-0161's
+/// `agent.activity.v1` with its node step, ADR-0156 slice 3's `task.transfer.v1` with t-3205 S5 (a node with local boards takes the
+/// owner's transfer of their cards), ADR-0156 slice 2's `usage.quota_view.v1` with t-2155's build step, ADR-0155 slice 2's
+/// `team.leader_give.v1` with t-2128 S5a.
 #[cfg(test)]
-const RESERVED_ON_BOTH_SIDES: &[&str] = &[agora_protocol::handshake::TEAM_CHAT_POST_V1];
+const RESERVED_ON_BOTH_SIDES: &[&str] = &[];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
 /// yet. None now. Earlier: ADR-0156 slice 1's `usage.quota_routes.v1`, agreed on since t-2809; ADR-0155 slice 2's

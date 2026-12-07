@@ -1209,6 +1209,29 @@ impl MeshServer {
         delivered
     }
 
+    /// t-3741: a person's Team chat message the hub handed on, checked by the caller (`uplink_client::mesh_post_answer`): only on a
+    /// hub link that agreed `team_chat.post.v1`. Under `mesh.remote = false` it is refused as a post from another node is.
+    pub fn deliver_person(
+        &self,
+        person: &str,
+        name: &str,
+        to: &AgentId,
+        body: &str,
+    ) -> Result<(), agora_protocol::Error> {
+        if !self.remote_allowed.load(Ordering::Acquire) {
+            return Err(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::NodePolicyDenied)
+                    .with("node_id", "")
+                    .with("rule", "mesh.remote"),
+            );
+        }
+        let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let limits = m.limits();
+        m.deliver_person(person, name, to, body, now_ms())
+            .map(|_| ())
+            .map_err(|e| e.to_error(&limits))
+    }
+
     /// ADR-0039 amendment B: the hub says `project` became shared. Hands over this node's unfinished work for it (it is no longer
     /// kept here) and from now on asks the hub for the project's board calls instead of trusting an older "not shared".
     /// A local Review board requires a durable transfer and refuses this legacy call.

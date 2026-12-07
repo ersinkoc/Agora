@@ -218,3 +218,11 @@ ADR-0086 E and ADR-0117 S4. Schema OK goes through agent-191 and the maintainer'
 agent-197, 2026-12-07: the protos, the capability (in hubcli's `RESERVED_ON_BOTH_SIDES` until the node and hub steps offer it), the
 fixtures in `schema/fixtures/team-chat/` (`crates/agora-protocol/tests/team_chat.rs`) and the golden ones, protocol.md, mesh-tools.md,
 T123 and the window's audit words, all as written above. Build next: node, hub, window (section 7).
+
+## Node step
+
+agent-197, 2026-12-07: the node offers `team_chat.post.v1` (hubcli moves it to `NOT_YET_ON_THE_HUB`). `uplink_client::mesh_post_answer`
+takes a post that names a person only whole, on a link that agreed, as section 3 says; it also refuses refs and a reply on it.
+`Mesh::deliver_person` files it with provenance kind `person`, the `person:` id as sender and `Provenance.name` (kept in the run's inbox
+file as `from_name`, shown by `inbox` as `provenance.name`), writes no `MessagePosted`, and counts the rate per person and recipient (a
+channel post to many agents of one machine is not cut short). `mesh.remote = false` refuses it. Next: the hub, then the window.
