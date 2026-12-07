@@ -77,11 +77,35 @@ mod memory_tests {
 mod announce_tests {
     use super::*;
 
-    fn sink(name: &str) -> EventSink {
+    /// A test's sink and its folder, removed (after the sink) when the test ends: before, every run left its agora-announce-*
+    /// folders in the temp folder.
+    struct Scratch {
+        sink: Option<EventSink>,
+        dir: std::path::PathBuf,
+    }
+
+    impl std::ops::Deref for Scratch {
+        type Target = EventSink;
+        fn deref(&self) -> &EventSink {
+            self.sink.as_ref().unwrap()
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            self.sink.take();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn sink(name: &str) -> Scratch {
         let dir =
             std::env::temp_dir().join(format!("agora-announce-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        EventSink::open(&dir, "n1").unwrap()
+        Scratch {
+            sink: Some(EventSink::open(&dir, "n1").unwrap()),
+            dir,
+        }
     }
 
     /// ADR-0122: an agent that exits to be restarted keeps its shared servers' file and skills (the restart's arguments name them);
