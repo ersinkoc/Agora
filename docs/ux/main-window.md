@@ -43,6 +43,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   dragged on its inner edge (320 px at first; a double-click resets it). Closed, a 44 px rail of the same icons stays; one opens it
   on that subject, and the top bar's switch beside Lock opens and closes it. Open or
   closed, the subject and the width are remembered in this browser; a window under 1280 px starts with it closed. The phone has none.
+  The panes keep at least 480 px (t-4132): while they would not, the sidebar folds to its rail by itself, and the rail's open button
+  says "Folded to give the panes room"; it opens again by itself once the window has room, unless the person closed it, and opens
+  anyway when the person asks. The second area's drag then stops at the width that keeps the 480 px beside the sidebar as shown.
 - **Main area:** the place's view. Home is the fleet console with only the first request as a card and "N more in Needs you"; Needs you
   shows the chosen request whole; Agents is the panes; Board is the chosen board's columns; Team chat, Changes and Office are today's
   panels. Machines lists one machine per row (the hub's first, then a standby, then online before offline), its facts and gauges at

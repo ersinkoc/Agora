@@ -5,7 +5,7 @@ import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { badgeText } from '../components/rail';
 import type { Crumb, Place, PlaceProps } from './place';
-import { SIDE_DEFAULT, SIDE_MIN, saveSideWidth, sideMax, useBarVariant, useSideWidth } from './nav';
+import { SIDE_DEFAULT, SIDE_MIN, saveSideWidth, shownSideWidth, sideMax, useBarVariant, useSideWidth } from './nav';
 import { SideFold } from './sideHead';
 import { Resizer } from '../components/Resizer';
 import { inDesktopApp } from '../net/desktopNotify';
@@ -28,10 +28,14 @@ const topDrag = (): { 'data-tauri-drag-region'?: '' } => (IS_MAC && inDesktopApp
 // its empty parts are the system's caption (CSS `app-region`, shell.css), and the window's own three buttons follow Lock.
 
 // `aside`: the right sidebar (t-3974 part 1), beside the main area and never over it; the window draws it in the `shell-end` column.
-export function Shell({ places, props, start, search, end, status, side = true, onSide, aside }: { places: readonly Place[]; props: PlaceProps; start: ReactNode; search?: ReactNode; end: ReactNode; status?: ReactNode; side?: boolean; onSide?: (open: boolean) => void; aside?: ReactNode }) {
+// `sideRoom`: the widest the second area may be drawn and dragged so the panes keep their floor beside the right sidebar (t-4132,
+// `sideCap`); without it, its own cap.
+export function Shell({ places, props, start, search, end, status, side = true, onSide, aside, sideRoom }: { places: readonly Place[]; props: PlaceProps; start: ReactNode; search?: ReactNode; end: ReactNode; status?: ReactNode; side?: boolean; onSide?: (open: boolean) => void; aside?: ReactNode; sideRoom?: number }) {
   const variant = useBarVariant();
   const ownFrame = useOwnFrame();
-  const sideWidth = useSideWidth();
+  const dragged = useSideWidth();
+  const room = sideRoom ?? sideMax();
+  const sideWidth = shownSideWidth(dragged, room);
   // Every place's badge, a hook's in the same order on every render (the list of places is fixed).
   const counts = new Map(places.map((p) => [p.id, (p.useCount ? p.useCount(props.state) : p.count?.(props.state)) ?? 0]));
   const place = places.find((p) => p.id === props.nav.place) ?? places[0];
@@ -94,7 +98,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
         <aside key={place.id} className="shell-side" aria-label={t(place.labelKey)}>
           <SideFold.Provider value={onSide ? () => onSide(false) : undefined}><Second {...props} /></SideFold.Provider>
         </aside>
-        <div className="shell-side__edge"><Resizer side="start" value={sideWidth} min={SIDE_MIN} max={sideMax()} reset={SIDE_DEFAULT} onChange={saveSideWidth} /></div>
+        <div className="shell-side__edge"><Resizer side="start" value={sideWidth} min={SIDE_MIN} max={room} reset={SIDE_DEFAULT} onChange={saveSideWidth} /></div>
       </div>}
       <main data-place={place.id} className={`shell-main${Second ? '' : ' shell-main--wide'}`} aria-label={t(place.labelKey)}><Main key={place.id} {...props} /></main>
       {aside}

@@ -30,7 +30,7 @@ type Tab = RailTab;
 // time (at most two panels are ever visible, visual-language.md). On a wide window the subject sits in the layout; from 700 px up to
 // that it takes its own room and pushes the content aside, so it never covers a terminal (t-1149); below 700 px it is a drawer over the
 // content, so the rail never clips (app.css).
-export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, open, onOpenChange, tab, onTab, pairing, tabs = false }: {
+export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, open, onOpenChange, tab, onTab, pairing, tabs = false, foldedNote }: {
   fleet?: readonly AgentTileModel[];
   // The machines the person can see, for Usage's glance at each one's CPU, memory and disk.
   machines?: readonly MachineModel[];
@@ -54,6 +54,9 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   // Whether the subject is shown beside the rail (remembered per device by the window), and which one.
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  // t-4132: why the panel is folded to its rail though the person left it open (the window gave the panes room); said on the rail's
+  // open button, in its tooltip and to a screen reader.
+  foldedNote?: string;
   tab: RailTab;
   // `remember` false: the window moved there by itself (something needs you), so the subject this device chose stays the saved one.
   onTab: (tab: RailTab, remember?: boolean) => void;
@@ -131,7 +134,8 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
       {items.map(tabButton)}
       <span className="flex-1" />
       <button type="button" className="rail__btn" onClick={() => onOpenChange(!open)} aria-expanded={open} aria-controls={open ? 'inspector-panel' : undefined}
-        aria-label={t(open ? 'ide-hide-panel' : 'ide-show-details')} data-tip={t(open ? 'ide-hide-panel' : 'ide-show-details')}>
+        aria-label={t(open ? 'ide-hide-panel' : 'ide-show-details')} data-tip={!open && foldedNote ? `${t('ide-show-details')} · ${foldedNote}` : t(open ? 'ide-hide-panel' : 'ide-show-details')}
+        aria-description={!open && foldedNote ? foldedNote : undefined} data-folded-for-room={!open && foldedNote ? '' : undefined}>
         <Icon name="panelRight" className="size-[1.125rem]" />
       </button>
     </nav>}

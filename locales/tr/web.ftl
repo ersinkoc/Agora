@@ -1169,6 +1169,7 @@ ide-close-tab = { $name } sekmesini kapat
 ide-hide-panel = Bu paneli gizle
 ide-show-agents = Ajan listesini göster
 ide-show-details = Ayrıntıları göster
+shell-sidebar-folded-for-room = Bölmelere yer açmak için katlandı
 ide-layout-single = Tek seferde bir terminal
 ide-layout-grid = Terminaller yan yana
 ide-details = Ayrıntılar

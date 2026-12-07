@@ -20,7 +20,10 @@ const agents = [agent('n1/a', 'needs-you'), agent('n1/b')];
 
 let host: HTMLElement;
 let root: Root;
+// A wide window, so the sidebar has room beside the panes' floor (t-4132; mainFloor.test.tsx covers a narrow one).
+const wide = (w: number) => Object.defineProperty(window, 'innerWidth', { configurable: true, value: w });
 beforeEach(() => {
+  wide(1600);
   setLanguage('en');
   localStorage.clear();
   localStorage.setItem('agora.shell.place', 'agents');
@@ -29,6 +32,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(() => {
+  wide(1024);
   act(() => root.unmount());
   host.remove();
   forgetLoaded();

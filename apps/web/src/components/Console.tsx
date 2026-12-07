@@ -70,7 +70,7 @@ import { setChatFocus } from './chatFocus';
 import { GiveContext } from './GiveTask';
 import { Shell } from '../shell/Shell';
 import { PLACES } from '../shell/places';
-import { isNarrow, loadItem, loadPlace, parsePlace, savePlace, subscribeNarrow } from '../shell/nav';
+import { RAIL_PX, barWidth, endFits, isNarrow, loadItem, loadPlace, parsePlace, savePlace, shownSideWidth, sideCap, sideMax, subscribeNarrow, useBarVariant, useSideWidth, useWindowHeight, useWindowWidth } from '../shell/nav';
 import type { PlaceId, PlaceProps, SettingsHost } from '../shell/place';
 
 const MAX_AUTO_PINNED = 4;
@@ -230,6 +230,19 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const setRailTab = useCallback((x: RailTab, remember = true) => { setRailTabState(x); if (remember) saveRailTab(x); }, []);
   const [leftWidth, setLeftWidth] = useState(saved?.leftWidth ?? 272);
   const [rightWidth, setRightWidth] = useState(saved?.rightWidth ?? (shell ? 320 : 336));
+  // t-4132 (agent-191, after white/agent-85's WebView2 check): in the shell the panes keep MAIN_MIN beside the icon bar, the second area
+  // and the right sidebar. While they would not, the right sidebar folds to its rail by itself (the person's choice stays open, and the
+  // rail says why); it opens again by itself once there is room. Opened from its rail while folded for room, it shows as the person asked.
+  const windowWidth = useWindowWidth();
+  const frameBar = barWidth(useBarVariant(), useWindowHeight());
+  const sideDragged = useSideWidth();
+  const sideShown = showAgents ? shownSideWidth(sideDragged, sideMax(windowWidth)) : 0;
+  const endRoom = endFits(windowWidth, frameBar, sideShown, rightWidth);
+  const [overFloor, setOverFloor] = useState(false);
+  useEffect(() => { if (endRoom) setOverFloor(false); }, [endRoom]);
+  const detailsShown = showDetails && (!shellOn || endRoom || overFloor);
+  const foldedForRoom = showDetails && !detailsShown;
+  const setDetailsOpen = useCallback((open: boolean) => { setOverFloor(open && !endRoom); setShowDetails(open); }, [endRoom]);
   const [reviewing, setReviewing] = useState<string | undefined>();
   const [browsing, setBrowsing] = useState<string | undefined>();
   const [history, setHistory] = useState<string | undefined>();
@@ -457,8 +470,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   } : undefined;
   const panelActions: HostActions = Object.freeze({
     openAgent: onOpen, openFromHome: openFromFleet, openTool, review: setReviewing, history: setHistory, browse: setBrowsing,
-    showNeeds: () => { setRailTab('needs'); setShowDetails(true); }, showChanges: () => { setRailTab('changes'); setShowDetails(true); },
-    showMessages: (id: string) => { setChatFocus(id); setRailTab('messages'); setShowDetails(true); },
+    showNeeds: () => { setRailTab('needs'); setDetailsOpen(true); }, showChanges: () => { setRailTab('changes'); setDetailsOpen(true); },
+    showMessages: (id: string) => { setChatFocus(id); setRailTab('messages'); setDetailsOpen(true); },
     dismiss, forget: onForget ? removeClosed : undefined, resume, start: onStart, newTerminal: onNewTerminal ? () => onNewTerminal() : undefined, retry: onRetry,
     resolve: onResolve, sendPrompt, chooseOption, revokeGrant, answers: banners, pairing, closeAgent, lastReply, chat: chatActions, give,
     previews: previews?.actions, removeWorkspaceOf,
@@ -532,7 +545,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const [themeAsked, setThemeAsked] = useState(0);
   // The right panel: the old frame's rail and subject, and in the shell its right sidebar (t-3974 part 1), the same in both.
   const inspector = (tabs = false) => <Inspector tabs={tabs} fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={messages} usage={usage} projects={projects} onOpen={onOpen}
-          onResolve={onResolve} stale={link !== 'live'} onReview={loadDiff ? setReviewing : undefined} onPane={loadDiff ? (id) => openTool('changes', id) : undefined} open={showDetails} onOpenChange={setShowDetails} tab={railTab} onTab={setRailTab} />
+          onResolve={onResolve} stale={link !== 'live'} onReview={loadDiff ? setReviewing : undefined} onPane={loadDiff ? (id) => openTool('changes', id) : undefined} open={detailsShown} onOpenChange={setDetailsOpen} tab={railTab} onTab={setRailTab} foldedNote={foldedForRoom ? t('shell-sidebar-folded-for-room') : undefined} />
   if (shellOn) {
     // A tool, a preset or the preview opens in the panes, and the panes are the Agents place: go there first.
     const inAgents = (items: MenuItem[]): MenuItem[] => items.map((item) => ({
@@ -564,9 +577,9 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       <BoardTaskNavigation.Provider value={taskNavigation}>
       <Arrangement.Provider value={arrangement}>
       <AgentMenuContext.Provider value={agentMenu}>
-        <Shell places={PLACES} props={shellProps} side={showAgents} onSide={setShowAgents}
-          aside={<div className="shell-end" data-open={showDetails} style={{ ['--shell-end-w' as string]: `${rightWidth}px` }}>
-            {showDetails && <div className="shell-end__resize"><Resizer side="end" value={rightWidth} min={260} max={560} reset={320} onChange={setRightWidth} /></div>}
+        <Shell places={PLACES} props={shellProps} side={showAgents} onSide={setShowAgents} sideRoom={sideCap(windowWidth, frameBar, detailsShown ? rightWidth : RAIL_PX)}
+          aside={<div className="shell-end" data-open={detailsShown} style={{ ['--shell-end-w' as string]: `${rightWidth}px` }}>
+            {detailsShown && <div className="shell-end__resize"><Resizer side="end" value={rightWidth} min={260} max={560} reset={320} onChange={setRightWidth} /></div>}
             {inspector(true)}
           </div>}
           start={<button type="button" onClick={() => goPlace('home')} aria-label={t('home-title')} title={t('home-title')} className="grid size-6 flex-none place-items-center rounded-xs bg-accent text-xs font-bold text-on-accent">A</button>}
@@ -592,8 +605,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
             {shellLayout.dialogs}
             {themeAsked > 0 && <ThemePicker key={themeAsked} trigger={false} open onOpenChange={(open) => { if (!open) setThemeAsked(0); }} />}
             {/* The right sidebar's switch (docs/ux/shell-chrome.md, top bar item 7): pressed while it is open. */}
-            <button type="button" className="ide-iconbtn" data-sidebar-switch aria-pressed={showDetails} onClick={() => setShowDetails((open) => !open)}
-              aria-label={t(showDetails ? 'ide-hide-panel' : 'ide-show-details')} title={t(showDetails ? 'ide-hide-panel' : 'ide-show-details')}><Icon name="panelRight" /></button>
+            <button type="button" className="ide-iconbtn" data-sidebar-switch aria-pressed={detailsShown} onClick={() => setDetailsOpen(!detailsShown)}
+              aria-label={t(detailsShown ? 'ide-hide-panel' : 'ide-show-details')} title={t(detailsShown ? 'ide-hide-panel' : 'ide-show-details')}><Icon name="panelRight" /></button>
             {onLock && <button type="button" className="ide-chip whitespace-nowrap hover:text-ink" onClick={onLock} title={t('lock-now-hint')}><Icon name="lock" className="size-3.5" />{t('lock-now')}</button>}
           </>}
           status={<>
@@ -660,7 +673,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       <footer className="ide-bar h-6 flex-wrap border-t border-statusline-line bg-statusline text-xs text-statusline-ink" data-region="status-line" aria-label={t('console-activity')}>
         <a className="inline-flex items-center gap-1.5 hover:text-ink" href="#/machines"><span aria-hidden className={`size-1.5 rounded-full ${link === 'live' ? 'bg-finished' : 'bg-idle'}`} />{t('machines-online', { count: machines.filter((m) => m.online).length })}</a>
         <span>{t('ide-status-agents', { count: fleet.filter((a) => !a.closed).length })}</span>
-        {needs > 0 && <button type="button" className="text-needs-you hover:underline" onClick={() => { setRailTab('needs'); setShowDetails(true); }}>{t('ide-status-needs', { count: needs })}</button>}
+        {needs > 0 && <button type="button" className="text-needs-you hover:underline" onClick={() => { setRailTab('needs'); setDetailsOpen(true); }}>{t('ide-status-needs', { count: needs })}</button>}
         {forgetError && <span role="alert" className="truncate text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</span>}
         <PublicReach variant="bar" />
         <PluginPresentation plugins={plugins.plugins} panes={allPanes} openPane={(id) => {

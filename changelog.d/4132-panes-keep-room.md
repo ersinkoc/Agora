@@ -1,0 +1,1 @@
+- The window: the panes keep at least 480 px. In a narrow window (as 1200 px at 150 %) the right sidebar folds to its rail by itself and says why, and opens again once there is room; the list on the left can no longer be dragged so wide that the panes are squeezed (t-4132).

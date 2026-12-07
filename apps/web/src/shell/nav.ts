@@ -66,6 +66,27 @@ export function saveSideWidth(px: number, kv: Pick<Storage, 'setItem'> | undefin
 export function forgetSideWidth() { sideWidth = undefined; }
 export const useSideWidth = (): number => useSyncExternalStore(subscribe, () => loadSideWidth(), () => SIDE_DEFAULT);
 
+/** t-4132 (agent-191, 2026-12-07, after white/agent-85's WebView2 check: at 150 % in a 1200 px window the second area at 45 % and the
+ *  open right sidebar left the panes about 200 px): the main area keeps at least this many CSS px. */
+export const MAIN_MIN = 480;
+/** The right sidebar folded to its rail (2.75rem). */
+export const RAIL_PX = 44;
+/** The icon bar's width as shell.css draws it: 76 px with labels, 52 px icons only or in a window under 640 px high. */
+export const barWidth = (variant: BarVariant, windowHeight: number): number => (variant === 'icons' || windowHeight <= 640 ? 52 : 76);
+/** The second area's width as drawn: as dragged, within 220 px and its cap. */
+export const shownSideWidth = (width: number, cap: number): number => Math.min(Math.max(width, SIDE_MIN), Math.max(SIDE_MIN, cap));
+/** Whether the right sidebar can show open at `end` px and still leave the panes MAIN_MIN beside the bar and the second area (`side`,
+ *  0 when folded); otherwise it folds to its rail by itself until there is room again. */
+export const endFits = (windowWidth: number, bar: number, side: number, end: number): boolean => windowWidth - bar - side - end >= MAIN_MIN;
+/** The widest the second area may be (drawn and dragged): its own cap (`sideMax`), and no wider than leaves the panes MAIN_MIN beside
+ *  the right sidebar as shown (`end`: open, or its rail). Never under 220 px: a window too narrow for both keeps the area at 220. */
+export const sideCap = (windowWidth: number, bar: number, end: number): number =>
+  Math.max(SIDE_MIN, Math.min(sideMax(windowWidth), windowWidth - bar - end - MAIN_MIN));
+const onResize = (cb: () => void) => { window.addEventListener('resize', cb); return () => window.removeEventListener('resize', cb); };
+/** The window's size in CSS px, following its resizes. */
+export const useWindowWidth = (): number => useSyncExternalStore(onResize, () => window.innerWidth, () => 1280);
+export const useWindowHeight = (): number => useSyncExternalStore(onResize, () => window.innerHeight, () => 800);
+
 // The shell replaces the old frame (agent list, right rail and panels), and is the default (t-3703 S5): `agora.shell=off` in this browser
 // brings the old frame back for now. Unit tests keep the old frame unless they ask.
 const SHELL_KEY = 'agora.shell';

@@ -1214,6 +1214,7 @@ ide-close-tab = Close { $name }
 ide-hide-panel = Hide this panel
 ide-show-agents = Show the agent list
 ide-show-details = Show details
+shell-sidebar-folded-for-room = Folded to give the panes room
 ide-layout-single = One terminal at a time
 ide-layout-grid = Terminals side by side
 ide-details = Details
