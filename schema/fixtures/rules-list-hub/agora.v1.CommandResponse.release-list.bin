@@ -1,0 +1,19 @@
+
+release-list¤º 
+õ
+0.3.59stable€ ñÂ±4 àôôÂ±42]{"format":1,"version":"0.3.59","channel":"stable","published_ms":1800000000000,"targets":[]}
+:-----BEGIN SSH SIGNATURE-----R·{
+  "version": 1800000000000,
+  "expires_ms": 1815552000000,
+  "kinds": [
+    {
+      "kind": "fake-claude",
+      "manifest_version": "1.2",
+      "min_engine": 21,
+      "rules_toml": "[detection]\nidle_after_ms = 1500\n\n[[rules]]\nstate = \"blocked\"\nregex = \"Do you want to proceed\\\\?\"\n"
+    }
+  ]
+}
+Z-----BEGIN SSH SIGNATURE-----
+
+0.3.58stable€ØÁ¢Œ4 à¬Å¢Œ40.3.59

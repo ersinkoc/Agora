@@ -1,0 +1,19 @@
+{
+  "requestId": "release-list",
+  "ok": { "releaseList": {
+    "releases": [
+      {
+        "version": "0.3.59",
+        "channel": "stable",
+        "publishedMs": "1800000000000",
+        "addedMs": "1800000060000",
+        "manifest": "eyJmb3JtYXQiOjEsInZlcnNpb24iOiIwLjMuNTkiLCJjaGFubmVsIjoic3RhYmxlIiwicHVibGlzaGVkX21zIjoxODAwMDAwMDAwMDAwLCJ0YXJnZXRzIjpbXX0K",
+        "manifestSig": "-----BEGIN SSH SIGNATURE-----",
+        "detectionRules": "ewogICJ2ZXJzaW9uIjogMTgwMDAwMDAwMDAwMCwKICAiZXhwaXJlc19tcyI6IDE4MTU1NTIwMDAwMDAsCiAgImtpbmRzIjogWwogICAgewogICAgICAia2luZCI6ICJmYWtlLWNsYXVkZSIsCiAgICAgICJtYW5pZmVzdF92ZXJzaW9uIjogIjEuMiIsCiAgICAgICJtaW5fZW5naW5lIjogMjEsCiAgICAgICJydWxlc190b21sIjogIltkZXRlY3Rpb25dXG5pZGxlX2FmdGVyX21zID0gMTUwMFxuXG5bW3J1bGVzXV1cbnN0YXRlID0gXCJibG9ja2VkXCJcbnJlZ2V4ID0gXCJEbyB5b3Ugd2FudCB0byBwcm9jZWVkXFxcXD9cIlxuIgogICAgfQogIF0KfQo=",
+        "detectionRulesSig": "-----BEGIN SSH SIGNATURE-----"
+      },
+      { "version": "0.3.58", "channel": "stable", "publishedMs": "1790000000000", "addedMs": "1790000060000" }
+    ],
+    "hubVersion": "0.3.59"
+  } }
+}

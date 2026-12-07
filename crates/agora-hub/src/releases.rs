@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use agora_protocol::release::{
     channel_of, order, version_shape, AGENT_LIST_FILE, MANIFEST_FILE, MAX_MANIFEST_BYTES,
+    RULES_LIST_FILE,
 };
 use agora_protocol::v1;
 use agora_protocol::{Error, ErrorCode};
@@ -144,35 +145,62 @@ const MAX_AGENT_LIST_BYTES: usize = 1 << 20;
 /// The most a node's `ReleaseListResult` with an agent list may encode to: a frame's payload, less room for the response around it.
 pub const NODE_ANSWER_BUDGET: usize = agora_protocol::frame::DEFAULT_MAX_PAYLOAD - 64 * 1024;
 
-/// ADR-0142 Amendment B: the releases kept in `dir` for a node of `channel` ([`list`]), with the first-party agent list
-/// (`agora-agent-list.json` and its `.sig`, as `agora hub releases add` kept them) on the newest entry that has one. Left out when the
-/// answer with it would encode to more than [`NODE_ANSWER_BUDGET`], so the list never costs a node its releases; the node then gets it
-/// from `agora update`. Only handed on: the node checks it under its own pin and record.
-pub fn list_for_node(dir: &Path, channel: &str) -> Vec<v1::ReleaseEntry> {
+/// The most of a detection-rule list a hub hands on (the node's own cap, `rules_update::MAX_RULES_LIST_BYTES`).
+const MAX_RULES_LIST_BYTES: usize = 256 * 1024;
+
+/// A signed file `name` and its `.sig` as `agora hub releases add` kept them for the release at `at`: both regular files of their own
+/// (never reached through a link), the file at most `max` bytes and the signature text UTF-8; `None` when either is missing or not so.
+fn kept_signed_pair(at: &Path, name: &str, max: usize) -> Option<(Vec<u8>, String)> {
+    let payload = read_bounded(&at.join(name), max)?;
+    let sig = read_bounded(
+        &at.join(format!("{name}.sig")),
+        agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
+    )
+    .and_then(|b| String::from_utf8(b).ok())?;
+    Some((payload, sig))
+}
+
+/// How large a node's answer with `releases` encodes to.
+fn node_answer_size(releases: &[v1::ReleaseEntry]) -> usize {
     use prost::Message;
+    v1::ReleaseListResult {
+        releases: releases.to_vec(),
+        hub_version: env!("CARGO_PKG_VERSION").to_string(),
+    }
+    .encoded_len()
+}
+
+/// ADR-0142 Amendment B and ADR-0117 Amendment A (S4): the releases kept in `dir` for a node of `channel` ([`list`]), with the
+/// first-party agent list (`agora-agent-list.json` and its `.sig`) on the newest entry that has one, and the signed detection-rule list
+/// (`agora-detection-rules.json` and its `.sig`) on the newest entry that has one, as `agora hub releases add` kept them. Each is left
+/// out when the answer with it would encode to more than [`NODE_ANSWER_BUDGET`], so a list never costs a node its releases; the agent
+/// list takes the room first, then the rule list. The node then gets them from `agora update`. Only handed on: the node checks each
+/// under its own pin and record, and takes the rule list only under its own `manifests.updates`.
+pub fn list_for_node(dir: &Path, channel: &str) -> Vec<v1::ReleaseEntry> {
     let mut all = list(dir, channel);
-    let with_list = all
-        .iter()
-        .position(|e| dir.join(&e.version).join(AGENT_LIST_FILE).is_file());
-    if let Some(i) = with_list {
+    let newest_with = |all: &[v1::ReleaseEntry], name: &str| {
+        all.iter()
+            .position(|e| dir.join(&e.version).join(name).is_file())
+    };
+    if let Some(i) = newest_with(&all, AGENT_LIST_FILE) {
         let at = dir.join(&all[i].version);
-        let payload = read_bounded(&at.join(AGENT_LIST_FILE), MAX_AGENT_LIST_BYTES);
-        let sig = read_bounded(
-            &at.join(format!("{AGENT_LIST_FILE}.sig")),
-            agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
-        )
-        .and_then(|b| String::from_utf8(b).ok());
-        if let (Some(payload), Some(sig)) = (payload, sig) {
+        if let Some((payload, sig)) = kept_signed_pair(&at, AGENT_LIST_FILE, MAX_AGENT_LIST_BYTES) {
             all[i].agent_list = payload;
             all[i].agent_list_sig = sig;
-            let size = v1::ReleaseListResult {
-                releases: all.clone(),
-                hub_version: env!("CARGO_PKG_VERSION").to_string(),
-            }
-            .encoded_len();
-            if size > NODE_ANSWER_BUDGET {
+            if node_answer_size(&all) > NODE_ANSWER_BUDGET {
                 all[i].agent_list = Vec::new();
                 all[i].agent_list_sig = String::new();
+            }
+        }
+    }
+    if let Some(i) = newest_with(&all, RULES_LIST_FILE) {
+        let at = dir.join(&all[i].version);
+        if let Some((payload, sig)) = kept_signed_pair(&at, RULES_LIST_FILE, MAX_RULES_LIST_BYTES) {
+            all[i].detection_rules = payload;
+            all[i].detection_rules_sig = sig;
+            if node_answer_size(&all) > NODE_ANSWER_BUDGET {
+                all[i].detection_rules = Vec::new();
+                all[i].detection_rules_sig = String::new();
             }
         }
     }
@@ -571,6 +599,109 @@ mod tests {
         let got = list_for_node(&dir, "stable");
         assert_eq!(got.len(), 3);
         assert!(got.iter().all(|e| e.agent_list.is_empty()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0117 Amendment A step S4: a node's answer carries the signed detection-rule list on the newest entry that has one (which
+    /// need not be the agent list's), never the window's, never through a link, and only in the room the agent list leaves.
+    #[test]
+    fn a_nodes_answer_carries_the_newest_rule_list_after_the_agent_list() {
+        let dir = temp("releases-rules-list");
+        for v in ["0.3.57", "0.3.58", "0.3.59"] {
+            keep(&dir, v, &manifest(v, "stable"));
+        }
+        let put = |v: &str, name: &str, payload: &[u8], sig: Option<&str>| {
+            std::fs::write(dir.join(v).join(name), payload).unwrap();
+            let sig_file = dir.join(v).join(format!("{name}.sig"));
+            match sig {
+                Some(sig) => std::fs::write(sig_file, sig).unwrap(),
+                None => {
+                    let _ = std::fs::remove_file(sig_file);
+                }
+            }
+        };
+        let rules = |got: &[v1::ReleaseEntry]| -> Vec<(String, Vec<u8>, String)> {
+            got.iter()
+                .filter(|e| !e.detection_rules.is_empty() || !e.detection_rules_sig.is_empty())
+                .map(|e| {
+                    (
+                        e.version.clone(),
+                        e.detection_rules.clone(),
+                        e.detection_rules_sig.clone(),
+                    )
+                })
+                .collect()
+        };
+        // No release has one: nothing carried.
+        assert!(rules(&list_for_node(&dir, "stable")).is_empty());
+        // The rule list is on 0.3.58, the agent list on 0.3.59: each goes on its own newest entry.
+        put("0.3.58", RULES_LIST_FILE, b"{\"r\":58}", Some("RSIG58"));
+        put("0.3.57", RULES_LIST_FILE, b"{\"r\":57}", Some("RSIG57"));
+        put("0.3.59", AGENT_LIST_FILE, b"{\"a\":59}", Some("ASIG59"));
+        let got = list_for_node(&dir, "stable");
+        assert_eq!(got.len(), 3);
+        assert_eq!(
+            rules(&got),
+            [(
+                "0.3.58".to_string(),
+                b"{\"r\":58}".to_vec(),
+                "RSIG58".to_string()
+            )]
+        );
+        assert_eq!(got[0].agent_list, b"{\"a\":59}");
+        // The window's list never carries it.
+        assert!(rules(&list(&dir, "")).is_empty());
+        // The newest with a list has no signature: nothing carried, never an older list in its place.
+        put("0.3.59", RULES_LIST_FILE, b"{\"r\":59}", None);
+        assert!(rules(&list_for_node(&dir, "stable")).is_empty());
+        put("0.3.59", RULES_LIST_FILE, b"{\"r\":59}", Some("RSIG59"));
+        assert_eq!(
+            rules(&list_for_node(&dir, "stable")),
+            [(
+                "0.3.59".to_string(),
+                b"{\"r\":59}".to_vec(),
+                "RSIG59".to_string()
+            )]
+        );
+        // A list that is a link is never read.
+        #[cfg(unix)]
+        {
+            let elsewhere = dir.join("elsewhere.json");
+            std::fs::write(&elsewhere, b"{\"r\":0}").unwrap();
+            std::fs::remove_file(dir.join("0.3.59").join(RULES_LIST_FILE)).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, dir.join("0.3.59").join(RULES_LIST_FILE))
+                .unwrap();
+            assert!(rules(&list_for_node(&dir, "stable")).is_empty());
+            std::fs::remove_file(dir.join("0.3.59").join(RULES_LIST_FILE)).unwrap();
+        }
+        // Over the rule list's own cap: not read.
+        put(
+            "0.3.59",
+            RULES_LIST_FILE,
+            &vec![b' '; MAX_RULES_LIST_BYTES + 1],
+            Some("RSIG59"),
+        );
+        assert!(rules(&list_for_node(&dir, "stable")).is_empty());
+        // The agent list fits alone, but not with the rule list too: the agent list stays, the rule list is left out, the releases
+        // are all listed.
+        put(
+            "0.3.59",
+            RULES_LIST_FILE,
+            &vec![b' '; 200 * 1024],
+            Some("RSIG59"),
+        );
+        assert_eq!(rules(&list_for_node(&dir, "stable")).len(), 1);
+        put(
+            "0.3.59",
+            AGENT_LIST_FILE,
+            &vec![b' '; 800 * 1024],
+            Some("ASIG59"),
+        );
+        let got = list_for_node(&dir, "stable");
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0].agent_list.len(), 800 * 1024);
+        assert!(rules(&got).is_empty());
+        assert!(node_answer_size(&got) <= NODE_ANSWER_BUDGET);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

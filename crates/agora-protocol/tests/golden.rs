@@ -366,6 +366,8 @@ fn project_metadata_matches_additive_fixtures() {
         ("hub-takeover", "HubAnnouncement", "find"),
         // ADR-0142 Amendment B (t-948): a node's `ReleaseListResult` with the first-party agent list on its newest entry.
         ("agent-list-hub", "CommandResponse", "release-list"),
+        // ADR-0117 Amendment A step S4 (t-3857): a node's `ReleaseListResult` with the signed detection-rule list on its newest entry.
+        ("rules-list-hub", "CommandResponse", "release-list"),
         ("task-anchor", "CommandRequest", "claim"),
         ("task-anchor", "CommandRequest", "conversation"),
         ("task-anchor", "Event", "capture"),

@@ -547,6 +547,8 @@ pub struct Updates {
     agent_home: Mutex<Option<PathBuf>>,
     /// The last list a hub handed on that was refused (its release and why), so a refusal is logged once, not every round.
     agent_list_refused: Mutex<Option<(String, String)>>,
+    /// The same for the last detection-rule list a hub handed on that was refused (ADR-0117 Amendment A step S4).
+    rules_list_refused: Mutex<Option<(String, String)>>,
 }
 
 /// ADR-0142 Amendment B: how often a node asks its hub for the newest first-party agent list (and how long it waits when the hub keeps
@@ -604,6 +606,7 @@ impl Updates {
             tried: Arc::default(),
             agent_home: Mutex::new(None),
             agent_list_refused: Mutex::new(None),
+            rules_list_refused: Mutex::new(None),
         }
     }
 
@@ -667,9 +670,71 @@ impl Updates {
         Some(taken)
     }
 
+    /// ADR-0117 Amendment A step S4: keeps the signed detection-rule list `listed` carries (on its newest entry that has one) only
+    /// under this node's own `manifests.updates`, read again from the policy file each time: with it off (the default, also for a
+    /// policy file the node cannot read) nothing is read or written. With it on, the list is kept only when it opens under the pinned
+    /// release key against this machine's own rule-list record (`manifests::rule_updates::keep`); a list that does not is refused,
+    /// said in the node's log once for each release and reason, and the kept list stays as it was. The manifests lay a kept list over
+    /// the built-in kinds when they load next. `None` when there is nothing to take (the policy off, no list in the answer, or no
+    /// folder to keep it in); otherwise the list's version or the refusal's detail word. Never touches an update.
+    pub fn take_rules_list(
+        &self,
+        listed: &v1::ReleaseListResult,
+        now_ms: u64,
+    ) -> Option<Result<u64, String>> {
+        let home = self
+            .agent_home
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
+        let entry = listed
+            .releases
+            .iter()
+            .find(|e| !e.detection_rules.is_empty())?;
+        let policy_file = self
+            .policy_file
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
+        if !crate::daemon::read_policy(&policy_file).manifest_updates {
+            return None;
+        }
+        let taken = std::str::from_utf8(&entry.detection_rules)
+            .map_err(|_| "malformed".to_string())
+            .and_then(|payload| {
+                crate::manifests::rule_updates::keep(
+                    true,
+                    &home,
+                    payload,
+                    &entry.detection_rules_sig,
+                    now_ms,
+                )
+                .map_err(|e| e.detail)
+            })
+            .and_then(|kept| kept.map(|l| l.version).ok_or_else(|| "off".to_string()));
+        let refused = taken
+            .as_ref()
+            .err()
+            .map(|why| (entry.version.clone(), why.clone()));
+        let mut last = self
+            .rules_list_refused
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((version, why)) = &refused {
+            if last.as_ref() != refused.as_ref() {
+                crate::log_line!(
+                    "updates: the detection-rule list of release {version} from the hub was not kept: {why}"
+                );
+            }
+        }
+        *last = refused;
+        Some(taken)
+    }
+
     /// One round of the first-party agent list's refresh at `now_ms` (ADR-0142 Amendment B): asks the hub for this node's channel and
-    /// takes the list it carries ([`Self::take_agent_list`]). Returns how long until the next round: [`AUTO_RETRY`] while the hub
-    /// cannot be reached, [`AGENT_LIST_EVERY`] otherwise (also when the hub keeps no releases).
+    /// takes the list it carries ([`Self::take_agent_list`]), and the detection-rule list under `manifests.updates` (ADR-0117
+    /// Amendment A step S4, [`Self::take_rules_list`]). Returns how long until the next round: [`AUTO_RETRY`] while the hub cannot be
+    /// reached, [`AGENT_LIST_EVERY`] otherwise (also when the hub keeps no releases).
     pub fn agent_list_round(&self, now_ms: u64) -> Duration {
         let Some(source) = self
             .source
@@ -683,6 +748,7 @@ impl Updates {
         match source.list(channel) {
             Ok(listed) => {
                 let _ = self.take_agent_list(&listed, now_ms);
+                let _ = self.take_rules_list(&listed, now_ms);
                 AGENT_LIST_EVERY
             }
             Err(e) if e.code == ErrorCode::ProtocolCapabilityMissing => AGENT_LIST_EVERY,
@@ -771,8 +837,10 @@ impl Updates {
         let Ok(listed) = source.list(channel) else {
             return AutoNext::In(AUTO_RETRY);
         };
-        // ADR-0142 Amendment B: the agent list the answer carries, taken whatever the policy then chooses.
+        // ADR-0142 Amendment B: the agent list the answer carries, taken whatever the policy then chooses; and ADR-0117 Amendment A
+        // step S4: the detection-rule list, taken only under `manifests.updates`.
         let _ = self.take_agent_list(&listed, now_ms);
+        let _ = self.take_rules_list(&listed, now_ms);
         let key_file = self
             .key_file
             .lock()
@@ -1447,6 +1515,103 @@ mod tests {
         std::fs::remove_file(&kept_path).unwrap();
         u.set_source(Arc::new(Lists(Ok(good))));
         assert_eq!(u.agent_list_round(1), AGENT_LIST_EVERY);
+        assert_eq!(std::fs::read(&kept_path).unwrap(), kept);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// ADR-0117 Amendment A step S4: the detection-rule list a hub hands on is kept only under the node's own `manifests.updates`
+    /// (read again each time; off, nothing is read or written, not even the record), and only when it opens under the node's pinned
+    /// release key, its namespace and its own record; a refused one leaves the kept list as it was, and the same list again is kept.
+    #[test]
+    fn the_rule_list_a_hub_hands_on_is_kept_only_under_the_policy_and_when_it_opens() {
+        use agora_protocol::release::{AGENT_LIST_NAMESPACE, RULES_LIST_NAMESPACE};
+        const NOW: u64 = 1_800_000_000_000;
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let list = |version: u64| {
+            serde_json::json!({ "version": version, "expires_ms": NOW + 30 * DAY, "kinds": [] })
+                .to_string()
+        };
+        let key = Key::new();
+        let home = staging("rules-list");
+        let data = home.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(home.join("release-key"), key.public_text()).unwrap();
+        let u = Updates::new("node-a", grants(&device()), &data, false, None);
+        u.set_key_file(home.join("release-key"));
+        let answer = |payload: &str, sig: String| v1::ReleaseListResult {
+            releases: vec![
+                v1::ReleaseEntry {
+                    version: "0.3.60".into(),
+                    ..Default::default()
+                },
+                v1::ReleaseEntry {
+                    version: "0.3.59".into(),
+                    detection_rules: payload.as_bytes().to_vec(),
+                    detection_rules_sig: sig,
+                    ..Default::default()
+                },
+            ],
+            hub_version: "0.3.60".into(),
+        };
+        let newer = list(NOW - DAY);
+        let good = answer(&newer, key.sign(RULES_LIST_NAMESPACE, newer.as_bytes()));
+        let kept_path = agora_adapters::agent_install::rules_list_path(&home);
+        let record = agora_adapters::agent_install::rules_list_state_path(&home);
+        // No folder to keep it in, or no policy file: nothing taken.
+        assert_eq!(u.take_rules_list(&good, NOW), None);
+        u.set_agent_home(home.clone());
+        assert_eq!(u.take_rules_list(&good, NOW), None);
+        // The policy off (no file, then a file without the line, then a word that is not `on`): nothing read or written.
+        let policy = data.join("policy");
+        u.set_policy_file(policy.clone());
+        for text in [
+            None,
+            Some("update.auto = off\n"),
+            Some("manifests.updates = yes\n"),
+        ] {
+            if let Some(text) = text {
+                std::fs::write(&policy, text).unwrap();
+            }
+            assert_eq!(u.take_rules_list(&good, NOW), None);
+            assert!(std::fs::symlink_metadata(&kept_path).is_err());
+            assert!(std::fs::symlink_metadata(&record).is_err());
+        }
+        std::fs::write(&policy, "manifests.updates = on\n").unwrap();
+        // No list in the answer, or an empty pair: nothing taken.
+        assert_eq!(
+            u.take_rules_list(&v1::ReleaseListResult::default(), NOW),
+            None
+        );
+        assert_eq!(u.take_rules_list(&answer("", String::new()), NOW), None);
+        assert_eq!(u.take_rules_list(&good, NOW), Some(Ok(NOW - DAY)));
+        let kept = std::fs::read(&kept_path).unwrap();
+        // The same list again (the next day's round): kept, not a rollback.
+        assert_eq!(u.take_rules_list(&good, NOW), Some(Ok(NOW - DAY)));
+        // Signed under the agent list's namespace, or by another key: refused, the kept list as it was.
+        for sig in [
+            key.sign(AGENT_LIST_NAMESPACE, newer.as_bytes()),
+            Key::new().sign(RULES_LIST_NAMESPACE, newer.as_bytes()),
+        ] {
+            assert_eq!(
+                u.take_rules_list(&answer(&newer, sig), NOW),
+                Some(Err("signature".into()))
+            );
+            assert_eq!(std::fs::read(&kept_path).unwrap(), kept);
+        }
+        // Older than the one kept (below this machine's record): refused, the kept list as it was.
+        let older = list(NOW - 2 * DAY);
+        assert_eq!(
+            u.take_rules_list(
+                &answer(&older, key.sign(RULES_LIST_NAMESPACE, older.as_bytes())),
+                NOW
+            ),
+            Some(Err("rollback".into()))
+        );
+        assert_eq!(std::fs::read(&kept_path).unwrap(), kept);
+        // The round takes it too.
+        std::fs::remove_file(&kept_path).unwrap();
+        u.set_source(Arc::new(Lists(Ok(good))));
+        assert_eq!(u.agent_list_round(NOW), AGENT_LIST_EVERY);
         assert_eq!(std::fs::read(&kept_path).unwrap(), kept);
         let _ = std::fs::remove_dir_all(&home);
     }

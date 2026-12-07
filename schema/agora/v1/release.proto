@@ -22,6 +22,13 @@ message ReleaseEntry {
   // one, and only when the answer stays well inside a frame; empty otherwise. The node checks it under its own pin and record.
   bytes agent_list = 8;
   string agent_list_sig = 9;
+  // ADR-0117 Amendment A step S4 (t-3857): the release's signed detection-rule list, `agora-detection-rules.json` as published, and
+  // its armoured SSHSIG by the release key under the namespace `agora-detection-rules`. The same rules as 8 and 9: sent only to a node
+  // (never to a window), on the newest entry that has one, and only when the answer stays well inside a frame, the agent list taking
+  // the room first; empty otherwise. The node takes it only under its own `manifests.updates = on`, and checks it under its own pin
+  // and record.
+  bytes detection_rules = 10;
+  string detection_rules_sig = 11;
 }
 // client or node -> hub: the releases the hub keeps (a node asks only for its channel).
 message ReleaseList { string channel = 1; }

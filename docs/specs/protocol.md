@@ -2468,7 +2468,15 @@ each wait lengthened by an offset of up to 10 min from its node id so a hub's no
 it too) and keeps the list only when it opens under its own pin and first-party record
 (`docs/specs/agent-packages.md`, "The first-party list"); a refusal is a line in the node's log (once for each release and reason) and
 never touches an update. The hub reads a kept release's files only as regular files of their own, never through a link.
-Fixture: `schema/fixtures/agent-list-hub/`. `ReleaseFetch` (164:
+Fixture: `schema/fixtures/agent-list-hub/`. ADR-0117 Amendment A step S4 (t-3857): the same way, the newest entry that has a signed
+detection-rule list (kept by `agora hub releases add`, at most 256 KiB) carries it whole in `detection_rules` (10,
+`agora-detection-rules.json` as published) and `detection_rules_sig` (11, its SSHSIG under `agora-detection-rules`), only in a node's
+answer, never through a link, and only in the room the agent list leaves: the hub settles the agent list first, then leaves both
+rule fields empty when the answer with them would encode to more than the frame's payload less 64 KiB. A hub of 0.3.58 or older leaves
+them empty. The node reads them in the same rounds, only while its own policy says `manifests.updates = on` (read again each round;
+off by default, and the hub cannot turn it on), keeps the list only when it opens under its own pin and its own rule-list record
+(`manifests::rule_updates::keep`), and its manifests take it when they load next; a refusal is a line in its log (once for each
+release and reason) and the kept list stays. Fixture: `schema/fixtures/rules-list-hub/`. `ReleaseFetch` (164:
 `version`, `target`), from a node, answers `ReleaseFetchResult` (72: the dynamic `stream`, `size`, `sha256`) and sends the binary on
 that stream with credits: frame kinds `RELEASE_DATA` (23, raw bytes), `RELEASE_CREDIT` (24, an encoded `PreviewCredit`) and
 `RELEASE_END` (25, an encoded `PreviewEnd`), never as events. The hub opens the stream on the node's link and sends nothing on it
