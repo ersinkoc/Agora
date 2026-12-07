@@ -173,6 +173,14 @@
   .pane-name__last { order: -1; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .pane-name__front { display: flex; flex: 1 1 5.5ch; min-width: 0; max-width: max-content; }
   .ide-tab[aria-selected='true'] { @apply bg-tabbar text-tabbar-ink; box-shadow: inset 0 2px 0 var(--accent); }
+  /* t-3977 (the pane strip): a pane's tab is at most 200 px; its close shows on the tab in front, on hover and with focus inside (Delete
+     closes it from the keyboard). The "more" button is "+N" and a chevron, one width whatever N is (TabStrip.tsx). */
+  .tab-strip .pane-tab { max-width: 12.5rem; }
+  .tab-strip .pane-tab[aria-selected='true'] { max-width: min(12.5rem, 100%); }
+  .pane-tab__close { opacity: 0; }
+  .pane-tab[aria-selected='true'] .pane-tab__close, .pane-tab:hover .pane-tab__close, .pane-tab:focus-within .pane-tab__close { opacity: 1; }
+  .tab-more { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; width: 2.75rem; gap: 0.125rem; }
+  .tab-more__count { font-size: 0.75rem; font-variant-numeric: tabular-nums; }
   .ide-chip { @apply inline-flex items-center gap-1.5 rounded-xs border border-line bg-surface-2 px-2 py-0.5 text-xs text-muted; }
   .ide-kbd { @apply rounded-xs border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-muted; }
   /* Tab strips scroll sideways without drawing scroll buttons or bars (WebView2 showed arrows). */

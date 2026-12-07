@@ -111,4 +111,11 @@ describe('the tab strip at a width where its "more" button decides whether the t
     expect(more()).toBe(true);
     expect(renders).toBe(before);
   });
+
+  // t-3977 (the pane strip): the "more" button says how many tabs it holds, as "+N", beside its chevron.
+  it('says how many tabs are out of sight', () => {
+    act(() => root.render(<Strip />));
+    const button = strip()?.parentElement?.querySelector('[aria-haspopup=menu]');
+    expect(button?.textContent).toBe('+1');
+  });
 });

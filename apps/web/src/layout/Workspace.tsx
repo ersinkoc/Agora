@@ -308,7 +308,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
               const pa = agentFor(p);
               return (
                 <div key={p.id} id={`tab-${p.id}`} role="tab" aria-selected={i === f.active} aria-controls={`pane-${p.id}`} aria-keyshortcuts="Delete" tabIndex={i === f.active ? 0 : -1}
-                  className={`ide-tab group cursor-pointer ${drag && drag !== p.id ? 'ring-1 ring-inset ring-accent/50' : ''}`} title={label(p)}
+                  className={`ide-tab pane-tab group cursor-pointer ${drag && drag !== p.id ? 'ring-1 ring-inset ring-accent/50' : ''}`} title={label(p)}
                   onClick={() => dispatch({ type: 'activate', pane: p.id })} {...mergeHandlers(tabMenu(p, f), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => tabKey(e, f, i) }, dragProps(p))}>
                   {pa ? <AgentAvatar accent={pa.accent} kind={agentKind(pa)} size="s" /> : <Icon name="layout" className="size-3.5 text-muted" />}
                   <PaneName text={label(p)} />
@@ -317,7 +317,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
                   {pa && <NoAskBadge agent={pa} nested bare />}
                   {pa && <FinishedMark agentId={pa.id} compact />}
                   {pa && <StatusMark state={shownState(pa).state} label={shownState(pa).word} failed={endedWithError(pa)} />}
-                  <button type="button" tabIndex={-1} aria-hidden className="ide-iconbtn size-5 opacity-60 group-hover:opacity-100" onClick={(e) => { e.stopPropagation(); dispatch({ type: 'close', pane: p.id }); }} title={t('ide-close-tab', { name: label(p) })}><Icon name="close" className="size-3" /></button>
+                  <button type="button" tabIndex={-1} aria-hidden className="pane-tab__close ide-iconbtn size-5" onClick={(e) => { e.stopPropagation(); dispatch({ type: 'close', pane: p.id }); }} title={t('ide-close-tab', { name: label(p) })}><Icon name="close" className="size-3" /></button>
                 </div>
               );
             })}

@@ -70,8 +70,10 @@ export function TabStrip({ tabs, onPick, children, trailing }: { tabs: readonly 
         className="tab-strip flex min-w-0 flex-1 overflow-x-auto quiet-scroll">
         {children}
       </div>
-      {edges.overflowing && <span className="flex flex-none items-center"><Menu label={signalWord ? `${t('ide-more-tabs')}: ${signalWord}` : t('ide-more-tabs')} items={hidden} align="end" className="ide-iconbtn relative">
-        <Icon name="chevronDown" />{signal && <span aria-hidden data-signal={signal} className={`absolute end-0.5 top-0.5 size-2 rounded-full ${signal === 'needs-you' ? 'bg-needs-you' : signal === 'failed' ? 'bg-ink' : 'bg-working'}`} />}
+      {/* t-3977 (the pane strip): "+N ▾" says how many tabs it holds. Its width does not depend on N (app.css `.tab-more`), so its count
+          coming and going never moves the strip it measures. */}
+      {edges.overflowing && <span className="flex flex-none items-center"><Menu label={signalWord ? `${t('ide-more-tabs')}: ${signalWord}` : t('ide-more-tabs')} items={hidden} align="end" className="ide-iconbtn tab-more relative">
+        {hiddenIds.length > 0 && <span aria-hidden className="tab-more__count">+{hiddenIds.length}</span>}<Icon name="chevronDown" />{signal && <span aria-hidden data-signal={signal} className={`absolute end-0.5 top-0.5 size-2 rounded-full ${signal === 'needs-you' ? 'bg-needs-you' : signal === 'failed' ? 'bg-ink' : 'bg-working'}`} />}
       </Menu></span>}
       {trailing}
     </div>
