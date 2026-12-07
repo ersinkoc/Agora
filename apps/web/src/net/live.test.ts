@@ -167,9 +167,11 @@ describe('view', () => {
     // A channel of a project on one machine only stays on its broker: from the local id, to the channel, the text unprefixed.
     applyEvent(v, 7, ev('a', 4, { messagePosted: { messageId: 'm-4', fromAgentId: 'x', to: '#ops', body: 'hi' } }));
     expect(v.messages.slice(-3).map((m) => [m.from, m.to])).toEqual([['a/x', 'b/z'], ['a/x', 'a/y'], ['a/x', '#ops']]);
-    expect(recentMessages(v).slice(0, 3).map((m) => m.crossMachine)).toEqual([false, false, true]);
-    // Only b names the sender of its copy: it says so. a's copies name a's own agent, which a may.
-    expect(recentMessages(v).slice(0, 3).map((m) => m.via)).toEqual([undefined, undefined, 'b']);
+    // The two copies of the shared post are one row to the channel (agent-191's 0.3.59 smoke): only b names the sender of its copy, and
+    // a's copy, which names a's own agent, confirms it, so the row is not marked as b's word.
+    const rows = recentMessages(v);
+    expect(rows.slice(0, 3).map((m) => [m.to, m.body, m.crossMachine, m.via])).toEqual([['#ops', 'hi', false, undefined], ['#ops', 'hi', true, undefined], [expect.any(String), 'ping', true, undefined]]);
+    expect(rows[1]?.toIds).toEqual(['a/y', 'b/z']);
   });
 
   it('shows the shared board per project: tasks with their owner, leases with their holder, from the hub\'s events', () => {

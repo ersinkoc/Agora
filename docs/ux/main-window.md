@@ -76,8 +76,11 @@ More sizes and themes: `screens/panels-redesign-*` (desktop and narrow, dark and
 - **Team chat** (the agents' messages, the mesh; the rail's Messages subject is named Team chat, as the UI vocabulary says): one row per message with the sender's avatar (its colour and the first letter of its
   kind; a neutral one for a sender this window does not list), the sender in bold, "to" the recipient, and how long ago on one line;
   the text under it is cut to two lines. **Show all** appears under the text when the two lines cut it, beside the machine of a message
-  between machines and "reported by" for a copy only another machine recorded, as tags. The whole row is one button: a click, Enter or
-  Space opens the message in full in a reading view (sender, recipient, time, tags and the whole text with its line breaks); Esc or Close
+  between machines and "reported by" for a copy only another machine recorded, as tags. A post to a channel is one row "to #channel",
+  its text without the `[#channel]` the copies carry, however many agents on however many machines it reached; copies only one
+  receiving machine recorded fold into one row that keeps its "reported by", and they never fold with another machine's. The whole
+  row is one button: a click, Enter or Space opens the message in full in a reading view (sender, recipient, time, tags and the whole
+  text with its line breaks); Esc or Close
   goes back to the row, and the panel stays open. Agent text is untrusted data: it is drawn as plain text only (never HTML or markdown,
   no clickable links), without control or bidirectional characters, in the rows and in the reading view. A window that opens, reloads
   or reconnects shows the recent messages from the hub (ADR-0103: up to 50); a person given a project sees its recent messages from

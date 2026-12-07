@@ -1490,7 +1490,8 @@ export function messageFor(m: MessageModel, id: string): boolean {
 }
 
 // t-979 F4: in a shared project the hub hands a `#channel` post to each receiving agent as a copy of its own, its body `[#name] text`
-// (ADR-0039); such copies from one sender with the same body within this span are one post.
+// (ADR-0039), and each receiving machine records its own agents' copies; such copies from one sender with the same body within this
+// span are one post. Each machine gives its copy an id of its own (ADR-0074), so no id ties them together.
 const CHANNEL_COPY = /^\[(#[a-z0-9_-]{1,32})\] /;
 const CHANNEL_COPY_MS = 5_000;
 
@@ -1507,16 +1508,20 @@ export function recentMessages(v: View, limit = 5): MessageModel[] {
   for (let i = v.messages.length - 1; i >= 0; i--) {
     const m = v.messages[i]!;
     const crossMachine = m.to.includes('/') && machine(m.from) !== machine(m.to);
-    const copy = m.via ? null : CHANNEL_COPY.exec(m.body);
+    const copy = CHANNEL_COPY.exec(m.body);
     if (copy) {
+      // A copy only its receiving machine reports (`via`) folds into a row the sender's machine vouches for, as one more agent the
+      // post reached, or with copies the same machine reports, the row keeping that machine's mark; never with another machine's
+      // unconfirmed copies. A copy the sender's machine vouches for confirms the row, as a twin does (#905).
       const head = [...heads.entries()].find(([row, h]) => row.fromId === m.from && h.body === m.body && !h.to.has(m.to)
-        && Math.abs(row.atMs - m.atMs) <= CHANNEL_COPY_MS);
+        && Math.abs(row.atMs - m.atMs) <= CHANNEL_COPY_MS && (!m.via || !row.via || row.via === m.via));
       if (head) {
         const [row, h] = head;
         h.to.add(m.to);
         Object.assign(row, { to: h.channel, body: m.body.slice(copy[0].length), crossMachine: row.crossMachine || crossMachine, toIds: [...h.to] });
         delete row.toId;
         delete row.toMachine;
+        if (!m.via) delete row.via;
         continue;
       }
     }

@@ -119,12 +119,50 @@ describe('one channel post is one Team chat row', () => {
     expect(recentMessages(apart).map((r) => r.body)).toEqual(['[#rm] other', '[#rm] same', '[#rm] same']);
   });
 
-  it('never folds a copy only a third machine vouches for, nor two copies to the same agent', () => {
+  it('folds a copy only another machine reports into the row the sender\'s machine vouches for, never two copies to one agent', () => {
     const v = fromSnapshot({ pos: 9, agents, recentMessages: [posted(3, 'a', 'x', 'a/p', '[#rm] hi'), posted(4, 'c', 'a/x', 'q', '[#rm] hi'), posted(5, 'a', 'x', 'a/p', '[#rm] hi')] });
     const m = recentMessages(v);
-    expect(m).toHaveLength(3);
-    expect(m.some((r) => r.via === 'c')).toBe(true);
-    expect(m.every((r) => r.to !== '#rm')).toBe(true);
+    // 5 and 3 both reached a/p, so they are two posts; c's copy is one more recipient of the newer one, which a vouches for.
+    expect(m.map((r) => [r.to, r.body, r.via, r.toIds])).toEqual([['#rm', 'hi', undefined, ['a/p', 'c/q']], [expect.any(String), '[#rm] hi', undefined, undefined]]);
+  });
+
+  // agent-191's 0.3.59 smoke: in a shared project the hub hands each machine its agents' copies, and the receiving machine records
+  // them (`from` already `<origin>/<agent>`). Copies of another machine's agent are only that machine's word (`via`).
+  it('folds the copies one receiving machine alone reports into one row to the channel, still marked as its word', () => {
+    const v = fromSnapshot({ pos: 9, agents, recentMessages: [posted(3, 'b', 'a/x', 'z', '[#rm] notes'), posted(4, 'b', 'a/x', 'w', '[#rm] notes'), posted(5, 'b', 'a/x', 'v', '[#rm] notes')] });
+    const m = recentMessages(v);
+    expect(m).toHaveLength(1);
+    expect(m[0]).toMatchObject({ to: '#rm', body: 'notes', fromId: 'a/x', via: 'b', crossMachine: true });
+    expect(m[0]?.toIds).toEqual(['b/v', 'b/w', 'b/z']);
+    expect(m[0]?.toId).toBeUndefined();
+  });
+
+  it('one post the sender\'s machine and a receiving machine both report is one row, vouched, whichever came first', () => {
+    for (const order of [[3, 4, 5], [5, 3, 4]] as const) {
+      const [p, q, z] = order;
+      const v = fromSnapshot({ pos: 9, agents, recentMessages: [posted(p, 'a', 'a/x', 'p', '[#rm] took it'), posted(q, 'a', 'a/x', 'q', '[#rm] took it'), posted(z, 'b', 'a/x', 'z', '[#rm] took it')].sort((l, r) => l.pos - r.pos) });
+      const m = recentMessages(v);
+      expect(m).toHaveLength(1);
+      expect(m[0]).toMatchObject({ to: '#rm', body: 'took it', fromId: 'a/x' });
+      expect(m[0]?.via).toBeUndefined();
+      expect([...(m[0]?.toIds ?? [])].sort()).toEqual(['a/p', 'a/q', 'b/z']);
+    }
+  });
+
+  it('the smoke\'s two posts are two rows', () => {
+    const v = fromSnapshot({
+      pos: 99, agents,
+      recentMessages: [
+        posted(3, 'b', 'a/x', 'claude', '[#project] notes drafted'), posted(4, 'b', 'a/x', 'codex', '[#project] notes drafted'), posted(5, 'b', 'a/x', 'mint', '[#project] notes drafted'),
+        posted(20, 'b', 'b/mint', 'claude', '[#project] took the card'), posted(21, 'b', 'b/mint', 'codex', '[#project] took the card'), posted(22, 'a', 'b/mint', 'x', '[#project] took the card'),
+      ],
+    });
+    expect(recentMessages(v).map((r) => [r.to, r.body, r.via])).toEqual([['#project', 'took the card', undefined], ['#project', 'notes drafted', 'b']]);
+  });
+
+  it('never folds the copies two other machines each report alone, so each keeps the machine that said so', () => {
+    const v = fromSnapshot({ pos: 9, agents, recentMessages: [posted(3, 'b', 'a/x', 'z', '[#rm] hi'), posted(4, 'c', 'a/x', 'q', '[#rm] hi')] });
+    expect(recentMessages(v).map((r) => [r.toId, r.body, r.via])).toEqual([['c/q', '[#rm] hi', 'c'], ['b/z', '[#rm] hi', 'b']]);
   });
 
   it('still lists up to the limit of rows, counting a folded post once', () => {
