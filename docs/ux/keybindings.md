@@ -30,7 +30,7 @@ A command is data (`apps/web/src/keys/commands.ts`):
 
 The **handler** is not in the list. The part of the window that can run a command registers it while it is on screen
 (`keys/registry.ts`), with whether it can act now (a tab that exists, a connected hub). The app registers the palette, Home, the pages,
-the language, the theme editor, plugins, safe mode and sounds. The window registers the agent list, the tabs, the layout and the focused agent's mute. The side panel
+the language, the theme editor, plugins, safe mode, the desktop app's zoom and sounds. The window registers the agent list, the tabs, the layout and the focused agent's mute. The side panel
 registers its rail. On Settings or on a phone, the window's commands are not on screen, so their keys do nothing there, as before.
 
 | id | name | default keys |
@@ -47,6 +47,7 @@ registers its rail. On Settings or on a phone, the window's commands are not on 
 | `language.system`, `language.en`, `language.tr` | Language | none |
 | `theme.editor`, `plugins.open` | Edit theme, Plugins | none |
 | `window.safe-mode` | Open in safe mode (**fixed**) | Ctrl+Alt+Shift+S, ⌘⌥⇧S |
+| `window.zoom-in`, `window.zoom-out`, `window.zoom-reset` | Zoom in, Zoom out, Actual size: the whole page, 50–300 % in steps of 10 % (t-3985; offered only in the desktop app, which has no View menu on Windows and Linux, and listed in the top bar's Layout menu there). In the app the zoom keys are heard before this list ([`apps/desktop/README.md`](../../apps/desktop/README.md)): Ctrl+=, Ctrl+- and Ctrl+0 outside a terminal, which keeps them, and on macOS the native menu's ⌘=, ⌘- and ⌘0; so these defaults show those keys and never add a second step. In a browser the commands cannot act, and the browser zooms. | Ctrl+=, ⌘=; Ctrl+-, ⌘-; Ctrl+0, ⌘0 |
 | `sounds.toggle` | Turn sounds on or off (in the palette: "Turn sounds on" or "Turn sounds off"; not offered where the browser makes no sound or in safe mode) | none |
 | `window.agents` | Show or hide the agent list | Ctrl+B, ⌘B, Ctrl+Shift+B |
 | `pane.tab-1` … `pane.tab-9` | Go to tab 1 … 9 | Alt+1 … Alt+9 |

@@ -69,6 +69,13 @@ export const COMMANDS: readonly CommandDef[] = [
   // The safe-mode key (ADR-0114): heard by the window before anything else (plugins/safe.ts `installSafeKey`), never through this list,
   // and no keybinding can move it or take it (FIXED_KEYS).
   { id: 'window.safe-mode', label: 'palette-safe-mode', group: 'appearance', icon: 'puzzle', context: 'anywhere', keys: ['ctrl+alt+shift+s', 'alt+shift+meta+s'], fixed: true },
+  // t-3985: the desktop app's zoom steps (ADR-0048 Amendment C's `page_zoom`, net/desktopZoom.ts), offered only inside the app (App.tsx):
+  // Windows and Linux have no View menu there (t-3979). Their default keys are the app's zoom keys, so the palette and menus show them;
+  // in the app `installDesktopZoom` hears Ctrl+=, Ctrl+- and Ctrl+0 first (outside a terminal, which keeps them) and the native menu
+  // takes ⌘=, ⌘- and ⌘0, so these bindings add no second step. In a browser the commands cannot act and the browser zooms.
+  { id: 'window.zoom-in', label: 'palette-zoom-in', group: 'appearance', icon: 'search', context: 'anywhere', keys: ['ctrl+=', 'meta+='] },
+  { id: 'window.zoom-out', label: 'palette-zoom-out', group: 'appearance', icon: 'search', context: 'anywhere', keys: ['ctrl+-', 'meta+-'] },
+  { id: 'window.zoom-reset', label: 'palette-zoom-reset', group: 'appearance', icon: 'search', context: 'anywhere', keys: ['ctrl+0', 'meta+0'] },
   // Sounds (main-window.md): on or off for this browser, and the focused pane's agent muted or not.
   { id: 'sounds.toggle', label: 'keys-cmd-sounds', group: 'actions', icon: 'volume', context: 'anywhere', keys: [] },
   { id: 'window.agents', label: 'keys-cmd-agents', group: 'actions', icon: 'panelLeft', context: 'window', keys: ['ctrl+b', 'meta+b', 'ctrl+shift+b'] },

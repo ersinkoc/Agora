@@ -226,7 +226,7 @@ Focus + strip:
   number, never replacing one). A pack's layout names panels only (never an agent), and a plugin's panel in it shows the "unknown panel"
   placeholder until that plugin is installed and allowed, which a pack never does.
   (use, rename, delete), Export (downloads `layout.json`), Import… (paste or choose a file; errors are shown, nothing changes),
-  Reset layout.
+  Reset layout. In the desktop app it ends with Zoom: Zoom in, Zoom out and Actual size (t-3985).
 - **Pane bar**: a tab group shows its tabs (drag a tab, arrows/Home/End move, Delete closes), each agent's tab with its avatar,
   name and state; a pane on its own shows the agent's avatar, name, state and machine (or the panel's name), and "Follows what
   needs you" / "Follows the selection" when it does. Buttons: split right, split down, maximize (restore while maximized),

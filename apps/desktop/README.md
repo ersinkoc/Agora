@@ -75,7 +75,8 @@ typographic quotes), says so and nothing is sent. A browser window gets no paths
 **View → Zoom In, Zoom Out, Actual Size** changes the whole page's size: <kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd>,
 <kbd>⌘</kbd><kbd>0</kbd> on macOS. On Windows and Linux, <kbd>Ctrl</kbd><kbd>=</kbd>, <kbd>Ctrl</kbd><kbd>-</kbd> and
 <kbd>Ctrl</kbd><kbd>0</kbd> while no terminal has the keyboard (the page's keys, ADR-0048 Amendment C); inside a terminal those keys stay the
-program's, so click outside it first.
+program's, so click outside it first, or use **Zoom in**, **Zoom out** and **Actual size** in the command palette
+(<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>K</kbd> from a terminal) (t-3985).
 Zoom runs from 50% to 300%, in steps of 10%; Actual Size returns to 100%. It stays across Forget and reconnect, and resets to 100%
 when the app restarts.
 

@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { visible } from '../net/hidden';
+import { inDesktopApp } from '../net/desktopNotify';
+import { ZOOM_COMMANDS, askDesktopZoom } from '../net/desktopZoom';
 import { type Action, type Preset, type Workspace, PRESETS } from './engine';
 import { PICTOGRAM_BOX, pictogram, presetOf } from './preset';
 import { Menu, type MenuItem } from './Menu';
@@ -36,6 +38,11 @@ export function useLayoutMenu({ ws, dispatch, agents, onReset, narrow }: LayoutM
       { label: t('layout-import'), icon: 'upload', run: () => setDialog('import') },
     ] },
     { label: t('layout-reset'), danger: true, divider: true, command: 'layout.reset', run: onReset },
+    // t-3985: the desktop app's zoom, which Windows and Linux lost with their menu bar (t-3979); a browser has its own.
+    ...(inDesktopApp() ? ZOOM_COMMANDS.map(({ id, step }, i): MenuItem => ({
+      label: t(`palette-zoom-${step}`), command: id, divider: i === 0, heading: i === 0 ? t('layout-zoom') : undefined,
+      run: () => { askDesktopZoom(step); },
+    })) : []),
   ];
   const dialogs = <>
     {dialog === 'save' && <SaveDialog onSave={(name) => { saveNamed(name, ws.layout); setDialog(undefined); }} onClose={() => setDialog(undefined)} />}

@@ -136,3 +136,32 @@ describe('Layout import (t-832 F2310)', () => {
     expect(deserialiseLayout('é'.repeat(MAX_LAYOUT_BYTES / 2 + 1))).toEqual({ ok: false, error: 'too-big' });
   });
 });
+
+describe('the Layout menu zoom rows (t-3985)', () => {
+  const rows = () => [...document.body.querySelectorAll<HTMLButtonElement>('[role=menuitem]')].map((b) => b.textContent ?? '');
+  const open = () => {
+    act(() => root.render(<LayoutMenu ws={workspaceOf(defaultLayout())} dispatch={() => {}} agents={() => []} onReset={() => {}} narrow={false} />));
+    act(() => { host.querySelector<HTMLButtonElement>('[aria-haspopup=menu]')?.click(); });
+  };
+  afterEach(() => {
+    delete (window as { isTauri?: boolean }).isTauri;
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  });
+  it('are not offered in a browser, which has its own zoom', () => {
+    open();
+    expect(rows().some((r) => r.includes('Zoom in') || r.includes('Actual size'))).toBe(false);
+  });
+  it('ask the desktop app for each step, under a Zoom heading', () => {
+    const invoke = vi.fn(() => Promise.resolve());
+    Object.assign(window, { isTauri: true, __TAURI_INTERNALS__: { invoke } });
+    open();
+    expect(document.body.textContent).toContain('Zoom');
+    for (const [label, step] of [['Zoom in', 'in'], ['Zoom out', 'out'], ['Actual size', 'reset']] as const) {
+      const row = [...document.body.querySelectorAll<HTMLButtonElement>('[role=menuitem]')].find((b) => b.textContent?.includes(label));
+      expect(row, label).toBeDefined();
+      act(() => { row?.click(); });
+      expect(invoke).toHaveBeenLastCalledWith('page_zoom', { step });
+      open();
+    }
+  });
+});

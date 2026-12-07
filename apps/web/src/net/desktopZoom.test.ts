@@ -1,7 +1,8 @@
 // The desktop app's zoom keys (net/desktopZoom.ts, ADR-0048 Amendment C): which keys ask the shell to zoom, and that a terminal keeps
 // its Control keys.
 import { describe, expect, it, vi } from 'vitest';
-import { installDesktopZoom, zoomStep, type ZoomKey } from './desktopZoom';
+import { COMMANDS } from '../keys/commands';
+import { askDesktopZoom, installDesktopZoom, ZOOM_COMMANDS, zoomStep, type ZoomKey } from './desktopZoom';
 
 const key = (code: string, mods: Partial<Omit<ZoomKey, 'code'>> = {}): ZoomKey => ({
   code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods,
@@ -89,5 +90,32 @@ describe('listening in the app', () => {
     const refusing = fakeWindow(async () => { throw 'refused'; });
     installDesktopZoom(false, refusing as never);
     expect(() => refusing.press(key('Equal', { ctrlKey: true }))).not.toThrow();
+  });
+});
+
+describe('the zoom commands (t-3985)', () => {
+  it('are three commands of the window, one per step, whose default keys are the app\'s zoom keys', () => {
+    expect(ZOOM_COMMANDS.map((z) => z.step)).toEqual(['in', 'out', 'reset']);
+    for (const { id } of ZOOM_COMMANDS) {
+      const c = COMMANDS.find((x) => x.id === id);
+      expect(c, id).toBeDefined();
+      expect(c?.group).toBe('appearance');
+    }
+    const keys = (id: string) => COMMANDS.find((x) => x.id === id)?.keys;
+    expect(keys('window.zoom-in')).toEqual(['ctrl+=', 'meta+=']);
+    expect(keys('window.zoom-out')).toEqual(['ctrl+-', 'meta+-']);
+    expect(keys('window.zoom-reset')).toEqual(['ctrl+0', 'meta+0']);
+  });
+
+  it('ask the app for their step, and nothing in a browser', () => {
+    const invoke = vi.fn(async () => undefined);
+    for (const { step } of ZOOM_COMMANDS) expect(askDesktopZoom(step, fakeWindow(invoke))).toBe(true);
+    expect(invoke.mock.calls).toEqual([['page_zoom', { step: 'in' }], ['page_zoom', { step: 'out' }], ['page_zoom', { step: 'reset' }]]);
+    expect(askDesktopZoom('in', fakeWindow())).toBe(false);
+    expect(askDesktopZoom('in', undefined)).toBe(false);
+  });
+
+  it('a refused or busy step is quiet', () => {
+    expect(() => askDesktopZoom('out', fakeWindow(async () => { throw 'busy'; }))).not.toThrow();
   });
 });

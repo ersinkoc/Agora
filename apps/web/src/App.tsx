@@ -140,6 +140,8 @@ import { rememberProjectStart } from './net/projectStart';
 import { sidebarProjects } from './net/sidebarProjects';
 import { visible } from './net/hidden';
 import { useProjectList } from './net/projectList';
+import { askDesktopZoom, ZOOM_COMMANDS } from './net/desktopZoom';
+import { inDesktopApp } from './net/desktopNotify';
 import { TRANSFER_TARGET_CAPABILITIES } from './net/taskTransfer';
 import { TEAM_CAPABILITY } from './net/team';
 import { grantOffered, moveOnQuotaOffered, signGrant as signTeamGrant, type GrantRequest } from './net/teamGrant';
@@ -1227,6 +1229,8 @@ export function App() {
     'plugins.open': { run: () => setPluginsOpen(true) },
     'gallery.open': SAFE ? false : { run: () => go('#/catalog') },
     'window.safe-mode': SAFE ? false : { run: () => location.assign(safeAddress(location.href)) },
+    // t-3985: the desktop app's zoom steps, only inside the app (a browser zooms on its own); in safe mode too, as the app's zoom keys.
+    ...Object.fromEntries(ZOOM_COMMANDS.map(({ id, step }) => [id, { run: () => { askDesktopZoom(step); }, available: inDesktopApp() }])),
     // Sounds on or off for this browser (never in safe mode or where the browser makes no sound); turning them on is the person's act, so
     // the audio may start.
     'sounds.toggle': { run: () => { const on = !soundPrefs.get().on; if (on) unlockSounds(); soundPrefs.set({ on }); }, available: canPlaySounds(), label: t(soundPrefs.get().on ? 'palette-sounds-off' : 'palette-sounds-on') },
@@ -1259,7 +1263,7 @@ export function App() {
       })() : []),
       ...TOOL_PANELS.flatMap((p) => cmd(`tool.${p}`)), ...GLOBAL_PANEL_COMMANDS.flatMap(({ id }) => cmd(`panel.${id}`)), ...cmd('terminal.new'), ...cmd('go.machines'),
       ...objects, ...cmd('machines.allow'), ...cmd('window.lock'), ...cmd('go.settings'), ...cmd('go.audit'),
-      ...(['system', 'en', 'tr'] as const).flatMap((l) => cmd(`language.${l}`)), ...cmd('theme.editor'), ...cmd('plugins.open'), ...cmd('window.safe-mode'),
+      ...(['system', 'en', 'tr'] as const).flatMap((l) => cmd(`language.${l}`)), ...cmd('theme.editor'), ...cmd('plugins.open'), ...cmd('window.safe-mode'), ...ZOOM_COMMANDS.flatMap(({ id }) => cmd(id)),
       ...themeStore.themes().map((x) => ({ id: `theme-${x.id}`, label: t('palette-theme', { name: themeName(x) }), run: () => themeStore.choose(x.id), group: 'appearance' as const, icon: 'sun' as const })),
       ...agents.map((a) => ({ id: `agent-${a.id}`, label: t('palette-open-agent', { name: a.name }), run: () => open(a.id), group: 'agents' as const, agent: { accent: a.accent, kind: a.kind || a.name } })),
       // Close agent: opens that agent and asks for the confirm there; nothing is closed from the palette itself.
