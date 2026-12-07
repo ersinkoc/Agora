@@ -10,7 +10,7 @@ import { ListRow, SegmentedControl } from '../components/kit';
 import { needsAttention } from '../model';
 import { askKind } from '../components/ApprovalRequest';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
-import type { GroupBy } from '../net/fleet';
+import { agentKindOf, type GroupBy } from '../net/fleet';
 import { FleetConsole } from '../components/FleetConsole';
 import type { PanelState } from '../layout/panels';
 import { settingsPlace } from './places/settings';
@@ -121,7 +121,7 @@ function ChatSecond({ state, nav }: PlaceProps) {
     <SideTitle labelKey="ide-tab-messages" />
     <div className="shell-list">
       <ListRow current={!focus} onClick={() => pick(undefined)} leading={<Icon name="chat" className="size-4 text-muted" />} label={t('team-chat-for-all')} meta={<span className="shell-meta">{state.messages.length}</span>} />
-      {agents.map((a) => <ListRow key={a.id} current={focus === a.id} onClick={() => pick(a.id)} leading={<AgentAvatar accent={a.accent} kind={a.kind ?? ''} size="s" />}
+      {agents.map((a) => <ListRow key={a.id} current={focus === a.id} onClick={() => pick(a.id)} leading={<AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" />}
         label={<span className="shell-two"><b>{a.name}</b><span>{a.machine}{a.project ? ` · ${a.project}` : ''}</span></span>}
         meta={(a.unreadMessages ?? 0) > 0 ? <span className="shell-count shell-count--plain">{a.unreadMessages}</span> : undefined} />)}
     </div>

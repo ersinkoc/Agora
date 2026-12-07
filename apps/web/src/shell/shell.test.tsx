@@ -114,6 +114,20 @@ describe('the Board place', () => {
   });
 });
 
+describe('the Team chat place', () => {
+  it('draws each agent\'s avatar from its kind, also where only its name says it (t-3845: no "?")', () => {
+    const Second = PLACES.find((p) => p.id === 'chat')?.Second;
+    if (!Second) throw new Error('no Team chat place');
+    const fleet = demoAgents.map((a) => (a.id === 'a1' || a.id === 'a4' ? { ...a, unreadMessages: 1 } : a));
+    expect(fleet.find((a) => a.id === 'a1')?.kind).toBeUndefined();
+    const html = renderToStaticMarkup(<Second state={state({ fleet, messages: [] })} sources={{}} actions={{} as HostActions} nav={{ place: 'chat', go: () => {} }}
+      host={{ workspace: () => null, panel: () => null, agentList: () => null }} />);
+    expect(html).toContain('claude · amber');
+    expect(html).toContain('wrongstack · rose');
+    expect(html).not.toMatch(/kit-avatar[^>]*>\?</);
+  });
+});
+
 describe('the Home place', () => {
   it('shows the first request alone and leads to Needs you for the rest (ADR-0024 Amendment A)', () => {
     const Main = PLACES.find((p) => p.id === 'home')?.Main;
