@@ -3540,7 +3540,8 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   leader's receipts are kept in their own settings row (`task-transfer-leader.<project>.<task>`), under an id made from the grant's
   bound run and the leader's transfer id, each bound to the grant version it was made at: the same id under another version is
   `task.transfer_reused`. The leader's tool answer is as on a node's own board (`task_id`, `to`, `transfer_id`, `from_claim_revision`,
-  `claim_revision`, `replayed`, and the checkpoint with the probe's check on a move). The hub's `TeamChanged` that sets a shared grant
+  `claim_revision`, `replayed`, and on a move the checkpoint it moved at, without the probe's check: the hand-on goes on only after
+  the target's look found the checkpoint reachable). The hub's `TeamChanged` that sets a shared grant
   names the person whose device signed it (`actor_person_id`, the owner's window only), and the hub keeps that person with the grant
   in the stored board: the owner a leader's hand-on acts for. A grant set before has none, and a leader's hand-on under it is refused
   until the owner renews it.

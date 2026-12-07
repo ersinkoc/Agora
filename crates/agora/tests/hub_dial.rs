@@ -9072,3 +9072,454 @@ fn a_leader_on_one_machine_gives_a_shared_task_to_an_agent_on_another_through_th
     drop(desk);
     drop(node);
 }
+
+/// ADR-0156 slice 3 (t-3205 S12): a leader on one machine hands a task held on a second machine on to an agent of a third, at the
+/// holder's checkpoint, through the hub, with real nodes on all three. The owner names the leader and grants it `move_on_quota` with a
+/// device the hub knows and every machine trusts. The holder (desk) claims the task and records a checkpoint every checkout holds. The
+/// leader's machine (laptop) lists `task_transfer` once it keeps the grant. The hub refuses an agent it does not see running before
+/// anything is sent; the holder's machine, whose policy keeps leaders to their own machine, refuses the hub's probe itself, and the task
+/// stays; the target's machine (far, `team.leader_give = other_machines`) checks the hand-on, looks for the checkpoint and claims the
+/// task. The card's last hand-on names the leader and the owner it acted for, and the same call again is replayed.
+#[test]
+fn a_leader_hands_a_task_held_on_one_machine_on_to_an_agent_of_a_third_through_the_hub() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    use agora_node::control::Client;
+    use agora_node::uplink_client::MeshOut;
+    use agora_protocol::frame::kinds;
+    use agora_protocol::frame::{Frame, STREAM_COMMANDS, STREAM_EVENTS};
+    use agora_protocol::v1::{self, command_request::Command as Cmd};
+    use prost::Message;
+    use serde_json::{json, Value};
+    let fake = fake_agent_bin::path_buf();
+    let mut hub = hubside("laptop");
+    // This hub writes shared teams, keeps checkpoints and carries leaders' hand-ons, as the real one does (`HUB_CAPABILITIES`).
+    Arc::get_mut(&mut hub.state)
+        .expect("not shared yet")
+        .support
+        .capabilities
+        .extend([
+            agora_protocol::handshake::TEAM_V1.to_string(),
+            agora_protocol::handshake::TEAM_LEADER_GIVE_V1.to_string(),
+            agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1.to_string(),
+            agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1.to_string(),
+            agora_protocol::handshake::TASK_CHECKPOINT_SHARED_V1.to_string(),
+            agora_protocol::handshake::TASK_TRANSFER_TARGET_V1.to_string(),
+            agora_protocol::handshake::BOARD_HISTORY_V1.to_string(),
+        ]);
+    let addr = hub.listen("127.0.0.1:0");
+    let dir = tmp("hand-on-e2e");
+    let desk_dir = tmp("hand-on-e2e-desk");
+    let far_dir = tmp("hand-on-e2e-far");
+    let repo = dir.join("myproject");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "x").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let head = String::from_utf8(
+        std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&repo)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_string();
+    let clone = |d: &Path| {
+        let into = d.join("myproject");
+        std::fs::create_dir_all(d).unwrap();
+        git(
+            d,
+            &[
+                "clone",
+                "-q",
+                repo.to_str().unwrap(),
+                into.to_str().unwrap(),
+            ],
+        );
+        into
+    };
+    let (desk_repo, far_repo) = (clone(&desk_dir), clone(&far_dir));
+    // The owner's device: registered on the hub as the owner's, and trusted on every machine by hand (so as the owner's).
+    let (device, _) = agora_tui::device::Device::generate().unwrap();
+    {
+        let at = server::now_ms();
+        let name = "Browser".to_string();
+        let message =
+            agora_hub::devices::register_message(&device.id, &name, &device.public_key(), at);
+        agora_hub::devices::Devices::new(hub.state.hub.store())
+            .register(
+                "owner",
+                &v1::DeviceRegister {
+                    device_id: device.id.clone(),
+                    name,
+                    public_key: device.public_key(),
+                    signed_at_ms: at,
+                    signature: device.sign(&message).unwrap(),
+                },
+                at,
+            )
+            .unwrap();
+    }
+    let node_dirs = |d: &Path| {
+        let (data, manifests) = (d.join("data"), d.join("manifests"));
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&manifests).unwrap();
+        agora_node::approvals::trust_device(
+            &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+            &device.id,
+            &device.public_key_hex(),
+        )
+        .unwrap();
+        std::fs::write(
+            manifests.join("acp-fake.toml"),
+            format!(
+                "kind = \"acp-fake\"\ndisplay_name = \"Fake ACP\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"acp-bridge\", \"--\", {:?}, \"--acp\", \"--relay-session\"]\n",
+                env!("CARGO_BIN_EXE_agora"),
+                fake.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        (data, manifests)
+    };
+    let config = |name: &str, d: &Path, project: PathBuf| {
+        let (data, manifests) = node_dirs(d);
+        agora_node::daemon::NodeConfig {
+            resume_all: false,
+            node_id: name.into(),
+            socket: d.join("c.sock"),
+            data_dir: data,
+            worktree_root: d.join("wt"),
+            manifests_dir: manifests,
+            projects: vec![project],
+            limits: Default::default(),
+        }
+    };
+    let cfg = config("laptop", &dir, repo.clone());
+    let desk_cfg = config("desk", &desk_dir, desk_repo);
+    let far_cfg = config("far", &far_dir, far_repo);
+    // Only the target's machine takes hand-ons from leaders of other machines; the holder's keeps the default (`same_machine`).
+    std::fs::write(
+        far_cfg.data_dir.join(agora_node::daemon::POLICY_FILE),
+        "team.leader_give = other_machines\n",
+    )
+    .unwrap();
+    let node = agora_node::daemon::Node::start(&cfg).unwrap();
+    let desk = agora_node::daemon::Node::start(&desk_cfg).unwrap();
+    let far = agora_node::daemon::Node::start(&far_cfg).unwrap();
+    let mut uplinks = Vec::new();
+    for (n, c, name) in [
+        (&node, &cfg, "laptop"),
+        (&desk, &desk_cfg, "desk"),
+        (&far, &far_cfg, "far"),
+    ] {
+        let out = MeshOut::new();
+        n.mesh.set_remote(out.clone());
+        let mut link = hub.link(addr);
+        if name != "laptop" {
+            (link.cert_pem, link.key_pem) = hub.enroll(name);
+        }
+        link.commands = Some(c.socket.clone());
+        link.mesh_out = Some(out);
+        link.mesh = Some(Arc::clone(&n.mesh));
+        uplinks.push(spawn(Arc::clone(&n.events), link).unwrap());
+    }
+    let start = |socket: &Path| {
+        let mut local = Client::connect(socket).unwrap();
+        let started = local
+            .call(Cmd::AgentStart(v1::AgentStart {
+                kind: "acp-fake".into(),
+                ..Default::default()
+            }))
+            .unwrap()
+            .unwrap();
+        let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+            panic!("not started");
+        };
+        s.agent_id
+    };
+    let lead = start(&cfg.socket);
+    let holder = start(&desk_cfg.socket);
+    let other = start(&desk_cfg.socket);
+    let target = start(&far_cfg.socket);
+    let (lead_key, holder_key, other_key, target_key) = (
+        format!("laptop/{lead}"),
+        format!("desk/{holder}"),
+        format!("desk/{other}"),
+        format!("far/{target}"),
+    );
+    wait("every agent reaches the hub with its project", || {
+        let view = hub.state.hub.view().0;
+        [&lead_key, &holder_key, &other_key, &target_key]
+            .iter()
+            .all(|k| {
+                view.agents
+                    .get(k.as_str())
+                    .is_some_and(|a| !a.project_id.is_empty())
+            })
+    });
+    let project = hub.state.hub.view().0.agents[&lead_key].project_id.clone();
+    wait("the hub sees the project on the three machines", || {
+        agora_hub::board::nodes_with(&hub.state.hub.view().0, &project)
+            == ["desk".to_string(), "far".to_string(), "laptop".to_string()]
+    });
+    wait(
+        "the machines agreed on what a leader's hand-on needs",
+        || {
+            let r = hub.state.hub.router();
+            let with = |word: &str| r.nodes_with(word);
+            with(agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
+                .iter()
+                .any(|n| n == "laptop")
+                && with(agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1)
+                    .iter()
+                    .any(|n| n == "far")
+                && with(agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_TARGET_V1)
+                    .iter()
+                    .any(|n| n == "desk")
+        },
+    );
+    // Each agent's mesh, through the fake agent's relay (ADR-0158: only the agent's own tree speaks on its socket).
+    let mesh_of = |n: &agora_node::daemon::Node, agent: &str| {
+        let mut conn = adapter_relay(&n.mesh.socket_path(&AgentId::new(agent)));
+        mcp(
+            &mut conn,
+            1,
+            "initialize",
+            json!({"protocolVersion": "2025-03-26"}),
+        );
+        conn
+    };
+    let mut leader = mesh_of(&node, &lead);
+    let mut holding = mesh_of(&desk, &holder);
+    let id = std::cell::Cell::new(1u64);
+    let next = || {
+        id.set(id.get() + 1);
+        id.get()
+    };
+    let tool = |conn: &mut agora_platform::LocalStream, name: &str, args: Value| -> Value {
+        let r = mcp(
+            conn,
+            next(),
+            "tools/call",
+            json!({"name": name, "arguments": args}),
+        );
+        serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    let created = tool(&mut leader, "task_create", json!({"title": "Hand me on"}));
+    let task = created["task_id"].as_str().unwrap().to_string();
+    let task_key = format!("{project}/{task}");
+    wait("the task is on the hub's board", || {
+        hub.state.hub.view().0.tasks.contains_key(&task_key)
+    });
+    // The holder on the desk claims it and records where the work stands: a commit every checkout of the project holds.
+    let claimed = tool(&mut holding, "task_claim", json!({"task_id": task}));
+    assert!(claimed.get("error").is_none(), "{claimed}");
+    wait("the desk's agent holds the task", || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .tasks
+            .get(&task_key)
+            .is_some_and(|t| t.owner == holder_key)
+    });
+    let pointed = tool(
+        &mut holding,
+        "task_checkpoint",
+        json!({"task_id": task, "summary": "Half done.", "commits": [head], "branch": "main"}),
+    );
+    // Answered once the hub's board stored it.
+    assert!(pointed.get("error").is_none(), "{pointed}");
+
+    // The owner makes the laptop's agent the leader, bound to its run, and grants it `move_on_quota`.
+    let run = node
+        .supervisor
+        .lock()
+        .unwrap()
+        .list()
+        .into_iter()
+        .find(|a| a.id.as_str() == lead)
+        .and_then(|a| a.run_id)
+        .expect("the leader's run");
+    let mut window = hub.client(addr);
+    let f = |stream_id, kind, payload| Frame {
+        stream_id,
+        kind,
+        seq: None,
+        payload,
+    };
+    hub.rt
+        .block_on(window.send(&f(
+            STREAM_EVENTS,
+            kinds::SUBSCRIBE,
+            v1::Subscribe::default().encode_to_vec(),
+        )))
+        .unwrap();
+    let mut sent = 0;
+    let mut call = |cmd: Cmd| -> v1::CommandResponse {
+        sent += 1;
+        let request = v1::CommandRequest {
+            request_id: format!("hand-on-{sent}"),
+            target_node: String::new(),
+            command: Some(cmd),
+            ..Default::default()
+        };
+        hub.rt.block_on(async {
+            window
+                .send(&f(STREAM_COMMANDS, 0, request.encode_to_vec()))
+                .await
+                .unwrap();
+            loop {
+                let frame = tokio::time::timeout(Duration::from_secs(20), window.recv())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                if (frame.stream_id, frame.kind) == (STREAM_COMMANDS, 1) {
+                    let r = v1::CommandResponse::decode(frame.payload.as_slice()).unwrap();
+                    if r.request_id == request.request_id {
+                        return r;
+                    }
+                }
+            }
+        })
+    };
+    let team_version = |r: &v1::CommandResponse| match &r.result {
+        Some(v1::command_response::Result::Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::Team(t)),
+        })) => t.team_version,
+        other => panic!("{other:?}"),
+    };
+    let identity = v1::TeamAgentIdentity {
+        node_id: "laptop".into(),
+        agent_id: lead.clone(),
+        first_run_id: run.to_vec(),
+    };
+    let named = call(Cmd::TeamRoleSet(v1::TeamRoleSet {
+        project_id: project.clone(),
+        expected_team_version: 0,
+        agent: Some(identity.clone()),
+        expected_run_id: run.to_vec(),
+        change: Some(v1::team_role_set::Change::Role(v1::TeamRole::Leader as i32)),
+    }));
+    assert_eq!(team_version(&named), 1);
+    let now = server::now_ms();
+    let mut grant = v1::TeamGrant {
+        project_id: project.clone(),
+        leader: Some(identity),
+        bound_run_id: run.to_vec(),
+        team_version: 2,
+        actions: vec!["move_on_quota".into()],
+        include_skip_permissions: false,
+        issued_at_ms: now,
+        expires_at_ms: now + agora_protocol::team_grant::DEFAULT_GRANT_MS,
+        nonce: "0123456789abcdef0123456789abcdef".into(),
+        signer_device_id: device.id.clone(),
+        signature: Vec::new(),
+    };
+    grant.signature = device
+        .sign(&agora_protocol::team_grant::message_of(&grant))
+        .unwrap();
+    let granted = call(Cmd::TeamGrantSet(v1::TeamGrantSet {
+        project_id: project.clone(),
+        expected_team_version: 1,
+        change: Some(v1::team_grant_set::Change::Grant(grant)),
+    }));
+    assert_eq!(team_version(&granted), 2);
+
+    // The laptop keeps the hub's statement with the grant and lists `task_transfer` to its leader.
+    wait("the leader is offered task_transfer", || {
+        let list = mcp(&mut leader, next(), "tools/list", json!({}));
+        list["tools"]
+            .as_array()
+            .is_some_and(|t| t.iter().any(|t| t["name"] == "task_transfer"))
+    });
+    let mut hand_on = |args: Value| tool(&mut leader, "task_transfer", args);
+    // An agent the hub does not see running: the hub's own refusal, before the rates and with nothing sent.
+    let unknown = hand_on(json!({"task_id": task, "to": "far/nobody"}));
+    assert_eq!(
+        unknown["error"]["code"], "mesh.recipient_unknown",
+        "{unknown}"
+    );
+    // Another agent of the holder's machine, whose policy takes no leader of another machine: that machine refuses the hub's probe
+    // itself, before it looks in its checkout, and nothing moves.
+    let refused = hand_on(json!({"task_id": task, "to": other_key}));
+    assert_eq!(refused["error"]["code"], "team.grant_refused", "{refused}");
+    assert_eq!(refused["error"]["params"]["reason"], "policy", "{refused}");
+    assert_eq!(hub.state.hub.view().0.tasks[&task_key].owner, holder_key);
+    // The agent on the far machine: probed, dispatched and claimed there (one hand-on a second per leader at the hub).
+    std::thread::sleep(Duration::from_millis(1100));
+    let moved = hand_on(json!({"task_id": task, "to": target_key}));
+    assert!(moved.get("error").is_none(), "{moved}");
+    assert_eq!(moved["replayed"], false, "{moved}");
+    assert_eq!(moved["to"], target_key.as_str(), "{moved}");
+    // The checkpoint it moved at: the holder's, at the claim it replaced.
+    assert_eq!(
+        (
+            &moved["checkpoint"]["holder_agent_id"],
+            &moved["checkpoint"]["claim_revision"]
+        ),
+        (&json!(holder_key), &moved["from_claim_revision"]),
+        "{moved}"
+    );
+    wait("the far machine's agent holds the task", || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .tasks
+            .get(&task_key)
+            .is_some_and(|t| t.owner == target_key)
+    });
+    // The hub's line names the leader and the owner it acted for, from the holder to the target, as the owner's window reads it.
+    let read = call(Cmd::TaskRead(v1::TaskRead {
+        project_id: project.clone(),
+        task_id: task.clone(),
+    }));
+    let Some(v1::command_response::Result::Ok(v1::CommandOk {
+        result: Some(v1::command_ok::Result::TaskRead(read)),
+    })) = read.result
+    else {
+        panic!("{read:?}")
+    };
+    let line = read
+        .history
+        .iter()
+        .rev()
+        .find(|e| e.kind() == v1::TaskHistoryKind::Transferred)
+        .expect("the hand-on's line");
+    assert_eq!(
+        (
+            line.text.as_str(),
+            line.actor_user_id.as_str(),
+            line.actor_agent_id.as_str(),
+            line.assignee_agent_id.as_str()
+        ),
+        (
+            format!("leader:{lead_key}").as_str(),
+            "owner",
+            holder_key.as_str(),
+            target_key.as_str()
+        )
+    );
+    // The same hand-on again, by its id and the claim it moved from: its first result, replayed.
+    std::thread::sleep(Duration::from_millis(1100));
+    let again = hand_on(json!({
+        "task_id": task,
+        "to": target_key,
+        "transfer_id": moved["transfer_id"],
+        "claim_revision": moved["from_claim_revision"],
+    }));
+    assert_eq!(again["replayed"], true, "{again}");
+    assert_eq!(again["claim_revision"], moved["claim_revision"], "{again}");
+    assert_eq!(hub.state.hub.view().0.tasks[&task_key].owner, target_key);
+    drop(uplinks);
+    drop(far);
+    drop(desk);
+    drop(node);
+}
