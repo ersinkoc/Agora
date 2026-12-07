@@ -562,6 +562,9 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             message_id: link.message_id.to_string(),
             reply_to: link.reply_to.to_string(),
             reply_to_node: link.reply_to_node.to_string(),
+            // t-3741: set only by the hub, for a person's post.
+            from_person: String::new(),
+            from_person_name: String::new(),
         });
         self.queue(PostJob {
             from_agent: from_agent.to_string(),

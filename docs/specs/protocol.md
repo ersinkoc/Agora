@@ -2896,6 +2896,43 @@ The hub lists `agent.activity.v1` in its `Welcome` so a window knows a missing l
 not know the kind ignores it (section 3's node session, `live.ts`), so no other capability is needed. Fixtures:
 `schema/fixtures/agent-activity/` (`crates/agora-protocol/tests/agent_activity.rs`).
 
+### A person's Team chat message (t-3741)
+
+A signed-in person writes in a project's Team chat from a window, to everyone in it or to one agent
+([supplement](../reviews/2026-12-07-team-chat-composer-schema-supplement.md)). All additions; nothing published changed, and there is
+no new error code or signing domain.
+
+- **The command.** `CommandRequest.team_chat_post` (202, `TeamChatPost`: `project_id` 1, `to_agent_id` 2, `body` 3), window to hub
+  only, never forwarded to a node as itself. An empty `to_agent_id` is every running agent of the project that the person may see and
+  give a task to; else one agent by its hub-wide id, running in that project. `body` is UTF-8, 1 to 4096 bytes after trimming, no NUL.
+  The sender is the session's person, never a field of the request. The answer is `CommandOk.team_chat_posted` (93, `TeamChatPosted`:
+  `message_id` 1, `delivered_to` 2, the agents it was handed to; agents whose node is offline or did not agree the capability are not
+  counted and get nothing). The request's `idempotency_key` makes a retry exact: the hub keeps the person and the key beside the
+  message's id in its own store, never in the event, so a retry answers the first outcome and sends nothing again, also after a restart.
+- **Who may write.** The owner, any project. A member, a project they hold a grant for on at least one machine (ADR-0049 Amendment B),
+  and each recipient must pass the `TaskDispatch` check (an agent they can see and give a task to): a direct message to any other agent
+  is `mesh.recipient_unknown`, and a channel post goes only to the agents that pass. A viewer is refused with `auth.forbidden`
+  (`action` = `team_chat_post`) and audited. Other refusals reuse codes: `mesh.body_too_large` (`limit` 4096), `mesh.recipient_unknown`
+  (`to`), `node.offline` (a direct message whose agent's node is offline), `rate.limited` (`limit` 20 posts a person a minute). A
+  channel post with no reachable agent is still recorded, with `delivered_to` 0. Each post and each refusal writes one audit row (the
+  person, the project, the recipient or "everyone", `delivered_to` and the body's length; never the body).
+- **The record.** `Event.person_message_posted` (128, `PersonMessagePosted`: `message_id` 1 `p-<n>` from the hub's own stored counter,
+  apart from the board notices', never reused after a restore; `project_id` 2; `person_id` 3; `person_name` 4, the display name when it
+  was written; `to_agent_id` 5, empty for everyone; `body` 6; `delivered_to` 7), hub only, scoped as the project's other events, so
+  every window entitled to the project shows it, also one opened later. A node never writes it.
+- **The delivery.** The hub hands the message to each recipient's node as a `MeshPost` with `origin` `hub`, `from_agent` empty and
+  `from_person` (9) `person:<person_id>` with `from_person_name` (10), at most 64 bytes, no control characters, no '/', for showing only.
+  A channel post's `body` carries the channel's prefix (`[#login-fix] …`, as an agent's channel copies do); a direct one has none;
+  `reply_to` is empty. A node takes a person post only on a hub link that agreed the capability, with `origin` `hub`, `from_agent`
+  empty, `from_person` `person:` and an id with no '/', ':' or control character, and the name within its bounds; it refuses everything
+  else. It puts the post in the agent's inbox as a `message` (unread, it wakes `inbox_wait`) whose provenance kind is `person`
+  ([mesh-tools.md](mesh-tools.md)), and writes no `MessagePosted` for it. A node's own agent ids never contain ':', so no agent can
+  pass for a person.
+- **Capability `team_chat.post.v1`** (`handshake::TEAM_CHAT_POST_V1`), on both links: a node offers it and the hub hands person posts
+  only to the nodes whose link agreed it (an older node never sees the fields); the hub lists it in its `Welcome` to windows, and a
+  window shows the composer only then. Named in the schema step; no node or hub offers it until the build steps (node, hub, window).
+- Fixtures: `schema/fixtures/team-chat/` (`crates/agora-protocol/tests/team_chat.rs`).
+
 ### Project GitHub tracking (ADR-0141)
 
 `GitHubStateReported` is a node fact scoped to a project of that node. Each list has at most

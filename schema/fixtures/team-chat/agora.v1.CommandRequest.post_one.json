@@ -1,0 +1,9 @@
+{
+  "requestId": "team-chat-2",
+  "idempotencyKey": "k-team-chat-2",
+  "teamChatPost": {
+    "projectId": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    "toAgentId": "laptop/agent-3",
+    "body": "Run the tests before you push."
+  }
+}

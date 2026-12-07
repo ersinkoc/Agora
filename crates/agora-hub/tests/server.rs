@@ -1247,6 +1247,9 @@ fn mesh_post_answering(id: &str, to: &str, origin: &str, reply_to: &str) -> Fram
             message_id: "m-3".into(),
             reply_to: reply_to.into(),
             reply_to_node: "n2".into(),
+            // t-3741: a node that writes a person as its sender; the hub never passes it on.
+            from_person: "person:owner".into(),
+            from_person_name: "Owner".into(),
         })),
     };
     f(STREAM_COMMANDS, 0, req.encode_to_vec())
@@ -1288,6 +1291,11 @@ async fn a_nodes_mesh_post_is_routed_with_the_origin_the_hub_saw_and_nothing_els
     assert_eq!(
         (p.to.as_str(), p.origin.as_str(), p.from_agent.as_str()),
         ("b1", "n1", "a1")
+    );
+    // t-3741: a node cannot speak for a person; only the hub's own Team chat post names one.
+    assert_eq!(
+        (p.from_person.as_str(), p.from_person_name.as_str()),
+        ("", "")
     );
     assert_eq!(
         p.refs,

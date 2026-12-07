@@ -686,6 +686,8 @@ impl Scope {
             | Body::TaskHistoryRecorded(_)
             // ADR-0156 slice 3 (t-3205 schema step): the owner's until the hub board's build step (S8) decides scoped windows.
             | Body::TaskCheckpointChanged(_)
+            // t-3741 (schema step): the owner's until the hub step scopes it as the project's other events.
+            | Body::PersonMessagePosted(_)
             // ADR-0130: the owner's notices for now (a member's read with its access checked per page is a later step).
             | Body::ProjectNoticesChanged(_)
             | Body::GithubStateReported(_)

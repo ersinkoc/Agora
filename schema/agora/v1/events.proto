@@ -121,6 +121,7 @@ message Event {
     QuotaRouteObserved quota_route_observed = 126;
     // ADR-0156 slice 3 (t-3205), capability `task.transfer.v1`: a shared-board task's checkpoint written or cleared, by the hub.
     TaskCheckpointChanged task_checkpoint_changed = 127;
+    PersonMessagePosted person_message_posted = 128; // t-3741, hub only.
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -967,4 +968,16 @@ message TaskHistoryRecorded {
   string project_id = 1;
   string task_id = 2;
   TaskHistoryEntry entry = 3;
+}
+
+// t-3741: what a person wrote in a project's Team chat, recorded by the hub so every window entitled to the project shows it, also
+// one opened later. A node never writes it.
+message PersonMessagePosted {
+  string message_id = 1;      // `p-<n>`: the hub's own stored counter, apart from the board notices', never reused after a restore.
+  string project_id = 2;
+  string person_id = 3;       // The hub's id for the person (ADR-0049).
+  string person_name = 4;     // Their display name when it was written.
+  string to_agent_id = 5;     // Empty: everyone in the project.
+  string body = 6;
+  uint32 delivered_to = 7;
 }

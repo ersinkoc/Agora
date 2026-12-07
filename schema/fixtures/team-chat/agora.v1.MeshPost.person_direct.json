@@ -1,0 +1,7 @@
+{
+  "to": "agent-3",
+  "body": "Run the tests before you push.",
+  "origin": "hub",
+  "fromPerson": "person:person-2",
+  "fromPersonName": "Deniz"
+}

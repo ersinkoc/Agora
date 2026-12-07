@@ -1,0 +1,13 @@
+{
+  "producerId": "hub",
+  "seq": "41",
+  "atMs": "1796500000000",
+  "personMessagePosted": {
+    "messageId": "p-12",
+    "projectId": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    "personId": "person-2",
+    "personName": "Deniz",
+    "body": "Please keep the login fix small; I review it at five.",
+    "deliveredTo": 3
+  }
+}

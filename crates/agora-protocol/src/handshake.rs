@@ -67,6 +67,9 @@ pub const MESH_UNREAD_V1: &str = "mesh.unread.v1";
 /// ADR-0161: the node sends `AgentActivity` frames (an agent's one-line activity, kind `AGENT_ACTIVITY` on the events stream, memory
 /// only) only on a link that negotiated this; the hub keeps the last line in `AgentSnapshot.activity` and lists it to windows.
 pub const AGENT_ACTIVITY_V1: &str = "agent.activity.v1";
+/// t-3741: a person's Team chat message. The hub hands a `MeshPost` with `from_person` only to a node whose link negotiated this, and
+/// lists it in its `Welcome` to windows, which show the Team chat composer only then (`TeamChatPost`, `PersonMessagePosted`).
+pub const TEAM_CHAT_POST_V1: &str = "team_chat.post.v1";
 /// ADR-0122: shared skills and MCP servers (`ShareItemPublish`, `ShareItemList`, `ShareItemRemove`, `ShareItemGet`). Named in the
 /// schema step; no node or hub offers it until the build steps.
 pub const SHARE_ITEMS: &str = "share.items";
@@ -170,6 +173,7 @@ pub const NAMED: &[&str] = &[
     MESH_SPAWN_REMOTE,
     MESH_UNREAD_V1,
     AGENT_ACTIVITY_V1,
+    TEAM_CHAT_POST_V1,
     SHARE_ITEMS,
     SHARE_ITEMS_NOT_GIVEN,
     KINDS_FOUND_OUTSIDE,

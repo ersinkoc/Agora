@@ -678,6 +678,16 @@ The node keeps the entry and receipt through the 24-hour delivery deadline. Expi
 startup or when the next notice arrives. This does not send terminal input, start a turn, or grant access; it is one of the unread
 messages an idle agent may be told about (ADR-0147), like any other.
 
+### A person's message from a window (t-3741)
+
+A person may write in a project's Team chat from a window, to everyone in it or to one agent (`team_chat.post.v1`,
+[protocol.md](protocol.md), "A person's Team chat message"). The node puts it in the agent's inbox as an item of kind `message`, so it
+counts as unread and wakes `inbox_wait` like any message. Only its `provenance` differs: `kind` is `person`, `agent` is
+`person:<person_id>` (the hub's id for the person, a form no agent id can take), `node` is `hub` and `name` is the person's display
+name, for showing only. A channel post's body starts with the channel's prefix (`[#login-fix] …`); a direct one has none; `reply_to` is
+empty. It is information, like every mesh message: no approval, lease, task or grant follows from it. The agent can answer on the
+project channel; a direct answer to a person is a later step. Named in the schema step; a node delivers it from its build step.
+
 ## A terminal agent reports its own state (ADR-0118)
 
 A terminal agent whose kind has `[hooks]` (`docs/specs/agent-manifest.md`) is given two variables at each launch, unless the node's

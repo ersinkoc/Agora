@@ -168,6 +168,9 @@ pub(super) fn post_for_node(
             message_id: post.message_id.clone(),
             reply_to: post.reply_to.clone(),
             reply_to_node: post.reply_to_node.clone(),
+            // t-3741: a node cannot speak for a person: only the hub's own Team chat post sets these, never one it passes on.
+            from_person: String::new(),
+            from_person_name: String::new(),
         })),
     };
     let reply = match hub.router().send(target, forwarded) {

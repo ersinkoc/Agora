@@ -489,6 +489,7 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::TaskTransfer(_) => "task.transfer",
         Cmd::TaskCheckpointProbe(_) => "task.checkpoint_probe",
         Cmd::TeamStatement(_) => "team.statement",
+        Cmd::TeamChatPost(_) => "team_chat.post",
         Cmd::QuotaGroupSet(_) => "quota.group_set",
         Cmd::QuotaGroupClear(_) => "quota.group_clear",
         Cmd::ProjectQuotaSettingsSet(_) => "quota.project_settings_set",

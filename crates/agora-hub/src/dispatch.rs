@@ -247,6 +247,11 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         Some(C::TeamStatement(_)) => {
             Route::CapabilityMissing(agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
         }
+        // t-3741 (schema step): a person's Team chat post is the hub's to handle, window -> hub only, and never forwarded to a node as
+        // itself (the hub hands it on as `MeshPost.from_person` in its build step). Until then the hub does not offer it.
+        Some(C::TeamChatPost(_)) => {
+            Route::CapabilityMissing(agora_protocol::handshake::TEAM_CHAT_POST_V1)
+        }
         Some(C::BoardEdit(_) | C::TaskRead(_) | C::TaskTakeBack(_)) if names_a_node => {
             Route::TargetNotAllowed
         }
@@ -909,6 +914,33 @@ mod tests {
                         route(&who(role), None, &req),
                         Route::Forbidden { .. }
                     ));
+                }
+            }
+        }
+    }
+
+    /// t-3741 (schema step): a person's Team chat post is never forwarded to a node as itself, whatever the role or the machine named;
+    /// the owner's is refused as a capability this hub does not offer yet.
+    #[test]
+    fn a_team_chat_post_is_never_forwarded() {
+        for target_node in ["", "laptop"] {
+            let req = CommandRequest {
+                target_node: target_node.into(),
+                command: Some(C::TeamChatPost(v1::TeamChatPost {
+                    project_id: "p".into(),
+                    to_agent_id: "laptop/agent-1".into(),
+                    body: "hello".into(),
+                })),
+                ..Default::default()
+            };
+            for role in [Role::Owner, Role::Member, Role::Viewer] {
+                let routed = route(&who(role), None, &req);
+                assert_ne!(routed, Route::Forward, "{role:?} {target_node:?}");
+                if role == Role::Owner && target_node.is_empty() {
+                    assert_eq!(
+                        routed,
+                        Route::CapabilityMissing(agora_protocol::handshake::TEAM_CHAT_POST_V1)
+                    );
                 }
             }
         }

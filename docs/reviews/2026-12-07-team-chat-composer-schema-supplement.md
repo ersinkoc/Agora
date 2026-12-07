@@ -212,3 +212,9 @@ Its answers to the questions:
 
 Recheck: OK (agora-ac, 2026-12-07), with the sentence on `person:` ids added to section 3. Ready for the schema queue after
 ADR-0086 E and ADR-0117 S4. Schema OK goes through agent-191 and the maintainer's yes, which was given on 2026-12-07.
+
+## Schema step
+
+agent-197, 2026-12-07: the protos, the capability (in hubcli's `RESERVED_ON_BOTH_SIDES` until the node and hub steps offer it), the
+fixtures in `schema/fixtures/team-chat/` (`crates/agora-protocol/tests/team_chat.rs`) and the golden ones, protocol.md, mesh-tools.md,
+T123 and the window's audit words, all as written above. Build next: node, hub, window (section 7).

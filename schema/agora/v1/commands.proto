@@ -247,6 +247,9 @@ message CommandRequest {
     // restatement (`full`) of a shared project's team at each Welcome that agreed the capability, then each change; sent only to nodes
     // with an agent or checkout in that project. Answered with `empty`.
     TeamChanged team_statement = 201;
+    // t-3741 (capability team_chat.post.v1), window -> hub only, never forwarded to a node as itself: the signed-in person writes
+    // in a project's Team chat, to everyone in it or to one agent.
+    TeamChatPost team_chat_post = 202;
   }
 }
 
@@ -369,6 +372,7 @@ message CommandOk {
     QuotaGroups quota_groups = 90; // ADR-0156 slice 2.
     TaskTransferResult task_transfer = 91; // ADR-0156 slice 3.
     TaskCheckpointCheck task_checkpoint_check = 92; // ADR-0156 slice 3.
+    TeamChatPosted team_chat_posted = 93; // t-3741.
   }
 }
 
@@ -735,6 +739,11 @@ message MeshPost {
   // drops it otherwise; it never grants anything. The hub refuses either longer than 64 bytes and never writes them.
   string reply_to = 7;
   string reply_to_node = 8;
+  // t-3741: the person who wrote this from a window: `person:<person_id>`, the hub's stable id in a form no agent id can take. Set
+  // only by the hub, with `origin` "hub" and `from_agent` empty.
+  string from_person = 9;
+  // t-3741: their display name, for showing only: at most 64 bytes, no control characters, no '/'. Never an address.
+  string from_person_name = 10;
 }
 
 // ADR-0039. `tool` is one of task_list, task_create, task_claim, task_complete, lease_acquire, lease_release, handoff.
@@ -2111,4 +2120,27 @@ message TaskCheckpointProbe {
   string project_id = 1;
   TaskCheckpoint checkpoint = 2;
   string agent_id = 3; // an agent of this node, by its node-local id.
+}
+
+// t-3741: a person's Team chat message. The hub answers `CommandOk.team_chat_posted`. The person is the sender: the hub takes them
+// from the window's session, never from the request. Agents get it as information, never as an order (mesh messages are untrusted
+// data, docs/security/threat-model.md). A retry with the request's `idempotency_key` answers the first outcome and sends nothing again:
+// the hub keeps the person and the key beside the message's id in its own store, never in the event.
+message TeamChatPost {
+  // The project whose Team chat this is (`AgentSnapshot.project_id`'s value).
+  string project_id = 1;
+  // Empty: every running agent of the project that the person may see and give a task to. Else one agent, as the window addresses it
+  // (`AgentSnapshot.agent_id`), which must be running in `project_id`.
+  string to_agent_id = 2;
+  // UTF-8, 1 to 4096 bytes after trimming, no NUL.
+  string body = 3;
+}
+
+// t-3741: the hub's answer to `TeamChatPost`.
+message TeamChatPosted {
+  // The hub's id for the message (`PersonMessagePosted.message_id`).
+  string message_id = 1;
+  // How many agents it was handed to: 0, 1, or the channel's count. Agents whose node is offline or did not agree the capability are
+  // not counted, and get nothing.
+  uint32 delivered_to = 2;
 }
