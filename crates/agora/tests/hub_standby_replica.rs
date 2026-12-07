@@ -585,8 +585,17 @@ fn the_standby_is_a_role_of_the_machine() {
     );
     wait("the copy catching up", Duration::from_secs(30), caught_up);
     assert!(running());
-    let (_, out) = isolated(&s, &["status"]);
-    assert!(out.contains("Standby copy: following the hub"), "{out}");
+    // The copy commits a batch before it writes the `acked` file `agora status` reads (standbyrun.rs `on_ack`), so a status read the
+    // moment the databases match can still say "nothing committed yet": wait for the line, as a person would see it within a moment.
+    let mut out = String::new();
+    wait(
+        "agora status saying the copy follows",
+        Duration::from_secs(15),
+        || {
+            out = isolated(&s, &["status"]).1;
+            out.contains("Standby copy: following the hub")
+        },
+    );
     assert!(out.contains("standby copy"), "the role is named: {out}");
 
     let (ok, out) = isolated(&s, &["down"]);
