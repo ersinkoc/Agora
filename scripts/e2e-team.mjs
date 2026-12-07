@@ -9,7 +9,8 @@
 //   offline and starts again; the Agora guide is shared and reaches a kind that takes shared skills; on a project of two machines,
 //   the window allows the hub's team leader, its machine keeps that permission, and the leader gives a task through the hub (t-2128).
 // - Each check prints `ok` or `FAIL`; a FAIL names the card that tracks it when one does. Exits 1 if any check failed.
-// Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist).
+// Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist). Runs under either frame
+// (AGORA_E2E_FRAME=shell or old, scripts/e2e-frame.mjs; unset is the app's default, the shell).
 // AGORA_SCREENSHOTS=<dir> also saves screenshots of the Team tab in both themes.
 import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -19,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { startStack } from './browser-harness.mjs';
+import { goPlace, shellShown } from './e2e-frame.mjs';
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -120,15 +122,21 @@ try {
   const elsewhere = startOn({ run }, proj); // laptop, another project
   console.log(`agents: A=desk/${a} C=desk/${c} D=desk/${d}, laptop/${elsewhere} in another project`);
 
-  // The window.
+  // The window. The projects' cards: the old frame's Projects tab, or (t-3703) the window shell's Board place with no project chosen.
   const projects = page.getByRole('tab', { name: /^(Projects|Projeler)$/ });
+  const showProjects = async () => {
+    if (!(await shellShown(page))) return projects.click();
+    await goPlace(page, 'Board');
+    const all = page.locator('aside.shell-side button').filter({ hasText: /^(All projects|Tüm projeler)/ });
+    if (await all.count()) await all.first().click();
+  };
   // The project's own board on desk: the window lists the project once per board, and this one names its writer.
   const boardButton = page.locator(`button[data-project-id="${pid}"]:visible`).filter({ hasNotText: /One machine|machines/ });
   const openTeam = async () => {
     await page.goto(`${origin}/#/`);
     for (let i = 0; i < 3 && (await page.getByRole('dialog').count()); i++) await page.keyboard.press('Escape');
     await sleep(1000);
-    if (!(await boardButton.first().isVisible())) await projects.click();
+    if (!(await boardButton.first().isVisible())) await showProjects();
     await boardButton.first().waitFor();
     await boardButton.first().click();
     await page.locator('[data-project-tab="team"]').click();
@@ -436,7 +444,7 @@ try {
   await page.reload();
   await sleep(1500);
   const plainButton = page.locator('button[data-project-id]:visible').filter({ hasText: /^proj/ }).first();
-  if (!(await plainButton.isVisible())) await projects.click();
+  if (!(await plainButton.isVisible())) await showProjects();
   await plainButton.waitFor();
   const plainPid = await plainButton.getAttribute('data-project-id');
   const lp = team('lead', plainPid, `laptop/${elsewhere}`);
@@ -446,7 +454,7 @@ try {
     await page.goto(`${origin}/#/`);
     await page.reload();
     await sleep(1500);
-    if (!(await plainButton.isVisible())) await projects.click();
+    if (!(await plainButton.isVisible())) await showProjects();
     // The team is on laptop's board: that board has the Team tab, and the hub's copy of the project has none (t-2981).
     const writerBoard = page.locator(`button[data-project-id="${plainPid}"]`).filter({ hasText: 'laptop' });
     if (!(await writerBoard.count())) return false;
@@ -498,7 +506,7 @@ try {
   await page.reload();
   await sleep(1500);
   const sharedButton = page.locator('button[data-project-id]:visible').filter({ hasText: /2 machines/ }).first();
-  if (!(await sharedButton.isVisible())) await projects.click();
+  if (!(await sharedButton.isVisible())) await showProjects();
   await sharedButton.waitFor();
   const sharedPid = await sharedButton.getAttribute('data-project-id');
   const sharedCli = team('role', sharedPid, `far/${farAgent}`, 'developer');
