@@ -170,15 +170,34 @@ export interface AgentV {
   firstRunId?: string;
   teamRole?: TeamRoleName;
   // ADR-0147 Amendment A: how many Team chat items wait unread for it and since when (the node's clock, never later than this
-  // window's), while it runs; a count only, never who sent them or what they say.
-  unread?: { count: number; sinceMs: number };
+  // window's), while it runs; a count only, never who sent them or what they say. Amendment B: `keys`, an opaque key for each of the
+  // newest unread items (at most 64) that one post's copies share on every machine, so Team chat counts a post once.
+  unread?: { count: number; sinceMs: number; keys?: readonly string[] };
 }
 
 /** ADR-0147 Amendment A: an unread count as the node said it, its time never later than this window's clock (a node's clock that
- *  runs ahead shows a time in the future as now); none at 0. */
-export function unreadOf(count: number | null | undefined, sinceMs: Num, now: number): AgentV['unread'] {
+ *  runs ahead shows a time in the future as now); none at 0. Amendment B: with its keys, each once, at most as many as the count and
+ *  64; a node without `mesh.unread_keys.v1` sends none. */
+export function unreadOf(count: number | null | undefined, sinceMs: Num, now: number, keys?: readonly Num[] | null): AgentV['unread'] {
   const c = Math.max(0, Math.floor(count ?? 0));
-  return c > 0 ? { count: c, sinceMs: Math.min(num(sinceMs), now) } : undefined;
+  if (c <= 0) return undefined;
+  const k = unreadKeysOf(keys, Math.min(c, MAX_UNREAD_KEYS));
+  return { count: c, sinceMs: Math.min(num(sinceMs), now), ...(k.length ? { keys: k } : {}) };
+}
+
+/** ADR-0147 Amendment B: the newest unread items a node gives a key, at most. */
+export const MAX_UNREAD_KEYS = 64;
+
+/** ADR-0147 Amendment B: unread keys as exact decimal strings (a fixed64 arrives as a Long, a bigint or a number; never through
+ *  `num`, which rounds past 2^53), each once, at most `max`. The keys are opaque: they are only compared with each other. */
+export function unreadKeysOf(keys: readonly Num[] | null | undefined, max: number): string[] {
+  const out = new Set<string>();
+  for (const k of keys ?? []) {
+    if (out.size >= max) break;
+    if (k === null || k === undefined) continue;
+    out.add(typeof k === 'number' ? String(Math.trunc(k)) : k.toString());
+  }
+  return [...out];
 }
 
 // ADR-0123: the model an agent runs on and its reasoning effort, one way for every kind (as the hub's snapshot works them out): the
@@ -490,7 +509,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(a.sharedItems?.length ? { sharedItems: sharedItemsOfStart(a.sharedItems) } : {}),
       ...(runHex(a.firstRunId) ? { firstRunId: runHex(a.firstRunId) } : {}),
       ...(roleOf(a.teamRole) ? { teamRole: roleOf(a.teamRole) } : {}),
-      ...(a.running && unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now()) ? { unread: unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now()) } : {}),
+      ...(a.running && unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now()) ? { unread: unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now(), a.unreadKeys) } : {}),
     });
     const modes = optionsOf(a.modes, true), models = optionsOf(a.models, false);
     const reported = a.costMicros !== undefined && a.costMicros !== null && !!a.currency;
@@ -874,7 +893,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
     case 'agentUnreadChanged': {
       const b = e.agentUnreadChanged;
       const a = v.agents.get(q(b.agentId));
-      if (a && a.running && a.nodeId === producer) a.unread = unreadOf(b.count, b.oldestAtMs, Date.now());
+      if (a && a.running && a.nodeId === producer) a.unread = unreadOf(b.count, b.oldestAtMs, Date.now(), b.keys);
       break;
     }
     case 'agentStateChanged': {
@@ -1328,7 +1347,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ...(a.sharedItems?.some((i) => !i.notGiven) ? { sharedItems: a.sharedItems.filter((i) => !i.notGiven).map((i) => i.name) } : {}),
       ...(a.sharedItems?.some((i) => i.notGiven) ? { notGivenItems: a.sharedItems.flatMap((i) => (i.notGiven ? [{ name: i.name, code: i.notGiven }] : [])) } : {}),
       ...(a.running && a.runsInside ? { runsInside: { kind: a.runsInside, name: kindName?.(a.nodeId, a.runsInside) || kindWords(a.runsInside) } } : {}),
-      ...(a.running && a.unread ? { unreadMessages: a.unread.count, unreadSinceMs: a.unread.sinceMs } : {}),
+      ...(a.running && a.unread ? { unreadMessages: a.unread.count, unreadSinceMs: a.unread.sinceMs, ...(a.unread.keys ? { unreadKeys: a.unread.keys } : {}) } : {}),
     } as AgentTileModel;
   });
   const names = new Map(list.map((t) => [t.id, t.name]));

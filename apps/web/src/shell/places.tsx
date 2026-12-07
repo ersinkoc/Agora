@@ -21,6 +21,7 @@ import type { Crumb, Place, PlaceProps } from './place';
 import { visible } from '../net/hidden';
 import { setChatFocus, useChatFocus } from '../components/chatFocus';
 import { AgentAvatar } from '../components/kit';
+import { teamUnread } from '../components/UnreadChip';
 
 // What needs you: every request, and every agent that waits without one (the same count as the window's status line).
 export function needsCount(s: Pick<PanelState, 'approvals' | 'fleet'>): number {
@@ -131,7 +132,8 @@ function NeedsMain(p: PlaceProps) {
 }
 
 // Team chat: everything, or the messages written to one agent (the same narrowing as an agent's unread chip, chatFocus.ts).
-const unread = (s: PanelState) => s.fleet.reduce((n, a) => n + (a.closed ? 0 : a.unreadMessages ?? 0), 0);
+// ADR-0147 Amendment B: one post that reached several agents counts once (the badge and the status bar).
+const unread = (s: PanelState) => teamUnread(s.fleet);
 function ChatSecond({ state, nav }: PlaceProps) {
   const focus = useChatFocus();
   const ids = new Set<string>();

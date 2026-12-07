@@ -74,6 +74,9 @@ export interface AgentTileModel {
   // `AgentUnreadChanged`), and since when the oldest of them waits (ms since epoch); unset or 0: none. A count only, never who or what.
   unreadMessages?: number;
   unreadSinceMs?: number;
+  // ADR-0147 Amendment B: an opaque key for each of the newest unread items (at most 64), the same for every copy of one post on any
+  // machine, so Team chat's total counts a post once (`teamUnread`); none from a node without `mesh.unread_keys.v1`.
+  unreadKeys?: readonly string[];
   // ADR-0161: what it is doing now, in one line, while it runs and works (net/activity.ts): the agent's own path, tool or step.
   activity?: ActivityV;
   sharedItems?: string[]; // ADR-0122 decision 7: the names of the shared items (Settings → Shared with agents) it was started with

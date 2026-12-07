@@ -260,3 +260,9 @@ cannot see read marks, senders outside its scope, or items older than its list.
 - The inbox file keeps `post_id` across a node restart, and the keys stay the same.
 - Golden fixtures cover the three new fields. Before the `.proto` step, the field numbers are re-checked against t-3741's schema
   step.
+
+Window step (agent-188, 2026-12-07, t-3966): `apps/web/src/net/view.ts` keeps an agent's keys from the snapshot (`unread_keys`) and
+from `AgentUnreadChanged.keys` as exact decimal strings (never rounded through a number), each once and at most the count and 64;
+`teamUnread` (`components/UnreadChip.tsx`) is the Team chat badge and the status bar's unread count: each key once over the running
+agents, plus each agent's count past its keys. The per-agent chip and Team chat's per-agent counts are unchanged
+(`net/unreadKeys.test.ts`).

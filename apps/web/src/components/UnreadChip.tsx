@@ -12,6 +12,22 @@ export function showsUnread(agent: Pick<AgentTileModel, 'unreadMessages' | 'clos
   return !agent.closed && (agent.unreadMessages ?? 0) > 0;
 }
 
+/** ADR-0147 Amendment B: Team chat's unread over the agents shown: each key once (the copies of one post that several agents hold share
+ *  one, on any machine), plus each agent's items past its keys (all of them from a node that sends none, those past the 64 newest). A
+ *  closed agent counts nothing. Each agent's own chip still shows its own count. */
+export function teamUnread(fleet: readonly Pick<AgentTileModel, 'unreadMessages' | 'unreadKeys' | 'closed'>[]): number {
+  const keys = new Set<string>();
+  let rest = 0;
+  for (const a of fleet) {
+    const count = a.closed ? 0 : a.unreadMessages ?? 0;
+    if (count <= 0) continue;
+    const own = a.unreadKeys ?? [];
+    for (const k of own) keys.add(k);
+    rest += Math.max(0, count - own.length);
+  }
+  return keys.size + rest;
+}
+
 /** "N unread", its full meaning as its name and tooltip. */
 export function UnreadChip({ agent, nested, onOpen }: { agent: Pick<AgentTileModel, 'unreadMessages' | 'closed'>; nested?: boolean; onOpen?: () => void }) {
   if (!showsUnread(agent)) return null;

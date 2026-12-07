@@ -17,8 +17,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
 
 - **Icon bar** (left, 76 px with labels, or icons only): Home, Needs you, Agents, Board, Team chat, Changes, Usage, Machines, Office, and
   Settings at the foot. Each has its count as a badge (Needs you in the needs-you colour, with one pulse for a new request; Usage a "!"
-  for a plan at 80 % or more). Clicking the current place again, or Ctrl B, folds its second area. A window under 640 px high gets
-  the icons-only form, so the bar rarely scrolls; if it does, it never scrolls sideways.
+  for a plan at 80 % or more; Team chat and the status bar's unread count a post that reached several agents once, ADR-0147
+  Amendment B, while an agent on an older machine adds its whole count). Clicking the current place again, or Ctrl B, folds its second
+  area. A window under 640 px high gets the icons-only form, so the bar rarely scrolls; if it does, it never scrolls sideways.
 - **Second area** (288 px at first; dragged wider or narrower on its inner edge, from 220 px to 560 px and at most 45 % of the window,
   also with the arrow keys, Home and End there, a double-click going back to 288 px; the width is remembered in this browser): what the
   place lists. A button in its head, a click on the current place's icon or Ctrl+B folds it away; the icon bar stays, and a click

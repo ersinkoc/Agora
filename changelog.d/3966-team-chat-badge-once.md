@@ -1,0 +1,1 @@
+- The window: the Team chat badge and the status bar's unread count count a post that reached several agents once, on any machine, instead of once per agent (machines on 0.3.60 or later; an older machine's agents add their whole count) (ADR-0147 Amendment B, t-3966).
