@@ -1,0 +1,1 @@
+- On macOS and Windows, `agora doctor` no longer leaves an `agora-agent-nonexistent-agora-doctor-…` folder in the system temp folder.

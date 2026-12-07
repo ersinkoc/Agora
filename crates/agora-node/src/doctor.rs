@@ -321,9 +321,7 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
             if file.parent().is_some_and(Path::is_dir) {
                 let mut probe = sandbox.clone();
                 probe.control_token = Some(file.clone());
-                let profile =
-                    probe.profile("doctor", None, Path::new("/nonexistent-agora-doctor"), "");
-                if profile.is_some_and(|p| probe.token_reachable(&p)) {
+                if with_probe_profile(&probe, |p| probe.token_reachable(p)).unwrap_or(false) {
                     out.push(check(
                         "control-token-reachable",
                         Status::Fail,
@@ -734,13 +732,31 @@ fn protected_path_reachable(
     let mut probe = sandbox.clone();
     probe.protect = vec![abs(&inputs.data_dir), abs(&inputs.manifests_dir)];
     probe.data_dir = None;
-    let profile = probe.profile("doctor", None, Path::new("/nonexistent-agora-doctor"), "")?;
-    let path = probe.protected_reachable(&profile)?;
-    Some(check(
-        "protected-path-reachable",
-        Status::Fail,
-        path.display().to_string(),
-    ))
+    let path = with_probe_profile(&probe, |p| {
+        probe
+            .protected_reachable(p)
+            .map(|path| path.display().to_string())
+    })??;
+    Some(check("protected-path-reachable", Status::Fail, path))
+}
+
+/// The worktree the doctor's probe profiles are made for: none of the person's.
+const PROBE_WORKTREE: &str = "/nonexistent-agora-doctor";
+
+/// `check` run on the profile an agent would get under `probe`, made for [`PROBE_WORKTREE`]; `None` where agents are not confined.
+/// Making a profile makes that worktree's private temp folder (`sandbox::agent_temp`), which the check sees as an agent would; it is
+/// taken back once the check is done (`sandbox::TempBefore`), so the doctor leaves none behind (before, every run left one).
+fn with_probe_profile<T>(
+    probe: &crate::sandbox::SandboxPolicy,
+    check: impl FnOnce(&agora_platform::Sandbox) -> T,
+) -> Option<T> {
+    let worktree = Path::new(PROBE_WORKTREE);
+    let temp = crate::sandbox::TempBefore::of(worktree);
+    let got = probe
+        .profile("doctor", None, worktree, "")
+        .map(|p| check(&p));
+    temp.take_back();
+    got
 }
 
 /// ADR-0083: whether this machine refuses a confined agent's connections to unix sockets it was not given (`sockets-profile` on macOS: measured on a real Mac for the agent's own socket, another one and the resolver;
@@ -1504,9 +1520,7 @@ mod tests {
         };
         // Nothing the agents are given reaches the node's folders (unless the system temp folder is one agents are given: `/tmp` on
         // Linux, where `TMPDIR` is not set).
-        let given = policy
-            .profile("doctor", None, Path::new("/nonexistent-agora-doctor"), "")
-            .is_some_and(|p| policy.path_reachable(&d, &p));
+        let given = with_probe_profile(&policy, |p| policy.path_reachable(&d, p)).unwrap_or(false);
         if !given {
             assert!(protected_path_reachable(&policy, &inputs).is_none());
         }
@@ -1715,6 +1729,7 @@ mod tests {
         } else {
             assert!(ignored.is_none(), "{got:?}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// ADR-0047 decision 1: a policy file that exists and cannot be read (here: a folder) fails the doctor, naming the file; a readable
