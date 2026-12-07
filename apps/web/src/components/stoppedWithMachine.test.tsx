@@ -36,6 +36,24 @@ describe('an agent stopped with its machine', () => {
     expect(host.querySelector('.kit-tone-finished')).toBeNull();
   });
 
+  // The maintainer, 2026-12-07: a sideways scrollbar under the window shell's agent list. The list scrolls only up and down, its rows
+  // give way (min-width 0), and Resume and an offline machine's time take at most part of a row.
+  it('never makes the list scroll sideways', () => {
+    const away = [{ ...machines[0]!, online: false, lastSeenMs: Date.now() - 3 * 3600_000 }] as MachineModel[];
+    act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()} fleet={[stopped]} machines={away} open={[]} current=""
+      projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} onResume={noop} />));
+    const nav = host.querySelector('nav[data-agent-count]') as HTMLElement;
+    expect(nav.className).toContain('overflow-y-auto');
+    expect(nav.className).toContain('overflow-x-hidden');
+    expect(nav.className).toContain('[scrollbar-gutter:stable]');
+    const rows = [...host.querySelectorAll<HTMLElement>('button.ide-row')];
+    expect(rows.length).toBeGreaterThan(1);
+    for (const row of rows) expect(row.className, row.textContent ?? '').toContain('min-w-0');
+    const resume = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Resume') as HTMLElement;
+    expect(resume.className).toContain('max-w-[50%]');
+    expect((host.querySelector('[data-last-seen]') as HTMLElement).className).toContain('max-w-[45%]');
+  });
+
   it('is not called Finished in its pane, while one that ended is', () => {
     act(() => root.render(<ClosedSummary agent={stopped} now={Date.now()} onDismiss={noop} onResume={noop} />));
     expect(host.querySelector('h2')?.nextElementSibling?.textContent).toBe('Stopped with its machine');

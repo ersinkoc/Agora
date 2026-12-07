@@ -174,7 +174,9 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     await new Promise((r) => setTimeout(r, 3000));
     browser = webkit
       ? await pw.webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
-      : await pw.chromium.launch({ executablePath: exe, args: ['--no-sandbox', ...(headed ? ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] : [])], headless: !headed });
+      : await pw.chromium.launch({ executablePath: exe, args: ['--no-sandbox', ...(headed ? ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] : [])], headless: !headed,
+        // AGORA_SCROLLBARS=1: classic scrollbars that take room, as a desktop browser draws them (headless hides them by default).
+        ...(process.env.AGORA_SCROLLBARS ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {}) });
     const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport, deviceScaleFactor: scale });
     // The left list opens grouped by project (t-2306). These scripts look for machines, so their window starts grouped by machine
     // unless a script asks for another grouping (`groupBy: 'project'`); a choice the page saves later is kept.

@@ -1,0 +1,1 @@
+- The window: the agent list beside the panes scrolls only up and down; its rows cut their text, Resume and an offline machine's time take at most part of a row, and room for a scrollbar is kept so the rows do not move when one appears.
