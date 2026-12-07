@@ -126,6 +126,9 @@ body {
 
 .phone-list {
   display: grid;
+  /* One column no wider than the list: an auto column grows to a row's widest line (its text does not wrap), pushing the state pill
+     off the screen; a row truncates instead. */
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -147,6 +150,9 @@ body {
 .phone-row:hover, .phone-row:active { background: var(--surface-2); }
 /* A closed agent reads quieter by its name in the secondary ink, not by fading the whole row (its words keep 4.5:1). */
 .phone-row--closed .phone-row__name { color: var(--muted); }
+/* ADR-0161: what an agent is doing now, and what follows it on the same line (where it works, on a row; its machine comes before it
+   on its page), are set apart by a dot. */
+.phone-doing::before { content: '·'; margin-inline-end: 0.375rem; }
 /* An agent that waits on you with no request open: the needs tint and hairline, as its tile on Home (no outline, no bar). */
 .phone-list--needs { background: var(--tint-needs); border-color: var(--line-needs); }
 

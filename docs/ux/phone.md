@@ -12,14 +12,16 @@ terminals get the key bar when the screen is a touch screen.
 ## The flow
 
 1. **The list** (`#/`): the same stat tiles as Home, two to a row; **Needs you** first, then every machine (online first) with its
-   agents, most urgent first and closed ones last. Agents are kit rows: the agent's avatar, its name and folder, its state as a pill.
+   agents, most urgent first and closed ones last. Agents are kit rows: the agent's avatar, its name and folder, its state as a pill;
+   a working agent without a claimed task says first on its second line what it is doing now ("Editing …/src/main.rs", ADR-0161).
    A request is the one request component ([approvals.md](approvals.md#one-request-three-sizes)) in its row size, stacked: the icon
    chip, the avatar and the ask as the title ("claude · teal wants to change a file"), the machine, the action as one chip and its whole
    detail (any hidden character written out, as on a start request), then **Deny** and **Allow** under it, each as wide as it can be.
    When the agent offers an answer it remembers (ADR-0101), **Allow always** sits between them, with the note and the agent's own words;
    a request that offers only that shows it in Allow's place. The arrow at the end of the title, or an agent row, opens the agent. An
    agent that waits with no request open is its row on the needs tint.
-2. **An agent** (`#/agent/<id>`): **Back** (to the list), its name, state, machine and cost in the top bar; anything it asks, with
+2. **An agent** (`#/agent/<id>`): **Back** (to the list), its name, state, machine and cost in the top bar (and, while it works without
+   a claimed task, what it is doing now, ADR-0161); anything it asks, with
    Allow and Deny; then its terminal, or its conversation for a chat agent. **Next · N** in the top bar opens the next thing that
    needs you. Above the terminal, **N files changed** opens the review screen ([review.md](review.md)) and **Files** the file
    browser, each full-screen with Close; a closed agent's summary offers **Review the changes** and **Files** the same way.

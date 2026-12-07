@@ -50,6 +50,8 @@ import { modelWords } from '../components/ModelChip';
 import { SafeModeNote } from '../plugins/PluginsDialog';
 import { SAFE } from '../plugins/safe';
 import { typingPlaces } from '../terminal/typingChoice';
+import { agentDoing } from '../office/model';
+import { activityText } from '../net/activityText';
 import './phone.css';
 
 const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
@@ -260,15 +262,32 @@ function NeedsDock({ dock, count, machines, stale, onResolve, onOpen }: { dock: 
   );
 }
 
-// One agent in a list: its avatar (who it is), its name and where it works, then its state as a pill.
-function AgentRow({ agent: a, onOpen }: { agent: AgentTileModel; onOpen: (id: string) => void }) {
+// ADR-0161: what an agent is doing now, in one line, as the window's Agents list and desk tags say it. Only while it runs and works
+// (`activity` is set only then, net/view.ts), and only while it holds no claimed board task: the window says the task there instead.
+function doingOf(boards: readonly BoardModel[] | undefined, max = 48): (a: AgentTileModel) => string | undefined {
+  const tasksOf = new Map((boards ?? []).filter((board) => !board.writer).map((board) => [board.projectId, board.tasks]));
+  return (a) => {
+    if (!a.activity || a.closed) return undefined;
+    // Without a tile, agentDoing says only the claimed task it holds.
+    if (agentDoing(a, (a.projectId && tasksOf.get(a.projectId)) || [], undefined, max)) return undefined;
+    return activityText(a.activity, max);
+  };
+}
+
+// One agent in a list: its avatar (who it is), its name and where it works, what it is doing now (ADR-0161), then its state as a pill.
+function AgentRow({ agent: a, doing, onOpen }: { agent: AgentTileModel; doing?: string; onOpen: (id: string) => void }) {
   return (
     <li>
       <button type="button" className={`phone-row${a.closed ? ' phone-row--closed' : ''}`} onClick={() => onOpen(a.id)}>
         <AgentAvatar accent={a.accent || 'var(--agent-slate)'} kind={kindOf({ kind: a.kind, name: a.name })} needsYou={a.state === 'needs-you' && !a.closed} />
         <span className="min-w-0 flex-1">
           <span className="phone-row__name block truncate font-medium text-ink">{visible(a.name)}</span>
-          <span className="block truncate text-caption text-muted">{a.runsInside && !a.closed ? `${t('agent-runs-inside', { name: visible(a.runsInside.name) })} · ` : ''}{visible(a.project || a.workspace)}{a.branch ? ` · ${visible(a.branch)}` : ''}{modelWords(a) ? ` · ${modelWords(a)?.short}` : ''}</span>
+          {/* Line two: what it is doing now (ADR-0161), then where it works; the facts at its end are cut first, so the row stays one
+              size. */}
+          <span className="flex min-w-0 text-caption text-muted">
+            {doing && <span className="min-w-[5rem] max-w-[70%] shrink truncate text-ink" dir="auto" data-phone-doing>{visible(doing)}</span>}
+            <span className={`${doing ? 'phone-doing ms-1.5 ' : ''}min-w-0 flex-1 truncate`}>{a.runsInside && !a.closed ? `${t('agent-runs-inside', { name: visible(a.runsInside.name) })} · ` : ''}{visible(a.project || a.workspace)}{a.branch ? ` · ${visible(a.branch)}` : ''}{modelWords(a) ? ` · ${modelWords(a)?.short}` : ''}</span>
+          </span>
         </span>
         <NoAskBadge agent={a} />
         <AsksLessChip agent={a} />
@@ -289,12 +308,14 @@ export interface PhoneCommon {
   // is not said: the machine decides either way.
   untrusted?: (node: string) => boolean;
   notice?: string;
+  // ADR-0161: the project boards, so an agent's activity line shows only while it holds no claimed task. Absent: no task is known.
+  boards?: readonly BoardModel[];
 }
 
 const machineName = (machines: readonly MachineModel[], id: string) => machines.find((m) => m.id === id)?.name || id;
 
 // The list: what needs you first, then every machine with its agents. Tapping an agent opens it.
-export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, notice, link, onRetry, onOpen, onStart, onCommand, onLock, onPreview, start, pairing, guest, watching }: PhoneCommon & {
+export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, notice, boards, link, onRetry, onOpen, onStart, onCommand, onLock, onPreview, start, pairing, guest, watching }: PhoneCommon & {
   agents: readonly AgentTileModel[];
   link: 'connecting' | 'live' | 'offline';
   onRetry?: () => void;
@@ -314,6 +335,7 @@ export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, n
   // The public-address row above the cards moves them too (the ask guard below).
   const publicNames = useContext(PublicNames);
   const fleet = useMemo(() => agents.filter((a) => !(a.closed && cleared.has(a.id))), [agents, cleared]);
+  const doing = useMemo(() => doingOf(boards), [boards]);
   const needs = needsYou(approvals, fleet);
   // The same five answers as the desktop's Home, as chips above the list; a press shows only those agents below.
   const counts = useMemo(() => fleetCounts(fleet, approvals, machines, pairing?.cards.length ?? 0), [fleet, approvals, machines, pairing?.cards.length]);
@@ -374,7 +396,7 @@ export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, n
             // `byId` is built from these same items, so every request listed here is in it.
             ? <PhoneRequest key={n.approval.id} ask={byId.get(n.approval.id)!} guard={guard}
               onResolve={onResolve} onOpen={n.agent ? () => onOpen(n.approval.agentId) : undefined} />
-            : <ul key={n.agent.id} className="phone-list phone-list--needs"><AgentRow agent={n.agent} onOpen={onOpen} /></ul>)}
+            : <ul key={n.agent.id} className="phone-list phone-list--needs"><AgentRow agent={n.agent} doing={doing(n.agent)} onOpen={onOpen} /></ul>)}
         </div>
       </section>}
       {groups.length === 0 && !empty && <p className="muted m-0 p-4">{t(filter ? 'fleet-filter-none' : 'ide-welcome-none')}</p>}
@@ -386,7 +408,7 @@ export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, n
             {!g.online && <Tag>{t('phone-offline')}</Tag>}
           </h2>
           {g.agents.length === 0 ? <p className="muted m-0 px-1">{t('phone-no-agents')}</p>
-            : <ul className="phone-list">{g.agents.map((a) => <AgentRow key={a.id} agent={a} onOpen={onOpen} />)}</ul>}
+            : <ul className="phone-list">{g.agents.map((a) => <AgentRow key={a.id} agent={a} doing={doing(a)} onOpen={onOpen} />)}</ul>}
         </section>
       ))}
       {start}
@@ -395,7 +417,7 @@ export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, n
 }
 
 // One agent: Back, its name and state, what it asks, then its terminal (with the key bar) or its conversation.
-export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untrusted, notice, link = 'live', source, chatSource, sendPrompt, chooseOption, loadDiff, filesOf, onOpen, onBack }: PhoneCommon & {
+export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untrusted, notice, boards, link = 'live', source, chatSource, sendPrompt, chooseOption, loadDiff, filesOf, onOpen, onBack }: PhoneCommon & {
   agent: AgentTileModel | undefined;
   agents: readonly AgentTileModel[];
   source?: TerminalSource;
@@ -410,6 +432,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   onBack: () => void;
 }) {
   const [now] = useState(() => Date.now());
+  const doing = useMemo(() => (agent ? doingOf(boards)(agent) : undefined), [agent, boards]);
   const [shown, setShown] = useState<'changes' | 'files' | undefined>();
   const files = agent && filesOf ? filesOf(agent) : undefined;
   const changed = agent?.filesChanged ?? 0;
@@ -451,7 +474,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back')} title={t('phone-back')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
         <div className="min-w-0 flex-1">
           <h1 className="phone-title">{agent ? visible(agent.name) : t('focus-not-found')}</h1>
-          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted"><StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={endedWithError(agent)} /><span className="truncate">{visible(agent.machine)}</span></span>}
+          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted"><StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={endedWithError(agent)} /><span className="truncate">{visible(agent.machine)}</span>{doing && <span className="phone-doing min-w-0 truncate text-ink" data-phone-doing><bdi>{visible(doing)}</bdi></span>}</span>}
         </div>
         {agent && <NoAskBadge agent={agent} />}
         {agent && <RunsInsideChip agent={agent} />}

@@ -381,10 +381,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   writer itself (agent-188's hub slice of t-2125). Its tests stop at the `team.v1` fence. When that hub slice is on main: update the
   `writer_target()` comment, and add a test in `crates/agora/tests/team_cli.rs` that runs `lead`, `role`, `unbind` and `show` against
   a disposable hub and node with the writer on.
-- **The phone does not show an agent's activity line yet** (agent-197, 2026-12-07, ADR-0161's later step). The web window
-  (`apps/web/src/net/activity.ts`) and the TUI (`crates/agora-tui/src/activity.rs`, 31d408cef) show it; the phone layout has no row
-  that says it. It should show it where it shows a working agent without a task, through its own escape.
-
 - **The typing OK bar (t-3728; slices 1–5 on main, the last the restore card, t-3818).** Leftovers:
   - **No keyboard path to Allow.** The bar's choices and Allow keep the keyboard in the terminal (a press is a mouse press), so a
     keyboard-only user cannot reach them from the terminal. Add a key (or a focusable bar on a chord) that does not take keys meant
