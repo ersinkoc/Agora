@@ -3,6 +3,7 @@
 //! `agora-fake-agent --adapter`; never a real agent. Adapters use pipes, not terminals, so this runs on every OS.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod agent_temps;
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
 #[path = "private_home/mod.rs"]
@@ -46,6 +47,15 @@ fn git(dir: &Path, args: &[&str]) {
 struct Env {
     dir: PathBuf,
     repo: PathBuf,
+}
+
+/// The test's folder and its agents' temp folders go when the test ends (before, every run left its agora-adp-* folders and an
+/// agora-agent-* folder in the temp folder).
+impl Drop for Env {
+    fn drop(&mut self) {
+        agent_temps::remove_below(&self.dir);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 fn env(name: &str) -> Env {
@@ -758,7 +768,7 @@ fn a_confined_adapter_that_could_read_the_control_token_or_the_secrets_is_refuse
         start_with(vec![data.clone()], "secrets"),
         "secrets_reachable"
     ));
-    let _ = std::fs::remove_dir_all(&root);
+    // `e` removes `root` and its agents' temp folders.
 }
 
 /// A supervisor whose fake adapter kind has a launch option that makes it act without asking (its argument is one the fake ignores).
