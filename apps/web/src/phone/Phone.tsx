@@ -49,6 +49,7 @@ import { PairCards, PairRecentList, PairWindowControl, type PairingUi } from '..
 import { modelWords } from '../components/ModelChip';
 import { SafeModeNote } from '../plugins/PluginsDialog';
 import { SAFE } from '../plugins/safe';
+import { typingPlaces } from '../terminal/typingChoice';
 import './phone.css';
 
 const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
@@ -472,7 +473,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
           : <div className="phone-pane" aria-label={agent.terminal === false ? t('chat-log') : t('focus-terminal')}>
             {agent.terminal === false ? <PromptBox key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} /> : (
               <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-                <TerminalView source={source ?? demo} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={source ? machineKey(agent) : undefined} agent={visible(agent.name)} />
+                <TerminalView source={source ?? demo} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={source ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} />
               </Suspense>
             )}
           </div>}

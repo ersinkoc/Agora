@@ -4,6 +4,10 @@
 import type { Device } from './approval';
 
 export const GRANT_TTL_MS = 60 * 60 * 1000;
+/** The longest grant a machine takes (crates/agora-node/src/grants.rs `MAX_TTL_MS`). */
+export const MAX_GRANT_TTL_MS = 8 * 60 * 60 * 1000;
+/** Kept under that longest, so a browser clock a few minutes ahead of the machine's (the node allows one minute) still lands. */
+const CLOCK_MARGIN_MS = 5 * 60 * 1000;
 
 export function signedGrantMessage(nodeId: string, grantId: string, scope: string, commands: string[], expiresAtMs: number): Uint8Array {
   const enc = new TextEncoder();
@@ -30,6 +34,8 @@ export interface GrantAsk {
   scope: string;
   commands: string[];
   kind: GrantKind;
+  /** How long the grant holds; an hour when not said, never more than [`MAX_GRANT_TTL_MS`] less a clock margin of 5 minutes. */
+  ttlMs?: number;
 }
 
 const AGENT_KINDS: { [key: string]: GrantKind | undefined } = {
@@ -84,7 +90,7 @@ export async function signGrant(
   subtle: SubtleCrypto = crypto.subtle,
 ): Promise<{ grantId: string; scope: string; commands: string[]; expiresAtMs: number; signerDeviceId: string; signature: Uint8Array }> {
   const grantId = newGrantId();
-  const expiresAtMs = now + GRANT_TTL_MS;
+  const expiresAtMs = now + Math.min(Math.max(ask.ttlMs ?? GRANT_TTL_MS, 1), MAX_GRANT_TTL_MS - CLOCK_MARGIN_MS);
   const sig = await subtle.sign(
     { name: 'ECDSA', hash: 'SHA-256' },
     device.keys.privateKey,

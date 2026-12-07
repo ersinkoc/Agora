@@ -22,7 +22,7 @@ import { PairRequest } from './components/PairRequest';
 import { connectLive, type CommandBody, type Live, type LinkState } from './net/live';
 import { GrantDialog } from './components/GrantDialog';
 import { signGrant } from './net/grant';
-import { TypingOkContext, type GiveTypingOk } from './terminal/typingOk';
+import { TypingMachineWideContext, TypingOkContext, type GiveTypingOk } from './terminal/typingOk';
 import { useGrantFlow } from './net/useGrantFlow';
 import type { TerminalSource } from './terminal/source';
 import { signDirectory, signWorkspacesClean, type DirectoryInfo, type DirectoryListing } from './net/directory';
@@ -1206,6 +1206,7 @@ export function App() {
 
   return (
     <TypingOkContext.Provider value={giveTypingOk}>
+    <TypingMachineWideContext.Provider value={role !== 'member'}>
     <AnswerHoldsProvider listed={heldIds}>
     <DefaultLoginAccess.Provider value={readDefaultLogin ? { read: readDefaultLogin, inventory: loginInventory } : undefined}>
     <QuotaProvider obs={quotaList} machines={quotaMachines}>
@@ -1340,6 +1341,7 @@ export function App() {
     </QuotaProvider>
     </DefaultLoginAccess.Provider>
     </AnswerHoldsProvider>
+    </TypingMachineWideContext.Provider>
     </TypingOkContext.Provider>
   );
 }

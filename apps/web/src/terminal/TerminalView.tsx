@@ -13,6 +13,7 @@ import { isTerminalReply } from './replies';
 import { pasteLines } from './paste';
 import { PasteConfirm } from './PasteConfirm';
 import { TypingBar } from './TypingBar';
+import type { TypingPlaces } from './typingChoice';
 import { t } from '../i18n';
 import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote } from '../net/desktopDrop';
 
@@ -29,8 +30,11 @@ interface PendingPaste {
 // written as it arrives; the renderer is torn down with the component. On a touch screen the key bar sits under it (ADR-0067).
 // `dropMachine`, an agent's machine: inside the desktop app a file dropped on the terminal is pasted when the agent runs on this
 // machine (net/desktopDrop.ts), through the same paste as ⌘V.
-// `agent`: whose terminal it is, for the bar that asks the owner's OK to type into it (TypingBar.tsx).
-export function TerminalView({ source, label, dropMachine, agent }: { source: TerminalSource; label: string; dropMachine?: string; agent?: string }) {
+// `agent`: whose terminal it is, and `places` its project and machine, for the bar that asks the owner's OK to type into it
+// (TypingBar.tsx).
+export function TerminalView({ source, label, dropMachine, agent, places }: {
+  source: TerminalSource; label: string; dropMachine?: string; agent?: string; places?: TypingPlaces;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const touch = useTouch();
   const renderer = useRef<TerminalRenderer | undefined>(undefined);
@@ -177,7 +181,7 @@ export function TerminalView({ source, label, dropMachine, agent }: { source: Te
   const view = (
     <div className="terminal-frame">
       <div ref={host} className="terminal-host" role="region" aria-label={label} dir="ltr" />
-      <TypingBar gate={typing} agent={agent} onAnswered={() => renderer.current?.focus()} />
+      <TypingBar gate={typing} agent={agent} places={places} onAnswered={() => renderer.current?.focus()} />
       {finding && <FindBar find={(q, back) => renderer.current?.find(q, back) ?? false} onClose={closeFind} />}
       {pasteQuestion && pasteQuestion.source === source && pasteQuestion.touch === touch && <PasteConfirm key={pasteQuestion.id}
         lines={pasteLines(pasteQuestion.text)} onPaste={() => decidePaste(true, pasteQuestion.id)} onCancel={() => decidePaste(false, pasteQuestion.id)}

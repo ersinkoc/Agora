@@ -1,8 +1,10 @@
-import { useContext, useEffect, useState, useSyncExternalStore } from 'react';
+import { useContext, useEffect, useId, useState, useSyncExternalStore } from 'react';
+import { SegmentedControl, Toggle } from '../components/kit';
 import { t } from '../i18n';
 import { grantFailureKey } from '../net/useGrantFlow';
 import type { TypingGate } from './source';
-import { TypingOkContext } from './typingOk';
+import { TYPING_MINUTES, offeredScope, readTypingChoice, saveTypingChoice, typingAsk, type TypingChoice, type TypingMinutes, type TypingPlaces, type TypingScope } from './typingChoice';
+import { TypingMachineWideContext, TypingOkContext } from './typingOk';
 
 const noState = { holding: false, held: 0, cut: false, answering: false };
 const never = () => () => {};
@@ -12,20 +14,48 @@ const never = () => () => {};
 // Allow, Not now (or Esc) drops them. The keyboard stays in the terminal, so nothing typed ahead can press Allow: it takes a click or a
 // tap. The terminal keeps Tab as input, so from the keyboard only Esc (Not now) is reached; a keyboard path to Allow is a follow-up.
 // A window without a key on this device cannot sign: its Try again sends the held keys once more, for an OK given on another device.
-export function TypingBar({ gate, agent, onAnswered }: { gate: TypingGate | undefined; agent?: string; onAnswered: () => void }) {
+// A click on the bar does not take the keyboard from the terminal either (choosing 4 h and typing on types into the terminal).
+// The owner picks how long, how far and whether messages come with it (typingChoice.ts); the sentence under the choices states the
+// grant Allow signs, built from the same ask. The last choice is this device's next default.
+export function TypingBar({ gate, agent, places: shown = {}, onAnswered }: {
+  gate: TypingGate | undefined; agent?: string; places?: TypingPlaces; onAnswered: () => void;
+}) {
   const give = useContext(TypingOkContext);
+  // Without the machine-wide choice the machine is not offered (a remembered "machine" falls back to this agent, typingChoice.ts).
+  const wide = useContext(TypingMachineWideContext);
+  const places = wide ? shown : { ...shown, machine: undefined };
   const state = useSyncExternalStore(gate ? gate.subscribe : never, gate ? gate.state : () => noState);
   const [failed, setFailed] = useState<string | undefined>();
   const busy = state.answering;
-  // A new question (the hold started again) starts without the last one's failure.
-  useEffect(() => { if (!state.holding) setFailed(undefined); }, [state.holding]);
+  const [choice, setChoice] = useState<TypingChoice>(readTypingChoice);
+  const id = useId();
+  // A new question (the hold started again) starts without the last one's failure, from this device's last choice.
+  useEffect(() => {
+    if (!state.holding) setFailed(undefined); else setChoice(readTypingChoice());
+  }, [state.holding]);
   if (!gate || !state.holding) return null;
+  // Only an agent's typing can widen to its project or machine; a terminal that names no agent asks for what it asked.
+  const forAgent = gate.ask.scope.startsWith('agent:');
+  const scope = forAgent ? offeredScope(choice.scope, places) : 'agent';
+  const ask = typingAsk(gate.ask, { ...choice, scope: forAgent ? scope : 'agent' }, places);
+  const length = t('typing-ok-length', { minutes: choice.minutes });
+  // The sentence names what is signed: a terminal that names no agent was refused for the whole machine, so it says the machine.
+  const said: TypingScope = forAgent ? scope : ask.scope === 'node' ? 'machine' : 'agent';
+  // Messages are a choice only for a wider grant (typingChoice.ts); this agent's own sentence says typing covers them.
+  const messages = choice.messages && said !== 'agent';
+  const means = t(`typing-ok-means-${said}${messages ? '-messages' : ''}`, {
+    agent: agent ?? t('typing-ok-this-terminal'), project: places.project ?? '', machine: shown.machine || t('typing-ok-this-machine'), length,
+  });
+  const scopes: { value: TypingScope; label: string }[] = [{ value: 'agent', label: t('typing-ok-scope-agent') }];
+  if (forAgent && places.projectId) scopes.push({ value: 'project', label: t('typing-ok-scope-project', { project: places.project ?? '' }) });
+  if (forAgent && places.machine) scopes.push({ value: 'machine', label: t('typing-ok-scope-machine', { machine: places.machine }) });
   const allow = async () => {
     if (!give || busy) return;
     gate.answer(true);
     setFailed(undefined);
     try {
-      await give(gate.node, gate.ask);
+      await give(gate.node, ask);
+      saveTypingChoice({ ...choice, scope: forAgent ? scope : choice.scope });
       gate.release();
       onAnswered();
     } catch (e) {
@@ -36,10 +66,30 @@ export function TypingBar({ gate, agent, onAnswered }: { gate: TypingGate | unde
   const later = () => { if (busy) return; gate.drop(); onAnswered(); };
   const retry = () => { gate.retry(); onAnswered(); };
   return (
-    <div role="status" aria-live="polite" aria-busy={busy || undefined} className="terminal-typing" data-typing-bar>
+    // The bar never takes the keyboard on a press: the terminal keeps it, and what is typed next goes on into it.
+    // Only the question and the count are announced; the choices announce themselves as they are reached.
+    <div role="group" aria-labelledby={`${id}-title`} aria-busy={busy || undefined} className="terminal-typing" data-typing-bar onMouseDown={(e) => e.preventDefault()}>
       <div className="terminal-typing__text">
-        <strong>{agent ? t('typing-bar-title', { agent }) : t('typing-bar-title-here')}</strong>
-        <span className="text-muted">{state.cut ? t('typing-bar-held-cut', { count: state.held }) : t('typing-bar-held', { count: state.held })}</span>
+        <div role="status" aria-live="polite" className="grid gap-0.5">
+          <strong id={`${id}-title`}>{agent ? t('typing-bar-title', { agent }) : t('typing-bar-title-here')}</strong>
+          <span className="text-muted">{state.cut ? t('typing-bar-held-cut', { count: state.held }) : t('typing-bar-held', { count: state.held })}</span>
+        </div>
+        {give && (
+          <div className="terminal-typing__choices">
+            <SegmentedControl<string> label={t('typing-ok-for')} disabled={busy} value={String(choice.minutes)}
+              items={TYPING_MINUTES.map((m) => ({ value: String(m), label: t('typing-ok-length-short', { minutes: m }) }))}
+              onChange={(v) => setChoice((c) => ({ ...c, minutes: (TYPING_MINUTES.find((m) => String(m) === v) ?? c.minutes) as TypingMinutes }))} />
+            {scopes.length > 1 && (
+              <SegmentedControl<TypingScope> label={t('typing-ok-who')} disabled={busy} value={scope} items={scopes}
+                onChange={(v) => setChoice((c) => ({ ...c, scope: v }))} />
+            )}
+            {scope !== 'agent' && <span className="terminal-typing__toggle">
+              <Toggle labelledBy={`${id}-messages`} disabled={busy} checked={choice.messages} onChange={(v) => setChoice((c) => ({ ...c, messages: v }))} />
+              <span id={`${id}-messages`} onClick={() => { if (!busy) setChoice((c) => ({ ...c, messages: !c.messages })); }}>{t('typing-ok-messages')}</span>
+            </span>}
+          </div>
+        )}
+        {give && <span data-typing-means>{means}</span>}
         {!give && <span>{t('typing-bar-cannot')}</span>}
         {failed && <span role="alert">{t(failed)}</span>}
       </div>

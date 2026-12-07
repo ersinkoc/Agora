@@ -351,6 +351,12 @@ of what was typed), and the bar says how many; Allow signs the OK and types them
 (not while the OK is being sent). Keys sent before Allow whose answer has not arrived are waited for, so a key typed after Allow never
 overtakes them. The keyboard stays in the terminal, so a key typed ahead never presses Allow: it takes a click or a tap (the terminal
 keeps Tab as input; a keyboard path to Allow is a follow-up). A window without a key on this device offers Try again, which sends the
-held keys once more for an OK given on another device. A key sent again after Allow and refused again is not held again. Tested in `scripts/e2e-terminal-typing-grant.mjs` (Chromium, a program asking DA and CPR with
+held keys once more for an OK given on another device. A key sent again after Allow and refused again is not held again. The bar
+offers how long (15 min, 1 h, 4 h, 8 h; an hour by default), for whom (this agent, every agent in its project, every agent on its
+machine) and, for a wider grant, whether sending messages to the agents in its reach that have no terminal comes with it
+(`agent.prompt`; typing into an agent already covers sending it messages, ADR-0041 Amendment A), and a sentence under the choices
+states exactly the grant
+Allow signs (`terminal/typingChoice.ts` builds both from one ask). A press on a choice leaves the keyboard in the terminal. The last
+choice is kept on this device as the next default. Tested in `scripts/e2e-terminal-typing-grant.mjs` (Chromium, a program asking DA and CPR with
 focus reports on: no question until a key; three keys typed at once wait in the bar, and after Allow all three and the next reply
 reach it, in order).

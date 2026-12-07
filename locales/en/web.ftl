@@ -844,9 +844,34 @@ typing-bar-held = { $count ->
   }
 typing-bar-held-cut = { $count } keys are waiting and will be typed when you allow it. You typed more than fits, so nothing from that point on was kept.
 typing-bar-cannot = This window cannot give that OK: it has no key on this device. Allow it from a device you trust, then try again here.
-typing-bar-allow = Allow for 1 hour
+typing-bar-allow = Allow
 typing-bar-later = Not now
 typing-bar-retry = Try again
+typing-ok-for = For how long
+typing-ok-length-short = { $minutes ->
+    [15] 15 min
+    [60] 1 h
+    [240] 4 h
+   *[480] 8 h
+}
+typing-ok-length = { $minutes ->
+    [15] 15 minutes
+    [60] 1 hour
+    [240] 4 hours
+   *[480] 8 hours
+}
+typing-ok-who = For whom
+typing-ok-scope-agent = This agent
+typing-ok-scope-project = All in { $project }
+typing-ok-scope-machine = All on { $machine }
+typing-ok-messages = Sending messages too
+typing-ok-this-terminal = this terminal
+typing-ok-this-machine = this machine
+typing-ok-means-agent = Allows typing into { $agent } and sending it messages for { $length }.
+typing-ok-means-project = Allows typing into every agent in { $project } for { $length }.
+typing-ok-means-project-messages = Allows typing into every agent in { $project } and sending them messages for { $length }.
+typing-ok-means-machine = Allows typing into every agent on { $machine } for { $length }.
+typing-ok-means-machine-messages = Allows typing into every agent on { $machine } and sending them messages for { $length }.
 audit-title = Activity
 audit-intro = Who did what in your Agora, newest first. Only the owner sees this.
 audit-person = Person

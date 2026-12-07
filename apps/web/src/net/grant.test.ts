@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { commandName, grantFor, signGrant, signedGrantMessage } from './grant';
+import { MAX_GRANT_TTL_MS, commandName, grantFor, signGrant, signedGrantMessage } from './grant';
 import type { Device } from './approval';
 
 describe('grants', () => {
@@ -82,5 +82,15 @@ describe('grants', () => {
     const other = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, keys.publicKey,
       g.signature as BufferSource, signedGrantMessage('desktop', g.grantId, 'node', ['agent.start'], g.expiresAtMs) as BufferSource);
     expect(other).toBe(false);
+  });
+
+  it('signs the length the ask names, never longer than the machine takes', async () => {
+    const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+    const device: Device = { id: 'web-1', keys, publicKeyHex: '' };
+    const ask = { scope: 'agent:a1', commands: ['terminal.input'], kind: 'typing' as const };
+    expect((await signGrant(device, 'laptop', { ...ask, ttlMs: 15 * 60_000 }, 1000)).expiresAtMs).toBe(1000 + 15 * 60_000);
+    // Eight hours is the machine's longest: signed 5 minutes under it, so a browser clock a little ahead still lands.
+    expect((await signGrant(device, 'laptop', { ...ask, ttlMs: 8 * 3_600_000 }, 1000)).expiresAtMs).toBe(1000 + MAX_GRANT_TTL_MS - 300_000);
+    expect((await signGrant(device, 'laptop', { ...ask, ttlMs: 24 * 3_600_000 }, 1000)).expiresAtMs).toBe(1000 + MAX_GRANT_TTL_MS - 300_000);
   });
 });

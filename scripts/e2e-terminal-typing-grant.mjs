@@ -114,7 +114,7 @@ try {
   assert.ok(refused(/^a$/), 'the actual keystroke triggered the typing question');
   await page.getByText(/3 keys are waiting/).waitFor();
   assert.equal(await dialog.count(), 0, 'typing opened a dialog over the window');
-  await bar.getByRole('button', { name: 'Allow for 1 hour' }).click();
+  await bar.getByRole('button', { name: 'Allow', exact: true }).click();
   await page.getByText('reply received', { exact: true }).waitFor();
   // What the program read, not only the order of the machine's answers: the three keys reached it as typed.
   await page.getByText(/^typed [a-z]{3}$/).waitFor();

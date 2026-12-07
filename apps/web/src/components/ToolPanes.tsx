@@ -15,6 +15,7 @@ import { FilesView } from './FilesView';
 import { Icon } from './Icon';
 import { shownState, StateBadge } from './StateBadge';
 import { visible } from '../net/hidden';
+import { typingPlaces } from '../terminal/typingChoice';
 
 // The tool panes of the workspace (ADR-0068, docs/ux/main-window.md, "Panes"): Changes, Files, File manager and Terminal, each one a
 // pane of its own that sits beside an agent. Every one shows one agent's folder; the bar on top switches to another folder (another
@@ -163,7 +164,7 @@ export function TerminalPane({ agent, source }: { agent: AgentTileModel; source:
       </div>
       <div className="pane min-h-0 flex-1 p-1.5">
         <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-          <TerminalView source={source} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={machineKey(agent)} agent={visible(agent.name)} />
+          <TerminalView source={source} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={machineKey(agent)} agent={visible(agent.name)} places={typingPlaces(agent)} />
         </Suspense>
       </div>
     </div>

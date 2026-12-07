@@ -22,6 +22,7 @@ import { Suspense, lazy, useMemo } from 'react';
 import { visible } from '../net/hidden';
 import { t } from '../i18n';
 import { endedWithError, machineKey, shownExitCode, type AgentTileModel } from '../model';
+import { typingPlaces } from '../terminal/typingChoice';
 
 // The terminal emulator is the heaviest part of the client; load it only when a Focus view needs it.
 const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
@@ -89,7 +90,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         <div className="pane min-h-0 flex-1 bg-surface-0 p-1.5" aria-label={agent.terminal === false ? t('chat-log') : t('focus-terminal')}>
           {agent.terminal === false ? <PromptBox key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} approvals={mine.length ? <div className="grid gap-2"><ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} pinned /></div> : undefined} /> : (
             <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-              <TerminalView source={source} label={t('focus-terminal')} dropMachine={live ? machineKey(agent) : undefined} agent={visible(agent.name)} />
+              <TerminalView source={source} label={t('focus-terminal')} dropMachine={live ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} />
             </Suspense>
           )}
         </div>

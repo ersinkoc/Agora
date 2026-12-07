@@ -802,9 +802,34 @@ typing-bar-held = { $count ->
   }
 typing-bar-held-cut = { $count } tuş bekliyor; izin verdiğinizde yazılacak. Sığandan fazlasını yazdınız, bu yüzden o noktadan sonrası saklanmadı.
 typing-bar-cannot = Bu pencere bu onayı veremez: bu cihazda anahtarı yok. Güvendiğiniz bir cihazdan izin verin, sonra burada yeniden deneyin.
-typing-bar-allow = 1 saatliğine izin ver
+typing-bar-allow = İzin ver
 typing-bar-later = Şimdi değil
 typing-bar-retry = Yeniden dene
+typing-ok-for = Ne kadar süre
+typing-ok-length-short = { $minutes ->
+    [15] 15 dk
+    [60] 1 sa
+    [240] 4 sa
+   *[480] 8 sa
+}
+typing-ok-length = { $minutes ->
+    [15] 15 dakika
+    [60] 1 saat
+    [240] 4 saat
+   *[480] 8 saat
+}
+typing-ok-who = Kimin için
+typing-ok-scope-agent = Bu ajan
+typing-ok-scope-project = { $project } içindekilerin tümü
+typing-ok-scope-machine = { $machine } üzerindekilerin tümü
+typing-ok-messages = Mesaj göndermek de
+typing-ok-this-terminal = bu terminal
+typing-ok-this-machine = bu makine
+typing-ok-means-agent = { $length } boyunca { $agent } içine yazmaya ve ona mesaj göndermeye izin verir.
+typing-ok-means-project = { $length } boyunca { $project } içindeki her ajana yazmaya izin verir.
+typing-ok-means-project-messages = { $length } boyunca { $project } içindeki her ajana yazmaya ve onlara mesaj göndermeye izin verir.
+typing-ok-means-machine = { $length } boyunca { $machine } üzerindeki her ajana yazmaya izin verir.
+typing-ok-means-machine-messages = { $length } boyunca { $machine } üzerindeki her ajana yazmaya ve onlara mesaj göndermeye izin verir.
 audit-title = Hareketler
 # t-935: changed with the English text; needs a native read.
 audit-intro = Agora'nızda kim ne yaptı? En yeni işlem en üstte gösterilir. Yalnızca sahibi görebilir.

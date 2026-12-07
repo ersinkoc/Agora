@@ -14,7 +14,8 @@ import { agora } from '../gen/agora.js';
 import { CONTROL_KIND, decodeFrame, encodeFrame, STREAM_COMMANDS, STREAM_CONTROL } from '../net/frame';
 import { connectLive, type Socket } from '../net/live';
 import { TypingBar } from '../terminal/TypingBar';
-import { TypingOkContext } from '../terminal/typingOk';
+import { TypingMachineWideContext, TypingOkContext } from '../terminal/typingOk';
+import type { TypingPlaces } from '../terminal/typingChoice';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -145,7 +146,7 @@ class TypingHub implements Socket {
 }
 
 describe('typing into an agent whose machine asks first (t-3728)', () => {
-  const open = (withKey = true) => {
+  const open = (withKey = true, places?: TypingPlaces, wide = true) => {
     let hub!: TypingHub;
     const asked: string[] = [];
     const live = connectLive({ url: 'ws://hub/', token: 't', backoffMs: () => 0, socket: () => (hub = new TypingHub()), onState: () => {}, onView: () => {},
@@ -156,7 +157,7 @@ describe('typing into an agent whose machine asks first (t-3728)', () => {
     const give = vi.fn(async (node: string, ask: { scope: string; commands: string[] }) => {
       await live.command(node, { grantCreate: { grantId: 'gr-1', scope: ask.scope, commands: ask.commands, expiresAtMs: 1, signerDeviceId: 'd', signature: new Uint8Array() } });
     });
-    act(() => root.render(<TypingOkContext.Provider value={withKey ? give : undefined}><TypingBar gate={session.typing} agent="claude · a-1" onAnswered={() => {}} /></TypingOkContext.Provider>));
+    act(() => root.render(<TypingOkContext.Provider value={withKey ? give : undefined}><TypingMachineWideContext.Provider value={wide}><TypingBar gate={session.typing} agent="claude · a-1" places={places} onAnswered={() => {}} /></TypingMachineWideContext.Provider></TypingOkContext.Provider>));
     const type = (text: string) => { for (const k of text) session.sendInput(new TextEncoder().encode(k)); };
     return { hub: () => hub, asked, session, give, type, live };
   };
@@ -174,13 +175,56 @@ describe('typing into an agent whose machine asks first (t-3728)', () => {
     // Enter typed ahead goes to the terminal's queue, never to Allow: the bar takes no keyboard focus.
     expect(document.activeElement).toBe(document.body);
     expect(o.give).not.toHaveBeenCalled();
-    await act(async () => { button('Allow for 1 hour')!.click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    await act(async () => { button('Allow')!.click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
     await flush();
     expect(o.hub().grants).toBe(1);
     expect(o.hub().typed.join('')).toBe('hello');
     expect(bar()).toBeNull();
     expect(o.asked).toEqual([]);
     o.live.close();
+  });
+
+  it('signs the length, the reach and the messages chosen, says exactly that, and asks next time from this choice', async () => {
+    localStorage.removeItem('agora.typingOk.v1');
+    const o = open(true, { projectId: 'p-9', project: 'shop-api', machine: 'laptop' });
+    o.type('ls');
+    await flush();
+    const means = () => bar()?.querySelector('[data-typing-means]')?.textContent;
+    expect(means()).toBe('Allows typing into claude · a-1 and sending it messages for 1 hour.');
+    // Typing into this agent covers its messages: no switch until the grant reaches further.
+    expect(bar()!.querySelector('[role="switch"]')).toBeNull();
+    act(() => { button('4 h')!.click(); });
+    act(() => { button('All on laptop')!.click(); });
+    act(() => { (bar()!.querySelector('[role="switch"]') as HTMLButtonElement).click(); });
+    expect(means()).toBe('Allows typing into every agent on laptop and sending them messages for 4 hours.');
+    // Choosing does not take the keyboard from the terminal.
+    act(() => { button('All in shop-api')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); });
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => { button('Allow')!.click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    await flush();
+    expect(o.give).toHaveBeenCalledWith('n1', { scope: 'node', commands: ['terminal.input', 'agent.prompt'], kind: 'typing', ttlMs: 4 * 3_600_000 });
+    expect(o.hub().typed.join('')).toBe('ls');
+    expect(JSON.parse(localStorage.getItem('agora.typingOk.v1') ?? '{}')).toEqual({ minutes: 240, scope: 'machine', messages: true });
+    o.live.close();
+    act(() => root.render(<></>));
+    const next = open(true, { projectId: 'p-9', project: 'shop-api', machine: 'laptop' });
+    next.type('x');
+    await flush();
+    expect(means()).toBe('Allows typing into every agent on laptop and sending them messages for 4 hours.');
+    next.live.close();
+    localStorage.removeItem('agora.typingOk.v1');
+  });
+
+  it('a member is not offered the whole machine, which its machine may refuse (ADR-0049 B), even when it was the last choice', async () => {
+    localStorage.setItem('agora.typingOk.v1', JSON.stringify({ minutes: 60, scope: 'machine', messages: false }));
+    const o = open(true, { projectId: 'p-9', project: 'shop-api', machine: 'laptop' }, false);
+    o.type('x');
+    await flush();
+    expect(button('All on laptop')).toBeUndefined();
+    expect(button('All in shop-api')).toBeDefined();
+    expect(bar()?.querySelector('[data-typing-means]')?.textContent).toBe('Allows typing into claude · a-1 and sending it messages for 1 hour.');
+    o.live.close();
+    localStorage.removeItem('agora.typingOk.v1');
   });
 
   it('Not now drops what waits and types nothing; the next key asks again', async () => {
@@ -201,7 +245,8 @@ describe('typing into an agent whose machine asks first (t-3728)', () => {
     o.type('a');
     await flush();
     expect(bar()?.textContent).toContain('it has no key on this device');
-    expect(button('Allow for 1 hour')).toBeUndefined();
+    expect(button('Allow')).toBeUndefined();
+    expect(bar()?.querySelector('[role="radiogroup"]')).toBeNull();
     // Allowed from another device: Try again types what waits, without a question here.
     o.hub().granted = true;
     await act(async () => { button('Try again')!.click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
