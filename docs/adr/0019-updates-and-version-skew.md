@@ -151,6 +151,10 @@ that code, and puts the previous program back (and records the release in `<data
 version in `run/node.version` within 60 s: "started on this machine" (control socket bound, ledger read), never "reached the hub"
 (on macOS an ad hoc signed build may need the Local Network permission again, which `agora status` names). The program Windows moves
 aside (`.old`, `.old-<pid>-<n>`) is removed when the supervisor starts. (`update.auto` was read and not used then: built in step 4 below.)
+Fixed (2026-12-07, t-3969): a stop that comes while the new node has not yet said it is up keeps the check for the next supervisor
+(`run/node.update.unchecked`, written private to the node's user; one that is a link, belongs to another user or is open to others is ignored, and it is removed when it is taken). Before, nothing kept it, so the release stayed in place unchecked and could crash-loop with nothing put
+back. The next supervisor finishes the check on its first start, with the same 60 s and the same put-back, but only while the program
+is still that release (its SHA-256) and the hand-off names `<program>.previous` as the previous program, which is there. A program put in place since then is never put back.
 
 Fixed (2026-12-02, t-645): the stages a node says. While it updates: `downloading`, `restarting`, `refused` (a swap that fails leaves
 the old program running and says `refused` with its code). Before the swap the node writes its own `<data>/update-pending` (`version

@@ -314,6 +314,9 @@ pub const VERSION_FILE: &str = "node.version";
 /// `<home>/run/node.update`: the update a node handed to its supervisor (the release, its binary's SHA-256, the previous program, the
 /// data folder), written before the swap; read only after an exit with [`EXIT_UPDATE`].
 pub const HANDOFF_FILE: &str = "node.update";
+/// `<home>/run/node.update.unchecked`: an update whose new node had not said it was up when its supervisor was asked to stop, in the
+/// lines of [`HANDOFF_FILE`]. The next supervisor finishes its check (t-601).
+pub const UNCHECKED_FILE: &str = "node.update.unchecked";
 
 /// Says that this node (`version`, `pid`) is up on this machine ([`VERSION_FILE`] in `run_dir`).
 pub fn write_started(run_dir: &Path, version: &str, pid: u32) -> std::io::Result<()> {
@@ -344,6 +347,24 @@ pub struct Handoff {
 impl Handoff {
     /// Writes it in `run_dir`, one `key=value` per line.
     pub fn write(&self, run_dir: &Path) -> std::io::Result<()> {
+        self.write_as(&run_dir.join(HANDOFF_FILE))
+    }
+
+    /// Keeps it for the next supervisor ([`UNCHECKED_FILE`]): its new node had not said it was up when this one was asked to stop.
+    pub fn keep_unchecked(&self, run_dir: &Path) -> std::io::Result<()> {
+        self.write_as(&run_dir.join(UNCHECKED_FILE))
+    }
+
+    /// The update a stopped supervisor left unchecked, when it is whole and private to this user (a regular file of its own, not a
+    /// link, that no other user can read or write, as [`Self::keep_unchecked`] writes it); taken (the file is removed either way).
+    pub fn take_unchecked(run_dir: &Path) -> Option<Self> {
+        let file = run_dir.join(UNCHECKED_FILE);
+        let h = read_private_text(&file).and_then(|text| Self::parse(&text));
+        let _ = std::fs::remove_file(file);
+        h
+    }
+
+    fn write_as(&self, file: &Path) -> std::io::Result<()> {
         let text = format!(
             "version={}\nsha256={}\nprevious={}\ndata={}\n",
             self.version,
@@ -351,12 +372,19 @@ impl Handoff {
             self.previous.display(),
             self.data_dir.display()
         );
-        agora_platform::write_private(&run_dir.join(HANDOFF_FILE), text.as_bytes())
+        agora_platform::write_private(file, text.as_bytes())
     }
 
     /// The one in `run_dir`, when it is whole.
     pub fn read(run_dir: &Path) -> Option<Self> {
-        let text = std::fs::read_to_string(run_dir.join(HANDOFF_FILE)).ok()?;
+        Self::read_as(&run_dir.join(HANDOFF_FILE))
+    }
+
+    fn read_as(file: &Path) -> Option<Self> {
+        Self::parse(&std::fs::read_to_string(file).ok()?)
+    }
+
+    fn parse(text: &str) -> Option<Self> {
         let get = |k: &str| {
             text.lines()
                 .find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix('=')))
@@ -375,6 +403,23 @@ impl Handoff {
     pub fn clear(run_dir: &Path) {
         let _ = std::fs::remove_file(run_dir.join(HANDOFF_FILE));
     }
+}
+
+/// The text of a small file only this user can have written or read: opened without following a link, a regular file, not owned by
+/// another user or open to others (Unix; on Windows `write_private`'s owner-only ACL protects it).
+fn read_private_text(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let file = agora_platform::open_read_no_follow(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file()
+        || agora_platform::others_can_write(&meta)
+        || agora_platform::others_can_read(&meta)
+    {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(4096).read_to_string(&mut text).ok()?;
+    Some(text)
 }
 
 /// `path` with `suffix` added to its file name (`agora` → `agora.new`).
@@ -2054,6 +2099,60 @@ mod tests {
             size: program.len() as u64,
             sha256: sha_hex(program),
         }
+    }
+
+    /// t-601's check across a stop: the update left unchecked is written private, taken once, and taken only when it is private to
+    /// this user and not a link; a file that is not is ignored and removed (a link removed as itself).
+    #[test]
+    fn an_unchecked_update_is_private_taken_once_and_ignored_when_it_is_not() {
+        let dir = staging("unchecked");
+        let h = Handoff {
+            version: VERSION.into(),
+            sha256: "e".repeat(64),
+            previous: dir.join("agora.previous"),
+            data_dir: dir.join("data"),
+        };
+        h.keep_unchecked(&dir).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.join(UNCHECKED_FILE))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert_eq!(Handoff::take_unchecked(&dir), Some(h.clone()));
+        assert_eq!(Handoff::take_unchecked(&dir), None, "taken once");
+        assert!(!dir.join(UNCHECKED_FILE).exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            h.keep_unchecked(&dir).unwrap();
+            std::fs::set_permissions(
+                dir.join(UNCHECKED_FILE),
+                std::fs::Permissions::from_mode(0o644),
+            )
+            .unwrap();
+            assert_eq!(Handoff::take_unchecked(&dir), None, "others can read it");
+            assert!(!dir.join(UNCHECKED_FILE).exists());
+            let elsewhere = staging("unchecked-elsewhere");
+            h.keep_unchecked(&elsewhere).unwrap();
+            std::os::unix::fs::symlink(elsewhere.join(UNCHECKED_FILE), dir.join(UNCHECKED_FILE))
+                .unwrap();
+            assert_eq!(
+                Handoff::take_unchecked(&dir),
+                None,
+                "a link is not followed"
+            );
+            assert!(std::fs::symlink_metadata(dir.join(UNCHECKED_FILE)).is_err());
+            assert!(
+                elsewhere.join(UNCHECKED_FILE).exists(),
+                "its target is left alone"
+            );
+            let _ = std::fs::remove_dir_all(elsewhere);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

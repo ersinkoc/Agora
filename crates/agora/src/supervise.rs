@@ -106,6 +106,13 @@ pub(crate) trait Updater {
     fn put_back(&mut self) -> std::io::Result<()>;
     /// It did: the hand-off is forgotten.
     fn done(&mut self);
+    /// A stop came before the node of the release handed over said it is up: the check is kept for the next supervisor (t-601).
+    fn keep_unchecked(&mut self) {}
+    /// At the supervisor's start: the release a stopped supervisor left unchecked; its first child is checked for it as after a
+    /// hand-over.
+    fn unchecked(&mut self) -> Option<String> {
+        None
+    }
 }
 
 /// No updates (a hub; the tests of the restart rule).
@@ -189,10 +196,40 @@ impl Updater for NodeUpdater {
     fn done(&mut self) {
         self.handoff = None;
     }
+
+    fn keep_unchecked(&mut self) {
+        if let Some(h) = self.handoff.take() {
+            // Best effort: when it cannot be written, the release stays in place unchecked, as before t-601's fix.
+            let _ = h.keep_unchecked(&self.run);
+        }
+    }
+
+    fn unchecked(&mut self) -> Option<String> {
+        let h = agora_node::updates::Handoff::take_unchecked(&self.run)?;
+        // Only while the program is still that release and its previous program is there, beside it as the update keeps it: a program
+        // put in place since (by hand, by a package) is never put back, and a kept hand-off never names another file to put in its place.
+        if h.previous != agora_node::updates::beside(&self.program, ".previous") {
+            return None;
+        }
+        let program = std::fs::read(&self.program).ok()?;
+        let sha256: String = ring::digest::digest(&ring::digest::SHA256, &program)
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if sha256 != h.sha256 || !h.previous.is_file() {
+            return None;
+        }
+        let version = h.version.clone();
+        self.handoff = Some(h);
+        Some(version)
+    }
 }
 
 /// Runs children made by `start` by the rule until one stops, refuses, or the supervisor gives up or is asked to stop. `blocked` is
-/// asked before every start; an event from it ends the supervisor. Returns the exit code for the supervisor.
+/// asked before every start; an event from it ends the supervisor. `stop` says whether a stop was requested (the supervisor's:
+/// [`agora_platform::stop_requested`]). Returns the exit code for the supervisor.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run(
     rule: &RestartRule,
     mut start: impl FnMut() -> std::io::Result<agora_platform::Bound>,
@@ -200,18 +237,24 @@ pub(crate) fn run(
     mut note: impl FnMut(&Event),
     updater: &mut dyn Updater,
     update_wait: Duration,
+    stop: &dyn Fn() -> bool,
 ) -> std::io::Result<i32> {
     let clock = Instant::now();
     let ms = |at: Instant| u64::try_from(at.duration_since(clock).as_millis()).unwrap_or(u64::MAX);
     let mut restarts = Restarts::default();
-    // ADR-0019 Amendment A: the release the child just started for, when it was handed over.
-    let mut updating: Option<String> = None;
+    // ADR-0019 Amendment A: the release the child just started for, when it was handed over (or left unchecked by a stopped
+    // supervisor, t-601).
+    let mut updating: Option<String> = updater.unchecked();
     loop {
-        if agora_platform::stop_requested() {
-            note(&Event::StopRequest);
-            return Ok(0);
-        }
-        if let Some(e) = blocked() {
+        let ended = if stop() {
+            Some(Event::StopRequest)
+        } else {
+            blocked()
+        };
+        if let Some(e) = ended {
+            if updating.is_some() {
+                updater.keep_unchecked();
+            }
             note(&e);
             return Ok(0);
         }
@@ -227,7 +270,7 @@ pub(crate) fn run(
         let began = ms(Instant::now());
         agora_platform::forward_stop_to(Some(b.child.id()));
         // A request caught between the start and the line above was not passed on: pass it on now, as the handler would have.
-        if agora_platform::stop_requested() {
+        if stop() {
             let _ = agora_platform::terminate_process(b.child.id());
         }
         // ADR-0019 Amendment A decision 6: the node of a new release has `update_wait` to say it is up on this machine (whether it
@@ -238,10 +281,7 @@ pub(crate) fn run(
                 if updater.started(b.child.id()) {
                     break true;
                 }
-                if agora_platform::stop_requested()
-                    || b.child.try_wait()?.is_some()
-                    || Instant::now() >= until
-                {
+                if stop() || b.child.try_wait()?.is_some() || Instant::now() >= until {
                     break false;
                 }
                 std::thread::sleep(Duration::from_millis(100));
@@ -249,13 +289,16 @@ pub(crate) fn run(
             if up {
                 updater.done();
                 note(&Event::Updated { version });
-            } else if !agora_platform::stop_requested() {
+            } else if !stop() {
                 agora_platform::forward_stop_to(None);
                 let _ = b.child.kill();
                 let _ = b.child.wait();
                 updater.put_back()?;
                 note(&Event::PutBack { version });
                 continue;
+            } else {
+                // Stopped before that node said it is up: the next supervisor finishes the check (t-601).
+                updater.keep_unchecked();
             }
         }
         // Wait without reaping, so the pid a stop request is passed on to stays this child's until the target is cleared.
@@ -263,7 +306,7 @@ pub(crate) fn run(
         agora_platform::forward_stop_to(None);
         ended?;
         let status = b.child.wait()?;
-        if agora_platform::stop_requested() {
+        if stop() {
             note(&Event::StopRequest);
             return Ok(0);
         }
@@ -305,7 +348,7 @@ pub(crate) fn run(
                     count,
                 });
                 let end = Instant::now() + Duration::from_millis(wait_ms);
-                while Instant::now() < end && !agora_platform::stop_requested() {
+                while Instant::now() < end && !stop() {
                     std::thread::sleep(Duration::from_millis(100));
                 }
             }
@@ -717,6 +760,7 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
         },
         updater,
         UPDATE_START_WAIT,
+        &agora_platform::stop_requested,
     );
     match code {
         Ok(c) => planned(u8::try_from(c).unwrap_or(1)),
@@ -869,6 +913,7 @@ mod tests {
             |e| events.push(e.clone()),
             &mut NoUpdates,
             UPDATE_START_WAIT,
+            &agora_platform::stop_requested,
         )
         .unwrap();
         (rc, starts, events)
@@ -956,6 +1001,7 @@ mod tests {
             |e| events.push(e.clone()),
             updater,
             Duration::from_millis(400),
+            &agora_platform::stop_requested,
         )
         .unwrap();
         (starts, events)
@@ -1081,6 +1127,154 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// follow-ups.md (t-601, agora-ac's review of N3b-2): a stop that comes while the new release's node has not said it is up leaves
+    /// that release unchecked. The next supervisor finishes the check: when that node does not say it is up either, the previous
+    /// program is put back (ADR-0019 Amendment A decision 6), as if no stop had come between.
+    #[test]
+    fn a_stop_during_a_releases_check_leaves_the_check_to_the_next_start() {
+        use agora_node::updates::{beside, failed_before, Handoff, EXIT_UPDATE};
+        use std::cell::Cell;
+        let dir = std::env::temp_dir().join(format!("agora-node-unchecked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (run_dir, data) = (dir.join("run"), dir.join("data"));
+        std::fs::create_dir_all(&run_dir).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let program = dir.join("agora");
+        std::fs::write(&program, b"new").unwrap();
+        std::fs::write(beside(&program, ".previous"), b"old").unwrap();
+        let sha256: String = ring::digest::digest(&ring::digest::SHA256, b"new")
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let handoff = Handoff {
+            version: "0.3.50".into(),
+            sha256: sha256.clone(),
+            previous: beside(&program, ".previous"),
+            data_dir: data.clone(),
+        };
+
+        // The first supervisor: its node hands 0.3.50 over, and the stop comes 200 ms into that release's check.
+        let mut u = NodeUpdater::new(program.clone(), run_dir.clone());
+        u.clean_leftovers();
+        handoff.write(&run_dir).unwrap();
+        let (starts, checked_from) = (Cell::new(0), Cell::new(None::<Instant>));
+        let mut events = Vec::new();
+        let plan = [(100, EXIT_UPDATE), (1_500, 0)];
+        run(
+            &fast_rule(),
+            || {
+                let (after, code) = plan[starts.get().min(plan.len() - 1)];
+                starts.set(starts.get() + 1);
+                if starts.get() == 2 {
+                    checked_from.set(Some(Instant::now()));
+                }
+                agora_platform::spawn_bound(&mut child(after, code))
+            },
+            || None,
+            |e| events.push(e.clone()),
+            &mut u,
+            Duration::from_secs(30),
+            &|| {
+                checked_from
+                    .get()
+                    .is_some_and(|t| t.elapsed() >= Duration::from_millis(200))
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            events,
+            [
+                Event::UpdateRestart {
+                    version: "0.3.50".into()
+                },
+                Event::StopRequest
+            ]
+        );
+        assert_eq!(
+            std::fs::read(&program).unwrap(),
+            b"new",
+            "a stop puts nothing back"
+        );
+
+        // The next supervisor: the release's node does not say it is up this time either.
+        let mut u = NodeUpdater::new(program.clone(), run_dir.clone());
+        u.clean_leftovers();
+        let mut events = Vec::new();
+        run(
+            &fast_rule(),
+            || agora_platform::spawn_bound(&mut child(300, 0)),
+            || None,
+            |e| events.push(e.clone()),
+            &mut u,
+            Duration::from_millis(400),
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read(&program).unwrap(),
+            b"old",
+            "the next start did not finish the release's check: {events:?}"
+        );
+        assert_eq!(
+            events,
+            [
+                Event::PutBack {
+                    version: "0.3.50".into()
+                },
+                Event::Stopped
+            ]
+        );
+        assert!(failed_before(&data, "0.3.50", &sha256));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The check a stopped supervisor left is finished only while the program is still that release and its previous program is
+    /// `<program>.previous`: a program put in place since is never put back, and no other file is ever put in its place. It is taken
+    /// once (t-601).
+    #[test]
+    fn an_unchecked_release_is_checked_only_while_the_program_is_that_release() {
+        use agora_node::updates::{beside, Handoff, UNCHECKED_FILE};
+        let dir =
+            std::env::temp_dir().join(format!("agora-node-unchecked-sha-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let run_dir = dir.join("run");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let program = dir.join("agora");
+        std::fs::write(&program, b"put in place by hand").unwrap();
+        std::fs::write(beside(&program, ".previous"), b"old").unwrap();
+        let handoff = |sha256: String| Handoff {
+            version: "0.3.50".into(),
+            sha256,
+            previous: beside(&program, ".previous"),
+            data_dir: dir.join("data"),
+        };
+        let mut u = NodeUpdater::new(program.clone(), run_dir.clone());
+        handoff("e".repeat(64)).keep_unchecked(&run_dir).unwrap();
+        assert_eq!(u.unchecked(), None);
+        assert!(!run_dir.join(UNCHECKED_FILE).exists(), "it is forgotten");
+        let sha256: String = ring::digest::digest(&ring::digest::SHA256, b"put in place by hand")
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        // Its previous program named elsewhere, even an existing file: forgotten (agora-ac's n1 on t-3969).
+        let elsewhere = dir.join("elsewhere");
+        std::fs::write(&elsewhere, b"another program").unwrap();
+        Handoff {
+            previous: elsewhere,
+            ..handoff(sha256.clone())
+        }
+        .keep_unchecked(&run_dir)
+        .unwrap();
+        assert_eq!(u.unchecked(), None);
+        assert!(!run_dir.join(UNCHECKED_FILE).exists(), "it is forgotten");
+        handoff(sha256).keep_unchecked(&run_dir).unwrap();
+        assert_eq!(u.unchecked(), Some("0.3.50".into()));
+        assert_eq!(u.unchecked(), None, "taken once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn nothing_starts_when_the_role_already_runs_or_the_lock_is_gone() {
         for blocker in [Event::AlreadyRunning, Event::LostLock] {
@@ -1096,6 +1290,7 @@ mod tests {
                 |e| events.push(e.clone()),
                 &mut NoUpdates,
                 UPDATE_START_WAIT,
+                &agora_platform::stop_requested,
             )
             .unwrap();
             assert_eq!((rc, starts), (0, 0));
