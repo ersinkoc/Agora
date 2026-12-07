@@ -173,6 +173,16 @@ impl Uplink {
         }
         let replay = self.rewind_to(ok.from_seq)?;
         self.phase = Phase::Streaming;
+        // ADR-0041 Amendment C (t-3922): a hub clears how this machine gates typing at each new link; one that agreed hears it again
+        // (a resync's announcement already says it).
+        if replay == Replay::Resumed
+            && self
+                .agreed
+                .iter()
+                .any(|c| c == agora_protocol::handshake::NODE_TYPING_V1)
+        {
+            self.sink.restate_typing();
+        }
         Ok(replay)
     }
 
@@ -427,6 +437,37 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// ADR-0041 Amendment C (t-3922, agora-ac): a hub clears a machine's typing report at each new link, so a link that resumes with no
+    /// resync and agreed on `node.typing.v1` hears the last report again; one that did not agree, or a node that said none, nothing.
+    #[test]
+    fn a_resumed_link_that_agreed_hears_the_last_typing_report_again() {
+        use agora_protocol::handshake::NODE_TYPING_V1;
+        use agora_protocol::v1::{NodeTyping, NodeTypingMode};
+        let s = bare("typing-again", 1 << 20);
+        let reports = |s: &EventSink| {
+            s.events_after(0)
+                .into_iter()
+                .filter(|e| matches!(e.body, Some(Body::NodeTyping(_))))
+                .count()
+        };
+        let _ = streaming_with(&s, &[NODE_TYPING_V1], &[NODE_TYPING_V1]);
+        assert_eq!(reports(&s), 0, "nothing said yet");
+        s.node_typing(NodeTyping {
+            mode: NodeTypingMode::Asks.into(),
+            reason: String::new(),
+        });
+        assert_eq!(reports(&s), 1);
+        let _ = streaming_with(&s, &[NODE_TYPING_V1], &[]);
+        let _ = streaming_with(&s, &[], &[NODE_TYPING_V1]);
+        assert_eq!(reports(&s), 1, "a link that did not agree");
+        let _ = streaming_with(&s, &[NODE_TYPING_V1], &[NODE_TYPING_V1]);
+        assert_eq!(reports(&s), 2, "said again");
+        assert!(matches!(
+            s.events_after(0).last().and_then(|e| e.body.clone()),
+            Some(Body::NodeTyping(t)) if t.mode() == NodeTypingMode::Asks
+        ));
     }
 
     /// A connection streaming from the first event, whose node offered `offered` and whose hub agreed on `hub`.

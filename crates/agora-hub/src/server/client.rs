@@ -403,8 +403,16 @@ fn fitted_window_snapshot(
                 } else {
                     Vec::new()
                 },
-                // ADR-0041 Amendment C: filled from the hub's build step on (t-3922).
-                typing: None,
+                // ADR-0041 Amendment C (t-3922): the newest report, its reason to the owner's full window only (a scoped window's cut
+                // never holds it: `Scope::filter_view`).
+                typing: n.typing.as_ref().map(|t| v1::NodeTyping {
+                    mode: t.mode,
+                    reason: if owner {
+                        t.reason.clone()
+                    } else {
+                        String::new()
+                    },
+                }),
             })
             .collect(),
         checkouts: view

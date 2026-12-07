@@ -22,10 +22,10 @@ use crate::{home, Opts, Say};
 pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 
 /// What a node offers that this hub does not agree on yet, so it refuses every command that needs it. Each one names the step that
-/// takes it out of here and adds it to `HUB_CAPABILITIES`: ADR-0041 Amendment C's `node.typing.v1` with its hub step (t-3922 step 3;
-/// until then a node's `NodeTyping` reaches this hub without its body). Earlier: ADR-0161's `agent.activity.v1` with its hub step.
+/// takes it out of here and adds it to `HUB_CAPABILITIES`. None now: ADR-0041 Amendment C's `node.typing.v1` left with its hub step
+/// (t-3922 step 3), ADR-0161's `agent.activity.v1` with its own.
 #[cfg(test)]
-const NOT_YET_ON_THE_HUB: &[&str] = &[agora_protocol::handshake::NODE_TYPING_V1];
+const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: t-3741's `team_chat.post.v1` (its schema step; the
 /// node and then the hub offer it in their build steps). Earlier ones left: ADR-0041 Amendment C's `node.typing.v1` with its node
@@ -129,6 +129,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0161 (the hub step): a node's agents' activity lines (`AGENT_ACTIVITY` frames), kept in memory beside each agent's state and
     // sent to the windows that see it (`agora_hub::activity`); every window is offered it (`agora_hub::server::client::client_welcome`).
     agora_protocol::handshake::AGENT_ACTIVITY_V1,
+    // ADR-0041 Amendment C (t-3922 step 3): a node's `NodeTyping`, kept per machine in `NodeSnapshot.typing`, its reason for the
+    // owner's full window only (`agora_hub::projection`, `scope` and `session` tests); a link that did not agree stores it blank.
+    agora_protocol::handshake::NODE_TYPING_V1,
     // ADR-0058
     "agent.set_mode",
     "agent.set_model",

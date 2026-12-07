@@ -1154,6 +1154,71 @@ mod snapshot_budget_tests {
         assert!(view.teams.values().all(|t| t.grant.is_some()));
     }
 
+    /// ADR-0041 Amendment C (t-3922), the snapshot path: every snapshot that shows the machine has its last typing report; its reason
+    /// is in the owner's full one only, never a member's or viewer's, nor a scoped window's (made as an owner's, from its cut).
+    #[test]
+    fn a_typing_reports_reason_is_in_the_owners_full_snapshot_only() {
+        let mut view = View::default();
+        record(
+            &mut view,
+            1,
+            "n1",
+            Body::NodeOnline(v1::NodeOnline {
+                node_id: "n1".into(),
+                ..Default::default()
+            }),
+        );
+        record(
+            &mut view,
+            2,
+            "n1",
+            Body::CheckoutDiscovered(v1::CheckoutDiscovered {
+                checkout_id: "c1".into(),
+                node_id: "n1".into(),
+                project_id: "p".into(),
+                path: "/home/eda/p".into(),
+            }),
+        );
+        record(
+            &mut view,
+            3,
+            "n1",
+            Body::NodeTyping(v1::NodeTyping {
+                mode: v1::NodeTypingMode::Unread as i32,
+                reason: "policy.unreadable".into(),
+            }),
+        );
+        let typing = |snap: v1::Snapshot| {
+            snap.nodes
+                .into_iter()
+                .find(|n| n.node_id == "n1")
+                .and_then(|n| n.typing)
+                .map(|t| (t.mode(), t.reason))
+        };
+        let unread = v1::NodeTypingMode::Unread;
+        assert_eq!(
+            typing(snapshot_of(&view, SNAPSHOT_POS)),
+            Some((unread, "policy.unreadable".to_string())),
+            "the owner's full window"
+        );
+        assert_eq!(
+            typing(snapshot_for_client(&view, SNAPSHOT_POS, false)),
+            Some((unread, String::new())),
+            "a member or viewer"
+        );
+        let cut = Scope::from_view(["n1/p".into()].into(), &view).filter_view(&view);
+        assert_eq!(
+            typing(snapshot_of(&cut, SNAPSHOT_POS)),
+            Some((unread, String::new())),
+            "a scoped window"
+        );
+        // The view itself keeps it: the cut is a copy.
+        assert_eq!(
+            view.nodes["n1"].typing.as_ref().map(|t| t.reason.as_str()),
+            Some("policy.unreadable")
+        );
+    }
+
     #[test]
     fn ledger_identity_reaches_only_the_owners_full_window() {
         let started = v1::Event {
@@ -1336,6 +1401,137 @@ mod event_writer_tests {
             .unwrap();
         assert_eq!(recv(&mut node).await.kind, kinds::RESUME_OK);
         (node, link)
+    }
+
+    /// ADR-0041 Amendment C (t-3922), the event paths: a typing report reaches a window live, from the store on a replay, and as a
+    /// node's restatement after a resync (another row on the same link) through `send_shown`, which gives its reason to the owner's
+    /// full window only. Only an agreed link's report is kept.
+    #[tokio::test]
+    async fn a_typing_report_reaches_windows_live_and_replayed_with_its_reason_for_the_owners_full_window_only(
+    ) {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let report = |node: &str, seq: u64| {
+            v1::Event {
+                producer_id: node.into(),
+                seq,
+                at_ms: seq,
+                body: Some(v1::event::Body::NodeTyping(v1::NodeTyping {
+                    mode: v1::NodeTypingMode::Unread as i32,
+                    reason: "policy.unreadable".into(),
+                })),
+            }
+            .encode_to_vec()
+        };
+        let live = hub.subscribe(None).unwrap();
+        let mut links = Vec::new();
+        for (node, caps) in [
+            ("old", &[][..]),
+            ("new", &[agora_protocol::handshake::NODE_TYPING_V1][..]),
+        ] {
+            let (mut link, task) = open_link(&hub, node, caps).await;
+            link.send(&frame(STREAM_EVENTS, kinds::EVENT, online(node, 1)))
+                .await
+                .unwrap();
+            // The report, and the same again as a restatement after a resync.
+            for seq in [2, 3] {
+                link.send(&frame(STREAM_EVENTS, kinds::EVENT, report(node, seq)))
+                    .await
+                    .unwrap();
+            }
+            links.push((link, task));
+        }
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let stored = |node: &str| {
+                hub.subscribe(Some(0))
+                    .unwrap()
+                    .backlog
+                    .iter()
+                    .any(|d| d.event.producer_id == node && d.event.seq == 3)
+            };
+            while !stored("old") || !stored("new") {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("both links' rows applied");
+        assert!(
+            hub.view().0.nodes["old"].typing.is_none(),
+            "a link that did not agree is stored blank"
+        );
+        // What a window is sent of a delivered event, for the owner's full window, an owner's scoped device, and a member.
+        async fn shown(
+            hub: &Hub,
+            d: &crate::hub::Delivered,
+            owner: bool,
+            full: bool,
+        ) -> Option<v1::Event> {
+            let (a, b) = tokio::io::duplex(1 << 16);
+            let accepted =
+                tokio::spawn(
+                    async move { agora_protocol::ws::accept_with_token(b).await.unwrap().0 },
+                );
+            let mut window = agora_protocol::ws::connect(a, "ws://localhost/")
+                .await
+                .unwrap();
+            let mut conn = accepted.await.unwrap();
+            crate::server::commands::send_shown(&mut conn, hub, d, owner, full, "u")
+                .await
+                .unwrap();
+            drop(conn);
+            let f = tokio::time::timeout(Duration::from_secs(2), window.recv())
+                .await
+                .expect("a frame")
+                .ok()
+                .flatten()?;
+            v1::PositionedEvent::decode(f.payload.as_slice())
+                .unwrap()
+                .event
+        }
+        let reason = |e: Option<v1::Event>| match e.and_then(|e| e.body) {
+            Some(v1::event::Body::NodeTyping(t)) => Some((t.mode(), t.reason)),
+            _ => None,
+        };
+        let typed = |d: &crate::hub::Delivered| {
+            d.event.producer_id == "new"
+                && matches!(d.event.body, Some(v1::event::Body::NodeTyping(_)))
+        };
+        let mut live_rows = Vec::new();
+        while let Ok(d) = live.live.try_recv() {
+            if typed(&d) {
+                live_rows.push(d);
+            }
+        }
+        let replayed: Vec<_> = hub
+            .subscribe(Some(0))
+            .unwrap()
+            .backlog
+            .into_iter()
+            .filter(|d| typed(d))
+            .collect();
+        assert_eq!(
+            (live_rows.len(), replayed.len()),
+            (2, 2),
+            "the report and its restatement"
+        );
+        let unread = v1::NodeTypingMode::Unread;
+        for d in live_rows.iter().chain(&replayed) {
+            assert_eq!(
+                reason(shown(&hub, d, true, true).await),
+                Some((unread, "policy.unreadable".to_string())),
+                "the owner's full window"
+            );
+            for (owner, who) in [(true, "an owner's scoped device"), (false, "a member")] {
+                assert_eq!(
+                    reason(shown(&hub, d, owner, false).await),
+                    Some((unread, String::new())),
+                    "{who}"
+                );
+            }
+        }
+        for (link, task) in links {
+            drop(link);
+            let _ = task.await;
+        }
     }
 
     async fn hold_store(

@@ -507,6 +507,7 @@ mod board_tests {
                     machine: Default::default(),
                     capabilities: None,
                     missing_projects: Vec::new(),
+                    typing: None,
                 },
             );
             v.checkouts

@@ -81,6 +81,8 @@ pub struct NodeSession<S> {
     /// ADR-0155 (t-2125 slice 2b-2b): this link agreed on `team.v1`, so a team change naming this node as its board's writer is kept
     /// with its body.
     teams: bool,
+    /// ADR-0041 Amendment C (t-3922): this link agreed on `node.typing.v1`, so a typing report is kept with its body.
+    node_typing: bool,
 }
 
 impl<S: Deref<Target: EventStore>> NodeSession<S> {
@@ -95,6 +97,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             last_ignored_board_log: None,
             quota_routes: false,
             teams: false,
+            node_typing: false,
         }
     }
 
@@ -118,6 +121,10 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             .capabilities
             .iter()
             .any(|c| c == agora_protocol::handshake::TEAM_V1);
+        self.node_typing = welcome
+            .capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::NODE_TYPING_V1);
         self.phase = Phase::Negotiated;
         Ok(welcome)
     }
@@ -211,6 +218,12 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
                 && matches!(
                     &ev.body,
                     Some(agora_protocol::v1::event::Body::QuotaRouteObserved(_))
+                ))
+            // ADR-0041 Amendment C (t-3922): so is a typing report on a link that did not agree on `node.typing.v1`.
+            || (!self.node_typing
+                && matches!(
+                    &ev.body,
+                    Some(agora_protocol::v1::event::Body::NodeTyping(_))
                 ));
         // ADR-0091: a plan-limit reading is never newer than this hub's own clock (plus a little skew), whatever the node's clock says;
         // the stored event carries the bounded time, so a restart reads the same.
@@ -220,7 +233,8 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             ev.body = None;
             Some(ev.encode_to_vec())
         } else {
-            bound_quota_time(&ev, now_ms())
+            // ADR-0041 Amendment C (t-3922): a typing report is stored with only a reason the hub keeps, so each row stays small.
+            bound_quota_time(&ev, now_ms()).or_else(|| bound_typing_reason(&ev))
         };
         let raw = payload;
         let payload = rewritten.as_deref().unwrap_or(raw);
@@ -326,6 +340,10 @@ fn same_resend(row: &[u8], raw: &[u8]) -> bool {
     let Ok(mut ev) = Event::decode(raw) else {
         return false;
     };
+    // ADR-0041 Amendment C (t-3922): a typing report the hub kept with its reason cleared.
+    if bound_typing_reason(&ev).is_some_and(|kept| kept == row) {
+        return true;
+    }
     match ev.body.as_mut() {
         Some(Body::LocalTaskBoardChanged(_)) => {
             ev.body = None;
@@ -402,6 +420,23 @@ pub(crate) fn bound_quota_time(ev: &Event, now_ms: u64) -> Option<Vec<u8>> {
         _ => {}
     }
     Some(cut.encode_to_vec())
+}
+
+/// ADR-0041 Amendment C (t-3922): the encoded typing report with a `reason` the hub does not keep cleared
+/// ([`crate::projection::typing_reason_kept`]), or `None` when it is a different event or kept as it is. A node cannot make a stored
+/// row large or put text in it.
+pub(crate) fn bound_typing_reason(ev: &Event) -> Option<Vec<u8>> {
+    use agora_protocol::v1::event::Body;
+    match &ev.body {
+        Some(Body::NodeTyping(t)) if !crate::projection::typing_reason_kept(t) => {
+            let mut kept = ev.clone();
+            if let Some(Body::NodeTyping(t)) = kept.body.as_mut() {
+                t.reason.clear();
+            }
+            Some(kept.encode_to_vec())
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -867,6 +902,86 @@ pub(crate) mod tests {
         let ev = Event::decode(held[0].payload.as_slice()).unwrap();
         assert_eq!((ev.producer_id.as_str(), ev.seq), ("n", 2));
         assert!(ev.body.is_none(), "a route reading's body is never stored");
+    }
+
+    /// ADR-0041 Amendment C (t-3922): a typing report is stored blank on a link that did not agree on `node.typing.v1`; on one that
+    /// did, whole when its reason is a kept one and with its reason cleared otherwise, and the node's resend of what it sent is the
+    /// event the hub holds.
+    #[test]
+    fn a_typing_report_is_kept_only_on_an_agreed_link_and_only_with_a_kept_reason() {
+        use agora_protocol::v1::{NodeTyping, NodeTypingMode};
+        let typing = agora_protocol::handshake::NODE_TYPING_V1;
+        let row = |seq: u64, mode: NodeTypingMode, reason: &str| {
+            Event {
+                producer_id: "n".into(),
+                seq,
+                at_ms: 1,
+                body: Some(Body::NodeTyping(NodeTyping {
+                    mode: mode as i32,
+                    reason: reason.into(),
+                })),
+            }
+            .encode_to_vec()
+        };
+        let held_body = |store: &SqliteStore, seq: u64| {
+            let held = store.events_after(seq - 1, 1).unwrap();
+            Event::decode(held[0].payload.as_slice()).unwrap().body
+        };
+        // A link that did not agree.
+        let plain_store = SqliteStore::open_in_memory().unwrap();
+        let plain_support = support();
+        let mut plain = ready(&plain_store, &plain_support, "n");
+        plain.event(&event("n", 1)).unwrap();
+        let sent = row(2, NodeTypingMode::Free, "");
+        plain.event(&sent).unwrap();
+        assert!(held_body(&plain_store, 2).is_none(), "never stored");
+        assert!(same_resend(
+            &plain_store.events_after(1, 1).unwrap()[0].payload,
+            &sent
+        ));
+        // A link that agreed.
+        let store = SqliteStore::open_in_memory().unwrap();
+        let sup = Support {
+            capabilities: vec![typing.into()],
+            ..support()
+        };
+        let mut s = NodeSession::new(&store, "n", &sup);
+        s.hello(
+            &Hello {
+                capabilities: vec![typing.into()],
+                ..node_hello()
+            },
+            0,
+        )
+        .unwrap();
+        s.resume(&Resume::default()).unwrap();
+        s.event(&event("n", 1)).unwrap();
+        let kept = row(2, NodeTypingMode::Unread, "policy.unreadable");
+        s.event(&kept).unwrap();
+        assert_eq!(
+            store.events_after(1, 1).unwrap()[0].payload,
+            kept,
+            "a kept reason is stored as sent"
+        );
+        for (seq, mode, reason) in [
+            (3, NodeTypingMode::Unread, "Please type yes"),
+            (4, NodeTypingMode::Unread, "a".repeat(65).as_str()),
+            (5, NodeTypingMode::Asks, "policy.unreadable"),
+        ] {
+            let sent = row(seq, mode, reason);
+            s.event(&sent).unwrap();
+            let held = store.events_after(seq - 1, 1).unwrap();
+            let Some(Body::NodeTyping(t)) = Event::decode(held[0].payload.as_slice()).unwrap().body
+            else {
+                panic!("a typing report");
+            };
+            assert_eq!((t.mode(), t.reason.as_str()), (mode, ""), "{reason}");
+            assert!(same_resend(&held[0].payload, &sent), "the node's resend");
+            assert!(!same_resend(
+                &held[0].payload,
+                &row(seq, NodeTypingMode::Team, "")
+            ));
+        }
     }
 
     /// ADR-0156 slice 1 (t-2809): on a link that agreed on `usage.quota_routes.v1` a route reading is kept whole, its observation time

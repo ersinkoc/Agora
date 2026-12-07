@@ -1256,6 +1256,16 @@ impl EventSink {
         self.record(Body::NodeTyping(said));
     }
 
+    /// ADR-0041 Amendment C (t-3922, agora-ac): the last typing report again, for a new hub link that agreed on `node.typing.v1`. The
+    /// hub clears a machine's report at each new link (a node that no longer says it then shows none), and a link that resumes with
+    /// no resync gets no announcement. Nothing before the first report.
+    pub fn restate_typing(&self) {
+        let last = self.typing.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = &*last {
+            self.restate(Body::NodeTyping(t.clone()));
+        }
+    }
+
     /// ADR-0088: an agent says its app listens on `port` (a card with Open for the person; never an open, no authority).
     pub fn preview_suggested(&self, agent_id: &str, port: u32, note: &str) {
         self.record(Body::PreviewSuggested(v1::PreviewSuggested {

@@ -64,6 +64,32 @@ pub struct NodeView {
     /// ADR-0157 Amendment A: the project folders the node could not open at its latest start (`NodeOnline.missing_projects`, within
     /// [`agora_protocol::missing_projects_kept`]'s caps); replaced at each start. Shown to the owner's full window only.
     pub missing_projects: Vec<String>,
+    /// ADR-0041 Amendment C (t-3922): how the machine last said it gates typing (its newest `NodeTyping`, through [`typing_kept`]),
+    /// kept while it is offline as the last known; `None`: not known. `reason` is shown to the owner's full window only.
+    pub typing: Option<agora_protocol::v1::NodeTyping>,
+}
+
+/// ADR-0041 Amendment C (t-3922): whether a typing report's `reason` may be kept as it is: empty, or a code-shaped one (at most 64 bytes
+/// of `[a-z._]`) with `UNREAD`. A window words only the codes it knows; the hub keeps no other text a node sends there.
+pub(crate) fn typing_reason_kept(typing: &agora_protocol::v1::NodeTyping) -> bool {
+    typing.reason.is_empty()
+        || (typing.mode == agora_protocol::v1::NodeTypingMode::Unread as i32
+            && typing.reason.len() <= 64
+            && typing
+                .reason
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'_'))
+}
+
+/// ADR-0041 Amendment C (t-3922): a typing report as the hub keeps and shows it: its `reason` cleared unless [`typing_reason_kept`].
+pub(crate) fn typing_kept(
+    typing: &agora_protocol::v1::NodeTyping,
+) -> agora_protocol::v1::NodeTyping {
+    let mut kept = typing.clone();
+    if !typing_reason_kept(typing) {
+        kept.reason.clear();
+    }
+    kept
 }
 
 /// ADR-0132: the capabilities the hub publishes to windows, of those a node's link negotiated. A capability is added here when a client
@@ -173,6 +199,7 @@ impl NodeView {
             machine: MachineView::default(),
             capabilities: None,
             missing_projects: Vec::new(),
+            typing: None,
         }
     }
 }
@@ -764,8 +791,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         // did not agree `usage.quota_routes.v1` (t-2154, agent-113's Q-A): refusing it here would end the node's session and stall its
         // link.
         Body::QuotaRouteObserved(_) => return Ok(None),
-        // ADR-0041 Amendment C: how the producer's own machine gates typing (it has no node field, so no machine can report another).
-        // Named in the schema step (t-3922); the hub keeps it from its own build step on.
+        // ADR-0041 Amendment C (t-3922): how the producer's own machine gates typing (it has no node field, so no machine can report
+        // another). The session stores it blank on a link that did not agree `node.typing.v1`, as a route reading.
         Body::NodeTyping(_) => return Ok(None),
         Body::LegacyTaskRetired(_) => return Err("legacy_task_retired"),
         // ADR-0122: the hub's word on a shared item; a node speaks only for itself when it refuses one.
@@ -1414,6 +1441,11 @@ impl View {
                     }
                     // ADR-0132: a new link knows nothing yet, and the current link's end leaves nothing known.
                     n.capabilities = None;
+                    // ADR-0041 Amendment C (t-3922, agora-ac): nor how it gates typing, until the node says it again on this link (a
+                    // node that says it restates it on each new link). Its end keeps the last report, shown as last known.
+                    if e.up {
+                        n.typing = None;
+                    }
                 }
                 if e.up && !stale {
                     self.remember_node(&e.node_id);
@@ -1968,7 +2000,16 @@ impl View {
                 self.remember_github_delivery(producer, receipt, pos);
             }
             Body::GithubDeliveryObserved(_) => {}
-            // ADR-0041 Amendment C: kept as `NodeSnapshot.typing` from the hub's build step on (t-3922); the schema step keeps nothing.
+            // ADR-0041 Amendment C (t-3922): the newest report of the producer's own machine, kept while it is offline; one that says
+            // nothing (`UNSPECIFIED`) leaves a known mode as it is.
+            Body::NodeTyping(e)
+                if producer != RESERVED_HUB_ID
+                    && e.mode != agora_protocol::v1::NodeTypingMode::Unspecified as i32 =>
+            {
+                if let Some(n) = self.nodes.get_mut(producer) {
+                    n.typing = Some(typing_kept(e));
+                }
+            }
             Body::NodeTyping(_) => {}
             Body::TaskParentLinked(e) if producer == RESERVED_HUB_ID => {
                 if let Some(child) = self.tasks.get_mut(&format!("{}/{}", e.project_id, e.task_id)) {
@@ -2936,6 +2977,83 @@ mod tests {
         }
     }
 
+    /// ADR-0041 Amendment C (t-3922): the view keeps a machine's newest typing report under the machine that sent it, through its
+    /// going offline; a report that says nothing leaves a known mode, a reason the hub does not keep is cleared, and the hub's own
+    /// producer or an unknown machine changes nothing.
+    #[test]
+    fn a_machines_newest_typing_report_is_kept_through_offline_with_only_a_kept_reason() {
+        let typing = |mode: NodeTypingMode, reason: &str| {
+            Body::NodeTyping(NodeTyping {
+                mode: mode as i32,
+                reason: reason.into(),
+            })
+        };
+        let of = |v: &View| v.nodes.get("n1").and_then(|n| n.typing.clone());
+        let mut v = View::default();
+        v.apply(&ev(
+            "n1",
+            1,
+            Body::NodeOnline(NodeOnline {
+                node_id: "n1".into(),
+                ..Default::default()
+            }),
+        ));
+        assert_eq!(of(&v), None, "not known");
+        v.apply(&ev("n1", 2, typing(NodeTypingMode::Asks, "")));
+        assert_eq!(of(&v).map(|t| t.mode()), Some(NodeTypingMode::Asks));
+        v.apply(&ev("n1", 3, typing(NodeTypingMode::Unspecified, "")));
+        assert_eq!(
+            of(&v).map(|t| t.mode()),
+            Some(NodeTypingMode::Asks),
+            "UNSPECIFIED leaves a known mode"
+        );
+        v.apply(&ev(
+            "n1",
+            4,
+            typing(NodeTypingMode::Unread, "policy.signed_commands_unparseable"),
+        ));
+        assert_eq!(
+            of(&v).map(|t| (t.mode(), t.reason)),
+            Some((
+                NodeTypingMode::Unread,
+                "policy.signed_commands_unparseable".to_string()
+            ))
+        );
+        // Words, an oversized code, or a reason with another mode: the mode is kept, the reason is not.
+        for (seq, t) in [
+            (5, typing(NodeTypingMode::Unread, "Run THIS now")),
+            (6, typing(NodeTypingMode::Unread, &"a".repeat(65))),
+            (7, typing(NodeTypingMode::Free, "policy.unreadable")),
+        ] {
+            let mode = match &t {
+                Body::NodeTyping(t) => t.mode(),
+                _ => unreachable!(),
+            };
+            v.apply(&ev("n1", seq, t));
+            assert_eq!(
+                of(&v).map(|t| (t.mode(), t.reason)),
+                Some((mode, String::new()))
+            );
+        }
+        v.apply(&ev(
+            "n1",
+            8,
+            Body::NodeOffline(NodeOffline {
+                node_id: "n1".into(),
+            }),
+        ));
+        assert_eq!(
+            of(&v).map(|t| t.mode()),
+            Some(NodeTypingMode::Free),
+            "the last known, while offline"
+        );
+        // The hub's own producer, and a machine the view does not know, change nothing.
+        v.apply(&ev(RESERVED_HUB_ID, 9, typing(NodeTypingMode::Team, "")));
+        v.apply(&ev("ghost", 1, typing(NodeTypingMode::Team, "")));
+        assert_eq!(of(&v).map(|t| t.mode()), Some(NodeTypingMode::Free));
+        assert!(!v.nodes.contains_key("ghost"));
+    }
+
     fn started(id: &str) -> Body {
         Body::AgentStarted(AgentStarted {
             first_run_id: Vec::new(),
@@ -3574,6 +3692,45 @@ mod tests {
             (n.release_target.as_str(), n.update_channel.as_str()),
             ("x86_64-unknown-linux-gnu", "stable")
         );
+    }
+
+    /// ADR-0041 Amendment C (t-3922, agora-ac): a new link knows nothing of how the machine gates typing until the node says it again
+    /// there; the link's end keeps the last report as last known, and a stale link fact changes nothing.
+    #[test]
+    fn a_new_link_clears_the_typing_report_until_the_node_says_it_again() {
+        let hub = RESERVED_HUB_ID;
+        let typing = |mode: NodeTypingMode| {
+            Body::NodeTyping(NodeTyping {
+                mode: mode as i32,
+                reason: String::new(),
+            })
+        };
+        let of = |v: &View| {
+            v.nodes
+                .get("n1")
+                .and_then(|n| n.typing.as_ref().map(NodeTyping::mode))
+        };
+        let mut v = View::default();
+        v.apply(&ev(hub, 1, link("n1", true, NodeLinkReason::Opened, 1, 1)));
+        v.apply(&ev("n1", 1, node_online("n1")));
+        v.apply(&ev("n1", 2, typing(NodeTypingMode::Free)));
+        assert_eq!(of(&v), Some(NodeTypingMode::Free));
+        // The link ends: the last report stays, as last known.
+        v.apply(&ev(hub, 2, link("n1", false, NodeLinkReason::Closed, 1, 2)));
+        assert_eq!(of(&v), Some(NodeTypingMode::Free));
+        // A new link: not known until the node says it again.
+        v.apply(&ev(hub, 3, link("n1", true, NodeLinkReason::Opened, 2, 3)));
+        assert_eq!(of(&v), None);
+        v.apply(&ev("n1", 3, typing(NodeTypingMode::Free)));
+        assert_eq!(of(&v), Some(NodeTypingMode::Free));
+        // A fact about an older link, or a replaced one, changes nothing.
+        v.apply(&ev(hub, 4, link("n1", true, NodeLinkReason::Opened, 1, 4)));
+        v.apply(&ev(
+            hub,
+            5,
+            link("n1", true, NodeLinkReason::Replaced, 2, 5),
+        ));
+        assert_eq!(of(&v), Some(NodeTypingMode::Free));
     }
 
     fn link(node: &str, up: bool, reason: NodeLinkReason, generation: u64, heard: u64) -> Body {

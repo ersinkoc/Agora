@@ -59,7 +59,9 @@ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
 /// (`TeamChanged.grant`: its signature, nonce and signer device id are the owner's alone). ADR-0157 Amendment A (agora-ac F1): so are
 /// the folders a machine could not open (`NodeOnline.missing_projects`), as the snapshot holds them for the owner's full window only:
 /// they can name the machine's user and projects outside a scoped window's grant, and have no short form; the owner's full window
-/// gets them within [`agora_protocol::missing_projects_kept`]'s caps. `None` when nothing needs to change.
+/// gets them within [`agora_protocol::missing_projects_kept`]'s caps. ADR-0041 Amendment C (t-3922): so is the reason a machine gives for
+/// gating typing (`NodeTyping.reason`, a code about the owner's policy file); the owner's full window gets it only as the hub keeps it
+/// ([`crate::projection::typing_reason_kept`]). `None` when nothing needs to change.
 pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
     match &ev.body {
         // The owner's full window gets the list within its caps, as the snapshot keeps it.
@@ -83,6 +85,18 @@ pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
             let mut shown = ev.clone();
             if let Some(Body::TeamChanged(c)) = &mut shown.body {
                 c.grant = None;
+            }
+            Some(shown)
+        }
+        // ADR-0041 Amendment C (t-3922): a typing report's reason is the owner's full window's only, and even there only as the hub
+        // keeps it (a row a hub of the schema step stored was not cleaned).
+        Some(Body::NodeTyping(t))
+            if !t.reason.is_empty()
+                && (!owner_window || !crate::projection::typing_reason_kept(t)) =>
+        {
+            let mut shown = ev.clone();
+            if let Some(Body::NodeTyping(t)) = &mut shown.body {
+                t.reason.clear();
             }
             Some(shown)
         }
@@ -436,6 +450,10 @@ impl Scope {
                 n.binary = short_binary(&n.binary);
                 // ADR-0157 Amendment A (agora-ac F1): the owner's full window only, never a scoped one, an owner's included.
                 n.missing_projects.clear();
+                // ADR-0041 Amendment C (t-3922): the same for the reason a machine gives for gating typing; its mode stays.
+                if let Some(t) = n.typing.as_mut() {
+                    t.reason.clear();
+                }
                 out.nodes.insert(k.clone(), n);
             }
         }
@@ -697,9 +715,9 @@ impl Scope {
             | Body::TaskPickedUp(_) => false,
             // ADR-0156 slice 1: a machine's plan on its owner's routes; the owner's unscoped windows only until slice 2's project view.
             Body::QuotaRouteObserved(_) => false,
-            // ADR-0041 Amendment C: no window yet; the hub's build step (t-3922) shows it to windows that see the machine, its
-            // reason to the owner's full window only.
-            Body::NodeTyping(_) => false,
+            // ADR-0041 Amendment C (t-3922): to every window that sees the machine; its reason to the owner's full window only
+            // (`redact_account`).
+            Body::NodeTyping(_) => self.node_visible(node),
             // ADR-0130 Amendment B: never through the log; the hub hands it to the recipient's own connections only.
             Body::PersonalNoticesChanged(_) => false,
             // ADR-0122: shared items are the owner's (they reach every agent on every machine).
@@ -1057,6 +1075,52 @@ mod tests {
             (kept.len(), kept.last().map(String::as_str)),
             (63, Some("/p/62"))
         );
+    }
+
+    /// ADR-0041 Amendment C (t-3922): a typing report reaches every window that sees the machine, its mode always; its reason only the
+    /// owner's full window, and there only as the hub keeps it.
+    #[test]
+    fn a_typing_reports_reason_reaches_the_owners_full_window_only() {
+        let report = |reason: &str| {
+            ev(
+                "n1",
+                Body::NodeTyping(v1::NodeTyping {
+                    mode: v1::NodeTypingMode::Unread as i32,
+                    reason: reason.into(),
+                }),
+            )
+        };
+        let sent = |event: &Event, owner_window: bool| match redact_account(event, owner_window)
+            .unwrap_or_else(|| event.clone())
+            .body
+        {
+            Some(Body::NodeTyping(t)) => (t.mode(), t.reason),
+            other => panic!("a typing report, not {other:?}"),
+        };
+        let unread = report("policy.unreadable");
+        assert_eq!(
+            sent(&unread, true),
+            (v1::NodeTypingMode::Unread, "policy.unreadable".to_string()),
+            "the owner's full window"
+        );
+        assert!(redact_account(&unread, true).is_none(), "nothing to change");
+        assert_eq!(
+            sent(&unread, false),
+            (v1::NodeTypingMode::Unread, String::new()),
+            "an owner's scoped device, a member or a viewer"
+        );
+        // A row a hub of the schema step stored as the node sent it: the owner's full window gets no reason the hub does not keep.
+        assert_eq!(
+            sent(&report("Type THIS"), true),
+            (v1::NodeTypingMode::Unread, String::new())
+        );
+        // Who gets it at all: a window that sees the machine (it hosts a granted project), never one that does not.
+        let mut view = crate::projection::View::default();
+        view.apply(&checkout("n1", "c1", "p"));
+        let sees = Scope::from_view(["n1/p".into()].into(), &view);
+        let elsewhere = Scope::from_view(["n2/q".into()].into(), &view);
+        assert!(sees.clone().admit(&unread));
+        assert!(!elsewhere.clone().admit(&unread));
     }
 
     /// ADR-0039 Amendment D: the process run is the hub's evidence only, even for the owner and when nothing else needs hiding.
