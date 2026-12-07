@@ -143,6 +143,12 @@
   .tab-strip[data-crowded] .ide-tab { flex-shrink: 0; }
   .ide-tab > :not(.truncate) { flex: none; }
   .ide-tab > .truncate { min-width: 6ch; }
+  /* A name of two parts (Workspace.tsx `PaneName`, t-3963): the last part, the colour word, is laid first and stays whole while it fits;
+     the front (the kind and its " · ") joins it only where a few of its letters fit, and otherwise wraps to a second line that is cut, so
+     it leaves whole instead of as "f..". The front still comes first on screen and in the text (row-reverse with the last part first). */
+  .pane-name { display: flex; flex-flow: row-reverse wrap; justify-content: flex-end; align-content: flex-start; line-height: 1.25rem; height: 1.25rem; }
+  .pane-name__last { order: -1; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .pane-name__front { display: flex; flex: 1 1 5.5ch; min-width: 0; max-width: max-content; }
   .ide-tab[aria-selected='true'] { @apply bg-tabbar text-tabbar-ink; box-shadow: inset 0 2px 0 var(--accent); }
   .ide-chip { @apply inline-flex items-center gap-1.5 rounded-xs border border-line bg-surface-2 px-2 py-0.5 text-xs text-muted; }
   .ide-kbd { @apply rounded-xs border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-muted; }

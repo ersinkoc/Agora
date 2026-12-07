@@ -153,6 +153,9 @@ describe('pane tabs and bars', () => {
     const tab = host.querySelector<HTMLElement>('#tab-p-a1') as HTMLElement;
     expect(tab.firstElementChild?.classList.contains('kit-avatar')).toBe(true);
     expect(tab.querySelector('[data-pane-name]')?.textContent).toBe('claude · amber');
+    // t-3963: the kind leaves with its " · " (app.css `.pane-name`), never as "c.. · amber"; the colour word is a part of its own.
+    expect(tab.querySelector('[data-pane-name] .pane-name__front')?.textContent).toBe('claude · ');
+    expect(tab.querySelector('[data-pane-name] .pane-name__last')?.textContent).toBe('amber');
     expect(tab.title).toBe('claude · amber');
     expect(tab.querySelector('.kit-mark')).not.toBeNull();
     // The bar is measured on its own (app.css `.pane-bar`), and its split and maximize can fold into ⋯ in a narrow pane.

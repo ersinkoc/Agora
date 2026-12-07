@@ -38,13 +38,27 @@ function Group({ label, count }: { label: string; count?: React.ReactNode }) {
   return <div className="shell-group"><span>{label}</span>{count !== undefined && <span className="shell-group__count">{count}</span>}</div>;
 }
 
+/** A project's name as Home shows it (t-3963): the name its first open agent gives it. A project's folder can be named differently on each
+ *  machine ("webshop", "desk-webshop"), so the Board takes this name too, and a project without an open agent keeps its board's. */
+export function projectNames(fleet: PanelState['fleet']): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const a of fleet) if (!a.closed && a.projectId && a.project && !names.has(a.projectId)) names.set(a.projectId, a.project);
+  return names;
+}
+// The boards with the names Home gives their projects.
+function namedBoards(s: Pick<PanelState, 'fleet' | 'boards'>): PanelState['boards'] {
+  const names = projectNames(s.fleet);
+  return s.boards.map((b) => { const name = names.get(b.projectId); return name && name !== b.project ? { ...b, project: name } : b; });
+}
+
 // The projects the fleet has agents in: name, agents, machines, and how many of them need you.
 function useProjects(state: PanelState) {
   return useMemo(() => {
+    const names = projectNames(state.fleet);
     const m = new Map<string, { id: string; name: string; agents: number; machines: Set<string>; needs: number }>();
     for (const a of state.fleet) {
       if (a.closed || !a.projectId) continue;
-      const p = m.get(a.projectId) ?? { id: a.projectId, name: a.project || a.projectId, agents: 0, machines: new Set<string>(), needs: 0 };
+      const p = m.get(a.projectId) ?? { id: a.projectId, name: names.get(a.projectId) ?? a.projectId, agents: 0, machines: new Set<string>(), needs: 0 };
       p.agents++;
       p.machines.add(a.machine);
       if (a.state === 'needs-you') p.needs++;
@@ -162,7 +176,7 @@ export function agentsTrail({ state, nav, host }: PlaceProps): Crumb[] {
 
 // Board: the projects with a board, how many tasks each has and how many are being done.
 function BoardSecond({ state, nav }: PlaceProps) {
-  const boards = state.boards.filter((b) => !b.writer);
+  const boards = namedBoards(state).filter((b) => !b.writer);
   return <>
     <SideTitle labelKey="shell-place-board" />
     <div className="shell-list">
@@ -187,8 +201,9 @@ export function BoardCounts({ tasks }: { tasks: readonly { status: string }[] })
 // A chosen project shows its columns in the main area (a card's terminal opens in Agents); with none chosen, every project's board as the
 // side panel listed them.
 function BoardMain(p: PlaceProps) {
-  const board = p.nav.item ? p.state.boards.find((b) => b.projectId === p.nav.item && !b.writer) : undefined;
-  if (!board) return <DetailsMain {...p} tab="board" />;
+  const boards = namedBoards(p.state);
+  const board = p.nav.item ? boards.find((b) => b.projectId === p.nav.item && !b.writer) : undefined;
+  if (!board) return <DetailsMain {...p} state={{ ...p.state, boards }} tab="board" />;
   return <div className="shell-scroll">
     <h2 className="shell-main__title">{board.project}</h2>
     <BoardColumns board={board} onNavigate={() => p.nav.go('agents')} />
@@ -223,7 +238,7 @@ export const PLACES: readonly Place[] = [
   { id: 'home', icon: 'home', labelKey: 'home-title', Second: HomeSecond, Main: HomeMain },
   { id: 'needs', icon: 'bell', labelKey: 'attention-title', count: needsCount, tone: 'needs', itemLabel: (s, id) => s.approvals.find((x) => x.id === id)?.agentName || undefined, Second: NeedsSecond, Main: NeedsMain },
   { id: 'agents', icon: 'agents', labelKey: 'shell-place-agents', count: running, trail: agentsTrail, leave: ({ host }) => host.project?.choose(''), Second: AgentsSecond, Main: AgentsMain },
-  { id: 'board', icon: 'board', labelKey: 'shell-place-board', count: doing, itemLabel: (s, id) => s.boards.find((b) => b.projectId === id)?.project, Second: BoardSecond, Main: BoardMain },
+  { id: 'board', icon: 'board', labelKey: 'shell-place-board', count: doing, itemLabel: (s, id) => namedBoards(s).find((b) => b.projectId === id)?.project, Second: BoardSecond, Main: BoardMain },
   { id: 'chat', icon: 'chat', labelKey: 'ide-tab-messages', count: unread, itemLabel: (s, id) => s.fleet.find((a) => a.id === id)?.name, Second: ChatSecond, Main: (p) => <DetailsMain {...p} tab="messages" /> },
   { id: 'changes', icon: 'diff', labelKey: 'ide-tab-changes', count: (s) => s.changed.length, Second: ChangesSecond, Main: ChangesMain },
   usagePlace,

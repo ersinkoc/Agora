@@ -109,6 +109,20 @@ describe('the Board place', () => {
     expect(html).toContain('Keep the session cookie across a restart');
     expect(html).not.toContain('Run the API suite against the new schema');
   });
+  it('names a shared project as Home does, not after one machine\'s folder (t-3963)', () => {
+    const place = PLACES.find((p) => p.id === 'board');
+    const Second = place?.Second;
+    if (!Main || !Second || !place?.itemLabel) throw new Error('no Board place');
+    const boards = demoBoards.map((b) => (b.projectId === 'demo-login' ? { ...b, project: 'desk-login-fix' } : b));
+    const named = (item?: string): PlaceProps => ({ ...props(item), state: state({ boards }) });
+    for (const html of [renderToStaticMarkup(<Second {...named()} />), renderToStaticMarkup(<Main {...named('demo-login')} />), renderToStaticMarkup(<Main {...named()} />)]) {
+      expect(html).toContain('login-fix');
+      expect(html).not.toContain('desk-login-fix');
+    }
+    expect(place.itemLabel(state({ boards }), 'demo-login')).toBe('login-fix');
+    // A project without an open agent keeps the board's own name.
+    expect(place.itemLabel(state({ boards, fleet: [] }), 'demo-login')).toBe('desk-login-fix');
+  });
   it('counts the tasks in progress for the icon bar, across the shared boards', () => {
     expect(PLACES.find((p) => p.id === 'board')?.count?.(state({ boards: demoBoards }))).toBe(3);
   });

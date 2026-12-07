@@ -538,14 +538,16 @@ function DividerLine({ d, host, dispatch }: { d: Divider; host: { current: HTMLD
   );
 }
 
-// A pane's or tab's name gives way from the front, never its last part ("cl… · teal", "Changes · cl… · amber"): the avatar already shows
-// the kind's letter, and the colour word is what tells two agents of one kind apart. A name without " · " ends in an ellipsis as usual.
+// A pane's or tab's name gives way from the front, never its last part ("clau… · teal", "Changes · cl… · amber"): the avatar already
+// shows the kind's letter, and the colour word is what tells two agents of one kind apart. The front shows a few letters or leaves whole
+// with its " · " (t-3963: "f.. · mint 1" said nothing), app.css `.pane-name`. A name without " · " ends in an ellipsis as usual.
 function PaneName({ text, className = '' }: { text: string; className?: string }) {
   const cut = text.lastIndexOf(' · ');
   if (cut <= 0) return <span className={`min-w-0 truncate ${className}`} data-pane-name>{text}</span>;
   return (
-    <span className={`truncate flex min-w-0 ${className}`} data-pane-name>
-      <span className="min-w-[1.5ch] truncate">{text.slice(0, cut)}</span><span className="flex-none whitespace-pre">{text.slice(cut)}</span>
+    <span className={`pane-name truncate min-w-0 ${className}`} data-pane-name>
+      <span className="pane-name__front"><span className="min-w-0 truncate">{text.slice(0, cut)}</span><span className="flex-none whitespace-pre"> · </span></span>
+      <span className="pane-name__last">{text.slice(cut + 3)}</span>
     </span>
   );
 }
