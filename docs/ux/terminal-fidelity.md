@@ -372,5 +372,11 @@ signs them again with the same end, and a bar still holding keys on that machine
 The owner's window and a member's give the OK and show the chip (t-3777): a member's bar offers this agent or its project, never the
 machine, since the hub lets a member grant only inside its own projects and shows it only the grants it signed itself; for a terminal
 that names no agent a member's bar says only the owner can allow typing there and offers Try again. A viewer's window gives no OK.
+The owner's bar also offers "Never ask on this machine…" (t-3854, `terminal/TypingNeverAsk.tsx`; ADR-0041 Amendment B, A2): a sheet
+that says to run `agora node typing free` in a terminal on that machine, `agora node typing ask` to be asked again and `agora node
+typing status` to check, that typing into its agents from any window then goes through without an OK, and that a machine with a device
+limited to projects refuses it (screenshots `docs/screenshots/t3854-*.png`). Closing the sheet, with Close or Esc, gives the keyboard
+back to the terminal, and the keys still wait. The window only says this: it never turns asking off itself, and does not show what a machine is set to
+(the machine does not report it; ADR-0041 Amendment C, Proposed). A member's or viewer's bar does not offer it.
 Tested in `scripts/e2e-terminal-typing-grant.mjs` (Chromium, a program asking DA and CPR with focus reports on: no question until a
 key; three keys typed at once wait in the bar, and after Allow all three and the next reply reach it, in order).

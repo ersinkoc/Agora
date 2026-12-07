@@ -460,6 +460,9 @@
   .terminal-typing__actions { @apply flex shrink-0 gap-2; }
   .terminal-typing__choices { @apply my-1 flex flex-wrap items-center gap-2; }
   .terminal-typing__toggle { @apply inline-flex cursor-pointer select-none items-center gap-2 text-ink; font-size: var(--text-caption); }
+  /* t-3854: "Never ask on this machine…", the owner's way to the sheet that says what to run there (terminal/TypingNeverAsk.tsx). */
+  .terminal-typing__never { @apply justify-self-start; font-size: var(--text-caption); }
+  .typing-never { @apply col-start-2 mt-2 grid min-w-0 gap-2 text-ink; }
   /* t-3728: the live typing grant in a pane header, its End a pill inside it (mockup 2026-12-shell dialogs, Grant). */
   .typing-grant { @apply inline-flex min-w-0 items-center gap-1.5 rounded-full py-0.5 ps-2.5 pe-0.5 text-xs font-semibold; background: var(--tint-finished); color: var(--state-finished); }
   .typing-grant__end { @apply rounded-full bg-surface-1 px-2 py-0.5 font-medium text-ink hover:bg-surface-2 disabled:opacity-50; }

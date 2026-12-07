@@ -5,6 +5,7 @@ import { grantFailureKey } from '../net/useGrantFlow';
 import type { TypingGate } from './source';
 import { TYPING_MINUTES, offeredScope, readTypingChoice, saveTypingChoice, typingAsk, type TypingChoice, type TypingMinutes, type TypingPlaces, type TypingScope } from './typingChoice';
 import { grantsChanged, onGrantsGiven } from './typingGrant';
+import { TypingNeverAsk } from './TypingNeverAsk';
 import { TypingOkContext, TypingOwnerContext } from './typingOk';
 
 const noState = { holding: false, held: 0, cut: false, answering: false };
@@ -18,6 +19,8 @@ const never = () => () => {};
 // A click on the bar does not take the keyboard from the terminal either (choosing 4 h and typing on types into the terminal).
 // The owner picks how long, how far and whether messages come with it (typingChoice.ts); the sentence under the choices states the
 // grant Allow signs, built from the same ask. The last choice is this device's next default.
+// t-3854: the owner's bar also offers "Never ask on this machine…", a sheet that says what to run on the machine itself
+// (TypingNeverAsk.tsx); the window never turns asking off. A member's or viewer's bar does not offer it.
 export function TypingBar({ gate, agent, places = {}, onAnswered }: {
   gate: TypingGate | undefined; agent?: string; places?: TypingPlaces; onAnswered: () => void;
 }) {
@@ -29,6 +32,7 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
   const [failed, setFailed] = useState<string | undefined>();
   const busy = state.answering;
   const [choice, setChoice] = useState<TypingChoice>(readTypingChoice);
+  const [neverOpen, setNeverOpen] = useState(false);
   const id = useId();
   // A new question (the hold started again) starts without the last one's failure, from this device's last choice.
   // A new question also means a grant this pane's chip shows may have ended: the machine's grants are read again.
@@ -77,6 +81,7 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
   return (
     // The bar never takes the keyboard on a press: the terminal keeps it, and what is typed next goes on into it.
     // Only the question and the count are announced; the choices announce themselves as they are reached.
+    <>
     <div role="group" aria-labelledby={`${id}-title`} aria-busy={busy || undefined} className="terminal-typing" data-typing-bar onMouseDown={(e) => e.preventDefault()}>
       <div className="terminal-typing__text">
         <div role="status" aria-live="polite" className="grid gap-0.5">
@@ -101,6 +106,7 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
         {can && <span data-typing-means>{means}</span>}
         {!can && <span>{t(owner && !give ? 'typing-bar-cannot' : 'typing-bar-cannot-member')}</span>}
         {failed && <span role="alert">{t(failed)}</span>}
+        {owner && <button type="button" className="link tap-target terminal-typing__never" onClick={() => setNeverOpen(true)}>{t('typing-never-open')}</button>}
       </div>
       <div className="terminal-typing__actions">
         <button type="button" className="button" disabled={busy} onClick={later}>{t('typing-bar-later')}</button>
@@ -108,5 +114,9 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
         {!can && <button type="button" className="button" onClick={retry}>{t('typing-bar-retry')}</button>}
       </div>
     </div>
+    {/* Outside the bar: its mousedown keeps the keyboard in the terminal, which the sheet's own controls must not inherit. Closed,
+        it gives the keyboard back to the terminal as an answer does (`onAnswered`), and the keys still wait. */}
+    {owner && <TypingNeverAsk open={neverOpen} machine={places.machine} onClose={() => setNeverOpen(false)} onClosed={onAnswered} />}
+    </>
   );
 }

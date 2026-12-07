@@ -855,6 +855,15 @@ typing-restore-target = { $reach ->
 typing-restore-row = { $target } · { $left } kaldı
 typing-restore-row-messages = { $target }, mesajlarla birlikte · { $left } kaldı
 typing-restore-allow = Yeniden izin ver
+typing-never-open = Bu makinede hiç sorma…
+typing-never-title = { $machine } üzerinde hiç sorma
+typing-never-body = { $machine } üzerindeki ajanlara yazmak onayınız sorulmadan sürebilir. Bu, bir pencereden değil, yalnızca o makinenin kendisinde kapatılır; böylece Agora'nız üzerinden { $machine } makinesine ulaşan hiçbir şey onu kapatamaz.
+typing-never-run = { $machine } üzerindeki bir terminalde şunu çalıştırın:
+typing-never-after = Birkaç saniye içinde, Agora'nızın herhangi bir penceresinden o makinedeki ajanlara yazılanlar onay sorulmadan geçer.
+typing-never-again = Her seferinde yeniden sorulması için orada şunu çalıştırın:
+typing-never-status = Şu an nasıl ayarlı olduğunu görmek için:
+typing-never-team = { $machine } üzerindeki bir cihaz bazı projelerle sınırlıysa makine bunu reddeder ve sormaya devam eder.
+typing-never-close = Kapat
 audit-title = Hareketler
 # t-935: changed with the English text; needs a native read.
 audit-intro = Agora'nızda kim ne yaptı? En yeni işlem en üstte gösterilir. Yalnızca sahibi görebilir.
