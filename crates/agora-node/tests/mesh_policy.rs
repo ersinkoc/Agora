@@ -9,11 +9,40 @@ use agora_mesh::broker::{AgentInfo, Limits};
 use agora_node::daemon::{read_policy, Policy};
 use agora_node::mesh_server::MeshServer;
 
-fn tmp(name: &str) -> std::path::PathBuf {
+/// A test's folder, removed when the test ends (before, every run left an agora-policy-* folder in the temp folder). Bind it before what is
+/// started or opened in it, so that has ended by then.
+struct Tmp(std::path::PathBuf);
+
+impl std::ops::Deref for Tmp {
+    type Target = std::path::PathBuf;
+    fn deref(&self) -> &std::path::PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Tmp {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for Tmp {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.0.as_os_str()
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tmp(name: &str) -> Tmp {
     let d = std::env::temp_dir().join(format!("agora-policy-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    d
+    Tmp(d)
 }
 
 #[test]
