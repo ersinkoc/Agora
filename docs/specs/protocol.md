@@ -750,6 +750,9 @@ turned it on (`agora hub fleet on`), and otherwise with the tool error `board.no
   of that id, one the member may see, and no helper or remote grant of the same id (the machine ends every grant of an id); any other id
   is refused alike. A viewer's
   `GrantCreate` and `GrantRevoke` stay refused.
+  The machine itself refuses a `GrantCreate` whose `grant_id` a live helper grant (its approval id) or a live standing grant for another
+  machine's starts holds (`protocol.invalid_message`, `field` `grant_id`, said after the signature is checked, as a replay is), so no
+  typing or command grant ever shares an id with one, and a `GrantRevoke` of such an id ends only what holds it (agora-ac, t-3777).
 
 ### Agents that start agents (ADR-0057)
 

@@ -496,6 +496,15 @@ impl Node {
         );
         // ADR-0119: starts other machines ask for, as the owner's policy allows.
         spawner.set_remote_helpers(policy.remote_helpers && policy.mesh_remote);
+        // t-3777 (agora-ac): a typing or command grant never takes the id of a live standing grant for another machine's starts.
+        {
+            let spawner = Arc::downgrade(&spawner);
+            grants.set_remote_grant_check(Box::new(move |id| {
+                spawner
+                    .upgrade()
+                    .is_some_and(|s| s.holds_remote_grant(id, crate::grants::now_ms()))
+            }));
+        }
         // ADR-0122: shared items, verified here with this node's own trust before any is used.
         let shared = Arc::new(crate::shared_items::SharedItems::open(
             &cfg.data_dir,

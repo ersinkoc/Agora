@@ -218,6 +218,8 @@ pub struct Grants {
     /// ADR-0041 Amendment A: whether an agent (the node's own id) runs behind an adapter, so a prompt to it does not type into a terminal.
     /// Unset: every agent is taken as a terminal agent (the stricter reading).
     adapter_agent: Mutex<Option<KindCheck>>,
+    /// t-3777 (agora-ac): whether a live standing grant for another machine's starts (ADR-0119) holds a grant id. Unset: none does.
+    remote_grant: Mutex<Option<KindCheck>>,
     /// ADR-0149 (t-832 F1): the trusted-devices file, whose owner marks (ADR-0086 step 2) say which devices are the owner's own.
     /// Unset: no device is, and the default login is refused to every one.
     owner_file: Option<std::path::PathBuf>,
@@ -307,6 +309,7 @@ impl Grants {
             places: Mutex::new(None),
             signed_starts: Mutex::new(None),
             adapter_agent: Mutex::new(None),
+            remote_grant: Mutex::new(None),
             owner_file: None,
         }
     }
@@ -352,6 +355,24 @@ impl Grants {
     /// terminal).
     pub fn set_adapter_check(&self, f: KindCheck) {
         *self.adapter_agent.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+    }
+
+    /// t-3777 (agora-ac): how to tell a grant id a live standing grant for another machine's starts holds (the spawner's,
+    /// `crate::spawn::Spawner::holds_remote_grant`).
+    pub fn set_remote_grant_check(&self, f: KindCheck) {
+        *self.remote_grant.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+    }
+
+    /// Whether `id` is a live helper grant's (an approval id) or a live standing grant's for another machine's starts: a typing or
+    /// command grant never takes it, so ending one never ends the other.
+    fn id_held_elsewhere(&self, id: &str) -> bool {
+        self.approvals.helper_grants().iter().any(|h| h.id == id)
+            || self
+                .remote_grant
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|held| held(id))
     }
 
     /// ADR-0041 Amendment A: whether this command types into a terminal agent ([`TERMINAL_INPUT`]); an `agent.prompt` to an agent known
@@ -1351,6 +1372,11 @@ impl Grants {
         if g.expires_at_ms > now_ms.saturating_add(MAX_TTL_MS + SKEW_MS) {
             return Err(invalid("expires_at_ms"));
         }
+        // t-3777 (agora-ac): an id a helper grant or another machine's standing grant holds is not taken (said after the signature, as
+        // a replay is), so `GrantRevoke` of it never ends both.
+        if self.id_held_elsewhere(&g.grant_id) {
+            return Err(invalid("grant_id"));
+        }
         let mut st = self.st();
         st.live.retain(|x| x.info.expires_at_ms > now_ms);
         if st.spent.iter().any(|s| *s == g.grant_id) || st.live.len() >= MAX_LIVE {
@@ -1556,6 +1582,54 @@ mod tests {
             approvals,
             SignedCommands(policy.iter().map(|s| (*s).to_string()).collect()),
         )
+    }
+
+    /// t-3777 (agora-ac): a grant id that a live helper grant (an approval id) or another machine's standing grant holds is refused, so
+    /// an End of that id never ends a typing or command grant beside it, nor it beside one.
+    #[test]
+    fn a_grant_id_a_helper_or_remote_grant_holds_is_refused() {
+        let g = grants(&["agent.prompt"]);
+        let message =
+            crate::approvals::start_signed_message("node-a", "ap-1", true, 3, false, "{}");
+        g.approvals.add_helper_grant(
+            crate::approvals::HelperGrant {
+                id: "ap-1".into(),
+                agent: agora_core::AgentId::new("a-1"),
+                kind: "codex".into(),
+                folder: "/w".into(),
+                worktree: false,
+                remaining: 2,
+                helpers_may_start: false,
+                signer_device_id: "dev-1".into(),
+            },
+            message.clone(),
+            sign(&message),
+        );
+        assert_eq!(
+            g.approvals.helper_grants().len(),
+            1,
+            "the helper grant is live"
+        );
+        let twin = |g: &Grants, id: &str| {
+            matches!(
+                g.create(&grant(id, "node", &["agent.prompt"], NOW + HOUR), NOW),
+                Err(e) if e.code == ErrorCode::ProtocolInvalidMessage
+                    && e.params.get("field")
+                        == Some(&agora_protocol::ParamValue::Str("grant_id".into()))
+            )
+        };
+        assert!(twin(&g, "ap-1"), "a helper grant's id");
+        assert_eq!(g.list(NOW).len(), 1, "only the helper grant is listed");
+        g.create(&grant("g-1", "node", &["agent.prompt"], NOW + HOUR), NOW)
+            .unwrap();
+        // Ending the typing grant leaves the helper grant.
+        g.revoke("g-1");
+        assert_eq!(g.approvals.helper_grants().len(), 1);
+        // Another machine's standing grant, as the spawner says it holds the id.
+        g.set_remote_grant_check(Box::new(|id| id == "rq-1"));
+        assert!(twin(&g, "rq-1"), "a remote grant's id");
+        g.create(&grant("g-2", "node", &["agent.prompt"], NOW + HOUR), NOW)
+            .unwrap();
     }
 
     #[test]

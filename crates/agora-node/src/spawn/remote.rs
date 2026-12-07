@@ -1490,6 +1490,15 @@ impl Spawner {
             .collect()
     }
 
+    /// t-3777 (agora-ac): whether a live standing grant holds `id` (a typing or command grant may not take it, [`crate::grants::Grants`]).
+    pub fn holds_remote_grant(&self, id: &str, now_ms: u64) -> bool {
+        self.st()
+            .remote
+            .grants
+            .iter()
+            .any(|g| g.id == id && now_ms < g.end_ms)
+    }
+
     /// Ends a standing grant by id; whether there was one.
     pub fn revoke_remote_grant(&self, id: &str) -> bool {
         let mut st = self.st();
