@@ -4029,3 +4029,33 @@ shell-agents-empty = Bir ajan seçin
 shell-agents-empty-hint = Terminalini ya da konuşmasını burada görmek için listeden birini seçin.
 shell-needs-more = Sizi bekleyenlerde { $count } tane daha
 
+# Usage place (t-3703, agent-199): plans and projects in the second area, All plans or a project in the main area
+# t-3703: needs a native read.
+shell-usage-filter = Süz
+shell-usage-all = Tüm planlar
+shell-usage-all-line = { $count } plan{ $warn ->
+        [0] {""}
+       *[other] {" · "}{ $warn } tanesi %80 üstünde
+    }
+shell-usage-plans = Planlar
+shell-usage-projects = Projeler
+shell-usage-reported = Araçların son bildirdikleri
+shell-usage-no-plans = Henüz hiçbir plan bildirmedi
+shell-usage-plan = Plan
+shell-usage-agents-on = Üzerindeki ajanlar
+shell-usage-signed-in-on = Oturum açık olduğu yer
+shell-usage-none = Yok
+shell-usage-not-seen = { $when } beri görülmedi
+shell-usage-tokens = Projeye göre token
+shell-usage-context = En dolu bağlam
+shell-usage-context-none = Henüz hiçbir ajan bağlamını bildirmiyor.
+shell-usage-project-tokens = Ajanları başladığından beri { $tokens } token
+shell-usage-may-use = Kullanabileceği planlar
+shell-usage-may-use-line = Ajanları yalnızca bunlarda başlar
+shell-usage-may-use-none = Henüz seçilmedi: yalnızca çalışan ajanlarının kullandığı planlar.
+shell-usage-no-view = Bu projenin planları burada okunamıyor.
+shell-usage-no-report = Henüz bildirim yok
+shell-usage-its-agents = Ajanları
+shell-usage-since = her ajan başladığından beri
+shell-usage-not-seen-yet = Henüz görülmedi
+shell-usage-too-many = En çok { $max } plan.

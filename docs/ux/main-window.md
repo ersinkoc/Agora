@@ -18,12 +18,16 @@ tests are ported and the default flips. A window narrower than 700 px keeps the 
   for a plan at 80 % or more). Clicking the current place again, or Ctrl B, folds its second area.
 - **Second area** (288 px): what the place lists. Home: projects and machines. Needs you: each request, oldest deadline first, then
   agents that wait without one. Agents: the agent list grouped by machine, project, kind or state, with Start. Board: the shared
-  boards with their open and doing counts. Team chat: all messages, then each agent. Changes: the projects with changes.
+  boards with their open and doing counts. Team chat: all messages, then each agent. Changes: the projects with changes. Usage: a
+  filter, All plans (how many, and how many at 80 % or more), each plan, then each project.
 - **Main area:** the place's view. Home is the fleet console with only the first request as a card and "N more in Needs you"; Needs you
   shows the chosen request whole; Agents is the panes; Board is the chosen board's columns; Team chat, Changes and Office are today's
   panels. Machines lists one machine per row (the hub's first, then a standby, then online before offline), its facts and gauges at
-  the start and its open projects, agents and terminals at the end, with Manage opening its page. Until their own slices land,
-  Usage shows today's Usage panel and Settings' icon opens today's Settings page (`#/device`).
+  the start and its open projects, agents and terminals at the end, with Manage opening its page. Usage's All plans is a table of each
+  plan's windows as the tools last reported them (ADR-0091), the agents on it and where it is signed in, then tokens by project (since
+  each agent started; no money) and the fullest contexts. A project shows its plans' reports, its agents, and **Plans it may use**: one
+  chip per plan, saved when pressed (ADR-0156) and read-only without the owner's key. Until its own slice lands, Settings' icon opens
+  today's Settings page (`#/device`).
 - **Top bar:** the mark (opens Home), where you are (place › item, each part but the last a link), the search and command field, the
   connection only when it is not live, and Lock.
 - **Status bar:** live facts only, each opening its place ("2 of 3 machines online" → Machines, "N plans near their limits" → Usage),

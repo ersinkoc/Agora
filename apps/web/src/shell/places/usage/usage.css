@@ -1,0 +1,39 @@
+/* Usage (t-3703): tokens only; amber is the quota warning (from 80 %), as everywhere plan limits show. */
+.shell-usage { display: grid; gap: var(--space-4); align-content: start; }
+.shell-usage__head { display: flex; align-items: baseline; gap: var(--space-3); }
+.shell-usage__head .shell-main__title { margin: 0; }
+.shell-usage__filter { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-3) var(--space-3) var(--space-2); padding: 0 var(--space-2); height: 30px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); }
+.shell-usage__filter input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; }
+.shell-usage__card { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); min-width: 0; }
+.shell-usage__cardhead { display: flex; align-items: center; gap: var(--space-2); }
+.shell-usage__cardhead h3 { margin: 0; flex: 1; display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-14); font-weight: 600; }
+.shell-usage__table { width: 100%; border-collapse: collapse; }
+.shell-usage__table th { text-align: start; font-size: var(--text-12); font-weight: 500; color: var(--text-muted); padding: var(--space-2); border-bottom: 1px solid var(--border); }
+.shell-usage__table td { padding: var(--space-2); border-bottom: 1px solid var(--border); vertical-align: middle; }
+.shell-usage__table tr:last-child td { border-bottom: 0; }
+.shell-usage__table tr[aria-current] td { background: var(--tint-accent); }
+.shell-usage__cell { display: grid; gap: 2px; }
+.shell-usage__cellrow { display: flex; align-items: center; gap: var(--space-2); }
+.shell-usage__meter { position: relative; display: block; width: 96px; height: 6px; flex: none; overflow: hidden; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); }
+.shell-usage__fill { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 999px; background: var(--accent); transition: width var(--duration-3) var(--ease-standard); }
+.shell-usage__fill--warn { background: var(--state-needs-you); }
+.shell-usage__pct { font-size: var(--text-12); font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.shell-usage__pct--warn { color: var(--state-needs-you); font-weight: 600; }
+.shell-usage__avatars { display: inline-flex; align-items: center; gap: 4px; }
+.shell-usage__two { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.shell-usage__bars, .shell-usage__ctx { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.shell-usage__bars li { display: grid; grid-template-columns: 7rem minmax(0, 1fr) 4rem 5.5rem; align-items: center; gap: var(--space-2); }
+.shell-usage__track { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--surface-2); }
+.shell-usage__num { white-space: nowrap; text-align: end; font-variant-numeric: tabular-nums; font-size: var(--text-12); }
+.shell-usage__ctx li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-2); }
+
+.shell-usage__chips li { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--radius-s); border: 1px solid var(--accent); background: var(--tint-accent); }
+.shell-usage__plans { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: var(--space-4); }
+.shell-usage__route { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+@media (max-width: 900px) { .shell-usage__two { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .shell-usage__fill { transition: none; } }
+.shell-usage__chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.shell-usage__chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: var(--radius-s); border: 1px solid var(--border); background: var(--surface-0); color: var(--text); font: inherit; cursor: pointer; transition: border-color var(--duration-1) var(--ease-standard), background var(--duration-1) var(--ease-standard); }
+.shell-usage__chip[aria-checked='true'] { border-color: var(--accent); background: var(--tint-accent); }
+.shell-usage__chip:disabled { cursor: progress; opacity: .7; }
+.shell-usage__refused { margin: 0; color: var(--danger); font-size: var(--text-12); }

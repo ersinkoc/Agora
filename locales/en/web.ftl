@@ -4167,3 +4167,35 @@ shell-needs-more =
        *[other] { $count } more in Needs you
     }
 
+# Usage place (t-3703, agent-199): plans and projects in the second area, All plans or a project in the main area
+shell-usage-filter = Filter
+shell-usage-all = All plans
+shell-usage-all-line = { $count ->
+        [one] 1 plan
+       *[other] { $count } plans
+    }{ $warn ->
+        [0] {""}
+       *[other] {" · "}{ $warn } above 80 %
+    }
+shell-usage-plans = Plans
+shell-usage-projects = Projects
+shell-usage-reported = What the tools last reported
+shell-usage-no-plans = No plan has reported yet
+shell-usage-plan = Plan
+shell-usage-agents-on = Agents on it
+shell-usage-signed-in-on = Signed in on
+shell-usage-none = None
+shell-usage-not-seen = Not seen since { $when }
+shell-usage-tokens = Tokens by project
+shell-usage-context = Fullest context
+shell-usage-context-none = No agent reports its context yet.
+shell-usage-project-tokens = { $tokens } tokens since its agents started
+shell-usage-may-use = Plans it may use
+shell-usage-may-use-line = Its agents start only on these
+shell-usage-may-use-none = None chosen yet: only the plans its running agents use.
+shell-usage-no-view = This project's plans can't be read here.
+shell-usage-no-report = No report yet
+shell-usage-its-agents = Its agents
+shell-usage-since = since each agent started
+shell-usage-not-seen-yet = Not seen yet
+shell-usage-too-many = At most { $max } plans.
