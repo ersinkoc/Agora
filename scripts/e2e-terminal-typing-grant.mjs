@@ -15,12 +15,14 @@ if (process.platform === 'win32') {
 // A program that enables focus reports and asks for DA and CPR. The first real keystroke asks for CPR again, now under the grant.
 // The tty is raw so the first keystroke and each terminal response reach the program without a newline.
 const program = String.raw`
-import os, select, termios, tty
+import os, re, select, termios, tty
 previous = termios.tcgetattr(0)
 try:
     tty.setraw(0)
     os.write(1, b'\x1b[?1004hready\r\n')
     seen = b''
+    letters = b''
+    told = False
     after_key = False
     # Asked again every half second until a key comes: a window that subscribes later gets a repaint, not the first question, so a
     # question asked only at start may never reach it.
@@ -34,6 +36,12 @@ try:
         if not got:
             break
         seen += got
+        # The letters typed, in the order the program read them, once three have come (t-3728: what Allow released, in order).
+        # (The terminal's own replies are left out: a DA reply ends in 'c'.)
+        letters += bytes(c for c in re.sub(rb'\x1b\[[0-9;?]*[A-Za-z]', b'', got) if 97 <= c <= 122)
+        if len(letters) >= 3 and not told:
+            told = True
+            os.write(1, b'typed ' + letters[:3] + b'\r\n')
         if not after_key and b'a' in seen:
             after_key = True
             seen = b''
@@ -86,26 +94,40 @@ try {
   // Capture the websocket opened by the reload, including the input command responses from the node.
   await page.reload();
   await start('Shell');
-  const dialog = page.getByRole('dialog').filter({ hasText: /Allow typing/ });
+  // t-3728: typing is asked in the terminal's own bar, never in a dialog over the window.
+  const dialog = page.getByRole('dialog');
+  const bar = page.locator('[data-typing-bar]');
   await page.locator('.xterm-helper-textarea').waitFor({ state: 'attached' });
   await until(() => refused(/\x1b\[\??[\d;]+c/) && refused(/\x1b\[\d+;\d+R/) && refused(/\x1b\[[IO]/));
   // At least one more round of the program's questions (every 0.5 s), so a dialog the page would open a little late is seen.
   const seen = responses.length;
   await until(() => responses.length >= seen + 2);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  assert.equal(await dialog.count(), 0, 'a focus, DA or CPR refusal opened the typing grant dialog');
-  console.log('Automatic focus, DA and CPR replies were refused without a dialog.');
+  assert.equal(await dialog.count(), 0, 'a focus, DA or CPR refusal opened a dialog');
+  assert.equal(await bar.count(), 0, 'a focus, DA or CPR refusal asked to allow typing');
+  console.log('Automatic focus, DA and CPR replies were refused without asking.');
 
+  // Three keys typed at once: the first is refused, the others wait with it, and all three reach the program in order after Allow.
   await page.focus('.xterm-helper-textarea');
-  await page.keyboard.press('a');
-  await dialog.waitFor();
-  assert.ok(refused(/^a$/), 'the actual keystroke triggered the typing grant');
-  await dialog.getByRole('button', { name: 'Allow for 1 hour' }).click();
+  await page.keyboard.type('abc');
+  await bar.waitFor();
+  assert.ok(refused(/^a$/), 'the actual keystroke triggered the typing question');
+  await page.getByText(/3 keys are waiting/).waitFor();
+  assert.equal(await dialog.count(), 0, 'typing opened a dialog over the window');
+  await bar.getByRole('button', { name: 'Allow for 1 hour' }).click();
   await page.getByText('reply received', { exact: true }).waitFor();
-  assert.ok(responses.some(({ input, code }) => input === 'a' && !code), 'the keystroke was retried with the grant');
+  // What the program read, not only the order of the machine's answers: the three keys reached it as typed.
+  await page.getByText(/^typed [a-z]{3}$/).waitFor();
+  assert.equal(await page.getByText('typed abc', { exact: true }).count(), 1, 'the program read the keys out of the order typed');
+  await until(() => responses.filter(({ input, code }) => /^[abc]$/.test(input) && !code).length === 3);
+  // The machine's answers may come back in another order than the keys went (a, c, b was seen); the order that counts is the
+  // program's, checked above.
+  assert.deepEqual(responses.filter(({ input, code }) => /^[abc]$/.test(input) && !code).map(({ input }) => input).sort(), ['a', 'b', 'c'],
+    'every key typed before Allow reached the program');
+  assert.equal(await bar.count(), 0, 'the bar stayed after Allow');
   assert.ok(responses.some(({ input, code }) => /\x1b\[\d+;\d+R/.test(input) && !code), 'the subsequent CPR reached the program');
   assert.deepEqual(errors, []);
-  console.log('Typing asked for a grant. After Allow, both the retried keystroke and the next automatic reply reached the program.');
+  console.log('Typing asked in the terminal\'s bar. After Allow, every key typed before it and the next automatic reply reached the program.');
 } finally {
   await stack?.close();
 }

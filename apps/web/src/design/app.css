@@ -453,6 +453,11 @@
   .terminal-host .xterm-screen { touch-action: none; }
   .terminal-host[data-bell] { box-shadow: inset 0 0 0 2px var(--state-needs-you); }
   .terminal-find { @apply absolute end-3 top-3 z-10 flex items-center gap-1 rounded-m border border-line bg-surface-1 px-2 py-1 text-ink; box-shadow: var(--shadow); }
+  /* t-3728: the machine wants the owner's OK to take typing. Over the top of the terminal, never beside it, so the terminal keeps its
+     size (a resize could itself need an OK). */
+  .terminal-typing { @apply absolute inset-x-3 top-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-m border border-line bg-surface-1 px-3 py-2 text-sm text-ink; box-shadow: var(--shadow); }
+  .terminal-typing__text { @apply grid min-w-0 gap-0.5; }
+  .terminal-typing__actions { @apply flex shrink-0 gap-2; }
   .terminal-find__input { @apply w-48 rounded-xs border border-line bg-surface-0 px-2 py-1 text-sm text-ink; }
   .terminal-float { @apply pointer-events-none absolute inset-x-3 bottom-3 z-10 flex flex-col items-end gap-2; }
   .terminal-float > * { @apply pointer-events-auto; }

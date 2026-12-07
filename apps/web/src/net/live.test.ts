@@ -627,7 +627,7 @@ describe('commands and terminals', () => {
     expect(asked).toHaveLength(1);
   });
 
-  it("never asks for a typing grant over the terminal's own replies, only over what the person typed (t-679)", async () => {
+  it("never holds or asks over the terminal's own replies; what the person typed waits in the terminal's own bar, not a window-wide question (t-679, t-3728)", async () => {
     const asked: unknown[] = [];
     const { live, s, sentFrames } = setup((_node, body) => asked.push(body));
     const session = live.terminal('laptop', 't-agent-1').connect(() => {});
@@ -642,11 +642,16 @@ describe('commands and terminals', () => {
     session.sendInput(new TextEncoder().encode('\x1b[I'), { automatic: true });
     refuse();
     await Promise.resolve();
+    await Promise.resolve();
     expect(asked).toHaveLength(0);
+    expect(session.typing?.state().holding).toBe(false);
     session.sendInput(new TextEncoder().encode('l'));
     refuse();
     await Promise.resolve();
-    expect(asked).toHaveLength(1);
+    await Promise.resolve();
+    expect(asked).toHaveLength(0);
+    expect(session.typing?.state()).toEqual({ holding: true, held: 1, cut: false, answering: false });
+    expect(session.typing?.ask).toEqual({ scope: 'agent:agent-1', commands: ['terminal.input'], kind: 'typing' });
     live.close();
   });
 

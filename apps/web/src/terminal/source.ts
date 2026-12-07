@@ -1,4 +1,23 @@
 import { type TerminalEvent } from './frames';
+import type { GrantAsk } from '../net/grant';
+import type { TypingState } from './typingHold';
+
+/** t-3728: the keys a machine refused for want of the owner's OK, held until they answer (typingHold.ts). `ask` is the OK to sign
+ *  for typing into this terminal's agent on `node`. */
+export interface TypingGate {
+  node: string;
+  ask: GrantAsk;
+  state(): TypingState;
+  subscribe(listener: () => void): () => void;
+  /** The OK was given: the held keys are typed, in order. */
+  release(): void;
+  /** Not now: the held keys are dropped (not while the OK is being given). */
+  drop(): void;
+  /** The OK is being signed and sent (`true`), or that failed (`false`). */
+  answer(on: boolean): void;
+  /** Send the held keys again without a new OK (it may have come from another device); still refused, they are held again. */
+  retry(): void;
+}
 
 // Where a terminal's bytes come from. The hub connection implements this; until it exists the demo source stands in.
 export interface TerminalSession {
@@ -7,6 +26,8 @@ export interface TerminalSession {
   sendInput(bytes: Uint8Array, opts?: { automatic?: boolean }): void;
   resize(cols: number, rows: number): void;
   close(): void;
+  /** Present when the machine may ask for the owner's OK before it takes typing (the hub's sessions). */
+  typing?: TypingGate;
 }
 
 // `historyLines`: how many lines of history the window wants before the first screen (ADR-0100 decision 2), its own history

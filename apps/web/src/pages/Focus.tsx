@@ -89,7 +89,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         <div className="pane min-h-0 flex-1 bg-surface-0 p-1.5" aria-label={agent.terminal === false ? t('chat-log') : t('focus-terminal')}>
           {agent.terminal === false ? <PromptBox key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} approvals={mine.length ? <div className="grid gap-2"><ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} pinned /></div> : undefined} /> : (
             <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-              <TerminalView source={source} label={t('focus-terminal')} dropMachine={live ? machineKey(agent) : undefined} />
+              <TerminalView source={source} label={t('focus-terminal')} dropMachine={live ? machineKey(agent) : undefined} agent={visible(agent.name)} />
             </Suspense>
           )}
         </div>

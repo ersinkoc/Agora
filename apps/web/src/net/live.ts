@@ -11,6 +11,8 @@ import { CONTROL_KIND, decodeFrame, encodeFrame, EVENT_KIND, STREAM_COMMANDS, ST
 import { decodePairFrame, type PairNote } from './pairing';
 import { mayChange, welcomeRole, welcomeTime, type PersonRole } from './role';
 import { noteHubTime } from './hubClock';
+import { grantFor } from './grant';
+import { TypingHold } from '../terminal/typingHold';
 import { applyEvent, emptyView, fromSnapshot, num, type View } from './view';
 
 export type LinkState = 'connecting' | 'live' | 'offline';
@@ -492,13 +494,35 @@ export function connectLive(o: LiveOptions): Live {
         const stream = nextStream++;
         terminals.set(stream, { node, terminalId, onEvent, history: options?.historyLines ?? 0, painted: false, pairing: historyPairing() });
         if (isOpen) subscribeTerminal(stream);
+        // t-3728: what the person types goes through the hold, so a key the machine refuses for want of the owner's OK waits for their
+        // answer in the terminal's own bar (terminal/TypingBar.tsx) instead of being lost; the window-wide question is not raised.
+        const hold = new TypingHold((bytes, answered) => {
+          if (!terminals.has(stream) || !mayChange(role)) { answered(false); return; }
+          request(STREAM_COMMANDS, node, { terminalInput: { terminalId, data: bytes } }, true).then(
+            () => answered(false),
+            (e: unknown) => answered(terminals.has(stream) && (e as { code?: string })?.code === 'approval.grant_required'),
+          );
+        });
+        const ask = grantFor({ terminalInput: { terminalId } });
         return {
+          typing: ask && {
+            node,
+            ask,
+            state: () => hold.state(),
+            subscribe: (l: () => void) => hold.subscribe(l),
+            release: () => { if (terminals.has(stream)) hold.release(); },
+            drop: () => hold.drop(),
+            answer: (on: boolean) => hold.answer(on),
+            retry: () => { if (terminals.has(stream)) hold.retry(); },
+          },
           // A closed session is inert: a late keystroke or resize (a frame callback after the pane went) is not sent.
           sendInput(bytes, opts) {
             if (!terminals.has(stream)) return;
             // The terminal's own replies go as input too (a program waiting for one keeps working with a grant), but a refusal for
-            // want of a grant is not asked about: without one they are dropped (t-679).
-            const send = () => { if (terminals.has(stream)) request(STREAM_COMMANDS, node, { terminalInput: { terminalId, data: bytes } }, !!opts?.automatic).catch(() => {}); };
+            // want of a grant is not asked about: without one they are dropped (t-679). The person's keys go through the hold.
+            const send = opts?.automatic
+              ? () => { if (terminals.has(stream)) request(STREAM_COMMANDS, node, { terminalInput: { terminalId, data: bytes } }, true).catch(() => {}); }
+              : () => { if (terminals.has(stream)) hold.type(bytes); };
             // ADR-0106: a viewer's keys are not sent (the hub would refuse each and write it down); before the role is known they wait.
             if (!roleKnown) { if (held.length < HELD_MAX) held.push(send); return; }
             if (mayChange(role)) send();

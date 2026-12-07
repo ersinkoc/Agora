@@ -472,7 +472,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
           : <div className="phone-pane" aria-label={agent.terminal === false ? t('chat-log') : t('focus-terminal')}>
             {agent.terminal === false ? <PromptBox key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} /> : (
               <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-                <TerminalView source={source ?? demo} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={source ? machineKey(agent) : undefined} />
+                <TerminalView source={source ?? demo} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={source ? machineKey(agent) : undefined} agent={visible(agent.name)} />
               </Suspense>
             )}
           </div>}

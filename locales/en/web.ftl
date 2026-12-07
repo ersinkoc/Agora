@@ -835,6 +835,18 @@ grant-allow = Allow for 1 hour
 grant-allowing = Allowing…
 grant-later = Not now
 grant-failed = The permission did not go through. Try again.
+typing-bar-title = Typing into { $agent } needs your OK.
+typing-bar-title-here = Typing here needs your OK.
+typing-bar-held = { $count ->
+    [0] Nothing you type is lost: it waits here until you answer.
+    [one] 1 key is waiting and will be typed when you allow it.
+   *[other] { $count } keys are waiting and will be typed when you allow it.
+  }
+typing-bar-held-cut = { $count } keys are waiting and will be typed when you allow it. You typed more than fits, so nothing from that point on was kept.
+typing-bar-cannot = This window cannot give that OK: it has no key on this device. Allow it from a device you trust, then try again here.
+typing-bar-allow = Allow for 1 hour
+typing-bar-later = Not now
+typing-bar-retry = Try again
 audit-title = Activity
 audit-intro = Who did what in your Agora, newest first. Only the owner sees this.
 audit-person = Person

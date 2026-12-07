@@ -10,6 +10,11 @@ import type { CommandBody } from '../net/live';
 import { useGrantFlow, type GrantDeps } from '../net/useGrantFlow';
 import { GiveDialog, type GiveApi } from './GiveTask';
 import { GrantDialog } from './GrantDialog';
+import { agora } from '../gen/agora.js';
+import { CONTROL_KIND, decodeFrame, encodeFrame, STREAM_COMMANDS, STREAM_CONTROL } from '../net/frame';
+import { connectLive, type Socket } from '../net/live';
+import { TypingBar } from '../terminal/TypingBar';
+import { TypingOkContext } from '../terminal/typingOk';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -109,4 +114,100 @@ describe('the grant question for watching', () => {
       expect(command.mock.calls.map(([, b]) => Object.keys(b)[0])).toEqual(['grantCreate']);
     });
   }
+});
+
+// t-3728: typing into a terminal whose machine wants the owner's OK. The real connection (live.ts) and the terminal's own bar.
+class TypingHub implements Socket {
+  binaryType = '';
+  onopen: (() => void) | null = null;
+  onmessage: ((e: { data: unknown }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  granted = false;
+  grants = 0;
+  typed: string[] = [];
+  send(d: Uint8Array) {
+    const f = decodeFrame(d);
+    if (!f || f.streamId !== STREAM_COMMANDS || f.kind !== 0) return;
+    const c = agora.v1.CommandRequest.decode(f.payload);
+    const answer = (r: agora.v1.ICommandResponse) => queueMicrotask(() => this.deliver(STREAM_COMMANDS, 1, agora.v1.CommandResponse.encode({ requestId: c.requestId, ...r }).finish()));
+    if (c.grantCreate) { this.granted = true; this.grants++; answer({ ok: {} }); return; }
+    if (c.terminalInput) {
+      if (!this.granted) { answer({ err: { code: 'approval.grant_required' } }); return; }
+      this.typed.push(new TextDecoder().decode(c.terminalInput.data ?? new Uint8Array()));
+      answer({ ok: {} });
+    }
+  }
+  close() { this.onclose?.(); }
+  deliver(streamId: number, kind: number, payload: Uint8Array) {
+    const b = encodeFrame({ streamId, kind, payload });
+    this.onmessage?.({ data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) });
+  }
+}
+
+describe('typing into an agent whose machine asks first (t-3728)', () => {
+  const open = (withKey = true) => {
+    let hub!: TypingHub;
+    const asked: string[] = [];
+    const live = connectLive({ url: 'ws://hub/', token: 't', backoffMs: () => 0, socket: () => (hub = new TypingHub()), onState: () => {}, onView: () => {},
+      onGrantRequired: (_n, b) => asked.push(Object.keys(b)[0] ?? '') });
+    hub.onopen?.();
+    hub.deliver(STREAM_CONTROL, CONTROL_KIND.WELCOME, agora.v1.Welcome.encode({ chosenGeneration: 1, personRole: agora.v1.PersonRole.PERSON_ROLE_OWNER }).finish());
+    const session = live.terminal('n1', 't-a-1').connect(() => {});
+    const give = vi.fn(async (node: string, ask: { scope: string; commands: string[] }) => {
+      await live.command(node, { grantCreate: { grantId: 'gr-1', scope: ask.scope, commands: ask.commands, expiresAtMs: 1, signerDeviceId: 'd', signature: new Uint8Array() } });
+    });
+    act(() => root.render(<TypingOkContext.Provider value={withKey ? give : undefined}><TypingBar gate={session.typing} agent="claude · a-1" onAnswered={() => {}} /></TypingOkContext.Provider>));
+    const type = (text: string) => { for (const k of text) session.sendInput(new TextEncoder().encode(k)); };
+    return { hub: () => hub, asked, session, give, type, live };
+  };
+  const bar = () => document.querySelector('[data-typing-bar]');
+
+  it('keeps every key typed before Allow and types them all, in order, once it is given; no window-wide question', async () => {
+    const o = open();
+    o.type('hel');
+    await flush();
+    expect(bar()?.textContent).toContain('Typing into claude · a-1 needs your OK.');
+    expect(bar()?.textContent).toContain('3 keys are waiting');
+    o.type('lo');
+    await flush();
+    expect(bar()?.textContent).toContain('5 keys are waiting');
+    // Enter typed ahead goes to the terminal's queue, never to Allow: the bar takes no keyboard focus.
+    expect(document.activeElement).toBe(document.body);
+    expect(o.give).not.toHaveBeenCalled();
+    await act(async () => { button('Allow for 1 hour')!.click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    await flush();
+    expect(o.hub().grants).toBe(1);
+    expect(o.hub().typed.join('')).toBe('hello');
+    expect(bar()).toBeNull();
+    expect(o.asked).toEqual([]);
+    o.live.close();
+  });
+
+  it('Not now drops what waits and types nothing; the next key asks again', async () => {
+    const o = open();
+    o.type('rm');
+    await flush();
+    act(() => { button('Not now')!.click(); });
+    expect(bar()).toBeNull();
+    o.type('x');
+    await flush();
+    expect(bar()?.textContent).toContain('1 key is waiting');
+    expect(o.hub().typed).toEqual([]);
+    o.live.close();
+  });
+
+  it('a window that cannot sign says so and offers no Allow', async () => {
+    const o = open(false);
+    o.type('a');
+    await flush();
+    expect(bar()?.textContent).toContain('it has no key on this device');
+    expect(button('Allow for 1 hour')).toBeUndefined();
+    // Allowed from another device: Try again types what waits, without a question here.
+    o.hub().granted = true;
+    await act(async () => { button('Try again')!.click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    await flush();
+    expect(o.hub().typed.join('')).toBe('a');
+    expect(bar()).toBeNull();
+    o.live.close();
+  });
 });

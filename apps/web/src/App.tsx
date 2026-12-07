@@ -22,6 +22,7 @@ import { PairRequest } from './components/PairRequest';
 import { connectLive, type CommandBody, type Live, type LinkState } from './net/live';
 import { GrantDialog } from './components/GrantDialog';
 import { signGrant } from './net/grant';
+import { TypingOkContext, type GiveTypingOk } from './terminal/typingOk';
 import { useGrantFlow } from './net/useGrantFlow';
 import type { TerminalSource } from './terminal/source';
 import { signDirectory, signWorkspacesClean, type DirectoryInfo, type DirectoryListing } from './net/directory';
@@ -516,6 +517,11 @@ export function App() {
   }, [api]);
   // The owner allowed it: sign the grant with this device's key, send it to the machine, then repeat what was refused (net/useGrantFlow.ts).
   const grants = useGrantFlow({ command: api?.command, device, sign: device ? (node, ask) => signGrant(device, node, ask, Date.now()) : undefined });
+  // t-3728: the OK a terminal's own bar asks for when its machine refused typing (terminal/TypingBar.tsx): signed and sent here, then
+  // the bar types the held keys.
+  const giveTypingOk = useMemo<GiveTypingOk | undefined>(() => (api && device && changes
+    ? async (node, ask) => { await api.command(node, { grantCreate: await signGrant(device, node, ask, Date.now()) }); }
+    : undefined), [api, device, changes]);
   const grantAsk = grants.question;
   // ADR-0061: this browser registers its key and name with the hub on every connection (a candidate for the person's machines, never
   // trust by itself), then follows the person's devices: which wait for an approval, which machines trust which.
@@ -1199,6 +1205,7 @@ export function App() {
   }
 
   return (
+    <TypingOkContext.Provider value={giveTypingOk}>
     <AnswerHoldsProvider listed={heldIds}>
     <DefaultLoginAccess.Provider value={readDefaultLogin ? { read: readDefaultLogin, inventory: loginInventory } : undefined}>
     <QuotaProvider obs={quotaList} machines={quotaMachines}>
@@ -1333,6 +1340,7 @@ export function App() {
     </QuotaProvider>
     </DefaultLoginAccess.Provider>
     </AnswerHoldsProvider>
+    </TypingOkContext.Provider>
   );
 }
 

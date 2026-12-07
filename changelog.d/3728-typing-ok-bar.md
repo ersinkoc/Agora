@@ -1,0 +1,1 @@
+- Typing into an agent on a machine that asks for your OK first no longer loses keys: the bar over the agent's terminal says how many keys wait, Allow types them all in order, and Not now (or Esc) drops them. The question no longer covers the whole window (t-3728).

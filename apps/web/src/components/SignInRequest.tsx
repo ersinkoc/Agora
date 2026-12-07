@@ -72,7 +72,7 @@ export function SignInRequest({ request, machine, agentName, outcome, onSignIn, 
           <p role="status" className="m-0 text-[0.8125rem] text-ink">{t('sign-in-running-terminal', { machine: visible(machine) })}</p>
           <div className="h-64 min-h-0 overflow-hidden rounded-s border border-line" data-sign-in-terminal>
             <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-              <TerminalView source={terminal(terminalId)} label={t('sign-in-terminal-label', { agent })} />
+              <TerminalView source={terminal(terminalId)} label={t('sign-in-terminal-label', { agent })} agent={agent} />
             </Suspense>
           </div>
         </div>

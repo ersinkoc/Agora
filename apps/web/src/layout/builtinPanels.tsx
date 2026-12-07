@@ -151,7 +151,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
         <div className="pane min-h-0 flex-1 p-1.5">
         {a.terminal === false ? <PromptBox key={a.id} agent={a} send={sendPrompt} source={chatOf?.(a)} choose={chooseOption} onReview={loadDiff ? () => review(a.id) : undefined} approvals={pinnedAsks(a.id)} /> : (
           terminal && <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-            <TerminalView source={terminal()} label={`${t('focus-terminal')} · ${visible(a.name)}`} dropMachine={machineKey(a)} />
+            <TerminalView source={terminal()} label={`${t('focus-terminal')} · ${visible(a.name)}`} dropMachine={machineKey(a)} agent={visible(a.name)} />
           </Suspense>
         )}
       </div></>}

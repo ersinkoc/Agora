@@ -12,6 +12,7 @@ import { TerminalSizing } from './sizing';
 import { isTerminalReply } from './replies';
 import { pasteLines } from './paste';
 import { PasteConfirm } from './PasteConfirm';
+import { TypingBar } from './TypingBar';
 import { t } from '../i18n';
 import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote } from '../net/desktopDrop';
 
@@ -28,7 +29,8 @@ interface PendingPaste {
 // written as it arrives; the renderer is torn down with the component. On a touch screen the key bar sits under it (ADR-0067).
 // `dropMachine`, an agent's machine: inside the desktop app a file dropped on the terminal is pasted when the agent runs on this
 // machine (net/desktopDrop.ts), through the same paste as ⌘V.
-export function TerminalView({ source, label, dropMachine }: { source: TerminalSource; label: string; dropMachine?: string }) {
+// `agent`: whose terminal it is, for the bar that asks the owner's OK to type into it (TypingBar.tsx).
+export function TerminalView({ source, label, dropMachine, agent }: { source: TerminalSource; label: string; dropMachine?: string; agent?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const touch = useTouch();
   const renderer = useRef<TerminalRenderer | undefined>(undefined);
@@ -62,6 +64,8 @@ export function TerminalView({ source, label, dropMachine }: { source: TerminalS
   const [link, setLink] = useState<string | undefined>(undefined);
   const offerRef = (v: string | undefined) => { pendingOffer.current = v !== undefined; setOffer(v); };
   const [dropNote, setDropNote] = useState<DropNote | undefined>(undefined);
+  // t-3728: the session's hold of keys its machine refused for want of the owner's OK (TypingBar.tsx shows it).
+  const [typing, setTyping] = useState<TerminalSession['typing']>(undefined);
   useEffect(() => {
     const el = host.current;
     if (!el || dropMachine === undefined) return;
@@ -122,10 +126,14 @@ export function TerminalView({ source, label, dropMachine }: { source: TerminalS
     s = source.connect(ordered.push, { historyLines: terminalPrefs().scrollback });
     const live = s;
     session.current = live;
+    setTyping(live.typing);
     r.onInput((d, binary) => {
       if (binary) { live.sendInput(binaryBytes(d)); return; }
       // The terminal answering the program (focus, cursor position, device attributes): not the person typing (t-679).
       if (isTerminalReply(d)) { live.sendInput(inputBytes(d), { automatic: true }); return; }
+      // Escape while keys wait for the owner's OK is Not now: they are dropped, and Escape itself is not typed (t-3728). While the OK is
+      // being given it does nothing (the hold ignores a drop then): what Allow is sending is not taken back under it.
+      if (d === '\x1b' && live.typing?.state().holding) { live.typing.drop(); return; }
       if (ctrlRef.current) { ctrlRef.current = false; setCtrl(false); d = withCtrl(d); }
       live.sendInput(inputBytes(d));
     });
@@ -157,6 +165,7 @@ export function TerminalView({ source, label, dropMachine }: { source: TerminalS
       r.dispose();
       renderer.current = undefined;
       session.current = undefined;
+      setTyping(undefined);
       ctrlRef.current = false; setCtrl(false);
       setAtBottom(true); offerRef(undefined); setFinding(false); setLink(undefined);
     };
@@ -168,6 +177,7 @@ export function TerminalView({ source, label, dropMachine }: { source: TerminalS
   const view = (
     <div className="terminal-frame">
       <div ref={host} className="terminal-host" role="region" aria-label={label} dir="ltr" />
+      <TypingBar gate={typing} agent={agent} onAnswered={() => renderer.current?.focus()} />
       {finding && <FindBar find={(q, back) => renderer.current?.find(q, back) ?? false} onClose={closeFind} />}
       {pasteQuestion && pasteQuestion.source === source && pasteQuestion.touch === touch && <PasteConfirm key={pasteQuestion.id}
         lines={pasteLines(pasteQuestion.text)} onPaste={() => decidePaste(true, pasteQuestion.id)} onCancel={() => decidePaste(false, pasteQuestion.id)}

@@ -793,6 +793,18 @@ grant-allow = 1 saatliğine izin ver
 grant-allowing = İzin veriliyor…
 grant-later = Şimdi değil
 grant-failed = İzin iletilemedi. Yeniden deneyin.
+typing-bar-title = { $agent } içine yazmak için onayınız gerekiyor.
+typing-bar-title-here = Buraya yazmak için onayınız gerekiyor.
+typing-bar-held = { $count ->
+    [0] Yazdığınız hiçbir şey kaybolmaz: siz yanıtlayana kadar burada bekler.
+    [one] 1 tuş bekliyor; izin verdiğinizde yazılacak.
+   *[other] { $count } tuş bekliyor; izin verdiğinizde yazılacak.
+  }
+typing-bar-held-cut = { $count } tuş bekliyor; izin verdiğinizde yazılacak. Sığandan fazlasını yazdınız, bu yüzden o noktadan sonrası saklanmadı.
+typing-bar-cannot = Bu pencere bu onayı veremez: bu cihazda anahtarı yok. Güvendiğiniz bir cihazdan izin verin, sonra burada yeniden deneyin.
+typing-bar-allow = 1 saatliğine izin ver
+typing-bar-later = Şimdi değil
+typing-bar-retry = Yeniden dene
 audit-title = Hareketler
 # t-935: changed with the English text; needs a native read.
 audit-intro = Agora'nızda kim ne yaptı? En yeni işlem en üstte gösterilir. Yalnızca sahibi görebilir.
