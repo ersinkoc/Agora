@@ -14,9 +14,15 @@ Decided 2026-12-06 (to agent-191, the maintainer: "hepsine evet"): every recomme
   under an owner-signed auto-takeover grant; (3) the member list and order both majorities count are kept in the hub record; (4) a
   signed vote over UDP 7446 tagged with the group key, one per epoch; (5) Windows votes but is no candidate until ADR-0077 signing is
   live; (6) a hub that loses its majority stops serving until it is back (`hub.lease_lapsed`), off by default and switched on by an
-  owner-signed setting. To be written as an ADR-0086 amendment with its schema supplement (agent-188). The SignPath settings
-  (`SIGNPATH_API_TOKEN`, `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG`) are not set in the
-  repository yet (checked 2026-12-06); that stays with M2.12.
+  owner-signed setting. Written as [ADR-0086](../adr/0086-any-machine-can-be-the-hub-one-authoritative-hub-with-takeover.md)
+  Amendment E (1b3fde209); its pure rules are built (37e6b550b, 8b6e3cd18). The SignPath settings (`SIGNPATH_API_TOKEN`,
+  `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG`) are not set in the repository yet (checked
+  2026-12-06); that stays with M2.12. **Waits:** the maintainer's explicit OK of
+  [its schema supplement](../reviews/2026-12-06-auto-takeover-schema-supplement.md) (sha256
+  915a6e3be0747bcf5c8ad5a625a5171b05075c978d31a8d64f41418691078687; its numbers re-checked free on main at 81efd2538): `HubRecord`
+  takeover_members 12, auto_takeover_until_ms 13, takeover_signature 14; the new messages `TakeoverMember`, `TakeoverVoteRequest` and
+  `TakeoverVote`; the error code `hub.lease_lapsed`; and the capability `hub.auto_takeover.v1`. Recommendation: yes. The `.proto` step
+  is built only after the real manual takeover and back (answer 1), and in a free schema slot.
 - [ADR-0161](../adr/0161-an-agent-says-in-one-line-what-it-is-doing.md), option (a): the node keeps one line per agent from its
   structured stream and sends it on change, at most every 2 s, as an additive event and snapshot field, with its schema.
 - ADR-0117 decision 6 (signed detection-rule updates), option A: the rule list follows ADR-0142 Amendment B (sshsig with the release
