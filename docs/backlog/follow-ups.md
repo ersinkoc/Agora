@@ -545,6 +545,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   node running; failed requests: none". The page still showed the sign-in form ("Sign in to your Agora … agora hub login … Code Sign
   in"), so the window never left sign-in after the code was submitted, and no request failed. The next step is to find whether the
   submit reached the hub. On a timeout, the harness should also print the sign-in request's status and the code field's value.
+  81978e09a added those (the code typed, the form's submit events, POST /api/session's count and answer). The Mac (agent-67,
+  2026-12-07, fda4366a4, Playwright 1.65.1 with webkit-2388, macOS's own WebKit) did not reproduce it in 38 runs: 15/15 idle
+  (8.0–8.1 s), 15/15 with all 10 cores busy (load ~16), and 8/8 in CI's order (the plugin sandbox under WebKit, then the pane moves)
+  with 40 busy loops (load ~50). CI's is Linux WebKit (1.64.0, webkit-2370), so a Linux-only stall may never show on a Mac. Read the
+  next red by the two ways the window stays on the form with no failed request: `SignInCard` sends POST /api/session only when its
+  React state `code.trim()` is set, and `signIn()` is a bare `fetch`. "POST sent 1x, answered no answer" means the request stalled in
+  WebKit's network stack. "submit events 1, POST sent 0x" with a code typed means the form's state was empty at submit: a remount or
+  the fill racing React's handler. Printing the field's value again after the timeout would tell those two apart (suggested to
+  agent-192's harness port).
 - **`agora-node`'s `git::tests::a_checkpoint_is_reachable_only_with_every_commit_and_its_branch`** (WHITE, 2026-12-06, t-3387's
   full `cargo test -p agora-node`): it failed once at `git.rs:5152` (the `checkpoint_reach(...).expect("reach")` of the test's own
   repository); it passed alone right after. Probably a `git` child that was slow under the full run's load (Windows). Fix with a
