@@ -21,6 +21,8 @@ import { FinishedMark } from '../components/FinishedMark';
 import { AlwaysNote, AlwaysOnly, AsksLessChip, alwaysNoteId } from '../components/AllowAlways';
 import { RunsInsideChip } from '../components/RunsInside';
 import { ThemePicker } from '../components/ThemePicker';
+import { inDesktopApp } from '../net/desktopNotify';
+import { IS_MAC } from '../keys/strokes';
 import { PromptBox } from '../components/PromptBox';
 import type { PromptSend } from '../components/chatActions';
 import { ClosedSummary } from '../components/ClosedSummary';
@@ -78,12 +80,17 @@ function useVisibleHeight(): { height?: number; top?: number } {
   return box;
 }
 
+// ADR-0048 Amendment D: in the Mac desktop app the window's title bar is drawn over the page, so a window made as narrow as a phone
+// has its top bar as the title bar: the bar keeps clear of the window's buttons (phone.css) and moves the window from anywhere but its
+// controls (`deep`: the app's drag script leaves buttons, links and focusable chips to their own clicks). A browser has no such script.
+const topDrag = (): { 'data-tauri-drag-region'?: 'deep' } => (IS_MAC && inDesktopApp() ? { 'data-tauri-drag-region': 'deep' } : {});
+
 // The phone window: a bar at the top, the screen, and (on the list) a bar at the bottom, inside the safe area.
 function PhoneShell({ top, bottom, dock, children, label }: { top: ReactNode; bottom?: ReactNode; dock?: ReactNode; children: ReactNode; label: string }) {
   const { height, top: offset } = useVisibleHeight();
   return (
     <div className="phone" style={height ? { height, top: offset } : undefined}>
-      <header className="phone__top">{top}</header>
+      <header className="phone__top" {...topDrag()}>{top}</header>
       <main className="phone__main" aria-label={label}><PublicReach variant="row" />
         {/* Safe mode's note, in the flow at the top: floating at the bottom it lay over the cards' buttons and the bar (t-395). */}
         {SAFE && <div className="border-b border-line bg-surface-1 px-3 py-1.5 text-xs text-muted"><SafeModeNote bar /></div>}

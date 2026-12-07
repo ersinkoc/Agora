@@ -27,6 +27,8 @@ body {
   gap: var(--space-2);
   min-height: var(--tap);
   padding: calc(env(safe-area-inset-top) + var(--space-1)) var(--space-2) var(--space-1);
+  /* In the Mac desktop app the window's buttons sit over this bar's start (ADR-0048 Amendment D; 0 everywhere else). */
+  padding-left: max(var(--space-2), var(--agora-traffic-lights-width, 0px));
   background: var(--surface-1);
   border-bottom: 1px solid var(--border);
 }
