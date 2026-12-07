@@ -18,11 +18,14 @@
 
 .shell-bar {
   grid-area: bar; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: var(--space-2) 0; min-height: 0; overflow-y: auto;
+  /* A short window (125-150 % on a laptop) scrolls the bar: its scrollbar must not push the places sideways into a horizontal bar of
+     their own (white/agent-85's finding of the maintainer's bar). */
+  overflow-x: hidden; scrollbar-width: thin;
   background: var(--surface-0); border-inline-end: 1px solid var(--border);
 }
 .shell-bar__gap { flex: 1; }
 .shell-place {
-  position: relative; width: calc(var(--shell-bar-w) - 8px); height: 52px; flex: none; display: grid; justify-items: center; align-content: center; gap: 2px;
+  position: relative; width: calc(var(--shell-bar-w) - 8px); max-width: 100%; min-width: 0; height: 52px; flex: none; display: grid; justify-items: center; align-content: center; gap: 2px;
   border: 0; border-radius: var(--radius-s); background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-12); cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }

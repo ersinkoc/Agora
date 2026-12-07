@@ -19,6 +19,15 @@ describe('the window shell is the default (t-3703 S5)', () => {
     expect(rule).toMatch(/overflow: hidden/);
     expect(rule).toMatch(/position: relative/);
   });
+  it('never scrolls the icon bar sideways: a short window\'s vertical scrollbar narrows the places instead', () => {
+    const css = readFileSync('src/shell/shell.css', 'utf8');
+    const bar = /\n\.shell-bar \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(bar).toMatch(/overflow-y: auto/);
+    expect(bar).toMatch(/overflow-x: hidden/);
+    const place = /\n\.shell-place \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(place).toMatch(/max-width: 100%/);
+    expect(place).toMatch(/min-width: 0/);
+  });
   it('draws one edge beside the Agents place\'s list: the embedded old sidebar region drops its own', () => {
     const css = readFileSync('src/shell/shell.css', 'utf8');
     expect(css).toMatch(/\n\.shell-side \[data-region='sidebar'\] \{ border-width: 0; \}/);
