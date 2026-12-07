@@ -52,8 +52,6 @@ export interface Place {
   readonly useCount?: (state: PanelState) => number | undefined;
   /** How the badge reads: `needs` in the needs-you colour, `warn` a warning mark instead of a number, else plain. */
   readonly tone?: 'needs' | 'warn';
-  /** A place whose page is still elsewhere: its icon is a link to that page (Settings opens today's page until its own slice lands). */
-  readonly href?: string;
   /** Drawn at the bar's foot (Settings). */
   readonly foot?: boolean;
   /** The chosen item's name for the header's breadcrumb (an agent's, a project's); undefined shows the place alone. */

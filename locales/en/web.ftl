@@ -4167,6 +4167,44 @@ shell-needs-more =
        *[other] { $count } more in Needs you
     }
 
+# Settings place (t-3703, agent-199): its sections in the shell's second area
+shell-settings-sections = Settings sections
+shell-settings-group-window = This window
+shell-settings-group-agents = Agents
+shell-settings-group-security = Security
+shell-settings-appearance = Appearance
+shell-settings-notifications = Notifications
+shell-settings-terminal = Terminal
+shell-settings-keyboard = Keyboard
+shell-settings-agents = Agents
+shell-settings-helpers = Helpers
+shell-settings-shared = Shared with agents
+shell-settings-plugins = Plugins
+shell-settings-sign-in = Sign-in and lock
+shell-settings-devices = Devices and trust
+shell-settings-advanced = Advanced
+shell-settings-waiting = { $count } waiting
+shell-settings-open-page = Open this section
+shell-settings-terminal-line = How every terminal pane draws. Kept in this browser.
+shell-settings-row-height-hint = 1.0 = standard
+shell-settings-history-hint = More uses more memory per pane
+shell-settings-readable-hint = Lifts text the program drew too close to its background
+shell-settings-advanced-line = Choices most people never need. Kept in this browser.
+shell-settings-gpu = Sharper block and line drawing
+shell-settings-gpu-hint = Try it; turn it off if text looks wrong
+shell-settings-plugins-manage = Manage plugins…
+shell-settings-plugins-none = No plugins added in this browser.
+shell-settings-notifications-line = How this window tells you an agent needs you or is done. Kept in this browser.
+shell-settings-notifications-line-app = How this app tells you an agent needs you or is done. Kept in this app.
+shell-settings-notify-off = Off
+shell-settings-notify-generic = Without names
+shell-settings-notify-named = With names
+shell-settings-tell-when = Tell me when
+shell-settings-tell-when-hint = For sounds and notifications alike
+shell-settings-tell-when-hint-browser = Sounds for both; notifications in the background only when an agent needs you
+shell-settings-tell-needs-you = An agent needs you
+shell-settings-tell-finished = An agent finishes
+
 # Usage place (t-3703, agent-199): plans and projects in the second area, All plans or a project in the main area
 shell-usage-filter = Filter
 shell-usage-all = All plans

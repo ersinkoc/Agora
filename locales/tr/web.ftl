@@ -4029,6 +4029,45 @@ shell-agents-empty = Bir ajan seçin
 shell-agents-empty-hint = Terminalini ya da konuşmasını burada görmek için listeden birini seçin.
 shell-needs-more = Sizi bekleyenlerde { $count } tane daha
 
+# Settings place (t-3703, agent-199): its sections in the shell's second area
+# t-3703: needs a native read.
+shell-settings-sections = Ayar bölümleri
+shell-settings-group-window = Bu pencere
+shell-settings-group-agents = Ajanlar
+shell-settings-group-security = Güvenlik
+shell-settings-appearance = Görünüm
+shell-settings-notifications = Bildirimler
+shell-settings-terminal = Terminal
+shell-settings-keyboard = Klavye
+shell-settings-agents = Ajanlar
+shell-settings-helpers = Yardımcılar
+shell-settings-shared = Ajanlarla paylaşılanlar
+shell-settings-plugins = Eklentiler
+shell-settings-sign-in = Oturum ve kilit
+shell-settings-devices = Cihazlar ve güven
+shell-settings-advanced = Gelişmiş
+shell-settings-waiting = { $count } bekliyor
+shell-settings-open-page = Bu bölümü aç
+shell-settings-terminal-line = Her terminal bölmesinin nasıl çizildiği. Bu tarayıcıda saklanır.
+shell-settings-row-height-hint = 1.0 = standart
+shell-settings-history-hint = Fazlası bölme başına daha çok bellek kullanır
+shell-settings-readable-hint = Programın arka plana çok yakın çizdiği yazıyı belirginleştirir
+shell-settings-advanced-line = Çoğu kişinin hiç gerekmeyeceği seçenekler. Bu tarayıcıda saklanır.
+shell-settings-gpu = Daha keskin blok ve çizgi çizimi
+shell-settings-gpu-hint = Deneyin; yazı bozuk görünürse kapatın
+shell-settings-plugins-manage = Eklentileri yönet…
+shell-settings-plugins-none = Bu tarayıcıda eklenmiş eklenti yok.
+shell-settings-notifications-line = Bir ajan size ihtiyaç duyduğunda ya da işini bitirdiğinde bu pencerenin size nasıl haber verdiği. Bu tarayıcıda saklanır.
+shell-settings-notifications-line-app = Bir ajan size ihtiyaç duyduğunda ya da işini bitirdiğinde bu uygulamanın size nasıl haber verdiği. Bu uygulamada saklanır.
+shell-settings-notify-off = Kapalı
+shell-settings-notify-generic = Adlar olmadan
+shell-settings-notify-named = Adlarıyla
+shell-settings-tell-when = Bana haber ver
+shell-settings-tell-when-hint = Sesler ve bildirimler için aynı
+shell-settings-tell-when-hint-browser = Sesler ikisi için; arka plan bildirimleri yalnızca bir ajan size ihtiyaç duyduğunda
+shell-settings-tell-needs-you = Bir ajan size ihtiyaç duyduğunda
+shell-settings-tell-finished = Bir ajan bitirdiğinde
+
 # Usage place (t-3703, agent-199): plans and projects in the second area, All plans or a project in the main area
 # t-3703: needs a native read.
 shell-usage-filter = Süz

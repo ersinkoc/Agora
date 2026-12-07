@@ -1,0 +1,14 @@
+/* Settings' second area (t-3703): groups with a short title, Advanced after a gap, and the waiting mark on Devices and trust. */
+.shell-settings__group { display: grid; gap: 1px; }
+.shell-settings__gap { height: var(--space-3); }
+.shell-settings__waiting { color: var(--state-needs-you); font-size: var(--text-12); font-weight: 600; }
+/* One section at one readable width (the mockup's 880 px), whatever the window's. */
+.shell-settings__main > * { max-width: 880px; }
+/* Notifications' "Tell me when": two choices, one under the other, each with Play while sounds are on. */
+.shell-settings__checks { display: grid; gap: var(--space-2); justify-items: start; }
+.shell-settings__check { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 28px; }
+.shell-settings__check label { display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; }
+/* Advanced's packs: no block at all while there are none. */
+.shell-settings__packs:empty { display: none; }
+/* One section of This device's page: its other groups render empty, and an empty group would still take a gap of the grid. */
+.set-only .set-group:empty { display: none; }

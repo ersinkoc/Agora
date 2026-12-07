@@ -4,7 +4,7 @@ import { authorizeLocalReview } from './net/localReview';
 import { ProjectGitHubContext } from './components/ProjectGitHub';
 import { ShowAcceptedTasks } from './components/SharedBoards';
 import { AcknowledgeHandoffContext } from './components/BoardHandoffs';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import { approvalName } from './net/approvalText';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
 import { ContextMenuHost } from './layout/ContextMenu';
@@ -50,6 +50,8 @@ import { idleMinutes, setIdleMinutes, watchIdle, type IdleMinutes } from './net/
 import { ScreenPasswordSettings } from './components/Locks';
 import { PublicNames, SignedInSettings } from './components/SignedIn';
 import { Console, type ConsoleProject } from './components/Console';
+import type { SettingsHost } from './shell/place';
+import { settingsTarget } from './shell/places/settings/sections';
 import { chatLine, type ChatSource } from './net/chat';
 import { commitsOf, type CommitItem } from './net/history';
 import type { WorkspaceFiles } from './net/files';
@@ -1159,7 +1161,8 @@ export function App() {
     'go.machines': { run: () => go('#/machines') },
     'machines.allow': extra('pair'),
     'window.lock': extra('lock'),
-    'go.settings': extra('settings'),
+    // Under the shell, Settings is a place of the window (t-3703); This device's page stays for old links and the phone.
+    'go.settings': shellDrawn ? { run: () => { toWindow(); requestPlace('settings'); } } : extra('settings'),
     'go.keyboard': { run: () => go('#/device/keyboard') },
     'go.audit': hub ? { run: () => go('#/audit') } : false,
     // The language, here as in Settings (the title bar has no picker of its own: visual pass 2026-11, finding 13).
@@ -1235,6 +1238,37 @@ export function App() {
     return <SignInPage onSubmit={trySignIn} onPasskey={passkeysSupported() ? trySignInPasskey : undefined} notice={signInNotice ? t(signInNotice) : undefined} passwordRequired={info.passwordRequired} key={linkCode ?? ''} initialCode={linkCode} />;
   }
 
+  // Settings' data, for its page (#/device) and for the shell's Settings place, which draws one section at a time (t-3703).
+  const deviceProps: Omit<ComponentProps<typeof DevicePage>, 'section' | 'only'> = {
+    device: device,
+    onBack: () => go('#/'),
+    onTheme: editTheme,
+    onAddPasskey: hub && passkeysSupported() ? (password) => addPasskey(hub.token, undefined, password) : undefined,
+    passkeyNeedsPassword: info.passwordRequired,
+    fingerprint: device ? prints.get(device.id) : undefined,
+    machines: live ? machines(live) : undefined,
+    trustedOn: trustedOn,
+    others: hub ? others : undefined,
+    loadKinds: hub && api && live ? loadKinds : undefined,
+    installs: hub && changes && ownsMachines(role) ? installActions : undefined,
+    installsFinished: live?.installsFinished,
+    shared: sharedSource ? { source: sharedSource, projects: sharedProjects, canSign: true } : undefined,
+    asked: asked,
+    onAsk: hub && api ? askApproval : undefined,
+    removed: removedHere,
+    onStartAgain: hub && api ? startAgain : undefined,
+    onRemove: hub && api && changes ? removeDevice : undefined,
+    security: hub ? <ScreenPasswordSettings passwordSet={info.passwordSet} idle={idle} onIdle={(m) => { setIdleMinutes(m); setIdle(m); }}
+      onSet={async (password, current) => { const r = await setPassword(hub.token, password, current); void refreshInfo(); return r; }} /> : undefined,
+    sessions: hub ? <SignedInSettings load={loadSessions} end={endOwn} /> : undefined,
+  };
+  const settingsHost: SettingsHost = {
+    reach: { hub: !!hub, agents: !!deviceProps.loadKinds, shared: !!deviceProps.shared },
+    waiting: deviceProps.others?.filter((d) => d.waiting && !d.removed).length ?? 0,
+    // Only a section Settings knows reaches the page; any other word draws nothing.
+    draw: (section) => { const to = settingsTarget(section); return to && 'section' in to ? <DevicePage {...deviceProps} only={to.section} /> : undefined; },
+  };
+
   return (
     <TypingOkContext.Provider value={giveTypingOk}>
     <TypingOwnerContext.Provider value={owner}>
@@ -1299,13 +1333,7 @@ export function App() {
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
       {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : settingsDemo ? <SettingsDemo section={hash.split('/')[3] || undefined} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoMachines} agents={agents} onBack={() => go('#/')} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} revokeHeld={hub && changes ? revokeHeld : undefined}
-        pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : isSettingsHash(hash) ? <DevicePage section={settingsSectionOf(hash)} device={device} onBack={() => go('#/')} onTheme={editTheme} onAddPasskey={hub && passkeysSupported() ? (password) => addPasskey(hub.token, undefined, password) : undefined} passkeyNeedsPassword={info.passwordRequired}
-          fingerprint={device ? prints.get(device.id) : undefined} machines={live ? machines(live) : undefined} trustedOn={trustedOn} others={hub ? others : undefined}
-          loadKinds={hub && api && live ? loadKinds : undefined} installs={hub && changes && ownsMachines(role) ? installActions : undefined} installsFinished={live?.installsFinished}
-          shared={sharedSource ? { source: sharedSource, projects: sharedProjects, canSign: true } : undefined} asked={asked} onAsk={hub && api ? askApproval : undefined} removed={removedHere} onStartAgain={hub && api ? startAgain : undefined} onRemove={hub && api && changes ? removeDevice : undefined}
-          security={hub ? <ScreenPasswordSettings passwordSet={info.passwordSet} idle={idle} onIdle={(m) => { setIdleMinutes(m); setIdle(m); }}
-            onSet={async (password, current) => { const r = await setPassword(hub.token, password, current); void refreshInfo(); return r; }} /> : undefined}
-          sessions={hub ? <SignedInSettings load={loadSessions} end={endOwn} /> : undefined} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
+        pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : isSettingsHash(hash) ? <DevicePage section={settingsSectionOf(hash)} {...deviceProps} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
         : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demoMessages} onOpen={open} onBack={() => go('#/')} />
         : phoneOffice ? <PhoneOffice onBack={() => go('#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
           fleet: agents, machines: live ? machines(live) : hub ? [] : demoMachines, approvals: approvalsNow, boards: boardList,
@@ -1327,7 +1355,7 @@ export function App() {
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
           onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={() => setPalette(true)} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
           start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes} previews={previews}
-          projectScope={{ selected: consoleProject, select: selectConsoleProject }} />}
+          projectScope={{ selected: consoleProject, select: selectConsoleProject }} settings={settingsHost} />}
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />

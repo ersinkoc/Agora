@@ -28,6 +28,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { visible } from '../net/hidden';
 import { t } from '../i18n';
 import { PageFrame } from './PageFrame';
+import type { SettingsSection } from '../shell/places/settings/sections';
 
 // ADR-0061: one of the person's devices as "This device" lists it.
 export interface MyDevice { id: string; name: string; fingerprint: string; lastUsedMs: number; trustedOn: string[]; waiting: boolean; removed: boolean }
@@ -38,13 +39,16 @@ export interface MyDevice { id: string; name: string; fingerprint: string; lastU
 // password is set, so adding a passkey needs it (ADR-0067).
 // Every section is a settings card (an icon, a title, one line and its state, then setting rows); a side index on a wide screen, a row
 // of links above the content on a narrow one. Removing another device asks first, in a dialog whose safe answer comes first.
-export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, removed = false, onStartAgain, onRemove, loadKinds, installs, installsFinished, shared, now: fixedNow, base = '#/device' }: {
+export function DevicePage({ device, onBack, onTheme, section, only, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, removed = false, onStartAgain, onRemove, loadKinds, installs, installsFinished, shared, now: fixedNow, base = '#/device' }: {
   device: Device | undefined;
   onBack: () => void;
   // Opens the theme editor in the window (ADR-0068).
   onTheme?: () => void;
   // The section of the page to bring into view (#/device/<section>).
   section?: string;
+  /** The shell's Settings place draws one section at a time (t-3703): only its cards, without the page's frame, menu or group titles.
+   *  Terminal, Plugins and Advanced are drawn by the place itself; Machines is a place of its own. */
+  only?: SettingsSection;
   onAddPasskey?: (password?: string) => Promise<PasskeyResult>;
   passkeyNeedsPassword?: boolean;
   security?: ReactNode;
@@ -94,6 +98,7 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
   const missing = (machines ?? []).filter((m) => !trustedOn?.includes(m.id));
   const canVouch = (trustedOn?.length ?? 0) > 0;
   const inApp = useAppNotify(); // the desktop app's own notifications have a card there only
+  const on = (s: SettingsSection) => !only || only === s;
   const sections: { group: string; items: { id: string; label: string; icon: IconName; show: boolean; count?: number }[] }[] = [
     { group: 'settings-group-device', items: [
       { id: 'device', label: 'settings-device', icon: 'monitor', show: !!device },
@@ -115,7 +120,7 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
     ] },
   ];
   // A deep link (#/device/passkeys) brings its section to the top; the page's own links change the hash, which lands here.
-  useEffect(() => { if (section) document.getElementById(`settings-${section}`)?.scrollIntoView?.({ block: 'start' }); }, [section]);
+  useEffect(() => { if (section && !only) document.getElementById(`settings-${section}`)?.scrollIntoView?.({ block: 'start' }); }, [section]);
   const now = fixedNow ?? Date.now();
   const anchor = (id: string) => ({ id: `settings-${id}`, className: 'set-anchor' });
   const [passkeyBusy, setPasskeyBusy] = useState(false);
@@ -169,10 +174,13 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
       },
     );
   };
-  return (
-    <PageFrame wide title={t('settings-title')} onBack={onBack} plainTitle>
-      <div className="set-page" data-settings="">
-        <nav aria-label={t('settings-sections')} className="set-nav">
+  const frame = (children: ReactNode) => only
+    ? <div className="set-only" data-settings="" data-settings-only={only}>{children}</div>
+    : <PageFrame wide title={t('settings-title')} onBack={onBack} plainTitle>{children}</PageFrame>;
+  return frame(
+    <>
+      <div className={only ? 'set-only__body' : 'set-page'} data-settings={only ? undefined : ''}>
+        {!only && <nav aria-label={t('settings-sections')} className="set-nav">
           {sections.map((g) => (
             <div key={g.group} className="set-nav__group">
               <span className="set-nav__overline">{t(g.group)}</span>
@@ -185,15 +193,15 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
               ))}
             </div>
           ))}
-        </nav>
+        </nav>}
         <div className="set-content">
-          <div className="set-head">
+          {!only && <div className="set-head">
             <h1 className="set-head__title">{t('settings-title')}</h1>
             <p className="set-head__line">{t('settings-subtitle')}</p>
-          </div>
+          </div>}
           <div className="set-group">
-            <h2 className="set-group__title">{t('settings-group-device')}</h2>
-            {device && (
+            {!only && <h2 className="set-group__title">{t('settings-group-device')}</h2>}
+            {device && on('devices') && (
               <SettingsCard id="device" icon="monitor" title={t('settings-device')} description={t('device-desc')} end={trustPill}>
                 <SettingRow label={t('device-name')}>{() => <span className="set-value mono">{device.id}</span>}</SettingRow>
                 {fingerprint && <SettingRow label={t('device-fingerprint')} hint={t('device-fingerprint-hint')}>{() => <span className="set-print mono">{fingerprint}</span>}</SettingRow>}
@@ -233,7 +241,7 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
                 )}
               </SettingsCard>
             )}
-            <SettingsCard id="appearance" icon="palette" title={t('device-appearance')} description={t('device-appearance-intro', { name: themeName(themeStore.active()) })}>
+            {on('appearance') && <SettingsCard id="appearance" icon="palette" title={t('device-appearance')} description={t('device-appearance-intro', { name: themeName(themeStore.active()) })}>
               <SettingRow label={t('theme-label')}>
                 {(labelId) => <>
                   <SegmentedControl labelledBy={labelId} value={theme.mode} onChange={(m) => themeStore.setMode(m)}
@@ -244,12 +252,14 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
               </SettingRow>
               <SettingRow label={t('language-label')}>{() => <LanguagePicker compact />}</SettingRow>
               <ThemeSyncSetting />
-            </SettingsCard>
-            <KeyboardSettings />
-            <div {...anchor('notifications')}><AttentionSettings /></div>
-            <SoundSettings />
-            {inApp && <AppNotifySettings />}
-            {onAddPasskey && (
+            </SettingsCard>}
+            {on('keyboard') && <KeyboardSettings />}
+            {on('notifications') && <>
+              <div {...anchor('notifications')}><AttentionSettings /></div>
+              <SoundSettings />
+              {inApp && <AppNotifySettings />}
+            </>}
+            {onAddPasskey && on('sign-in') && (
               <SettingsCard id="passkeys" icon="key" title={t('settings-passkeys')} description={t('device-passkey-intro')} end={passkeyNeedsPassword ? undefined : addButton}>
                 {passkeyNeedsPassword && (
                   <form className="set-form" onSubmit={(e) => { e.preventDefault(); if (password) addPasskey(); }}>
@@ -263,9 +273,9 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
                 {passkeyNotice && <SettingsBlock><p role="status" className="m-0">{t(passkeyNotice)}</p></SettingsBlock>}
               </SettingsCard>
             )}
-            {security && <div {...anchor('lock')}>{security}</div>}
-            {sessions}
-            {others && others.length > 0 && (
+            {security && on('sign-in') && <div {...anchor('lock')}>{security}</div>}
+            {on('sign-in') && sessions}
+            {others && others.length > 0 && on('devices') && (
               <SettingsCard id="devices" icon="globe" title={t('device-others')} description={t('device-others-desc')}>
                 <ul className="set-list">
                   {others.map((d) => {
@@ -297,7 +307,7 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
             )}
           </div>
           <div className="set-group">
-            <div className="set-group__head">
+            {!only && <><div className="set-group__head">
               <h2 className="set-group__title">{t('settings-group-machines')}</h2>
               <a className="kit-btn kit-btn--ghost kit-btn--sm" href="#/machines">{t('settings-machines-manage')}<Icon name="move" className="size-3.5 rtl:-scale-x-100" /></a>
             </div>
@@ -326,16 +336,16 @@ export function DevicePage({ device, onBack, onTheme, section, onAddPasskey, pas
                   ))}
                 </ul>
               ) : <SettingsBlock><p className="muted m-0">{t('machines-empty')}</p></SettingsBlock>}
-            </SettingsCard>
-            {loadKinds && <div {...anchor('agents')}><AgentsSettings machines={machines ?? []} loadKinds={loadKinds} installs={installs} installsFinished={installsFinished} /></div>}
-            <ReadyAgentSettings machines={machines ?? []} loadKinds={loadKinds} />
-            {shared && <SharedSettings source={shared.source} projects={shared.projects} canSign={shared.canSign} machineName={(id) => name(id)} />}
+            </SettingsCard></>}
+            {loadKinds && on('agents') && <div {...anchor('agents')}><AgentsSettings machines={machines ?? []} loadKinds={loadKinds} installs={installs} installsFinished={installsFinished} /></div>}
+            {on('helpers') && <ReadyAgentSettings machines={machines ?? []} loadKinds={loadKinds} />}
+            {shared && on('shared') && <SharedSettings source={shared.source} projects={shared.projects} canSign={shared.canSign} machineName={(id) => name(id)} />}
           </div>
         </div>
       </div>
       <ConfirmDialog open={!!confirming} title={t('device-remove-title', { name: isolated(confirming ? deviceLabel(confirming.name, confirming.id) : '') })} body={t('device-remove-body')}
         cancel={t('device-remove-keep')} confirm={t('device-remove-confirm')} onCancel={() => setConfirming(undefined)} onConfirm={remove} />
-    </PageFrame>
+    </>,
   );
 }
 

@@ -9,6 +9,7 @@ import { App } from '../App';
 import { demoApprovals } from '../fixtures';
 import { setLanguage } from '../i18n';
 import { attentionPrefs } from '../net/attention';
+import { runCommand } from '../keys/registry';
 
 vi.mock('./nav', async (original) => ({ ...(await original<typeof import('./nav')>()), useShellOn: () => true }));
 
@@ -67,6 +68,17 @@ describe('the window shell and a request (t-3703)', () => {
     await wait(3000);
     expect(place()).toBeUndefined();
     expect(card() ?? banner()).not.toBeNull();
+  });
+
+  it('the palette\'s Settings opens the Settings place, from This device\'s page too', async () => {
+    window.location.hash = '#/device';
+    await act(async () => { root.render(<App />); });
+    await wait(0);
+    expect(place()).toBeUndefined();
+    await act(async () => { expect(runCommand('go.settings')).toBe(true); });
+    await wait(0);
+    expect(window.location.hash).toBe('#/');
+    expect(place()).toBe('settings');
   });
 
   it('a notification\'s click opens the Needs you place with the request chosen', async () => {

@@ -1,0 +1,103 @@
+// Settings › Notifications (t-3703, regroup §2): background notifications, sounds, and one "Tell me when" for both. It replaces three
+// cards (Needs you, Sounds, App notifications) and reads and writes their stores, so the old cards and this section always agree.
+// Card / Banner / Nothing extra is not drawn: under the shell the attention layer is quiet (no card, no banner), so the row would do
+// nothing. Volume and "Also while this window is in front" keep what a person set before; their defaults serve nearly everyone.
+// Notification permission is asked only here, when the person picks a choice that needs it, never when the window loads. Inside the
+// desktop app the app's own notifications are the way (net/desktopNotify.ts): the browser's give the page no permission there.
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { t } from '../../../i18n';
+import { attentionPrefs, type NotifyMode } from '../../../net/attention';
+import { DESKTOP_NOTIFY_DEFAULTS, desktopNotifyPrefs, type DesktopNotifyPrefs } from '../../../net/desktopNotify';
+import { soundPrefs, type SoundKind } from '../../../net/sounds';
+import { SAFE } from '../../../plugins/safe';
+import { canPlaySounds, playSound, unlockSounds } from '../../../components/chime';
+import { Icon } from '../../../components/Icon';
+import { Button, SegmentedControl, SettingRow, Toggle } from '../../../components/kit';
+import { SettingsCard } from '../../../components/SettingsCard';
+import { useSoundPrefs } from '../../../components/SoundSettings';
+import { useAppNotify } from '../../../components/useAppNotify';
+
+type Perm = NotificationPermission | 'unsupported';
+const NOTIFY_CHOICES: readonly NotifyMode[] = ['off', 'generic', 'named'];
+const readPerm = (): Perm => (typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
+const useAppPrefs = (): DesktopNotifyPrefs => useSyncExternalStore(desktopNotifyPrefs.subscribe, () => desktopNotifyPrefs.get(), () => DESKTOP_NOTIFY_DEFAULTS);
+
+/** The hint under the browser's choice: why it cannot, what the chosen one shows, or what turning it on does. */
+export function browserNotifyHint(perm: Perm, shown: NotifyMode): string {
+  if (perm === 'unsupported') return 'attention-notify-unsupported';
+  if (perm === 'denied') return 'attention-notify-blocked';
+  return shown === 'named' ? 'attention-notify-names-warn' : shown === 'generic' ? 'attention-notify-on' : 'attention-notify-hint';
+}
+
+/** One "Tell me when" for sounds and the app's notifications alike: in the app on when either tells, in a browser the sounds' alone (the
+ *  browser's notifications are for an agent that needs you only); a change writes both stores. */
+export const tellsWhen = (sound: { finished: boolean; needsYou: boolean }, app: DesktopNotifyPrefs | undefined, key: 'finished' | 'needsYou'): boolean =>
+  sound[key] || (app?.[key] ?? false);
+export const setTellsWhen = (key: 'finished' | 'needsYou', on: boolean): void => { soundPrefs.set({ [key]: on }); desktopNotifyPrefs.set({ [key]: on }); };
+
+function BrowserNotify() {
+  const notify = useSyncExternalStore(attentionPrefs.subscribe, () => attentionPrefs.notify(), () => 'off' as NotifyMode);
+  const [perm, setPerm] = useState<Perm>(readPerm);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const shown: NotifyMode = perm === 'granted' ? notify : 'off';
+  const choose = (want: NotifyMode) => {
+    if (want === 'off' || perm === 'granted') { attentionPrefs.setNotify(want); return; }
+    try {
+      void Notification.requestPermission()
+        .then((p) => { if (!mounted.current) return; setPerm(p); attentionPrefs.setNotify(p === 'granted' ? want : 'off'); })
+        .catch(() => { if (mounted.current) setPerm('denied'); });
+    } catch { setPerm('unsupported'); }
+  };
+  const cannot = perm === 'unsupported' || perm === 'denied';
+  return (
+    <SettingRow label={t('attention-notify-title')} hint={t(browserNotifyHint(perm, shown))}>
+      {(labelId, hintId) => <SegmentedControl labelledBy={labelId} describedBy={hintId} value={shown} disabled={cannot} onChange={choose}
+        items={NOTIFY_CHOICES.map((m) => ({ value: m, label: t(`shell-settings-notify-${m}`) }))} />}
+    </SettingRow>
+  );
+}
+
+function AppNotify({ safe }: { safe: boolean }) {
+  const p = useAppPrefs();
+  const on = p.on && !safe;
+  return (
+    <SettingRow label={t('attention-notify-title')} hint={t(safe ? 'app-notify-safe-mode' : on ? 'app-notify-on-hint' : 'app-notify-hint')}>
+      {(labelId, hintId) => <Toggle checked={on} disabled={safe} labelledBy={labelId} describedBy={hintId} onChange={(next) => desktopNotifyPrefs.set({ on: next })} />}
+    </SettingRow>
+  );
+}
+
+export function NotificationsSection({ inApp, safe = SAFE }: { inApp?: boolean; safe?: boolean }) {
+  const hasApp = useAppNotify();
+  const app = inApp ?? hasApp;
+  const sound = useSoundPrefs();
+  const appPrefs = useAppPrefs();
+  const can = !safe && canPlaySounds();
+  const soundsOn = sound.on && can;
+  const appOn = app && appPrefs.on && !safe;
+  const tryIt = (kind: SoundKind) => { unlockSounds(); playSound(kind, sound.volume); };
+  const item = (kind: SoundKind, key: 'finished' | 'needsYou') => {
+    const label = t(`shell-settings-tell-${kind}`);
+    return (
+      <span className="shell-settings__check" key={key}>
+        <label><input type="checkbox" checked={tellsWhen(sound, app ? appPrefs : undefined, key)} onChange={(e) => setTellsWhen(key, e.target.checked)} />{label}</label>
+        {soundsOn && <Button variant="ghost" size="sm" aria-label={t('sounds-try-named', { name: label })} onClick={() => tryIt(kind)}><Icon name="play" className="size-3.5" />{t('sounds-try')}</Button>}
+      </span>
+    );
+  };
+  return (
+    <SettingsCard id="notifications" icon="bell" title={t('shell-settings-notifications')} description={t(app ? 'shell-settings-notifications-line-app' : 'shell-settings-notifications-line')}>
+      {app ? <AppNotify safe={safe} /> : <BrowserNotify />}
+      <SettingRow label={t('sounds-label')} hint={t(safe ? 'sounds-safe-mode' : !can ? 'sounds-unsupported' : soundsOn ? 'sounds-on-hint' : 'sounds-hint')}>
+        {(labelId, hintId) => <Toggle checked={soundsOn} disabled={!can} labelledBy={labelId} describedBy={hintId}
+          onChange={(next) => { if (next) unlockSounds(); soundPrefs.set({ on: next }); }} />}
+      </SettingRow>
+      {(soundsOn || appOn) && (
+        <SettingRow label={t('shell-settings-tell-when')} hint={t(app ? 'shell-settings-tell-when-hint' : 'shell-settings-tell-when-hint-browser')}>
+          {() => <span className="shell-settings__checks">{item('needs-you', 'needsYou')}{item('finished', 'finished')}</span>}
+        </SettingRow>
+      )}
+    </SettingsCard>
+  );
+}

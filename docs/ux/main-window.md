@@ -19,15 +19,19 @@ tests are ported and the default flips. A window narrower than 700 px keeps the 
 - **Second area** (288 px): what the place lists. Home: projects and machines. Needs you: each request, oldest deadline first, then
   agents that wait without one. Agents: the agent list grouped by machine, project, kind or state, with Start. Board: the shared
   boards with their open and doing counts. Team chat: all messages, then each agent. Changes: the projects with changes. Usage: a
-  filter, All plans (how many, and how many at 80 % or more), each plan, then each project.
+  filter, All plans (how many, and how many at 80 % or more), each plan, then each project. Settings: eleven short sections in four
+  groups (`docs/reviews/2026-12-07-settings-regroup.md`): This window (Appearance, Notifications, Terminal, Keyboard), Agents (Agents,
+  Helpers, Shared with agents, Plugins), Security (Sign-in and lock, Devices and trust, which says how many of your devices wait for
+  your approval) and Advanced; a window without a hub lists only the sections it can use.
 - **Main area:** the place's view. Home is the fleet console with only the first request as a card and "N more in Needs you"; Needs you
   shows the chosen request whole; Agents is the panes; Board is the chosen board's columns; Team chat, Changes and Office are today's
   panels. Machines lists one machine per row (the hub's first, then a standby, then online before offline), its facts and gauges at
   the start and its open projects, agents and terminals at the end, with Manage opening its page. Usage's All plans is a table of each
   plan's windows as the tools last reported them (ADR-0091), the agents on it and where it is signed in, then tokens by project (since
   each agent started; no money) and the fullest contexts. A project shows its plans' reports, its agents, and **Plans it may use**: one
-  chip per plan, saved when pressed (ADR-0156) and read-only without the owner's key. Until its own slice lands, Settings' icon opens
-  today's Settings page (`#/device`).
+  chip per plan, saved when pressed (ADR-0156) and read-only without the owner's key. Settings shows one section at a time: Notifications,
+  Terminal, Plugins and Advanced are drawn by the place, the others are that section's cards of This device's page (`#/device`, which
+  stays for old links and the phone). Notifications has no Card/Banner choice, since under the shell no card or banner opens.
 - **Top bar:** the mark (opens Home), where you are (place › item, each part but the last a link), the search and command field, the
   connection only when it is not live, and Lock.
 - **Status bar:** live facts only, each opening its place ("2 of 3 machines online" → Machines, "N plans near their limits" → Usage),

@@ -27,12 +27,6 @@ export function Shell({ places, props, start, end, status, side = true, onSide }
     const n = counts.get(p.id) ?? 0;
     const name = t(p.labelKey);
     const here = p.id === place.id;
-    if (p.href) return (
-      <a key={p.id} href={p.href} className={`shell-place${p.foot ? ' shell-place--foot' : ''}`} aria-label={name} title={name}>
-        <Icon name={p.icon} className="size-5" />
-        <em aria-hidden>{name}</em>
-      </a>
-    );
     return (
       <button key={p.id} type="button" className={`shell-place${p.foot ? ' shell-place--foot' : ''}`} aria-current={here ? 'page' : undefined}
         aria-label={n > 0 ? `${name}, ${n}` : name} title={name} aria-expanded={here && place.Second ? side : undefined}

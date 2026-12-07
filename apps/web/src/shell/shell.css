@@ -20,7 +20,7 @@
 .shell-bar__gap { flex: 1; }
 .shell-place {
   position: relative; width: calc(var(--shell-bar-w) - 8px); height: 52px; flex: none; display: grid; justify-items: center; align-content: center; gap: 2px;
-  border: 0; border-radius: var(--radius-s); background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-12); cursor: pointer; text-decoration: none;
+  border: 0; border-radius: var(--radius-s); background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-12); cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
 .shell[data-bar='icons'] .shell-place { height: 40px; }

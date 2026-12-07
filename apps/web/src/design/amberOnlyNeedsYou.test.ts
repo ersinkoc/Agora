@@ -34,6 +34,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'phone/phone.css': { uses: 6, why: 'the needs tint and hairline of an agent that waits, the hairline of the start and switch frames, and a request folded to one line on an agent (its tint, hairline and icon)' },
   'pages/DevicePage.tsx': { uses: 1, why: 'Settings: another device of yours waiting for your approval (redesign PR 8)' },
   'shell/places/usage/usage.css': { uses: 2, why: 'the Usage place: a plan window or context meter and its percentage from 80 % (the quota warning, as the plan limits elsewhere; t-3703)' },
+  'shell/places/settings/settings.css': { uses: 1, why: "the Settings place's mark on Devices and trust while another device of yours waits for your approval (t-3703)" },
   'components/NetworkView.tsx': { uses: 1, why: 'My machines: the Needs you count in the hub strip, when an agent waits (redesign PR 9)' },
   'components/MachineGauges.tsx': { uses: 4, why: 'a disk running low needs you (ADR-0136): its words on the machine card and in Usage\'s glance at each machine, its line and the callout tone in Home\'s Needs you' },
   'components/PairRequest.tsx': { uses: 1, why: 'a request to join that waits on the owner: the needs tone of its card (redesign PR 9)' },

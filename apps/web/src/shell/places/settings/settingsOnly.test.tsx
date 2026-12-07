@@ -1,0 +1,58 @@
+// @vitest-environment jsdom
+// The Settings page drawing one section for the shell's Settings place (t-3703): only that section's cards, no page frame, side menu or
+// group titles; the full page is unchanged.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setLanguage } from '../../../i18n';
+import { DevicePage, type MyDevice } from '../../../screens';
+import type { MachineModel } from '../../../net/view';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+const NOW = Date.UTC(2026, 11, 7, 12, 0);
+const machines: MachineModel[] = [{ id: 'laptop', name: 'laptop', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: NOW - 4000 }];
+const other: MyDevice = { id: 'web-aaaa1111', name: 'Chrome · Linux', fingerprint: '7188-eda9', lastUsedMs: NOW - 60_000, trustedOn: [], waiting: true, removed: false };
+const page = (over: Partial<Parameters<typeof DevicePage>[0]> = {}) => act(() => root.render(
+  <DevicePage device={undefined} onBack={() => {}} now={NOW} machines={machines} trustedOn={['laptop']} others={[other]} security={<p>lock</p>} onAddPasskey={async () => ({ ok: true })} {...over} />));
+const titles = () => [...host.querySelectorAll('section.set-card h3')].map((h) => h.textContent);
+
+describe('one Settings section', () => {
+  it('draws only the chosen section, without the page frame, the side menu or group titles', () => {
+    page({ only: 'keyboard' });
+    expect(titles()).toEqual(['Keyboard']);
+    expect(host.querySelector('nav')).toBeNull();
+    expect(host.querySelector('h1, h2')).toBeNull();
+    expect(host.querySelector('[data-settings-only="keyboard"]')).not.toBeNull();
+  });
+
+  it('puts the regroup’s cards in their new sections', () => {
+    page({ only: 'notifications' });
+    expect(titles()).toEqual(['Needs you', 'Sounds']);
+    page({ only: 'sign-in' });
+    expect(titles()).toEqual(['Passkey']);
+    expect(host.textContent).toContain('lock');
+    page({ only: 'devices' });
+    expect(titles()).toEqual(['Your other devices']);
+    page({ only: 'helpers' });
+    expect(titles()).toEqual(['Helper']);
+  });
+
+  it('leaves Machines out of every section: it is a place of its own', () => {
+    for (const only of ['appearance', 'devices', 'agents', 'helpers'] as const) {
+      page({ only });
+      expect(titles()).not.toContain('Machines');
+    }
+  });
+
+  it('keeps the full page as it was', () => {
+    page();
+    expect(host.querySelector('h1')?.textContent).toBe('Settings');
+    expect(titles()).toEqual(['Appearance', 'Keyboard', 'Needs you', 'Sounds', 'Passkey', 'Your other devices', 'Machines', 'Helper']);
+  });
+});
