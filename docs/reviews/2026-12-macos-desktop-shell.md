@@ -19,9 +19,13 @@ them, page clicks through the page, and the pictures are the window's own snapsh
 | 7 | The page's own Motion: Reduced | the shell's side panel and badges still moved (0.2 s, measured) | 0 s, as with the system's reduced-motion setting | ok |
 | 8 | The system's reduced-motion setting | the page's motion tokens are 0 under `prefers-reduced-motion: reduce`, and the shell's animations run only under `no-preference` | unchanged | ok by the stylesheet; the switch itself needs an unlocked Mac |
 | 9 | Dark and light | the page follows the system or its own choice ([agents, light](../screenshots/t3844-desktop-agents-light.png), [dark](../screenshots/t3844-desktop-agents-dark.png); [Settings, light](../screenshots/t3844-desktop-settings-light.png), [dark](../screenshots/t3844-desktop-settings-dark.png)) | unchanged | ok for the page; see row 10 |
-| 10 | The title bar | a native 32 px bar above the shell's 44 px top bar: no overlap, and dragging it works, but the traffic lights are not beside the icon bar, and with the page on Dark and macOS on Light the bar stays light | unchanged | waits on [ADR-0048 Amendment D](../adr/0048-desktop-app-is-a-thin-tauri-shell.md) (Proposed) |
-| 11 | Copy and paste in a terminal and in a field (Edit menu and ⌘C/⌘V) | | | needs an unlocked Mac |
-| 12 | A right-click where the page has no menu of its own, and on a tab (the page's menu, t-3729) | | | needs an unlocked Mac |
+| 10 | The title bar | a native 32 px bar above the shell's 44 px top bar: no overlap, and dragging it works, but the traffic lights are not beside the icon bar, and with the page on Dark and macOS on Light the bar stays light | drawn over the page ([ADR-0048 Amendment D](../adr/0048-desktop-app-is-a-thin-tauri-shell.md)): the page's viewport is the whole window (800 of 800 px), the shell's top bar starts at 0 with 84 px left free for the buttons, and its empty parts are the drag area; at an unlocked Mac (real mouse events) the buttons sit at the top bar's start, centred in its 44 px, before the mark, in both themes; a drag from the top bar's empty part moved the window by exactly the pointer's 120 × 70, one that starts on its search field did not move it, a click there still opens the palette, and a double-click zoomed the window to 1710 × 1021 and a second put it back | ok |
+| 11 | Copy and paste in a terminal and in a field (Edit menu and ⌘C/⌘V) | | real keys: ⌘C copied a word selected on the page (the clipboard held it) and ⌘V put it in the palette's field | ok for a field; a terminal is left |
+| 12 | A right-click where the page has no menu of its own, and on a tab (the page's menu, t-3729) | | a real right-click on the page's text opens the system's own menu (Look Up, Translate, Copy, Share, Services) | ok where the page has no menu; a tab's is left |
+| 13 | The window's grants (Amendment D) | | from the tunnel's page `start_dragging` and `internal_toggle_maximize` answer (the zoom went to 1710 × 1021 and back); `set_size`, `set_position`, `minimize` and `close` are refused by the ACL; the connect screen may drag only | ok |
+| 14 | A plugin's frame | | a real plugin frame (the hub's `plugin-frame.html`, sandboxed) with a probe ahead of its loader: origin `null`, no `__TAURI_INTERNALS__`, its raw `ipc://` request fails under its policy, and the window does not move | ok |
+| 15 | The values and the zoom | | 44 and 84 px at 100 %; 40 and 76.36 px at 110 % (still 44 and 84 points); an older page (the old frame, the connect screen) starts 44 px down and its frame is 756 px tall, so its bottom stays in view | ok; under zoom the shell's top bar keeps 44 CSS px, so the buttons sit a little above its middle |
+| 16 | Full screen, and `start_dragging` with no button held | | the values become 0 in full screen (by the code; the locked screen does not enter full screen); with no button held `start_dragging` answers and the window stays where it is, but the mouse cannot move behind the lock; at an unlocked Mac: in full screen the values are 0, the buttons are gone and the top bar starts at its own 16 px, and out of it they are 44 and 84 px again; the page called `start_dragging` with no button held, then the pointer moved 200 × 120 with no button and then clicked: the window stayed where it was (0 × 0), so no 500 ms guard is needed | ok |
 
 ## What changed
 
@@ -29,11 +33,14 @@ them, page clicks through the page, and the pictures are the window's own snapsh
   first two and Settings… run the page's own command through `window.__agoraCommand`, as a drop calls `window.__agoraDrop`.
 - `apps/web/src/net/desktopCommand.ts`: that hook, in the desktop app only, for `layout.close-pane`, `layout.reopen` and `go.settings`.
 - `apps/web/src/design/app.css`: the page's Reduced motion zeroes the duration tokens too, as the system's setting does.
+- Amendment D (rows 10, 13 to 16): `apps/desktop/src-tauri/src/titlebar.rs` and `main.rs` (the overlay title bar, the page's
+  variables and their updates for the zoom and full screen, the two grants pinned to the tunnel's origin, the connect screen's own
+  grant), `apps/desktop/ui` (the connect screen's strip), and in the web lane `apps/web/src/shell/{Shell.tsx,shell.css}` (the drag area
+  and the room for the buttons).
 - `locales/{en,tr}/desktop.ftl`, the desktop README, `docs/ux/keybindings.md`, `docs/manual/keys.md`.
 
 ## Left
 
-- Row 10: the maintainer's decision on ADR-0048 Amendment D; then the overlay title bar, its drag area and the page's insets.
-- Rows 8, 11 and 12, and row 10's pictures: a person at an unlocked Mac.
-- Under the shell, `#/device` (links, an older desktop app's ⌘,) still draws the old Settings page: in
-  [follow-ups](../backlog/follow-ups.md), for t-3703 S5.
+- Row 8 (the system's reduced-motion switch), row 11's terminal and row 12's tab menu: a person at an unlocked Mac.
+- Under the shell, `#/device` (links, an older desktop app's ⌘,) drew the old Settings page: fixed in 088a57780 (t-3703), which opens
+  the Settings place for it.

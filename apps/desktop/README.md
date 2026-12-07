@@ -37,6 +37,16 @@ run the hub page's own commands, as its Ctrl+W and Ctrl+Shift+T do in a browser,
 (`apps/web/src/net/desktopCommand.ts`), which takes those two and Settings only. A terminal in focus still closes: <kbd>⌘</kbd> keys are
 the app's on a Mac, never the program's. With no pane to close, <kbd>⌘</kbd><kbd>W</kbd> does nothing; on the connect screen it closes the window.
 
+**The title bar on macOS** (ADR-0048 Amendment D, t-3844): the window's title bar is drawn over the page (`titleBarStyle` Overlay, the
+title hidden but kept for the Window menu, Mission Control and the Dock), with the traffic lights in the top-left corner, centred in the
+shell's 44 px top bar (`src-tauri/src/titlebar.rs`). An initialization script gives the page `--agora-title-bar-height` and
+`--agora-traffic-lights-width` (CSS pixels, so they follow the page zoom; 0 in full screen) through a style sheet of its own; it reads
+nothing of the page and calls nothing. The shell's top bar leaves the width free and says so with `--agora-title-bar-inset: 0px`; any other
+page (an older hub's, the connect screen) is pushed down by the band's height. The top bar's empty parts move the window and a double-click
+on them zooms it (`data-tauri-drag-region`, Tauri's drag script): the page of the current tunnel gets exactly `start_dragging` and
+`internal_toggle_maximize`, from a grant made when the tunnel opens and pinned to its exact origin (`titlebar::grant`), and the connect
+screen gets `start_dragging` for its strip under the buttons. Windows and Linux keep their own frames and get neither grant.
+
 **Closing the window on macOS** (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>W</kbd>, its close button, File → Close Window) hides it, and the app runs on as Mac
 apps do: the hub stays connected and its notifications keep coming. The Dock icon, opening the app again, or a notification's click
 shows the window again; <kbd>⌘</kbd><kbd>Q</kbd> (Quit) ends the app. On Windows and Linux closing the window still ends the app.

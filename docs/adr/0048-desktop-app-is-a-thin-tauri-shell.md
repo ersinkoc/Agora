@@ -247,3 +247,17 @@ Status: Accepted 2026-12-07 (the maintainer, 2026-12-07, to agent-191: "1-5 evet
 **Recommendation** (agent-67, t-3844): yes. It is the only way the traffic lights sit beside the icon bar, and it also ends the light
 strip over a dark page, for two window-frame actions the person can already do with the window's own buttons.
 
+*Built (t-3844):* as decided, with two narrowings and one addition, all macOS only (`apps/desktop/src-tauri/src/titlebar.rs`).
+- The two commands are Tauri's own and cannot check the current tunnel, as the shell's commands do. So their grant is not in
+  `capabilities/hub-page.json` with its port pattern: the shell adds it when a tunnel opens, for that tunnel's exact origin
+  (`http://127.0.0.1:<port>`), the main window and macOS only. A grant cannot be taken back while the app runs; the window still goes only
+  to the current tunnel's page.
+- The page that does not take the variables is pushed down by the band's height, and an older page's full-height frame (`.shell`,
+  `.ide`) is shortened by the same, so its bottom stays in view.
+- The connect screen, which no longer has a title bar to drag by, gets `start_dragging` for a strip under the buttons: a local grant,
+  for the shell's own screen only.
+- Measured on macOS 27 behind a locked screen (the review): both commands answer the tunnel's page and nothing else of the window plugin
+  does; a real plugin frame has an opaque origin, no Tauri internals, and its raw IPC request is stopped by its policy; the values follow
+  the zoom. At an unlocked Mac, with real mouse events: the top bar's empty part drags the window and a double-click zooms it, a drag
+  that starts on a control does not, full screen sets the values to 0, and `start_dragging` called with no button held leaves the window
+  where it is, so the 500 ms guard was not needed.

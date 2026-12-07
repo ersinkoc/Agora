@@ -2,6 +2,9 @@
 @media (prefers-color-scheme: dark) { :root { --bg:#09090b; --fg:#ececf1; --muted:#9a9eae; --line:#2a2c36; --accent:#8b93ff; --surface:#131318; } }
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
+/* On a Mac the title bar is drawn over the screen (ADR-0048 Amendment D): this strip under its buttons moves the window. Elsewhere the
+   variable is unset and the strip has no height. */
+.drag { position: fixed; inset: 0 0 auto 0; height: var(--agora-title-bar-height, 0px); }
 main { max-width: 34rem; margin: 0 auto; padding: 3rem 1rem; display: grid; gap: 1rem; }
 h1 { margin:0; font-size:1.5rem; } p { margin:0; } label { display:grid; gap:.25rem; margin-bottom:1rem; color:var(--muted); font-size:.875rem; }
 input, textarea { font: inherit; padding:.5rem .625rem; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--fg); }

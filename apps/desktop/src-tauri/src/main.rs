@@ -3,7 +3,8 @@
 //! the hub's page, loaded from `http://127.0.0.1:<port>/`, is a remote origin and may call three only: `notify_agents`, which asks for a
 //! notification the shell words itself (`capabilities/hub-page.json`, ADR-0048 Amendment A, `notify.rs`), `open_hub_in_browser`,
 //! which opens the remembered hub's own address in the person's browser, where previews open (ADR-0048 Amendment B), and `page_zoom`,
-//! one of the View menu's zoom steps for the keys a native accelerator cannot carry (ADR-0048 Amendment C, `zoom.rs`).
+//! one of the View menu's zoom steps for the keys a native accelerator cannot carry (ADR-0048 Amendment C, `zoom.rs`). On a Mac the
+//! page may also drag and zoom its own window from its drag area, under the title bar drawn over it (ADR-0048 Amendment D, `titlebar.rs`).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod drop;
@@ -11,6 +12,7 @@ mod menu;
 mod nav;
 mod notify;
 mod place;
+mod titlebar;
 mod zoom;
 
 use std::path::PathBuf;
@@ -66,6 +68,10 @@ struct SafeStart(AtomicBool);
 
 #[derive(Default)]
 struct PageZoom(Mutex<zoom::Level>);
+
+/// The tunnels' ports whose page has been granted the window's drag and zoom this run (`titlebar::grant`, ADR-0048 Amendment D).
+#[derive(Default)]
+struct FrameGrants(Mutex<Vec<u16>>);
 
 /// The menu items' ids.
 const SAFE_ITEM: &str = "open-safe-mode";
@@ -400,7 +406,40 @@ fn change_zoom<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) -> bool {
         return false;
     }
     *level = next;
+    drop(level);
+    title_bar_values(&window);
     true
+}
+
+/// ADR-0048 Amendment D: on a Mac, the page's title bar values for the window's zoom and full screen as they are now (`titlebar`).
+fn title_bar_values<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    if !on_a_mac() {
+        return;
+    }
+    let zoom = window
+        .app_handle()
+        .try_state::<PageZoom>()
+        .and_then(|z| z.0.lock().ok().map(|l| l.factor()))
+        .unwrap_or(1.0);
+    let full = window.is_fullscreen().unwrap_or(false);
+    let _ = window.eval(titlebar::update(zoom, full));
+}
+
+/// ADR-0048 Amendment D: on a Mac, the page of the tunnel on `port` may drag and zoom the main window (`titlebar::grant`), once per
+/// port this run. A grant cannot be taken back while the app runs; the window still goes only to the current tunnel's page (`place`).
+fn grant_window_frame<R: Runtime>(app: &tauri::AppHandle<R>, port: u16) {
+    if !on_a_mac() {
+        return;
+    }
+    let Some(state) = app.try_state::<FrameGrants>() else {
+        return;
+    };
+    let Ok(mut granted) = state.0.lock() else {
+        return;
+    };
+    if !granted.contains(&port) && app.add_capability(titlebar::grant(port)).is_ok() {
+        granted.push(port);
+    }
 }
 
 /// The number of waiting approvals the hub's page shows in its title (`(N) …`, `apps/web/src/net/alert.ts`); 0 without one.
@@ -963,6 +1002,7 @@ async fn connect(
         tunnel.record_in(&dir);
     }
     let local = tunnel.local;
+    grant_window_frame(&app, local.port());
     let saved = Saved::for_connection(hub, ca_pem, port, local.port());
     std::fs::write(
         config_file(&app)?,
@@ -995,6 +1035,7 @@ fn main() {
         .manage(Notices::default())
         .manage(AppOrigin::default())
         .manage(PageZoom::default())
+        .manage(FrameGrants::default())
         // The app's notifications, from Rust only: the page is granted none of the plugin's commands (`capabilities/`).
         .plugin(tauri_plugin_notification::init())
         .manage(Locale(Mutex::new(agora_i18n::catalog::locale_from_env())))
@@ -1041,6 +1082,18 @@ fn main() {
                 .and_then(|p| std::fs::read_to_string(p).ok())
                 .and_then(|t| place::read(&t));
             config.visible = false;
+            // ADR-0048 Amendment D: on a Mac the title bar is drawn over the page, its buttons in the page's top bar (`titlebar`);
+            // the window keeps its title for the Window menu, Mission Control and the Dock. Other systems keep their frames.
+            let mac = on_a_mac();
+            if mac {
+                app.add_capability(titlebar::own_screen_grant())?;
+                config.title_bar_style = tauri::TitleBarStyle::Overlay;
+                config.hidden_title = true;
+                config.traffic_light_position = Some(tauri::utils::config::LogicalPosition {
+                    x: titlebar::LIGHTS.0,
+                    y: titlebar::LIGHTS.1,
+                });
+            }
             // Tauri's native drop handler stays on (its default) on every system, Windows too: panes move by pointer events (t-3078),
             // which it does not stop, so a file dropped on the window hands the page its path everywhere.
             // t-832: the window goes only to the hub's page through the tunnel and to the shell's own screen; a link opened in a new
@@ -1048,8 +1101,18 @@ fn main() {
             // address.
             let navigating = app.handle().clone();
             let opening = app.handle().clone();
-            let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
-                .initialization_script(nav::NEW_WINDOW_LINKS)
+            let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .initialization_script(nav::NEW_WINDOW_LINKS);
+            if mac {
+                builder = builder
+                    .initialization_script(titlebar::init())
+                    .on_page_load(|window, payload| {
+                        if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                            title_bar_values(&window);
+                        }
+                    });
+            }
+            let window = builder
                 .on_navigation(move |url| place(&navigating, url) == nav::Nav::Allow)
                 .on_new_window(move |url, _features| {
                     if place(&opening, &url) == nav::Nav::Open {
@@ -1098,6 +1161,7 @@ fn main() {
                     let now = focusing.is_fullscreen().unwrap_or(false);
                     if full.swap(now, Ordering::Relaxed) != now {
                         let _ = AsRef::<tauri::Webview>::as_ref(&focusing).set_focus();
+                        title_bar_values(&focusing);
                     }
                     let _ = moved.send(());
                 }
@@ -1649,6 +1713,132 @@ mod tests {
             local.as_str(),
             serde_json::json!({ "step": "in" })
         )));
+    }
+
+    /// ADR-0048 Amendment D, as Tauri applies it: before a tunnel opens the hub's page may not drag or zoom the window; once the tunnel
+    /// on 4100 has its grant (on a Mac), exactly that origin in the main window reaches `start_dragging` and `internal_toggle_maximize`,
+    /// and nothing else of the window plugin. Another port, another host, an opaque origin (a plugin's frame) or another window reaches
+    /// neither. Elsewhere than on a Mac the grant applies to nothing. (The shell's own screen has `core:default`, which holds the
+    /// window's internal zoom, as before: `capabilities/default.json`.)
+    #[test]
+    fn the_tunnels_page_may_drag_and_zoom_its_window_on_a_mac_and_nothing_else() {
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        use tauri::webview::InvokeRequest;
+        use tauri::Manager;
+        let app = tauri::test::mock_builder()
+            .build(tauri::generate_context!(test = true))
+            .unwrap();
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let other = tauri::WebviewWindowBuilder::new(&app, "other", Default::default())
+            .build()
+            .unwrap();
+        let call =
+            |w: &tauri::WebviewWindow<tauri::test::MockRuntime>, cmd: &str, from: super::Url| {
+                tauri::test::get_ipc_response(
+                    w,
+                    InvokeRequest {
+                        cmd: format!("plugin:window|{cmd}"),
+                        callback: CallbackFn(0),
+                        error: CallbackFn(1),
+                        url: from,
+                        body: InvokeBody::Json(serde_json::json!({})),
+                        headers: Default::default(),
+                        invoke_key: tauri::test::INVOKE_KEY.into(),
+                    },
+                )
+            };
+        let refused = |r: Result<tauri::ipc::InvokeResponseBody, serde_json::Value>| {
+            r.err()
+                .is_some_and(|e| e.to_string().contains("not allowed"))
+        };
+        let page = url("http://127.0.0.1:4100/?safe#/agent/n%2F1");
+        let granted = ["start_dragging", "internal_toggle_maximize"];
+        // What the window plugin also offers and the page never gets.
+        let never = [
+            "close",
+            "destroy",
+            "hide",
+            "show",
+            "minimize",
+            "maximize",
+            "toggle_maximize",
+            "set_fullscreen",
+            "set_position",
+            "set_size",
+            "set_title",
+            "set_always_on_top",
+            "set_ignore_cursor_events",
+            "start_resize_dragging",
+            "set_focus",
+        ];
+        for cmd in granted.iter().chain(never.iter()) {
+            assert!(
+                refused(call(&main, cmd, page.clone())),
+                "{cmd} before the grant"
+            );
+        }
+        app.add_capability(super::titlebar::grant(4100)).unwrap();
+        let mac =
+            tauri::utils::platform::Target::current() == tauri::utils::platform::Target::MacOS;
+        for cmd in granted {
+            for from in [
+                "http://127.0.0.1:4100/",
+                "http://127.0.0.1:4100/?safe#/agent/n%2F1",
+                "http://127.0.0.1:4100/plugin-frame.html",
+            ] {
+                assert_eq!(
+                    !refused(call(&main, cmd, url(from))),
+                    mac,
+                    "{cmd} from {from}"
+                );
+            }
+            for from in [
+                "http://127.0.0.1:4101/",
+                "http://127.0.0.1:41000/",
+                "https://127.0.0.1:4100/",
+                "http://localhost:4100/",
+                "http://127.0.0.2:4100/",
+                "http://127.0.0.1.evil.example:4100/",
+                "http://evil.example/",
+                // A plugin's frame is sandboxed without allow-same-origin: its origin is opaque, sent as `null`.
+                "null:",
+            ] {
+                if let Ok(u) = from.parse::<super::Url>() {
+                    assert!(refused(call(&main, cmd, u)), "{cmd} from {from}");
+                }
+            }
+            assert!(
+                refused(call(&other, cmd, page.clone())),
+                "{cmd} in another window"
+            );
+        }
+        for cmd in never {
+            assert!(
+                refused(call(&main, cmd, page.clone())),
+                "{cmd} after the grant"
+            );
+        }
+        // The shell's own screen: its strip drags the window once its own grant is there (on a Mac), and that grant gives no remote
+        // page anything; the shell's own screen gets nothing else of the window plugin from it.
+        let own = main.url().unwrap();
+        assert!(refused(call(&main, "start_dragging", own.clone())));
+        app.add_capability(super::titlebar::own_screen_grant())
+            .unwrap();
+        assert_eq!(!refused(call(&main, "start_dragging", own.clone())), mac);
+        assert!(refused(call(&other, "start_dragging", own.clone())));
+        assert!(refused(call(
+            &main,
+            "start_dragging",
+            url("http://127.0.0.1:4101/")
+        )));
+        for cmd in never {
+            assert!(
+                refused(call(&main, cmd, own.clone())),
+                "{cmd} on the own screen"
+            );
+        }
     }
 
     /// ADR-0048 Amendment C: a held key's repeat is spaced, not queued; the browser's gap is its own.

@@ -8,12 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **Does `start_dragging` with no button held move the Mac app's window?** (**mac**; t-3844, agora-ac's C1, 2026-12-07). ADR-0048
-  Amendment D grants the tunnel's page Tauri's own `start_dragging`. Behind a locked screen the window stayed put when the page called
-  it with no button held, but the pointer could not move there. At an unlocked Mac, call it with no button held (from the page:
-  `__TAURI_INTERNALS__.invoke('plugin:window|start_dragging')`) and move the pointer. If the window follows, replace the core grant
-  with the shell's own guarded command, refused unless the page's last mouse-down is under 500 ms old. Ideally before the release that
-  carries Amendment D.
 - **A kept lease was not renewed across the 0.3.57 → 0.3.58 node restart** (agent-191's item for t-3895, agent-22, 2026-12-07). On
   gmktec the hub's log has no renewal for agent-25's leases granted 08:45:19 UTC (ttl 2400 s, due 09:05:19) before their release at
   09:12:50. A renewal re-sends `lease_acquire` with the paths, so the one-time renumbering (ADR-0124 Amendment B) does not explain it;

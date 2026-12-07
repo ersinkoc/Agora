@@ -8,12 +8,20 @@ import type { Crumb, Place, PlaceProps } from './place';
 import { SIDE_DEFAULT, SIDE_MIN, saveSideWidth, sideMax, useBarVariant, useSideWidth } from './nav';
 import { SideFold } from './sideHead';
 import { Resizer } from '../components/Resizer';
+import { inDesktopApp } from '../net/desktopNotify';
+import { IS_MAC } from '../keys/strokes';
 import './shell.css';
 
 // `start`, `search`, `end`: the header's mark (before where you are), its search field (centred in the window) and what follows it at
 // the end (the old title bar's right side, t-3974, and Lock); `status`: the window's own notes for the status line (an error, the public
 // link, plugins), after the shell's live facts.
 // `side`: whether the second area shows; clicking the current place's icon again (or Ctrl B) folds it (`onSide`).
+// ADR-0048 Amendment D: in the Mac desktop app the window's title bar is drawn over the page, so the top bar's empty parts move the
+// window and a double-click on them zooms it, as a title bar's do (the app's drag script; its buttons, crumb and field stay clickable).
+// The bar and each of its three boxes carry it, as the script only takes a press on the element that has it. Nowhere else: a browser
+// has no such script, and the app on other systems keeps its own title bar.
+const topDrag = (): { 'data-tauri-drag-region'?: '' } => (IS_MAC && inDesktopApp() ? { 'data-tauri-drag-region': '' } : {});
+
 export function Shell({ places, props, start, search, end, status, side = true, onSide }: { places: readonly Place[]; props: PlaceProps; start: ReactNode; search?: ReactNode; end: ReactNode; status?: ReactNode; side?: boolean; onSide?: (open: boolean) => void }) {
   const variant = useBarVariant();
   const sideWidth = useSideWidth();
@@ -47,8 +55,8 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   };
   return (
     <div className="shell" data-bar={variant}>
-      <header className="shell-top">
-        <div className="shell-top__start">
+      <header className="shell-top" {...topDrag()}>
+        <div className="shell-top__start" {...topDrag()}>
         {start}
         <nav className="shell-crumb" aria-label={t('shell-crumb')}>
           {trail.length > 0
@@ -64,8 +72,8 @@ export function Shell({ places, props, start, search, end, status, side = true, 
           })}
         </nav>
         </div>
-        <div className="shell-top__search">{search}</div>
-        <div className="shell-top__end">{end}</div>
+        <div className="shell-top__search" {...topDrag()}>{search}</div>
+        <div className="shell-top__end" {...topDrag()}>{end}</div>
       </header>
       <nav className="shell-bar" aria-label={t('shell-places')}>
         {places.filter((p) => !p.foot).map(button)}

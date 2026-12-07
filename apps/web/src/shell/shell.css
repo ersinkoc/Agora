@@ -18,6 +18,10 @@
   grid-template-columns: minmax(0, 1fr) clamp(15rem, 100vw - 52rem, 28rem) minmax(0, 1fr);
   border-bottom: 1px solid var(--border); background: var(--surface-1);
 }
+/* ADR-0048 Amendment D: in the Mac desktop app the window's buttons sit at the top bar's start, centred in its 44 px. The app sets the two
+   variables (0 in full screen), and the shell says it places itself around them, so the app does not push the page down. */
+:root:has(.shell) { --agora-title-bar-inset: 0px; }
+.shell-top { padding-left: max(var(--space-4), var(--agora-traffic-lights-width, 0px)); }
 .shell-top__start, .shell-top__end, .shell-top__wide { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .shell-top__end { justify-content: flex-end; }
 .shell-top__wide { gap: var(--space-1); }
