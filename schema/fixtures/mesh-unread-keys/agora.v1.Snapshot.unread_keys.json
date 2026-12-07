@@ -1,0 +1,30 @@
+{
+  "pos": "46",
+  "agents": [
+    {
+      "agentId": "node-fixture/agent-1",
+      "nodeId": "node-fixture",
+      "projectId": "project-fixture",
+      "state": "AGENT_STATE_IDLE",
+      "running": true,
+      "unreadMessages": 3,
+      "unreadSinceMs": "1796479700000",
+      "unreadKeys": [
+        "10719116073732949677",
+        "13825523379788608688"
+      ]
+    },
+    {
+      "agentId": "node-other/agent-4",
+      "nodeId": "node-other",
+      "projectId": "project-fixture",
+      "state": "AGENT_STATE_IDLE",
+      "running": true,
+      "unreadMessages": 1,
+      "unreadSinceMs": "1796479700000",
+      "unreadKeys": [
+        "10719116073732949677"
+      ]
+    }
+  ]
+}

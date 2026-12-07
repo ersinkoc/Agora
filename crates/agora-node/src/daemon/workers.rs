@@ -640,6 +640,8 @@ pub(super) fn unread_changed(id: &AgentId, now: crate::unread_feed::UnreadNow) -
         agent_id: id.as_str().to_string(),
         count: now.count,
         oldest_at_ms: now.oldest_at_ms,
+        // ADR-0147 Amendment B: keys only on a link that agreed `mesh.unread_keys.v1`, which this node does not offer yet (t-3966).
+        keys: Vec::new(),
     })
 }
 

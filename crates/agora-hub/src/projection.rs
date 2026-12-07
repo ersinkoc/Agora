@@ -4592,6 +4592,7 @@ mod tests {
                 agent_id: agent.into(),
                 count,
                 oldest_at_ms: oldest,
+                ..Default::default()
             })
         };
         let shown = |v: &View| {

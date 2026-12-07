@@ -393,6 +393,7 @@ mod tests {
                     agent_id: "a1".into(),
                     count: 2,
                     oldest_at_ms: 5,
+                    ..Default::default()
                 }),
                 MESH_UNREAD_V1,
             ),

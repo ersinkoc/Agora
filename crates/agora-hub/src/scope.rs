@@ -2385,6 +2385,7 @@ mod tests {
                     agent_id: id.into(),
                     count: 2,
                     oldest_at_ms: 900,
+                    ..Default::default()
                 }),
             );
             let state = ev(

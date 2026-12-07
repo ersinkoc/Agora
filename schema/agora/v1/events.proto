@@ -403,6 +403,12 @@ message AgentUnreadChanged {
   uint32 count = 2;
   // When the oldest of them arrived (ms since epoch); 0 with a count of 0.
   uint64 oldest_at_ms = 3;
+  // ADR-0147 Amendment B (t-3966): one opaque key for each of the newest unread items, at most 64; `count` stays the full count. A
+  // key is the first 8 bytes (big-endian) of SHA-256 over `agora-unread\0post\0` and the item's `MeshPost.post_id` for an item that
+  // has one, else over `agora-unread\0item\0`, the node's salt (16 random bytes kept in its state folder, never sent) and the item's
+  // inbox number. The copies of one post get the same key on every machine; no key can be told from a sender, a machine or a number.
+  // Sent only on a link that negotiated `mesh.unread_keys.v1`; empty otherwise, and from an older node.
+  repeated fixed64 keys = 4;
 }
 
 message AgentSessionReported {

@@ -748,6 +748,8 @@ set it; over the cap or under the minimum a start that needs a new worktree is r
 answers as its original sender knows it (that node's id and the node). Optional; the hub forwards them as written, never writes them,
 and refuses any longer than 64 bytes (`protocol.invalid_message`, `field`). The receiving node keeps `message_id` with the inbox item
 and shows `reply_to` only for a message it sent to the post's `origin`, or as `<node>:<id>` for another node's (`docs/specs/mesh-tools.md`).
+`MeshPost.post_id` (11), ADR-0147 Amendment B: the hub's id for one channel post, the same in every copy; see "The keys of an
+agent's unread items" below.
 
 `BoardCall` (command 62, node → hub on the stream-1 request path like `MeshPost`) and `BoardResult` (`CommandOk` field 16), ADR-0039: a mesh tool on a shared
 project's board; see `docs/specs/mesh-tools.md#shared-board-adr-0039`. New error code `board.unavailable`. ADR-0112 adds one tool value, no new
@@ -2874,6 +2876,27 @@ reaches a window exactly where the agent's `AgentStateChanged` does (the viewer'
 from senders that window cannot see, never who sent them or what they say. Both the hub and the node offer `mesh.unread.v1`, so an older
 node never sends the event, and none is sent on a link that did not agree. Events buffered while the machine is offline go to the next
 hub it reaches as they are; an older hub there decodes the unknown arm as an event with no body and ignores it.
+
+### The keys of an agent's unread items (ADR-0147 Amendment B, schema step)
+
+So that the window can count a channel post once, not once for each agent it reached, the copies of one post carry one id and the
+unread count carries opaque keys. Schema step (t-3966): the fields and the capability are named; nothing writes, sends or keeps them
+until the hub and node steps, and `mesh.unread_keys.v1` is offered by neither side until then.
+- `MeshPost.post_id` (11): 32 lowercase hex characters (16 random bytes) that the hub writes on a channel fan-out only (an agent's
+  `#channel` post, or a person's Team chat post to everyone), the same in every copy of one post (an older node ignores it). The hub clears it on any `MeshPost` a node sends, as it overwrites `origin`. The receiving node keeps it
+  with the inbox item (and in its inbox file) and drops a value that is not 32 hex characters. The agent never sees it, it is never a
+  `reply_to`, and it grants nothing.
+- `AgentUnreadChanged.keys` (4, `repeated fixed64`): one key for each of the newest unread items, at most 64; `count` stays the full
+  count. A key is the first 8 bytes, big-endian, of SHA-256 over `agora-unread\0post\0` and the item's `post_id` when it has one, else
+  over `agora-unread\0item\0`, the node's salt (16 random bytes in its state folder, never sent) and the item's inbox number. So the
+  copies of one post have one key on every machine, local copies that share an inbox number have one key, and no key can be told from
+  a sender, a machine or a number. A node sends keys only on a link that agreed `mesh.unread_keys.v1`; without it the event is as
+  Amendment A has it.
+- `AgentSnapshot.unread_keys` (64): the last keys, kept, cleared and admitted to windows exactly as `unread_messages`.
+
+The window's Team chat badge counts each distinct key once across the running agents it shows, plus, for each agent, its
+`unread_messages` beyond its number of keys. An agent of an older node, which sends no keys, adds its whole count as before. The
+per-agent counts do not change.
 
 ### How long an agent and a request have waited (Office state-time supplement)
 

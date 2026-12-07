@@ -1070,6 +1070,7 @@ pub(crate) mod tests {
                 agent_id: "agent-3".into(),
                 count: 2,
                 oldest_at_ms: 5,
+                ..Default::default()
             }),
             Body::TeamChanged(TeamChanged {
                 project_id: "p".into(),

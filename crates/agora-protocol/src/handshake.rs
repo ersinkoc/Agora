@@ -64,6 +64,10 @@ pub const MESH_SPAWN_REMOTE: &str = "mesh.spawn.remote";
 /// ADR-0147 Amendment A: the node sends `AgentUnreadChanged` (an agent's unread Team chat count) only on a link that negotiated this;
 /// the hub keeps it in `AgentSnapshot.unread_messages` and `unread_since_ms`.
 pub const MESH_UNREAD_V1: &str = "mesh.unread.v1";
+/// ADR-0147 Amendment B (t-3966): the node sends `AgentUnreadChanged.keys` (an opaque key per newest unread item, at most 64) only on a
+/// link that negotiated this; the hub keeps them in `AgentSnapshot.unread_keys`. A channel post's copies carry one `MeshPost.post_id`.
+/// Named in the schema step; offered by nobody until the hub and node steps.
+pub const MESH_UNREAD_KEYS_V1: &str = "mesh.unread_keys.v1";
 /// ADR-0161: the node sends `AgentActivity` frames (an agent's one-line activity, kind `AGENT_ACTIVITY` on the events stream, memory
 /// only) only on a link that negotiated this; the hub keeps the last line in `AgentSnapshot.activity` and lists it to windows.
 pub const AGENT_ACTIVITY_V1: &str = "agent.activity.v1";
@@ -183,6 +187,7 @@ pub const NAMED: &[&str] = &[
     TASK_ACCEPTANCE_NOTICE_V1,
     MESH_SPAWN_REMOTE,
     MESH_UNREAD_V1,
+    MESH_UNREAD_KEYS_V1,
     AGENT_ACTIVITY_V1,
     TEAM_CHAT_POST_V1,
     NODE_TYPING_V1,

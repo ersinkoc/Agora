@@ -171,6 +171,8 @@ pub(super) fn post_for_node(
             // t-3741: a node cannot speak for a person: only the hub's own Team chat post sets these, never one it passes on.
             from_person: String::new(),
             from_person_name: String::new(),
+            // ADR-0147 Amendment B: likewise only the hub's own channel fan-out sets a post id, never one it passes on.
+            post_id: String::new(),
         })),
     };
     let reply = match hub.router().send(target, forwarded) {

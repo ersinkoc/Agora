@@ -744,6 +744,12 @@ message MeshPost {
   string from_person = 9;
   // t-3741: their display name, for showing only: at most 64 bytes, no control characters, no '/'. Never an address.
   string from_person_name = 10;
+  // ADR-0147 Amendment B (t-3966): the hub's id for one channel post, the same in every copy of it: 32 lowercase hex characters (16
+  // random bytes). Written only by the hub, only on a channel fan-out (an agent's `#channel` post, or a person's from t-3741); the hub
+  // clears it on any `MeshPost` a node sends, as it overwrites `origin`. The receiving node keeps it with the inbox item to key that
+  // item in `AgentUnreadChanged.keys`, and drops any value that is not 32 hex characters. Never shown to the agent, never a
+  // `reply_to`; it grants nothing. Empty from an older hub and on every direct post.
+  string post_id = 11;
 }
 
 // ADR-0039. `tool` is one of task_list, task_create, task_claim, task_complete, lease_acquire, lease_release, handoff.

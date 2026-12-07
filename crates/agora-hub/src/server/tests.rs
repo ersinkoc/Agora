@@ -850,6 +850,7 @@ mod snapshot_budget_tests {
                 agent_id: "a1".into(),
                 count: 3,
                 oldest_at_ms: 1_700,
+                ..Default::default()
             }),
         );
         let unread_of = |snap: &v1::Snapshot| {

@@ -187,6 +187,9 @@ message AgentSnapshot {
   // ADR-0161: the last activity line the hub holds for the agent (memory only, never in the store), unset when there is none: a window
   // that connects mid-call sees it without waiting for the next change. Same scope as `state`.
   AgentActivity activity = 63;
+  // ADR-0147 Amendment B (t-3966): the last `AgentUnreadChanged.keys`, kept, cleared and admitted as `unread_messages`. A window counts
+  // each key once across the agents it shows (the Team chat badge), plus each agent's `unread_messages` beyond its number of keys.
+  repeated fixed64 unread_keys = 64;
 }
 
 message TerminalSnapshot {
