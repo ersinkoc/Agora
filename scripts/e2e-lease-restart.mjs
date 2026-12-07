@@ -1,6 +1,7 @@
 // t-3451: a lease an agent holds on a shared project survives (a) a hub restart and (b) a restart of the agent's own node while the
 // agent keeps running under its holder (ADR-0039 lease renewal, ADR-0040 decision 3). The other machine's agent is refused the path
 // (`lease.held`) after each restart, and the holder's own release still finds the lease.
+// Then it waits past the lease's 30 s TTL (the shortest a node renews): only the holder's node renewing it keeps it refused.
 // ADR-0124 Amendment B keeps the kept run's leases through `NodeOnline`; ADR-0040 decision 3 keeps their ids across the hub restart.
 // Requires the browser harness and agora-fake-agent. The nodes have separate disposable homes; the holder's
 // node runs under `agora supervise node` so its agents start through the terminal holder.
@@ -98,7 +99,7 @@ try {
   assert.equal(t.error, false, JSON.stringify(t.value));
   for (let i = 0; i < 40 && !(await asker.tool('task_list')).value.some?.(r => r.title === 'share the board'); i++) await sleep(250);
 
-  const got = await holder.tool('lease_acquire', { paths: ['src/held.rs'], ttl_s: 60, reason: 't-3451' });
+  const got = await holder.tool('lease_acquire', { paths: ['src/held.rs'], ttl_s: 30, reason: 't-3451' });
   assert.equal(got.error, false, JSON.stringify(got.value));
   const leaseId = got.value.lease_id;
   const refused = async (when) => {
@@ -133,12 +134,15 @@ try {
   }
   clients.push(holder);
   results.node = await refused("after the holder's node restart");
+  // Past the lease's TTL after the node restart, only the node's renewal keeps it (30 s is the shortest TTL a node renews).
+  await sleep(45_000);
+  results.renewed = await refused('45 s after the node restart (past the 30 s TTL)');
 
   const rel = await holder.tool('lease_release', { lease_id: leaseId });
   console.log('the holder releases its own lease ->', rel.error ? code(rel) : 'ok');
   results.release = !rel.error;
   console.log(JSON.stringify(results));
-  assert.deepEqual(results, { before: true, hub: true, node: true, release: true });
+  assert.deepEqual(results, { before: true, hub: true, node: true, renewed: true, release: true });
   console.log('PASS e2e-lease-restart');
 } finally {
   for (const c of clients) c.close();

@@ -113,4 +113,14 @@ and the lease ends with its run or its expiry. Tests: `broker.rs` `unregister_ke
 `a_lease_of_a_kept_run_survives_its_nodes_restart_until_that_run_ends`, `a_lease_of_a_kept_run_survives_a_lazy_board_restore`,
 `a_lease_keeps_its_id_across_a_hub_restart`; `board/tests.rs` `merging_boards_that_each_hold_a_live_l1_gives_the_later_one_a_new_id`;
 end to end `scripts/e2e-lease-restart.mjs` (a supervised node with a held fake agent, across a hub restart and the node's `agora down`
-and start).
+and start, then past the lease's 30 s TTL, which only the node's renewal outlasts).
+
+Seen on the first 0.3.58 rollout (2026-12-07, t-3895's extra item; agent-25 on gmktec): a lease granted under the 0.3.57 hub (`l-3893`,
+08:45:19 UTC) survived the hub's restart into 0.3.58 (08:47:21) and its holder's node restart (08:52, `agora down` and
+`agora --ui none`, the run kept) with its first end, but the holder's `lease_release` by `l-3893` answered `lease.not_found` (08:57).
+The 0.3.57 store kept no lease ids for that board, so the first 0.3.58 hub start gave the restored lease a new id: once per board
+written by a hub before this amendment, never after. That lease was not renewed either: the hub's log has no renewal for it between its
+grant and its release at 09:12:50, so it kept its first end. Why is not known: a renewal names the paths, not the id, so the new id
+alone does not explain it. The next version-changing restart renewed as built: on gmktec's 0.3.58 → 0.3.59 update (2026-12-07,
+`systemctl --user restart agora-node.service agora-standby.service`, the agents kept), a lease taken 3 s before the restart (`l-3957`,
+ttl 2400 s) was renewed at half its TTL with a new end 1200 s later, and its release by `l-3957` answered ok.
