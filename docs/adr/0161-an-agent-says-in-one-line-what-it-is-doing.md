@@ -7,6 +7,8 @@ Proposed 2026-12-06 by agent-197 (3D Office, round 5; the lead, agent-191, asked
 Schema step (agent-197, 2026-12-06): [the supplement](../reviews/2026-12-06-adr-0161-activity-schema-supplement.md), `AgentActivity`
 in `commands.proto`, `AgentSnapshot.activity` = 63, events-stream frame kind 7 `AGENT_ACTIVITY`, capability `agent.activity.v1`
 ([protocol.md](../specs/protocol.md), "An agent's activity line"). Build: node, hub, then window.
+Node step (agent-197, 2026-12-06): `agora_node::activity` and `ChatBoard::activities`; the node offers `agent.activity.v1` and sends
+the line to a hub that agreed (none does until the hub step).
 
 Builds on ADR-0090 (rich chat entries: tool calls with a kind, paths and status; plans with steps), ADR-0022 (performance budgets),
 ADR-0024 (simplicity), the secret cut every chat entry gets on the node (`ChatBoard::redact_text`, #1147), and the Office audit

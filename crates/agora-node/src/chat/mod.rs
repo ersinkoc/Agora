@@ -73,6 +73,7 @@ use crate::transcript::{
 };
 use agora_adapters::text::{balanced, cap_end, cap_middle, strip_core_at, Style};
 
+mod activity;
 mod board;
 mod entries;
 mod texts;
@@ -171,6 +172,11 @@ struct Transcript {
     carry_edges: Vec<usize>,
     working: bool,
     closed_upto: u64,
+    /// ADR-0161: the turns this agent left (and replays it was given), and the one in which the plan was last reported (`None`:
+    /// seeded from the file); entries up to `replayed_upto` are a resumed session's replay. The activity line reads only the turn.
+    turns: u64,
+    plan_turn: Option<u64>,
+    replayed_upto: u64,
     /// #1147: what followers are sent, and when.
     live: Live,
 }

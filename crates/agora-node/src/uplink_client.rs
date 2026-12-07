@@ -106,6 +106,9 @@ pub const CAPABILITIES: &[&str] = &[
     // ADR-0122 Amendment B decision 7: an agent's start names the skills in its scope it was not given, each with why; to a hub that
     // did not agree, the uplink sends the start without them.
     agora_protocol::handshake::SHARE_ITEMS_NOT_GIVEN,
+    // ADR-0161: sends its chat agents' activity lines (`AgentActivity`, events-stream frame `AGENT_ACTIVITY`), only to a hub that
+    // agreed.
+    agora_protocol::handshake::AGENT_ACTIVITY_V1,
 ];
 
 /// #915: the longest a mesh post or board call waits for the hub's answer on one connection before its sender is told `node.timeout`.
@@ -1463,6 +1466,42 @@ where
     if let Some(m) = &mesh {
         m.hub_welcomed(&welcome.capabilities);
     }
+    // ADR-0161: the agents' activity lines go only to a hub that agreed. This link's pacer starts with nothing sent, so its first look
+    // sends every line there is (the resend at each welcome). The look (the chat board's lock, the redaction) runs off this loop, every
+    // `POLL`, and hands what it found over (agora-ac's F1: input outranks output, so a keystroke never waits for it); the looking task
+    // ends with this connection, at its next hand-over.
+    let mut activity_lines = sink
+        .activity()
+        .filter(|_| {
+            welcome
+                .capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::AGENT_ACTIVITY_V1)
+        })
+        .map(|activity| {
+            let (tx, rx) = tokio::sync::mpsc::channel::<Vec<agora_protocol::v1::AgentActivity>>(1);
+            tokio::spawn(async move {
+                loop {
+                    let a = Arc::clone(&activity);
+                    let look =
+                        tokio::task::spawn_blocking(move || a.lines(crate::grants::now_ms()));
+                    let lines = match look.await {
+                        Ok(lines) => lines,
+                        Err(e) => {
+                            // Seen once: this link sends no more lines until the next welcome.
+                            crate::log_line!("activity: the look ended: {e}");
+                            break;
+                        }
+                    };
+                    if tx.send(lines).await.is_err() {
+                        break;
+                    }
+                    tokio::time::sleep(crate::activity::POLL).await;
+                }
+            });
+            rx
+        });
+    let mut pacer = crate::activity::Pacer::default();
     conn.send(&frame(
         STREAM_CONTROL,
         kinds::RESUME,
@@ -1513,6 +1552,17 @@ where
                 limit,
             )
             .await?;
+        }
+        if let Some(Ok(lines)) = activity_lines.as_mut().map(|rx| rx.try_recv()) {
+            let now = crate::grants::now_ms();
+            for line in pacer.due(lines, now) {
+                put(
+                    &mut conn,
+                    &frame(STREAM_EVENTS, kinds::AGENT_ACTIVITY, line.encode_to_vec()),
+                    limit,
+                )
+                .await?;
+            }
         }
         if last_retake.elapsed() >= RETAKE_EVERY && !retaking.swap(true, Ordering::AcqRel) {
             last_retake = tokio::time::Instant::now();
@@ -4044,6 +4094,109 @@ mod tests {
         assert_eq!(after, 0, "the word ends with the connection");
         // A hub that does not list it (an older hub) gets no route row.
         assert_eq!(run("older", true, false), (true, 0, 0));
+    }
+
+    /// ADR-0161: the agents' activity lines go only to a hub that agreed on `agent.activity.v1`, as `AGENT_ACTIVITY` frames on the
+    /// events stream, and each new link is sent the lines there are (the resend at a welcome).
+    #[test]
+    fn activity_lines_go_only_to_a_hub_that_agreed_and_again_at_each_welcome() {
+        use agora_adapters::host::{ChatItem, ToolItem};
+        let dir = std::env::temp_dir().join(format!("agora-activity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sink = Arc::new(EventSink::open(&dir, "n1").unwrap());
+        let board = Arc::new(crate::chat::ChatBoard::new());
+        sink.set_activity(Arc::new(crate::activity::Activity::new(Arc::clone(&board))));
+        let agent = agora_core::AgentId::new("agent-1");
+        board.set_working(&agent, true);
+        let call = ToolItem {
+            call_id: "c1".into(),
+            tool: Some("Edit".into()),
+            kind: "edit".into(),
+            status: "in_progress".into(),
+            locations: Some(vec![("src/a.rs".into(), 0)]),
+            ..Default::default()
+        };
+        board.push_item(&agent, &ChatItem::Tool(call), 10);
+        let run = |hub_agrees: bool| {
+            let tail = sink.next_seq();
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let (node_io, hub_io) = tokio::io::duplex(64 * 1024);
+                let hub = tokio::spawn(async move {
+                    let mut c = ws::accept(hub_io).await.unwrap();
+                    let hello = c.recv().await.unwrap().unwrap();
+                    let hello =
+                        agora_protocol::v1::Hello::decode(hello.payload.as_slice()).unwrap();
+                    let capabilities = if hub_agrees {
+                        vec![agora_protocol::handshake::AGENT_ACTIVITY_V1.to_string()]
+                    } else {
+                        Vec::new()
+                    };
+                    let welcome = Welcome {
+                        chosen_generation: 1,
+                        capabilities,
+                        ..Default::default()
+                    };
+                    let w = frame(STREAM_CONTROL, kinds::WELCOME, welcome.encode_to_vec());
+                    c.send(&w).await.unwrap();
+                    assert_eq!(c.recv().await.unwrap().unwrap().kind, kinds::RESUME);
+                    let ok = ResumeOk { from_seq: tail };
+                    c.send(&frame(STREAM_CONTROL, kinds::RESUME_OK, ok.encode_to_vec()))
+                        .await
+                        .unwrap();
+                    // Everything the node sends for a while: its first look comes at once.
+                    let mut lines = Vec::new();
+                    let until = tokio::time::Instant::now() + Duration::from_millis(1500);
+                    while let Ok(Ok(Some(f))) = tokio::time::timeout_at(until, c.recv()).await {
+                        if (f.stream_id, f.kind) == (STREAM_EVENTS, kinds::AGENT_ACTIVITY) {
+                            lines.push(
+                                agora_protocol::v1::AgentActivity::decode(f.payload.as_slice())
+                                    .unwrap(),
+                            );
+                        }
+                    }
+                    (hello, lines)
+                });
+                let conn = ws::connect(node_io, "ws://hub/").await.unwrap();
+                let stop = AtomicBool::new(false);
+                let none = AtomicBool::new(false);
+                let talk = converse(
+                    conn, &sink, &stop, None, None, None, None, None, None, FAST, None, &none,
+                    None, false, None, None,
+                );
+                let _ = tokio::time::timeout(Duration::from_secs(3), talk).await;
+                hub.await.unwrap()
+            })
+        };
+        let (hello, older) = run(false);
+        assert!(hello
+            .capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::AGENT_ACTIVITY_V1));
+        assert!(older.is_empty(), "a hub that did not agree gets no line");
+        let want = |l: &agora_protocol::v1::AgentActivity| {
+            (
+                l.agent_id.as_str(),
+                l.tool_kind,
+                l.path.as_str(),
+                l.node_id.as_str(),
+            ) == (
+                "agent-1",
+                agora_protocol::v1::ToolKind::Edit as i32,
+                "src/a.rs",
+                "",
+            )
+        };
+        let (_, agreed) = run(true);
+        assert!(agreed.len() == 1 && want(&agreed[0]), "{agreed:?}");
+        // The next link (a welcome) is sent the line again, though it did not change.
+        let (_, again) = run(true);
+        assert!(again.len() == 1 && want(&again[0]), "{again:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// ADR-0086 step 3: the serving dial never trusts the CA set aside at a takeover. With the new CA pinned, the old hub (its server

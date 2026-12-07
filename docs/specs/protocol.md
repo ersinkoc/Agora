@@ -2854,17 +2854,20 @@ capability: an older window reads neither field, an older hub sends 0. Fixtures:
 `AgentActivity` (`commands.proto`: `agent_id` 1, `node_id` 2, `tool_kind` 3, `path` 4, `tool` 5, `step` 6, `cut` 7, `since_ms` 8)
 says in one line what an agent is doing now, from its structured stream only, never from a screen
 ([supplement](../reviews/2026-12-06-adr-0161-activity-schema-supplement.md)). An ACP agent's line is its newest tool call that is
-pending or in progress (its `ToolKind` and first path), else its plan step in progress; an adapter's is its newest tool name. A terminal
+pending or in progress (its `ToolKind` and first path), else its plan step in progress; an adapter's call has no status, so its tool
+name is the line until the agent says something or makes another call. Only the current turn is read: a call left running in an earlier
+turn, one seeded from the transcript file or a resumed session's replay, and a plan not reported again this turn give no line. A terminal
 agent has none. The line exists only while the agent works, and a frame with none of `tool_kind`, `path`, `tool` or `step` clears it.
-`path`, `tool` and `step` are the agent's untrusted words, cut for the node's secrets as its chat entries are (`ChatBoard::redact_text`)
-and to 256 bytes (the end kept), 64 bytes and 120 characters, on a character boundary, with `cut` set; a window adds "…".
-`since_ms` is the node's clock.
+`path`, `tool` and `step` are the agent's untrusted words, redacted for the node's secrets as a chat follower is shown the entry they come
+from (the same redaction, at the same cuts), then cut to 256 bytes (the end kept), 64 bytes and 120 characters, on a character boundary,
+with `cut` set; a window adds "…". `since_ms` is the node's clock: a call's start, or when the node first saw the plan step.
 
 It is not an event. It travels in its own memory-only frame on the events stream, kind 7 `AGENT_ACTIVITY`
 (`agora_protocol::frame::kinds`), without `seq`, never in a node's buffer or the hub's event store and never replicated. A node sends it
 only on a link that negotiated `agent.activity.v1` (both sides offer it), at most once per agent every 2 s with the newest line (a line
-equal to the last one sent is not sent), and on each welcome of such a link the current line of every running agent that has one. The
-hub keeps the last line per agent in memory, sets `node_id` and the agent's hub-wide id, keeps it in `AgentSnapshot.activity` (63), and
+equal to the last one sent is not sent), and on each welcome of such a link the current line of every running agent that has one; the
+node looks at its lines every 500 ms (`agora_node::activity`). The node offers it since ADR-0161's node step; the hub agrees in its own
+step, so until then no line is sent. The hub keeps the last line per agent in memory, sets `node_id` and the agent's hub-wide id, keeps it in `AgentSnapshot.activity` (63), and
 sends the frame to exactly the windows that get that agent's `AgentStateChanged` (a viewer's grant applies unchanged). The agent's
 `AgentStarted`, `AgentExited`, `AgentInterrupted` and the end of its node's link clear it; a hub restart or a takeover starts with none.
 The hub lists `agent.activity.v1` in its `Welcome` so a window knows a missing line means nothing in progress. A hub or window that does

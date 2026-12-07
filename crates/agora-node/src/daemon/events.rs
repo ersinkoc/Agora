@@ -114,6 +114,7 @@ impl EventSink {
             hooks_dir: std::sync::OnceLock::new(),
             usage: Mutex::new(crate::usage_merge::UsageMerge::default()),
             secrets: std::sync::OnceLock::new(),
+            activity: std::sync::OnceLock::new(),
             trusted: Mutex::new(None),
             update_channel: Mutex::new(String::new()),
             update_auto: Mutex::new((String::new(), String::new())),
@@ -345,6 +346,16 @@ impl EventSink {
         if lost(self.oldest_retained()) {
             self.announce_as(Announce::Restart);
         }
+    }
+
+    /// ADR-0161: the agents' activity lines, read from the node's chat board. Set once.
+    pub fn set_activity(&self, activity: Arc<crate::activity::Activity>) {
+        let _ = self.activity.set(activity);
+    }
+
+    /// ADR-0161: what the hub link sends as the agents' activity lines, once the node set it.
+    pub fn activity(&self) -> Option<Arc<crate::activity::Activity>> {
+        self.activity.get().cloned()
     }
 
     /// ADR-0147 Amendment A: the hub link's welcome said whether both sides agreed on `mesh.unread.v1` (see `unread_link`).

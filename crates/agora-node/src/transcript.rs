@@ -1235,6 +1235,27 @@ pub(crate) fn redact_words_again(views: &mut [ChatEntry], sec: &Secrets) {
     }
 }
 
+/// ADR-0161: [`redact_entry`], with the tool call's tool name (`side.tool`) redacted beside it as the writer redacts it; `None` when
+/// the redaction removes the entry.
+pub(crate) fn redact_entry_tool(
+    e: &ChatEntry,
+    side: Side,
+    sec: &Secrets,
+) -> Option<(ChatEntry, Option<String>)> {
+    if sec.is_empty() {
+        return Some((e.clone(), side.tool.map(|(tool, _)| tool)));
+    }
+    match redacted(
+        &Line::Entry(Box::new(e.clone()), side),
+        &sec.known,
+        &sec.pieces,
+        Vec::new(),
+    ) {
+        Line::Entry(e, side) => Some((*e, side.tool.map(|(tool, _)| tool))),
+        Line::Removed(_) => None,
+    }
+}
+
 /// #1147: one entry that is not the agent's words (or words seeded from the file), redacted as the writer redacts its line: what a
 /// follower is sent of it.
 pub(crate) fn redact_entry(e: &ChatEntry, side: Side, sec: &Secrets) -> ChatEntry {

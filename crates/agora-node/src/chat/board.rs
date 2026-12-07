@@ -190,6 +190,11 @@ impl ChatBoard {
         for (item, cuts) in items {
             self.push_item_cut(agent, item, cuts, now_ms);
         }
+        // ADR-0161: the replay is history, never the turn's activity.
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        t.replayed_upto = t.next_id;
+        t.turns += 1;
         true
     }
 
@@ -214,6 +219,7 @@ impl ChatBoard {
         let t = slot(&mut g, agent, self.wake.as_ref());
         if t.working && !working {
             t.closed_upto = t.next_id;
+            t.turns += 1;
             if let Some(s) = &t.save {
                 s.wake.notify();
             }
@@ -804,6 +810,7 @@ impl ChatBoard {
         let text = plan_text(&steps);
         let mut g = self.lock();
         let t = slot(&mut g, agent, self.wake.as_ref());
+        t.plan_turn = Some(t.turns);
         if let Some(id) = t.plan.filter(|id| t.index(*id).is_some()) {
             let (text, steps) = (text.clone(), steps.clone());
             if t.modify(id, now_ms, true, move |e| {
