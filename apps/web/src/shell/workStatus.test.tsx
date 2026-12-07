@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { demoMachines } from '../fixtures';
 import { setLanguage, t } from '../i18n';
+import { HANDON_MAX_MS, endHandOn, resetHandOns, startHandOn } from '../net/handingOn';
 import { INSTALL_MAX_MS, installsAt, resetInstalls, settleInstalls, startInstall } from '../net/installing';
 import type { MachineModel } from '../net/view';
 import { UPDATE_MAX_MS, WorkStatus, workFacts } from './WorkStatus';
@@ -18,6 +19,7 @@ let root: Root;
 beforeEach(() => {
   setLanguage('en');
   resetInstalls();
+  resetHandOns();
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -58,6 +60,20 @@ describe('the work in progress', () => {
     act(() => host.querySelector('button')?.click());
     expect(go).toHaveBeenCalledWith('settings', 'agents');
     act(() => settleInstalls([{ node: 'laptop', installId: 'i2' }]));
+    expect(host.textContent).toBe('');
+  });
+  it('names a hand-on this window sent until it is answered, and a click opens that project\'s Board (t-4140)', () => {
+    const handOn = { key: 'h1', task: 'Parser', machine: 'Desk', projectId: 'p', startedMs: NOW - 1000 };
+    expect(workFacts({ machines }, [], NOW, [handOn]).map((f) => [f.text, f.place, f.item, f.icon]))
+      .toEqual([[t('shell-work-handon', { title: 'Parser', machine: 'Desk' }), 'board', 'p', 'move']]);
+    expect(workFacts({ machines }, [], NOW, [{ ...handOn, startedMs: NOW - HANDON_MAX_MS }])).toEqual([]);
+    startHandOn(handOn);
+    const go = vi.fn();
+    act(() => root.render(<WorkStatus state={{ machines, now: NOW } as never} nav={{ place: 'home', go }} />));
+    expect(host.textContent).toBe(t('shell-work-handon', { title: 'Parser', machine: 'Desk' }));
+    act(() => host.querySelector('button')?.click());
+    expect(go).toHaveBeenCalledWith('board', 'p');
+    act(() => endHandOn('h1'));
     expect(host.textContent).toBe('');
   });
   it('shows the first and counts the rest', () => {

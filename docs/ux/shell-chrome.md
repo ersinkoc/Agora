@@ -97,8 +97,8 @@ The old right rail's five places as tabs, beside the main area, never over it (t
 ("3 agents need you"), and a way in:
 
 - left: **3 of 4 machines** (Machines), **4 working** (Agents, State tab), **3 need you** in the needs-you colour (Needs you),
-  **8 unread** (Team chat), and an install this window started or an update the person asked for while it lasts (built in
-  t-3845 2b; a running hand-on is not shown yet);
+  **8 unread** (Team chat), and an install this window started, an update the person asked for, or a hand-on this window sent
+  while it lasts (built in t-3845 2b; the hand-on in t-4140);
 - right: the plan warning in the needs-you colour when a plan is near its limit (Usage), then the window's own notes (public reach,
   plugins, safe mode). The version is not shown: the window does not know the hub's version (built in t-3977 without it).
 - With the link down: `Reconnecting… since 12:04 · what you see is as of then`.

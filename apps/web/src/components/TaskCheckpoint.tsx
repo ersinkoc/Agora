@@ -6,6 +6,7 @@ import { useContext, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { BoardEditApi } from '../net/boardEdit';
 import { visible } from '../net/hidden';
+import { endHandOn, startHandOn } from '../net/handingOn';
 import { hubNow } from '../net/hubClock';
 import { handOnError, handOnOf, handOnTargets, newTransferId, shortCommit, transferRequest, type Checkpoint, type TransferRecord } from '../net/taskTransfer';
 import { when } from '../net/time';
@@ -78,6 +79,9 @@ export function CheckpointSection({ board, task, transfer, transferShared, onMov
     busy.current = true;
     setPending(true);
     setProblem(undefined);
+    // The status bar's work in progress while the hub and the other machine work on it (t-4140); one entry per hand-on id.
+    const key = [...attempt.current.id].map((b) => b.toString(16).padStart(2, '0')).join('');
+    startHandOn({ key, task: task.title, machine: machineName(chosen.machineId ?? chosen.machine), projectId: board.projectId, startedMs: Date.now() });
     try {
       const result = await transfer(request);
       setDone({ key: result.replayed ? 'handon-replayed' : 'handon-done', agent: chosen.name });
@@ -88,6 +92,7 @@ export function CheckpointSection({ board, task, transfer, transferShared, onMov
       const said = handOnError(error);
       setProblem(said.args?.machine ? { ...said, args: { ...said.args, machine: visible(machineName(said.args.machine)) } } : said);
     } finally {
+      endHandOn(key);
       busy.current = false;
       setPending(false);
     }

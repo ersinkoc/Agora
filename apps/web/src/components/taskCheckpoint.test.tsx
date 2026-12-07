@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { boardEditApi, type BoardEditApi } from '../net/boardEdit';
+import { handOnsNow, resetHandOns } from '../net/handingOn';
 import { TASK_TRANSFER_CAPABILITY, TASK_TRANSFER_SHARED_CAPABILITY, type TransferRequest } from '../net/taskTransfer';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { GiveContext, type GiveApi } from './GiveTask';
@@ -140,6 +141,7 @@ it('hands a shared task on to an agent on another machine that takes it, and say
     return new Promise<{ claimRevision: number; replayed: boolean }>((resolve) => { answer = resolve; });
   });
   const moved = vi.fn();
+  resetHandOns();
   render(sharedBoard, card(), transfer, moved, { shared: true, give: sharedGive });
   expect(host.textContent).not.toContain(t('handon-shared-not-yet'));
   await click(t('handon-open'));
@@ -149,7 +151,10 @@ it('hands a shared task on to an agent on another machine that takes it, and say
   await click(t('handon-confirm-button'));
   expect(host.textContent).toContain(t('handon-pending'));
   expect(button(t('handon-confirm-button'))?.disabled).toBe(true);
+  // The status bar's work in progress (t-4140): the hand-on while the hub and the other machine work, gone once it is answered.
+  expect(handOnsNow()).toMatchObject([{ task: 'Parser', machine: 'Desk', projectId: 'p' }]);
   await act(async () => answer({ claimRevision: 5, replayed: false }));
+  expect(handOnsNow()).toEqual([]);
   expect(sent).toHaveLength(2);
   expect(sent[0]).toMatchObject({ projectId: 'p', taskId: 't-1', claimRevision: 4, localBoardNodeId: '', target: { nodeId: 'desk', agentId: 'b' } });
   expect([...sent[1]!.transferId as Uint8Array]).toEqual([...sent[0]!.transferId as Uint8Array]);
