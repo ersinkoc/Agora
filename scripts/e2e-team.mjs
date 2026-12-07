@@ -6,7 +6,8 @@
 //   role notice; two changes sent at once; a role for an agent of another project; review independence (a review task is refused to
 //   each agent that held the task it reviews, the one it was handed through too); the leader's grant (`agora team grant` with a scratch
 //   terminal key only desk trusts, `task_give` offered to the leader alone and a give made, `end`); the leader's run ends and comes back; its machine goes
-//   offline and starts again; the Agora guide is shared and reaches a kind that takes shared skills.
+//   offline and starts again; the Agora guide is shared and reaches a kind that takes shared skills; on a project of two machines,
+//   the window allows the hub's team leader, its machine keeps that permission, and the leader gives a task through the hub (t-2128).
 // - Each check prints `ok` or `FAIL`; a FAIL names the card that tracks it when one does. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist).
 // AGORA_SCREENSHOTS=<dir> also saves screenshots of the Team tab in both themes.
@@ -541,6 +542,35 @@ try {
     const sharedShow = (await until('leader', async () => { const out = team('show', sharedPid).out; return /leader/.test(out) && out.includes(`far/${farAgent}`) && out; })) || team('show', sharedPid).out;
     check(/leader/.test(sharedShow) && sharedShow.includes(`far/${farAgent}`), `the CLI shows the leader the window chose on the project of two machines (${flat(sharedShow)})`);
     await shoot('shared-project', sharedBox);
+    // ---- t-2128: the window lets the shared project's leader give tasks. The hub keeps the permission (ADR-0155 slice 2): the window
+    //      signs it with its own device key, which the harness trusts on every machine; far keeps it from the hub's statement; the
+    //      leader gives a task through the hub to another agent of far (one machine, so far's default policy takes it).
+    const farOther = startOn(far, copy);
+    const allowOpen = sharedBox.locator('[data-team-permission-open]');
+    await allowOpen.waitFor({ timeout: 30000 }).catch(() => {});
+    let allowSaid = 'no "Allow the leader" on the project of two machines';
+    if (await allowOpen.count()) {
+      await allowOpen.click();
+      const permission = page.locator('[data-team-dialog="permission"]');
+      await permission.waitFor();
+      check(!(await permission.locator('[data-team-permission-action="move_on_quota"]').count()), 'the shared project offers no "Move a task when a plan runs out": the hub does not act on it [t-2128]');
+      await permission.locator('[data-team-permission-confirm]').click();
+      await until('permission dialog', async () => !(await permission.count()), 15000);
+      allowSaid = (await permission.count()) ? flat(await permission.innerText()) : 'dialog closed';
+    }
+    check(allowSaid === 'dialog closed', `the window allows the leader of the project of two machines (${allowSaid.slice(-160)}) [t-2128]`);
+    const inForce = await until('in force', async () => (await sharedBox.locator('[data-team-permission="in-force"]').count()) > 0, 15000);
+    check(!!inForce, 'the window shows what the leader may do, in force [t-2128]');
+    const sharedOffered = await until('shared task_give', async () => (await mf.tools()).some((x) => x.name === 'task_give'), 20000);
+    check(!!sharedOffered, 'far keeps the permission and its leader is offered task_give [t-2128]');
+    const SG = (await mf.tool('task_create', { title: 'e2e: given on the shared board' }))?.task_id;
+    const sharedGiven = await mf.tool('task_give', { task_id: SG, agent: farOther });
+    check(!!SG && !refusal(sharedGiven) && sharedGiven?.agent === `far/${farOther}`, `the leader gives a task of the shared board through the hub (${JSON.stringify(sharedGiven).slice(0, 160)}) [t-2128]`);
+    const mo2 = await mesh(far.home, farOther);
+    clients.push(mo2);
+    const sharedHeld = await until('claimed', async () => (await mo2.tool('task_list'))?.find?.((x) => x.task_id === SG && x.status === 'claimed'), 15000);
+    check(!!sharedHeld && String(sharedHeld.owner).endsWith(farOther), `the task is claimed by the agent it was given to (${JSON.stringify(sharedHeld).slice(0, 160)}) [t-2128]`);
+    await shoot('shared-permission', sharedBox);
   } else {
     console.log(`     a project of two machines has no Team tab (${tabs})`);
   }

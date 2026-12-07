@@ -71,7 +71,8 @@ agora team grant github.com/acme/shop#9f1c2d end
   with the owner's devices it trusts. The leader can then give to an agent of another machine (`machine/agent_id`) when that machine's
   policy is `team.leader_give = other_machines`.
 - A new leader, a restart of the leader, or `end` ends it. Give it again after a leader restarts.
-- In the window, the Team tab's **Allow the leader…** offers the same choices. **Move a task when an agent's plan runs out**
+- In the window, the Team tab's **Allow the leader…** offers the same choices, on a project shared across machines too (signed with
+  that window's device, which the leader's machine must trust). **Move a task when an agent's plan runs out**
   (`move_on_quota`) appears only where the machine that keeps the team acts on it, and is never chosen by default (ADR-0156).
 
 ## Exit codes

@@ -46,6 +46,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   so the claim is a legacy dispatch's: no verified provenance, and no acceptance notice to anyone when the work is accepted (a leader is
   not a person, and the notice reads a person's id). Decide whom the notice goes to (the owner who granted, or nobody), then mint a
   reference bound to the grant version as `issue_transfer` binds a transfer, re-checked at the claim.
+- **A refused carried give does not reach the owner's window** (t-2128 window step, agent-191, 2026-12-07): a gated machine's
+  `approval.grant_required` stays at the leader, which says in Team chat that the person must allow typing on that machine; the hub
+  writes no row for a refused give, so the window cannot ask. The option recorded: notify the owner's window of a refused carried give,
+  naming the machine and the agent, so it offers the typing grant there.
+- **The window shows a leader's permission a machine kept out** (t-2128 window step, 2026-12-07): on the shared board the hub keeps the
+  permission once a device registered on the hub signed it, but a machine that does not trust that device keeps it out (S7b), and the
+  window still shows it in force. Show which machines of the project keep it, or say on the permission that each machine checks it.
 - **The window does not say a node's project is missing** (t-3228 follow-up, mac, 2026-12-06): a node whose `--project` /
   `node_projects` folder is not a checkout it can open (moved, deleted, its `.git` gone, no commit yet) now starts without it, refuses
   agents there (`project.not_found`), and says so in its log, at `agora node run` and in `agora doctor` (`node-project-missing`). The
