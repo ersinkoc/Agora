@@ -112,7 +112,7 @@ impl Supervisor {
                 .map_or(0, |d| d.as_nanos());
             cfg.argv = agora_platform::in_own_scope(
                 std::mem::take(&mut cfg.argv),
-                &format!("agora-{}-{nanos}", id.as_str()),
+                &own_scope_name(id.as_str(), nanos),
             );
         }
         let scoped = cfg
@@ -1261,5 +1261,30 @@ impl Supervisor {
         events.extend(session_report(&entry.agent));
         self.publish_run(id);
         Ok(events)
+    }
+}
+
+/// The name of an agent's own scope, `agora-<agent id>-<start in ns since the epoch>-<process id>-<start number>`: unique among the
+/// user manager's units, or systemd-run refuses the start ("already loaded") and the agent ends at once. The time alone is not: two
+/// supervisors in one process (the tests' fixtures, each with its own `agent-1`) or two nodes of one user can start an agent of one
+/// id in the same nanosecond (t-3936). The prefix stays `agora-agent-…` for the platform's sweep of empty agent scopes.
+fn own_scope_name(agent: &str, nanos: u128) -> String {
+    static STARTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("agora-{agent}-{nanos}-{}-{n}", std::process::id())
+}
+
+#[cfg(test)]
+mod own_scope_tests {
+    /// t-3936: two supervisors in one process (the tests' fixtures, each with its own `agent-1`) can start an agent in the same
+    /// nanosecond; the second scope's name must differ, or systemd-run refuses it and the agent never draws a screen.
+    #[test]
+    fn two_starts_of_one_agent_id_in_the_same_nanosecond_get_two_scopes() {
+        let (a, b) = (
+            super::own_scope_name("agent-1", 7),
+            super::own_scope_name("agent-1", 7),
+        );
+        assert_ne!(a, b);
+        assert!(a.starts_with("agora-agent-1-") && b.starts_with("agora-agent-1-"));
     }
 }

@@ -164,7 +164,9 @@ all = [{{ contains = "TYPED-FIXTURE" }}]
             }
             assert!(
                 Instant::now() < deadline,
-                "synthetic agent never drew its composer"
+                "synthetic agent never drew its composer (exit {:?}); its screen:\n{}",
+                terminal.exit_status(),
+                terminal.snapshot().lines.join("\n").trim_end()
             );
             std::thread::sleep(Duration::from_millis(10));
         }

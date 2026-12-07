@@ -645,8 +645,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the run hook binding the inbox again (the shell ended, or another run). The failure now prints the files and the shell's events.
 
 - A start through `systemd-run --user --scope` that fails at once leaves the agent not running until its restart; it bit two tests
-  (6f40e075b, 343d16c62, the second being `agent_spawn.rs` `a_decision_handled_as_the_node_stops_starts_no_helper`). If CI runners see it
-  often, the supervisor could retry such a start once, without `systemd-run`, before counting it a restart.
+  (6f40e075b, 343d16c62, the second being `agent_spawn.rs` `a_decision_handled_as_the_node_stops_starts_no_helper`). One cause is
+  found and fixed (t-3936): the scope was named by the agent id and the start's nanosecond only, so two nodes or supervisors in one
+  test process starting an agent of one id at once got one unit name, and systemd-run refused the second ("already loaded"). Seen in
+  `control::bound_prompt`'s fixture, 1 in 6 runs at 8 threads, none in 12 after the fix. If a start still fails at once with the
+  unique name, print systemd-run's error before anything else; a retry without systemd-run stays a fallback idea. Also seen once
+  beside a second cargo run (agent-191, 2026-12-07, 3/3 alone): `workspace_node.rs` line 214, the first `by_hand` check that both
+  worktrees are kept in use; its tests' nodes give their agents the same ids, so the fix may cover it. Not reproduced; the panic
+  line was not kept.
 
 - `crates/agora/tests/hub_dial.rs` `a_clients_terminal_is_relayed_through_the_hub_with_input_and_close`: 1 in 1 full
   `agora-platform` + `agora-node` + `agora` run on WHITE (Windows, 2026-11-28, 19094f5d + the M2.6 Hello/watch fix, 6 jobs), then 3 of
