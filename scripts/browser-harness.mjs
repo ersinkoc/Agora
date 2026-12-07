@@ -222,11 +222,14 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     page.off('requestfailed', onFailed);
     page.off('request', onRequest);
     page.off('response', onResponse);
-    await page.goto(`${origin}/#/device`);
+    // This device's trust code is in its "Devices and trust" section: the old frame's page, or the shell's Settings place, which an
+    // old address opens on that section (and then the window goes back to Agents, where the shell starts a test).
+    await page.goto(`${origin}/#/device/device`);
     await page.waitForSelector('.codebox');
     const trust = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
     run(['node', 'trust', trust[3], trust[4]]);
     await page.goto(`${origin}/#/`);
+    if (await shellShown(page)) await goPlace(page, 'Agents');
     // ADR-0086 step 2: the owner's window asks to confirm the hub's address (a card with the dialog role, floating over the window)
     // once the hub has a draft. Confirm it as an owner would, so the card never comes back (a reload included); if it cannot be
     // confirmed here, put it off for the session.

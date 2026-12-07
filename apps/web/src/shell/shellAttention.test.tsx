@@ -57,21 +57,21 @@ const banner = () => document.querySelector('.attention-banner');
 const place = () => document.querySelector('main[data-place]')?.getAttribute('data-place');
 
 describe('the window shell and a request (t-3703)', () => {
-  it('draws no card over the shell, but a page without the shell (This device) keeps one', async () => {
+  it('draws no card over the shell, but a page without the shell (My machines) keeps one', async () => {
     window.location.hash = '#/';
     await act(async () => { root.render(<App />); });
     await wait(3000);
     expect(place()).toBe('home');
     expect(card()).toBeNull();
     expect(banner()).toBeNull();
-    await act(async () => { window.location.hash = '#/device'; window.dispatchEvent(new HashChangeEvent('hashchange')); });
+    await act(async () => { window.location.hash = '#/machines'; window.dispatchEvent(new HashChangeEvent('hashchange')); });
     await wait(3000);
     expect(place()).toBeUndefined();
     expect(card() ?? banner()).not.toBeNull();
   });
 
-  it('the palette\'s Settings opens the Settings place, from This device\'s page too', async () => {
-    window.location.hash = '#/device';
+  it('the palette\'s Settings opens the Settings place, from a page without the shell too', async () => {
+    window.location.hash = '#/machines';
     await act(async () => { root.render(<App />); });
     await wait(0);
     expect(place()).toBeUndefined();
@@ -79,6 +79,24 @@ describe('the window shell and a request (t-3703)', () => {
     await wait(0);
     expect(window.location.hash).toBe('#/');
     expect(place()).toBe('settings');
+  });
+
+  it('an old Settings address opens the place on its section, and the address goes back to the window', async () => {
+    window.location.hash = '#/device/keyboard';
+    await act(async () => { root.render(<App />); });
+    await wait(0);
+    expect(window.location.hash).toBe('#/');
+    expect(place()).toBe('settings');
+    expect(document.querySelector('[data-settings-section]')?.getAttribute('data-settings-section')).toBe('keyboard');
+    // An old anchor (sessions, now in Sign-in and lock, which needs a hub) still opens the place; `machines` is a place of its own.
+    await act(async () => { window.location.hash = '#/device/sessions'; window.dispatchEvent(new HashChangeEvent('hashchange')); });
+    await wait(0);
+    expect(window.location.hash).toBe('#/');
+    expect(place()).toBe('settings');
+    await act(async () => { window.location.hash = '#/settings/machines'; window.dispatchEvent(new HashChangeEvent('hashchange')); });
+    await wait(0);
+    expect(window.location.hash).toBe('#/');
+    expect(place()).toBe('machines');
   });
 
   it('a notification\'s click opens the Needs you place with the request chosen', async () => {

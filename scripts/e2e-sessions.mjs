@@ -61,8 +61,9 @@ try {
 
   // It stays on every screen: following it to Settings keeps it in the page's header, and the phone says it on its own screens.
   await reach.click();
-  await page.waitForFunction(() => location.hash === '#/device/sessions');
-  await page.locator('header [data-public-reach]').waitFor();
+  // The old frame opens the Settings page there; the window shell opens its Settings place on Sign-in and lock, under its status line.
+  await page.waitForFunction(() => location.hash === '#/device/sessions' || !!document.querySelector('main[data-place="settings"] [data-settings-section="sign-in"]'));
+  await page.locator('header [data-public-reach], [data-region="status-line"] [data-public-reach]').first().waitFor();
   await phone.reload();
   await phone.locator('[data-public-reach]').first().waitFor();
   assert.match(await phone.locator('[data-public-reach]').first().innerText(), new RegExp(`Reachable from the internet at ${PUBLIC.replace(/\./g, '\\.')}`));

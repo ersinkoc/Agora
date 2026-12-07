@@ -19,4 +19,10 @@ describe('the window shell is the default (t-3703 S5)', () => {
     expect(rule).toMatch(/overflow: hidden/);
     expect(rule).toMatch(/position: relative/);
   });
+  it('draws one edge beside the Agents place\'s list: the embedded old sidebar region drops its own', () => {
+    const css = readFileSync('src/shell/shell.css', 'utf8');
+    expect(css).toMatch(/\n\.shell-side \[data-region='sidebar'\] \{ border-width: 0; \}/);
+    // The rule it outranks (two class/attribute parts against one), so a change there is seen here.
+    expect(readFileSync('src/design/app.css', 'utf8')).toMatch(/\[data-region='sidebar'\] \{ border-inline-end-width:/);
+  });
 });

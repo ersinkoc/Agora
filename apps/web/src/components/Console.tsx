@@ -37,7 +37,7 @@ import { forgetReasonKey } from '../net/forget';
 import { Resizer } from './Resizer';
 import type { StartChoice } from './StartApproval';
 import type { HelperGrant } from './HelperGrants';
-import { type Action, PRESETS, closeTargets, findPane, reduce, tabsOf, visiblePanes, workspaceOf } from '../layout/engine';
+import { type Action, type Workspace as WorkspaceState, PRESETS, closeTargets, findPane, reduce, tabsOf, visiblePanes, workspaceOf } from '../layout/engine';
 import { hasClosed, rememberClosed, subscribeClosed, takeClosed } from '../layout/closed';
 import { AgentMenuContext, type AgentMenuActions } from './agentMenu';
 import { machinesHash } from '../net/paletteExtras';
@@ -76,6 +76,12 @@ import type { PlaceId, PlaceProps, SettingsHost } from '../shell/place';
 const MAX_AUTO_PINNED = 4;
 // The icon rail of the right panel (rem, so it grows with the text size like the rail itself, `w-11`), always there; the panel's own width comes on top when it is open.
 const RAIL_WIDTH = '2.75rem';
+// The workspace without its agents-overview (Home) panes: what the shell draws of it.
+function withoutHomePanes(ws: WorkspaceState): WorkspaceState {
+  let next = ws;
+  for (const p of panesOf(ws.layout.root)) if (p.panel === 'fleet') next = reduce(next, { type: 'close', pane: p.id });
+  return next;
+}
 const homeWorkspace = () => workspaceOf({ version: LAYOUT_VERSION, root: { type: 'pane', id: 'p1', panel: 'fleet' } });
 const wide = () => typeof window === 'undefined' || !window.matchMedia || window.matchMedia('(min-width: 1024px)').matches;
 // Below this width the panes are tabs of one group (no tiling on a phone; ADR-0068).
@@ -151,7 +157,12 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     const cur = loadWorkspace();
     return !cur.touched && panesOf(cur.ws.layout.root).every((p) => p.panel === 'empty') ? { ws: homeWorkspace(), touched: false } : cur;
   });
-  const ws = stored.ws;
+  const narrow = useSyncExternalStore(subscribeNarrow, isNarrow, () => false);
+  // t-3703: the window shell (an icon bar of places, a second area, the main area) in place of the agent list and the right panels.
+  const shellOn = shell && !narrow;
+  // In the shell Home is a place of its own, so an agents-overview pane is not drawn. It stays in the saved workspace, so the old frame
+  // (`agora.shell=off`) still has it (agora-ac's n1 on t-3703 S5).
+  const ws = useMemo(() => (shellOn ? withoutHomePanes(stored.ws) : stored.ws), [shellOn, stored.ws]);
   // Every layout change goes through the reducer. One the user makes (not focusing or switching tabs) marks the window as
   // arranged by them: agents stop opening on their own.
   // The panes a close takes are noted first, for Reopen closed tab (t-3729), from the workspace as it is now (never inside the updater,
@@ -170,9 +181,6 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     take();
     return subscribePanelRequests(take);
   }, [dispatch]);
-  const narrow = useSyncExternalStore(subscribeNarrow, isNarrow, () => false);
-  // t-3703: the window shell (an icon bar of places, a second area, the main area) in place of the agent list and the right panels.
-  const shellOn = shell && !narrow;
   const [shellAt, setShellAt] = useState<{ place: PlaceId; item?: string }>(() => ({ place: loadPlace(), item: loadItem() }));
   const goPlace = useCallback((place: PlaceId, item?: string) => { setShellAt({ place, item }); savePlace(place, item); }, []);
   const [selection, setSelection] = useState<string | undefined>();
@@ -235,15 +243,6 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       return next === cur.ws ? cur : { ...cur, ws: next };
     });
   }, [fleet, stored.touched]);
-
-  useEffect(() => {
-    if (!shellOn) return;
-    setStored((cur) => {
-      let next = cur.ws;
-      for (const p of panesOf(next.layout.root)) if (p.panel === 'fleet') next = reduce(next, { type: 'close', pane: p.id });
-      return next === cur.ws ? cur : { ...cur, ws: next };
-    });
-  }, [shellOn, ws]);
 
   // Panes that follow attention each show a different agent that needs you, oldest first, and keep it while it still does.
   const attentionPanes = useMemo(() => panesOf(ws.layout.root).filter((p) => followOf(p) === 'attention').map((p) => p.id), [ws.layout]);

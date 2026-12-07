@@ -41,7 +41,8 @@ try {
   await page.getByRole('heading', { name: 'Sign in to your Agora', exact: true }).waitFor({ timeout: 30000 });
   await page.fill('input', code());
   await page.click('button[type=submit]');
-  await page.waitForSelector('text=Start an agent');
+  // Signed in again: the old frame's window, or the window shell (still on its Settings place, which the address opened).
+  await page.locator('text=Start an agent').or(page.locator('nav.shell-bar')).first().waitFor();
   await page.evaluate(() => { window.location.hash = '#/device/lock'; });
   const change = section.getByRole('button', { name: 'Change password', exact: true });
   await change.waitFor();

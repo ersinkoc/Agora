@@ -1147,7 +1147,17 @@ export function App() {
   const settingsDemo = hash === '#/gallery/settings' || hash.startsWith('#/gallery/settings/');
   // ADR-0120: the Gallery of the community catalogs (#/catalog, #/catalog/plugins).
   const catalogTab = hash === '#/catalog' ? 'themes' as const : hash === '#/catalog/plugins' ? 'plugins' as const : undefined;
-  const showsHome = current === undefined && hash !== '#/gallery' && !catalogTab && !settingsDemo && !isSettingsHash(hash) && !isMachinesHash(hash) && !(hash === '#/audit' && hub) && !(hash === '#/theme' && phone) && !phoneDetails && !phonePreview && !phoneOffice;
+  // t-3703: under the shell Settings is a place. An old address (#/device[/<section>] or #/settings: a link, a bookmark, Settings >
+  // Keyboard's way in, an older desktop app's ⌘,) opens the place on its section (Machines for `machines`) and the address goes back to
+  // the window. Without the shell (the old frame, a phone) it is still the page.
+  const settingsPage = isSettingsHash(hash) && !shellDrawn;
+  useEffect(() => {
+    if (!shellDrawn || !isSettingsHash(hash)) return;
+    const to = settingsTarget(settingsSectionOf(hash));
+    window.location.replace('#/');
+    if (to && 'place' in to) requestPlace(to.place); else requestPlace('settings', to?.section);
+  }, [hash, shellDrawn]);
+  const showsHome = current === undefined && hash !== '#/gallery' && !catalogTab && !settingsDemo && !settingsPage && !isMachinesHash(hash) && !(hash === '#/audit' && hub) && !(hash === '#/theme' && phone) && !phoneDetails && !phonePreview && !phoneOffice;
   // Away from Home and My machines, requests to join share the floating card slot (below).
   const floatingPairs = floatingPairsOf(pairing.ui?.cards, showsHome, isMachinesHash(hash));
   // "Allow a new machine to join": back to Home, where the window for new machines is; its own button asks, this only brings it into view.
@@ -1363,7 +1373,7 @@ export function App() {
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
       {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : settingsDemo ? <SettingsDemo section={hash.split('/')[3] || undefined} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoMachines} agents={agents} onBack={() => go('#/')} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} revokeHeld={hub && changes ? revokeHeld : undefined}
-        pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : isSettingsHash(hash) ? <DevicePage section={settingsSectionOf(hash)} {...deviceProps} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
+        pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : settingsPage ? <DevicePage section={settingsSectionOf(hash)} {...deviceProps} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
         : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demoMessages} onOpen={open} onBack={() => go('#/')} />
         : phoneOffice ? <PhoneOffice onBack={() => go('#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
           fleet: agents, machines: live ? machines(live) : hub ? [] : demoMachines, approvals: approvalsNow, boards: boardList,

@@ -11,8 +11,8 @@
 The window's new frame (t-3703 S2; mockup: [mockups/2026-12-shell](mockups/2026-12-shell/index.html)). It replaces the left list, the
 right rail and the right panels; the panes, panels and dialogs inside it are the ones described below. It is the default (t-3703 S5);
 for now `agora.shell=off` in the browser's storage brings back the old frame (the rest of this page). A first load opens the Home place,
-so panes someone arranged before show in the Agents place, and a saved pane with the agents overview is closed (Home is that overview
-now). A browser test chooses its frame with `AGORA_E2E_FRAME=shell` or `old` (`scripts/e2e-frame.mjs`); without it the test gets the
+so panes someone arranged before show in the Agents place, and a saved pane with the agents overview is not drawn (Home is that
+overview now); it stays saved, for the old frame. A browser test chooses its frame with `AGORA_E2E_FRAME=shell` or `old` (`scripts/e2e-frame.mjs`); without it the test gets the
 default, the shell. A window narrower than 700 px keeps the phone's layout either way.
 
 - **Icon bar** (left, 76 px with labels, or icons only): Home, Needs you, Agents, Board, Team chat, Changes, Usage, Machines, Office, and
@@ -34,7 +34,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   each agent started; no money) and the fullest contexts. A project shows its plans' reports, its agents, and **Plans it may use**: one
   chip per plan, saved when pressed (ADR-0156) and read-only without the owner's key. Settings shows one section at a time: Notifications,
   Terminal, Plugins and Advanced are drawn by the place, the others are that section's cards of This device's page (`#/device`, which
-  stays for old links and the phone). Notifications has no Card/Banner choice, since under the shell no card or banner opens.
+  the phone and the old frame still draw; under the shell an address of it, `#/device[/<section>]` or `#/settings`, opens this place on
+  that section, and `machines` the Machines place). Notifications has no Card/Banner choice, since under the shell no card or banner opens.
 - **Top bar:** the mark (opens Home), where you are, the search and command field, the connection only when it is not live, and Lock.
   Where you are reads place › the second area's choice › item, each part but the last a link (t-3845): Agents › the project › the
   agent (the project is the chosen agent's own, else the project the list is narrowed to; it narrows the list again, and Agents alone
@@ -47,7 +48,7 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   card, the Needs you place and its counts. A machine asking to join and the address card still open; the tab title, the app badge and
   a notification in the background still count. Clicking that notification opens the Needs you place with the request chosen (an agent
   that waits opens in Agents, a machine asking to join on Home), and the palette's Home goes to the Home place. A page that does not draw
-  the shell (This device, My machines, the audit log, the catalogs) keeps the card and the banner.
+  the shell (My machines, the audit log, the catalogs) keeps the card and the banner.
 - The window remembers the place, its item and the bar's form in this browser (`agora.shell.place`, `agora.shell.item`,
   `agora.shell.bar`). Motion uses the motion tokens and stops under reduced motion; none runs in the terminal.
 

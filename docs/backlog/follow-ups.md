@@ -12,9 +12,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   lists only the columns an existing action reaches (give, take back, the review's Accept and Return). Reopening a done task, or a
   person moving a Backlog or Doing task to Review or Done without an agent, needs a new `BoardEdit` arm (a schema step) and a
   **decision**: ADR-0148 keeps moves to their meaning, only an agent claims and only a person accepts. Wait for the maintainer to ask.
-- **The shell closes a stored agents-overview pane and saves that** (agora-ac, n1 on t-3703 S5, 2026-12-07). Under the shell Console
-  drops every `fleet` pane from the workspace and saves the result, so `agora.shell=off` does not bring the pane back. Drop them only
-  at render, without saving.
 - **The browser e2e scripts outside CI are not yet checked under the window shell** (t-3703 S5, agent-192, 2026-12-07). The 20 that
   CI runs pass under both frames (`AGORA_E2E_FRAME=shell` or `old`, read by `scripts/e2e-frame.mjs`). The other ~50 (board,
   changes, chat, layout, panes, phone, node-update, …) still use the old frame's rail, Explorer and dialogs, and since the
@@ -395,12 +392,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     after a restart, and the restore card would offer to sign it with one press (Extend likewise for a listed grant). The words show
     its reach ("All on box2"), so it is not silent. Stronger: offer only what this device itself signed, recorded locally when it
     signs (scope, commands, end).
-- **Under the shell, `#/device` still draws the old Settings page** (t-3844, agent-67 on mac, 2026-12-07; for agent-192's t-3703 S5).
-  Links (`#/device/agents`, `#/device/sessions`), Settings > Keyboard's way in and an older desktop app's ⌘, set `#/device[/<section>]`,
-  which draws DevicePage outside the shell. The desktop's ⌘, now runs `go.settings` instead (t-3844). The fix measured in the macOS app:
-  in App, while the shell is drawn and `isSettingsHash(hash)`, `location.replace('#/')` and `requestPlace('settings',
-  settingsSectionOf(hash))` (`#/device/keyboard` opened the place on Keyboard, and the address became `#/`). It breaks two tests of
-  `shell/shellAttention.test.tsx` that keep `#/device` as a page without the shell, so it waits for S5's decision on that page.
 
 ## Windows (**win**)
 

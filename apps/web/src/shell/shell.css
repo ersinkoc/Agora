@@ -43,6 +43,9 @@
   grid-area: side; width: 288px; display: flex; flex-direction: column; min-height: 0; overflow: hidden;
   background: var(--surface-1); border-inline-end: 1px solid var(--border);
 }
+/* The agent list embedded in the Agents place is still the old frame's sidebar region, whose edge rule (app.css) would draw a second
+   line beside this one, in the text colour since the embedded list sets none (white/agent-85, WebView2 and any Chromium >= 64rem). */
+.shell-side [data-region='sidebar'] { border-width: 0; }
 .shell-side__head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); }
 .shell-side__head h2 { margin: 0; flex: 1; font-size: var(--text-16); font-weight: 600; color: var(--text); }
 .shell-tabs { padding: 0 var(--space-3) var(--space-2); }
