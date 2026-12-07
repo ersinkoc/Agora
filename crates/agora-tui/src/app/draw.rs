@@ -253,12 +253,14 @@ impl App {
             let note_text = note.map(|(text, _)| text);
             // The program's own title (OSC 0 / 2) after the tabs, escaped and cut to the room by display width: it is the program's
             // text, never drawn raw.
+            // ADR-0161: else what the agent is doing now (its words already made plain).
             if let Some(title) = s
                 .terminal
                 .filter(|_| s.conversation.is_none())
                 .and_then(|t| t.title())
                 .map(|t| safe_title(&t))
                 .filter(|t| !t.is_empty())
+                .or_else(|| s.activity.map(safe_title).filter(|t| !t.is_empty()))
             {
                 let gap = usize::from(note_width > 0);
                 let room = usize::from(a.tabs.width).saturating_sub(used + note_width + gap);

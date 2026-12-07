@@ -613,6 +613,16 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                     break;
                 }
             }
+            // ADR-0161: the agents' activity lines since the snapshot, into it; the plain list shows them under their agents.
+            if let Some(s) = snapshot.as_mut() {
+                let mut changed = false;
+                for line in session.take_activity() {
+                    changed |= agora_tui::activity::apply(s, line);
+                }
+                if changed && !keys {
+                    draw(&snapshot, &selected, &notice, cost, preview.as_ref());
+                }
+            }
             let mut link_lost = false;
             if keys {
                 let mut redraw = pending || window != agora_platform::terminal_size();

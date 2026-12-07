@@ -260,6 +260,9 @@ pub struct Screen<'a> {
     /// ([`crate::machine_colour::project_rows`]); the heading's name is drawn in it.
     pub projects:
         Option<&'a std::collections::HashMap<String, crate::machine_colour::MachineColour>>,
+    /// ADR-0161: what the active tab's agent is doing now, in words ([`crate::activity::line_of`]): the tab bar's title says it where
+    /// the program set no title of its own (a chat agent's tab has none).
+    pub activity: Option<&'a str>,
     pub colors: ColorMode,
     pub t: Text<'a>,
 }

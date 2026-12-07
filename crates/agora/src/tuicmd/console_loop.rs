@@ -137,6 +137,12 @@ pub(super) fn console(
                 return Next::Reconnect;
             }
         }
+        // ADR-0161: the agents' activity lines since the snapshot, into it (the inspector and the tab bar's title read them there).
+        if let Some(s) = c.snapshot.as_mut() {
+            for line in session.take_activity() {
+                redraw |= agora_tui::activity::apply(s, line);
+            }
+        }
         // ADR-0130: the team chat's notices, read while it is on screen, again after each hint the hub sends.
         if c.snapshot.is_some()
             && c.app

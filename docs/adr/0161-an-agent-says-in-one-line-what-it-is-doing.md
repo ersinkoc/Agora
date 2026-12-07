@@ -14,6 +14,10 @@ projection, fills `AgentSnapshot.activity` and sends the frame to the windows th
 Window step (agent-197, 2026-12-07): `apps/web/src/net/activity.ts`; the web window keeps each running agent's line from the snapshot
 and the frame, and a working agent without a task says it ("Editing …/src/main.rs") on its desk tag, its Places and "Just now" rows
 and the Agents list's second line, through `visible` (`scripts/e2e-activity-line.mjs`). The TUI and the phone are the later step.
+TUI step (agent-22, 2026-12-07): `crates/agora-tui/src/activity.rs`; the terminal client keeps each agent's line in the snapshot it
+holds (the snapshot's `AgentSnapshot.activity`, then each `AGENT_ACTIVITY` frame until the next snapshot), and a working agent without
+a task says it under its state in the inspector and the plain list, and in its tab's title where the program set none; the agent's words
+are made plain first. The phone is still to come.
 
 Builds on ADR-0090 (rich chat entries: tool calls with a kind, paths and status; plans with steps), ADR-0022 (performance budgets),
 ADR-0024 (simplicity), the secret cut every chat entry gets on the node (`ChatBoard::redact_text`, #1147), and the Office audit

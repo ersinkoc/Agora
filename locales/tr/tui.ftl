@@ -254,6 +254,27 @@ tui-tool-delete = Silme
 tui-tool-move = Taşıma
 tui-tool-think = Düşünme
 tui-tool-other = Adım
+# ADR-0161: what a working agent without a task is doing now, from its machine's words (path, tool and step are the agent's own).
+tui-activity-read = { $path } okunuyor
+tui-activity-read-none = Dosyalar okunuyor
+tui-activity-edit = { $path } düzenleniyor
+tui-activity-edit-none = Dosyalar düzenleniyor
+tui-activity-delete = { $path } siliniyor
+tui-activity-delete-none = Dosyalar siliniyor
+tui-activity-move = { $path } taşınıyor
+tui-activity-move-none = Dosyalar taşınıyor
+tui-activity-search = { $path } içinde aranıyor
+tui-activity-search-none = Aranıyor
+tui-activity-run = { $path } içinde komut çalışıyor
+tui-activity-run-none = Komut çalışıyor
+tui-activity-think = Düşünüyor
+tui-activity-think-none = Düşünüyor
+tui-activity-fetch = { $path } getiriliyor
+tui-activity-fetch-none = Sayfa getiriliyor
+tui-activity-other = { $path } üzerinde çalışıyor
+tui-activity-other-none = Bir araç kullanıyor
+tui-activity-tool = { $tool } kullanıyor
+tui-activity-step = { $step }
 
 ## The app shell (ADR-0063 stage 2)
 tui-app-keys-tree = Ctrl K komutlar · Enter aç · N seni bekleyen sonraki · y / n cevapla · s başlat · f klasör · x durdur · u devam · r değişiklikler · o dosyalar · b pano · d kaldır · a onay iste · v cihazlar · Tab sonraki bölüm · i ayrıntılar · q çık

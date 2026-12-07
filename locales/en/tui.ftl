@@ -265,6 +265,27 @@ tui-tool-delete = Delete
 tui-tool-move = Move
 tui-tool-think = Thinking
 tui-tool-other = Step
+# ADR-0161: what a working agent without a task is doing now, from its machine's words (path, tool and step are the agent's own).
+tui-activity-read = Reading { $path }
+tui-activity-read-none = Reading files
+tui-activity-edit = Editing { $path }
+tui-activity-edit-none = Editing files
+tui-activity-delete = Deleting { $path }
+tui-activity-delete-none = Deleting files
+tui-activity-move = Moving { $path }
+tui-activity-move-none = Moving files
+tui-activity-search = Searching { $path }
+tui-activity-search-none = Searching
+tui-activity-run = Running a command in { $path }
+tui-activity-run-none = Running a command
+tui-activity-think = Thinking
+tui-activity-think-none = Thinking
+tui-activity-fetch = Fetching { $path }
+tui-activity-fetch-none = Fetching a page
+tui-activity-other = Working on { $path }
+tui-activity-other-none = Using a tool
+tui-activity-tool = Using { $tool }
+tui-activity-step = { $step }
 
 ## The app shell (ADR-0063 stage 2)
 tui-app-keys-tree = Ctrl K commands · Enter open · N next that needs you · y / n answer · s start · f folder · x stop · u resume · r changes · o files · b board · d remove · a ask · v devices · Tab next part · i details · q quit

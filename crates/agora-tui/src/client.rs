@@ -277,6 +277,10 @@ pub struct Seen {
     notice_hints: u64,
     /// M8.9: how many `FilesChanged` the machines sent this session: a Changes panel asks for its agent's diff again when this moves.
     files_changed: u64,
+    /// ADR-0161: the newest activity line of each agent since the snapshot (`AGENT_ACTIVITY` frames), by hub-wide id, until the console
+    /// takes them into the snapshot it holds ([`Session::take_activity`]); at most [`MAX_CONFIG_AGENTS`]. A snapshot empties it: it is
+    /// newer than every line before it.
+    activity: std::collections::HashMap<String, agora_protocol::v1::AgentActivity>,
 }
 
 /// At most this many plan-limit readings are kept (a hub cannot make the client's memory grow).
@@ -311,6 +315,21 @@ impl Seen {
         self.lease_overflow.clear();
         self.overflow_bytes = 0;
         self.board_overflow_truncated = false;
+        self.activity.clear();
+    }
+
+    /// ADR-0161: keeps an `AGENT_ACTIVITY` frame's line, the newest per agent. One that does not decode, or names no agent, is dropped
+    /// (never a reason to start over: a window that resumes is sent every line again).
+    fn note_activity(&mut self, f: &Frame) {
+        let Some(line) = agora_protocol::v1::AgentActivity::decode(f.payload.as_slice())
+            .ok()
+            .and_then(crate::activity::bounded)
+        else {
+            return;
+        };
+        if self.activity.len() < MAX_CONFIG_AGENTS || self.activity.contains_key(&line.agent_id) {
+            self.activity.insert(line.agent_id.clone(), line);
+        }
     }
 
     /// The snapshot with what did not fit in its frame and arrived at the same position: task anchors, and (G020) tasks and leases.
@@ -947,6 +966,12 @@ impl Session {
                     keep_pair_frame(f, queue);
                     Update::Quiet
                 }
+                Ok(Ok(Some(f)))
+                    if (f.stream_id, f.kind) == (STREAM_EVENTS, kinds::AGENT_ACTIVITY) =>
+                {
+                    seen.note_activity(&f);
+                    Update::Quiet
+                }
                 Ok(Ok(Some(_))) => Update::Quiet,
                 Ok(_) => Update::Closed,
             }
@@ -974,6 +999,15 @@ impl Session {
         }
         self.term_frames = rest;
         notes
+    }
+
+    /// ADR-0161: the agents' activity lines that came since the last call, the newest per agent, for the snapshot the caller holds
+    /// ([`crate::activity::apply`]). None while a snapshot waits for [`Session::next`]: the lines after it go on top of it.
+    pub fn take_activity(&mut self) -> Vec<agora_protocol::v1::AgentActivity> {
+        if self.snapshot.is_some() || self.seen.activity.is_empty() {
+            return Vec::new();
+        }
+        self.seen.activity.drain().map(|(_, line)| line).collect()
     }
 
     /// ADR-0090: each agent's config options as its machine last reported them in this session, by hub-wide agent id.
@@ -2655,6 +2689,8 @@ fn set_aside(
         }
     } else if f.stream_id == STREAM_EVENTS && is_pair_frame(&f) {
         keep_pair_frame(f, queue);
+    } else if (f.stream_id, f.kind) == (STREAM_EVENTS, kinds::AGENT_ACTIVITY) {
+        seen.note_activity(&f);
     } else if f.stream_id >= agora_protocol::frame::FIRST_DYNAMIC_STREAM {
         queue_stream_frame(queue, f);
     }
@@ -4181,6 +4217,54 @@ mod state_tests {
             seen.states.get("mac/agent-1"),
             Some(&(AgentState::Idle as i32))
         );
+    }
+
+    /// ADR-0161: an `AGENT_ACTIVITY` frame keeps the newest line per agent, also one read beside a wait (`set_aside`); one that does
+    /// not decode or names no agent is dropped and asks for no fresh snapshot; a snapshot empties them (it is newer than each).
+    #[test]
+    fn activity_frames_keep_the_newest_line_per_agent_until_a_snapshot() {
+        use agora_protocol::v1::{AgentActivity, ToolKind};
+        let line = |agent: &str, path: &str| Frame {
+            stream_id: STREAM_EVENTS,
+            kind: kinds::AGENT_ACTIVITY,
+            seq: None,
+            payload: AgentActivity {
+                agent_id: agent.into(),
+                node_id: "mac".into(),
+                tool_kind: ToolKind::Edit as i32,
+                path: path.into(),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        };
+        let mut seen = Seen::default();
+        seen.note_activity(&line("mac/agent-1", "a.rs"));
+        seen.note_activity(&line("mac/agent-1", "b.rs"));
+        seen.note_activity(&line("", "c.rs"));
+        seen.note_activity(&Frame {
+            payload: vec![0xff, 0xff],
+            ..line("mac/agent-2", "x.rs")
+        });
+        let (mut changed, mut asked, mut kept) = (false, false, None);
+        let mut queue = std::collections::VecDeque::new();
+        super::set_aside(
+            line("mac/agent-3", "d.rs"),
+            &mut changed,
+            &mut asked,
+            &mut kept,
+            &mut queue,
+            &mut seen,
+        );
+        assert!(!changed && !asked && kept.is_none() && queue.is_empty());
+        let mut lines: Vec<_> = seen
+            .activity
+            .values()
+            .map(|l| (l.agent_id.as_str(), l.path.as_str()))
+            .collect();
+        lines.sort_unstable();
+        assert_eq!(lines, [("mac/agent-1", "b.rs"), ("mac/agent-3", "d.rs")]);
+        seen.snapshot_at(9);
+        assert!(seen.activity.is_empty());
     }
 
     #[test]

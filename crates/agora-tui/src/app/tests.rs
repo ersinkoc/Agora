@@ -87,6 +87,17 @@ mod app_tests {
         term: Option<&dyn Terminal>,
         colors: ColorMode,
     ) -> Vec<String> {
+        draw_with(app, rows, term, colors, None)
+    }
+
+    /// [`draw`] with what the active tab's agent is doing now (ADR-0161).
+    fn draw_with(
+        app: &App,
+        rows: &[Row],
+        term: Option<&dyn Terminal>,
+        colors: ColorMode,
+        activity: Option<&str>,
+    ) -> Vec<String> {
         let mut tui = Tui::new(TestBackend::new(AREA.width, AREA.height)).unwrap();
         let details = vec!["Machine: mac".to_string()];
         tui.draw(|f| {
@@ -105,6 +116,7 @@ mod app_tests {
                     tiles: &[],
                     frame: None,
                     projects: None,
+                    activity,
                     colors,
                     t: &text,
                 },
@@ -665,6 +677,7 @@ mod app_tests {
                     tiles: &[],
                     frame: None,
                     projects: None,
+                    activity: None,
                     colors: ColorMode::Mono,
                     t: &text,
                 },
@@ -713,6 +726,7 @@ mod app_tests {
                         tiles: &[],
                         frame: None,
                         projects: None,
+                        activity: None,
                         colors,
                         t: &text,
                     },
@@ -913,6 +927,7 @@ mod app_tests {
                     tiles: &[],
                     frame: None,
                     projects: None,
+                    activity: None,
                     colors: ColorMode::Full,
                     t: &text,
                 },
@@ -971,6 +986,7 @@ mod app_tests {
                     tiles: &[],
                     frame: None,
                     projects: None,
+                    activity: None,
                     colors: ColorMode::Full,
                     t: &text,
                 },
@@ -1448,6 +1464,7 @@ mod app_tests {
                         tiles: &[],
                         frame: None,
                         projects: None,
+                        activity: None,
                         colors: ColorMode::Mono,
                         t: &text,
                     },
@@ -1768,6 +1785,7 @@ mod app_tests {
                     tiles: &[],
                     frame: None,
                     projects: None,
+                    activity: None,
                     colors: ColorMode::Full,
                     t: &text,
                 },
@@ -2229,6 +2247,29 @@ mod app_tests {
         let bar = draw(&app, &rows, Some(&vt), ColorMode::Mono)[0].clone();
         assert!(bar.contains("claude") && bar.contains('…'), "{bar}");
         assert!(bar.chars().filter(|&c| c == 'w').count() <= crate::termio::MAX_TITLE);
+    }
+
+    /// ADR-0161: where the program set no title of its own, the tab bar's title says what the agent is doing now, made plain; a
+    /// program's own title comes first.
+    #[test]
+    fn the_tab_bar_says_what_the_agent_is_doing_where_the_program_set_no_title() {
+        let rows = rows();
+        let mut app = App::default();
+        key(&mut app, &rows, Key::Enter);
+        let vt = AlacrittyTerminal::new(Size { cols: 58, rows: 28 });
+        let doing = Some("Edit a.rs\u{1b}x");
+        let bar = draw_with(&app, &rows, Some(&vt), ColorMode::Mono, doing)[0].clone();
+        assert!(bar.contains("\u{2014} Edit a.rs\\x1bx"), "{bar}");
+        assert!(!bar.contains('\x1b'), "{bar}");
+        let mut titled = AlacrittyTerminal::new(Size { cols: 58, rows: 28 });
+        titled.feed(b"\x1b]0;vim\x07");
+        let bar = draw_with(&app, &rows, Some(&titled), ColorMode::Mono, doing)[0].clone();
+        assert!(
+            bar.contains("\u{2014} vim") && !bar.contains("Edit a.rs"),
+            "{bar}"
+        );
+        let bar = draw(&app, &rows, Some(&vt), ColorMode::Mono)[0].clone();
+        assert!(!bar.contains('\u{2014}'), "{bar}");
     }
 
     #[test]
@@ -2744,6 +2785,7 @@ mod theme_tests {
                         tiles: &[],
                         frame,
                         projects: None,
+                        activity: None,
                         colors,
                         t: &text,
                     },
@@ -2822,6 +2864,7 @@ mod theme_tests {
                         tiles: &[],
                         frame: None,
                         projects,
+                        activity: None,
                         colors,
                         t: &text,
                     },
@@ -2888,6 +2931,7 @@ mod theme_tests {
                     tiles: &[],
                     frame: None,
                     projects: None,
+                    activity: None,
                     colors,
                     t: &text,
                 },
@@ -3075,6 +3119,7 @@ mod theme_tests {
                         tiles: &[],
                         frame: None,
                         projects: None,
+                        activity: None,
                         colors,
                         t: &text,
                     },
@@ -3253,6 +3298,7 @@ mod theme_tests {
                             tiles: &[],
                             frame: None,
                             projects: None,
+                            activity: None,
                             colors,
                             t: &text,
                         },
@@ -3722,6 +3768,7 @@ mod layout_tests {
                     tiles: &tiles,
                     frame: None,
                     projects: None,
+                    activity: None,
                     colors: ColorMode::Mono,
                     t: &text,
                 },
@@ -3818,6 +3865,7 @@ mod layout_tests {
             frame: None,
             projects: None,
             panels: None,
+            activity: None,
             colors: ColorMode::default(),
             t,
         };

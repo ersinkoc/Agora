@@ -775,6 +775,14 @@ fn details(
             } else {
                 state_word(state_of(a), t)
             });
+            // ADR-0161: what it is doing now, under its state, while it works without a task.
+            if let Some(line) = crate::activity::shown(s, a) {
+                lines.push(crate::activity::words(
+                    line,
+                    usize::from(width).saturating_sub(10),
+                    t,
+                ));
+            }
             if !a.parent_agent_id.is_empty() {
                 lines.push(t(
                     key!("tui-started-by"),
@@ -1132,6 +1140,34 @@ mod tests {
         let mut grid = AlacrittyTerminal::new(Size { cols: 100, rows });
         grid.feed(f.as_bytes());
         (0..rows).map(|r| grid.line(r)).collect()
+    }
+
+    /// ADR-0161: the inspector says what a working agent without a task is doing now, under its state.
+    #[test]
+    fn the_inspector_says_what_a_working_agent_does_under_its_state() {
+        use agora_protocol::v1::{AgentActivity, ToolKind};
+        let mut s = snapshot();
+        assert!(crate::activity::apply(
+            &mut s,
+            AgentActivity {
+                agent_id: "mac2/agent-2".into(),
+                tool_kind: ToolKind::Execute as i32,
+                ..Default::default()
+            }
+        ));
+        let d = app_details(&s, "mac2/agent-2", 40, 20, &text);
+        assert_eq!(
+            &d.lines[2..4],
+            &[
+                "tui-state-working".to_string(),
+                "tui-activity-run-none".into()
+            ],
+            "{:#?}",
+            d.lines
+        );
+        s.agents[0].state = AgentState::Idle as i32;
+        let d = app_details(&s, "mac2/agent-2", 40, 20, &text);
+        assert!(!d.lines.iter().any(|l| l.starts_with("tui-activity-")));
     }
 
     #[test]

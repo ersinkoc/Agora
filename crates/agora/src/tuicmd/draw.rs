@@ -189,6 +189,10 @@ pub(super) fn draw_console(
         .as_ref()
         .map(agora_tui::machine_colour::project_rows)
         .unwrap_or_default();
+    // ADR-0161: what the active tab's agent is doing now, for the tab bar's title.
+    let activity = c.snapshot.as_ref().and_then(|s| {
+        agora_tui::activity::line_of(s, c.app.active_agent()?, usize::from(area.width) / 2, &text)
+    });
     let (app, colors) = (&c.app, c.colors);
     let drawn = c.window.draw(|f| {
         app.draw(
@@ -206,6 +210,7 @@ pub(super) fn draw_console(
                 tiles: &tile_screens,
                 frame,
                 projects: Some(&projects),
+                activity: activity.as_deref(),
                 colors,
                 t: &text,
             },

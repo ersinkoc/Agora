@@ -119,6 +119,7 @@ fn run(
                         tiles: &[],
                         frame: None,
                         projects: None,
+                        activity: None,
                         colors,
                         t: &text,
                     },

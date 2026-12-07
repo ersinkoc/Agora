@@ -344,6 +344,13 @@ pub fn render(
                 visible(shown_kind(a)),
                 visible(&a.node_id),
             ));
+            // ADR-0161: what a working agent without a task is doing now, on a second line under its state.
+            if let Some(line) = crate::activity::shown(s, a) {
+                out.push(format!(
+                    "  {indent}  {dim}{}{reset}",
+                    crate::activity::words(line, 60, t)
+                ));
+            }
         }
     }
     out.push(String::new());
@@ -1334,6 +1341,46 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    /// ADR-0161: a working agent without a task says what it is doing on a second line under its row; an agent that needs you does
+    /// not (its request says what it asks).
+    #[test]
+    fn the_list_says_what_a_working_agent_does_on_a_second_line() {
+        use agora_protocol::v1::{AgentActivity, ToolKind};
+        let mut s = snapshot();
+        let edit = |agent: &str| AgentActivity {
+            agent_id: agent.into(),
+            tool_kind: ToolKind::Edit as i32,
+            path: "src/main.rs".into(),
+            ..Default::default()
+        };
+        assert!(crate::activity::apply(&mut s, edit("vps/agent-2")));
+        assert!(crate::activity::apply(&mut s, edit("laptop/agent-1")));
+        // vps is offline: what its agent last did is not known now.
+        let lines = render(&s, false, true, "", "", 0, 0, &t);
+        assert!(
+            !lines.iter().any(|l| l.contains("tui-activity-")),
+            "{lines:#?}"
+        );
+        for n in &mut s.nodes {
+            n.online = true;
+        }
+        let lines = render(&s, false, true, "", "", 0, 0, &t);
+        let row = lines
+            .iter()
+            .position(|l| l.contains("agent-2") && l.contains("tui-state-working"))
+            .expect("agent-2's row");
+        assert_eq!(
+            lines[row + 1].trim(),
+            "tui-activity-edit[path=src/main.rs]",
+            "{lines:#?}"
+        );
+        assert_eq!(
+            lines.iter().filter(|l| l.contains("tui-activity-")).count(),
+            1,
+            "{lines:#?}"
+        );
     }
 
     #[test]
