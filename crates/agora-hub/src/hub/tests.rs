@@ -936,6 +936,22 @@ mod hub_tests {
         );
         hub.end_expired_grants(expires - 1);
         assert_eq!(statements(&hub).len(), 2, "not yet");
+        // t-3669 (agora-ac's N1 on S7a): while the store refuses the end, the board is put back and the hub says so once, not at
+        // every 5 s sweep; a stored end ends the run of refusals.
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other
+            .execute_batch("CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'full'); END;")
+            .unwrap();
+        for at in expires..expires + 3 {
+            hub.end_expired_grants(at);
+        }
+        assert_eq!(
+            hub.boards.team("p").grant().map(|g| g.version),
+            Some(2),
+            "put back while not stored"
+        );
+        assert_eq!(hub.lock().grant_end_logs, 1, "said once");
+        other.execute_batch("DROP TRIGGER no_events;").unwrap();
         hub.end_expired_grants(expires);
         let team = hub.boards.team("p");
         assert_eq!((team.version(), team.grant()), (3, None));
@@ -953,6 +969,47 @@ mod hub_tests {
         assert!(hub.view().0.teams[&(String::new(), "p".to_string())]
             .grant
             .is_none());
+        // What the hub said is keyed on the grant, not the project: a grant given over one whose end was never stored (the owner's
+        // command stores it, not the sweep) is said again when the store refuses its end too.
+        let refuse = || {
+            other
+                .execute_batch("CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'full'); END;")
+                .unwrap()
+        };
+        let take = || other.execute_batch("DROP TRIGGER no_events;").unwrap();
+        let later = expires + agora_protocol::team_grant::DEFAULT_GRANT_MS;
+        hub.shared_team_command(
+            &grant_set("p", 3, give(signed(4, 2, expires, later))),
+            "owner",
+            expires + 2,
+        )
+        .unwrap()
+        .unwrap();
+        refuse();
+        for at in later..later + 3 {
+            hub.end_expired_grants(at);
+        }
+        assert_eq!(hub.lock().grant_end_logs, 2, "said once, for grant 4");
+        take();
+        let last = later + agora_protocol::team_grant::DEFAULT_GRANT_MS;
+        hub.shared_team_command(
+            &grant_set("p", 4, give(signed(5, 2, later, last))),
+            "owner",
+            later + 3,
+        )
+        .unwrap()
+        .unwrap();
+        refuse();
+        for at in last..last + 3 {
+            hub.end_expired_grants(at);
+        }
+        assert_eq!(
+            hub.boards.team("p").grant().map(|g| g.version),
+            Some(5),
+            "put back while not stored"
+        );
+        assert_eq!(hub.lock().grant_end_logs, 3, "said once more, for grant 5");
+        take();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -163,6 +163,12 @@ pub struct Subscription {
 }
 
 struct Inner {
+    /// Test only: how many times the grant sweep said a team's end was not stored (t-3669).
+    #[cfg(test)]
+    grant_end_logs: u32,
+    /// t-3669: each project whose expired grant's end the store refused since the hub last stored one, with that grant's team
+    /// version, so the grant sweep says so once per grant, not every 5 s. Memory only, at most one entry per loaded board.
+    grant_end_unstored: std::collections::BTreeMap<String, u64>,
     view: View,
     // Snapshot views never hold history rows. TaskRead reads this projection under the hub lock.
     task_history: task_history::History,
@@ -602,6 +608,9 @@ impl Hub {
             legacy_refresh: Mutex::new(None),
             release_fetches: Arc::default(),
             inner: Mutex::new(Inner {
+                #[cfg(test)]
+                grant_end_logs: 0,
+                grant_end_unstored: std::collections::BTreeMap::new(),
                 view,
                 task_history,
                 pos,

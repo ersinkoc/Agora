@@ -482,6 +482,11 @@ impl Hub {
                 continue;
             }
             let checkpoint = self.boards.checkpoint(&project);
+            let grant_version = self
+                .boards
+                .team(&project)
+                .grant()
+                .map_or(0, |grant| grant.version);
             let Ok((before, after, applied)) = self
                 .boards
                 .change_team(&project, |team| grant_expired(team, now_ms).ok_or(()))
@@ -498,11 +503,22 @@ impl Hub {
                 now_ms,
             ) {
                 self.boards.restore(&project, checkpoint);
-                crate::log_line!(
-                    "team: shared board {project} not stored after its grant expired: {e:?}"
-                );
+                // Said once per grant until its end is stored, not at every sweep while the store refuses (agora-ac's N1 on S7a):
+                // a later grant of the project that the store also refuses to end is said again.
+                if g.grant_end_unstored.insert(project.clone(), grant_version)
+                    != Some(grant_version)
+                {
+                    #[cfg(test)]
+                    {
+                        g.grant_end_logs += 1;
+                    }
+                    crate::log_line!(
+                        "team: shared board {project} not stored after its grant expired: {e:?}"
+                    );
+                }
                 continue;
             }
+            g.grant_end_unstored.remove(&project);
             self.tell_team_changed(&g, &applied.changed);
             self.carry_team_statement(&g, &project, None);
         }

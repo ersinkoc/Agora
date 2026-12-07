@@ -33,10 +33,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `task.checkpoint_fetch = on` a branch the target's checkout lacked is fetched into `refs/agora/checkpoint/<task id in hex>/branch`
   only, so the target cannot check it out by the branch's name. Add a fixed line to `checkpoint_note` (outside the untrusted block:
   the ref is derived from the task id, not the holder's text), only when this look's fetch wrote the ref.
-- **A shared board's expired grant whose end cannot be stored is logged every 5 s** (t-2128 S7a, agora-ac's N1, 2026-12-06):
-  `Hub::end_expired_grants` puts the board back and logs "not stored after its grant expired" at each sweep while the store refuses,
-  with no bound. Say it once per project until a store succeeds, or back off. The hub still refuses a leader action under that grant
-  at use (S7c), and every machine checks its expiry itself.
 - **A machine refuses a shared team's statements after the hub lost versions** (t-2128 S7b, 2026-12-06): a node keeps the highest
   team version of a shared project in `hub-teams.json` and refuses a lower statement (`team.grant_refused` `reason` `version`), so a
   hub restored from an older store, or a takeover that lost the last changes, gets refusals until a change moves its version past the
