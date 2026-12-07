@@ -394,6 +394,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   checkout under the home folder was not run to compare. Suspected: the test's worktree grant covers a folder that also holds the
   node's protected paths when everything sits under one `/tmp` tree; not verified. Find which grant contains which protected path (the
   refusal names the grant, not the path), then either say so in the test's failure or make the refusal name the path.
+- **The typing OK bar (t-3728, slices 1–3 on main by 86fa9dfbb).** Leftovers:
+  - **No keyboard path to Allow.** The bar's choices and Allow keep the keyboard in the terminal (a press is a mouse press), so a
+    keyboard-only user cannot reach them from the terminal. Add a key (or a focusable bar on a chord) that does not take keys meant
+    for the program.
+  - **The grant chip does not re-read after a reconnect or a node restart.** It re-reads only after Allow, End and a new hold (a read
+    is kept 15 s). Slice 4 adds this together with asking ahead and Extend.
+  - **A member's window still reads grants for an agent's helper list.** Clicking an agent row sends `grantList`
+    (`appViewerGates.test.tsx`, "a helper's grants are not listed to be revoked"), which the hub refuses to a member and writes down
+    (ADR-0106). Make that read owner-only too, as the typing chip's is.
+  - The node types a terminal's keys in order, but the window may get the answers out of order (a, c, b). This is benign: the hold
+    sends everything at once after the OK, and `scripts/e2e-terminal-typing-grant.mjs` checks the order the program read.
 
 ## Windows (**win**)
 
