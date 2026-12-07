@@ -36,7 +36,10 @@ import { forgetReasonKey } from '../net/forget';
 import { Resizer } from './Resizer';
 import type { StartChoice } from './StartApproval';
 import type { HelperGrant } from './HelperGrants';
-import { type Action, PRESETS, findPane, reduce, tabsOf, visiblePanes, workspaceOf } from '../layout/engine';
+import { type Action, PRESETS, closeTargets, findPane, reduce, tabsOf, visiblePanes, workspaceOf } from '../layout/engine';
+import { hasClosed, rememberClosed, subscribeClosed, takeClosed } from '../layout/closed';
+import { AgentMenuContext, type AgentMenuActions } from './agentMenu';
+import { machinesHash } from '../net/paletteExtras';
 import { useCommands } from '../keys/registry';
 import { shownKey, useKeymap } from '../keys/view';
 import { loadWorkspace, saveWorkspace } from '../layout/store';
@@ -145,11 +148,15 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const ws = stored.ws;
   // Every layout change goes through the reducer. One the user makes (not focusing or switching tabs) marks the window as
   // arranged by them: agents stop opening on their own.
-  const dispatch = useCallback((a: Action, byUser = true) => setStored((cur) => {
+  // The panes a close takes are noted first, for Reopen closed tab (t-3729), from the workspace as it is now (never inside the updater,
+  // which React may run twice).
+  const wsNow = useRef(ws);
+  wsNow.current = ws;
+  const dispatch = useCallback((a: Action, byUser = true) => { rememberClosed(wsNow.current, a); setStored((cur) => {
     const next = reduce(cur.ws, a);
     const touched = cur.touched || (byUser && next !== cur.ws && a.type !== 'focus' && a.type !== 'activate');
     return next === cur.ws && touched === cur.touched ? cur : { ws: next, touched };
-  }), []);
+  }); }, []);
   useEffect(() => { saveWorkspace(stored, undefined, 200); }, [stored]);
   // A panel asked for from outside the window (the command palette, This device), also one asked for just before it opened.
   useEffect(() => {
@@ -301,6 +308,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // gives them some in Settings > Keyboard.
   const tabTargets = (!narrow && !ws.zoom ? tabsOf(ws.layout, ws.focus) : undefined) ?? (narrow ? panesOf(ws.layout.root) : visiblePanes(ws, narrow));
   const paneCount = panesOf(ws.layout.root).length;
+  const closedWaiting = useSyncExternalStore(subscribeClosed, hasClosed, () => false);
   const soundsOn = useSoundPrefs().on && canPlaySounds();
   useCommands({
     'window.agents': { run: () => setShowAgents((v) => !v) },
@@ -313,6 +321,16 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     'layout.split-right': { run: () => { if (ws.focus) dispatch({ type: 'split', pane: ws.focus, direction: 'row' }); }, available: !!ws.focus && !narrow },
     'layout.split-down': { run: () => { if (ws.focus) dispatch({ type: 'split', pane: ws.focus, direction: 'column' }); }, available: !!ws.focus && !narrow },
     'layout.close-pane': { run: () => { if (ws.focus) dispatch({ type: 'close', pane: ws.focus }); }, available: !!ws.focus },
+    // t-3729: closing many at once, from the tab in focus; closing only closes the views, the agents keep running.
+    ...Object.fromEntries((['others', 'after', 'group'] as const).map((which) => {
+      const ids = ws.focus && !narrow && tabsOf(ws.layout, ws.focus) ? closeTargets(ws.layout, ws.focus, which) : [];
+      return [`tabs.close-${which}`, { run: () => dispatch({ type: 'close-many', panes: ids, ...(which === 'group' ? {} : { keep: ws.focus }) }), available: ids.length > 0 }];
+    })),
+    'layout.close-all': { run: () => { if (ws.focus) dispatch({ type: 'close-many', panes: closeTargets(ws.layout, ws.focus, 'all') }); }, available: !!ws.focus && panesOf(ws.layout.root).some((p) => p.panel !== 'empty') },
+    'layout.reopen': { run: () => { const c = takeClosed((id) => fleet.some((x) => x.id === id && !x.closed)); if (c) dispatch({ type: 'reopen', pane: c }); }, available: closedWaiting },
+    'layout.move-out': { run: () => { if (ws.focus) dispatch({ type: 'detach', pane: ws.focus }); }, available: !narrow && (tabsOf(ws.layout, ws.focus)?.length ?? 0) > 1 },
+    'agent.copy-name': { run: () => { if (current) void navigator.clipboard?.writeText(current.name).catch(() => undefined); }, available: !!current,
+      label: current ? t('agent-copy-name-of', { name: current.name }) : undefined },
     'layout.reset': { run: () => resetLayout() },
     // The focused pane's agent's sounds, muted or not, while sounds are on (the agent's menu has the same choice).
     'agent.mute-sounds': { run: () => { if (current) soundPrefs.setMuted(current.id, !soundPrefs.isMuted(current.id)); }, available: soundsOn && !!current && !current.closed,
@@ -439,9 +457,31 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     } : undefined,
   } : {};
 
+  // t-3729: what an agent's right-click menu can do here (its row, its tile on Home, its pane's header). One object for the whole visit
+  // that calls through to this render's actions, so a tile drawn earlier (Home's tiles are memoized) never acts on an old layout.
+  const agentMenuNow: AgentMenuActions = {
+    // Shown, never closed (selecting the agent in focus closes it; the menu's Open does not).
+    open: (id) => { if (!find(id)) return; setSelection(id); if (!allPanes.some((p) => followOf(p) === 'selection')) dispatch({ type: 'open', agent: id }); },
+    openInNewPane: (id) => { if (ws.focus && !narrow) dispatch({ type: 'split', pane: ws.focus, direction: 'row', panel: 'agent', bind: { agent: id } }); else dispatch({ type: 'open', agent: id }); },
+    ...(resume ? { restart: resume } : {}),
+    showBoard: () => dispatch({ type: 'show', panel: 'tasks' }),
+    showMachine: (a) => { if (a.machineId) location.hash = machinesHash(a.machineId); },
+  };
+  const agentMenuRef = useRef(agentMenuNow);
+  agentMenuRef.current = agentMenuNow;
+  const canRestart = !!resume;
+  const agentMenu = useMemo((): AgentMenuActions => ({
+    open: (id) => agentMenuRef.current.open?.(id),
+    openInNewPane: (id) => agentMenuRef.current.openInNewPane?.(id),
+    ...(canRestart ? { restart: (a, action) => agentMenuRef.current.restart?.(a, action) } : {}),
+    showBoard: () => agentMenuRef.current.showBoard?.(),
+    showMachine: (a) => agentMenuRef.current.showMachine?.(a),
+  }), [canRestart]);
+
   return (
     <BoardTaskNavigation.Provider value={taskNavigation}>
     <Arrangement.Provider value={arrangement}>
+    <AgentMenuContext.Provider value={agentMenu}>
     <div className="ide">
       <header className="ide-bar min-h-10 flex-wrap border-b py-1 sm:h-10 sm:flex-nowrap sm:py-0">
         <span aria-hidden className="grid size-6 flex-none place-items-center rounded-xs bg-accent text-xs font-bold text-on-accent">A</span>
@@ -498,6 +538,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       {removing && workspaces && <WorkspaceCleanup machine={{ id: removing.machineId ?? '', name: removing.machine }} actions={workspaces} only={{ branch: removing.worktree?.branch ?? '', folder: removing.worktree?.path ?? '' }} onClose={() => setRemoving(undefined)} />}
       {reviewing && loadDiff && find(reviewing) && <DiffDialog agent={find(reviewing) as AgentTileModel} load={loadDiff} read={filesOf?.(find(reviewing) as AgentTileModel)?.read} onClose={() => setReviewing(undefined)} />}
     </div>
+    </AgentMenuContext.Provider>
     </Arrangement.Provider>
     </BoardTaskNavigation.Provider>
   );

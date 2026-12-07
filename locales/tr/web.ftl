@@ -629,6 +629,13 @@ changes-show-all = { $count ->
    *[other] { $count } satırın tümünü göster
 }
 console-files = Dosyalar
+# t-3729: a file's right-click menu in Files and Changes.
+files-menu = Dosya: { $path }
+files-menu-open = Aç
+files-menu-open-folder = Klasörü aç veya kapat
+files-menu-open-diff = Farkı aç
+files-menu-reveal = Ağaçta göster
+files-menu-copy-path = Yolu kopyala
 files-title = { $name } dosyaları
 files-tree = Klasörler ve dosyalar
 files-pick = Okumak için soldan bir dosya seçin.
@@ -1371,6 +1378,17 @@ layout-reset = Yerleşimi sıfırla
 layout-split-right = Sağa böl
 layout-split-down = Aşağı böl
 layout-close-pane = Bölmeyi kapat
+# t-3729: a tab's right-click menu and the palette. Closing only closes the view: the agents keep running.
+layout-close-tab = Sekmeyi kapat
+layout-close-others = Diğer sekmeleri kapat
+layout-close-after = Sağdaki sekmeleri kapat
+layout-close-group = Buradaki tüm sekmeleri kapat
+layout-close-all = Tümünü kapat
+layout-close-keeps-running = ajanlar çalışmaya devam eder
+layout-reopen = Kapatılan sekmeyi yeniden aç
+layout-tab-menu = Sekme seçenekleri: { $name }
+agent-copy-name = Ajanın adını kopyala
+agent-copy-name-of = { $name } adını kopyala
 layout-pane-menu = Bölme seçenekleri: { $name }
 layout-move-to = Taşı…
 layout-swap-with = Yer değiştir…
@@ -2533,6 +2551,10 @@ empty-messages-hint = Ajanlar birbirine yazdığında burada izleyebilirsiniz.
 # Ekip sohbeti (sağ panel): "codex · teal  alıcı: claude · plum  2 dk. önce", metin iki satırda kesilir; satır tüm metni açar.
 team-chat-to = alıcı: { $name }
 team-chat-show-all = Tümünü göster
+# t-3729: a Team chat message's right-click menu.
+team-chat-menu = { $name } mesajı
+team-chat-copy-text = Metni kopyala
+team-chat-show-sender = { $name } ajanını göster
 team-chat-close = Kapat
 team-chat-notice-accepted = görev kabul edildi
 team-chat-notice-yours = Verdiğiniz bir görev
@@ -2745,6 +2767,12 @@ agent-actions = { $name } için işlemler
 # Naming an agent in the agent list (net/agentNames.ts): the pencil on a row, or F2. The name is kept in this browser only.
 agent-rename = { $name } adını değiştir
 agent-rename-short = Adını değiştir
+# t-3729: an agent's right-click menu (its row, its tile on Home, its pane's header).
+agent-menu-open = Aç
+agent-menu-open-new-pane = Yeni bölmede aç
+agent-menu-asks-first = önce sorar
+agent-menu-show-board = Panoda göster
+agent-menu-show-machine = Makineyi göster: { $machine }
 agent-rename-field = { $name } için ad
 agent-rename-hint = Enter adı kaydeder, Esc vazgeçer. Otomatik ad için boş bırakın. Yalnızca bu tarayıcıda görünür.
 palette-close-agent = Ajanı kapat: { $name }
@@ -3742,6 +3770,10 @@ board-task-add = Görev ekle
 board-task-edit = Görevi düzenle
 board-task-save = Değişiklikleri kaydet
 board-task-details = Ayrıntılar
+# t-3729: a board card's right-click menu.
+board-menu = Görev: { $title }
+board-menu-open-agent = Ajanını aç
+board-menu-copy-id = Görev kimliğini kopyala
 board-task-details-for = { $title } görevinin ayrıntıları
 board-task-field-title = Başlık
 board-task-field-detail = Açıklama

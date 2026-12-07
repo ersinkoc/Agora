@@ -18,6 +18,7 @@ import { FinishedMark, useFinishedUnseen } from './FinishedMark';
 import { AgentNumber } from './AgentNumber';
 import type { AgentNumberLabel } from '../net/agentNumber';
 import { visible } from '../net/hidden';
+import { useAgentMenu } from './agentMenu';
 
 // What the fleet console adds to a tile: where it is drawn (the group already names the machine or the project, so the tile names the
 // other one), what the agent asks for, and the time. Without it the tile is the plain one of the gallery.
@@ -62,13 +63,14 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
   // The same word as the pill, so the tile's name holds what it shows, and the finished mark's words while it has one.
   const stateWord = failed ? t('fleet-failed') : shownState(agent).word ?? t(`state-${agent.state}`);
   const unseen = useFinishedUnseen(agent.id);
+  const menu = useAgentMenu('row')(agent);
   const said = unseen ? `${stateWord}, ${t('finished-unseen')}` : stateWord;
   if (!context) {
     return (
       <button
         type="button"
         className={`tile tile--${failed ? 'failed' : agent.state}`}
-        onClick={() => onOpen?.(agent.id)}
+        onClick={() => onOpen?.(agent.id)} {...menu}
         aria-label={`${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}`}
       >
         <Head agent={agent} failed={failed} />
@@ -99,7 +101,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
     <button
       type="button"
       className={`tile tile--compact tile--${failed ? 'failed' : agent.state}${agent.closed ? ' tile--closed' : ''}`}
-      onClick={() => onOpen?.(agent.id)}
+      onClick={() => onOpen?.(agent.id)} {...menu}
       aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}` })}
     >
       <Head agent={agent} failed={failed} number={context.number} />

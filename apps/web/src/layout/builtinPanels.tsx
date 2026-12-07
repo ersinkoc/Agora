@@ -15,6 +15,7 @@ import { RunsInsideChip } from '../components/RunsInside';
 import { ModelChip, SharedChip } from '../components/ModelChip';
 import { ApprovalBanners } from '../components/ApprovalBanner';
 import { CloseAgentContext, CloseAgentMenu, CloseConfirm } from '../components/CloseAgent';
+import { AgentMenuArea } from '../components/agentMenu';
 import { LastReplyContext } from '../components/LastReply';
 import { ChatActionsContext } from '../components/chatActions';
 import { GiveContext } from '../components/GiveTask';
@@ -96,7 +97,8 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
       {/* Redesign PR 7: in a narrow pane the machine and the branch leave this row (they stay in its tooltip) so the folder is read whole,
           not three single letters, and the tools wrap inside the pane instead of running into the next one (app.css `.agent-body`). */}
       <div className="flex min-h-9 flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-surface-1 px-3 py-1">
-        <div className="flex min-w-0 flex-1 basis-56 items-center gap-1.5 text-xs text-muted" title={`${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}`}>
+        {/* t-3729: a right click on where the agent works opens the agent's menu. */}
+        <AgentMenuArea agent={a} where="pane" className="flex min-w-0 flex-1 basis-56 items-center gap-1.5 text-xs text-muted" title={`${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}`}>
           <span className="flex min-w-0 items-center gap-1.5" data-crumb="machine"><Icon name="machine" className="size-3.5 flex-none" /><span className="truncate">{visible(a.machine)}</span>
           <Icon name="chevron" className="size-3 flex-none rtl:rotate-180" /></span><CrumbFolder fleet={fleet} projectId={a.projectId} /><span className="min-w-[4ch] truncate">{visible(a.project || a.workspace)}</span>
           {a.branch && <span className="flex min-w-0 items-center gap-1.5" data-crumb="branch"><Icon name="branch" className="ms-1 size-3.5 flex-none" /><span className="truncate font-mono">{visible(a.branch)}</span></span>}
@@ -113,7 +115,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
             { key: 'unread', node: <UnreadChip agent={a} onOpen={showMessages ? () => showMessages(a.id) : undefined} /> },
             { key: 'account', node: <AccountChip agent={a} /> },
           ]} />
-        </div>
+        </AgentMenuArea>
         <div className="flex max-w-full flex-wrap items-center gap-1">
           {(a.filesChanged ?? 0) > 0 && (loadDiff
             ? <button type="button" className="ide-chip hover:text-ink" onClick={() => openTool('changes', a.id)} title={t('pane-open-changes')}>{t('changes-files', { count: a.filesChanged ?? 0 })}</button>

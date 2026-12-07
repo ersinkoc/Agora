@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { CloseConfirm } from './CloseAgent';
 import { shownKey, useKeymap } from '../keys/view';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
@@ -421,7 +422,8 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
             {by === 'project' && spread.get(g.key) && <ProjectHint spread={spread.get(g.key) as ProjectSpread} />}
             {g.agents.length === 0 ? (g.online ? <p className="muted m-0">{t('fleet-no-agents-here')}</p> : null) : (
               <div className="fleet-grid">
-                {g.agents.map((a) => <AgentTile key={a.id} agent={a} onOpen={onOpen} context={{ group: by, ask: asks.get(a.id), now, number: numbers.get(a.id), same: by !== 'project' && a.projectId && sharedAcross(spread.get(a.projectId)) ? spread.get(a.projectId) : undefined }} />)}
+                {/* t-3729: a tile's right-click menu may ask to close its agent; the confirm is drawn here (one per ask, CloseAgent.tsx). */}
+                {g.agents.map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: by, ask: asks.get(a.id), now, number: numbers.get(a.id), same: by !== 'project' && a.projectId && sharedAcross(spread.get(a.projectId)) ? spread.get(a.projectId) : undefined }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
               </div>
             )}
           </section>

@@ -6,6 +6,7 @@ import { decodeText, formatSize, joinPath, readFailure, type FileItem, type Work
 import { markRanges } from '../net/highlight';
 import { useHighlightedFile } from '../highlight/useHighlight';
 import { StatusBadge } from './ChangesView';
+import { pathMenu } from './pathMenu';
 import { Icon } from './Icon';
 import { Resizer } from './Resizer';
 import { codeLines, visible } from '../net/hidden';
@@ -320,7 +321,8 @@ export function FilesView({ files, load, changed, compact = false }: {
                   <button key={path} type="button" role="treeitem" aria-level={1} data-path={path} aria-selected={path === active} aria-current={path === active} disabled={gone}
                     aria-disabled={secret || undefined} aria-label={secret ? t('files-secret-row', { name: visible(path) }) : undefined}
                     className="ide-row font-mono text-xs disabled:opacity-60" title={gone ? t('files-deleted') : secret ? t('files-secret') : visible(path)}
-                    onClick={() => { if (!gone) { openFile(path, size < 0 ? 0 : size); if (!secret) reveal(path); } }}>
+                    onClick={() => { if (!gone) { openFile(path, size < 0 ? 0 : size); if (!secret) reveal(path); } }}
+                    {...pathMenu(path, gone ? {} : { open: () => openFile(path, size < 0 ? 0 : size), ...(secret ? {} : { reveal: () => reveal(path) }) })}>
                     <Icon name={secret ? 'lock' : 'files'} className="size-3.5 flex-none text-muted" />
                     <span className={`min-w-0 flex-1 truncate text-start ${gone ? 'line-through' : ''}`} dir="ltr">{visible(path)}</span>
                     {st && <StatusBadge status={st} />}
@@ -434,7 +436,8 @@ export function TreeLevel({ dir, depth, listings, open, list, toggle, pick, acti
             <button type="button" role="treeitem" aria-level={depth + 1} data-path={path} aria-expanded={f.isDir ? isOpen : undefined} aria-selected={path === active} aria-current={path === active}
               aria-disabled={secret || undefined} aria-label={secret ? t('files-secret-row', { name: visible(f.name) }) : undefined}
               className="ide-row gap-1.5 py-0.5 font-mono text-xs" style={pad} title={secret ? t('files-secret') : visible(path)}
-              onClick={() => (f.isDir ? toggle(path) : pick(path, f.size))}>
+              onClick={() => (f.isDir ? toggle(path) : pick(path, f.size))}
+              {...pathMenu(path, { open: () => (f.isDir ? toggle(path) : pick(path, f.size)), ...(f.isDir ? { openLabel: 'files-menu-open-folder' as const } : {}) })}>
               <span className="w-3 flex-none text-muted">{f.isDir && <Icon name="chevron" className={`size-3 transition-transform duration-150 ${isOpen ? 'rotate-90' : 'rtl:rotate-180'}`} />}</span>
               <Icon name={f.isDir ? 'folder' : secret ? 'lock' : 'files'} className={`size-3.5 flex-none ${f.isDir ? 'text-muted' : 'text-muted/70'}`} />
               <span className={`min-w-0 flex-1 truncate text-start ${st ? 'text-ink' : ''}`} dir="ltr">{visible(f.name)}</span>

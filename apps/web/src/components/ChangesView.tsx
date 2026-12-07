@@ -10,6 +10,7 @@ import {
 } from '../net/diff';
 import { Rounds } from '../net/rounds';
 import { Icon } from './Icon';
+import { pathMenu } from './pathMenu';
 import { Resizer } from './Resizer';
 import { SegmentedControl } from './kit';
 
@@ -252,7 +253,7 @@ export function ChangesView({ load, read, changed }: {
                 )}
                 {!closed && g.files.map((f) => (
                   <div key={f.path} id={optionId(f.path)} role="option" aria-selected={f.path === selected} aria-current={f.path === selected}
-                    onClick={() => select(f.path)} title={visibleText(f.oldPath ? `${f.oldPath} → ${f.path}` : f.path)}
+                    onClick={() => select(f.path)} {...pathMenu(f.path, { open: () => select(f.path), openLabel: 'files-menu-open-diff' })} title={visibleText(f.oldPath ? `${f.oldPath} → ${f.path}` : f.path)}
                     className={`ide-row cursor-pointer ${g.folder !== '' ? 'ps-7' : ''}`}>
                     <StatusBadge status={f.status} />
                     <span className={`min-w-0 flex-1 truncate font-mono text-xs ${f.status === 'deleted' ? 'text-muted line-through' : ''}`} dir="ltr">{visibleText(baseName(f.path))}</span>

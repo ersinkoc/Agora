@@ -10,6 +10,7 @@ import { MachineUpdate } from './MachineUpdate';
 import { localNetworkHint, offerFor, updatable, updateErrorKey, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { t } from '../i18n';
 import { Menu, type MenuItem } from '../layout/Menu';
+import { contextMenu } from '../layout/ContextMenu';
 import { endedWithError, machineKey, type AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { bytesLabel, diskAlerts, isOld, type MachineModel } from '../net/view';
@@ -196,7 +197,23 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
   const nameId = `machine-${m.id}-name`;
   // The meter is this machine's share of the memory Agora uses on all the machines listed: the one total the window knows.
   const percent = share === undefined ? 0 : Math.max(1, Math.round(share * 100));
-  return <article id={`machine-${m.id}`} tabIndex={-1} aria-labelledby={nameId} aria-current={focused ? 'true' : undefined}
+  // The card's ⋯ menu; its right-click menu (t-3729) adds the card's own buttons before it.
+  const more: MenuItem[] = [
+    { label: t('machine-copy-id'), run: () => { void navigator.clipboard?.writeText(m.id).catch(() => {}); } },
+    { label: t('machine-agent-settings'), run: () => { window.location.hash = '#/device/agents'; } },
+    ...(onCleanUp ? [{ label: t('machine-clean-up'), run: onCleanUp }] : []),
+    ...(onUpdate && updateTo ? [{ label: t('machine-update-menu', { version: updateTo }), run: onUpdate }] : []),
+    ...takeOverMenu,
+  ];
+  const menu = contextMenu(t('machine-more', { name: visible(m.name) }), () => {
+    const own: MenuItem[] = m.online ? [
+      ...(onStart ? [{ label: t('machine-start-here'), run: () => onStart(m.id) }] : []),
+      ...(onNewTerminal ? [{ label: t('machine-new-terminal'), run: () => onNewTerminal(m.id) }] : []),
+    ] : [];
+    const rest = m.online ? more : more.slice(0, 1);
+    return [...own, ...rest.map((x, i) => (i === 0 && own.length > 0 ? { ...x, divider: true } : x))];
+  });
+  return <article id={`machine-${m.id}`} tabIndex={-1} aria-labelledby={nameId} aria-current={focused ? 'true' : undefined} {...menu}
     className={`kit-card machine-card${m.online ? '' : ' machine-card--away'}${focused ? ' ring-2 ring-accent' : ''}`}>
     <div className="machine-card__head">
       <OsTile os={m.os} />
@@ -230,13 +247,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
           {onStart && <Button size="sm" onClick={() => onStart(m.id)}><Icon name="plus" className="size-3.5" />{t('machine-start-here')}</Button>}
           {onNewTerminal && <Button size="sm" variant="ghost" onClick={() => onNewTerminal(m.id)}><Icon name="terminal" className="size-3.5" />{t('machine-new-terminal')}</Button>}
         </div>
-        <Menu label={t('machine-more', { name: visible(m.name) })} items={[
-          { label: t('machine-copy-id'), run: () => { void navigator.clipboard?.writeText(m.id).catch(() => {}); } },
-          { label: t('machine-agent-settings'), run: () => { window.location.hash = '#/device/agents'; } },
-          ...(onCleanUp ? [{ label: t('machine-clean-up'), run: onCleanUp }] : []),
-          ...(onUpdate && updateTo ? [{ label: t('machine-update-menu', { version: updateTo }), run: onUpdate }] : []),
-          ...takeOverMenu,
-        ]}><Icon name="more" /></Menu>
+        <Menu label={t('machine-more', { name: visible(m.name) })} items={more}><Icon name="more" /></Menu>
       </div>
     </> : <>
       {m.machine && <MachineGauges figures={m.machine} online={false} now={now} />}

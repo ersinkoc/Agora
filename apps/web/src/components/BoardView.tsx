@@ -1,12 +1,12 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { COLUMN_PAGE, OWNER_MAX, STATUS_COLUMN, plain, type ColumnId } from './boardColumns';
 import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, boardLabels, choreTasks, filterChoices, filtering, lanesOf, roleChoices, unfiltered, withRoles, type BoardCard, type BoardGroup, type BoardIdentity, type BoardQuery, type Lane } from './boardChores';
 import { belowAnotherDialog } from './dialogStack';
 import { GiveButton, useCanGive } from './GiveTask';
-import { giveTaskOf, offersLocalGive } from '../net/give';
+import { giveAsk, giveTaskOf, offersLocalGive } from '../net/give';
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar, Button, EmptyState, SegmentedControl, StatusPill, Tag, type Tone } from './kit';
 import { TaskAnchor, TaskContextButton } from './TaskAnchor';
@@ -25,12 +25,16 @@ import { PRIORITIES, priorityKey } from '../net/boardEdit';
 import { BoardEditContext, BoardTaskDialog, taskIsStale } from './BoardTaskDetails';
 import { BoardRecoverNotice, asksRecovery } from './BoardRecover';
 import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
+import { contextMenu, mergeHandlers } from '../layout/ContextMenu';
+import type { MenuItem } from '../layout/Menu';
+import { AgentMenuContext } from './agentMenu';
 
 // Each column's mark and hue (the kit's tones): Backlog is a neutral fact, Doing is working blue, Done is finished green. The word and the
 // count say the same, so the colour is never the only sign.
 const COLUMN_LOOK: Record<ColumnId, { tone: Tone; icon: IconName }> = { backlog: { tone: 'plain', icon: 'stack' }, doing: { tone: 'working', icon: 'play' }, review: { tone: 'plain', icon: 'files' }, done: { tone: 'finished', icon: 'check' } };
 
 const CONTEXT_ACTIONS: readonly TaskContextAction[] = ['conversation', 'files', 'history'];
+const CONTEXT_LABEL = { conversation: 'chat-log', files: 'console-files', history: 'console-history' } as const;
 
 function OwnerActions({ task, projectId, onNavigate }: { task: BoardTaskModel; projectId: string; onNavigate?: () => void }) {
   const actions = useContext(BoardTaskNavigation);
@@ -106,15 +110,29 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
   stale?: boolean;
 }) {
   const actions = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLLIElement>(null);
   const actionsId = useId();
   const title = visible(task.title).trim() || t('board-task-untitled');
+  // t-3729: the card's right-click menu: what its buttons do, its agent's view, and its id to copy. Each is also on the card or in the
+  // details; moving a card between columns is the agents' and the review's (no menu item can do it).
+  const navigate = useContext(BoardTaskNavigation);
+  const agentMenu = useContext(AgentMenuContext);
+  const context = task.context;
+  const menuItems = (): MenuItem[] => [
+    ...(onDetails ? [{ label: t('board-task-details'), run: () => onDetails(card.current as HTMLElement) }] : []),
+    ...(agentMenu.open && context?.agentId && context.online && !task.ownerHidden ? [{ label: t('board-menu-open-agent'), run: () => agentMenu.open?.(context.agentId as string) }] : []),
+    ...(context && !context.anchor ? CONTEXT_ACTIONS.filter(action => navigate[action] && canOpenTaskContext(context, action)).map(action => ({
+      label: t(CONTEXT_LABEL[action]), run: () => { if (navigate[action]?.({ projectId, taskId: task.id, agentId: context.agentId })) onNavigate?.(); } })) : []),
+    ...(give ? [{ label: t('give-action'), divider: true, run: () => giveAsk.ask(giveTaskOf(give, task)) }] : []),
+    ...(task.taskId ? [{ label: t('board-menu-copy-id'), divider: !give, hint: task.taskId, run: () => { void navigator.clipboard?.writeText(task.taskId as string).catch(() => undefined); } }] : []),
+  ];
   const parentTitle = task.parent && (visible(task.parent.title).trim() || t('board-task-untitled'));
   const parentId = task.parent?.id;
   return (
-    <li className={`kit-card kit-card--dense min-w-0 gap-2 ${task.fields?.priority === 4 ? 'border-risk/60' : ''} ${selected ? 'ring-2 ring-accent' : ''}`} data-task-id={task.id} data-selected={selected || undefined}
-      onClick={event => {
+    <li ref={card} className={`kit-card kit-card--dense min-w-0 gap-2 ${task.fields?.priority === 4 ? 'border-risk/60' : ''} ${selected ? 'ring-2 ring-accent' : ''}`} data-task-id={task.id} data-selected={selected || undefined}
+      {...mergeHandlers(contextMenu(t('board-menu', { title }), menuItems), { onClick: (event: ReactMouseEvent<HTMLLIElement>) => {
         if (event.target instanceof Element && event.currentTarget.contains(event.target) && !event.target.closest('button, a, summary, input, [tabindex]')) onSelect();
-      }}>
+      } })}>
       <button type="button" className="line-clamp-2 min-w-0 cursor-pointer rounded-xs text-start text-strong font-semibold wrap-anywhere"
         dir="auto" title={title} aria-pressed={selected} aria-controls={actionsId} data-task-select={task.id} onClick={event => {
           onSelect();

@@ -52,7 +52,11 @@ registers its rail. On Settings or on a phone, the window's commands are not on 
 | `pane.tab-1` … `pane.tab-9` | Go to tab 1 … 9 | Alt+1 … Alt+9 |
 | `side.place-1` … `side.place-5` | Side panel, place 1 … 5 (in the palette: "Side panel: Needs you") | Alt+Shift+1 … Alt+Shift+5 |
 | `layout.preset-1x1` … `layout.preset-focus` | Layout: one of the six presets | none |
-| `layout.maximize`, `layout.split-right`, `layout.split-down`, `layout.close-pane`, `layout.reset` | the pane in focus; Reset layout | none |
+| `layout.maximize`, `layout.split-right`, `layout.split-down`, `layout.move-out`, `layout.reset` | the pane in focus (Take out of the tabs); Reset layout | none |
+| `layout.close-pane` | Close the pane or tab in focus (its agent keeps running; a terminal keeps Ctrl+W, and a browser may keep it for itself: the desktop app does not) | Ctrl+W |
+| `tabs.close-others`, `tabs.close-after`, `tabs.close-group`, `layout.close-all` | Close other tabs, Close tabs to the right, Close all tabs here (the group in focus), Close all (t-3729; views only, the agents keep running) | none |
+| `layout.reopen` | Reopen closed tab: the newest pane closed in this visit, as a tab beside the pane in focus (one whose agent is gone is skipped) | Ctrl+Shift+T |
+| `agent.copy-name` | Copy the focused pane's agent's name | none |
 | `agent.mute-sounds` | Mute or unmute the sounds of the focused pane's agent (while sounds are on) | none |
 
 The defaults are the shortcuts the window had before this rung. The side panel's keys stay by **place** (the third subject of the rail,

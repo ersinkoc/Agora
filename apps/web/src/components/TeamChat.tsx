@@ -1,5 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { createContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { contextMenu } from '../layout/ContextMenu';
+import { AgentMenuContext } from './agentMenu';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
@@ -108,7 +110,16 @@ function MessageRow({ m, agent, now, onOpen }: { m: MessageModel; agent?: AgentT
     watch.observe(el);
     return () => watch.disconnect();
   }, [m.body]);
-  return <button type="button" className="team-msg" aria-haspopup="dialog" onClick={(e) => onOpen(e.currentTarget)}>
+  // t-3729: the message's right-click menu: the whole message, its text to copy, and its sender. Replying waits for the Team chat
+  // composer; each item is also the row's click or the sender's row in the agent list.
+  const open = useContext(AgentMenuContext).open;
+  const row = useRef<HTMLButtonElement>(null);
+  const menu = contextMenu(t('team-chat-menu', { name: visible(m.from) }), () => [
+    { label: t('team-chat-show-all'), run: () => { if (row.current) onOpen(row.current); } },
+    { label: t('team-chat-copy-text'), run: () => { void navigator.clipboard?.writeText(m.body).catch(() => undefined); } },
+    ...(agent && open && !agent.closed ? [{ label: t('team-chat-show-sender', { name: visible(agent.name) }), divider: true, run: () => open(agent.id) }] : []),
+  ]);
+  return <button ref={row} type="button" className="team-msg" aria-haspopup="dialog" onClick={(e) => onOpen(e.currentTarget)} {...menu}>
     <Avatar m={m} agent={agent} />
     <span className="team-msg__line">
       <span className="team-msg__from">{visible(m.from)}</span>

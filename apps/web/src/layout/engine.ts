@@ -19,6 +19,11 @@ export type Place = 'center' | 'start' | 'end' | 'top' | 'bottom';
 export type Action =
   | { type: 'split'; pane: string; direction: 'row' | 'column'; panel?: string; bind?: Bind }
   | { type: 'close'; pane: string }
+  // t-3729: several panes closed in one step (Close others, to the right, the group, all); ids not in the tree are skipped. `keep`
+  // (the tab the choice was made on) takes focus and the front of its group when focus was on a pane that closed.
+  | { type: 'close-many'; panes: readonly string[]; keep?: string }
+  // A closed pane opened again (Reopen closed tab), as a tab beside the pane in focus, under a fresh id.
+  | { type: 'reopen'; pane: Pane }
   | { type: 'resize'; path: readonly number[]; index: number; delta: number }
   | { type: 'swap'; a: string; b: string }
   | { type: 'move'; pane: string; target: string; place: Place }
@@ -91,6 +96,21 @@ function remove(root: LayoutNode, id: string): LayoutNode | undefined {
     return normalise({ ...n, children, ratios });
   };
   return walk(root);
+}
+
+/** What a tab's "close many" choice closes (t-3729), in reading order: the other tabs of its group, the tabs after it in its group,
+ *  its whole group, or every pane of the window. A pane on its own is a group of one. Closing a pane only closes the view: its agent
+ *  keeps running. */
+export type CloseMany = 'others' | 'after' | 'group' | 'all';
+export function closeTargets(layout: Layout, pane: string, which: CloseMany): string[] {
+  const root = layout.root;
+  if (!pathOf(root, pane)) return [];
+  if (which === 'all') return panesOf(root).map((p) => p.id);
+  const group = groupOf(root, pane)?.tabs.children.map((p) => p.id) ?? [pane];
+  const i = group.indexOf(pane);
+  if (which === 'others') return group.filter((id) => id !== pane);
+  if (which === 'after') return group.slice(i + 1);
+  return group;
 }
 
 // Puts `node` beside the pane `target` (beside its whole tab group when it is a tab).
@@ -199,6 +219,26 @@ function step(ws: Workspace, action: Action): Workspace {
       const g = groupOf(root, action.pane);
       const neighbour = g ? (g.tabs.children[g.index + 1] ?? g.tabs.children[g.index - 1])?.id : undefined;
       return set(remove(root, action.pane), { focus: ws.focus === action.pane ? neighbour : ws.focus });
+    }
+    case 'close-many': {
+      const gone = new Set(action.panes.filter(has));
+      if (gone.size === 0) return ws;
+      let next: LayoutNode | undefined = root;
+      for (const id of gone) next = next ? remove(next, id) : undefined;
+      const keep = action.keep && !gone.has(action.keep) && next && pathOf(next, action.keep) ? action.keep : undefined;
+      if (keep && next) next = activateIn(next, keep);
+      const focus = ws.focus && !gone.has(ws.focus) ? ws.focus : keep;
+      return set(next, { focus, ...(ws.zoom && gone.has(ws.zoom) ? { zoom: undefined } : {}) });
+    }
+    case 'reopen': {
+      const id = freshId(root);
+      const pane: Pane = { type: 'pane', id, panel: action.pane.panel, ...(action.pane.bind ? { bind: action.pane.bind } : {}) };
+      const panes = panesOf(root);
+      const target = panes.find((p) => p.id === ws.focus) ?? panes[0];
+      if (!target) return ws;
+      // The window's only pane is empty: the reopened one takes its place.
+      if (panes.length === 1 && target.panel === 'empty') return set(pane, { focus: id, zoom: undefined });
+      return set(addTab(root, target.id, pane), { focus: id, zoom: undefined });
     }
     case 'resize': {
       const s = at(root, action.path);

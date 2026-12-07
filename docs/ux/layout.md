@@ -133,6 +133,10 @@ break a limit (a 33rd pane, a 7th level) changes nothing.
   split of the same direction the pane's share is halved; otherwise the pane and the new one form a new split, half each.
 - **Close**: the pane goes; in a split its siblings take its space in proportion; a split left with one child collapses; the
   last tab closes its group; the last pane leaves one `empty` pane (the window's welcome).
+- **Close many** (t-3729), in one step: the other tabs of a group, the tabs after one (to the right), a whole group, or every pane.
+  The tab it was chosen on keeps the front and the focus. Closing only closes the views: the agents keep running.
+- **Reopen** a closed pane: the newest pane closed in this visit (kept in memory, at most 20; empty panes are not kept, and one whose
+  agent is gone is skipped) comes back as a tab beside the pane in focus, under a new id, or in place of the window's one empty pane.
 - **Resize**: moves the line between two siblings; neither gets less than 10 % of the split.
 - **Swap** two panes; **move** a pane to another pane's edge (before, after, above, below: beside it) or centre (as a tab
   there); **take out of the tabs** (beside its group).
@@ -229,6 +233,10 @@ Focus + strip:
   **Pane options** (Show…, Move to…, Swap with…, Take out of the tabs, Close), close. A narrow pane folds split and then
   maximize into Pane options, which has them too, and below that shows the avatar alone with the name as its tooltip
   ([main-window.md](main-window.md), "Narrow panes"). The pane in focus has an accent line; one whose agent needs you has an amber one.
+- **Right-click menu** on a tab and on a pane's name (t-3729; also Shift+F10 or the Menu key on a focused tab, and a long press on a
+  touch screen): Close (tab or pane), Close other tabs, Close tabs to the right, Close all tabs here, Close all (these two say that
+  the agents keep running), Reopen closed tab, Split right, Split down, Take out of the tabs, Maximize/Restore, Copy agent name. Each is
+  also a command in the palette (`keybindings.md`); Ctrl+W closes the pane in focus and Ctrl+Shift+T reopens the last closed one.
 - **Tools** in the window bar, the command palette and a tab group's **+** open panels beside the focused pane or bring an
   existing panel forward. The **Preview** shortcut opens the app chooser for the owner. It offers previews opened on this device,
   reports from agents with an explicit **Open**, and manual port entry. On a phone, **Tools** opens the same Preview as a full screen

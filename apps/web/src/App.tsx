@@ -7,6 +7,7 @@ import { AcknowledgeHandoffContext } from './components/BoardHandoffs';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { approvalName } from './net/approvalText';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
+import { ContextMenuHost } from './layout/ContextMenu';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
 import { demoAccounts, demoAgents, demoApprovals, demoMessages, demoLastReply, demoList, demoMachines, demoPreviewActions, demoPreviewState, demoProjects, demoQuota, demoSessions } from './fixtures';
 import { QuotaProvider } from './components/Quota';
@@ -1296,6 +1297,8 @@ export function App() {
         after={recordOwner && changes && !waiting[0] && !shownSignIn && recordToConfirm ? { key: `address:${recordDraftKey}`, render: (more, done) => <HubRecordCard draft={recordToConfirm} current={recordInForce ?? undefined} moreWaiting={more}
           onConfirm={async () => { const result = await confirmRecord(); if (result === undefined) done(true); return result; }} onLater={() => { setRecordLater((l) => new Set(l).add(recordDraftKey)); done(); }} /> } : undefined} />
       {palette && <CommandPalette items={items} onClose={() => setPalette(false)} />}
+      {/* t-3729: the one right-click menu open now, from any part of the window. */}
+      <ContextMenuHost />
       <LastReplyDialog agents={agents} access={lastReplyAccess} />
       {pluginsOpen && <PluginsDialog onClose={() => setPluginsOpen(false)} />}
       {SAFE && <SafeModeNote />}

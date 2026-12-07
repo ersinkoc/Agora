@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useAgentMenu } from './agentMenu';
+import { mergeHandlers } from '../layout/ContextMenu';
 import { t } from '../i18n';
 import { NoAskBadge } from './NoAskBadge';
 import { LimitChip } from './Quota';
@@ -78,6 +80,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     if (naming !== undefined && !fleet.some((a) => !a.closed && a.id === naming.id)) setNaming(undefined);
   }, [fleet, naming]);
   const startNaming = (id: string, place: CardPlace) => { namingDone.current = false; setNaming({ id, place }); };
+  const agentMenu = useAgentMenu('row');
   const isNaming = (id: string, place: CardPlace) => naming?.id === id && naming.place === place;
   const endNaming = (a: AgentTileModel, place: CardPlace, value: string | undefined) => {
     if (namingDone.current) return; // Enter or Escape already ended it; the blur that follows does nothing
@@ -205,7 +208,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         }}
         onBlur={(e) => endNaming(a, place, e.currentTarget.value)} />
     </div>
-    : <button type="button" data-agent-row={a.id} data-state={a.state} className="ide-row ide-card @container flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } }} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${a.skipsPermissions ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}`}>
+    : <button type="button" data-agent-row={a.id} data-state={a.state} className="ide-row ide-card @container flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${a.skipsPermissions ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}`}>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
         <span className="flex min-w-0 items-baseline overflow-hidden" data-agent-name-cell>

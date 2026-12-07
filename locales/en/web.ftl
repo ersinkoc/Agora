@@ -671,6 +671,13 @@ changes-show-all = { $count ->
    *[other] Show all { $count } lines
 }
 console-files = Files
+# t-3729: a file's right-click menu in Files and Changes.
+files-menu = File: { $path }
+files-menu-open = Open
+files-menu-open-folder = Open or close the folder
+files-menu-open-diff = Open diff
+files-menu-reveal = Reveal in the tree
+files-menu-copy-path = Copy path
 files-title = Files of { $name }
 files-tree = Folders and files
 files-pick = Pick a file on the left to read it.
@@ -1406,6 +1413,17 @@ layout-reset = Reset layout
 layout-split-right = Split right
 layout-split-down = Split down
 layout-close-pane = Close pane
+# t-3729: a tab's right-click menu and the palette. Closing only closes the view: the agents keep running.
+layout-close-tab = Close tab
+layout-close-others = Close other tabs
+layout-close-after = Close tabs to the right
+layout-close-group = Close all tabs here
+layout-close-all = Close all
+layout-close-keeps-running = agents keep running
+layout-reopen = Reopen closed tab
+layout-tab-menu = Tab options: { $name }
+agent-copy-name = Copy agent name
+agent-copy-name-of = Copy the name of { $name }
 layout-pane-menu = Pane options: { $name }
 layout-move-to = Move to…
 layout-swap-with = Swap with…
@@ -2639,6 +2657,10 @@ empty-messages-hint = When agents write to each other, you can follow it here.
 # The team chat (the right panel): "codex · teal  to claude · plum  2 min ago", the text cut to two lines; a row opens the whole text.
 team-chat-to = to { $name }
 team-chat-show-all = Show all
+# t-3729: a Team chat message's right-click menu.
+team-chat-menu = Message from { $name }
+team-chat-copy-text = Copy text
+team-chat-show-sender = Show { $name }
 team-chat-close = Close
 team-chat-notice-accepted = task accepted
 team-chat-notice-yours = A task you gave
@@ -2860,6 +2882,12 @@ agent-actions = Actions for { $name }
 # Naming an agent in the agent list (net/agentNames.ts): the pencil on a row, or F2. The name is kept in this browser only.
 agent-rename = Rename { $name }
 agent-rename-short = Rename
+# t-3729: an agent's right-click menu (its row, its tile on Home, its pane's header).
+agent-menu-open = Open
+agent-menu-open-new-pane = Open in new pane
+agent-menu-asks-first = asks first
+agent-menu-show-board = Show on board
+agent-menu-show-machine = Show machine: { $machine }
 agent-rename-field = Name for { $name }
 agent-rename-hint = Enter keeps the name, Esc cancels. Leave it empty for the automatic name. Shown in this browser only.
 palette-close-agent = Close agent: { $name }
@@ -3857,6 +3885,10 @@ board-task-add = Add task
 board-task-edit = Edit task
 board-task-save = Save changes
 board-task-details = Details
+# t-3729: a board card's right-click menu.
+board-menu = Task: { $title }
+board-menu-open-agent = Open its agent
+board-menu-copy-id = Copy task id
 board-task-details-for = Details for { $title }
 board-task-field-title = Title
 board-task-field-detail = Description

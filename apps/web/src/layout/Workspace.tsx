@@ -7,10 +7,12 @@ import { AgentAvatar, StatusMark } from '../components/kit';
 import { shownState, StateMark } from '../components/StateBadge';
 import { NoAskBadge } from '../components/NoAskBadge';
 import { FinishedMark } from '../components/FinishedMark';
-import { type Action, type Place, type Workspace as WorkspaceState, displayRoot, visiblePanes } from './engine';
+import { type Action, type CloseMany, type Place, type Workspace as WorkspaceState, closeTargets, displayRoot, visiblePanes } from './engine';
 import { type Divider, type Frame, type Rect, arrange, dragStep } from './geometry';
 import { frameAt, movesPanes, pastThreshold, placeIn } from './paneDrag';
 import { Menu, type MenuItem } from './Menu';
+import { contextMenu, mergeHandlers } from './ContextMenu';
+import { hasClosed, takeClosed } from './closed';
 import { TabStrip } from './TabStrip';
 import { type Bindings, agentOf } from './streams';
 import { type Pane, MIN_RATIO, bindOf, followOf, panesOf } from './tree';
@@ -155,6 +157,33 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     { label: t('layout-close-pane'), divider: true, run: () => dispatch({ type: 'close', pane: p.id }) },
   ];
 
+  // t-3729: a tab's and a pane bar's right-click menu. Closing a pane only closes the view: its agent keeps running, and the menu says so
+  // where many close at once. Each item is also in the palette (keys/commands.ts) or the ⋯ menu.
+  const closeMany = (p: Pane, which: CloseMany) =>
+    dispatch({ type: 'close-many', panes: closeTargets(ws.layout, p.id, which), ...(which === 'others' || which === 'after' ? { keep: p.id } : {}) });
+  const reopen = () => { const c = takeClosed((id) => byId.has(id) && !byId.get(id)?.closed); if (c) dispatch({ type: 'reopen', pane: c }); };
+  const tabItems = (p: Pane, f: Frame): MenuItem[] => {
+    const a = agentFor(p);
+    const count = (which: CloseMany) => closeTargets(ws.layout, p.id, which).length;
+    const keeps = t('layout-close-keeps-running');
+    return [
+      { label: t(f.tabs ? 'layout-close-tab' : 'layout-close-pane'), run: () => dispatch({ type: 'close', pane: p.id }) },
+      ...(f.tabs ? [
+        { label: t('layout-close-others'), disabled: count('others') === 0, run: () => closeMany(p, 'others') },
+        { label: t('layout-close-after'), disabled: count('after') === 0, run: () => closeMany(p, 'after') },
+        { label: t('layout-close-group'), hint: keeps, run: () => closeMany(p, 'group') },
+      ] : []),
+      { label: t('layout-close-all'), hint: keeps, disabled: single && p.panel === 'empty', run: () => closeMany(p, 'all') },
+      { label: t('layout-reopen'), disabled: !hasClosed(), run: reopen },
+      { label: t('layout-split-right'), divider: true, disabled: narrow, run: () => dispatch({ type: 'split', pane: p.id, direction: 'row' }) },
+      { label: t('layout-split-down'), disabled: narrow, run: () => dispatch({ type: 'split', pane: p.id, direction: 'column' }) },
+      ...(f.tabs ? [{ label: t('layout-move-out'), disabled: narrow || f.panes.length < 2, run: () => dispatch({ type: 'detach', pane: p.id }) }] : []),
+      ws.zoom ? { label: t('layout-restore'), run: () => dispatch({ type: 'restore' }) } : { label: t('layout-maximize'), disabled: single, run: () => dispatch({ type: 'maximize', pane: p.id }) },
+      ...(a ? [{ label: t('agent-copy-name'), divider: true, run: () => { void navigator.clipboard?.writeText(visibleText(a.name)).catch(() => undefined); } }] : []),
+    ];
+  };
+  const tabMenu = (p: Pane, f: Frame) => contextMenu(t('layout-tab-menu', { name: label(p) }), () => tabItems(p, f));
+
   // Split and maximize are also in the ⋯ menu, so a narrow pane folds them away first (app.css `.pane-bar`) and keeps its name.
   const barTools = (p: Pane, f: Frame) => (
     <div className="flex flex-none items-center gap-0.5 px-1">
@@ -280,7 +309,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
               return (
                 <div key={p.id} id={`tab-${p.id}`} role="tab" aria-selected={i === f.active} aria-controls={`pane-${p.id}`} aria-keyshortcuts="Delete" tabIndex={i === f.active ? 0 : -1}
                   className={`ide-tab group cursor-pointer ${drag && drag !== p.id ? 'ring-1 ring-inset ring-accent/50' : ''}`} title={label(p)}
-                  onClick={() => dispatch({ type: 'activate', pane: p.id })} onKeyDown={(e) => tabKey(e, f, i)} {...dragProps(p)}>
+                  onClick={() => dispatch({ type: 'activate', pane: p.id })} {...mergeHandlers(tabMenu(p, f), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => tabKey(e, f, i) }, dragProps(p))}>
                   {pa ? <AgentAvatar accent={pa.accent} kind={agentKind(pa)} size="s" /> : <Icon name="layout" className="size-3.5 text-muted" />}
                   <PaneName text={label(p)} />
                   {pa && <AgentNumber label={numbers.get(pa.id)} />}
@@ -294,7 +323,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
             })}
           </TabStrip>
         ) : (
-          <div className="@container flex min-w-0 flex-1 cursor-grab select-none items-center gap-2 px-3 text-[0.8125rem]" title={t('layout-drag')} data-pane-label="" {...dragProps(front)}>
+          <div className="@container flex min-w-0 flex-1 cursor-grab select-none items-center gap-2 px-3 text-[0.8125rem]" title={t('layout-drag')} data-pane-label="" {...mergeHandlers(tabMenu(front, f), dragProps(front))}>
             {a ? <span className="flex flex-none" title={label(front)}><AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" /></span> : <Icon name="layout" className="size-3.5 flex-none text-muted" />}
             <PaneName text={label(front)} className="font-medium" />
             {a && <AgentNumber label={numbers.get(a.id)} />}

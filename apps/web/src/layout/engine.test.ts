@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type Action, type Place, type Workspace, PRESETS, displayRoot, findPane, pathOf, reduce, visiblePanes, workspaceOf } from './engine';
+import { type Action, type Place, type Workspace, PRESETS, closeTargets, displayRoot, findPane, pathOf, reduce, visiblePanes, workspaceOf } from './engine';
 import { type Layout, type LayoutNode, MAX_PANES, MIN_RATIO, bindOf, defaultLayout, deserialiseLayout, isValid, panesOf, parseLayout, serialiseLayout } from './tree';
 
 const ws0 = (): Workspace => workspaceOf(defaultLayout());
@@ -256,6 +256,72 @@ describe('operations', () => {
     expect(shape(displayRoot(ws, true))).toEqual({ tabs: ['a', 'b', 'c', 'd'], active: 2 });
     expect(visiblePanes(ws, true).map(bindOf)).toEqual(['c']);
   });
+
+  // t-3729: Close others, to the right, the group and all, in one step; and a closed tab opened again.
+  describe('closing many at once', () => {
+    // Two groups side by side: a | b | c (b in front) and d | e.
+    const twoGroups = () => {
+      let ws = grid('1x1', ['a', 'b', 'c']);
+      const a = panesOf(ws.layout.root)[0]!.id;
+      ws = run(ws, { type: 'split', pane: a, direction: 'row', bind: { agent: 'd' }, panel: 'agent' });
+      ws = run(ws, { type: 'open', agent: 'e' });
+      const id = (agent: string) => panesOf(ws.layout.root).find((p) => bindOf(p) === agent)!.id;
+      ws = run(ws, { type: 'activate', pane: id('b') });
+      return { ws, id };
+    };
+    it('names the other tabs, the ones after, the group, or every pane', () => {
+      const { ws, id } = twoGroups();
+      expect(shape(ws.layout.root)).toEqual({ row: [{ tabs: ['a', 'b', 'c'], active: 1 }, { tabs: ['d', 'e'], active: 1 }] });
+      const names = (ids: string[]) => ids.map((x) => bindOf(findPane(ws.layout, x)!));
+      expect(names(closeTargets(ws.layout, id('b'), 'others'))).toEqual(['a', 'c']);
+      expect(names(closeTargets(ws.layout, id('b'), 'after'))).toEqual(['c']);
+      expect(names(closeTargets(ws.layout, id('c'), 'after'))).toEqual([]);
+      expect(names(closeTargets(ws.layout, id('b'), 'group'))).toEqual(['a', 'b', 'c']);
+      expect(names(closeTargets(ws.layout, id('b'), 'all'))).toEqual(['a', 'b', 'c', 'd', 'e']);
+      expect(closeTargets(ws.layout, 'missing', 'all')).toEqual([]);
+    });
+    it('Close others keeps the tab it was chosen on, in front and in focus', () => {
+      const { ws, id } = twoGroups();
+      const before = run(ws, { type: 'focus', pane: id('a') });
+      const next = run(before, { type: 'close-many', panes: closeTargets(before.layout, id('b'), 'others'), keep: id('b') });
+      expect(agents(next)).toEqual(['b', 'd', 'e']);
+      expect(next.focus).toBe(id('b'));
+    });
+    it('Close to the right leaves the tabs before it and the other group', () => {
+      const { ws, id } = twoGroups();
+      const next = run(ws, { type: 'close-many', panes: closeTargets(ws.layout, id('a'), 'after'), keep: id('a') });
+      expect(shape(next.layout.root)).toEqual({ row: [{ tabs: ['a'], active: 0 }, { tabs: ['d', 'e'], active: 1 }] });
+    });
+    it('closing a whole group gives its space to the other one', () => {
+      const { ws, id } = twoGroups();
+      const next = run(ws, { type: 'close-many', panes: closeTargets(ws.layout, id('b'), 'group') });
+      expect(shape(next.layout.root)).toEqual({ tabs: ['d', 'e'], active: 1 });
+      expect(next.focus && pathOf(next.layout.root, next.focus)).toBeTruthy();
+    });
+    it('Close all leaves one empty pane, and unknown ids change nothing', () => {
+      const { ws, id } = twoGroups();
+      expect(shape(run(ws, { type: 'close-many', panes: closeTargets(ws.layout, id('b'), 'all') }).layout.root)).toEqual('empty');
+      expect(run(ws, { type: 'close-many', panes: ['missing'] })).toBe(ws);
+      expect(run(ws, { type: 'close-many', panes: [] })).toBe(ws);
+    });
+    it('a maximized pane that closes gives the layout back', () => {
+      const { ws, id } = twoGroups();
+      const zoomed = run(ws, { type: 'maximize', pane: id('b') });
+      expect(zoomed.zoom).toBe(id('b'));
+      expect(run(zoomed, { type: 'close-many', panes: [id('b'), id('c')] }).zoom).toBeUndefined();
+    });
+    it('a closed tab opens again beside the pane in focus, under a fresh id', () => {
+      const { ws, id } = twoGroups();
+      const closed = findPane(ws.layout, id('c'))!;
+      let next = run(ws, { type: 'close', pane: closed.id }, { type: 'focus', pane: id('d') });
+      next = run(next, { type: 'reopen', pane: closed });
+      expect(shape(next.layout.root)).toEqual({ row: [{ tabs: ['a', 'b'], active: 1 }, { tabs: ['d', 'c', 'e'], active: 1 }] });
+      expect(bindOf(findPane(next.layout, next.focus)!)).toBe('c');
+      // The window's one empty pane: the reopened pane takes its place.
+      const empty = run(ws0(), { type: 'reopen', pane: closed });
+      expect(shape(empty.layout.root)).toEqual('c');
+    });
+  });
 });
 
 // A small deterministic generator, so a failure prints a seed that reproduces it.
@@ -280,6 +346,8 @@ describe('every operation keeps the tree valid', () => {
         const action: Action = pick(r, [
           () => ({ type: 'split', pane: id(), direction: pick(r, ['row', 'column'] as const) }),
           () => ({ type: 'close', pane: id() }),
+          () => ({ type: 'close-many', panes: [id(), id(), id()], keep: id() }),
+          () => ({ type: 'reopen', pane: { type: 'pane', id: id(), panel: 'agent', bind: { agent: `a${Math.floor(r() * 5)}` } } }),
           () => ({ type: 'resize', path: splits.length ? pick(r, splits) : [], index: Math.floor(r() * 3), delta: r() - 0.5 }),
           () => ({ type: 'swap', a: id(), b: id() }),
           () => ({ type: 'move', pane: id(), target: id(), place: pick(r, ['center', 'start', 'end', 'top', 'bottom'] as const) }),
@@ -299,6 +367,8 @@ describe('every operation keeps the tree valid', () => {
         if (next !== ws) {
           if (action.type === 'split') expect(after).toBe(before + 1);
           if (action.type === 'close') expect(after).toBe(Math.max(1, before - 1));
+          if (action.type === 'close-many') expect(after).toBe(Math.max(1, before - new Set(action.panes.filter((x) => ids.includes(x))).size));
+          if (action.type === 'reopen') expect(after).toBe(before + (before === 1 && panesOf(ws.layout.root)[0]!.panel === 'empty' ? 0 : 1));
           if (['resize', 'swap', 'move', 'detach', 'activate', 'maximize', 'restore', 'bind', 'focus'].includes(action.type)) expect(after).toBe(before);
         }
         // Focus and zoom always name a pane of the tree.

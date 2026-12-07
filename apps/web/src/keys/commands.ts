@@ -78,7 +78,16 @@ export const COMMANDS: readonly CommandDef[] = [
   { id: 'layout.maximize', label: 'keys-cmd-maximize', group: 'actions', icon: 'maximize', context: 'pane', keys: [] },
   { id: 'layout.split-right', label: 'layout-split-right', group: 'actions', icon: 'splitRight', context: 'pane', keys: [] },
   { id: 'layout.split-down', label: 'layout-split-down', group: 'actions', icon: 'splitDown', context: 'pane', keys: [] },
-  { id: 'layout.close-pane', label: 'layout-close-pane', group: 'actions', icon: 'close', context: 'pane', keys: [] },
+  // t-3729: Ctrl+W closes the pane in focus (a tab is a pane; outside a terminal, which keeps Ctrl+W, and where the browser lets the
+  // window have it: the desktop app does). Closing many at once and opening a closed tab again, from the tab's right-click menu too.
+  { id: 'layout.close-pane', label: 'layout-close-pane', group: 'actions', icon: 'close', context: 'pane', keys: ['ctrl+w'] },
+  { id: 'tabs.close-others', label: 'layout-close-others', group: 'actions', icon: 'close', context: 'tabs', keys: [] },
+  { id: 'tabs.close-after', label: 'layout-close-after', group: 'actions', icon: 'close', context: 'tabs', keys: [] },
+  { id: 'tabs.close-group', label: 'layout-close-group', group: 'actions', icon: 'close', context: 'tabs', keys: [] },
+  { id: 'layout.close-all', label: 'layout-close-all', group: 'actions', icon: 'close', context: 'window', keys: [] },
+  { id: 'layout.reopen', label: 'layout-reopen', group: 'actions', icon: 'history', context: 'window', keys: ['ctrl+shift+t'] },
+  { id: 'layout.move-out', label: 'layout-move-out', group: 'actions', icon: 'move', context: 'pane', keys: [] },
+  { id: 'agent.copy-name', label: 'agent-copy-name', group: 'actions', icon: 'copy', context: 'pane', keys: [] },
   { id: 'layout.reset', label: 'layout-reset', group: 'actions', icon: 'layout', context: 'window', keys: [] },
   { id: 'agent.mute-sounds', label: 'keys-cmd-mute-agent', group: 'actions', icon: 'volume', context: 'pane', keys: [] },
 ];
