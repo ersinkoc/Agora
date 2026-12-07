@@ -141,11 +141,15 @@ impl Uplink {
             .collect();
         // ADR-0147 Amendment A: unread counts are recorded only for a hub that agreed on them too. Set before the resume, so a resync
         // announcement this link asks for already says them.
-        let unread = agora_protocol::handshake::MESH_UNREAD_V1;
-        self.sink.set_unread_link(
-            self.capabilities.iter().any(|c| c == unread)
-                && welcome.capabilities.iter().any(|c| c == unread),
-        );
+        let both = |cap: &str| {
+            self.capabilities.iter().any(|c| c == cap)
+                && welcome.capabilities.iter().any(|c| c == cap)
+        };
+        self.sink
+            .set_unread_link(both(agora_protocol::handshake::MESH_UNREAD_V1));
+        // ADR-0147 Amendment B: and their keys only for a hub that agreed on them too.
+        self.sink
+            .set_unread_keys_link(both(agora_protocol::handshake::MESH_UNREAD_KEYS_V1));
         Ok(())
     }
 
@@ -339,6 +343,37 @@ mod tests {
             })
             .unwrap();
             assert_eq!(s.unread_link(), agreed, "node {node}, hub {hub}");
+        }
+    }
+
+    /// ADR-0147 Amendment B: the counts carry their keys only when both sides offered `mesh.unread_keys.v1`, decided anew at every
+    /// welcome.
+    #[test]
+    fn unread_keys_are_agreed_only_when_both_sides_offer_them() {
+        let s = bare("unread-keys-link", 1 << 20);
+        let unread = agora_protocol::handshake::MESH_UNREAD_V1;
+        let keys = agora_protocol::handshake::MESH_UNREAD_KEYS_V1;
+        for (node, hub, agreed) in [
+            (true, true, true),
+            (true, false, false),
+            (false, true, false),
+            (true, true, true),
+        ] {
+            let offered: &[&str] = if node { &[unread, keys] } else { &[unread] };
+            let mut up = Uplink::new(Arc::clone(&s), "test", offered);
+            up.hello().unwrap();
+            up.on_welcome(&Welcome {
+                chosen_generation: GENERATION,
+                capabilities: if hub {
+                    vec![unread.to_string(), keys.to_string()]
+                } else {
+                    vec![unread.to_string()]
+                },
+                ..Default::default()
+            })
+            .unwrap();
+            assert!(s.unread_link());
+            assert_eq!(s.unread_keys_link(), agreed, "node {node}, hub {hub}");
         }
     }
 

@@ -15,7 +15,8 @@
 //!
 //! One field is gated inside an ungated arm the same way (ADR-0122 Amendment B decision 7): an `AgentStarted` names the items an agent
 //! was not given (`SharedItemRef.not_given_code`) only on a link that agreed on `share.items.not_given`; any other hub gets it without
-//! them, since an older hub or window would show them as given.
+//! them, since an older hub or window would show them as given. So are an `AgentUnreadChanged`'s keys (ADR-0147 Amendment B): only on
+//! a link that agreed on `mesh.unread_keys.v1` too; any other hub gets the count and time without them.
 
 use std::borrow::Cow;
 
@@ -74,7 +75,8 @@ fn first_tag(payload: &[u8], wanted: impl Fn(u32) -> bool) -> Option<u32> {
 
 /// `payload` as a link that agreed on `agreed` may carry it: unchanged, or, for a gated arm whose capability is not agreed, the same
 /// event without its body; an `AgentStarted` on a link that did not agree on `share.items.not_given` goes without the items its agent
-/// was not given (unchanged, not even copied, when it names none).
+/// was not given (unchanged, not even copied, when it names none), and an `AgentUnreadChanged` on a link that did not agree on
+/// `mesh.unread_keys.v1` without its keys.
 pub fn for_link<'a, S: AsRef<str>>(payload: &'a [u8], agreed: &[S]) -> Cow<'a, [u8]> {
     let has = |cap: &str| agreed.iter().any(|a| a.as_ref() == cap);
     match needed_capability(payload) {
@@ -85,6 +87,9 @@ pub fn for_link<'a, S: AsRef<str>>(payload: &'a [u8], agreed: &[S]) -> Cow<'a, [
             }
             Err(_) => Cow::Borrowed(payload),
         },
+        Some(handshake::MESH_UNREAD_V1) if !has(handshake::MESH_UNREAD_KEYS_V1) => {
+            without_unread_keys(payload)
+        }
         Some(_) => Cow::Borrowed(payload),
         None if !has(handshake::SHARE_ITEMS_NOT_GIVEN) => without_items_not_given(payload),
         None => Cow::Borrowed(payload),
@@ -107,6 +112,21 @@ pub fn without_items_not_given(payload: &[u8]) -> Cow<'_, [u8]> {
                     .any(|i| !i.not_given_code.is_empty()) =>
             {
                 started.shared_items.retain(|i| i.not_given_code.is_empty());
+                Cow::Owned(ev.encode_to_vec())
+            }
+            _ => Cow::Borrowed(payload),
+        },
+        Err(_) => Cow::Borrowed(payload),
+    }
+}
+
+/// ADR-0147 Amendment B: an unread count without its keys, as a link that did not agree on `mesh.unread_keys.v1` gets it; any other
+/// event, or a count that carries none, unchanged (borrowed).
+pub fn without_unread_keys(payload: &[u8]) -> Cow<'_, [u8]> {
+    match Event::decode(payload) {
+        Ok(mut ev) => match ev.body.as_mut() {
+            Some(Body::AgentUnreadChanged(u)) if !u.keys.is_empty() => {
+                u.keys.clear();
                 Cow::Owned(ev.encode_to_vec())
             }
             _ => Cow::Borrowed(payload),
@@ -254,6 +274,35 @@ mod tests {
         }
         // The hub's resend check reads the gated arms only: an agent's start is not one of them.
         assert_eq!(needed_capability(&full), None);
+    }
+
+    /// ADR-0147 Amendment B: an unread count goes with its keys only to a hub that agreed on `mesh.unread_keys.v1` too; a hub that
+    /// agreed on the count alone gets it without them, and a count with none is passed on untouched.
+    #[test]
+    fn an_unread_count_carries_its_keys_only_on_a_link_that_agreed_on_them() {
+        let count = |keys: Vec<u64>| {
+            event(Some(Body::AgentUnreadChanged(v1::AgentUnreadChanged {
+                agent_id: "agent-3".into(),
+                count: 3,
+                oldest_at_ms: 5,
+                keys,
+            })))
+        };
+        let full = count(vec![7, 8]).encode_to_vec();
+        let both = [handshake::MESH_UNREAD_V1, handshake::MESH_UNREAD_KEYS_V1];
+        assert!(matches!(for_link(&full, &both), Cow::Borrowed(b) if b == full.as_slice()));
+        let older = [handshake::MESH_UNREAD_V1];
+        assert_eq!(
+            Event::decode(for_link(&full, &older).as_ref()).unwrap(),
+            count(Vec::new())
+        );
+        // Keys alone agreed: the count is not, so the body goes.
+        assert_eq!(
+            Event::decode(for_link(&full, &[handshake::MESH_UNREAD_KEYS_V1]).as_ref()).unwrap(),
+            event(None)
+        );
+        let none = count(Vec::new()).encode_to_vec();
+        assert!(matches!(for_link(&none, &older), Cow::Borrowed(b) if b == none.as_slice()));
     }
 
     #[test]

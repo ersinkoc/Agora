@@ -79,6 +79,7 @@ impl MeshServer {
             acceptance_notices: Mutex::new(None),
             inbox_store: Arc::new(Mutex::new(None)),
             inbox_writer: Mutex::new(None),
+            unread_salt: std::sync::OnceLock::new(),
             agents: Mutex::new(HashMap::new()),
             leaving: Mutex::new(HashMap::new()),
             left: Condvar::new(),
@@ -771,6 +772,14 @@ impl MeshServer {
         Ok(())
     }
 
+    /// ADR-0147 Amendment B: reads (or makes, at the first start) the salt of the unread items' keys in `data_dir`. Without it only
+    /// the posts from the hub are keyed.
+    pub(crate) fn open_unread_salt(&self, data_dir: &Path) -> io::Result<()> {
+        let salt = crate::unread_keys::open_salt(data_dir)?;
+        let _ = self.unread_salt.set(salt);
+        Ok(())
+    }
+
     /// ADR-0079: after the holder's agents were taken up, the inbox files of runs none of them runs as go (their runs ended while no
     /// node was there).
     pub(crate) fn sweep_inboxes(&self) {
@@ -1257,13 +1266,15 @@ impl MeshServer {
     }
 
     /// t-3741: a person's Team chat message the hub handed on, checked by the caller (`uplink_client::mesh_post_answer`): only on a
-    /// hub link that agreed `team_chat.post.v1`. Under `mesh.remote = false` it is refused as a post from another node is.
+    /// hub link that agreed `team_chat.post.v1`. Under `mesh.remote = false` it is refused as a post from another node is. The hub's
+    /// `post_id` of a post to everyone is kept with the inbox item (ADR-0147 Amendment B).
     pub fn deliver_person(
         &self,
         person: &str,
         name: &str,
         to: &AgentId,
         body: &str,
+        post_id: &str,
     ) -> Result<(), agora_protocol::Error> {
         if !self.remote_allowed.load(Ordering::Acquire) {
             return Err(
@@ -1274,7 +1285,7 @@ impl MeshServer {
         }
         let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
         let limits = m.limits();
-        m.deliver_person(person, name, to, body, now_ms())
+        m.deliver_person_post(person, name, to, body, post_id, now_ms())
             .map(|_| ())
             .map_err(|e| e.to_error(&limits))
     }
@@ -1386,6 +1397,11 @@ impl MeshServer {
             .iter()
             .map(|a| (m.in_inbox_wait(a), m.unread(a)))
             .collect()
+    }
+
+    /// ADR-0147 Amendment B: the keys of what [`Self::unread_of`] gave for one agent, newest first.
+    pub fn unread_keys(&self, unread: &agora_mesh::broker::Unread) -> Vec<u64> {
+        crate::unread_keys::keys(self.unread_salt.get(), &unread.items)
     }
 
     /// Give back the exact claim of a failed dispatch. Shared failures are retried on reconnection.

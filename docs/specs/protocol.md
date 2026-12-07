@@ -2880,8 +2880,7 @@ hub it reaches as they are; an older hub there decodes the unknown arm as an eve
 ### The keys of an agent's unread items (ADR-0147 Amendment B)
 
 So that the window can count a channel post once, not once for each agent it reached, the copies of one post carry one id and the
-unread count carries opaque keys (t-3966). Built so far: the schema and the hub; the hub offers `mesh.unread_keys.v1`, a node does
-from its node step on.
+unread count carries opaque keys (t-3966). Built so far: the schema, the hub and the node; both offer `mesh.unread_keys.v1`.
 - `MeshPost.post_id` (11): 32 lowercase hex characters (16 random bytes) that the hub writes on a channel fan-out only (an agent's
   `#channel` post, or a person's Team chat post to everyone), the same in every copy of one post (an older node ignores it); a direct
   post has none, and with no randomness to give the hub sends none. The hub clears it on any `MeshPost` a node sends, as it
@@ -2899,6 +2898,13 @@ from its node step on.
 did with at most the first 64 and never more than `count` (`agora_protocol::unread_keys_kept`; none with a count of 0). It bounds
 them again when it applies a stored row, so a row from before cannot widen them. A resend that differs from the held row only in its
 keys is the same event (F2418). Its snapshot keeps them beside `unread_messages`, cleared by the same events.
+
+**The node.** It keeps a valid `post_id` of an agent's or a person's post with the inbox item and in the run's inbox file (an
+optional `post_id` key, dropped on reading when it is not 32 lowercase hex characters). Its salt is `unread-salt` in its data folder
+(owner-only, made at the first start; a node that cannot read or make it keys only the posts that carry a `post_id`). On a link that
+agreed `mesh.unread_keys.v1` each unread count carries the keys of the agent's newest 64 unread items, newest first, cut to the count;
+a change of the keys alone is told like a change of the count (at most once per agent every 5 s). On any other link
+`gated_events::for_link` sends the count without keys.
 
 The window's Team chat badge counts each distinct key once across the running agents it shows, plus, for each agent, its
 `unread_messages` beyond its number of keys. An agent of an older node, which sends no keys, adds its whole count as before. The

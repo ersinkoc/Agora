@@ -598,6 +598,97 @@ mod announce_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0147 Amendment B: on a link that agreed `mesh.unread_keys.v1` too, a count carries the keys of the agent's newest unread
+    /// items, newest first: a copy of a hub post the post's key, any other item a key salted by this node (the salt kept in its data
+    /// folder); on a link that agreed only the count it carries none.
+    #[test]
+    fn unread_counts_carry_their_keys_only_on_a_link_that_agreed_on_them() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        const POST: &str = "5f0c2a9e7d3b41c8a6e1f4b2d9c07a13";
+        const POST_KEY: u64 = 10_719_116_073_732_949_677;
+        let dir = std::env::temp_dir().join(format!("agora-unread-keys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = EventSink::open(&dir.join("events"), "n1").unwrap();
+        let mesh = crate::mesh_server::MeshServer::new(
+            &dir.join("m"),
+            agora_mesh::broker::Limits::default(),
+        )
+        .unwrap();
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        mesh.open_unread_salt(&data).unwrap();
+        for id in ["a", "b"] {
+            mesh.register(agora_mesh::broker::AgentInfo {
+                id: AgentId::new(id),
+                kind: "fixture".into(),
+                node: "n1".into(),
+                project: "p".into(),
+                label: id.into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+        }
+        let (a, b) = (AgentId::new("a"), AgentId::new("b"));
+        let local = mesh
+            .mesh()
+            .lock()
+            .unwrap()
+            .send_message(&b, "a", "one", &[], None, 1_000)
+            .unwrap();
+        mesh.mesh()
+            .lock()
+            .unwrap()
+            .deliver_remote_linked(
+                "mac",
+                "m1",
+                &a,
+                "two",
+                &[],
+                &agora_mesh::broker::PostLink {
+                    post_id: POST,
+                    ..Default::default()
+                },
+                "n1",
+                2_000,
+            )
+            .unwrap();
+        let views = [view("a", true, false)];
+        let told = |mark: u64| -> Vec<(u32, Vec<u64>)> {
+            said(&s, mark)
+                .into_iter()
+                .filter_map(|b| match b {
+                    Body::AgentUnreadChanged(u) => Some((u.count, u.keys)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let sec = Duration::from_secs(1);
+        let t0 = Instant::now();
+        let mut feed = crate::unread_feed::UnreadFeed::new();
+        s.set_unread_link(true);
+        let mark = s.next_seq() - 1;
+        look_for_unread(&mut feed, &mesh, &s, &views, t0);
+        assert_eq!(told(mark), [(2, Vec::new())]);
+        // The keys alone changing is a change, told once its 5 s are up.
+        s.set_unread_keys_link(true);
+        let mark = s.next_seq() - 1;
+        look_for_unread(&mut feed, &mesh, &s, &views, t0 + 6 * sec);
+        let salt = crate::unread_keys::open_salt(&data).unwrap();
+        let local_key = crate::unread_keys::key(
+            Some(&salt),
+            &agora_mesh::broker::UnreadItem {
+                number: local[2..].parse().unwrap(),
+                post_id: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(told(mark), [(2, vec![POST_KEY, local_key])]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn launched(s: &EventSink, id: &str, terminal: bool) {
         s.agent_launched(
             &AgentId::new(id),

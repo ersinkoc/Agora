@@ -72,6 +72,7 @@ pub mod terminal;
 pub mod transcript;
 pub mod typing;
 pub mod unread_feed;
+pub mod unread_keys;
 pub mod updates;
 pub mod uplink;
 pub mod uplink_client;

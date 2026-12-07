@@ -77,6 +77,10 @@ pub(crate) fn encode(m: &Message) -> Vec<u8> {
     if !m.provenance.name.is_empty() {
         v["from_name"] = json!(m.provenance.name);
     }
+    // ADR-0147 Amendment B: the hub's post id, only on a copy of a channel post: every other item is written as before it.
+    if let Some(post_id) = &m.post_id {
+        v["post_id"] = json!(post_id);
+    }
     let body = v.to_string().into_bytes();
     let mut out = Vec::with_capacity(4 + body.len());
     out.extend_from_slice(&u32::try_from(body.len()).unwrap_or(u32::MAX).to_be_bytes());
@@ -133,6 +137,12 @@ fn decode(bytes: &[u8]) -> Option<Message> {
         kind: kind(v.get("kind")?.as_str()?)?,
         task_acceptance,
         remote,
+        // ADR-0147 Amendment B: kept only when it is a post id (32 lowercase hex characters); any other value is dropped, not refused.
+        post_id: v
+            .get("post_id")
+            .and_then(Value::as_str)
+            .filter(|p| agora_protocol::is_post_id(p))
+            .map(str::to_string),
     })
 }
 
@@ -442,6 +452,7 @@ mod tests {
                 node: "mac".into(),
                 id: "m-99".into(),
             })),
+            post_id: None,
         }
     }
 
@@ -550,6 +561,38 @@ mod tests {
             (got[0].body.as_str(), got[0].provenance.name.as_str()),
             ("old", "")
         );
+    }
+
+    /// ADR-0147 Amendment B: a copy of a channel post keeps the hub's post id across a restart; an item without one is written without
+    /// the key, as before; a value that is not a post id reads back as none (the record itself is kept).
+    #[test]
+    fn a_post_id_is_kept_and_a_value_that_is_not_one_is_dropped() {
+        const POST: &str = "5f0c2a9e7d3b41c8a6e1f4b2d9c07a13";
+        let post = Message {
+            post_id: Some(POST.into()),
+            ..message(9, "posted")
+        };
+        let mut one = MAGIC.to_vec();
+        one.extend(encode(&post));
+        assert_eq!(read_records(&one).0, vec![post]);
+        assert!(!String::from_utf8_lossy(&encode(&message(5, "first"))).contains("post_id"));
+        for bad in [
+            "\"5F0C2A9E7D3B41C8A6E1F4B2D9C07A13\"",
+            "\"5f0c\"",
+            "\"\"",
+            "17",
+            "null",
+        ] {
+            let record = format!(
+                r#"{{"id":"m-4","from":"mac/agent-40","from_kind":"remote","node":"mac","project":"p","to":"agent-1","body":"b","refs":[],"at_ms":7,"reply_to":null,"kind":"message","task_acceptance":null,"remote":null,"post_id":{bad}}}"#
+            );
+            let mut file = MAGIC.to_vec();
+            file.extend(u32::try_from(record.len()).unwrap().to_be_bytes());
+            file.extend(record.as_bytes());
+            let got = read_records(&file).0;
+            assert_eq!(got.len(), 1, "{bad}");
+            assert_eq!(got[0].post_id, None, "{bad}");
+        }
     }
 
     /// A run bound with no file starts one from the ring; appends follow; past the ring's count the file is written again (through a

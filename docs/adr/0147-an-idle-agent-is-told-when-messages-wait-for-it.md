@@ -189,7 +189,8 @@ Code, agent-25) for t-3966. It is built in steps: the schema first, then the hub
 1): the three fields and `mesh.unread_keys.v1` are named, offered by nobody until the hub and node steps; a key's 8 bytes are read
 big-endian (`docs/specs/protocol.md`, "The keys of an agent's unread items"; threat model T125). Hub step (t-3966 step 2): the hub
 writes `post_id` on its channel fan-outs, keeps keys only from a link that agreed (at most 64, never more than the count), and offers
-`mesh.unread_keys.v1`.
+`mesh.unread_keys.v1`. Node step (t-3966 step 3): the node keeps a valid `post_id` with the inbox item and in its inbox file, keeps its
+salt in `unread-salt` in its data folder, offers `mesh.unread_keys.v1` and sends the keys of each agent's newest 64 unread items.
 
 **Why.** The rail's Team chat badge adds up every agent's unread count (`apps/web/src/shell/places.tsx`, `unread`). One `#project`
 post to three agents is three unread items, so it shows 3. The 0.3.59 release smoke posted twice and the badge showed 6. 54d20584d

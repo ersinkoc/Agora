@@ -279,6 +279,7 @@ impl Mesh {
             kind: "team",
             task_acceptance: None,
             remote: None,
+            post_id: None,
         };
         let inbox = self.inboxes.entry(info.id).or_default();
         inbox.push_back(m);

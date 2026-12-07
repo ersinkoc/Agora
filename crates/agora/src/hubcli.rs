@@ -134,7 +134,7 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::MESH_UNREAD_V1,
     // ADR-0147 Amendment B (t-3966, the hub step): an unread count's keys, kept in `AgentSnapshot.unread_keys` only from a link that
     // agreed and cut to 64 and to the count (`agora_hub::session::bound_unread_keys`); every channel post's copies carry one
-    // `MeshPost.post_id`. No node offers it until its node step.
+    // `MeshPost.post_id`. A node offers it from its node step on (`agora_node::uplink_client::CAPABILITIES`).
     agora_protocol::handshake::MESH_UNREAD_KEYS_V1,
     // ADR-0161 (the hub step): a node's agents' activity lines (`AGENT_ACTIVITY` frames), kept in memory beside each agent's state and
     // sent to the windows that see it (`agora_hub::activity`); every window is offered it (`agora_hub::server::client::client_welcome`).
@@ -4707,13 +4707,14 @@ mod tests {
         assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
-    /// ADR-0147 Amendment B (t-3966): the hub agrees on an unread count's keys; a node offers it from its node step on.
+    /// ADR-0147 Amendment B (t-3966): the hub agrees on an unread count's keys, and a node offers them.
     #[test]
     fn the_hub_agrees_on_unread_keys() {
         let c = agora_protocol::handshake::MESH_UNREAD_KEYS_V1;
         assert!(HUB_CAPABILITIES.contains(&c));
         assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
         assert!(!NOT_YET_ON_THE_HUB.contains(&c));
+        assert!(agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
     /// ADR-0086 Amendment D: the hub agrees on the replica head with a standby that offers it; no node offers it.

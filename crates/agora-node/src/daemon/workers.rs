@@ -617,31 +617,38 @@ pub(super) fn look_for_notices(
 }
 
 /// ADR-0147 Amendment A: the running agents' unread mesh items (count and the oldest one's time) as the hub is told them, in the
-/// order given; an agent with none has a count of 0. One look under the broker's lock.
+/// order given; an agent with none has a count of 0. One look under the broker's lock. With `keyed` (the link agreed on
+/// `mesh.unread_keys.v1`, Amendment B), each carries the keys of its newest items.
 pub(super) fn unread_now(
     mesh: &crate::mesh_server::MeshServer,
     running: &[AgentId],
+    keyed: bool,
 ) -> Vec<(AgentId, crate::unread_feed::UnreadNow)> {
     mesh.unread_of(running)
         .into_iter()
         .zip(running)
         .map(|((_, unread), id)| {
             let now = unread.map_or_else(crate::unread_feed::UnreadNow::default, |u| {
-                crate::unread_feed::UnreadNow::new(u.count, u.oldest_at_ms)
+                let now = crate::unread_feed::UnreadNow::new(u.count, u.oldest_at_ms);
+                if keyed {
+                    now.with_keys(mesh.unread_keys(&u))
+                } else {
+                    now
+                }
             });
             (id.clone(), now)
         })
         .collect()
 }
 
-/// ADR-0147 Amendment A: an agent's unread count as the event says it; content-free (no message id, sender, body or path).
+/// ADR-0147 Amendment A: an agent's unread count as the event says it; content-free (no message id, sender, body or path), with
+/// the opaque keys of Amendment B when the link agreed on them.
 pub(super) fn unread_changed(id: &AgentId, now: crate::unread_feed::UnreadNow) -> Body {
     Body::AgentUnreadChanged(v1::AgentUnreadChanged {
         agent_id: id.as_str().to_string(),
         count: now.count,
         oldest_at_ms: now.oldest_at_ms,
-        // ADR-0147 Amendment B: keys only on a link that agreed `mesh.unread_keys.v1`, which this node does not offer yet (t-3966).
-        keys: Vec::new(),
+        keys: now.keys,
     })
 }
 
@@ -662,7 +669,7 @@ pub(super) fn look_for_unread(
     let running: Vec<&crate::supervisor::AgentView> = views.iter().filter(|v| v.running).collect();
     let ids: Vec<AgentId> = running.iter().map(|v| v.id.clone()).collect();
     // Each with its run: a restart or a resume under the same id is told its count again (its `AgentStarted` cleared the hub's).
-    let values: Vec<_> = unread_now(mesh, &ids)
+    let values: Vec<_> = unread_now(mesh, &ids, ev.unread_keys_link())
         .into_iter()
         .zip(&running)
         .map(|((id, value), v)| (id, (v.run_id, v.restarts), value))
@@ -688,7 +695,7 @@ pub(super) fn restate_unread(
         .filter(|v| v.running)
         .map(|v| v.id.clone())
         .collect();
-    for (id, now) in unread_now(mesh, &running) {
+    for (id, now) in unread_now(mesh, &running, ev.unread_keys_link()) {
         if now.count > 0 {
             ev.restate(unread_changed(&id, now));
         }

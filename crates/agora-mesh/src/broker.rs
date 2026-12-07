@@ -169,6 +169,9 @@ pub struct Message {
     /// ADR-0074: for a message from another node, that node and its id for the message (`MeshPost.message_id`), so a reply can name
     /// it as its sender knows it.
     pub remote: Option<Box<RemoteId>>,
+    /// ADR-0147 Amendment B: the hub's id for a channel post (`MeshPost.post_id`, 32 lowercase hex), the same in each of its copies,
+    /// kept only to key the unread item ([`Unread::items`]). Never shown to the agent, never used for `reply_to`; it grants nothing.
+    pub post_id: Option<String>,
 }
 
 /// ADR-0074: a message as another node knows it.
@@ -184,6 +187,8 @@ pub struct PostLink<'a> {
     pub message_id: &'a str,
     pub reply_to: &'a str,
     pub reply_to_node: &'a str,
+    /// ADR-0147 Amendment B: the hub's id for a channel post; kept only when it is 32 lowercase hex characters.
+    pub post_id: &'a str,
 }
 
 /// ADR-0074: how many messages sent to other nodes are remembered, so a reply naming one of them can be told from a made-up one.
@@ -194,6 +199,11 @@ fn plain_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= agora_protocol::MAX_MESH_MESSAGE_ID_BYTES
         && s.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// ADR-0147 Amendment B: a post id as the hub writes it (32 lowercase hex characters) kept, any other value dropped.
+fn post_id(s: &str) -> Option<String> {
+    agora_protocol::is_post_id(s).then(|| s.to_string())
 }
 
 /// What the node knows about an agent besides [`AgentInfo`], for `agents_list` and `workspace_status`: facts, never what the agent
@@ -386,6 +396,16 @@ pub struct Unread {
     pub newest: u64,
     /// When the oldest unread message was posted (`at_ms`).
     pub oldest_at_ms: u64,
+    /// ADR-0147 Amendment B: the newest unread items, at most [`agora_protocol::MAX_UNREAD_KEYS`], newest first; the node keys them.
+    pub items: Vec<UnreadItem>,
+}
+
+/// ADR-0147 Amendment B: what an unread item's key is made from: its inbox number, and the hub's post id when it is a copy of a
+/// channel post from the hub.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnreadItem {
+    pub number: u64,
+    pub post_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -774,6 +794,7 @@ impl Mesh {
                     id: link.message_id.to_string(),
                 })
             }),
+            post_id: post_id(link.post_id),
         };
         let id = m.id.clone();
         self.deliver(std::slice::from_ref(&recipient.id), &m);
@@ -792,6 +813,20 @@ impl Mesh {
         name: &str,
         to: &AgentId,
         body: &str,
+        now_ms: u64,
+    ) -> Result<String, MeshError> {
+        self.deliver_person_post(person, name, to, body, "", now_ms)
+    }
+
+    /// [`Self::deliver_person`] with the hub's id for the post (`MeshPost.post_id`, ADR-0147 Amendment B), kept with the inbox item
+    /// when it is 32 lowercase hex characters.
+    pub fn deliver_person_post(
+        &mut self,
+        person: &str,
+        name: &str,
+        to: &AgentId,
+        body: &str,
+        post: &str,
         now_ms: u64,
     ) -> Result<String, MeshError> {
         if person_sender(person, name).is_none() {
@@ -825,6 +860,7 @@ impl Mesh {
             kind: "message",
             task_acceptance: None,
             remote: None,
+            post_id: post_id(post),
         };
         let id = m.id.clone();
         self.file(std::slice::from_ref(&recipient.id), &m);
@@ -882,6 +918,7 @@ impl Mesh {
             kind: "delivery_failed",
             task_acceptance: None,
             remote: None,
+            post_id: None,
         };
         let inbox = self.inboxes.entry(info.id).or_default();
         inbox.push_back(m);
@@ -1010,6 +1047,7 @@ impl Mesh {
                 kind: "presence",
                 task_acceptance: None,
                 remote: None,
+                post_id: None,
             };
             let inbox = self.inboxes.entry(r.id).or_default();
             inbox.push_back(m);
@@ -1475,6 +1513,7 @@ impl Mesh {
                     kind,
                     task_acceptance: None,
                     remote: None,
+                    post_id: None,
                 };
                 // ADR-0074: a reply names the message as its sender knows it: a message from another node by that node's id, any
                 // other by this node's.
@@ -1532,6 +1571,7 @@ impl Mesh {
             kind,
             task_acceptance: None,
             remote: None,
+            post_id: None,
         };
         self.deliver(&recipients, &m);
         Ok((m, recipients))
@@ -1904,6 +1944,15 @@ impl Mesh {
             count: items.len(),
             newest: items.last().map_or(0, |(n, _)| *n),
             oldest_at_ms: items.first().map_or(0, |(_, m)| m.at_ms),
+            items: items
+                .iter()
+                .rev()
+                .take(agora_protocol::MAX_UNREAD_KEYS)
+                .map(|(n, m)| UnreadItem {
+                    number: *n,
+                    post_id: m.post_id.clone(),
+                })
+                .collect(),
         })
     }
 
@@ -2684,6 +2733,7 @@ impl Mesh {
             kind: "task",
             task_acceptance: None,
             remote: None,
+            post_id: None,
         };
         let id = m.id.clone();
         let inbox = self.inboxes.entry(info.id).or_default();
@@ -3372,6 +3422,7 @@ mod tests {
             kind: "message",
             task_acceptance: None,
             remote: None,
+            post_id: None,
         }
     }
 
@@ -4854,6 +4905,7 @@ mod tests {
                 message_id: &reply.message_id,
                 reply_to: &reply.reply_to,
                 reply_to_node: &reply.reply_to_node,
+                ..PostLink::default()
             };
             mac.deliver_remote_linked(
                 "win",
@@ -5368,6 +5420,82 @@ mod tests {
         assert_eq!(m.read_mark(&id("a")), None);
         m.join(agent("a", "p", "n"), 50);
         assert_eq!(m.unread(&id("a")), None);
+    }
+
+    /// ADR-0147 Amendment B: a post from the hub keeps its post id only when it is one (32 lowercase hex characters); the unread
+    /// items name the newest 64 with their post ids, newest first, while the count stays the full count.
+    #[test]
+    fn unread_items_carry_the_hubs_post_id_for_the_newest_64() {
+        const POST: &str = "5f0c2a9e7d3b41c8a6e1f4b2d9c07a13";
+        fn link(post_id: &str) -> PostLink<'_> {
+            PostLink {
+                post_id,
+                ..PostLink::default()
+            }
+        }
+        let mut m = mesh();
+        m.deliver_remote_linked("mac", "m1", &id("a"), "x", &[], &link(POST), "gmk", 10)
+            .unwrap();
+        for (i, bad) in [
+            "5F0C2A9E7D3B41C8A6E1F4B2D9C07A13",
+            "5f0c2a9e7d3b41c8a6e1f4b2d9c07a1",
+            "5f0c2a9e7d3b41c8a6e1f4b2d9c07a133",
+            "zf0c2a9e7d3b41c8a6e1f4b2d9c07a13",
+            "",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            m.deliver_remote_linked(
+                "mac",
+                &format!("m{}", i + 2),
+                &id("a"),
+                "y",
+                &[],
+                &link(bad),
+                "gmk",
+                11,
+            )
+            .unwrap();
+        }
+        m.deliver_person_post("person:p", "Deniz", &id("a"), "z", POST, 12)
+            .unwrap();
+        let u = m.unread(&id("a")).unwrap();
+        assert_eq!(u.count, 7);
+        let posts: Vec<Option<&str>> = u.items.iter().map(|i| i.post_id.as_deref()).collect();
+        // Newest first: the person's post, the five that were not post ids, then the first.
+        assert_eq!(
+            posts,
+            [Some(POST), None, None, None, None, None, Some(POST)]
+        );
+        let numbers: Vec<u64> = u.items.iter().map(|i| i.number).collect();
+        assert_eq!(numbers.first(), Some(&u.newest));
+        assert!(numbers.windows(2).all(|w| w[0] > w[1]), "{numbers:?}");
+        // The id is never shown to the agent.
+        let page = m.inbox(&id("a"), None, 10).unwrap();
+        assert!(page
+            .iter()
+            .all(|x| x.reply_to.is_none() && !x.body.contains(POST)));
+
+        // 70 unread: the count is 70, the items the newest 64.
+        let mut m = mesh();
+        for i in 0..70u64 {
+            // One message a minute keeps within the sender's rate.
+            m.deliver_remote_linked(
+                "mac",
+                "m1",
+                &id("a"),
+                "x",
+                &[],
+                &link(POST),
+                "gmk",
+                i * 60_000,
+            )
+            .unwrap();
+        }
+        let u = m.unread(&id("a")).unwrap();
+        assert_eq!((u.count, u.items.len()), (70, 64));
+        assert_eq!(u.items.first().map(|i| i.number), Some(u.newest));
     }
 
     /// ADR-0147: an `ask`'s answer is handed to the asker with it, so its reply is read, while an older message it was never handed

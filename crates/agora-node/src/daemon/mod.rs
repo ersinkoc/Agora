@@ -253,6 +253,9 @@ pub struct EventSink {
     /// unread counts ([`EventSink::unread_link`]). Set at each welcome; kept while the link is down, since what is recorded meanwhile
     /// is buffered for the same hub, and a count that drops while offline must still reach it.
     unread_link: AtomicBool,
+    /// ADR-0147 Amendment B: the last hub link agreed on `mesh.unread_keys.v1` too, so the counts carry their keys
+    /// ([`EventSink::unread_keys_link`]). Set and kept as [`Self::unread_link`] is.
+    unread_keys_link: AtomicBool,
     /// ADR-0161: the agents' activity lines the hub link sends (`None` until the node sets its chat board).
     activity: std::sync::OnceLock<Arc<crate::activity::Activity>>,
 }

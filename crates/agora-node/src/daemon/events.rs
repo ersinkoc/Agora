@@ -106,6 +106,7 @@ impl EventSink {
             reported: Mutex::new(Reported::default()),
             last_online: AtomicU64::new(0),
             unread_link: std::sync::atomic::AtomicBool::new(false),
+            unread_keys_link: std::sync::atomic::AtomicBool::new(false),
             process_run_id: Self::new_process_run_id(),
             set_aside,
             ledger: std::sync::OnceLock::new(),
@@ -367,6 +368,17 @@ impl EventSink {
     /// ADR-0147 Amendment A: whether the node records `AgentUnreadChanged` now: only for a hub that agreed on `mesh.unread.v1`.
     pub fn unread_link(&self) -> bool {
         self.unread_link.load(Ordering::Acquire)
+    }
+
+    /// ADR-0147 Amendment B: the hub link's welcome said whether both sides agreed on `mesh.unread_keys.v1`.
+    pub fn set_unread_keys_link(&self, agreed: bool) {
+        self.unread_keys_link.store(agreed, Ordering::Release);
+    }
+
+    /// ADR-0147 Amendment B: whether the unread counts the node records carry their keys: only for a hub that agreed on
+    /// `mesh.unread_keys.v1` (the link strips them for any other, `agora_protocol::gated_events::for_link`).
+    pub fn unread_keys_link(&self) -> bool {
+        self.unread_keys_link.load(Ordering::Acquire)
     }
 
     /// The `seq` of the last `NodeOnline` this sink recorded, 0 for none.

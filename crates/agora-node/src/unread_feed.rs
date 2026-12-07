@@ -5,7 +5,8 @@
 //! back. The first value of an agent the hub has not been told about is passed on only when it is not 0 (the hub's own is 0).
 //! Each run of an agent starts afresh: its `AgentStarted` cleared the hub's count, while its inbox (kept by its id) may still hold
 //! the same count.
-//! Content-free: a count and a time, never a message id, sender, body or path.
+//! Content-free: a count, a time and opaque keys (ADR-0147 Amendment B, [`crate::unread_keys`]), never a message id, sender, body or
+//! path.
 //! Pure state, no clock or I/O of its own (the caller passes `now`), so it is deterministic to test.
 
 use std::collections::HashMap;
@@ -16,11 +17,13 @@ use agora_core::AgentId;
 /// At most one change per agent this often (a drop to 0 excepted).
 pub const EVERY: Duration = Duration::from_secs(5);
 
-/// An agent's unread messages as the hub is told them: how many, and when the oldest arrived (0 with a count of 0).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// An agent's unread messages as the hub is told them: how many, when the oldest arrived (0 with a count of 0) and the keys of the
+/// newest (ADR-0147 Amendment B; none with a count of 0, and none on a link that did not agree on `mesh.unread_keys.v1`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UnreadNow {
     pub count: u32,
     pub oldest_at_ms: u64,
+    pub keys: Vec<u64>,
 }
 
 impl UnreadNow {
@@ -30,7 +33,14 @@ impl UnreadNow {
         Self {
             count,
             oldest_at_ms: if count == 0 { 0 } else { oldest_at_ms },
+            keys: Vec::new(),
         }
+    }
+
+    /// With the keys of the newest items, at most the count's and [`agora_protocol::MAX_UNREAD_KEYS`].
+    pub fn with_keys(mut self, keys: Vec<u64>) -> Self {
+        self.keys = agora_protocol::unread_keys_kept(self.count, &keys);
+        self
     }
 }
 
@@ -75,8 +85,7 @@ impl UnreadFeed {
                 run: *run,
                 ..Told::default()
             });
-            let last = told.value.unwrap_or_default();
-            if *value == last {
+            if told.value.as_ref().unwrap_or(&UnreadNow::default()) == value {
                 continue;
             }
             let due = value.count == 0
@@ -84,9 +93,9 @@ impl UnreadFeed {
                     .at
                     .is_none_or(|at| now.saturating_duration_since(at) >= EVERY);
             if due {
-                told.value = Some(*value);
+                told.value = Some(value.clone());
                 told.at = Some(now);
-                out.push((id.clone(), *value));
+                out.push((id.clone(), value.clone()));
             }
         }
         out
@@ -230,5 +239,30 @@ mod tests {
     fn a_count_too_big_saturates_and_zero_carries_no_time() {
         assert_eq!(UnreadNow::new(usize::MAX, 5).count, u32::MAX);
         assert_eq!(UnreadNow::new(0, 5), UnreadNow::default());
+        assert_eq!(
+            UnreadNow::new(0, 5).with_keys(vec![1, 2]),
+            UnreadNow::default()
+        );
+    }
+
+    /// ADR-0147 Amendment B: the keys are kept up to the count (and 64), and a change of the keys alone is a change, told within the
+    /// same 5 s as a count's.
+    #[test]
+    fn the_keys_are_cut_to_the_count_and_a_change_of_them_is_told() {
+        let k = |count: usize, keys: &[u64]| UnreadNow::new(count, 100).with_keys(keys.to_vec());
+        assert_eq!(k(2, &[7, 8, 9]).keys, vec![7, 8]);
+        assert_eq!(k(70, &(0..70).collect::<Vec<_>>()).keys.len(), 64);
+        let t0 = Instant::now();
+        let mut f = UnreadFeed::new();
+        assert_eq!(
+            f.look(t0, &[(a("a-1"), R, k(2, &[7, 8]))]),
+            vec![(a("a-1"), k(2, &[7, 8]))]
+        );
+        assert_eq!(f.look(t0 + S, &[(a("a-1"), R, k(2, &[9, 8]))]), vec![]);
+        assert_eq!(
+            f.look(t0 + 5 * S, &[(a("a-1"), R, k(2, &[9, 8]))]),
+            vec![(a("a-1"), k(2, &[9, 8]))]
+        );
+        assert_eq!(f.look(t0 + 11 * S, &[(a("a-1"), R, k(2, &[9, 8]))]), vec![]);
     }
 }

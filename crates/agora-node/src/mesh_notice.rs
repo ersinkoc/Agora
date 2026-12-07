@@ -601,6 +601,7 @@ mod tests {
             count,
             newest,
             oldest_at_ms: at_ms,
+            ..Default::default()
         })
     }
 

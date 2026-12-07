@@ -1066,6 +1066,8 @@ fn dispatch_outbound(mesh: &Arc<Mutex<Mesh>>, remote: &RemoteSlot, allowed: &Ato
                         message_id: &o.message_id,
                         reply_to: &o.reply_to,
                         reply_to_node: &o.reply_to_node,
+                        // ADR-0147 Amendment B: only the hub writes a post id.
+                        post_id: "",
                     },
                     Box::new(move |r| {
                         if let Err(code) = r {
@@ -1156,6 +1158,7 @@ fn handoff_message(record: &crate::handoff_store::Record) -> agora_mesh::broker:
         kind: "handoff",
         task_acceptance: None,
         remote: None,
+        post_id: None,
     }
 }
 
@@ -1186,6 +1189,7 @@ fn acceptance_message(
             accepted_at_ms: notice.accepted_at_ms,
         })),
         remote: None,
+        post_id: None,
     }
 }
 
@@ -1248,6 +1252,8 @@ pub struct MeshServer {
     inbox_store: Arc<Mutex<Option<crate::inbox_store::InboxStore>>>,
     /// Writes new inbox items to [`Self::inbox_store`] every [`INBOX_FLUSH_EVERY`] (started by [`Self::open_inboxes`]).
     inbox_writer: Mutex<Option<JoinHandle<()>>>,
+    /// ADR-0147 Amendment B: the salt of the unread items' keys ([`crate::unread_keys`]), set by [`Self::open_unread_salt`].
+    unread_salt: std::sync::OnceLock<crate::unread_keys::Salt>,
     agents: Mutex<HashMap<AgentId, AgentServer>>,
     /// #1093: agents whose endpoint is closing (an `unregister` between taking it out of `agents` and its broker `leave`), with how
     /// many closings are under way. Taken before `agents` wherever both are held. A registration of the agent waits until none is

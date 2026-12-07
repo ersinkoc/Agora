@@ -69,6 +69,8 @@ pub const CAPABILITIES: &[&str] = &[
     "task.dispatch",
     // ADR-0147 Amendment A (t-2314): an agent's unread Team chat count (`AgentUnreadChanged`), sent only when the hub offers it too.
     agora_protocol::handshake::MESH_UNREAD_V1,
+    // ADR-0147 Amendment B (t-3966): the keys of an agent's newest unread items with its count, so a window counts each post once.
+    agora_protocol::handshake::MESH_UNREAD_KEYS_V1,
     // ADR-0060
     "agent.resume",
     // ADR-0108: the hub passes a person's forget of a closed agent on (`AgentForget` with the node's own id); the node removes the
@@ -2675,6 +2677,7 @@ pub(crate) fn mesh_post_answer(
                 &post.from_person_name,
                 &agora_core::AgentId::new(&post.to),
                 &post.body,
+                &post.post_id,
             )?;
             return Ok(Ok_::Empty(agora_protocol::v1::Empty {}));
         }
@@ -2691,6 +2694,7 @@ pub(crate) fn mesh_post_answer(
                 message_id: &post.message_id,
                 reply_to: &post.reply_to,
                 reply_to_node: &post.reply_to_node,
+                post_id: &post.post_id,
             },
             here,
         )?;

@@ -122,6 +122,10 @@ impl Node {
         if let Err(e) = mesh.open_inboxes(&cfg.data_dir) {
             crate::log_line!("mesh: inboxes are not kept across a restart: {e}");
         }
+        // ADR-0147 Amendment B: the salt of the unread items' keys; without it only the hub's channel posts are keyed.
+        if let Err(e) = mesh.open_unread_salt(&cfg.data_dir) {
+            crate::log_line!("mesh: unread items other than channel posts get no key: {e}");
+        }
         // ADR-0039: before agents are taken up, so each gets back the shared-board leases the last run renewed for it.
         if let Err(e) = mesh.open_lease_renewals(&cfg.data_dir) {
             crate::log_line!("mesh: lease renewals are not kept across a restart: {e}");
