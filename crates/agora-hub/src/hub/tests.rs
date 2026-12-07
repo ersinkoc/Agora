@@ -915,6 +915,16 @@ mod hub_tests {
                 ),
                 (2, Some(&good), false)
             );
+            // t-3205 S11b (agora-ac's Q3): the statement that set the grant names the person whose device signed it, and the board keeps
+            // them with that grant; the role change before it names nobody.
+            assert_eq!(
+                (
+                    said[0].actor_person_id.as_str(),
+                    said[1].actor_person_id.as_str()
+                ),
+                ("", "owner")
+            );
+            assert_eq!(hub.boards.granted_by("p"), Some((2, "owner".into())));
             let (view, pos) = hub.view();
             let snapshot = crate::server::snapshot_of(&view, pos);
             assert_eq!(snapshot.team[0].grant.as_deref(), Some(&good));
@@ -933,6 +943,11 @@ mod hub_tests {
             hub.boards.team("p").grant().map(|g| g.version),
             Some(2),
             "restored with the board"
+        );
+        assert_eq!(
+            hub.boards.granted_by("p"),
+            Some((2, "owner".into())),
+            "who granted it, restored with it"
         );
         hub.end_expired_grants(expires - 1);
         assert_eq!(statements(&hub).len(), 2, "not yet");
@@ -964,6 +979,7 @@ mod hub_tests {
             ),
             (3, true, true)
         );
+        assert_eq!(hub.boards.granted_by("p"), None, "no grant, nobody");
         hub.end_expired_grants(expires + 1);
         assert_eq!(statements(&hub).len(), 3, "once");
         assert!(hub.view().0.teams[&(String::new(), "p".to_string())]

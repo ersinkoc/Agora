@@ -81,10 +81,14 @@ pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
             }
             Some(shown)
         }
-        Some(Body::TeamChanged(c)) if !owner_window && c.grant.is_some() => {
+        // t-3205 S11b: so is the person who set the grant (`actor_person_id` on the hub's statement that carried it).
+        Some(Body::TeamChanged(c))
+            if !owner_window && (c.grant.is_some() || !c.actor_person_id.is_empty()) =>
+        {
             let mut shown = ev.clone();
             if let Some(Body::TeamChanged(c)) = &mut shown.body {
                 c.grant = None;
+                c.actor_person_id.clear();
             }
             Some(shown)
         }
@@ -3061,5 +3065,22 @@ mod tests {
             redact_account(&ended, false).is_none(),
             "an end carries nothing to hide"
         );
+        // t-3205 S11b: the person who set a grant is the owner's alone too, with or without the grant beside it.
+        let mut by = change.clone();
+        if let Some(Body::TeamChanged(c)) = &mut by.body {
+            c.actor_person_id = "owner".into();
+        }
+        assert!(redact_account(&by, true).is_none());
+        let Some(Body::TeamChanged(shown)) = redact_account(&by, false).and_then(|e| e.body) else {
+            panic!("not a team change");
+        };
+        assert!(shown.grant.is_none() && shown.actor_person_id.is_empty());
+        if let Some(Body::TeamChanged(c)) = &mut by.body {
+            c.grant = None;
+        }
+        let Some(Body::TeamChanged(shown)) = redact_account(&by, false).and_then(|e| e.body) else {
+            panic!("not a team change");
+        };
+        assert!(shown.actor_person_id.is_empty());
     }
 }

@@ -79,8 +79,9 @@ fn run(text: &str) -> Option<RunId> {
     Some(RunId::new(bytes))
 }
 
-/// `team` as the stored board keeps it, or `None` for a team at version 0.
-pub(crate) fn team_json(team: &TeamState) -> Option<Value> {
+/// `team` as the stored board keeps it, or `None` for a team at version 0. `granted_by`: the person who set its grant in force
+/// (t-3205 S11b), kept beside the grant with its version.
+pub(crate) fn team_json(team: &TeamState, granted_by: Option<&str>) -> Option<Value> {
     (team.version() > 0).then(|| {
         let mut stored = json!({
             "version": team.version(),
@@ -101,6 +102,9 @@ pub(crate) fn team_json(team: &TeamState) -> Option<Value> {
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect::<String>());
+            if let Some(user) = granted_by {
+                stored["grant_by"] = json!({"version": grant.version, "user": user});
+            }
         }
         stored
     })
@@ -153,6 +157,25 @@ pub(crate) fn team_of(stored: &Value) -> Option<TeamState> {
         Some(grant) => TeamState::restore_with_grant(version, members, Some(grant)).unwrap_or(bare),
         None => bare,
     })
+}
+
+/// t-3205 S11b: the person a stored board says set `team`'s grant in force (`team` as [`team_of`] read it from `stored`): only for
+/// that very grant (its version), a plain person id; `None` otherwise.
+pub(crate) fn granted_by_of(stored: &Value, team: &TeamState) -> Option<String> {
+    let grant = team.grant()?;
+    let by = stored.get("team")?.get("grant_by")?;
+    if by["version"].as_u64() != Some(grant.version) {
+        return None;
+    }
+    by["user"]
+        .as_str()
+        .filter(|user| plain_person(user))
+        .map(str::to_owned)
+}
+
+/// A person id the hub keeps as who set a grant: not empty, bounded, no control character.
+fn plain_person(user: &str) -> bool {
+    !user.is_empty() && user.len() <= 256 && !user.chars().any(char::is_control)
 }
 
 /// ADR-0115: of several stored boards of one project, the team at the highest version (a damaged one is left out), and the versions
@@ -264,6 +287,38 @@ impl super::Boards {
         let applied = change(&mut after)?;
         mesh.install_team(project, after.clone());
         Ok((before, after, applied))
+    }
+
+    /// t-3205 S11b: who set `project`'s grant at `version` (`None`: nobody known; an old entry for another version is dropped).
+    pub(crate) fn set_granted_by(&self, project: &str, granted: Option<(u64, String)>) {
+        let mut by = self.granted_by.lock().unwrap_or_else(|e| e.into_inner());
+        match granted.filter(|(_, user)| plain_person(user)) {
+            Some(granted) => {
+                by.insert(project.to_owned(), granted);
+            }
+            None => {
+                by.remove(project);
+            }
+        }
+    }
+
+    /// t-3205 S11b: the person who set `team`'s grant in force on `project`'s board, for that grant's version only. Takes only the
+    /// `granted_by` lock, so a caller may hold `by_project`.
+    pub(crate) fn granted_by_locked(&self, project: &str, team: &TeamState) -> Option<String> {
+        let version = team.grant()?.version;
+        self.granted_by
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .filter(|(at, _)| *at == version)
+            .map(|(_, user)| user.clone())
+    }
+
+    /// t-3205 S11b: the person who set `project`'s grant in force now, with that grant's version.
+    pub(crate) fn granted_by(&self, project: &str) -> Option<(u64, String)> {
+        let team = self.team(project);
+        let user = self.granted_by_locked(project, &team)?;
+        Some((team.grant()?.version, user))
     }
 
     /// `project`'s team on this board now.
@@ -391,7 +446,7 @@ mod tests {
     #[test]
     fn a_grant_comes_back_from_the_stored_board_as_it_was_signed() {
         let team = granted(3, &["create", "give"]);
-        let stored = json!({"team": team_json(&team).unwrap()});
+        let stored = json!({"team": team_json(&team, None).unwrap()});
         let back = team_of(&stored).unwrap();
         assert_eq!(back, team);
         assert_eq!(
@@ -406,11 +461,38 @@ mod tests {
         assert_eq!(back.grant().unwrap().expires_at_ms, 2_000);
     }
 
+    /// t-3205 S11b (agora-ac's Q3): who set the grant is stored beside it and read back only for that grant's version, as a plain
+    /// person id; a board without it (stored before), or one naming another version, names nobody.
+    #[test]
+    fn who_set_the_grant_comes_back_only_with_that_grant() {
+        let with_grant = granted(3, &["give"]);
+        let stored = json!({"team": team_json(&with_grant, Some("owner")).unwrap()});
+        let back = team_of(&stored).unwrap();
+        assert_eq!(granted_by_of(&stored, &back).as_deref(), Some("owner"));
+        let mut older = stored.clone();
+        older["team"].as_object_mut().unwrap().remove("grant_by");
+        assert_eq!(granted_by_of(&older, &back), None);
+        for bad in [
+            json!({"version": 4, "user": "owner"}),
+            json!({"version": 3, "user": ""}),
+            json!({"version": 3, "user": "a\u{7}b"}),
+            json!({"version": 3}),
+        ] {
+            let mut t = stored.clone();
+            t["team"]["grant_by"] = bad.clone();
+            assert_eq!(granted_by_of(&t, &back), None, "{bad}");
+        }
+        // No grant: nothing is stored or read, whoever is named.
+        let bare = json!({"team": team_json(&team(), Some("owner")).unwrap()});
+        assert!(bare["team"].get("grant_by").is_none());
+        assert_eq!(granted_by_of(&stored, &team()), None);
+    }
+
     /// t-2128 S7a: a damaged grant, or one that does not hold in the stored team (another run, a later version, an unknown action), is
     /// left out and the team kept.
     #[test]
     fn a_damaged_or_stale_grant_is_left_out_the_team_kept() {
-        let good = team_json(&granted(3, &["give"])).unwrap();
+        let good = team_json(&granted(3, &["give"]), None).unwrap();
         let other_run = {
             let mut members: Vec<_> = team()
                 .members()
@@ -419,10 +501,10 @@ mod tests {
             members[0].1.binding = Some(RunId::new([0xcd; 16]));
             let t =
                 TeamState::restore_with_grant(3, members, Some(grant(3, 0xcd, &["give"]))).unwrap();
-            team_json(&t).unwrap()["grant"].clone()
+            team_json(&t, None).unwrap()["grant"].clone()
         };
         let later = {
-            let mut t = team_json(&granted(3, &["give"])).unwrap();
+            let mut t = team_json(&granted(3, &["give"]), None).unwrap();
             let mut g = granted(3, &["give"]).grant().unwrap().clone();
             let mut wire = wire_grant(&g).unwrap();
             wire.team_version = 4;
@@ -524,9 +606,9 @@ mod tests {
     /// A team goes into the stored board and comes back as it was; a team at version 0 is not stored.
     #[test]
     fn a_team_comes_back_from_the_stored_board_as_it_was() {
-        let stored = json!({"team": team_json(&team()).unwrap()});
+        let stored = json!({"team": team_json(&team(), None).unwrap()});
         assert_eq!(team_of(&stored).unwrap(), team());
-        assert!(team_json(&TeamState::default()).is_none());
+        assert!(team_json(&TeamState::default(), None).is_none());
         // A team whose every role was cleared keeps its version.
         let mut cleared = team();
         for (id, _) in team().members() {
@@ -542,7 +624,7 @@ mod tests {
                 )
                 .unwrap();
         }
-        let stored = json!({"team": team_json(&cleared).unwrap()});
+        let stored = json!({"team": team_json(&cleared, None).unwrap()});
         assert_eq!(
             team_of(&stored).map(|t| (t.version(), t.members().count())),
             Some((5, 0))
@@ -552,7 +634,7 @@ mod tests {
     /// A damaged team is left out: a wrong run, an unknown role, two leaders, a qualified agent id, version 0.
     #[test]
     fn a_damaged_team_is_left_out() {
-        let good = team_json(&team()).unwrap();
+        let good = team_json(&team(), None).unwrap();
         let mut bad = Vec::new();
         for (path, value) in [
             (("members", 0, "first_run"), json!("ab")),
@@ -578,7 +660,7 @@ mod tests {
     /// Of several stored boards, the team at the highest version is kept; a damaged one does not count.
     #[test]
     fn a_merge_keeps_the_team_at_the_highest_version() {
-        let three = team_json(&team()).unwrap();
+        let three = team_json(&team(), None).unwrap();
         let mut seven = three.clone();
         seven["version"] = json!(7);
         let mut broken = three.clone();

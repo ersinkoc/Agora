@@ -297,6 +297,11 @@ pub struct Boards {
     /// board). Their agents were registered (as lease holders) with no run, so the first `sync` takes one whose run began after that
     /// position for a new run, never the old one's. Taken after `runs`, never before it.
     loaded: Mutex<BTreeMap<String, Loaded>>,
+    /// t-3205 S11b (agora-ac's Q3): the person who set each shared project's grant in force, by project, with the grant's version:
+    /// the owner a leader's hand-on acts for. Set from the hub's own team change that carried that grant, stored with the team and read
+    /// back with it; a grant without one (set before this, or handed over with a machine's board) names nobody, and a leader's hand-on
+    /// under it is refused. Taken after `by_project`, never before it.
+    granted_by: Mutex<BTreeMap<String, (u64, String)>>,
 }
 
 /// ADR-0124 Amendment B: the runs whose leases the project's board keeps while their agents are off it (their node started again and
@@ -875,8 +880,11 @@ impl Boards {
             stored["positions"] = json!(positions);
         }
         // ADR-0155 (t-2931 slice 3a): the project's team, which an older hub ignores.
-        if let Some(team) = teams::team_json(&mesh.team(project)) {
-            stored["team"] = team;
+        let team = mesh.team(project);
+        if let Some(team_json) =
+            teams::team_json(&team, self.granted_by_locked(project, &team).as_deref())
+        {
+            stored["team"] = team_json;
         }
         Some(stored.to_string().into_bytes())
     }
@@ -1608,6 +1616,10 @@ impl Boards {
         }
         // ADR-0155 (t-2931 slice 3a): its team, read before the board is taken; a damaged one is left out, the board kept.
         let team = teams::team_of(&v);
+        // t-3205 S11b: who set its grant, kept only for the grant restored with it.
+        let granted_by = team
+            .as_ref()
+            .and_then(|team| Some((team.grant()?.version, teams::granted_by_of(&v, team)?)));
         let restarted = self
             .restarted
             .lock()
@@ -1626,6 +1638,7 @@ impl Boards {
             }
             mesh.install_team(project, team);
         }
+        self.set_granted_by(project, granted_by);
         if v["durable_writer"].as_bool() == Some(true) {
             mesh.pin_shared_board();
         }

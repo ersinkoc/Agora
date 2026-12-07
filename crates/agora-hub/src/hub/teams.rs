@@ -213,7 +213,9 @@ impl Hub {
             },
             _ => return None,
         };
-        Some(self.shared_team_locked(&mut g, &project, project_id, expected, agent, ask, now_ms))
+        Some(self.shared_team_locked(
+            &mut g, &project, project_id, expected, agent, ask, user, now_ms,
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -225,6 +227,7 @@ impl Hub {
         expected: u64,
         agent: Option<&v1::TeamAgentIdentity>,
         ask: Ask,
+        user: &str,
         now_ms: u64,
     ) -> Result<v1::ProjectTeam, Error> {
         let unavailable = || Error::new(ErrorCode::BoardUnavailable).with("project_id", project);
@@ -315,7 +318,15 @@ impl Hub {
                 (Ask::Set { .. } | Ask::Unbind { .. }, None) => Err(TeamRefusal::RunUnproven),
             })
             .map_err(|e| refusal(unbind, e))?;
-        let statement = crate::board::teams::delta(project, &before, &after);
+        let mut statement = crate::board::teams::delta(project, &before, &after);
+        // t-3205 S11b (agora-ac's Q3): the person whose device signed the grant this change set, on the hub's own statement and kept
+        // with the team, so a leader's hand-on under that grant names whom it acted for; never another change's person.
+        let granted_before = self.boards.granted_by(project);
+        if let Some(grant) = after.grant().filter(|g| before.grant() != Some(*g)) {
+            statement.actor_person_id = user.to_owned();
+            self.boards
+                .set_granted_by(project, Some((grant.version, user.to_owned())));
+        }
         if let Err(e) = self.store_board(
             g,
             project,
@@ -325,6 +336,7 @@ impl Hub {
             now_ms,
         ) {
             self.boards.restore(project, checkpoint);
+            self.boards.set_granted_by(project, granted_before);
             crate::log_line!("team: shared board {project} not stored: {e:?}");
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
         }
