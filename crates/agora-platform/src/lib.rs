@@ -3178,6 +3178,55 @@ pub fn kill_process_tree(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
+/// What a child started, ended with it: on Windows, where a process has no group, the child is put into a job of its own
+/// (kill-on-close) right after it starts, so [`ChildTree::end`], or dropping the tree, ends every process still in that job: the
+/// child's own children included, such as a helper git started that holds git's output open. A process the child started before it
+/// was put in the job (the moment between its start and the next call) is not covered, and where this process may not make or nest a
+/// job ([`ChildTree::held`] says), nothing is, as before. Unix: nothing; a child started with [`own_process_group`] is ended with its
+/// group by [`kill_process_tree`] and [`try_wait_group`].
+pub struct ChildTree {
+    #[cfg(windows)]
+    job: Option<winhold::JobHandle>,
+}
+
+/// The [`ChildTree`] of a child that was just started.
+pub fn child_tree(child: &std::process::Child) -> ChildTree {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        ChildTree {
+            job: winhold::kill_on_close_job(child.as_raw_handle().cast()).ok(),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = child;
+        ChildTree {}
+    }
+}
+
+impl ChildTree {
+    /// Ends every process still in the tree (Windows); nothing elsewhere.
+    pub fn end(&self) {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.terminate();
+        }
+    }
+
+    /// Whether the tree is held: on Windows, whether the child is in a job of its own; elsewhere, whether its process group does it.
+    pub fn held(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.job.is_some()
+        }
+        #[cfg(not(windows))]
+        {
+            cfg!(unix)
+        }
+    }
+}
+
 /// Starts `cmd` detached from this process, its terminal and its session (ADR-0062): it survives the terminal closing, the SSH session
 /// ending and this process being killed. Standard input is empty; standard output and error are appended to `log` (created readable by
 /// the user only). Unix: a new session (`setsid`), so no terminal hangup or Ctrl-C reaches it; Windows: `DETACHED_PROCESS` and

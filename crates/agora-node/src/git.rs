@@ -1503,12 +1503,15 @@ fn bounded(
     agora_platform::own_process_group(&mut command.command);
     command.command.stdin(std::process::Stdio::null());
     let mut child = command.args(args).spawn_piped()?;
+    // Windows: git's own children (a remote helper, a credential helper, `sh`, `ssh`) are in the tree too; a process group does it on Unix.
+    let tree = agora_platform::child_tree(&child);
     let status = loop {
         match agora_platform::try_wait_group(&mut child) {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
             result => {
                 agora_platform::kill_process_tree(&mut child);
+                tree.end();
                 if result.is_ok() {
                     crate::log_line!("task anchor: Git lookup timed out");
                 }
@@ -1516,6 +1519,9 @@ fn bounded(
             }
         }
     };
+    // What git left running (a helper that has its output) would hold the pipe open and the read below past the deadline: ended first,
+    // as `try_wait_group` ends what is left in the group on Unix.
+    tree.end();
     let mut bytes = Vec::new();
     if let Some(output) = child.stdout.take() {
         output.take(keep).read_to_end(&mut bytes).map_err(io)?;

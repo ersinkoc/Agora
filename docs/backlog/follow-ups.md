@@ -409,13 +409,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`symlink_metadata`, then an open with `FILE_FLAG_OPEN_REPARSE_POINT`, `link_facts`, `owned_by_this_user`) passes
   `cargo clippy -p agora-platform --target x86_64-pc-windows-gnu --all-targets -D warnings`, but nothing has run it: WHITE was offline.
   Run `cargo test -p agora-platform --test own_file` and `cargo test -p agora --test cli typing` on WHITE, and remove this line.
-- **A git the node bounds stops only `git.exe` on Windows** (white/agent-85, 2026-12-07, 0.3.58 pre-cut; agora-ac). On Windows,
-  `git::bounded`'s deadline calls `agora_platform::kill_process_tree`, which there is only `child.kill()`: `own_process_group` and
-  `try_wait_group` act on Unix alone. What git started (`git-remote-https`, a credential helper such as Git Credential Manager, `sh`,
-  `ssh`) keeps running until the node's own job object ends it, so the checkpoint fetch's "one 3 s deadline that stops the whole process
-  tree" (and the look's) holds on Windows only through that job. Not checked: whether `bounded`'s pipe readers then also wait on
-  those children. Fix: start bounded git in a job of its own (kill-on-close) and close it at the deadline. Prove it with a fake helper
-  that sleeps, under the test seam that keeps the person's config out (`checkpoint_fetch::git_in`).
+- **A process a bounded git starts in its first instant is not in its job** (agora-ac, 2026-12-07, after `child_tree`). On Windows
+  `git::bounded` puts git into a kill-on-close job right after it starts (`agora_platform::child_tree`), so whatever git starts before
+  that call returns stays outside the job and outlives a deadline. The full fix gives the job at creation (`PROC_THREAD_ATTRIBUTE_JOB_LIST`,
+  or `CREATE_SUSPENDED`, assign, resume), which std's `Command` cannot do on stable today.
 - **The checkpoint fetch should set `GCM_INTERACTIVE=never`** (after the 0.3.58 tag; agora-ac, white/agent-85, 2026-12-07). The fetch
   keeps the person's system and global credential helpers on purpose (stored credentials for a private https remote), and already
   passes `credential.interactive=never` and `GIT_TERMINAL_PROMPT=0`. But Git Credential Manager's own `GCM_INTERACTIVE` beats the git

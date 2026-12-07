@@ -1133,6 +1133,58 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         assert_eq!(names_remote(b"remote.\xff.url\0", url), None);
     }
 
+    /// The fetch's 3 s deadline ends what git started too, not only git (follow-ups: "A git the node bounds stops only `git.exe` on
+    /// Windows"): an ssh that never answers is stopped at the deadline with its own children, and the look comes back then.
+    #[test]
+    fn the_deadline_ends_what_the_fetch_started() {
+        let (root, tip) = remote_and_clone("deadline-tree");
+        let down = root.join("down");
+        git(
+            &down,
+            &["remote", "set-url", "origin", "ssh://127.0.0.1/r.git"],
+        );
+        let pid_file = root.join("ssh.pid");
+        let stub = root.join("ssh-sleeps.sh");
+        // Its own process id as the system knows it (Git for Windows' sh: `/proc/$$/winpid`), then a wait far past the deadline.
+        std::fs::write(
+            &stub,
+            format!(
+                "#!/bin/sh\ncat /proc/$$/winpid > '{p}' 2>/dev/null || echo $$ > '{p}'\nsleep 30\n",
+                p = slash(&pid_file)
+            ),
+        )
+        .unwrap();
+        let _ = Command::new("chmod").arg("755").arg(&stub).status();
+        TEST_SSH.with(|ssh| *ssh.borrow_mut() = Some(slash(&stub)));
+        let fetch = CheckpointFetch::new();
+        let began = Instant::now();
+        assert_eq!(
+            look(&down, Some(&fetch), &tip, 0),
+            CheckpointReach::Missing(tip.clone())
+        );
+        let took = began.elapsed();
+        TEST_SSH.with(|ssh| *ssh.borrow_mut() = None);
+        assert!(
+            took < DEADLINE + std::time::Duration::from_secs(3),
+            "the look came back after {took:?}"
+        );
+        let pid: u32 = std::fs::read_to_string(&pid_file)
+            .expect("the ssh stub ran")
+            .trim()
+            .parse()
+            .unwrap();
+        let gone_by = Instant::now() + std::time::Duration::from_secs(5);
+        while agora_platform::process_start_time(pid).is_some() && Instant::now() < gone_by {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let left = agora_platform::process_start_time(pid).is_some();
+        if left {
+            let _ = agora_platform::terminate_process(pid);
+        }
+        assert!(!left, "the ssh git started outlived the fetch's deadline");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// t-3596 F2: over ssh, a `remote.<url>.url` or `.uploadpack` for the fetch's own URL set before the check refuses the fetch (no ssh
     /// runs), and an upload program written in the window is never asked for: the server is asked for `git-upload-pack` (the control
     /// shows what a plain fetch asks for).

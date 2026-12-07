@@ -184,7 +184,15 @@ pub struct HeldProcess {
 
 /// An owned job object handle.
 #[derive(Debug)]
-struct JobHandle(HANDLE);
+pub(crate) struct JobHandle(HANDLE);
+
+impl JobHandle {
+    /// Ends every process in the job now.
+    pub(crate) fn terminate(&self) {
+        // SAFETY: a live job handle; a failure (nothing left to end) changes nothing.
+        unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0, 1) };
+    }
+}
 
 // SAFETY: a job handle is an opaque id any thread may use.
 unsafe impl Send for JobHandle {}
@@ -198,7 +206,7 @@ impl Drop for JobHandle {
 }
 
 /// A kill-on-close job with nothing else set, with `process` in it.
-fn kill_on_close_job(process: HANDLE) -> io::Result<JobHandle> {
+pub(crate) fn kill_on_close_job(process: HANDLE) -> io::Result<JobHandle> {
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
         SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
