@@ -376,14 +376,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   call's title or a plan step, never a screen), cut for secrets as chat items are and rate-limited, would need a new message or
   snapshot field: proposed as [ADR-0161](../adr/0161-an-agent-says-in-one-line-what-it-is-doing.md).
 
-- **A confined start the node refuses leaves its agent's private temp folder** (agent-67 on mac, 2026-12-07; held until after the
-  0.3.58 tag). `sandbox.rs` makes the agent's temp folder (`make_agent_temp(agent_temp(worktree))`) while it builds the confinement
-  profile, before the start can still be refused. A start refused after that (`agent.sandbox_unavailable`, e.g. a `sandbox.read`
-  that reaches the node's store) never reaches `git::remove_worktree`, the only caller of `remove_agent_temp`, so
-  `agora-agent-<worktree>-<hash>` stays in the system temp folder for good. Repro on macOS (where `PRIVATE_TEMP` holds):
-  `cargo test -p agora --test secret_cli a_secret_is_in_no_output` leaves one `agora-agent-probe-*` per run. The fix removes the
-  folder on every refusal after it was made (or makes it only once the start can no longer be refused), with a test that a refused
-  confined start leaves no `agora-agent-*`.
 - **`scripts/local-ci.sh`'s browser steps fail when `CARGO_TARGET_DIR` points outside the repository** (agent-199, 2026-12-07,
   local-ci for 0.3.58). Its `browser-build` builds `agora` and `agora-fake-agent` into `$CARGO_TARGET_DIR`, but the e2e scripts read
   `<repo>/target/debug/agora` (`e2e-browser.mjs` stops at once with `spawn … ENOENT`). A clone run with its own target, as the shared

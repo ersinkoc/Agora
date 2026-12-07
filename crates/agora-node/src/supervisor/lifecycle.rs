@@ -31,14 +31,39 @@ impl Supervisor {
             return Ok(());
         };
         let program = self.launch_program(kind, first);
-        match self.sandbox_for(project, kind, worktree, &program) {
+        // Only a check: the agent's private temp folder its profile made is taken back whatever the answer (the launch makes it again),
+        // so a start refused here or failing before its launch leaves none behind.
+        let temp = crate::sandbox::TempBefore::of(worktree);
+        let checked = match self.sandbox_for(project, kind, worktree, &program) {
             Some(mut profile) => self.refuse_reachable(project, kind, &mut profile),
             None => Ok(()),
-        }
+        };
+        temp.take_back();
+        checked
     }
 
     #[allow(clippy::too_many_arguments)] // each is one part of the launch
     pub(super) fn spawn_terminal(
+        &self,
+        id: &AgentId,
+        project: &str,
+        kind: &str,
+        argv: &[String],
+        worktree: &std::path::Path,
+        extras: &Extras,
+        folder: Option<&agora_platform::HeldFolder>,
+    ) -> Result<TerminalHandle, SupervisorError> {
+        // A launch that is refused or fails takes back the agent's private temp folder its profile made, never one that was there.
+        let temp = crate::sandbox::TempBefore::of(worktree);
+        let started = self.spawn_terminal_once(id, project, kind, argv, worktree, extras, folder);
+        if started.is_err() {
+            temp.take_back();
+        }
+        started
+    }
+
+    #[allow(clippy::too_many_arguments)] // each is one part of the launch
+    fn spawn_terminal_once(
         &self,
         id: &AgentId,
         project: &str,
@@ -1033,6 +1058,8 @@ impl Supervisor {
                 &entry.agent.kind,
                 config::SharedLaunch::Fresh,
             );
+            // A resume that fails takes back the agent's private temp folder its profile made (agora-ac F1), never one there before.
+            let temp = crate::sandbox::TempBefore::of(&entry.worktree);
             // #933: the launch's Git file goes with a resume that fails (dropped below), and stays with the adapter it starts.
             let prepared = match entry.spec.command.first() {
                 Some(p) => self.adapter_sandbox_with(
@@ -1049,6 +1076,7 @@ impl Supervisor {
             let ((profile, git_config), runner) = match prepared {
                 Ok(p) => p,
                 Err(e) => {
+                    temp.take_back();
                     // What was just given goes with the resume that failed.
                     if let (Some(hook), true) = (&self.abort_hook, skills.is_some()) {
                         hook(id);
@@ -1087,6 +1115,7 @@ impl Supervisor {
                 match launched {
                     Ok(l) => l,
                     Err(e) => {
+                        temp.take_back();
                         if let Some(hook) = &self.abort_hook {
                             hook(id);
                         }

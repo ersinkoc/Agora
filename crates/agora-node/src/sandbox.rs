@@ -678,6 +678,30 @@ pub(crate) fn remove_agent_temp(worktree: &Path) {
     }
 }
 
+/// Whether the private temp folder of the agent in `worktree` ([`agent_temp`]) was there before a confinement profile was made for it
+/// (making one makes the folder). A start the node refuses or that fails after that takes back only a folder its own profile made
+/// ([`Self::take_back`]): the folder of an agent that ran there before (a restart, a resume, another agent in the same worktree) stays.
+pub(crate) struct TempBefore {
+    worktree: PathBuf,
+    existed: bool,
+}
+
+impl TempBefore {
+    pub(crate) fn of(worktree: &Path) -> Self {
+        Self {
+            worktree: worktree.to_path_buf(),
+            existed: std::fs::symlink_metadata(agent_temp(worktree)).is_ok(),
+        }
+    }
+
+    /// Removes the agent's private temp folder if it was not there before ([`remove_agent_temp`]).
+    pub(crate) fn take_back(&self) {
+        if !self.existed {
+            remove_agent_temp(&self.worktree);
+        }
+    }
+}
+
 /// Whether `file` lies below any of the `write` folders, by name and by where the names lead (a folder that is a link into a writable
 /// one). Fails closed: a folder whose place cannot be resolved counts as under a grant, and a grant that cannot be resolved is compared
 /// by name only.

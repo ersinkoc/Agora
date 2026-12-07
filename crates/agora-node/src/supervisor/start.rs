@@ -416,6 +416,8 @@ impl Supervisor {
                 .sandbox
                 .for_agent(&project.to_string(), &req.kind)
                 .enforceable();
+            // A start that fails takes back the agent's private temp folder its profile made (agora-ac F1): the folder stays.
+            let temp = crate::sandbox::TempBefore::of(&worktree);
             // F1012: an adapter is started, and given its folder, by path; the folder must be where it was held before and after.
             let launched = self
                 .launch_account(&id, &project.to_string(), &req.kind)
@@ -459,6 +461,7 @@ impl Supervisor {
             let (adapter, session_id, capabilities, git_config, confinement, _) = match launched {
                 Ok(l) => l,
                 Err(e) => {
+                    temp.take_back();
                     if let Some(hook) = &self.abort_hook {
                         hook(&id);
                     }
@@ -910,6 +913,9 @@ impl Supervisor {
         let project = checkout.project.to_string();
         let mesh = self.adapter_mesh(&id, &req.kind, &project, &worktree);
         let enforceable = self.sandbox.for_agent(&project, &req.kind).enforceable();
+        // A start that fails takes back the agent's private temp folder its profile made (agora-ac F1), as `abandon` takes back the
+        // worktree it made.
+        let temp = crate::sandbox::TempBefore::of(&worktree);
         let result = self
             .launch_account(&id, &project, &req.kind)
             .and_then(|account| {
@@ -948,6 +954,7 @@ impl Supervisor {
         let (adapter, session_id, capabilities, git_config, confinement, _) = match result {
             Ok(started) => started,
             Err(error) => {
+                temp.take_back();
                 self.abandon(&id, created);
                 return Err(error);
             }

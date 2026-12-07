@@ -152,6 +152,14 @@ impl Setup {
 
 impl Drop for Setup {
     fn drop(&mut self) {
+        // The private temp folder of each agent that started here (removed with its worktree, which these tests never remove).
+        for e in std::fs::read_dir(self.root.join("worktrees"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let _ = std::fs::remove_dir_all(agora_node::sandbox::agent_temp(&e.path()));
+        }
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
@@ -374,6 +382,9 @@ fn a_grant_that_reaches_the_secrets_folder_refuses_the_start() {
         ),
         "{e:?}"
     );
+    // A refused start leaves nothing behind: not the agent's private temp folder either (follow-ups, agent-67 2026-12-07).
+    let temp = agora_node::sandbox::agent_temp(&s.worktree("g1"));
+    assert!(!temp.exists(), "a refused start left {}", temp.display());
 }
 
 /// The value is nowhere a node writes: not in the event store, the ledger, or any file of the node's data folder but the store itself.
@@ -544,4 +555,44 @@ fn a_grant_that_reaches_the_secrets_folder_refuses_an_adapter_start_and_resume()
             .unwrap_err()
     ));
     assert!(!s.worktree("a2").join("read.txt").exists());
+    // Nor its private temp folder; the resumed agent keeps its own, which its worktree still holds.
+    let temp = agora_node::sandbox::agent_temp(&s.worktree("a2"));
+    assert!(!temp.exists(), "a refused start left {}", temp.display());
+    assert_eq!(
+        agora_node::sandbox::agent_temp(&s.worktree("a1")).exists(),
+        agora_platform::PRIVATE_TEMP
+    );
+}
+
+/// Review of the refused-start fix (agora-ac, F1): an adapter whose confined start gets past its checks and then fails at its launch
+/// (its program is missing), in a selected folder the node never removes, leaves no private temp folder there either.
+#[test]
+fn a_confined_adapter_start_that_fails_at_its_launch_leaves_no_temp_folder() {
+    if !agora_platform::sandbox_supported() {
+        return;
+    }
+    let s = Setup::new("launch-fails");
+    let mut sup = s.supervisor("sandbox = worktree\n", &[]);
+    sup.register(
+        Manifest::parse(
+            "kind = \"crx\"\ndisplay_name = \"crx\"\nversion = \"1\"\nmin_engine = 4\n[adapter]\ncommand = [\"/nonexistent/agora-no-such-adapter\"]\n",
+        )
+        .unwrap(),
+    );
+    let folder = s.repo.clone();
+    let project = agora_node::git::discover_checkout(&folder).unwrap().project;
+    let req = StartRequest {
+        kind: "crx".into(),
+        checkout: folder.clone(),
+        worktree_root: s.root.join("worktrees"),
+        name: "x".into(),
+        base: None,
+    };
+    let e = sup
+        .start_in_directory(&req, project, Instant::now())
+        .unwrap_err();
+    let temp = agora_node::sandbox::agent_temp(&folder);
+    let left = temp.exists();
+    let _ = std::fs::remove_dir_all(&temp);
+    assert!(!left, "a start that failed ({e:?}) left {}", temp.display());
 }

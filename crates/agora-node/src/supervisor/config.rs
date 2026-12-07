@@ -1790,6 +1790,7 @@ impl Supervisor {
         ),
         SupervisorError,
     > {
+        let temp = crate::sandbox::TempBefore::of(worktree);
         let mut profile = self.sandbox_for(project, kind, worktree, program);
         let mut file = None;
         if let Some(p) = &mut profile {
@@ -1800,7 +1801,9 @@ impl Supervisor {
                 p.read.push(s.dir.clone());
                 p.node_reads.push(s.dir.clone());
             }
-            self.refuse_reachable(project, kind, p)?;
+            // A refused start takes back the agent's private temp folder this profile made (follow-ups, agent-67 2026-12-07).
+            self.refuse_reachable(project, kind, p)
+                .inspect_err(|_| temp.take_back())?;
             p.git_config = self.sandbox.for_agent(project, kind).git_config(p);
             crate::gitconfig::grant_companions(p);
             file = p.git_config.clone().map(crate::gitconfig::LaunchFile::new);
