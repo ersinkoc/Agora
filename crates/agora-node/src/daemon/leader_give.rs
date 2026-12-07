@@ -58,6 +58,15 @@ pub(super) fn policy_refusal(policy: Policy) -> Option<&'static str> {
     }
 }
 
+/// t-2128 S8: what the policy allows for a give the hub carried here, whose leader runs on this machine (`leader_here`) or on another:
+/// `None` when it may go on. `same_machine` takes a give only from a leader of this machine; `other_machines` from any.
+pub(super) fn received_refusal(policy: Policy, leader_here: bool) -> Option<&'static str> {
+    match (policy, leader_here) {
+        (Policy::Off, _) | (Policy::SameMachine, false) => Some("policy"),
+        (Policy::SameMachine, true) | (Policy::OtherMachines, _) => None,
+    }
+}
+
 pub(super) struct ControlGives {
     pub(super) ctx: Weak<crate::control::ControlContext>,
     pub(super) policy: Policy,
@@ -106,6 +115,42 @@ impl LeaderGives for ControlGives {
             return Err(Error::new(ErrorCode::MeshRateLimited));
         }
         crate::control::leader_task_transfer(&ctx, t)
+    }
+
+    /// t-2128 S8: a leader's give on a shared project as the hub carried it. The policy by where the leader runs (from the give's own
+    /// grant; the control layer then holds it to the grant this node kept), then the control layer's checks
+    /// ([`crate::control::hub_leader_dispatch`]), which ask the rates last, with the leader named by its machine.
+    fn receive(
+        &self,
+        d: &agora_protocol::v1::TaskDispatch,
+    ) -> Result<agora_protocol::v1::CommandOk, Error> {
+        let project = agora_core::fold_project_id(&d.project_id).into_owned();
+        let leader = d
+            .leader_give
+            .as_ref()
+            .and_then(|g| g.grant.as_ref())
+            .and_then(|g| g.leader.as_ref())
+            .ok_or_else(|| {
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "leader_give")
+            })?;
+        let ctx = self
+            .ctx
+            .upgrade()
+            .ok_or_else(|| Error::new(ErrorCode::Internal))?;
+        if let Some(reason) = received_refusal(self.policy, leader.node_id == ctx.node_id) {
+            return Err(Error::new(ErrorCode::TeamGrantRefused)
+                .with("project_id", project.as_str())
+                .with("reason", reason));
+        }
+        let now = crate::grants::now_ms();
+        // Counted only for a give that holds: a forged or stale one never spends the real leader's rate.
+        crate::control::hub_leader_dispatch(&ctx, d, now, &mut |leader, project| {
+            self.rates.lock().unwrap_or_else(|e| e.into_inner()).take(
+                &AgentId::new(leader),
+                project,
+                now,
+            )
+        })
     }
 
     fn grant_ended(&self, project: &str, grant_version: u64) {
@@ -206,5 +251,17 @@ mod tests {
             gives.rates.lock().unwrap().last_by_leader.is_empty(),
             "not counted"
         );
+    }
+
+    /// t-2128 S8: a give the hub carries here: `off` takes none, `same_machine` only one from a leader of this machine, `other_machines`
+    /// any.
+    #[test]
+    fn a_carried_give_follows_where_its_leader_runs() {
+        assert_eq!(received_refusal(Policy::Off, true), Some("policy"));
+        assert_eq!(received_refusal(Policy::Off, false), Some("policy"));
+        assert_eq!(received_refusal(Policy::SameMachine, true), None);
+        assert_eq!(received_refusal(Policy::SameMachine, false), Some("policy"));
+        assert_eq!(received_refusal(Policy::OtherMachines, true), None);
+        assert_eq!(received_refusal(Policy::OtherMachines, false), None);
     }
 }

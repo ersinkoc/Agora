@@ -71,7 +71,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // read by `grant_in_force` (S7c, S8 use it)
 fn unhex(text: &str) -> Option<Vec<u8>> {
     if !text.len().is_multiple_of(2) || text.len() > 2 * MAX_STATEMENT {
         return None;
@@ -177,7 +176,6 @@ impl HubTeams {
     }
 
     /// What this node kept of `project`'s statements (folded id).
-    #[cfg_attr(not(test), allow(dead_code))] // the kept numbers, read by tests until S8 checks a stamped give against them
     pub(crate) fn kept(&self, project: &str) -> Option<Kept> {
         self.projects
             .lock()
@@ -189,7 +187,6 @@ impl HubTeams {
 
     /// The grant in force for `project` as kept, with the team version of the statement it came with (expired or not: the caller
     /// checks its expiry by this machine's clock).
-    #[cfg_attr(not(test), allow(dead_code))] // S7c and S8 act on it; tests read it until then
     pub(crate) fn grant_in_force(&self, project: &str) -> Option<(u64, LeaderGrant)> {
         let kept = self.kept(project)?;
         let bytes = unhex(kept.grant.as_deref()?)?;
@@ -320,7 +317,6 @@ impl super::MeshServer {
     }
 
     /// The hub's team statements this node keeps (`None`: it keeps none, and refuses them as a missing capability).
-    #[cfg_attr(not(test), allow(dead_code))] // S7c and S8 read the kept grant; tests read it until then
     pub(crate) fn hub_statements(&self) -> Option<&Arc<HubTeams>> {
         self.hub_statements.get()
     }
@@ -343,7 +339,21 @@ impl super::MeshServer {
         {
             return Err(invalid("project_id"));
         }
+        let before = teams.grant_in_force(&project).map(|(_, g)| g.version);
         teams.take(change, crate::grants::now_ms())?;
+        // t-2128 S8: a grant this statement ended (none in force now, or another one): the leader's gives made under it that have not
+        // reached their agents here are dropped, their tasks given back.
+        let after = teams.grant_in_force(&project).map(|(_, g)| g.version);
+        if let Some(ended) = before.filter(|v| after != Some(*v)) {
+            let gives = self
+                .leader_gives
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let Some(gives) = gives {
+                gives.grant_ended(&project, ended);
+            }
+        }
         Ok(v1::CommandOk {
             result: Some(v1::command_ok::Result::Empty(v1::Empty {})),
         })
@@ -632,5 +642,44 @@ mod tests {
         assert_eq!(kept.kept("elsewhere"), None);
         mesh.take_team_statement(&statement(3, None)).unwrap();
         assert_eq!(kept.kept("p").map(|k| k.team_version), Some(3));
+    }
+
+    /// t-2128 S8: a statement that ends the grant in force (no grant now, or another) tells whoever carries out gives here, so the gives
+    /// made under it that have not reached their agents are dropped; one that keeps it tells nothing.
+    #[test]
+    fn a_statement_that_ends_the_grant_drops_its_gives() {
+        #[derive(Default)]
+        struct Ended(Mutex<Vec<(String, u64)>>);
+        impl crate::mesh_server::LeaderGives for Ended {
+            fn give(
+                &self,
+                _give: &crate::mesh_server::LeaderGive<'_>,
+            ) -> Result<serde_json::Value, Error> {
+                Err(Error::new(ErrorCode::Internal))
+            }
+            fn grant_ended(&self, project: &str, grant_version: u64) {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((project.to_string(), grant_version));
+            }
+        }
+        let d = dir("ended");
+        let k = key();
+        trust(&d.0, "dev-1", &k);
+        let mesh =
+            super::super::MeshServer::new(&d.0.join("m"), agora_mesh::broker::Limits::default())
+                .unwrap();
+        mesh.set_hub_statements(Arc::new(teams(&d.0)));
+        let ended = Arc::new(Ended::default());
+        mesh.set_leader_gives(ended.clone());
+        // The same signed grant restated: an ECDSA signature differs at each signing, and another grant at the kept version is not taken.
+        let g = grant(&k, "dev-1", "p", 3, 2);
+        mesh.take_team_statement(&statement(3, Some(g.clone())))
+            .unwrap();
+        mesh.take_team_statement(&statement(4, Some(g))).unwrap();
+        assert!(ended.0.lock().unwrap().is_empty(), "the grant stands at 4");
+        mesh.take_team_statement(&statement(5, None)).unwrap();
+        assert_eq!(*ended.0.lock().unwrap(), vec![("p".to_string(), 3)]);
     }
 }

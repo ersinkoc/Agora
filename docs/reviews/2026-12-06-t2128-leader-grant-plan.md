@@ -107,8 +107,17 @@ grant ended at that version). For a one-machine project, the node is the writer 
     on each stored change, at a board's join or load, and to a node announcing its first agent or checkout there; the node applies C1,
     and C2 per project in `hub-teams.json` across restarts (agora-ac's addition c). A grant refused only for its signature still ends
     the grant it replaced. Protocol spec: "The machines keep the hub's statement".
-  - **S7c:** the leader's `task_give` on a shared project as a `BoardCall` stamped `from_run_id`; the hub refuses an expired or ended
-    grant at use and gives with `leader_give`.
+  - **S7c (after S8, agent-191 and agora-ac, 2026-12-07):** the leader's `task_give` on a shared project as a `BoardCall` stamped
+    `from_run_id`, as S8a stamps `task_checkpoint`; the hub takes the run only when it is live on the very node the call came in on and
+    is the grant's bound run in its view, refuses an expired or ended grant at use, and gives with `leader_give` only to a target node
+    that agreed on `team.leader_give.target.v1` (never a plain dispatch). Test: a node that names another machine's run.
+    The hub agrees on `team.leader_give.target.v1` in this step (S8 leaves it offered, not agreed), and a node lists `task_give` on a
+    shared project only where the hub agreed on it. A gated machine's `approval.grant_required` reaches the leader as a refusal it can
+    name, and the window asks the person for a typing grant for that machine or project (agent-191's decision, 2026-12-07).
+  - **The ADR-0041 gate stays in front** (agora-ac's F1 on S8, agent-191's decision, 2026-12-07): on a machine whose signed_commands
+    gates typing, a carried give also needs a live person grant covering the target; the owner's team grant does not stand in for it.
+  - **S8 first** (agent-193's finding, 2026-12-07): a node of 0.3.57 offers `team.leader_give.v1` but reads no `leader_give`, so it would
+    run a carried give as a person's dispatch. S8 adds the target capability and the receiving checks before any hub sends a give.
   - S8 adds the receiving node's rates per grant (agora-ac's addition a); the threat model gains the residual that a shared project's
     `BoardCall` is not leader-signed (addition b).
 - **S8 receiving node across machines.** The table's receiving-node rows, policy `other_machines`. Red first: a give with a forged

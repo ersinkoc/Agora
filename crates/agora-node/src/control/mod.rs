@@ -44,6 +44,7 @@ mod bound_receipts;
 mod bound_terminal;
 mod client;
 mod execute;
+mod hub_give;
 mod server;
 mod sessions;
 mod sign_in;
@@ -52,6 +53,7 @@ mod transfer;
 
 pub(crate) use actions::preview_changed;
 use actions::*;
+pub(crate) use hub_give::hub_leader_dispatch;
 pub(crate) use team::{leader_task_dispatch, withdraw_leader_gives};
 pub(crate) use transfer::{leader_task_transfer, ControlPrompts};
 // Only the supervisor's tests call it from outside.

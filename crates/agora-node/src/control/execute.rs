@@ -28,6 +28,15 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                     .collect(),
             })),
         }),
+        // ADR-0155 slice 2 (t-2128 S8): a leader's give on a shared project, as the hub carries it: this machine's policy and rates, then
+        // its own checks of the grant (`hub_give`). Never carried out as a person's dispatch.
+        Cmd::TaskDispatch(d) if d.leader_give.is_some() => ctx
+            .mesh
+            .as_ref()
+            .ok_or_else(|| {
+                capability_missing(agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1)
+            })?
+            .receive_leader_give(d),
         Cmd::TaskDispatch(d) => task_dispatch(ctx, d),
         // ADR-0089 decision 4 (M3.3): an older page of an agent's conversation, from its transcript, as `chat.subscribe` shows it.
         Cmd::ChatHistory(h) => {

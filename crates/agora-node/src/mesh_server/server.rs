@@ -415,6 +415,27 @@ impl MeshServer {
         *self.leader_gives.lock().unwrap_or_else(|e| e.into_inner()) = Some(gives);
     }
 
+    /// ADR-0155 slice 2 (t-2128 S8): the hub's dispatch of a leader's give on a shared project, to whoever carries out gives here
+    /// ([`LeaderGives::receive`]); without one it is refused as a missing capability.
+    pub(crate) fn receive_leader_give(
+        &self,
+        dispatch: &agora_protocol::v1::TaskDispatch,
+    ) -> Result<agora_protocol::v1::CommandOk, agora_protocol::Error> {
+        let gives = self
+            .leader_gives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| {
+                agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolCapabilityMissing)
+                    .with(
+                        "capability",
+                        agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1,
+                    )
+            })?;
+        gives.receive(dispatch)
+    }
+
     /// ADR-0156 slice 3 (t-3205 S8b step 2c-2): who drops the prompts of a task the hub's board handed on from an agent here.
     pub fn set_task_prompts(&self, prompts: Arc<dyn TaskPrompts>) {
         *self.task_prompts.lock().unwrap_or_else(|e| e.into_inner()) = Some(prompts);

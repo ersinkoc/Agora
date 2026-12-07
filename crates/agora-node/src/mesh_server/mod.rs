@@ -769,6 +769,21 @@ pub trait LeaderGives: Send + Sync {
         )
     }
 
+    /// ADR-0155 slice 2 (t-2128 S8): a leader's give on a shared project as the hub carried it (`TaskDispatch.leader_give`): this
+    /// machine's policy and rates, then the control layer's checks of the grant. A carrier that takes none answers
+    /// `protocol.capability_missing` `team.leader_give.target.v1`.
+    fn receive(
+        &self,
+        _dispatch: &agora_protocol::v1::TaskDispatch,
+    ) -> Result<agora_protocol::v1::CommandOk, agora_protocol::Error> {
+        Err(
+            agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolCapabilityMissing).with(
+                "capability",
+                agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1,
+            ),
+        )
+    }
+
     /// ADR-0155 slice 2 (t-2128 S4): the grant of `project` made at `grant_version` ended (a leader change, unbind, Remove, a renewal): its
     /// gives not yet typed into their agents are dropped and their tasks given back.
     fn grant_ended(&self, _project: &str, _grant_version: u64) {}

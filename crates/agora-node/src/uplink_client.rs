@@ -1330,6 +1330,8 @@ where
         capabilities.push(agora_protocol::handshake::TEAM_V1);
         // ADR-0155 slice 2 (t-2128 S5a): it takes the owner's grant to a project's leader on those boards, and the leader's gives.
         capabilities.push(agora_protocol::handshake::TEAM_LEADER_GIVE_V1);
+        // t-2128 S8: and it checks a leader's give on a shared project as the hub carries it (`TaskDispatch.leader_give`).
+        capabilities.push(agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1);
         // ADR-0156 slice 3 (t-3205 S7b): and the leader's `task_transfer` under a grant holding `move_on_quota`.
         capabilities.push(agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1);
     }

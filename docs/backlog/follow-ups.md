@@ -38,6 +38,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   hub restored from an older store, or a takeover that lost the last changes, gets refusals until a change moves its version past the
   kept one, and the node keeps the old grant's numbers meanwhile (it trusts no grant that cannot pass them). Say it in the hub's log and
   the window, or give the owner a way to reset a project's kept numbers on the node; the fail-closed direction stays.
+- **`BoardCall.from_run_id`'s schema comment is stale** (t-2128 S8 plan, agora-ac, 2026-12-07): `schema/agora/v1/commands.proto` says
+  it is read for `task_take_next` only ("ignored for every other tool"), but `task_claim` (ADR-0130 Amendment B), `task_checkpoint`
+  (ADR-0156 slice 3 S8a) and, from t-2128 S7c, `task_give` read it too, each as the calling run its node stamps. Reword the comment in the
+  next schema step (a comment-only change still needs the maintainer's schema OK).
 - **The window does not say a node's project is missing** (t-3228 follow-up, mac, 2026-12-06): a node whose `--project` /
   `node_projects` folder is not a checkout it can open (moved, deleted, its `.git` gone, no commit yet) now starts without it, refuses
   agents there (`project.not_found`), and says so in its log, at `agora node run` and in `agora doctor` (`node-project-missing`). The

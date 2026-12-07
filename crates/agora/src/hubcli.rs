@@ -35,9 +35,14 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[agora_protocol::handshake::AGENT_ACTIVITY_
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
-/// yet. None now: ADR-0156 slice 1's `usage.quota_routes.v1` is agreed on since t-2809 (it is in `HUB_CAPABILITIES`).
+/// yet. Earlier: ADR-0156 slice 1's `usage.quota_routes.v1`, agreed on since t-2809.
 #[cfg(test)]
-const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
+const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[
+    // ADR-0155 slice 2 (t-2128 S8): a node checks a leader's give the hub carries, offered while its mesh writes teams; the hub agrees on
+    // it in S7c, when it takes the leader's `task_give` on a shared board and carries gives to such machines, so an agreed word means
+    // both sides do their part.
+    agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1,
+];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's
@@ -4649,6 +4654,16 @@ mod tests {
         let c = agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1;
         assert!(HUB_CAPABILITIES.contains(&c));
         assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
+    }
+
+    /// ADR-0155 slice 2 (t-2128 S8): a node offers to check a leader's give on a shared project while its mesh writes teams (never in
+    /// the fixed list: a node without teams reads no `leader_give`); the hub agrees on it only from S7c, when it carries gives.
+    #[test]
+    fn the_hub_does_not_agree_on_a_leaders_give_target_before_it_carries_gives() {
+        let c = agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1;
+        assert!(OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB.contains(&c));
+        assert!(!HUB_CAPABILITIES.contains(&c));
         assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 

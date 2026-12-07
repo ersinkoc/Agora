@@ -134,6 +134,14 @@ pub const TASK_CHECKPOINT_SHARED_V1: &str = "task.checkpoint.shared.v1";
 /// writes a board of its own, and a node of 0.3.57 offers it without answering the probe.
 pub const TASK_TRANSFER_TARGET_V1: &str = "task.transfer.target.v1";
 
+/// ADR-0155 slice 2 (t-2128 S8, the lead's call): an agent of this node can be given a task by a leader of a shared project: the node
+/// checks the hub's `TaskDispatch.leader_give` itself (the grant it kept from the hub's statement, the owner's signature, the stamped
+/// run, its expiry, its policy `team.leader_give`) and never carries one out as a person's dispatch. Offered by a node while its mesh
+/// writes teams. The hub agrees on it once it takes the leader's `task_give` on a shared board (t-2128 S7c) and gives a leader's task
+/// only to a machine that agreed on it; a node lists `task_give` on a shared project only where the hub agreed on it. `team.leader_give.v1`
+/// cannot tell: a node of 0.3.57 offers it and reads no `leader_give`, and a hub agrees on it without carrying gives.
+pub const TEAM_LEADER_GIVE_TARGET_V1: &str = "team.leader_give.target.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -178,6 +186,7 @@ pub const NAMED: &[&str] = &[
     TASK_CHECKPOINT_SHARED_V1,
     TASK_TRANSFER_SHARED_V1,
     TASK_TRANSFER_TARGET_V1,
+    TEAM_LEADER_GIVE_TARGET_V1,
 ];
 
 /// What one side supports.

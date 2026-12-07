@@ -3228,7 +3228,32 @@ make it the only thing that gives a leader anything.
   (which renews no trust). A grant refused only for its signature moves the newest grant version to its own, so the grant it replaced
   does not come back; any other grant not kept counts as no grant at that version. The statement is taken either way. Expiry is
   judged at each use (S7c, S8). A file the node cannot read takes nothing (`internal` `incident_id` `hub_teams.unreadable`, said in
-  its log); at most 1024 projects (`board.full`). Nothing on the node acts on the kept grant yet (S8).
+  its log); at most 1024 projects (`board.full`). The kept grant is what a carried give is checked against (S8, below).
+- **A machine checks a leader's give the hub carries** (t-2128 S8, capability `team.leader_give.target.v1`, the lead's call; no new
+  message). A node offers it while its mesh writes teams; `team.leader_give.v1` cannot tell, since a node of 0.3.57 offers that and reads
+  no `TaskDispatch.leader_give`. The hub agrees on it from S7c, when it carries gives, and gives a leader's task only to a machine
+  that agreed on it; until then it is offered and not agreed. A `TaskDispatch` with `leader_give` is never carried out as a person's
+  dispatch. ADR-0041's gate runs first, as for any routed dispatch: on a machine whose signed_commands gates typing, a leader's give
+  also needs a live person grant covering the target; the owner's team grant does not stand in for it (`approval.grant_required`;
+  agora-ac's F1, agent-191's decision). Then, in order, the node refuses:
+  - by its policy `team.leader_give`: `off` takes none, `same_machine` (the default) only a give whose grant names a leader on this
+    machine, `other_machines` any (`team.grant_refused` `reason` `policy`);
+  - a give bound to a node's own board (`protocol.invalid_message` `field` `local_board_node_id`), with no grant (`leader_give`), or
+    one that would move a task another agent holds (`replace_claim_revision`);
+  - unless the grant is the one in force in the hub's statement it kept, the same signed bytes, and the give's `team_version` is the
+    version it kept (`reason` `version`): a forged grant, another grant, an older or newer version, and a give replayed after a
+    statement ended its grant are all refused here; when the grant at that version was kept out only because no device this machine
+    trusts vouched for it, `reason` `signature`;
+  - a grant past its expiry by this machine's clock (`team.grant_expired`);
+  - a grant without `give`, or a stamped run other than the grant's bound run (`team.not_leader`);
+  - a grant no owner device this machine trusts vouches for any more, checked again without renewing any trust (`reason` `signature`);
+  - when the leader runs on this machine, a stamped run it does not run now (`team.not_leader`): that node stamped the run itself, so
+    it checks it whole;
+  - a target that acts without asking, unless the grant includes such agents (`reason` `skip_permissions`);
+  - by the rates, the leader named by its machine (`mesh.rate_limited`), asked last so a give that does not hold never spends them.
+  The give then goes as a local leader's give does (`by_user` `leader:<node>/<agent>`, or `leader:<agent>` for a leader on this
+  machine): held until it reaches its agent, and dropped with its task given back when a statement ends its grant or it expires
+  first. A local client's `leader_give` is held to the same checks. Nothing sends one before S7c.
 - Golden fixtures: `schema/fixtures/team-grant/` (`TeamGrant`, `TeamGrantSet` grant and end, `CommandRequest.team_grant_set`).
 - **Schema supplement** (t-2128, the maintainer's approval 2026-12-06, `docs/reviews/2026-12-06-t2128-schema-supplement.md`), inert
   until t-2128 S7/S8. The hub fills `ProjectTeam.grant` and `TeamChanged.grant`/`grant_ended` for a shared board from S7a on, and sends
