@@ -8,10 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **A misspelled `signed_commands` key gates nothing** (agora-ac, N2 on the unreadable-policy step, 2026-12-07). `signed_command = …`,
-  `Signed_Commands = …` or `signed-commands = …` is only a line the node does not understand (it forbids skipping permissions), so
-  no command is gated, while the owner meant some to be. Any automatic reading of it is guesswork; `agora doctor` could name a
-  problems line that starts with `signed` as a likely typo of `signed_commands`.
 - **The hub's published node capabilities are at their documented cap of 16** (t-3205 S8b 2d, f603fbd3d; agent-191, 2026-12-06).
   `projection::PUBLISHED_CAPABILITIES` fails a const assert at a 17th word, and `agent.activity.v1` (ADR-0161) and
   `hub.auto_takeover.v1` are coming. Only `protocol.md` (ADR-0132's `NodeSnapshot.capabilities`, "at most 16") sets the number. Nothing
@@ -375,9 +371,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   writer itself (agent-188's hub slice of t-2125). Its tests stop at the `team.v1` fence. When that hub slice is on main: update the
   `writer_target()` comment, and add a test in `crates/agora/tests/team_cli.rs` that runs `lead`, `role`, `unbind` and `show` against
   a disposable hub and node with the writer on.
-- **The TUI and the phone do not show an agent's activity line yet** (agent-197, 2026-12-07, ADR-0161's later step). The web window
-  shows it (`apps/web/src/net/activity.ts`); the TUI ignores events-stream kind 7 and the snapshot's `AgentSnapshot.activity`, and the
-  phone layout has no row that says it. Each should show it where it shows a working agent without a task, through its own escape.
+- **The phone does not show an agent's activity line yet** (agent-197, 2026-12-07, ADR-0161's later step). The web window
+  (`apps/web/src/net/activity.ts`) and the TUI (`crates/agora-tui/src/activity.rs`, 31d408cef) show it; the phone layout has no row
+  that says it. It should show it where it shows a working agent without a task, through its own escape.
 
 - **The typing OK bar (t-3728; slices 1–5 on main, the last the restore card, t-3818).** Leftovers:
   - **No keyboard path to Allow.** The bar's choices and Allow keep the keyboard in the terminal (a press is a mouse press), so a

@@ -614,6 +614,8 @@ fn now_ms() -> u64 {
 /// - `skip-permissions` (detail: `allow`, `forbid` or `confined_only`; ADR-0059).
 /// - `mesh-tell-idle` (detail: `on`, `off`, or the kinds it is limited to; ADR-0147): whether an agent between turns is told when mesh
 ///   messages wait for it, which types the node's fixed notice into it.
+/// - `signed-commands-misspelled` (a warning; detail: the key as written): a line the node did not understand whose key reads as `signed_commands`
+///   misspelled (`signed_command`, `Signed_Commands`, `signed-commands`); as written it gates nothing.
 /// - `policy-problems` (detail: how many lines the node did not understand; any of them forbids skipping permissions).
 fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Vec<Check> {
     let mut out = Vec::new();
@@ -646,6 +648,15 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
                 .join(crate::daemon::POLICY_FILE)
                 .display()
                 .to_string(),
+        ));
+    }
+    // agora-ac's N2: a line the node did not understand whose key reads as `signed_commands` misspelled gates nothing as written; named,
+    // so the owner who meant some commands to be signed sees it (only named: reading it as `signed_commands` would be guesswork).
+    for line in policy.problems.iter().filter(|l| misspelled_signed(l)) {
+        out.push(check(
+            "signed-commands-misspelled",
+            Status::Warn,
+            line.clone(),
         ));
     }
     // ADR-0041 Amendment B, A2 (t-3740): whether typing into a terminal agent asks each time, as `agora node typing` set it. With nothing
@@ -734,6 +745,21 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
         ));
     }
     out
+}
+
+/// Whether a policy line the node did not understand has a key that reads as `signed_commands` misspelled: other case, `-` for `_`, a
+/// missing `s` or `ed` (`signed_command`, `Signed_Commands`, `signed-commands`, `sign_commands`). The key exactly as written is
+/// another warning's (`signed-commands-unparseable`).
+fn misspelled_signed(line: &str) -> bool {
+    let key = line
+        .split(['=', ':'])
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .next()
+        .unwrap_or_default();
+    let folded = key.to_ascii_lowercase().replace('-', "_");
+    key != "signed_commands" && folded.starts_with("sign") && folded.contains("command")
 }
 
 /// #1114: the node's data folder or manifests folder that a folder agents may read or write contains, where only the node's refusal
@@ -2533,6 +2559,43 @@ mod tests {
                 .any(|c| c.id == "signed-commands-unparseable" && c.status == Status::Warn),
             "a value the node cannot take is said"
         );
+    }
+
+    /// agora-ac's N2 on the unreadable-policy step: a misspelled `signed_commands` key is only a line not understood, so nothing is
+    /// gated while the owner meant some commands to be. The doctor names such a key as a likely typo; the right key, a line without
+    /// `=` (its own warning) and other keys are not named.
+    #[test]
+    fn a_misspelled_signed_commands_key_is_named() {
+        let named = |name: &str, policy: &str| -> Vec<String> {
+            authority_of(name, policy, &format!("laptop {}\n", key(1)))
+                .into_iter()
+                .filter(|c| c.id == "signed-commands-misspelled")
+                .inspect(|c| assert_eq!(c.status, Status::Warn))
+                .map(|c| c.detail)
+                .collect()
+        };
+        for line in [
+            "signed_command = files.write",
+            "Signed_Commands = files.write",
+            "signed-commands = files.write",
+            "signedcommands = agent.stop",
+            "sign_commands = agent.stop",
+        ] {
+            assert_eq!(
+                named("misspelled", &format!("{line}\n")),
+                [line
+                    .split('=')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string()],
+                "{line}"
+            );
+        }
+        assert!(named("misspelled-right", "signed_commands = files.write\n").is_empty());
+        assert!(named("misspelled-no-eq", "signed_commands files.write\n").is_empty());
+        assert!(named("misspelled-other", "skip_permissions = maybe\n").is_empty());
+        assert!(named("misspelled-none", "").is_empty());
     }
 
     #[test]

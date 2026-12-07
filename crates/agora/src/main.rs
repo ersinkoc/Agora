@@ -986,6 +986,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("signed-commands-team", _) => key!("doctor-signed-commands-team"),
         ("signed-commands-none", _) => key!("doctor-signed-commands-none"),
         ("signed-commands-unparseable", _) => key!("doctor-signed-commands-unparseable"),
+        ("signed-commands-misspelled", _) => key!("doctor-signed-commands-misspelled"),
         ("typing-asks", _) => key!("doctor-typing-asks"),
         ("typing-team-asks", _) => key!("doctor-typing-team-asks"),
         ("typing-never-asks", _) => key!("doctor-typing-never-asks"),
