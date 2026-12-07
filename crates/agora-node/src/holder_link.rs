@@ -1648,6 +1648,7 @@ mod holder_identity_tests {
         assert!(matches!(got, Err(LinkError::NotHolder)), "{:?}", got.err());
         drop(got);
         let _ = serve.join();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
@@ -1658,6 +1659,7 @@ mod holder_identity_tests {
         assert_eq!(c.holder_pid, me);
         drop(c);
         let _ = serve.join();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     /// ADR-0137: only a regular file of exactly the key's length is a key; a longer one is read no further than one byte past it.
@@ -1739,6 +1741,7 @@ mod holder_identity_tests {
         }
         drop(got);
         let seen = serve.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
         let mut expected = vec![LINK_VERSION_PROOF];
         if !agora_platform::HOLDER_PROOF_REQUIRED {
             expected.push(LINK_VERSION_PIPES);
