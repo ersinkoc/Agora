@@ -1,5 +1,5 @@
 # 0147. An idle agent is told when messages wait for it
-Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K5); Amendment A Accepted 2026-12-05; Amendment B Proposed 2026-12-07
+Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K5); Amendment A Accepted 2026-12-05; Amendment B Accepted 2026-12-07
 Date: 2026-12-02
 Decided with it (K5): default on; the 20 s grace and the 5-minute repeat as proposed; point 5 only if it fits without a schema change.
 
@@ -182,10 +182,10 @@ resets and that never counts what arrived during a turn. It is not proposed.
 - A golden fixture for `AgentUnreadChanged` and for the two snapshot fields.
 
 
-## Amendment B (Proposed 2026-12-07): the Team chat badge counts a post once
+## Amendment B (Accepted 2026-12-07, proposed the same day): the Team chat badge counts a post once
 
-Status: **Proposed.** Written on gmktec-ubuntu (Claude Code, agent-25) for t-3966. It needs the maintainer's decision because it is
-a schema change. Nothing is built.
+Status: **Accepted** 2026-12-07, option (a) as written (the maintainer to agent-191: "1 a kabul"). Written on gmktec-ubuntu (Claude
+Code, agent-25) for t-3966. It is built in steps: the schema first, then the hub, the node and the window.
 
 **Why.** The rail's Team chat badge adds up every agent's unread count (`apps/web/src/shell/places.tsx`, `unread`). One `#project`
 post to three agents is three unread items, so it shows 3. The 0.3.59 release smoke posted twice and the badge showed 6. 54d20584d
