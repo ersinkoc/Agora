@@ -68,6 +68,11 @@ For Agents (the others follow the same parts):
 - Group by as four short tabs, **Machine · Project · Agent · State**, with a 2 px accent underline on the chosen one; no word is ever cut.
 - Flat rows (40 px, `radius-s`, the current one in `tint-accent`), group headers with a count, no boxed cards and no double borders.
 
+An empty place's second area (Needs you with nothing waiting, an empty Board or Team chat) is never a blank column: it shows the
+place's calm line and one hint (what will appear there, or the next step), in the muted colour, at the top of the area; it does not
+collapse, so the main area does not jump when something arrives (agent-191, from mac/agent-67's check). Owner: agent-188, with the second
+area.
+
 ## Right sidebar
 
 The old right rail's five places as tabs, beside the main area, never over it (t-3974 part 1):
