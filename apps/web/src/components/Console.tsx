@@ -24,7 +24,7 @@ import { Explorer } from './Explorer';
 import { EmptyState } from './EmptyState';
 import type { PairingUi } from './Pairing';
 import { HeaderLinks } from './HeaderLinks';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 import { PublicReach } from './SignedIn';
 import { Inspector } from './Inspector';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
@@ -74,6 +74,9 @@ import { isNarrow, loadItem, loadPlace, parsePlace, savePlace, subscribeNarrow }
 import type { PlaceId, PlaceProps, SettingsHost } from '../shell/place';
 
 const MAX_AUTO_PINNED = 4;
+// The tools' and panels' icons in the menus (t-3977), as the palette draws them (keys/commands.ts).
+const TOOL_MENU_ICON: Record<(typeof TOOL_PANELS)[number], IconName> = { terminal: 'terminal', changes: 'diff', files: 'files', manager: 'folder' };
+const PANEL_MENU_ICON: Partial<Record<string, IconName>> = { approvals: 'bell', tasks: 'board', messages: 'chat', usage: 'gauge', preview: 'monitor', map: 'map' };
 // The icon rail of the right panel (rem, so it grows with the text size like the rail itself, `w-11`), always there; the panel's own width comes on top when it is open.
 const RAIL_WIDTH = '2.75rem';
 // The workspace without its agents-overview (Home) panes: what the shell draws of it.
@@ -399,9 +402,9 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
 
   const showPanel = (panel: string) => dispatch({ type: 'show', panel });
   const toolItems = (includePreview: boolean): MenuItem[] => [
-    ...TOOL_PANELS.map((p) => ({ label: t(`palette-open-${p}`), run: () => openTool(p) })),
+    ...TOOL_PANELS.map((p) => ({ label: t(`palette-open-${p}`), icon: TOOL_MENU_ICON[p], command: `tool.${p}`, run: () => openTool(p) })),
     ...GLOBAL_PANEL_COMMANDS.filter(({ id }) => panelAvailable(id, includePreview && !!previews))
-      .map(({ id, label }, i) => ({ label: t(label), divider: i === 0, run: () => showPanel(id) })),
+      .map(({ id, label }, i) => ({ label: t(label), icon: PANEL_MENU_ICON[id] ?? 'layout', command: `panel.${id}`, divider: i === 0, run: () => showPanel(id) })),
   ];
   // The + of a tab group offers the same panels as the launcher, together with the start actions.
   const plusItems = (): MenuItem[] => [
@@ -531,13 +534,13 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     }));
     const showPreview = () => { goPlace('agents'); showPanel('preview'); };
     const moreItems = (): MenuItem[] => [
-      ...(previews ? [{ label: t('preview-panel'), run: showPreview }] : []),
-      { label: t('layout-tools'), items: inAgents(toolItems(false)) },
-      { label: t('layout-menu'), items: inAgents(shellLayout.items()) },
-      { label: t('theme-chooser-open'), divider: true, run: () => setThemeAsked((n) => n + 1) },
-      { label: t('map-link'), run: () => goPlace('office') },
-      { label: t('settings-link'), run: () => goPlace('settings') },
-      { label: t('machines-link'), run: () => goPlace('machines') },
+      ...(previews ? [{ label: t('preview-panel'), icon: 'monitor' as const, run: showPreview }] : []),
+      { label: t('layout-tools'), icon: 'terminal', items: inAgents(toolItems(false)) },
+      { label: t('layout-menu'), icon: 'layout', items: inAgents(shellLayout.items()) },
+      { label: t('theme-chooser-open'), icon: 'palette', divider: true, run: () => setThemeAsked((n) => n + 1) },
+      { label: t('map-link'), icon: 'map', run: () => goPlace('office') },
+      { label: t('settings-link'), icon: 'settings', command: 'go.settings', run: () => goPlace('settings') },
+      { label: t('machines-link'), icon: 'stack', command: 'go.machines', run: () => goPlace('machines') },
     ];
     const shellProps: PlaceProps = {
       state: panelState, sources: panelSources, actions: shellActions,

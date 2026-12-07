@@ -118,4 +118,17 @@ describe('the shell\'s top bar (t-3974)', () => {
       expect(place(), `More: ${label}`).toBe(at);
     }
   });
+  it('draws the one menu\'s icons in More and Tools (t-3977), and Reset layout in the danger colour', async () => {
+    window.location.hash = '#/';
+    await act(async () => { root.render(<App />); });
+    await wait(0);
+    act(() => { (top().querySelector(`.shell-top__more [aria-label="${t('shell-top-more')}"]`) as HTMLButtonElement).click(); });
+    expect(menuItems().every((x) => x.querySelector('[data-menu-icon] svg'))).toBe(true);
+    act(() => { menuItems().find((x) => x.dataset.label === t('layout-menu'))?.click(); });
+    expect(menuItems().find((x) => x.dataset.label === t('layout-reset'))?.hasAttribute('data-danger')).toBe(true);
+    act(() => { (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    act(() => { (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    act(() => { tools()?.click(); });
+    expect(menuItems().slice(0, 4).every((x) => x.querySelector('[data-menu-icon] svg'))).toBe(true);
+  });
 });

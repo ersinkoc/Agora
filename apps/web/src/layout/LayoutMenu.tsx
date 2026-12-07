@@ -27,15 +27,15 @@ export function useLayoutMenu({ ws, dispatch, agents, onReset, narrow }: LayoutM
   const current = presetOf(ws.layout.root);
   const items = (): MenuItem[] => [
     ...PRESETS.map((p: Preset) => ({ label: t(`layout-preset-${p}`), tile: <Pictogram preset={p} />, checked: current === p, disabled: narrow && p !== '1x1', run: () => dispatch({ type: 'preset', preset: p, agents: agents() }) })),
-    ws.zoom ? { label: t('layout-restore'), divider: true, run: () => dispatch({ type: 'restore' }) }
-      : { label: t('layout-maximize'), divider: true, disabled: !ws.focus, run: () => ws.focus && dispatch({ type: 'maximize', pane: ws.focus }) },
-    { label: t('layout-save-as'), divider: true, run: () => setDialog('save') },
-    { label: t('layout-saved'), run: () => setDialog('list') },
+    ws.zoom ? { label: t('layout-restore'), icon: 'restore', divider: true, run: () => dispatch({ type: 'restore' }) }
+      : { label: t('layout-maximize'), icon: 'maximize', command: 'layout.maximize', divider: true, disabled: !ws.focus, why: t('menu-why-no-focus'), run: () => ws.focus && dispatch({ type: 'maximize', pane: ws.focus }) },
+    { label: t('layout-save-as'), icon: 'download', divider: true, run: () => setDialog('save') },
+    { label: t('layout-saved'), icon: 'layout', run: () => setDialog('list') },
     { label: t('layout-more'), items: [
-      { label: t('layout-export'), run: () => download(serialiseLayout(ws.layout)) },
-      { label: t('layout-import'), run: () => setDialog('import') },
+      { label: t('layout-export'), icon: 'download', run: () => download(serialiseLayout(ws.layout)) },
+      { label: t('layout-import'), icon: 'upload', run: () => setDialog('import') },
     ] },
-    { label: t('layout-reset'), divider: true, run: onReset },
+    { label: t('layout-reset'), danger: true, divider: true, command: 'layout.reset', run: onReset },
   ];
   const dialogs = <>
     {dialog === 'save' && <SaveDialog onSave={(name) => { saveNamed(name, ws.layout); setDialog(undefined); }} onClose={() => setDialog(undefined)} />}

@@ -1475,6 +1475,7 @@ menu-why-no-other-tab = Burada başka sekme yok
 menu-why-none-after = Bundan sonra sekme yok
 menu-why-nothing-closed = Henüz kapatılan yok
 menu-why-one-tab = Burada tek sekme var
+menu-why-no-focus = Önce bir bölmeye tıklayın: hiçbirinde odak yok
 layout-tab-menu = Sekme seçenekleri: { $name }
 agent-copy-name = Ajanın adını kopyala
 agent-copy-name-of = { $name } adını kopyala

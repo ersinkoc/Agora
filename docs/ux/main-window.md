@@ -56,8 +56,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
 - **Menus** (one component, `layout/Menu.tsx`; [shell-chrome.md](shell-chrome.md#the-one-menu), t-3977): a row may have an icon in a
   first column that the list keeps for every row once one has it, the key the person has now for its command at the right (from
   Settings › Keyboard; none when it has none), a short reason under a disabled row (also its description), the danger colour (Delete,
-  Reset, Close agent; closing a pane or a tab is not, its agent keeps running) and a heading above a group. The pane, tab and agent menus
-  use them. A chosen option has a check. Hover is `surface-2`, the keyboard's row the accent tint with a
+  Reset, Close agent; closing a pane or a tab is not, its agent keeps running) and a heading above a group. The pane, tab and agent menus,
+  Tools, Layout and More use them. A chosen option has a check. Hover is `surface-2`, the keyboard's row the accent tint with a
   quiet accent line, pressed a stronger tint. Arrows, Home, End, Esc and submenus as before; a letter typed goes to the next row starting
   with it.
 - **Status bar:** live facts only, each a button opening its place, with a focus ring and a name that says it in words: "2 of 3 machines

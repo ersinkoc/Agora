@@ -1510,6 +1510,7 @@ menu-why-no-other-tab = No other tab here
 menu-why-none-after = No tab after this one
 menu-why-nothing-closed = Nothing closed yet
 menu-why-one-tab = Only one tab here
+menu-why-no-focus = Click a pane first: none has the focus
 layout-tab-menu = Tab options: { $name }
 agent-copy-name = Copy agent name
 agent-copy-name-of = Copy the name of { $name }
