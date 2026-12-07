@@ -1,7 +1,7 @@
 //! M8.9: the team chat and the map in the terminal client, as text. Both are pure functions of the hub's snapshot (render is pure,
 //! AGENTS.md): the messages are the snapshot's newest ones (ADR-0103), folded as the web window folds them (`apps/web/src/net/view.ts`
 //! `postMessage`: a message between two machines is recorded by both and shown once; a sender another machine names is shown with the
-//! machine that said so), and the map is ADR-0129's picture as a tree: the hub, its machines by name, each machine's agents with their
+//! machine that said so; `recentMessages`: the copies of one `#channel` post are one row to the channel), and the map is ADR-0129's picture as a tree: the hub, its machines by name, each machine's agents with their
 //! helpers under them, and how many of the recent messages each agent sent or got. Agent text is untrusted: it is shown only as plain
 //! text ([`crate::render::plain`]), one line at a time.
 
@@ -40,7 +40,44 @@ fn machine(id: &str) -> &str {
     id.split_once('/').map_or(id, |(m, _)| m)
 }
 
-/// The snapshot's messages, oldest first, each once, at most [`MAX_MESSAGES`].
+/// ADR-0039: a post to a `#channel` in a shared project reaches every other running agent as a copy of its own, the channel's name
+/// in front of the text (`[#name] text`), and each receiving machine records its own agents' copies. The copies within this span are
+/// one post (t-979 F4, the web's `recentMessages` spans the same).
+const CHANNEL_COPY_MS: u64 = 5_000;
+
+/// A copy of a `#channel` post as the channel (`#name`) and the text after the prefix; `None` for any other message.
+fn channel_copy(body: &str) -> Option<(&str, &str)> {
+    let rest = body.strip_prefix("[#")?;
+    let close = rest.find(']')?;
+    let name = &rest[..close];
+    if name.is_empty()
+        || name.len() > 32
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+    let text = rest[close + 1..].strip_prefix(' ')?;
+    Some((&body[1..close + 2], text))
+}
+
+/// The row a channel post's copies folded into: the copy's body as it came, its channel and the agents it reached.
+struct CopyHead {
+    whole: String,
+    reached: Vec<Reached>,
+}
+
+/// One agent a channel post's row counts: the machine that recorded its copy, whether that machine vouched for the sender, and
+/// whether the copy's twin (the same copy as another machine recorded it) was already taken in.
+struct Reached {
+    to: String,
+    producer: String,
+    vouched: bool,
+    paired: bool,
+}
+
+/// The snapshot's messages, oldest first, each once, at most [`MAX_MESSAGES`]; the copies of one `#channel` post are one row.
 pub fn messages(s: &Snapshot) -> Vec<Message> {
     let mut entries: Vec<_> = s
         .recent_messages
@@ -50,6 +87,8 @@ pub fn messages(s: &Snapshot) -> Vec<Message> {
     entries.sort_by_key(|p| p.pos);
     let mut folded = HashSet::new();
     let mut out: Vec<Message> = Vec::new();
+    // The row each pushed message's channel copies fold into, in step with `out`.
+    let mut heads: Vec<Option<CopyHead>> = Vec::new();
     for p in entries {
         let Some(ev) = p.event.as_ref() else { continue };
         let Some(Body::MessagePosted(b)) = ev.body.as_ref() else {
@@ -82,7 +121,7 @@ pub fn messages(s: &Snapshot) -> Vec<Message> {
             paired: false,
         };
         // Two copies nobody confirmed (a receiver's and one some other node wrote) never vouch for each other.
-        if let Some(twin) = out.iter_mut().find(|x| {
+        if let Some(i) = out.iter().position(|x| {
             !x.paired
                 && x.producer != m.producer
                 && (vouched || x.via.is_none())
@@ -90,15 +129,91 @@ pub fn messages(s: &Snapshot) -> Vec<Message> {
                 && x.to == m.to
                 && x.body == m.body
         }) {
+            let twin = &mut out[i];
             twin.paired = true;
             if vouched {
                 twin.via = None;
             }
+            if let Some(h) = heads[i].as_mut() {
+                for r in h.reached.iter_mut().filter(|r| r.to == m.to) {
+                    r.paired = true;
+                    r.vouched |= vouched;
+                }
+            }
             continue;
         }
+        // t-979 F4: a copy of a `#channel` post folds into the row of an earlier copy of that post — one row "to #name" with the
+        // text without the prefix. A copy only its receiving machine reports folds into the copies that machine reported, or into a
+        // row the sender's machine vouches for, never into another machine's unconfirmed copy; a vouched copy confirms the row, as a
+        // twin does.
+        let copy = channel_copy(&m.body);
+        if let Some((channel, text)) = copy {
+            // A twin of a copy the row already counts is that copy, not one more agent reached (t-3963 review, agent-188): the web
+            // drops twins before it folds (`postMessage`), but here the row may have folded already, so the twin check above no
+            // longer sees it. The same vouching rule; a vouched twin confirms the row.
+            let twin = (0..out.len()).rev().find_map(|i| {
+                let h = heads[i].as_ref()?;
+                if out[i].from != m.from
+                    || h.whole != m.body
+                    || out[i].at_ms.abs_diff(m.at_ms) > CHANNEL_COPY_MS
+                {
+                    return None;
+                }
+                let j = h.reached.iter().position(|r| {
+                    r.to == m.to && r.producer != m.producer && !r.paired && (vouched || r.vouched)
+                })?;
+                Some((i, j))
+            });
+            if let Some((i, j)) = twin {
+                if let Some(r) = heads[i].as_mut().and_then(|h| h.reached.get_mut(j)) {
+                    r.paired = true;
+                    r.vouched |= vouched;
+                }
+                if vouched {
+                    out[i].via = None;
+                }
+                continue;
+            }
+            let head = (0..out.len()).rev().find(|&i| {
+                heads[i].as_ref().is_some_and(|h| {
+                    out[i].from == m.from
+                        && h.whole == m.body
+                        && !h.reached.iter().any(|r| r.to == m.to)
+                        && out[i].at_ms.abs_diff(m.at_ms) <= CHANNEL_COPY_MS
+                        && (m.via.is_none() || out[i].via.is_none() || out[i].via == m.via)
+                })
+            });
+            if let Some(i) = head {
+                let row = &mut out[i];
+                row.to = channel.to_string();
+                row.body = text.to_string();
+                if m.via.is_none() {
+                    row.via = None;
+                }
+                if let Some(h) = heads[i].as_mut() {
+                    h.reached.push(Reached {
+                        to: m.to.clone(),
+                        producer: m.producer.clone(),
+                        vouched,
+                        paired: false,
+                    });
+                }
+                continue;
+            }
+        }
+        heads.push(copy.map(|_| CopyHead {
+            whole: m.body.clone(),
+            reached: vec![Reached {
+                to: m.to.clone(),
+                producer: m.producer.clone(),
+                vouched,
+                paired: false,
+            }],
+        }));
         out.push(m);
         if out.len() > MAX_MESSAGES {
             out.remove(0);
+            heads.remove(0);
         }
     }
     out
@@ -445,6 +560,196 @@ mod tests {
         assert_eq!(m[2].to, "#build");
         assert!(!m[2].between_machines());
         assert_eq!(m[3].body, "done");
+    }
+
+    /// ADR-0039 (t-979 F4, as the web's `recentMessages` folds them): a post to a `#channel` reaches each other running agent as a
+    /// copy of its own (`[#name] text`), and each receiving machine records its own agents' copies. They are one row "to #name", its
+    /// text without the prefix; a vouched copy confirms the row; a lone copy stays as it came.
+    #[test]
+    fn a_channel_posts_copies_are_one_row_to_the_channel_without_the_prefix() {
+        let s = Snapshot {
+            pos: 10,
+            recent_messages: vec![
+                // One post to #dev reached two agents on n2, and n2 recorded both copies.
+                posted(1, "n2", "n1/agent-1", "agent-2", "[#dev] hello"),
+                posted(2, "n2", "n1/agent-1", "agent-3", "[#dev] hello"),
+            ],
+            ..Default::default()
+        };
+        let m = messages(&s);
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert_eq!(m[0].from, "n1/agent-1");
+        assert_eq!(m[0].to, "#dev");
+        assert_eq!(m[0].body, "hello");
+        assert_eq!(m[0].via.as_deref(), Some("n2"), "reported by n2");
+        assert!(!m[0].between_machines(), "a channel is no machine");
+
+        // The sender's machine's own copy vouches for the post: one row, no "reported by", in either order.
+        for order in [false, true] {
+            let own = posted(1, "n1", "agent-1", "agent-2", "[#dev] hi");
+            let other = posted(2, "n2", "n1/agent-1", "agent-3", "[#dev] hi");
+            let s = Snapshot {
+                pos: 10,
+                recent_messages: if order {
+                    vec![other, own]
+                } else {
+                    vec![own, other]
+                },
+                ..Default::default()
+            };
+            let m = messages(&s);
+            assert_eq!(m.len(), 1, "{m:?}");
+            assert_eq!((m[0].to.as_str(), m[0].body.as_str()), ("#dev", "hi"));
+            assert_eq!(m[0].via, None, "{order}");
+        }
+
+        // A lone copy stays as it came: to its one agent, prefix and all.
+        let lone = messages(&Snapshot {
+            pos: 10,
+            recent_messages: vec![posted(1, "n2", "n1/agent-1", "agent-2", "[#dev] solo")],
+            ..Default::default()
+        });
+        assert_eq!(lone.len(), 1);
+        assert_eq!(
+            (lone[0].to.as_str(), lone[0].body.as_str()),
+            ("n2/agent-2", "[#dev] solo")
+        );
+        assert_eq!(lone[0].via.as_deref(), Some("n2"));
+    }
+
+    /// ADR-0039: two receiving machines' unconfirmed copies never fold with each other (no id ties them, ADR-0074); copies of
+    /// another text, another channel or another sender are another post, and so are the copies of a post further apart than the span.
+    #[test]
+    fn channel_copies_fold_only_with_what_the_same_post_says() {
+        let fold = |recent: Vec<_>| {
+            messages(&Snapshot {
+                pos: 100,
+                recent_messages: recent,
+                ..Default::default()
+            })
+        };
+        // Two machines, neither vouched: two rows, each as it came.
+        let two = fold(vec![
+            posted(1, "n2", "n1/agent-1", "agent-2", "[#dev] hi"),
+            posted(2, "n3", "n1/agent-1", "agent-3", "[#dev] hi"),
+        ]);
+        assert_eq!(two.len(), 2, "{two:?}");
+        assert_eq!(two[0].to, "n2/agent-2");
+        assert_eq!(two[1].to, "n3/agent-3");
+        // Another text, another channel, another sender: three posts.
+        assert_eq!(
+            fold(vec![
+                posted(1, "n2", "n1/agent-1", "agent-2", "[#dev] hi"),
+                posted(2, "n2", "n1/agent-1", "agent-3", "[#dev] other"),
+                posted(3, "n2", "n1/agent-1", "agent-4", "[#ops] hi"),
+                posted(4, "n2", "n1/agent-5", "agent-6", "[#dev] hi"),
+            ])
+            .len(),
+            4
+        );
+        // The same recipient twice is not one more agent reached.
+        assert_eq!(
+            fold(vec![
+                posted(1, "n2", "n1/agent-1", "agent-2", "[#dev] hi"),
+                posted(2, "n2", "n1/agent-1", "agent-2", "[#dev] hi"),
+            ])
+            .len(),
+            2
+        );
+        // The span is 5 s: exactly that folds, a second more is another post.
+        assert_eq!(
+            fold(vec![
+                posted(1, "n2", "n1/agent-1", "agent-2", "[#dev] hi"),
+                posted(6, "n2", "n1/agent-1", "agent-3", "[#dev] hi"),
+            ])
+            .len(),
+            1
+        );
+        assert_eq!(
+            fold(vec![
+                posted(1, "n2", "n1/agent-1", "agent-2", "[#dev] hi"),
+                posted(7, "n2", "n1/agent-1", "agent-3", "[#dev] hi"),
+            ])
+            .len(),
+            2
+        );
+        // Only a `#name` of the channel's own shape counts; anything else is a message as it came.
+        for body in ["[#DEV] hi", "[#dev]hi", "[#] hi", "[#dev", "#dev hi"] {
+            let m = fold(vec![
+                posted(1, "n2", "n1/agent-1", "agent-2", body),
+                posted(2, "n2", "n1/agent-1", "agent-3", body),
+            ]);
+            assert_eq!(m.len(), 2, "{body}: {m:?}");
+            assert_eq!(m[0].body, body);
+        }
+        // A `#name` at the 32-character cap is a channel; one longer is not.
+        let name = "a".repeat(32);
+        let long = format!("a{}", "b".repeat(32));
+        assert_eq!(
+            fold(vec![
+                posted(1, "n2", "n1/agent-1", "agent-2", &format!("[#{name}] hi")),
+                posted(2, "n2", "n1/agent-1", "agent-3", &format!("[#{name}] hi")),
+            ])
+            .len(),
+            1
+        );
+        assert_eq!(
+            fold(vec![
+                posted(1, "n2", "n1/agent-1", "agent-2", &format!("[#{long}] hi")),
+                posted(2, "n2", "n1/agent-1", "agent-3", &format!("[#{long}] hi")),
+            ])
+            .len(),
+            2
+        );
+    }
+
+    /// The same copy as two machines recorded it (a twin) is that copy once, also after its row folded (t-3963 review): a message of
+    /// a channel copy's shape to two agents of n2, recorded by n1 and by n2. The web drops twins before it folds.
+    #[test]
+    fn a_twin_of_a_folded_channel_copy_is_not_another_row() {
+        let fold = |recent: Vec<_>| {
+            messages(&Snapshot {
+                pos: 100,
+                recent_messages: recent,
+                ..Default::default()
+            })
+        };
+        // The sender's machine's copies first, then the receiver's twins: one row, vouched.
+        let m = fold(vec![
+            posted(1, "n1", "agent-1", "n2/agent-2", "[#dev] hi"),
+            posted(2, "n1", "agent-1", "n2/agent-3", "[#dev] hi"),
+            posted(3, "n2", "n1/agent-1", "agent-2", "[#dev] hi"),
+            posted(4, "n2", "n1/agent-1", "agent-3", "[#dev] hi"),
+        ]);
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert_eq!((m[0].to.as_str(), m[0].body.as_str()), ("#dev", "hi"));
+        assert_eq!(m[0].via, None);
+        // The receiver's copies first: they fold under n2's mark, and the sender's machine's twins confirm the row.
+        let m = fold(vec![
+            posted(1, "n2", "n1/agent-1", "agent-2", "[#dev] hi"),
+            posted(2, "n2", "n1/agent-1", "agent-3", "[#dev] hi"),
+            posted(3, "n1", "agent-1", "n2/agent-2", "[#dev] hi"),
+            posted(4, "n1", "agent-1", "n2/agent-3", "[#dev] hi"),
+        ]);
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert_eq!(m[0].via, None, "confirmed");
+        // A third machine's unconfirmed copy is no twin of n2's unconfirmed one: two copies nobody confirmed never vouch for each other.
+        let m = fold(vec![
+            posted(1, "n2", "n1/agent-1", "agent-2", "[#dev] hi"),
+            posted(2, "n2", "n1/agent-1", "agent-3", "[#dev] hi"),
+            posted(3, "n3", "n1/agent-1", "n2/agent-2", "[#dev] hi"),
+        ]);
+        assert_eq!(m.len(), 2, "{m:?}");
+        assert_eq!(m[0].via.as_deref(), Some("n2"));
+        assert_eq!(m[1].via.as_deref(), Some("n3"));
+        // A twin is taken in once: the same copy from a third machine again is another row.
+        let m = fold(vec![
+            posted(1, "n1", "agent-1", "n2/agent-2", "[#dev] hi"),
+            posted(2, "n1", "agent-1", "n2/agent-3", "[#dev] hi"),
+            posted(3, "n2", "n1/agent-1", "agent-2", "[#dev] hi"),
+            posted(4, "n3", "n1/agent-1", "n2/agent-2", "[#dev] hi"),
+        ]);
+        assert_eq!(m.len(), 2, "{m:?}");
     }
 
     #[test]
