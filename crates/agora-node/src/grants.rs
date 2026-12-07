@@ -204,6 +204,9 @@ pub struct Grants {
     policy: Mutex<SignedCommands>,
     /// t-3740: the policy file this node follows for its `signed_commands` line, and what it read there.
     policy_file: Option<(std::path::PathBuf, Mutex<PolicyRead>)>,
+    /// ADR-0041 Amendment C (t-3922): how typing is gated by the set in force, set with it ([`Self::typing`]). Unset: not known (a
+    /// node built without [`Self::with_typing`] that has not applied a policy text yet).
+    typing: Mutex<Option<crate::typing::Typing>>,
     state: Mutex<State>,
     directory_nonces: NonceStore,
     preview_status_nonces: NonceStore,
@@ -301,6 +304,7 @@ impl Grants {
             approvals,
             policy: Mutex::new(policy),
             policy_file: None,
+            typing: Mutex::new(None),
             state: Mutex::new(State::default()),
             directory_nonces: NonceStore::default(),
             preview_status_nonces: NonceStore::default(),
@@ -1268,6 +1272,20 @@ impl Grants {
         self
     }
 
+    /// ADR-0041 Amendment C (t-3922): how typing is gated by the set this node starts with (`crate::typing::typing_of` of the
+    /// policy it read at its start).
+    #[must_use]
+    pub fn with_typing(self, typing: crate::typing::Typing) -> Self {
+        *self.typing.lock().unwrap_or_else(|e| e.into_inner()) = Some(typing);
+        self
+    }
+
+    /// ADR-0041 Amendment C (t-3922): how typing is gated now, as the node applies it: changed only with the set in force, so a text
+    /// that ungates is reflected only once it applies (read twice in a row), and one that gates, or a file that cannot be read, at once.
+    pub fn typing(&self) -> Option<crate::typing::Typing> {
+        *self.typing.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// t-3740: reads the followed policy file again (the node does every 2 s, off every hot path) and, when its text changed, takes
     /// the commands it gates as [`crate::daemon::Policy::effective_signed_commands`] says, so a device limited to projects keeps typing
     /// gated. Returns the new set when the commands gated changed.
@@ -1290,7 +1308,8 @@ impl Grants {
             read.pending = None;
             return None;
         }
-        let next = crate::daemon::policy_of(&text).effective_signed_commands();
+        let read_now = crate::daemon::policy_of(&text);
+        let next = read_now.effective_signed_commands();
         let mut policy = self.policy.lock().unwrap_or_else(|e| e.into_inner());
         let tightens = policy.0.iter().all(|p| next.0.contains(p));
         if !tightens && read.pending.as_deref() != Some(text.as_str()) {
@@ -1299,6 +1318,9 @@ impl Grants {
         }
         read.applied = Some(text);
         read.pending = None;
+        // Under the set's lock, so `typing` never says a text other than the one in force.
+        *self.typing.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(crate::typing::typing_of(&read_now));
         if *policy == next {
             return None;
         }
@@ -1314,6 +1336,9 @@ impl Grants {
         read.applied = None;
         read.pending = None;
         let mut policy = self.policy.lock().unwrap_or_else(|e| e.into_inner());
+        *self.typing.lock().unwrap_or_else(|e| e.into_inner()) = Some(
+            crate::typing::Typing::UnreadAsks(crate::daemon::SignedUnread::File),
+        );
         let mut next = policy.clone();
         for command in SignedCommands::team_default().0 {
             if !next.requires_as(&command, false) {
@@ -2274,6 +2299,66 @@ mod tests {
             g.follow_policy(),
             Some(SignedCommands(vec!["files.write".into()]))
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0041 Amendment C (t-3922): the mode the node says moves with the set in force, never ahead of it: the one it started with,
+    /// a text that ungates only at its second equal read, one that gates and a file that cannot be read at once, a device limited to
+    /// projects as `TEAM`, and a line it cannot parse with its own reason.
+    #[test]
+    fn the_typing_mode_moves_with_the_set_in_force_and_never_ahead_of_it() {
+        use crate::daemon::SignedUnread;
+        use crate::typing::Typing;
+        let dir = std::env::temp_dir().join(format!("agora-typing-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(crate::daemon::POLICY_FILE);
+        let asks = "signed_commands = files.write, terminal.input\n";
+        std::fs::write(&file, asks).unwrap();
+        assert_eq!(
+            grants(&[]).with_policy_file(file.clone()).typing(),
+            None,
+            "not known before a text applies"
+        );
+        let g = grants(&["files.write", "terminal.input"])
+            .with_policy_file(file.clone())
+            .with_typing(Typing::Asks);
+        assert_eq!(g.typing(), Some(Typing::Asks), "the one it started with");
+        g.follow_policy();
+        assert_eq!(g.typing(), Some(Typing::Asks));
+        // `free` ungates: said only once it applies.
+        std::fs::write(&file, crate::typing::free(asks).unwrap().unwrap()).unwrap();
+        g.follow_policy();
+        assert_eq!(g.typing(), Some(Typing::Asks), "read once");
+        assert!(refused(g.gate(&typing("a-1"), NOW)));
+        g.follow_policy();
+        assert_eq!(g.typing(), Some(Typing::NeverAsks));
+        assert_eq!(g.gate(&typing("a-1"), NOW), Ok(()));
+        // A device limited to projects gates at once, whatever the line says.
+        std::fs::write(
+            &file,
+            "device.web-1.projects = shop\nsigned_commands = files.write\n",
+        )
+        .unwrap();
+        g.follow_policy();
+        assert_eq!(g.typing(), Some(Typing::TeamAsks));
+        assert!(refused(g.gate(&typing("a-1"), NOW)));
+        // A file that cannot be read: at once, with its own reason.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        g.follow_policy();
+        assert_eq!(g.typing(), Some(Typing::UnreadAsks(SignedUnread::File)));
+        std::fs::remove_dir(&file).unwrap();
+        // A line it cannot parse gates more, so at once, with the line's reason.
+        std::fs::write(&file, "signed_commands terminal.input\n").unwrap();
+        g.follow_policy();
+        assert_eq!(g.typing(), Some(Typing::UnreadAsks(SignedUnread::Line)));
+        // Fixed to a line that ungates typing: the second equal read.
+        std::fs::write(&file, "signed_commands = files.write\n").unwrap();
+        g.follow_policy();
+        assert_eq!(g.typing(), Some(Typing::UnreadAsks(SignedUnread::Line)));
+        g.follow_policy();
+        assert_eq!(g.typing(), Some(Typing::NeverAsks));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

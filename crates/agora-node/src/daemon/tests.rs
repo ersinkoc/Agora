@@ -1045,6 +1045,47 @@ mod announce_tests {
         assert!(restated(Announce::Restart).is_empty());
     }
 
+    /// ADR-0041 Amendment C (t-3922): how the machine gates typing is said when it changes and restated by every announcement, the
+    /// last one only (as the trusted devices), so one lost with the rest is not wrong until the next change; none before it was said.
+    #[test]
+    fn the_typing_mode_is_said_and_every_announcement_restates_the_last_one() {
+        use agora_protocol::v1::{NodeTyping, NodeTypingMode};
+        let s = sink("typing");
+        let restated = |how| {
+            let mark = s.next_seq() - 1;
+            s.announce_present(&[], &[], how);
+            said(&s, mark)
+                .into_iter()
+                .filter_map(|b| match b {
+                    Body::NodeTyping(t) => Some(t),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(restated(Announce::Present).is_empty(), "not said yet");
+        let free = NodeTyping {
+            mode: NodeTypingMode::Free.into(),
+            reason: String::new(),
+        };
+        let unread = NodeTyping {
+            mode: NodeTypingMode::Unread.into(),
+            reason: "policy.unreadable".into(),
+        };
+        let mark = s.next_seq() - 1;
+        s.node_typing(free);
+        s.node_typing(unread.clone());
+        assert_eq!(
+            said(&s, mark)
+                .into_iter()
+                .filter(|b| matches!(b, Body::NodeTyping(_)))
+                .count(),
+            2,
+            "each change is one event"
+        );
+        assert_eq!(restated(Announce::Present), std::slice::from_ref(&unread));
+        assert_eq!(restated(Announce::Restart), [unread]);
+    }
+
     #[test]
     fn the_nodes_own_binary_is_named_only_when_its_folder_is_not_on_path() {
         // ADR-0069.

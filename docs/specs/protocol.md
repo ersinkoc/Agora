@@ -165,8 +165,8 @@ the owner's full window receives `reason`: the hub clears it for every other win
 fan-out, on replay from the store, on a resync's restatement and in the snapshot alike). It is a report for display only: a window never
 changes the mode, never skips asking because of it, and learns that a grant is needed only from `approval.grant_required`. Golden
 fixtures: `schema/fixtures/node-typing/`. The arm is gated (`gated_events::GATED`, t-2547): a hub that did not agree on
-`node.typing.v1` gets the event without its body. Schema step only (t-3922): nothing sends or keeps it yet, and the capability is
-offered by neither side until the node and hub steps.
+`node.typing.v1` gets the event without its body. Built: the node offers `node.typing.v1` and says it (t-3922 step 2); no hub keeps it
+or agrees on the capability until the hub step.
 
 SSH stdio transport (ADR-0011): `agora node stdio` copies the node's local-socket frames to stdin/stdout, so a person or a
 tool can reach a node with `ssh host agora node stdio` and no open port. Frames are exactly those of the local control

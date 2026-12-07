@@ -60,6 +60,22 @@ pub fn typing_of(policy: &Policy) -> Typing {
     }
 }
 
+/// ADR-0041 Amendment C (t-3922): `typing` as the node says it (`NodeTyping`): the mode, and for a line it cannot read only the reason
+/// code ([`SignedUnread::code`]), never the file's text, a path or a pattern.
+pub fn report(typing: Typing) -> agora_protocol::v1::NodeTyping {
+    use agora_protocol::v1::{NodeTyping, NodeTypingMode};
+    let (mode, reason) = match typing {
+        Typing::Asks => (NodeTypingMode::Asks, ""),
+        Typing::NeverAsks => (NodeTypingMode::Free, ""),
+        Typing::TeamAsks => (NodeTypingMode::Team, ""),
+        Typing::UnreadAsks(unread) => (NodeTypingMode::Unread, unread.code()),
+    };
+    NodeTyping {
+        mode: mode.into(),
+        reason: reason.to_string(),
+    }
+}
+
 /// The policy `text` with typing gated again, or `None` when it already is (a device limited to projects included).
 pub fn ask(text: &str) -> Option<String> {
     if typing_of(&policy_of(text)) != Typing::NeverAsks {
@@ -281,5 +297,30 @@ mod tests {
             .requires_as("agent.prompt", true));
         assert_eq!(free(hand), Err(Refusal::TeamMode));
         assert_eq!(ask(hand), None);
+    }
+
+    /// ADR-0041 Amendment C (t-3922): each mode as the node says it, the reason only for a line it cannot read and only as its code.
+    #[test]
+    fn each_mode_is_said_with_a_reason_code_only_when_unread() {
+        use agora_protocol::v1::NodeTypingMode;
+        for (typing, mode, reason) in [
+            (Typing::Asks, NodeTypingMode::Asks, ""),
+            (Typing::NeverAsks, NodeTypingMode::Free, ""),
+            (Typing::TeamAsks, NodeTypingMode::Team, ""),
+            (
+                Typing::UnreadAsks(SignedUnread::File),
+                NodeTypingMode::Unread,
+                "policy.unreadable",
+            ),
+            (
+                Typing::UnreadAsks(SignedUnread::Line),
+                NodeTypingMode::Unread,
+                "policy.signed_commands_unparseable",
+            ),
+        ] {
+            let said = report(typing);
+            assert_eq!(said.mode(), mode, "{typing:?}");
+            assert_eq!(said.reason, reason, "{typing:?}");
+        }
     }
 }

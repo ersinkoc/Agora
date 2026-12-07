@@ -367,8 +367,8 @@ mod tests {
     /// (the stream stays contiguous); an ungated event is sent as it is, even one holding a gated arm's key bytes inside.
     #[test]
     fn a_gated_arm_goes_without_its_body_to_a_hub_that_did_not_agree() {
-        use agora_protocol::handshake::{MESH_UNREAD_V1, QUOTA_ROUTES_V1, TEAM_V1};
-        use agora_protocol::v1::{AgentUnreadChanged, NodeResources};
+        use agora_protocol::handshake::{MESH_UNREAD_V1, NODE_TYPING_V1, QUOTA_ROUTES_V1, TEAM_V1};
+        use agora_protocol::v1::{AgentUnreadChanged, NodeResources, NodeTyping, NodeTypingMode};
         let s = bare("gated", 1 << 20);
         let ungated = Body::NodeResources(NodeResources {
             node_id: "n1".into(),
@@ -390,11 +390,18 @@ mod tests {
                 Body::QuotaRouteObserved(Default::default()),
                 QUOTA_ROUTES_V1,
             ),
+            (
+                Body::NodeTyping(NodeTyping {
+                    mode: NodeTypingMode::Free.into(),
+                    reason: String::new(),
+                }),
+                NODE_TYPING_V1,
+            ),
         ];
         let mut bodies = vec![ungated.clone()];
         bodies.extend(gated.iter().map(|(b, _)| b.clone()));
         s.record_bodies(bodies);
-        let all = [TEAM_V1, MESH_UNREAD_V1, QUOTA_ROUTES_V1];
+        let all = [TEAM_V1, MESH_UNREAD_V1, QUOTA_ROUTES_V1, NODE_TYPING_V1];
         for (offered, hub) in [
             (&all[..], &all[..]),
             (&all[..], &[][..]),
@@ -406,7 +413,7 @@ mod tests {
             let sent = decoded(&up.next_batch(100).unwrap());
             assert_eq!(
                 sent.iter().map(|e| e.seq).collect::<Vec<_>>(),
-                [1, 2, 3, 4],
+                [1, 2, 3, 4, 5],
                 "{hub:?}"
             );
             assert!(sent.iter().all(|e| e.producer_id == "n1" && e.at_ms > 0));

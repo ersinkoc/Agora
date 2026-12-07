@@ -116,6 +116,7 @@ impl EventSink {
             secrets: std::sync::OnceLock::new(),
             activity: std::sync::OnceLock::new(),
             trusted: Mutex::new(None),
+            typing: Mutex::new(None),
             update_channel: Mutex::new(String::new()),
             update_auto: Mutex::new((String::new(), String::new())),
             missing_projects: Mutex::new(Vec::new()),
@@ -410,6 +411,14 @@ impl EventSink {
             let last = self.trusted.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(t) = &*last {
                 self.restate(Body::NodeTrustedDevices(t.clone()));
+            }
+        }
+        // ADR-0041 Amendment C (t-3922): how this machine gates typing, restated as the trusted devices are, so one lost with the rest
+        // is not wrong until the next change.
+        {
+            let last = self.typing.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(t) = &*last {
+                self.restate(Body::NodeTyping(t.clone()));
             }
         }
         {
@@ -1237,6 +1246,14 @@ impl EventSink {
         let said = v1::NodeTrustedDevices { device_ids };
         *last = Some(said.clone());
         self.record(Body::NodeTrustedDevices(said));
+    }
+
+    /// ADR-0041 Amendment C (t-3922): how this node gates typing now (`crate::typing::report`), said at its start and when the mode it
+    /// applies changes. A hub that did not agree on `node.typing.v1` gets it without its body (`gated_events::GATED`).
+    pub fn node_typing(&self, said: v1::NodeTyping) {
+        let mut last = self.typing.lock().unwrap_or_else(|e| e.into_inner());
+        *last = Some(said.clone());
+        self.record(Body::NodeTyping(said));
     }
 
     /// ADR-0088: an agent says its app listens on `port` (a card with Open for the person; never an open, no authority).

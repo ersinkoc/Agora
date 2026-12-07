@@ -384,6 +384,8 @@ impl Node {
         approvals.set_device_trust(Arc::clone(&devices));
         let policy_now = read_policy(&cfg.data_dir.join(POLICY_FILE));
         let signed = policy_now.effective_signed_commands();
+        // ADR-0041 Amendment C (t-3922): how that set gates typing, said at the start.
+        let typing_now = crate::typing::typing_of(&policy_now);
         // The step after t-3740: a `signed_commands` line the node cannot read gates everything that changes something; said once here
         // with its reason code (`agora node typing status` and `agora doctor` say it in words).
         if let Some(unread) = policy_now.signed_unread {
@@ -406,7 +408,8 @@ impl Node {
                 .with_directory_nonce_file(cfg.data_dir.join("directory-nonces.json"))
                 .with_owner_file(cfg.data_dir.join(crate::approvals::TRUSTED_DEVICES_FILE))
                 // ADR-0041 Amendment B, A2 (t-3740): `agora node typing ask|free` applies with no restart.
-                .with_policy_file(cfg.data_dir.join(POLICY_FILE)),
+                .with_policy_file(cfg.data_dir.join(POLICY_FILE))
+                .with_typing(typing_now),
         );
 
         let supervisor = Arc::new(Mutex::new(sup));
@@ -1434,6 +1437,8 @@ impl Node {
         // ADR-0061: what this machine trusts, said at start and whenever it changes (the owner's CLI, an endorsement, a revocation, an
         // expiry), so a window can tell whether this machine trusts its device. The file is small and read every 2 s off every hot path.
         // t-3740: the policy file's `signed_commands` line is followed the same way (`agora node typing ask|free`), one log line a change.
+        // ADR-0041 Amendment C (t-3922): how typing is gated is said at the start and again when the mode in force changes, at most
+        // once a pass (2 s).
         let devices_watch = {
             let (ev, stop, devices, grants) = (
                 Arc::clone(&events),
@@ -1445,6 +1450,7 @@ impl Node {
                 .name("agora-devices".into())
                 .spawn(move || {
                     let mut said: Option<Vec<String>> = None;
+                    let mut typing_said: Option<agora_protocol::v1::NodeTyping> = None;
                     while !stop.load(Ordering::Acquire) {
                         let now = devices.trusted_ids(crate::grants::now_ms());
                         if said.as_ref() != Some(&now) {
@@ -1456,6 +1462,12 @@ impl Node {
                                 "policy: signed_commands changed, gated now: [{}]",
                                 signed.shown().join(", ")
                             );
+                        }
+                        if let Some(typing) = grants.typing().map(crate::typing::report) {
+                            if typing_said.as_ref() != Some(&typing) {
+                                ev.node_typing(typing.clone());
+                                typing_said = Some(typing);
+                            }
                         }
                         for _ in 0..20 {
                             if stop.load(Ordering::Acquire) {

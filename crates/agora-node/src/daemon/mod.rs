@@ -235,6 +235,9 @@ pub struct EventSink {
     /// F2041: the devices this node last said it trusts, said again by every announcement. Held while that is recorded, so an
     /// announcement never records an older set after a newer one; `log` is taken under it, never the other way round.
     trusted: Mutex<Option<v1::NodeTrustedDevices>>,
+    /// ADR-0041 Amendment C (t-3922): how this node last said it gates typing, said again by every announcement. Held while that is
+    /// recorded, as `trusted`.
+    typing: Mutex<Option<v1::NodeTyping>>,
     /// ADR-0019 Amendment A (t-645): the update channel this node follows when it takes updates from its hub (`NodeOnline.update_channel`),
     /// empty otherwise.
     update_channel: Mutex<String>,

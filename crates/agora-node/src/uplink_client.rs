@@ -109,6 +109,8 @@ pub const CAPABILITIES: &[&str] = &[
     // ADR-0161: sends its chat agents' activity lines (`AgentActivity`, events-stream frame `AGENT_ACTIVITY`), only to a hub that
     // agreed.
     agora_protocol::handshake::AGENT_ACTIVITY_V1,
+    // ADR-0041 Amendment C (t-3922): says how it gates typing (`NodeTyping`); a hub that did not agree gets it without its body.
+    agora_protocol::handshake::NODE_TYPING_V1,
 ];
 
 /// #915: the longest a mesh post or board call waits for the hub's answer on one connection before its sender is told `node.timeout`.
