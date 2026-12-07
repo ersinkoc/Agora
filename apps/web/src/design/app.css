@@ -175,6 +175,14 @@
   .ide-tab[aria-selected='true'] { @apply bg-tabbar text-tabbar-ink; box-shadow: inset 0 2px 0 var(--accent); }
   /* t-3977 (the pane strip): a pane's tab is at most 200 px; its close shows on the tab in front, on hover and with focus inside (Delete
      closes it from the keyboard). The "more" button is "+N" and a chevron, one width whatever N is (TabStrip.tsx). */
+  /* t-4141 (docs/ux/phone.md): on a phone-narrow window the Board's columns are tabs with their counts, one column at a time; the
+     chosen tab has the accent underline, as the Agents list's tabs; the row scrolls sideways rather than wrap at 320 px. */
+  .board-lane-tabs { display: flex; flex: none; column-gap: var(--space-4); overflow-x: auto; padding: 0 var(--space-3); border-bottom: 1px solid var(--border); background: var(--surface-0); font-size: var(--text-12); scrollbar-width: none; }
+  .board-lane-tabs [role='tab'] { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 44px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--text-muted); font-weight: 500; white-space: nowrap; }
+  .board-lane-tabs [role='tab']:hover { color: var(--text); }
+  .board-lane-tabs [role='tab'][aria-selected='true'] { color: var(--text); border-bottom-color: var(--accent); }
+  .board-lane-tabs [role='tab']:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-xs); }
+  .board-lane-tabs__count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .tab-strip .pane-tab { max-width: 12.5rem; }
   .tab-strip .pane-tab[aria-selected='true'] { max-width: min(12.5rem, 100%); }
   .pane-tab__close { opacity: 0; }

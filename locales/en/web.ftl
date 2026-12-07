@@ -3462,6 +3462,7 @@ palette-gallery = Gallery: themes and plugins
 
 board-col-review = Review
 board-col-review-empty = No tasks awaiting review.
+board-lane-tabs = Columns
 board-review-read = Read report
 board-review-return = Return to Backlog
 board-review-accept = Accept

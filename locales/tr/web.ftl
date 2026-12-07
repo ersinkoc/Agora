@@ -3362,6 +3362,7 @@ palette-gallery = Galeri: temalar ve eklentiler
 
 board-col-review = İnceleme
 board-col-review-empty = İnceleme bekleyen görev yok.
+board-lane-tabs = Sütunlar
 board-review-read = Raporu oku
 board-review-return = Bekleyenlere geri gönder
 board-review-accept = Kabul et

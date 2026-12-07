@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { COLUMN_PAGE, OWNER_MAX, STATUS_COLUMN, plain, type ColumnId } from './boardColumns';
@@ -28,6 +28,7 @@ import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from 
 import { contextMenu, mergeHandlers } from '../layout/ContextMenu';
 import type { MenuItem } from '../layout/Menu';
 import { AgentMenuContext } from './agentMenu';
+import { isNarrow, subscribeNarrow } from '../shell/nav';
 
 // Each column's mark and hue (the kit's tones): Backlog is a neutral fact, Doing is working blue, Done is finished green. The word and the
 // count say the same, so the colour is never the only sign.
@@ -210,6 +211,35 @@ function LaneHead({ lane, id, colours }: { lane: Lane; id: string; colours: Read
   );
 }
 
+/** docs/ux/phone.md (t-4141): on a phone-narrow window the columns are tabs, each saying its count, and one column shows at a time. One tab
+ *  stop; the arrow keys (and Home, End) move and choose, as the Agents list's tabs do. */
+function LaneTabs({ lanes, chosen, idOf, panel, onChoose }: {
+  lanes: readonly Lane[];
+  chosen: string;
+  idOf: (lane: Lane) => string;
+  panel: string;
+  onChoose: (id: string) => void;
+}) {
+  const key = (e: ReactKeyboardEvent<HTMLElement>) => {
+    const i = lanes.findIndex(lane => lane.id === chosen);
+    const rtl = getComputedStyle(e.currentTarget).direction === 'rtl';
+    const step = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 }[e.key];
+    const next = step !== undefined ? lanes[(i + step + lanes.length) % lanes.length]
+      : e.key === 'Home' ? lanes[0] : e.key === 'End' ? lanes[lanes.length - 1] : undefined;
+    if (!next) return;
+    e.preventDefault();
+    onChoose(next.id);
+    document.getElementById(idOf(next))?.focus();
+  };
+  return <div role="tablist" aria-label={t('board-lane-tabs')} className="board-lane-tabs">
+    {lanes.map(lane => lane.by === 'column' && <button key={lane.id} id={idOf(lane)} type="button" role="tab" data-lane-tab={lane.column}
+      aria-selected={lane.id === chosen} aria-controls={lane.id === chosen ? panel : undefined} tabIndex={lane.id === chosen ? 0 : -1}
+      onClick={() => onChoose(lane.id)} onKeyDown={key}>
+      {t(`board-col-${lane.column}`)}{' '}<span className="board-lane-tabs__count">{lane.total}</span>
+    </button>)}
+  </div>;
+}
+
 function BoardTools({ query, onChange, shown, tasks, groups, colours, add }: {
   query: BoardQuery;
   onChange: (q: BoardQuery) => void;
@@ -284,6 +314,9 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const [query, setQuery] = useState<BoardQuery>(ALL_TASKS);
   const [selected, setSelected] = useState<string>();
   const [reveal, setReveal] = useState<{ id: string }>();
+  // t-4141: the column a phone-narrow window shows; none chosen yet is the first that holds a task.
+  const [laneTab, setLaneTab] = useState<string>();
+  const narrow = useSyncExternalStore(subscribeNarrow, isNarrow, () => false);
   const root = useRef<HTMLDivElement>(null);
   const headingPrefix = useId();
   const editing = useContext(BoardEditContext);
@@ -318,7 +351,7 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const activeQuery = groups.includes(query.group) ? query : { ...query, group: 'column' } as const;
   const changeQuery = (next: BoardQuery) => { setQuery(next); setShown({}); setReveal(undefined); };
   // Each project starts with its full board.
-  useEffect(() => { setShown({}); setQuery(ALL_TASKS); setSelected(undefined); setReveal(undefined); setDialog(undefined); }, [board.projectId, board.writer?.id]);
+  useEffect(() => { setShown({}); setQuery(ALL_TASKS); setSelected(undefined); setReveal(undefined); setDialog(undefined); setLaneTab(undefined); }, [board.projectId, board.writer?.id]);
   useLayoutEffect(() => {
     if (!reveal) return;
     const buttons = root.current?.querySelectorAll<HTMLButtonElement>('[data-task-select]');
@@ -330,6 +363,7 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
     if (!choreTasks(tasks.filter(task => task.id === id), activeQuery).length) changeQuery(unfiltered(activeQuery));
     setSelected(id);
     setReveal({ id });
+    setLaneTab(`col:${STATUS_COLUMN[parent.status]}`);
   };
   const lanes = lanesOf(tasks, activeQuery, shown, board.reviewEnabled, reveal?.id);
   // ADR-0095 Amendment A (t-2315): a local board's card is given on its writer's machine, while the hub published that machine's link with
@@ -345,20 +379,25 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   </div>;
   const matching = lanes.reduce((n, l) => n + l.total, 0);
   const columns = activeQuery.group === 'column' ? lanes.length : 0;
+  const tabLane = narrow && columns > 1 ? lanes.find(lane => lane.id === laneTab) ?? lanes.find(lane => lane.total > 0) ?? lanes[0] : undefined;
+  const tabId = (lane: Lane) => `${headingPrefix}-tab-${lane.id}`;
+  const panelId = `${headingPrefix}-panel`;
   return (
     <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
       <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} />
+      {tabLane && matching > 0 && <LaneTabs lanes={lanes} chosen={tabLane.id} idOf={tabId} panel={panelId} onChoose={setLaneTab} />}
       {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
         <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')}
           action={<Button onClick={() => changeQuery(unfiltered(activeQuery))}>{t('board-filter-clear')}</Button>} />
       </div> : <div data-board-lanes="" className={`grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-auto bg-surface-0 p-3 ${columns === 4 ? 'md:grid-cols-2 xl:grid-cols-4' : columns ? 'md:grid-cols-3' : 'md:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]'}`}>
-        {lanes.map((lane, i) => {
+        {(tabLane ? [tabLane] : lanes).map((lane, i) => {
           const headId = `${headingPrefix}-${i}`;
           return (
-            <section key={lane.id} aria-labelledby={headId} data-column={lane.by === 'column' ? lane.column : undefined}
+            <section key={lane.id} aria-labelledby={tabLane ? tabId(lane) : headId} role={tabLane ? 'tabpanel' : undefined} id={tabLane ? panelId : undefined}
+              data-column={lane.by === 'column' ? lane.column : undefined}
               data-lane={lane.by === 'agent' ? lane.agent || '-' : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
               className="grid min-w-0 content-start gap-2 rounded-m border border-line p-2">
-              <LaneHead lane={lane} id={headId} colours={colours} />
+              {!tabLane && <LaneHead lane={lane} id={headId} colours={colours} />}
               {lane.total === 0 && lane.by === 'column' ? <p className="m-0 rounded-s border border-dashed border-line px-3 py-4 text-center text-caption text-muted">{t(`board-col-${lane.column}-empty`)}</p> : <ul className="m-0 grid list-none gap-2 p-0">
                 {lane.cards.map((task) => <Card key={task.id} task={task} projectId={board.projectId} writer={board.writer?.id} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
                   stale={taskIsStale(task, now)}

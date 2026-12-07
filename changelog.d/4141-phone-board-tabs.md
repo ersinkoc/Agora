@@ -1,0 +1,1 @@
+- On a phone, a project's Board shows one column at a time behind tabs that say each column's count, instead of every column one under another (t-4141).

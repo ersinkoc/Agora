@@ -49,7 +49,9 @@ terminals get the key bar when the screen is a touch screen.
    under the title bar (it no longer pushes the buttons off a 390 px screen); that row is the one banner for the link, and the bar adds only the reason next to its disabled buttons.
 3. The bar at the bottom of the list: **Search** (the command palette: agents, language, pages), **Start**, **Machines**, **This
    device** and **Tools**. **Projects** (project summaries and boards, `#/board`), **Team chat** (`#/messages`) and **Usage**
-   (`#/usage`) draw the same content as the side panel. Owners can also open **Preview** (`#/preview`) to choose an app or enter a
+   (`#/usage`) draw the same content as the side panel. A project's board shows one column at a time behind tabs that say each
+   column's count (Backlog 2, Doing 1, …; t-4141): it opens on the first column that holds a task, a tab stays chosen while a filter
+   empties it, and grouping by agent or machine keeps its lanes one under another. Owners can also open **Preview** (`#/preview`) to choose an app or enter a
    port. Each opens full-screen with Back. The other pages (machines, this device, activity) keep their own frame with Back. **Edit theme** (palette or This
    device) opens the theme editor ([themes.md](themes.md)) as a screen of its own (`#/theme`) with Back.
    **3D Office** (`#/office`, the maintainer's option (b), 2026-12-06) opens the Office as a screen of its own with Back, in its narrow
