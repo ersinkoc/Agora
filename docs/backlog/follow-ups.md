@@ -533,6 +533,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `scripts/e2e-team.mjs` failed once in three runs under the window shell on d4ded20b4 + t-3205 S11c (blackview, agent-193,
+  2026-12-07): after "Leader not running", **Make leader** answered "Someone changed the team first" and the leader dialog stayed open
+  (line 347's wait for it to close). The old frame passed the same tree, and the shell passed it 2/2 right after. The window may have
+  read the team before the hub's statement of the unbound run reached it; find the version it sent, with the hub's log, before a fix.
 - `scripts/e2e-team-chat-reload.mjs` failed once in agent-113's local-ci at dcf76d723 (blackview, 2026-12-07). The run used a
   clean clone with its own target, with other cargo runs going beside it. The error was "no relay socket for agent-1" after
   `relaySocket`'s 15 s wait: the fake agent's relay never listened. A fresh rerun on dcc3e76a2 passed 8/8, and CI's web job
