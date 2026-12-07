@@ -261,14 +261,38 @@ mod tests {
     /// What the test announcer states besides `NodeOnline`: one `NodeResources` with this many agents.
     const MARK: u32 = 777;
 
-    fn bare(name: &str, cap: u64) -> Arc<EventSink> {
+    /// A test's sink and its folder, removed (after the sink) when the test ends: before, every run left its agora-uplink-* folders
+    /// in the temp folder.
+    struct Scratch {
+        sink: Option<Arc<EventSink>>,
+        dir: std::path::PathBuf,
+    }
+
+    impl std::ops::Deref for Scratch {
+        type Target = Arc<EventSink>;
+        fn deref(&self) -> &Arc<EventSink> {
+            self.sink.as_ref().unwrap()
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            self.sink.take();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn bare(name: &str, cap: u64) -> Scratch {
         let dir = std::env::temp_dir().join(format!("agora-uplink-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        Arc::new(EventSink::open_with_cap(&dir, "n1", cap).unwrap())
+        Scratch {
+            sink: Some(Arc::new(EventSink::open_with_cap(&dir, "n1", cap).unwrap())),
+            dir,
+        }
     }
 
     /// A sink whose announcer says `NodeOnline` when asked to (as the node's does), then its marker.
-    fn sink(name: &str, cap: u64) -> Arc<EventSink> {
+    fn sink(name: &str, cap: u64) -> Scratch {
         let s = bare(name, cap);
         s.set_announcer(Box::new(|ev, how| {
             if how == Announce::Restart {
