@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Does `start_dragging` with no button held move the Mac app's window?** (**mac**; t-3844, agora-ac's C1, 2026-12-07). ADR-0048
+  Amendment D grants the tunnel's page Tauri's own `start_dragging`. Behind a locked screen the window stayed put when the page called
+  it with no button held, but the pointer could not move there. At an unlocked Mac, call it with no button held (from the page:
+  `__TAURI_INTERNALS__.invoke('plugin:window|start_dragging')`) and move the pointer. If the window follows, replace the core grant
+  with the shell's own guarded command, refused unless the page's last mouse-down is under 500 ms old. Ideally before the release that
+  carries Amendment D.
 - **A person cannot reopen a done task, or move one to Review or Done themselves** (t-3918, 2026-12-07). The card's **Move to**
   lists only the columns an existing action reaches (give, take back, the review's Accept and Return). Reopening a done task, or a
   person moving a Backlog or Doing task to Review or Done without an agent, needs a new `BoardEdit` arm (a schema step) and a
