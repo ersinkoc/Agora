@@ -2420,6 +2420,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
         capabilities.push(agora_protocol::handshake::TASK_TRANSFER_SHARED_V1);
         // ADR-0155 slice 2 (t-2128): the leader's permission on the shared board, which the hub keeps itself.
         capabilities.push(agora_protocol::handshake::TEAM_LEADER_GIVE_V1);
+        // ADR-0156 slice 3 (t-3205 S11c): and a leader's hand-on when a plan runs out, which the hub carries on the shared board.
+        capabilities.push(agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1);
     }
     assert_eq!(w.capabilities, capabilities);
     assert!(w.server_time_ms > 0);
