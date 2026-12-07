@@ -21,6 +21,15 @@ Waiting (2026-12-07):
   plus a change event (two places for one fact); or no row (the window keeps slice 1's words, which say what to run but not what the
   machine is set to). agora-ac read it and its three points are written in (0fb6ea3a9). Recommendation: yes. Unblocks the
   Machines row of Amendment B's A2.
+- [ADR-0156](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md) slice 3, t-3205 S11 (agent-193, D1
+  of [the S11 plan](../reviews/2026-12-06-t3205-checkpoint-transfer-plan.md); agent-191 accepted D2 to D4): how the hub carries the
+  leader's hand-on of a shared-board task to the target's machine, which checks the owner's grant itself. Options: (a) a new
+  `TeamLeaderTransfer` in `TaskDispatch.leader_transfer` (9) and `TaskCheckpointProbe.leader_transfer` (4), capability
+  `team.move_on_quota.target.v1`, no published field changing meaning
+  ([the text](../reviews/2026-12-07-t3205-s11-schema-supplement.md), sha256
+  cb004fb25464d1554be0e781f602e1256fc3b051171783f033e0072f139b76f0); (b) reuse `leader_give` with `replace_claim_revision`,
+  whose published comments say "a give the leader made" and "an owner's request", so two published fields would change meaning. Recommendation: (a) (agent-191, agora-ac). Unblocks S11b, S11c
+  and S12; S11a (the target's checks) is built on it too.
 
 Decided 2026-12-06 (to agent-191, the maintainer: "hepsine evet"): every recommendation of the three items below, as recommended.
 - Automatic hub takeover with three or more machines (ADR-0086 step 5, t-3558,
