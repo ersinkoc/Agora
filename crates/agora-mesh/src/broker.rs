@@ -2593,7 +2593,7 @@ impl Mesh {
         target: &AgentId,
         id: &str,
         note: &str,
-        same_checkout: bool,
+        lines: crate::dispatch::TransferLines<'_>,
     ) -> Result<String, MeshError> {
         if self.agents.get(target).is_none_or(|a| a.project != project) || target == from {
             return Err(MeshError::RecipientUnknown(target.as_str().to_string()));
@@ -2617,7 +2617,7 @@ impl Mesh {
             &rec.task.title,
             &rec.detail,
             note,
-            same_checkout,
+            lines,
             self.limits.max_body_bytes,
         ))
     }

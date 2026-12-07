@@ -1613,7 +1613,7 @@ impl MeshServer {
         t: &BoundTransfer<'_>,
         reach: impl FnOnce(
             &agora_core::task_transfer::TaskCheckpoint,
-        ) -> Result<(), agora_protocol::Error>,
+        ) -> Result<Option<String>, agora_protocol::Error>,
     ) -> Result<TransferDone, agora_protocol::Error> {
         use agora_core::task_transfer::{Receipt, TransferRequest};
         use agora_protocol::{Error, ErrorCode};
@@ -1708,7 +1708,8 @@ impl MeshServer {
                 Err(replayed) => return Ok(replayed),
             }
         };
-        reach(&first.checkpoint)?;
+        // t-3933: the private ref the look's own fetch wrote the branch into, when that is the only place the checkout holds it.
+        let fetched = reach(&first.checkpoint)?;
         let anchor = self.take_next.capture_task_anchor(t.target, project);
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         let boards = boards.as_mut().ok_or_else(|| board_unavailable(project))?;
@@ -1750,7 +1751,10 @@ impl MeshServer {
                 t.target,
                 t.task,
                 &note,
-                t.same_checkout,
+                agora_mesh::dispatch::TransferLines {
+                    same_checkout: t.same_checkout,
+                    fetched_branch: fetched.as_deref(),
+                },
             )
             .map_err(|e| e.to_error(&limits))
         })?;
@@ -2020,7 +2024,7 @@ impl MeshServer {
                 &title,
                 &detail,
                 &checkpoint_note(&checkpoint),
-                false,
+                agora_mesh::dispatch::TransferLines::default(),
                 limits.max_body_bytes,
             ),
             None => agora_mesh::dispatch::build_prompt_with_note(

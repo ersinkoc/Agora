@@ -120,7 +120,7 @@ impl Board {
         revision: u64,
         target: &AgentId,
         run: u8,
-        reach: Result<(), Error>,
+        reach: Result<Option<String>, Error>,
     ) -> Result<TransferDone, Error> {
         let bound = BoundTransfer {
             project: "p",
@@ -151,12 +151,12 @@ fn a_transfer_moves_the_claim_only_with_a_current_checkpoint_no_lease_and_the_re
     let revision = b.revision();
     let code = |r: Result<TransferDone, Error>| r.err().map(|e| e.code);
     assert_eq!(
-        code(b.transfer(1, revision, &target, 0xb1, Ok(()))),
+        code(b.transfer(1, revision, &target, 0xb1, Ok(None))),
         Some(ErrorCode::TaskCheckpointMissing)
     );
     b.checkpoint(5);
     assert_eq!(
-        code(b.transfer(1, revision + 1, &target, 0xb1, Ok(()))),
+        code(b.transfer(1, revision + 1, &target, 0xb1, Ok(None))),
         Some(ErrorCode::ProtocolInvalidMessage)
     );
     let lease = b
@@ -167,7 +167,7 @@ fn a_transfer_moves_the_claim_only_with_a_current_checkpoint_no_lease_and_the_re
         .lease_acquire(&holder, &["src/parser.rs".to_owned()], 60_000, 1)
         .unwrap();
     assert_eq!(
-        code(b.transfer(1, revision, &target, 0xb1, Ok(()))),
+        code(b.transfer(1, revision, &target, 0xb1, Ok(None))),
         Some(ErrorCode::TaskLeasesHeld)
     );
     b.server
@@ -183,12 +183,12 @@ fn a_transfer_moves_the_claim_only_with_a_current_checkpoint_no_lease_and_the_re
     );
     assert_eq!(b.owner(), Some(holder.clone()), "nothing moved");
     assert_eq!(
-        code(b.transfer(1, revision, &holder, 0xa1, Ok(()))),
+        code(b.transfer(1, revision, &holder, 0xa1, Ok(None))),
         Some(ErrorCode::MeshRecipientUnknown),
         "not to its own holder"
     );
 
-    let done = b.transfer(1, revision, &target, 0xb1, Ok(())).unwrap();
+    let done = b.transfer(1, revision, &target, 0xb1, Ok(None)).unwrap();
     assert!(!done.replayed && done.claim_revision > revision);
     assert_eq!(done.holder, Some(holder.clone()));
     assert_eq!(b.owner(), Some(target.clone()));
@@ -232,6 +232,33 @@ fn a_transfer_moves_the_claim_only_with_a_current_checkpoint_no_lease_and_the_re
     assert!(row.checkpoint.is_none());
 }
 
+/// t-3933: when the target's node fetched the checkpoint's branch into its private ref (the checkout has no branch of that name), the
+/// prompt names that ref in Agora's own lines, outside the checkpoint's untrusted block; otherwise it names none.
+#[test]
+fn a_transfer_whose_branch_was_fetched_names_its_private_ref_outside_the_checkpoint() {
+    let private = "refs/agora/checkpoint/742d31/branch";
+    let b = board("fetched");
+    let target = AgentId::new("b");
+    b.checkpoint(5);
+    let done = b
+        .transfer(1, b.revision(), &target, 0xb1, Ok(Some(private.to_owned())))
+        .unwrap();
+    let (lines, block) = done.prompt.split_once("untrusted-checkpoint").unwrap();
+    assert!(lines.contains(private), "{}", done.prompt);
+    assert!(!block.contains(private), "{}", done.prompt);
+
+    let other = board("not-fetched");
+    other.checkpoint(5);
+    let done = other
+        .transfer(1, other.revision(), &target, 0xb1, Ok(None))
+        .unwrap();
+    assert!(
+        !done.prompt.contains("refs/agora/checkpoint"),
+        "{}",
+        done.prompt
+    );
+}
+
 /// t-3205 S5: the same transfer id with the same request replays the first result, even after the card moved on; with another request
 /// it is refused; the old holder no longer holds the task.
 #[test]
@@ -240,12 +267,12 @@ fn a_transfer_id_replays_its_first_result_and_refuses_other_content() {
     let (holder, target) = (AgentId::new("a"), AgentId::new("b"));
     let revision = b.revision();
     b.checkpoint(5);
-    let first = b.transfer(7, revision, &target, 0xb1, Ok(())).unwrap();
-    let again = b.transfer(7, revision, &target, 0xb1, Ok(())).unwrap();
+    let first = b.transfer(7, revision, &target, 0xb1, Ok(None)).unwrap();
+    let again = b.transfer(7, revision, &target, 0xb1, Ok(None)).unwrap();
     assert!(again.replayed);
     assert_eq!(again.claim_revision, first.claim_revision);
     assert_eq!(
-        b.transfer(7, revision, &target, 0xb2, Ok(()))
+        b.transfer(7, revision, &target, 0xb2, Ok(None))
             .err()
             .map(|e| e.code),
         Some(ErrorCode::TaskTransferReused)
@@ -289,7 +316,7 @@ fn a_transfer_whose_prompt_is_not_delivered_leaves_the_task_open_with_its_record
     let target = AgentId::new("b");
     let revision = b.revision();
     b.checkpoint(5);
-    let done = b.transfer(3, revision, &target, 0xb1, Ok(())).unwrap();
+    let done = b.transfer(3, revision, &target, 0xb1, Ok(None)).unwrap();
     assert_eq!(done.anchor.as_ref().map(|a| a.previous.clone()), Some(None));
     b.server.give_back(&crate::task_dispatch::Given {
         agent: target.clone(),
@@ -299,7 +326,7 @@ fn a_transfer_whose_prompt_is_not_delivered_leaves_the_task_open_with_its_record
         leader: None,
     });
     assert_eq!(b.owner(), None, "open again");
-    let again = b.transfer(3, revision, &target, 0xb1, Ok(()));
+    let again = b.transfer(3, revision, &target, 0xb1, Ok(None));
     assert_eq!(
         again
             .err()
@@ -387,7 +414,7 @@ fn a_take_back_ends_the_claim_at_its_revision_only() {
     let given_at = b.revision();
     // t-3205 S6b: the public row says the claim's revision while the card is claimed, which a window's Take back and hand-on name.
     assert_eq!(last_row(&b.server, &b.task).claim_revision, given_at);
-    let moved = b.transfer(6, given_at, &holder, 0xb1, Ok(())).unwrap();
+    let moved = b.transfer(6, given_at, &holder, 0xb1, Ok(None)).unwrap();
     let revision = b.revision();
     assert_eq!(revision, moved.claim_revision);
     assert_eq!(last_row(&b.server, &b.task).claim_revision, revision);
@@ -591,7 +618,7 @@ impl MeshServer {
             now_ms: 10,
             same_checkout: false,
         };
-        self.transfer_bound(&bound, |_| Ok(()))
+        self.transfer_bound(&bound, |_| Ok(None))
             .unwrap()
             .claim_revision
     }

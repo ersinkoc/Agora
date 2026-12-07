@@ -1385,6 +1385,9 @@ pub(crate) fn task_position(worktree: &Path) -> (String, String) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CheckpointReach {
     Reachable,
+    /// Every commit is held, and the branch only at the private ref this look's own fetch just wrote (t-3933): the target's prompt
+    /// names it, since the checkout has no branch of that name to check out.
+    Fetched(String),
     /// The first commit or branch the checkout does not hold, as the checkpoint names it.
     Missing(String),
 }
@@ -1450,7 +1453,7 @@ fn checkpoint_reach_at(
         }
         if let Some(fetched) = fetched {
             if held(&format!("{fetched}^{{commit}}"))? {
-                return Ok(CheckpointReach::Reachable);
+                return Ok(CheckpointReach::Fetched(fetched.to_owned()));
             }
         }
         let remotes = task_ref(checkout, &["remote"], deadline)?;

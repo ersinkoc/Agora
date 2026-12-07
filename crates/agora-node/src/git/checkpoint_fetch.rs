@@ -624,11 +624,12 @@ mod tests {
         );
         assert_eq!(refs(&down), before, "nothing fetched while off");
         let fetch = CheckpointFetch::with_transports("file");
+        let private = format!("refs/agora/checkpoint/{}/branch", hex("t-1"));
+        // t-3933: held only at the private ref this look wrote, which the look names for the target's prompt.
         assert_eq!(
             look(&down, Some(&fetch), &tip, 0),
-            CheckpointReach::Reachable
+            CheckpointReach::Fetched(private.clone())
         );
-        let private = format!("refs/agora/checkpoint/{}/branch", hex("t-1"));
         let after = refs(&down);
         assert!(after.contains(&format!("{tip} {private}")));
         let others: Vec<&str> = after.lines().filter(|l| !l.ends_with(&private)).collect();
@@ -813,7 +814,7 @@ mod tests {
         git(&down, &["config", "branch.feat.remote", "origin"]);
         assert_eq!(
             look(&down, Some(&fetch), &tip, 0),
-            CheckpointReach::Reachable
+            CheckpointReach::Fetched(format!("refs/agora/checkpoint/{}/branch", hex("t-1")))
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1094,7 +1095,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
             &tip,
             format!("[core]\n\talternateRefsCommand = {planted}\n"),
         );
-        assert_eq!(reach, CheckpointReach::Reachable);
+        assert!(matches!(reach, CheckpointReach::Fetched(_)), "{reach:?}");
         assert!(
             !planted_ran.exists(),
             "the alternate refs command written in the window ran"
@@ -1266,8 +1267,8 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
             &tip,
             format!("[remote \"{url}\"]\n\tfetch = +refs/heads/*:refs/heads/stolen/*\n"),
         );
-        assert_eq!(reach, CheckpointReach::Reachable);
         let private = format!("refs/agora/checkpoint/{}/branch", hex("t-1"));
+        assert_eq!(reach, CheckpointReach::Fetched(private.clone()));
         let after = refs(&down);
         let others: Vec<&str> = after.lines().filter(|l| !l.ends_with(&private)).collect();
         assert_eq!(others.join("\n"), before, "only the private ref moved");

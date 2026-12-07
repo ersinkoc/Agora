@@ -321,7 +321,9 @@ fn move_task(
     let mut claim = |_: &str, _: &AgentId| -> Result<DispatchClaim, Error> {
         let moved = mesh.transfer_bound(&bound, |checkpoint| {
             match reach(&checkout, checkpoint) {
-                Ok(CheckpointReach::Reachable) => Ok(()),
+                Ok(CheckpointReach::Reachable) => Ok(None),
+                // t-3933: the target's prompt names the private ref the look's fetch wrote.
+                Ok(CheckpointReach::Fetched(private)) => Ok(Some(private)),
                 Ok(CheckpointReach::Missing(missing)) => {
                     Err(Error::new(ErrorCode::TaskCheckpointUnreachable)
                         .with("task_id", task_id.as_str())
@@ -506,7 +508,9 @@ fn task_checkpoint_probe_with(
     let _running =
         Probing::start(ctx, &p.project_id).ok_or_else(|| Error::new(ErrorCode::MeshRateLimited))?;
     let (reach, missing) = match reach(&at, &checkpoint.commits, &checkpoint.branch) {
-        Ok(CheckpointReach::Reachable) => (v1::TaskCheckpointReach::Reachable, String::new()),
+        Ok(CheckpointReach::Reachable | CheckpointReach::Fetched(_)) => {
+            (v1::TaskCheckpointReach::Reachable, String::new())
+        }
         Ok(CheckpointReach::Missing(missing)) => (v1::TaskCheckpointReach::NotReachable, missing),
         Err(()) => (v1::TaskCheckpointReach::NotReachable, String::new()),
     };

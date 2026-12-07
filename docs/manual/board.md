@@ -77,7 +77,8 @@ any connected machine that takes it, whose copy of the project is checked first 
 agent takes over at that checkpoint; changes the holder did not commit stay where it works. The other agent's copy must
 hold the checkpoint's commits and branch; a machine fetches them from that copy's own remote, for a hand-on on its own
 board (the owner's or the leader's), only when its policy file says `task.checkpoint_fetch = on` (off by default), and
-then keeps the branch as `refs/agora/checkpoint/<task ID in hex>/branch`, never moving your own branches. A card that
+then keeps the branch as `refs/agora/checkpoint/<task ID in hex>/branch`, never moving your own branches; the agent's
+prompt then names that ref, so it can start from it. A card that
 moved on while the confirmation was open is not handed on. A retry after a lost answer repeats the same request, so the task moves at
 most once. A hub older than the shared board's hand-on shows it as not available yet. On the command line,
 `agora task checkpoint` and `agora task transfer` do the same (ADR-0156). `agora task take-back TASK_ID --project PROJECT_ID --board MACHINE` takes a held task on a machine's

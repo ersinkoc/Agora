@@ -42,10 +42,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `remote.<url>.*` for a fetch by that URL; such a key set before the check refuses the fetch), `url.<base>.insteadOf`, which rewrites
   the fetch's URL to another `https`/`ssh` host, and `http.*` (`sslVerify`, `proxy`, `extraHeader`). `http.*` needs overrides keyed by
   the fetch's exact URL, since a more specific URL wins.
-- **The target's prompt does not name a fetched checkpoint's private ref** (t-3205 S4b follow-up, agora-ac yes, 2026-12-06): with
-  `task.checkpoint_fetch = on` a branch the target's checkout lacked is fetched into `refs/agora/checkpoint/<task id in hex>/branch`
-  only, so the target cannot check it out by the branch's name. Add a fixed line to `checkpoint_note` (outside the untrusted block:
-  the ref is derived from the task id, not the holder's text), only when this look's fetch wrote the ref.
 - **A machine refuses a shared team's statements after the hub lost versions** (t-2128 S7b, 2026-12-06): a node keeps the highest
   team version of a shared project in `hub-teams.json` and refuses a lower statement (`team.grant_refused` `reason` `version`), so a
   hub restored from an older store, or a takeover that lost the last changes, gets refusals until a change moves its version past the
