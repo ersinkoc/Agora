@@ -12,6 +12,7 @@ import { inDesktopApp } from '../net/desktopNotify';
 import { IS_MAC } from '../keys/strokes';
 import { useOwnFrame } from '../net/desktopFrame';
 import { WindowButtons } from './WindowButtons';
+import { useTopFit } from './topFit';
 import { WorkStatus } from './WorkStatus';
 import './shell.css';
 
@@ -33,6 +34,8 @@ const topDrag = (): { 'data-tauri-drag-region'?: '' } => (IS_MAC && inDesktopApp
 export function Shell({ places, props, start, search, end, status, side = true, onSide, aside, sideRoom }: { places: readonly Place[]; props: PlaceProps; start: ReactNode; search?: ReactNode; end: ReactNode; status?: ReactNode; side?: boolean; onSide?: (open: boolean) => void; aside?: ReactNode; sideRoom?: number }) {
   const variant = useBarVariant();
   const ownFrame = useOwnFrame();
+  // The top bar's right side folds into More by fit (topFit.ts), whatever it holds: never two of its controls on each other.
+  const [endRef, fold] = useTopFit();
   const dragged = useSideWidth();
   const room = sideRoom ?? sideMax();
   const sideWidth = shownSideWidth(dragged, room);
@@ -66,7 +69,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   };
   return (
     <div className="shell" data-bar={variant} data-link={props.state.link}>
-      <header className="shell-top" data-own-frame={ownFrame ? '' : undefined} {...topDrag()}>
+      <header className="shell-top" data-own-frame={ownFrame ? '' : undefined} data-fold={fold > 0 ? String(fold) : undefined} {...topDrag()}>
         <div className="shell-top__start" {...topDrag()}>
         {start}
         <nav className="shell-crumb" aria-label={t('shell-crumb')}>
@@ -86,7 +89,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
         </nav>
         </div>
         <div className="shell-top__search" {...topDrag()}>{search}</div>
-        <div className="shell-top__end" {...topDrag()}>{end}{ownFrame && <WindowButtons />}</div>
+        <div className="shell-top__end" ref={endRef} {...topDrag()}>{end}{ownFrame && <WindowButtons />}</div>
       </header>
       <nav className="shell-bar" aria-label={t('shell-places')}>
         {places.filter((p) => !p.foot).map(button)}

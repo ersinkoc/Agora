@@ -556,8 +556,10 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     }));
     const showPreview = () => { goPlace('agents'); showPanel('preview'); };
     const moreItems = (): MenuItem[] => [
+      // The top bar's Retry, when there is no room for it beside the chip (topFit.ts); it is the same action.
+      ...(link === 'offline' && onRetry ? [{ label: t('link-retry'), run: onRetry }] : []),
       ...(previews ? [{ label: t('preview-panel'), icon: 'monitor' as const, run: showPreview }] : []),
-      { label: t('layout-tools'), icon: 'terminal', items: inAgents(toolItems(false)) },
+      { label: t('layout-tools'), icon: 'terminal', divider: link === 'offline' && !!onRetry, items: inAgents(toolItems(false)) },
       { label: t('layout-menu'), icon: 'layout', items: inAgents(shellLayout.items()) },
       { label: t('theme-chooser-open'), icon: 'palette', divider: true, run: () => setThemeAsked((n) => n + 1) },
       { label: t('map-link'), icon: 'map', run: () => goPlace('office') },
@@ -594,7 +596,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
             {/* t-4151 (shell-chrome.md, top bar item 3): one short word, its sentence as the tooltip, so the bar never wraps. */}
             {link !== 'live' && <span role="status" className="ide-chip whitespace-nowrap" data-link-state={link} title={t(link === 'offline' ? 'link-offline' : 'link-connecting')}>
               <span aria-hidden>{t(link === 'offline' ? 'shell-link-offline' : 'shell-link-connecting')}</span><span className="sr-only">{t(link === 'offline' ? 'link-offline' : 'link-connecting')}</span></span>}
-            {link === 'offline' && onRetry && <button type="button" className="ide-chip whitespace-nowrap hover:border-accent hover:text-ink" onClick={onRetry}>{t('link-retry')}</button>}
+            {link === 'offline' && onRetry && <button type="button" className="ide-chip shell-top__drop whitespace-nowrap hover:border-accent hover:text-ink" onClick={onRetry}>{t('link-retry')}</button>}
             {/* t-3974 (2), the maintainer: everything the old title bar had at its right stays here; below a width it folds into More. */}
             <span className="shell-top__wide">
               {previews && <button type="button" className="ide-chip shrink-0 whitespace-nowrap hover:border-accent hover:text-ink" onClick={showPreview}><Icon name="monitor" className="size-3.5" />{t('preview-panel')}</button>}

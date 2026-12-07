@@ -50,8 +50,12 @@ Left to right, on a three-column grid so the search is centred on the window (as
 6. Icon buttons: **Choose theme**, **Map and 3D Office** (the Office place), **Settings**, **Machines** (their places, marked when open).
 7. A separator, the **right sidebar** switch (current while it is open), **Lock**.
 
-Below 1360 px, items 4–6 fold into one **More ⋯** icon button whose menu has the same items in the same order (Tools and Layout as
-submenus); the connection, the sidebar switch and Lock stay. Nothing wraps; the crumbs shorten first.
+When the right side does not fit, items 4–6 fold into one **More ⋯** icon button whose menu has the same items in the same order (Tools
+and Layout as submenus); the connection, the sidebar switch and Lock stay. If that still does not fit, the connection's Retry goes into More
+too (first in its menu; the Agents list's offline card keeps its own). The fold is measured, not a window width, since what the bar holds
+changes: the connection chip, its Retry, the Windows app's window buttons (white/agent-85's 0.3.60 freeze finding: at 1571 px they lay on
+each other). It opens again only with 24 px to spare, so it does not flicker. Nothing wraps or overlaps at any width; the crumbs shorten
+first (`apps/web/src/shell/topFit.ts`).
 
 ## Icon bar
 

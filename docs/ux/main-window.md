@@ -61,8 +61,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   Changes, Files and the other tools, beside the focused agent), **Layout ▾** (presets, Save, Save as, Rename, Delete, Import, Export,
   Reset, Maximize or Restore), **Choose theme** (the palette), the map, Settings and Machines, then Lock. The map, Settings and
   Machines open the Office, Settings and Machines places (the open one marked); Preview, Tools and Layout open the Agents place first,
-  where the panes are. The search stays centred; below 1360 px the right side folds into one **More ⋯** menu holding the same items,
-  Lock and the connection staying outside it.
+  where the panes are. The search stays centred; when the right side does not fit (measured, whatever it holds) it folds into one
+  **More ⋯** menu holding the same items, Lock and the connection staying outside it (docs/ux/shell-chrome.md).
   Where you are reads place › the second area's choice › item, each part but the last a link (t-3845): Agents › the project › the
   agent (the project is the chosen agent's own, else the project the list is narrowed to; it narrows the list again, and Agents alone
   shows every project), Machines › the machine, Usage › the plan or the project, Board › the project, Team chat › the agent, Settings ›
