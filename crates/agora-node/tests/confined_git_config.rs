@@ -2,6 +2,8 @@
 //! every kind of dangerous key; the agent's git sees the identity and none of the rest.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "agent_temps/mod.rs"]
+mod agent_temps;
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
 #[path = "private_home/mod.rs"]
@@ -26,6 +28,13 @@ use agora_node::supervisor::{
 #[cfg(unix)]
 use agora_node::terminal::TerminalOptions;
 use agora_platform::{git_config_env, Sandbox};
+
+/// Removes a test's folder, and first the private temp folders of the confined agents it started there (before, every run left
+/// `agora-agent-*` folders in the temp folder).
+fn remove_all(dir: impl AsRef<std::path::Path>) {
+    agent_temps::remove_below(dir.as_ref());
+    let _ = std::fs::remove_dir_all(dir);
+}
 
 const PERSON: &str = "[user]\n\tname = Ada Example\n\temail = ada@example.com\n\
 [init]\n\tdefaultBranch = trunk\n\
@@ -148,7 +157,7 @@ fn two_confined_nodes_keep_generated_git_config_in_their_own_roots() {
     drop(node_two);
     drop(node_one);
     drop((sockets_two, sockets_one));
-    let _ = std::fs::remove_dir_all(base);
+    remove_all(base);
 }
 
 #[cfg(windows)]
@@ -160,7 +169,7 @@ fn generated_git_config_grants_access_to_one_file() {
     assert!(agora_platform::sandbox_supported());
 
     let root = std::env::temp_dir().join(format!("gitcfg-{}-acl", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    remove_all(&root);
     let work = root.join("work");
     let data = root.join("data");
     std::fs::create_dir_all(&work).unwrap();
@@ -236,7 +245,7 @@ fn generated_git_config_grants_access_to_one_file() {
     println!("{out}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     assert_eq!(acl(), before);
-    let _ = std::fs::remove_dir_all(root);
+    remove_all(root);
 }
 
 /// The tests share one `HOME` and one of them rewrites its file, so they run one at a time.
@@ -255,7 +264,7 @@ fn home() -> &'static PathBuf {
         // Under the target folder, never under `/tmp`: the sandbox opens `/tmp`.
         let h = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("gitcfg-home-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&h);
+        remove_all(&h);
         std::fs::create_dir_all(&h).unwrap();
         std::fs::write(h.join(".gitconfig"), PERSON).unwrap();
         std::env::set_var("HOME", &h);
@@ -307,7 +316,7 @@ fn git_config_entries(file: &Path) -> Vec<String> {
 fn repo(name: &str) -> (PathBuf, PathBuf) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("gitcfg-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    remove_all(&dir);
     let repo = dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
@@ -394,7 +403,7 @@ fn git_with_the_agents_environment_commits_as_the_person_and_sees_no_dangerous_k
         !list.contains(h.join(".gitconfig").to_string_lossy().as_ref()),
         "{list}"
     );
-    let _ = std::fs::remove_dir_all(dir);
+    remove_all(dir);
 }
 
 #[test]
@@ -424,7 +433,7 @@ fn a_value_with_a_newline_in_the_real_configuration_adds_nothing_to_the_file() {
         expected.push(format!("http.sslbackend={backend}"));
     }
     assert_eq!(git_config_entries(&file), expected);
-    let _ = std::fs::remove_dir_all(dir);
+    remove_all(dir);
 }
 
 #[test]
@@ -461,7 +470,7 @@ fn the_owners_grant_of_the_global_configuration_is_left_as_it_is() {
     }
     assert!(!folder.exists(), "{folder:?}");
     assert!(by_default.git_config(&profile).is_some());
-    let _ = std::fs::remove_dir_all(dir);
+    remove_all(dir);
 }
 
 #[cfg(unix)]
@@ -537,7 +546,7 @@ fn a_really_confined_agent_commits_with_the_copied_identity_and_cannot_read_the_
         "{text}"
     );
     drop(sup);
-    let _ = std::fs::remove_dir_all(dir);
+    remove_all(dir);
 }
 
 /// G015: the copies beside a launch's generated file: the person's default excludes file as it is, an empty attributes file where they
@@ -552,7 +561,7 @@ fn the_copies_of_the_persons_git_files_live_and_go_with_the_launch_file() {
     std::fs::write(xdg.join("ignore"), "*.a\n").unwrap();
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("gitcfg-companions-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    remove_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = gitconfig::write_for(&dir).unwrap();
     let [ignore, attributes] = gitconfig::companions(&file);
@@ -583,8 +592,8 @@ fn the_copies_of_the_persons_git_files_live_and_go_with_the_launch_file() {
         0
     );
     drop(gitconfig::LaunchFile::new(file));
-    let _ = std::fs::remove_dir_all(&xdg);
-    let _ = std::fs::remove_dir_all(&dir);
+    remove_all(&xdg);
+    remove_all(&dir);
 }
 
 /// G015 review F1 (agora-86): a person's excludes file that is a FIFO (or a link to one) is copied as empty at once; opening it to read
@@ -605,7 +614,7 @@ fn a_fifo_where_the_persons_ignore_file_is_never_waited_on() {
     assert!(made.success());
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("gitcfg-fifo-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    remove_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let at = dir.clone();
@@ -614,7 +623,7 @@ fn a_fifo_where_the_persons_ignore_file_is_never_waited_on() {
     });
     let written = rx.recv_timeout(Duration::from_secs(5));
     let _ = std::fs::remove_file(&fifo);
-    let _ = std::fs::remove_dir_all(&xdg);
+    remove_all(&xdg);
     let file = written.expect("the start waited on a FIFO").unwrap();
     assert_eq!(
         std::fs::metadata(&gitconfig::companions(&file)[0])
@@ -623,7 +632,7 @@ fn a_fifo_where_the_persons_ignore_file_is_never_waited_on() {
         0
     );
     drop(gitconfig::LaunchFile::new(file));
-    let _ = std::fs::remove_dir_all(&dir);
+    remove_all(&dir);
 }
 
 /// G015 (M1.5 audit): git stops on an excludes or attributes file it cannot read, and its default ones are in the person's home
@@ -684,8 +693,8 @@ fn a_confined_agent_keeps_the_persons_ignore_rules_without_reading_their_home() 
     }
     let text = read();
     drop(sup);
-    let _ = std::fs::remove_dir_all(&xdg);
-    let _ = std::fs::remove_dir_all(dir);
+    remove_all(&xdg);
+    remove_all(dir);
     assert!(
         text.contains("COMMIT_OK"),
         "git works with the person's ignore file in place: {text}"
@@ -736,7 +745,7 @@ fn settings_in_the_nodes_environment_do_not_reach_a_confined_agents_git() {
         "{leaked}"
     );
     assert_eq!(run(true), "");
-    let _ = std::fs::remove_dir_all(dir);
+    remove_all(dir);
 }
 
 #[test]
@@ -770,7 +779,7 @@ fn a_file_whose_folder_is_reached_through_a_link_into_a_writable_folder_is_not_w
     home();
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("gitcfg-{}-link", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    remove_all(&dir);
     let data_dir = dir.join("node/data");
     let folder = gitconfig::directory(&data_dir);
     std::fs::create_dir_all(&folder).unwrap();
@@ -794,7 +803,7 @@ fn a_file_whose_folder_is_reached_through_a_link_into_a_writable_folder_is_not_w
         Some(folder.canonicalize().unwrap().as_path())
     );
     assert!(made.exists());
-    let _ = std::fs::remove_dir_all(dir);
+    remove_all(dir);
 }
 
 #[test]
@@ -803,7 +812,7 @@ fn a_fresh_node_keeps_a_distinct_configuration_for_each_launch() {
     home();
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("gitcfg-{}-fresh", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    remove_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let folder = gitconfig::directory(&root);
     assert!(!folder.exists());
@@ -821,5 +830,5 @@ fn a_fresh_node_keeps_a_distinct_configuration_for_each_launch() {
         assert!(file.is_file());
     }
     assert_ne!(one, two);
-    let _ = std::fs::remove_dir_all(root);
+    remove_all(root);
 }
