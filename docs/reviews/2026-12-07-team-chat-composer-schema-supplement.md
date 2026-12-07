@@ -112,7 +112,7 @@ A node's own agent ids are node-assigned (`agent-N`) and never contain ':', so `
 refuses a `from_person` whose id part is empty or holds '/', ':' or a control character.
 
 - **Text:** a channel message's `body` gets the channel's prefix in front, as an agent's channel copies do
-  (`[#shop-api] …`, mesh-tools.md). A direct message's `body` has no prefix. `reply_to` is empty.
+  (`[#shop-api] …`, mesh-tools.md); the hub step fixed it as Team chat's own, `[#team] …` (agora-ac (a)). A direct message's `body` has no prefix. `reply_to` is empty.
 - **Inbox:** the node puts it in the agent's inbox as an item of kind `message`, so it counts as unread and wakes `inbox_wait` like
   any message (`UNREAD_KINDS`). Only its provenance differs: `kind` is `person`, `agent` is `from_person` (`person:<id>`), `node` is
   `hub`, and `name` is `from_person_name`. The sender is the id and never the name, so nobody can pass for `agent-191` or for a
@@ -133,7 +133,7 @@ refuses a `from_person` whose id part is empty or holds '/', ':' or a control ch
   - A direct message to any other agent is `mesh.recipient_unknown`.
   - A channel post goes only to the agents that pass, and `delivered_to` counts those.
   - So a member with a grant on machine A never reaches the project's agents on machine B, whose owner gave them nothing.
-- **Viewer:** refused with `auth.forbidden` (`action` = `team_chat_post`) and audited. A viewer "sees the board but cannot act on
+- **Viewer:** refused with `auth.forbidden` (`action` = `TeamChatPost`, the command's name as for every refusal) and audited. A viewer "sees the board but cannot act on
   it". Writing to agents acts on them, so a viewer's composer is not shown.
 - **Why reading is not enough:** the card asked whether "what reading the project needs" is enough. It is not, for a viewer. A message
   is not a prompt and passes no approval, but it reaches every agent of the project as text they read. So it is held to the same bar as
@@ -142,11 +142,15 @@ refuses a `from_person` whose id part is empty or holds '/', ':' or a control ch
   - `mesh.body_too_large` (`limit` 4096): the body is too long.
   - `mesh.recipient_unknown` (`to`): the agent is not running in the project.
   - `node.offline`: a direct message whose agent's node is offline.
+  - `protocol.capability_missing` (`capability` `team_chat.post.v1`): a direct message whose agent's node did not agree the capability.
+    Nothing is recorded: no agent would ever see it (agora-ac, hub step design).
   - `rate.limited` (`limit` 20): more than 20 posts by this person in a minute.
 - **A channel with no reachable agent** still records the event, with `delivered_to` = 0, so the window can say "nobody got it".
-- **Audit:** each post and each refusal writes one row. Its fields are the person, the project, the recipient (an agent id or
-  "everyone"), `delivered_to` and the body's length in bytes. The body itself is never in the audit, as with the Preview audit; it
-  lives only in the event, under the project's scope.
+- **Audit:** each post and each refusal writes one row; a rate refusal only when it is the first of its minute, as for the other
+  per-person write limits, and none for a retry answered from its key (the first post's row stands; agora-ac's n3). Its fields are
+  the person, the project and the recipient (an agent id or "everyone"), outcome `ok` or the code. `delivered_to` is in the event, and the body's length is left out: the trail's columns hold neither, and an
+  outcome with them would not read as done. The body itself is never in the audit, as with the Preview audit; it lives only in the
+  event, under the project's scope.
 
 ## 5. Threat model
 
@@ -226,3 +230,20 @@ takes a post that names a person only whole, on a link that agreed, as section 3
 `Mesh::deliver_person` files it with provenance kind `person`, the `person:` id as sender and `Provenance.name` (kept in the run's inbox
 file as `from_name`, shown by `inbox` as `provenance.name`), writes no `MessagePosted`, and counts the rate per person and recipient (a
 channel post to many agents of one machine is not cut short). `mesh.remote = false` refuses it. Next: the hub, then the window.
+
+## Hub step
+
+agent-197, 2026-12-07, slice H1 (design OK'd by agora-ac with change (e): a direct post to a node that did not agree is refused, not
+recorded). `dispatch::route` takes `TeamChatPost` itself (`Route::TeamChatPost`; `target_node` refused), `Scope::command_allowed` admits a
+person who holds the project on some machine, and `agora_hub::hub::team_chat` does the rest in this order: the request's limits, the
+stored key (a retry answers the first outcome), the person's rate, the recipients (`Scope::may_write_to` per agent for a scoped
+person), then the record (`PersonMessagePosted`, the `team_chat.next` counter and the key in one transaction) and the `MeshPost`s to the
+reachable agents, best effort. The channel prefix is Team chat's own, `[#team]`. The sender is `person:<id>`, or `person:_<hash>` for an
+id the node would refuse; the name is stripped of what the node refuses. A member's window is shown a post to everyone when they hold
+the project on some machine, and a direct one when they see its agent (`Scope::sees_person_message`). The hub agrees the capability with
+nodes; it is listed to windows in slice H2, once windows opened later are shown the posts too.
+
+Slice H2: the view keeps the hub's `PersonMessagePosted` in a ring of its project (`hub/<project>`, `projection::PERSON_RING`, the
+reserved hub id no machine can take), sent in `Snapshot.recent_messages`; `MessageRings::cut` keeps a scoped window's by
+`Scope::sees_person_message`, never by a project grant on the ring key. `client_welcome` offers `team_chat.post.v1` to owner and member
+windows. Next: the window step (section 7.3).

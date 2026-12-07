@@ -2403,6 +2403,10 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
         // ADR-0161 (the hub step): every window is sent the agents' activity lines it may see.
         agora_protocol::handshake::AGENT_ACTIVITY_V1,
     ];
+    // t-3741: the owner and members write in Team chat; a viewer does not.
+    if w.person_role() != v1::PersonRole::Viewer {
+        capabilities.push(agora_protocol::handshake::TEAM_CHAT_POST_V1);
+    }
     if w.person_role() == v1::PersonRole::Owner {
         capabilities.push(agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1);
         capabilities.push(agora_protocol::handshake::BOARD_RECOVER_V1);
@@ -6450,4 +6454,257 @@ async fn an_activity_line_reaches_the_windows_that_see_its_agent_and_no_other() 
     .await
     .expect("the line tried again reaches the window");
     assert_eq!(line.path, "src/a5.rs");
+}
+
+/// t-3741 (hub step), through a real hub: a member granted `n1/mine` writes in `mine`'s Team chat. Their post to everyone reaches
+/// n1's agent of `mine` only (n2 runs one too, and agreed, but the member holds nothing there), and `delivered_to` counts it; the
+/// post is sent as the hub's, naming the person; their window is shown the record; a direct post to n2's agent is the same answer as
+/// one to an agent that does not exist; each is one audit row naming the project and the recipient, never the text.
+#[tokio::test]
+async fn a_members_team_chat_post_reaches_only_the_agents_they_could_give_a_task_to() {
+    let team_chat = agora_protocol::handshake::TEAM_CHAT_POST_V1;
+    let st = Arc::new(ServerState {
+        hub: Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()),
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![team_chat.to_string()],
+            required: vec![],
+        },
+        ca: None,
+        lockout: Arc::new(Lockout::new()),
+        auth: Box::new(Scoped),
+        assets: None,
+        sessions: None,
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let (mut n1, _t1) = node_conn(&st, "n1").await;
+    handshake_offering(&mut n1, &[team_chat]).await;
+    for (seq, body) in [
+        (1, online("n1")),
+        (2, started("a1", "mine")),
+        (3, started("a2", "theirs")),
+    ] {
+        n1.send(&f(STREAM_EVENTS, kinds::EVENT, event("n1", seq, body)))
+            .await
+            .unwrap();
+        next_ack(&mut n1).await;
+    }
+    let (mut n2, _t2) = node_conn(&st, "n2").await;
+    handshake_offering(&mut n2, &[team_chat]).await;
+    let b1 = match started("b1", "mine") {
+        Body::AgentStarted(a) => Body::AgentStarted(v1::AgentStarted {
+            node_id: "n2".into(),
+            ..a
+        }),
+        _ => unreachable!(),
+    };
+    for (seq, body) in [(1, online("n2")), (2, b1)] {
+        n2.send(&f(STREAM_EVENTS, kinds::EVENT, event("n2", seq, body)))
+            .await
+            .unwrap();
+        next_ack(&mut n2).await;
+    }
+
+    let mut client = dial(addr, Some("good-token")).await;
+    subscribe(&mut client, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut client).await.kind, kinds::SNAPSHOT);
+    let post = |id: &str, to: &str| {
+        command_frame(
+            id,
+            "",
+            command_request::Command::TeamChatPost(v1::TeamChatPost {
+                project_id: "mine".into(),
+                to_agent_id: to.into(),
+                body: "secret words".into(),
+            }),
+        )
+    };
+    // The answer, past the events the window hears meanwhile (the record of its own post among them).
+    async fn answer(
+        client: &mut Conn<TcpStream>,
+        id: &str,
+    ) -> (v1::CommandResponse, Vec<v1::PersonMessagePosted>) {
+        let mut seen = Vec::new();
+        loop {
+            let fr = recv(client).await;
+            if (fr.stream_id, fr.kind) == (STREAM_COMMANDS, 1) {
+                let r = v1::CommandResponse::decode(fr.payload.as_slice()).unwrap();
+                assert_eq!(r.request_id, id);
+                return (r, seen);
+            }
+            if fr.kind == kinds::POSITIONED_EVENT {
+                let ev = v1::PositionedEvent::decode(fr.payload.as_slice()).unwrap();
+                if let Some(Body::PersonMessagePosted(m)) = ev.event.and_then(|e| e.body) {
+                    seen.push(m);
+                }
+            }
+        }
+    }
+
+    // The member's window is shown its post's record (it may come before or after the answer).
+    let mut shown = Vec::new();
+    client.send(&post("c1", "")).await.unwrap();
+    let (r, seen) = answer(&mut client, "c1").await;
+    shown.extend(seen);
+    let Some(command_response::Result::Ok(v1::CommandOk {
+        result: Some(command_ok::Result::TeamChatPosted(posted)),
+    })) = r.result
+    else {
+        panic!("not posted: {r:?}");
+    };
+    assert_eq!(
+        (posted.message_id.as_str(), posted.delivered_to),
+        ("p-1", 1)
+    );
+    let sent = command_to_node(&mut n1, Duration::from_secs(5))
+        .await
+        .expect("n1 gets it");
+    let Some(command_request::Command::MeshPost(p)) = sent.command else {
+        panic!("not a mesh post");
+    };
+    assert_eq!(
+        (
+            p.to.as_str(),
+            p.body.as_str(),
+            p.origin.as_str(),
+            p.from_agent.as_str(),
+            p.from_person.as_str()
+        ),
+        ("a1", "[#team] secret words", "hub", "", "person:eda")
+    );
+    assert!(
+        command_to_node(&mut n2, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "n2's agent is not the member's to reach"
+    );
+    client.send(&post("c2", "n2/b1")).await.unwrap();
+    let (r, seen) = answer(&mut client, "c2").await;
+    shown.extend(seen);
+    assert_eq!(err_code(&r), "mesh.recipient_unknown");
+    client.send(&post("c3", "n1/nobody")).await.unwrap();
+    let (r, seen) = answer(&mut client, "c3").await;
+    shown.extend(seen);
+    assert_eq!(err_code(&r), "mesh.recipient_unknown");
+    assert!(command_to_node(&mut n2, Duration::from_millis(300))
+        .await
+        .is_none());
+    // One that names a machine is refused, and audited (agora-ac's n1).
+    client
+        .send(&command_frame(
+            "c4",
+            "n1",
+            command_request::Command::TeamChatPost(v1::TeamChatPost {
+                project_id: "mine".into(),
+                to_agent_id: String::new(),
+                body: "secret words".into(),
+            }),
+        ))
+        .await
+        .unwrap();
+    let (r, seen) = answer(&mut client, "c4").await;
+    shown.extend(seen);
+    assert_eq!(err_code(&r), "protocol.invalid_message");
+    // A retry with its key answers the first post, sends nothing again and writes no row (agora-ac's n3).
+    let keyed = |id: &str| {
+        let req = v1::CommandRequest {
+            request_id: id.into(),
+            idempotency_key: "k1".into(),
+            target_node: String::new(),
+            command: Some(command_request::Command::TeamChatPost(v1::TeamChatPost {
+                project_id: "mine".into(),
+                to_agent_id: "n1/a1".into(),
+                body: "secret again".into(),
+            })),
+        };
+        f(STREAM_COMMANDS, 0, req.encode_to_vec())
+    };
+    let mut answers = Vec::new();
+    for id in ["c5", "c6"] {
+        client.send(&keyed(id)).await.unwrap();
+        let (r, seen) = answer(&mut client, id).await;
+        shown.extend(seen);
+        let Some(command_response::Result::Ok(v1::CommandOk {
+            result: Some(command_ok::Result::TeamChatPosted(posted)),
+        })) = r.result
+        else {
+            panic!("not posted: {r:?}");
+        };
+        answers.push((posted.message_id, posted.delivered_to));
+    }
+    assert_eq!(answers, [("p-2".to_string(), 1), ("p-2".to_string(), 1)]);
+    assert!(command_to_node(&mut n1, Duration::from_secs(5))
+        .await
+        .is_some());
+    assert!(
+        command_to_node(&mut n1, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "the retry sent nothing"
+    );
+    // The records may trail the answers.
+    while shown.len() < 2 {
+        let fr = recv(&mut client).await;
+        if fr.kind == kinds::POSITIONED_EVENT {
+            let ev = v1::PositionedEvent::decode(fr.payload.as_slice()).unwrap();
+            if let Some(Body::PersonMessagePosted(m)) = ev.event.and_then(|e| e.body) {
+                shown.push(m);
+            }
+        }
+    }
+    assert_eq!(
+        shown
+            .iter()
+            .map(|m| (m.message_id.as_str(), m.person_id.as_str(), m.delivered_to))
+            .collect::<Vec<_>>(),
+        [("p-1", "eda", 1), ("p-2", "eda", 1)]
+    );
+
+    let rows: Vec<_> = agora_hub::audit::Audit::new(st.hub.store())
+        .list(0, Some("eda"), 100)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.action == "TeamChatPost")
+        .collect();
+    assert_eq!(
+        rows.iter()
+            .map(|e| (
+                e.outcome.as_str(),
+                e.project_id.as_str(),
+                e.agent_id.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("ok", "mine", "everyone"),
+            ("mesh.recipient_unknown", "mine", "n2/b1"),
+            ("mesh.recipient_unknown", "mine", "n1/nobody"),
+            ("protocol.invalid_message", "mine", "everyone"),
+            ("ok", "mine", "n1/a1"),
+        ]
+    );
+    assert!(
+        !format!("{rows:?}").contains("secret"),
+        "the text is never in the audit"
+    );
+    // A window of theirs opened later is shown the post in its snapshot.
+    let mut later = dial(addr, Some("good-token")).await;
+    subscribe(&mut later, v1::Subscribe::default().encode_to_vec()).await;
+    let fr = recv(&mut later).await;
+    assert_eq!(fr.kind, kinds::SNAPSHOT);
+    let snap = v1::Snapshot::decode(fr.payload.as_slice()).unwrap();
+    let kept: Vec<(String, String)> = snap
+        .recent_messages
+        .into_iter()
+        .filter_map(|p| match p.event.and_then(|e| e.body) {
+            Some(Body::PersonMessagePosted(m)) => Some((m.message_id, m.body)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("p-1".to_string(), "secret words".to_string()),
+            ("p-2".to_string(), "secret again".to_string())
+        ]
+    );
 }

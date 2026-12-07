@@ -56,6 +56,13 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
     welcome
         .capabilities
         .push(agora_protocol::handshake::AGENT_ACTIVITY_V1.to_owned());
+    // t-3741: the owner and members write in Team chat (`dispatch::route` and `hub::team_chat` decide where); a viewer cannot, so their
+    // window shows no composer.
+    if access.role != Role::Viewer {
+        welcome
+            .capabilities
+            .push(agora_protocol::handshake::TEAM_CHAT_POST_V1.to_owned());
+    }
     if access.role == Role::Owner && access.projects.is_none() {
         welcome
             .capabilities
@@ -2869,5 +2876,28 @@ mod board_recover_capability_tests {
                 "{cap}"
             );
         }
+    }
+
+    /// t-3741: the owner and members are offered Team chat's composer, an owner's device limited to projects too; a viewer is not.
+    #[test]
+    fn a_viewer_alone_is_not_offered_team_chat_posts() {
+        let offered = |role: Role, projects: Option<std::collections::BTreeSet<String>>| {
+            client_welcome(
+                &Access {
+                    role,
+                    user: "u".into(),
+                    projects,
+                    session: String::new(),
+                },
+                0,
+            )
+            .capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::TEAM_CHAT_POST_V1)
+        };
+        assert!(offered(Role::Owner, None));
+        assert!(offered(Role::Owner, Some(Default::default())));
+        assert!(offered(Role::Member, Some(Default::default())));
+        assert!(!offered(Role::Viewer, Some(Default::default())));
     }
 }

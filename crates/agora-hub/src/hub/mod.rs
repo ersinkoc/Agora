@@ -38,6 +38,7 @@ mod task_give;
 mod task_history;
 pub(crate) mod task_transfer;
 mod tasks;
+pub(crate) mod team_chat;
 mod teams;
 
 /// Events a subscriber may have queued before it is considered too slow and dropped.
@@ -330,6 +331,10 @@ pub struct Hub {
     pub(crate) github_people: crate::dispatch::WriteRates,
     pub(crate) github_bindings: crate::dispatch::WriteRates,
     pub(crate) github_tasks: crate::dispatch::WriteRates,
+    /// t-3741: each person's Team chat posts, across all their windows and sessions.
+    team_chat_writes: crate::dispatch::WriteRates,
+    /// t-3741: when the kept Team chat keys were last looked over (the hub's clock, 0 before the first).
+    team_chat_pruned_ms: std::sync::atomic::AtomicU64,
     /// ADR-0065: pairing sessions, in memory only.
     pairing: crate::pairing_net::Shared,
     /// ADR-0161: [`View::activity_version`] as the projection last moved it, read without the lock ([`crate::activity::Feed`]).
@@ -595,6 +600,11 @@ impl Hub {
                 std::time::Duration::from_secs(30),
             ),
             github_tasks: crate::dispatch::WriteRates::new(10, std::time::Duration::from_secs(60)),
+            team_chat_writes: crate::dispatch::WriteRates::new(
+                team_chat::MAX_POSTS,
+                team_chat::RATE_WINDOW,
+            ),
+            team_chat_pruned_ms: std::sync::atomic::AtomicU64::new(0),
             pairing: crate::pairing_net::Shared::new(),
             activity_bell: Arc::clone(&activity_bell),
             prices: std::sync::RwLock::new((crate::usage::Catalog::bundled(), 0)),

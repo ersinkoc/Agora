@@ -143,6 +143,19 @@ impl<'a> Target<'a> {
         }
     }
 
+    /// t-3741: a person's Team chat post: its project and its recipient, an agent's hub-wide key or `everyone`. Never its text.
+    pub(crate) fn of_team_chat(project_id: &str, to_agent_id: &str) -> Self {
+        Self {
+            project_id: bounded_id(project_id),
+            agent_id: if to_agent_id.is_empty() {
+                "everyone".to_string()
+            } else {
+                bounded_id(to_agent_id)
+            },
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn set_verified_preview(&mut self, forward_id: &str) {
         self.forward_id = bounded_id(forward_id);
     }

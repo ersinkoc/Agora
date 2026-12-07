@@ -2939,23 +2939,35 @@ no new error code or signing domain.
   give a task to; else one agent by its hub-wide id, running in that project. `body` is UTF-8, 1 to 4096 bytes after trimming, no NUL.
   The sender is the session's person, never a field of the request. The answer is `CommandOk.team_chat_posted` (93, `TeamChatPosted`:
   `message_id` 1, `delivered_to` 2, the agents it was handed to; agents whose node is offline or did not agree the capability are not
-  counted and get nothing). The request's `idempotency_key` makes a retry exact: the hub keeps the person and the key beside the
-  message's id in its own store, never in the event, so a retry answers the first outcome and sends nothing again, also after a restart.
+  counted and get nothing). `delivered_to` is the count of reachable agents when the hub decided, not a receipt, as for an agent's
+  channel post. The request's `idempotency_key` (at most 128 bytes) makes a retry exact: the hub keeps the person and the key beside the
+  message's id in its own store for a day, never in the event, so a retry answers the first outcome and sends nothing again, also after
+  a restart. The key decides: the same key with another text answers the first post.
 - **Who may write.** The owner, any project. A member, a project they hold a grant for on at least one machine (ADR-0049 Amendment B),
   and each recipient must pass the `TaskDispatch` check (an agent they can see and give a task to): a direct message to any other agent
   is `mesh.recipient_unknown`, and a channel post goes only to the agents that pass. A viewer is refused with `auth.forbidden`
-  (`action` = `team_chat_post`) and audited. Other refusals reuse codes: `mesh.body_too_large` (`limit` 4096), `mesh.recipient_unknown`
-  (`to`), `node.offline` (a direct message whose agent's node is offline), `rate.limited` (`limit` 20 posts a person a minute). A
-  channel post with no reachable agent is still recorded, with `delivered_to` 0. Each post and each refusal writes one audit row (the
-  person, the project, the recipient or "everyone", `delivered_to` and the body's length; never the body).
+  (`action` = `TeamChatPost`) and audited. Other refusals reuse codes: `protocol.invalid_message` (`field` `project_id`, `body` when
+  empty or holding NUL, `idempotency_key`, or `target_node` when the request names a machine), `mesh.body_too_large` (`limit` 4096),
+  `mesh.recipient_unknown` (`to`: an agent that is not running in the project or that the person may not reach, one answer for both),
+  `node.offline` (a direct message whose agent's node is offline), `protocol.capability_missing` (a direct message whose agent's node
+  did not agree `team_chat.post.v1`: nothing is recorded, as no agent would see it), `rate.limited` (`limit` 20 posts a person a minute,
+  over all their windows). A channel post with no reachable agent is still recorded, with `delivered_to` 0. Each post and each refusal
+  writes one audit row, action `TeamChatPost`, with the person, the project and the recipient (an agent's hub-wide id or `everyone`),
+  never the text; outcome `ok` or the refusal's code (`target_node` included). Only the first rate refusal of its minute writes a row,
+  as for the other per-person write limits, and a retry answered from its key writes none (the first post's row stands), so a loop of
+  posts over the rate, or of retries, cannot fill the trail. The hub looks its kept keys over at most once a minute, so a key may answer a little
+  past its day.
 - **The record.** `Event.person_message_posted` (128, `PersonMessagePosted`: `message_id` 1 `p-<n>` from the hub's own stored counter,
   apart from the board notices', never reused after a restore; `project_id` 2; `person_id` 3; `person_name` 4, the display name when it
   was written; `to_agent_id` 5, empty for everyone; `body` 6; `delivered_to` 7), hub only, scoped as the project's other events, so
   every window entitled to the project shows it, also one opened later. A node never writes it.
 - **The delivery.** The hub hands the message to each recipient's node as a `MeshPost` with `origin` `hub`, `from_agent` empty and
   `from_person` (9) `person:<person_id>` with `from_person_name` (10), at most 64 bytes, no control characters, no '/', for showing only
-  (the node also refuses zero-width, bidi and byte-order characters in it and in the id).
-  A channel post's `body` carries the channel's prefix (`[#login-fix] …`, as an agent's channel copies do); a direct one has none;
+  (the node also refuses zero-width, bidi and byte-order characters in it and in the id). The hub leaves out of the name every
+  character the node refuses and cuts it on a character boundary; an id the node would refuse (over 128 bytes) is sent as
+  `person:_<hash>`, a form no id the hub makes can take (none holds '_').
+  A channel post's `body` carries Team chat's channel prefix, `[#team] …` (as an agent's channel copies carry theirs; never text from a
+  node's project id); a direct one has none;
   `reply_to` is empty. A node takes a person post only on a hub link that agreed the capability, with `origin` `hub`, `from_agent`
   empty, `from_person` `person:` and an id with no '/', ':' or control character, and the name within its bounds; it refuses everything
   else. It puts the post in the agent's inbox as a `message` (unread, it wakes `inbox_wait`) whose provenance kind is `person`
@@ -2967,7 +2979,12 @@ no new error code or signing domain.
   `agora_mesh::broker::Mesh::deliver_person`), which refuses a post that names a person but fails any condition above with
   `protocol.invalid_message` (`field`) or, on a link that did not agree, `protocol.capability_missing`, and under `mesh.remote = false`
   with `node.policy_denied` as for another node's post; it counts a person's posts per recipient against the mesh's message rate. The hub
-  agrees it in its build step, then the window.
+  agrees it with nodes since its build step (`agora_hub::hub::team_chat`): it records the post first (the event, its counter and the
+  key in one transaction; a store failure sends nothing), then hands it to each reachable recipient, best effort. The hub keeps each
+  project's recent posts in a ring of their own (`hub/<project>`, ADR-0103's limits) and sends them in `Snapshot.recent_messages`, cut
+  for a scoped window by the same rule as live (a post to everyone where the person holds the project on some machine, a direct one
+  where they see its agent), so a window opened later shows them too; a client that does not know the body skips it. Its `Welcome`
+  offers the capability to owner and member windows, never a viewer's.
 - Fixtures: `schema/fixtures/team-chat/` (`crates/agora-protocol/tests/team_chat.rs`).
 
 ### Project GitHub tracking (ADR-0141)

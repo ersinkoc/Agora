@@ -540,7 +540,11 @@ impl Scope {
         );
         // ADR-0103: the messages a member would have got live (`admit`): placed by their sender, in a granted project. A recipient's
         // copy and the messages placed in no project stay the owner's.
-        out.messages = std::sync::Arc::new(view.messages.cut(|p| self.projects.contains(p)));
+        // t-3741: a person's Team chat messages as the live rule gives them (`sees_person_message`).
+        out.messages = std::sync::Arc::new(view.messages.cut(
+            |p| self.projects.contains(p),
+            |m| self.sees_person_message(m),
+        ));
         if self.shared_boards {
             self.cut_shared_boards(view, &mut out);
         }
@@ -565,6 +569,11 @@ impl Scope {
             Body::TeamChanged(e) => self
                 .projects
                 .contains(&pq(&e.local_board_node_id, &e.project_id)),
+            // t-3741: only the hub records a person's Team chat message ([`crate::projection`] refuses a node's). A post to everyone goes
+            // to whoever holds its project on some machine; one to an agent only to whoever sees that agent.
+            Body::PersonMessagePosted(e) => {
+                node == crate::ca::RESERVED_HUB_ID && self.sees_person_message(e)
+            }
             Body::WorkspaceStatusChanged(e) => {
                 self.granted(self.workspaces.get(&q(&e.workspace_id)))
             }
@@ -704,8 +713,6 @@ impl Scope {
             | Body::TaskHistoryRecorded(_)
             // ADR-0156 slice 3 (t-3205 schema step): the owner's until the hub board's build step (S8) decides scoped windows.
             | Body::TaskCheckpointChanged(_)
-            // t-3741 (schema step): the owner's until the hub step scopes it as the project's other events.
-            | Body::PersonMessagePosted(_)
             // ADR-0130: the owner's notices for now (a member's read with its access checked per page is a later step).
             | Body::ProjectNoticesChanged(_)
             | Body::GithubStateReported(_)
@@ -873,6 +880,25 @@ impl Scope {
         split_key(agent).is_some_and(|(node, _)| self.projects.contains(&pq(node, project)))
     }
 
+    /// t-3741: whether this person is shown a person's Team chat message: one to everyone when they hold its project on some machine,
+    /// one to an agent when they see that agent (it runs where they hold the project). The same rule live and in a snapshot.
+    pub(crate) fn sees_person_message(&self, e: &v1::PersonMessagePosted) -> bool {
+        if e.to_agent_id.is_empty() {
+            self.has_shared_project(&e.project_id)
+        } else {
+            self.shared_agent_visible(&e.to_agent_id, &e.project_id)
+        }
+    }
+
+    /// t-3741: whether this person may write to the agent with the hub-wide key `agent` in Team chat: the `TaskDispatch` rule (ADR-0049
+    /// Amendment B, decision 3), an agent of `project` on a machine where they hold `project`.
+    pub(crate) fn may_write_to(&self, agent: &str, project: &str) -> bool {
+        split_key(agent).is_some_and(|(node, _)| {
+            let held = pq(node, project);
+            self.projects.contains(&held) && self.agents.get(agent) == Some(&held)
+        })
+    }
+
     /// May this person send `command` to `node`? Only commands that name something in a granted project are allowed.
     pub fn command_allowed(&self, node: &str, command: &C) -> bool {
         let q = |id: &str| qualified(node, id);
@@ -905,6 +931,9 @@ impl Scope {
             // ADR-0156 slice 2: a project's quota view and its route advice, for a person who holds the project on some machine.
             C::ProjectQuotaViewGet(c) => self.has_shared_project(&c.project_id),
             C::TaskRouteAdviceGet(c) => self.has_shared_project(&c.project_id),
+            // t-3741: a Team chat post, for a person who holds the project on some machine; each recipient must pass the `TaskDispatch`
+            // rule ([`Self::may_write_to`]), checked where the hub hands it on.
+            C::TeamChatPost(c) => self.has_shared_project(&c.project_id),
             C::LocalTaskReviewRead(c) => self.projects.contains(&pq(node, &c.project_id)),
             C::LocalTaskReviewDecide(_) => false,
             C::TerminalInput(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),

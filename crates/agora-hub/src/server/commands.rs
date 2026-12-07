@@ -344,6 +344,20 @@ where
             ) {
                 audit_command(hub, who, &req, "BoardEdit", "protocol.invalid_message");
             }
+            // t-3741: every refused Team chat post is a row (agora-ac's n1).
+            if let Some(v1::command_request::Command::TeamChatPost(post)) = &req.command {
+                let _ = crate::audit::Audit::new(hub.store()).record_target(
+                    &who.session,
+                    now_ms(),
+                    &who.user,
+                    "TeamChatPost",
+                    "protocol.invalid_message",
+                    &crate::audit::Target::of_team_chat(
+                        &agora_core::fold_project_id(&post.project_id),
+                        &post.to_agent_id,
+                    ),
+                );
+            }
             Some(refuse(
                 Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"),
             ))
@@ -432,6 +446,48 @@ where
                     })),
                 },
                 Err(e) => refuse(e),
+            })
+        }
+        // t-3741: a person's Team chat post, answered by the hub; each post and each refusal is one audit row (a refusal over the rate
+        // after the first of its span is not, nor is a retry), naming the project and the recipient, never the text.
+        crate::dispatch::Route::TeamChatPost(post) => {
+            let result = hub.team_chat_post(
+                who,
+                scope,
+                &post,
+                &req.idempotency_key,
+                std::time::Instant::now(),
+                now_ms(),
+            );
+            let outcome = match &result {
+                // A retry answers the first post and writes no row: that post's row stands, and a loop of retries cannot fill the
+                // trail (agora-ac's n3).
+                Ok(posted) if posted.replayed => None,
+                Ok(_) => Some("ok"),
+                Err(refused) if refused.audit => Some(refused.error.code.as_str()),
+                Err(_) => None,
+            };
+            if let Some(outcome) = outcome {
+                let _ = crate::audit::Audit::new(hub.store()).record_target(
+                    &who.session,
+                    now_ms(),
+                    &who.user,
+                    "TeamChatPost",
+                    outcome,
+                    &crate::audit::Target::of_team_chat(
+                        &agora_core::fold_project_id(&post.project_id),
+                        &post.to_agent_id,
+                    ),
+                );
+            }
+            Some(match result {
+                Ok(posted) => v1::CommandResponse {
+                    request_id: client_request_id.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::TeamChatPosted(posted.answer)),
+                    })),
+                },
+                Err(refused) => refuse(refused.error),
             })
         }
         crate::dispatch::Route::TaskTakeBack(take) => {

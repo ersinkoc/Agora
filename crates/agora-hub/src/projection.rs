@@ -567,6 +567,10 @@ pub const RINGS_TOTAL_BYTES: usize = 8 * 1024 * 1024;
 pub const WINDOW_MESSAGES: usize = 50;
 pub const WINDOW_BYTES: usize = 256 * 1024;
 
+/// t-3741: the first part of the ring key `hub/<project>` that keeps a project's `PersonMessagePosted`: the reserved hub id, which no
+/// machine can take, so it never meets a `<node>/<project>` ring.
+pub const PERSON_RING: &str = RESERVED_HUB_ID;
+
 /// ADR-0103: one stored `MessagePosted` as the hub keeps it for snapshots.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeptMessage {
@@ -723,14 +727,27 @@ impl MessageRings {
         }
     }
 
-    /// A member's or viewer's rings: the granted projects' messages placed by their sender, the copies the live rule gives them.
-    pub fn cut(&self, granted: impl Fn(&str) -> bool) -> Self {
+    /// A member's or viewer's rings: the granted projects' messages placed by their sender, the copies the live rule gives them; and
+    /// of each project's person messages (t-3741), the ones `person` admits, as the live rule does.
+    pub fn cut(
+        &self,
+        granted: impl Fn(&str) -> bool,
+        person: impl Fn(&agora_protocol::v1::PersonMessagePosted) -> bool,
+    ) -> Self {
         let mut out = Self::default();
-        for (k, ring) in self.projects.iter().filter(|(k, _)| granted(k)) {
+        let persons = |k: &str| split_key(k).is_some_and(|(n, _)| n == PERSON_RING);
+        for (k, ring) in self
+            .projects
+            .iter()
+            .filter(|(k, _)| persons(k) || granted(k))
+        {
             let entries: VecDeque<_> = ring
                 .entries
                 .iter()
-                .filter(|m| m.by_sender)
+                .filter(|m| match &m.event.body {
+                    Some(Body::PersonMessagePosted(e)) if persons(k) => person(e),
+                    _ => !persons(k) && m.by_sender,
+                })
                 .cloned()
                 .collect();
             if entries.is_empty() {
@@ -1082,8 +1099,16 @@ impl View {
     /// publish and its rebuild from the log both come here, so a rebuilt view has the same tail as the live one.
     pub fn apply_at(&mut self, pos: u64, ev: &Event) {
         self.apply_positioned(pos, ev);
-        if let Some(Body::MessagePosted(m)) = &ev.body {
-            self.keep_message(pos, ev, &m.from_agent_id, &m.to);
+        match &ev.body {
+            Some(Body::MessagePosted(m)) => self.keep_message(pos, ev, &m.from_agent_id, &m.to),
+            // t-3741: a person's Team chat message, which only the hub records, in its project's own ring ([`PERSON_RING`]), so a
+            // window opened later is shown it too; `Scope::filter_view` cuts it message by message.
+            Some(Body::PersonMessagePosted(m)) if ev.producer_id == RESERVED_HUB_ID => {
+                let key = qualified(PERSON_RING, &agora_core::fold_project_id(&m.project_id));
+                let kept = KeptMessage::new(pos, ev, "", true);
+                Arc::make_mut(&mut self.messages).keep(Some(key), kept);
+            }
+            _ => {}
         }
     }
 
@@ -5249,6 +5274,48 @@ mod tests {
         let mut plain = View::default();
         plain.apply(&message("n3", "x", "y", "no position"));
         assert!(plain.messages.unplaced.entries.is_empty());
+    }
+
+    /// t-3741: a person's Team chat message the hub recorded is kept in its project's own ring and sent with a snapshot, also after a
+    /// rebuild from the log; one a node wrote is never kept.
+    #[test]
+    fn a_persons_team_chat_message_is_kept_for_windows_opened_later() {
+        let person = |id: &str| {
+            Body::PersonMessagePosted(agora_protocol::v1::PersonMessagePosted {
+                message_id: id.into(),
+                project_id: "GitHub.com/Acme/App#a1b2".into(),
+                person_id: "eda".into(),
+                body: "hello".into(),
+                ..Default::default()
+            })
+        };
+        let mut f = Fed::new();
+        f.agent("n1", "a", "p");
+        let pos = f.push(ev(RESERVED_HUB_ID, 1, person("p-1")));
+        f.push(ev("n1", 2, person("p-forged")));
+        let key = qualified(
+            PERSON_RING,
+            &agora_core::fold_project_id("GitHub.com/Acme/App#a1b2"),
+        );
+        assert_eq!(
+            f.view.messages.projects.len(),
+            1,
+            "{:?}",
+            f.view.messages.projects.keys()
+        );
+        assert_eq!(f.view.messages.projects[key.as_str()].entries.len(), 1);
+        let shown: Vec<(u64, String)> = crate::server::snapshot_of(&f.view, u64::MAX)
+            .recent_messages
+            .into_iter()
+            .map(|p| match p.event.and_then(|e| e.body) {
+                Some(Body::PersonMessagePosted(m)) => (p.pos, m.message_id),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(shown, [(pos, "p-1".to_string())]);
+        // A cut keeps it only where the rule says, and never as a ring a project grant opens.
+        assert!(f.view.messages.cut(|_| true, |_| false).projects.is_empty());
+        assert_eq!(f.view.messages.cut(|_| false, |_| true).projects.len(), 1);
     }
 
     /// ADR-0103: 51 messages in one project keep the newest 50, and a window is sent those, oldest first.

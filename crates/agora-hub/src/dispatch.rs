@@ -82,6 +82,9 @@ pub enum Route {
     ShareList {
         with_content: bool,
     },
+    /// t-3741 (hub step): a person's Team chat post, handled by the hub ([`crate::hub::Hub::team_chat_post`]): the owner, or a person who
+    /// holds the project on some machine (`Scope::command_allowed`); each recipient is checked there.
+    TeamChatPost(v1::TeamChatPost),
     /// Everything else goes to the node the request names (the router still checks that it is known, connected and able).
     Forward,
 }
@@ -247,11 +250,10 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         Some(C::TeamStatement(_)) => {
             Route::CapabilityMissing(agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
         }
-        // t-3741 (schema step): a person's Team chat post is the hub's to handle, window -> hub only, and never forwarded to a node as
-        // itself (the hub hands it on as `MeshPost.from_person` in its build step). Until then the hub does not offer it.
-        Some(C::TeamChatPost(_)) => {
-            Route::CapabilityMissing(agora_protocol::handshake::TEAM_CHAT_POST_V1)
-        }
+        // t-3741: a person's Team chat post is the hub's to handle, window -> hub only, and never forwarded to a node as itself (the hub
+        // hands it on as `MeshPost.from_person`). It names no machine.
+        Some(C::TeamChatPost(_)) if names_a_node => Route::TargetNotAllowed,
+        Some(C::TeamChatPost(c)) => Route::TeamChatPost(c.clone()),
         Some(C::BoardEdit(_) | C::TaskRead(_) | C::TaskTakeBack(_)) if names_a_node => {
             Route::TargetNotAllowed
         }
@@ -919,8 +921,8 @@ mod tests {
         }
     }
 
-    /// t-3741 (schema step): a person's Team chat post is never forwarded to a node as itself, whatever the role or the machine named;
-    /// the owner's is refused as a capability this hub does not offer yet.
+    /// t-3741: a person's Team chat post is never forwarded to a node as itself, whatever the role or the machine named: the hub takes
+    /// the owner's and a member's itself, refuses one that names a machine, and refuses a viewer's.
     #[test]
     fn a_team_chat_post_is_never_forwarded() {
         for target_node in ["", "laptop"] {
@@ -936,12 +938,18 @@ mod tests {
             for role in [Role::Owner, Role::Member, Role::Viewer] {
                 let routed = route(&who(role), None, &req);
                 assert_ne!(routed, Route::Forward, "{role:?} {target_node:?}");
-                if role == Role::Owner && target_node.is_empty() {
-                    assert_eq!(
-                        routed,
-                        Route::CapabilityMissing(agora_protocol::handshake::TEAM_CHAT_POST_V1)
-                    );
-                }
+                let expected = match (role, target_node) {
+                    (Role::Viewer, _) => Route::Forbidden {
+                        action: "TeamChatPost".into(),
+                    },
+                    (_, "") => Route::TeamChatPost(v1::TeamChatPost {
+                        project_id: "p".into(),
+                        to_agent_id: "laptop/agent-1".into(),
+                        body: "hello".into(),
+                    }),
+                    _ => Route::TargetNotAllowed,
+                };
+                assert_eq!(routed, expected, "{role:?} {target_node:?}");
             }
         }
     }
