@@ -1,5 +1,5 @@
 # 0147. An idle agent is told when messages wait for it
-Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K5); Amendment A Accepted 2026-12-05
+Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K5); Amendment A Accepted 2026-12-05; Amendment B Proposed 2026-12-07
 Date: 2026-12-02
 Decided with it (K5): default on; the 20 s grace and the 5-minute repeat as proposed; point 5 only if it fits without a schema change.
 
@@ -181,3 +181,77 @@ resets and that never counts what arrived during a turn. It is not proposed.
 - The event's encoded bytes hold none of a message's body, id or sender.
 - A golden fixture for `AgentUnreadChanged` and for the two snapshot fields.
 
+
+## Amendment B (Proposed 2026-12-07): the Team chat badge counts a post once
+
+Status: **Proposed.** Written on gmktec-ubuntu (Claude Code, agent-25) for t-3966. It needs the maintainer's decision because it is
+a schema change. Nothing is built.
+
+**Why.** The rail's Team chat badge adds up every agent's unread count (`apps/web/src/shell/places.tsx`, `unread`). One `#project`
+post to three agents is three unread items, so it shows 3. The 0.3.59 release smoke posted twice and the badge showed 6. 54d20584d
+folded the copies into one row in the list, but the badge cannot be fixed the same way. Today nothing tells the window, the hub or
+the nodes which unread items are copies of the same post:
+- **The event has no ids.** `AgentUnreadChanged` carries a count and a time only (point 1 of Amendment A). The window gets no
+  identity for any unread item.
+- **A shared project's channel post has no shared id.** The hub's board answers `send_message` to `#channel` with one `MeshPost`
+  per running agent of the project (`crates/agora-hub/src/server/node_calls.rs`, the `fanout` branch). Each of those posts has an
+  empty `message_id`, and each receiving node numbers its copy with an `m-N` of its own (`deliver_remote_linked`). The copies keep
+  nothing in common but their text.
+- **On one machine without a shared project, the copies do share an inbox number.** The broker puts the same `m-N` in every
+  recipient's inbox. That number never leaves the node.
+
+Matching rows by text and time in the window is not an option. Amendment A already turned down counting from the window: it
+cannot see read marks, senders outside its scope, or items older than its list.
+
+**Proposal.**
+1. **A post id from the hub.** `MeshPost` gets `string post_id = 11;`. The hub writes it only on a channel fan-out (an agent's
+   `#channel` post, or a person's from t-3741): 32 lowercase hex characters (16 random bytes), the same in every copy of one post. It
+   is cleared on any `MeshPost` a node sends, as `origin` is overwritten.
+   The receiving node keeps it with the inbox item and in its inbox file (`inbox_store`, an optional `post_id` key), and drops any
+   value that is not 32 hex characters. It is never shown to the agent and never used for `reply_to`. It grants nothing.
+2. **Opaque keys with the count.** `AgentUnreadChanged` gets `repeated fixed64 keys = 4;` and `AgentSnapshot` gets
+   `repeated fixed64 unread_keys = 64;`. There is one key for each of the newest 64 unread items, at most, and `count` stays the
+   full count. A key is the first 8 bytes of SHA-256 over one of two inputs:
+   - for an item with a `post_id`: `agora-unread\0post\0` followed by the `post_id`;
+   - for any other item: `agora-unread\0item\0`, then the node's salt, then the item's inbox number.
+
+   The salt is 16 random bytes that the node keeps in its state folder and never sends. So the copies of one post get the same key
+   on every machine, and so do local copies that share one inbox number. Keys from different posts differ, and nobody can guess a key
+   from a sender, a machine or a number.
+   The node sends keys only on a link that agreed the new node-link capability `mesh.unread_keys.v1`. The hub keeps them as it keeps
+   the count (Amendment A point 3): they are cleared on the same events and admitted to the same windows (point 4).
+3. **The window.** The badge counts each distinct key once over the running agents it shows. It then adds each agent's count minus
+   that agent's number of keys. An agent whose node sends no keys (an older node, or an item past the 64) is counted as it is today.
+   The per-agent chip and the per-agent counts in Team chat do not change.
+
+**Security.**
+- **What a window newly learns:** whether two agents it can already see hold the same unread post. It does not learn the sender,
+  the text or the machine.
+- **Keys cannot be guessed:** a post id is 128 random bits, and every other key is salted with a value only its node knows.
+- **A node that lies:** it can make the badge count its own agents' items lower (by copying keys it saw on its own copies) or higher
+  (with random keys). A wrong count can do the same today. The badge is a hint and grants nothing.
+- **The event store:** the keys are opaque. The event still carries no message id, sender, body, subject, ref or path, as
+  Amendment A requires.
+- **Size and hot paths:** at most 512 bytes more per event, still at most one event per agent every 5 s. No terminal bytes are
+  involved and no hot path changes.
+
+**Options for the maintainer.**
+- (a) Approve as written (recommended). The badge counts posts exactly once every machine has updated, and an older machine is
+  counted as before.
+- (b) No schema change: the badge counts the agents that have unread messages, and its label says so ("3 agents have unread
+  messages"). This is exact, but it is not a count of posts.
+- (c) No schema change: the badge shows the largest single agent's count. That is right when every agent got the same channel
+  posts, and too low when agents have different messages.
+- (d) Keep the sum, and name it in the badge's label as unread items across agents.
+
+**Verification (when built).** All of it with `agora-fake-agent`, on two nodes and one hub:
+- One `#project` post to three agents on two machines gives a badge of 1, and two posts give 2. After one agent reads its inbox the
+  badge is still 2; after all three read it, 0.
+- A direct message to one agent plus one channel post gives 2.
+- An agent on a node without `mesh.unread_keys.v1` adds its whole count.
+- A scoped window that sees one of the agents shows that agent's count.
+- The hub clears a `post_id` that a node wrote. A node drops a `post_id` that is not 32 hex characters.
+- An agent with 70 unread items sends 64 keys and a count of 70.
+- The inbox file keeps `post_id` across a node restart, and the keys stay the same.
+- Golden fixtures cover the three new fields. Before the `.proto` step, the field numbers are re-checked against t-3741's schema
+  step.

@@ -7,6 +7,19 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
+Waiting (2026-12-07):
+- [ADR-0147](../adr/0147-an-idle-agent-is-told-when-messages-wait-for-it.md) Amendment B (t-3966, agent-25): the Team chat badge
+  counts a post once, not once for each agent it reached. The hub gives every copy of a channel post one random id
+  (`MeshPost.post_id` 11). The node sends opaque keys for up to the 64 newest unread items (`AgentUnreadChanged.keys` 4,
+  `AgentSnapshot.unread_keys` 64, capability `mesh.unread_keys.v1`). The window counts each key once. Today no id ties the copies
+  together: the hub's fan-out sends them without a `message_id`, and the unread event carries no ids. Options:
+  - (a) as written;
+  - (b) no schema change: the badge counts the agents that have unread messages;
+  - (c) no schema change: it shows the largest single agent's count;
+  - (d) keep the sum, and name it as items across agents.
+
+  Recommendation: (a). It unblocks the badge half of the 0.3.59 smoke's Team chat finding; 54d20584d already folded the rows.
+
 Decided 2026-12-07 (to agent-191, the maintainer: "1-5 evet"): all five, as recommended: items 1 and 2 are the two schema
 supplements under "Decided 2026-12-06" below (ADR-0086 Amendment E's and ADR-0117 S4's), and items 3 to 5 are these.
 - [ADR-0048](../adr/0048-desktop-app-is-a-thin-tauri-shell.md) Amendment D (t-3844, agent-67): on macOS the title bar is drawn over
