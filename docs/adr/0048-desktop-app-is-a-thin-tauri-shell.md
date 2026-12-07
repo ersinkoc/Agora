@@ -4,6 +4,8 @@ Date: 2026-11-10
 Amended: 2026-11-26 (Amendment A below, accepted by the maintainer 2026-11-26: the hub's page may ask the app for a notification).
 Amended: 2026-12-05 (Amendment B below, accepted by the maintainer 2026-12-05: the hub's page may ask the app to open the hub in the
 person's browser, where previews open).
+Proposed: 2026-12-07 (Amendment D below, waiting on the maintainer: on macOS the title bar is drawn over the page, and the hub's page may
+start a drag of its own window).
 
 ## Context
 ADR-0005 chose a web-first client with a Tauri desktop package; `apps/desktop` holds only a README. The web client already does
@@ -189,3 +191,59 @@ and is recorded in `docs/backlog/decisions.md` (5e4663ed5).
    - An app built before this one has no such command. Its page's zoom keys do nothing there, as before.
    - The keys and the command are checked by unit tests (`apps/web/src/net/desktopZoom.test.ts`, the shell's `main.rs` and `zoom.rs`).
      Whether ⌘+Shift+= reaches the page next to the native ⌘= item in the built app is a follow-up for a person at a Mac.
+
+## Amendment D (Proposed 2026-12-07, t-3844): on macOS the title bar is drawn over the page, and the page may drag its window
+
+Status: Proposed. Nothing is built on it until the maintainer decides; until then the app keeps the native title bar.
+
+**Why.** With the window shell (t-3703) the app's window is the shell's top bar, its icon bar and its places. Measured on macOS 27
+(t-3844, [the review](../reviews/2026-12-macos-desktop-shell.md)):
+- the native title bar is a 32 px strip of its own above the shell's 44 px top bar, holding only the traffic lights and the title;
+- it follows the system's appearance, not the page's: with the page on Dark and macOS on Light, a light strip sits over a dark window,
+  and the shell cannot tell it otherwise, as it reads nothing from the page;
+- a Mac app with a sidebar draws its traffic lights in its own top-left corner, over its content (Mail, Notes, Xcode).
+
+**Proposed decision.**
+1. **macOS only.** The main window uses the transparent, full-size title bar (`titleBarStyle: Overlay`, hidden title). The traffic
+   lights sit in the shell's top bar, vertically centred in it, above the icon bar. The window keeps its title (the Window menu,
+   Mission Control and the Dock read it). Windows and Linux keep their native frames.
+2. **Nothing is ever under the traffic lights.** The app's initialization script (beside `NEW_WINDOW_LINKS`) sets two CSS variables on
+   the page: the title bar's height and the traffic lights' width. The hub's page uses them where it knows them (the shell's top bar
+   leaves the width free at its start; a page without the shell leaves the height free at its top). A page that does not use them (a
+   hub from before this, the shell's own connect screen) gets a plain top inset from the same script, so an older hub never draws
+   under the buttons.
+3. **The drag area is the page's.** The shell's top bar marks its empty parts `data-tauri-drag-region`. Tauri's own drag script (Tauri
+   2.12.7, `window/scripts/drag.js`) turns a press there into `plugin:window|start_dragging`, and a double-click into
+   `plugin:window|internal_toggle_maximize` (on macOS on the mouse-up, as the system does). `capabilities/hub-page.json` grants
+   exactly those two, `core:window:allow-start-dragging` and `core:window:allow-internal-toggle-maximize`, and nothing else of the
+   window plugin. Buttons, the search field and the crumb inside the bar stay clickable (the script skips them).
+
+**Threat note** (T55: a compromised hub already gives the window its page).
+- `start_dragging` moves the page's own window, and only while a mouse button is held: AppKit drags with the current mouse event
+  (`performWindowDragWithEvent:`). A page that calls it with no button held is expected to move nothing; that is measured in the build
+  step, and if it does move the window, the command is refused unless the page's last mouse-down is under 500 ms old.
+- `internal_toggle_maximize` zooms the window or returns it, as the green button does. A hostile page could flip it repeatedly; that is
+  an annoyance, ended by quitting, and the person sees it.
+- Neither reaches another window, another app, the file system, the network, a process or a setting. Neither carries data from the
+  page. A plugin's frame is an opaque origin and cannot call either (as Amendment A).
+- The drag regions are the page's to mark, so a hostile page can make any part of its window a drag area. Its own clicks then stop
+  working; that harms only the page itself.
+
+**What it costs.**
+- Two more window commands for a remote page (5 in all), each a window-frame action.
+- The shell's top bar and a page without the shell need the two variables (web: `apps/web/src/shell/shell.css`, a page frame rule);
+  the desktop needs the title bar style, the traffic lights' place and the script (`apps/desktop/src-tauri/src/main.rs`).
+- Full screen hides the title bar: the variables become 0 there, and the page's top bar fills the top again.
+- Checked by a person at an unlocked Mac, in both themes: the traffic lights beside the icon bar with no overlap, a drag from the top
+  bar's empty part, a double-click zoom, full screen and back, and an older hub's page.
+
+**Alternatives considered.**
+- *Keep the native title bar* (today). No new grant; the strip stays, and so does the light strip over a dark page.
+- *A transparent title bar with the page's colour behind it* (`titleBarStyle: Transparent`). No new grant, but the 32 px strip stays
+  above the shell's top bar, and the shell still cannot know the page's colour without reading from the page.
+- *A native drag strip the shell lays over the top bar.* No grant, but it would take every click in that strip, the shell's buttons
+  included, or it would have to know where the page draws them.
+
+**Recommendation** (agent-67, t-3844): yes. It is the only way the traffic lights sit beside the icon bar, and it also ends the light
+strip over a dark page, for two window-frame actions the person can already do with the window's own buttons.
+

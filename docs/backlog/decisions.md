@@ -7,6 +7,13 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
+Waiting (2026-12-07):
+- [ADR-0048](../adr/0048-desktop-app-is-a-thin-tauri-shell.md) Amendment D (t-3844, agent-67): on macOS the title bar is drawn over
+  the page, so the traffic lights sit beside the shell's icon bar, and the hub's page may drag its own window and zoom it from its
+  top bar (`core:window:allow-start-dragging`, `core:window:allow-internal-toggle-maximize`, nothing else of the window plugin).
+  Options: yes, or keep today's native title bar (a 32 px strip above the shell, light over a dark page when the page and macOS
+  differ). Recommendation: yes. Unblocks the rest of t-3844.
+
 Decided 2026-12-06 (to agent-191, the maintainer: "hepsine evet"): every recommendation of the three items below, as recommended.
 - Automatic hub takeover with three or more machines (ADR-0086 step 5, t-3558,
   [the plan](../reviews/2026-12-06-automatic-hub-takeover-plan.md)): (1) first one real standby is granted and one manual takeover and
