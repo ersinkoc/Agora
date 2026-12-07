@@ -182,8 +182,23 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     const failed = [];
     const onFailed = (r) => failed.push(`${r.method()} ${r.url().replace(origin, '')}: ${r.failure()?.errorText}`);
     page.on('requestfailed', onFailed);
+    // The sign-in request itself (POST /api/session) and its answer: a stall after it (CI's WebKit, follow-ups) then says whether the
+    // request left, what the hub answered and with which error, not only that the window never came.
+    const session = { sent: 0, status: 'no answer', answer: '' };
+    const isSession = (r) => r.method() === 'POST' && r.url().endsWith('/api/session');
+    const onRequest = (r) => { if (isSession(r)) session.sent += 1; };
+    const onResponse = (r) => {
+      if (!isSession(r.request())) return;
+      session.status = String(r.status());
+      if (!r.ok()) r.text().then((t) => { session.answer = t.slice(0, 200); }, () => {});
+    };
+    page.on('request', onRequest);
+    page.on('response', onResponse);
     await page.goto(`${origin}/`);
     await page.fill('input', remote ? remote.login : run(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1]);
+    // What the code field holds as it is submitted, and whether the form's submit event fired.
+    const typed = await page.inputValue('input').catch((x) => `(unreadable: ${x.message.split('\n')[0]})`);
+    await page.evaluate(() => { window.__agoraSubmits = 0; document.addEventListener('submit', () => { window.__agoraSubmits += 1; }, true); });
     await page.click('button[type=submit]');
     const signedIn = Date.now();
     try {
@@ -192,9 +207,12 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       // Say what the page showed and whether the hub and node still run, not only the timeout.
       const shown = await page.locator('body').innerText({ timeout: 1000 }).catch((x) => `(unreadable: ${x.message.split('\n')[0]})`);
       const alive = (c) => (!c ? 'remote' : ended(c) ? `exited ${c.exitCode ?? c.signalCode}` : 'running');
-      throw new Error(`signing in: no "Start an agent" ${Date.now() - signedIn} ms after submitting: ${e.message.split('\n')[0]}; at ${page.url().replace(origin, '')}; hub ${alive(hub)}, node ${alive(node)}; failed requests: ${failed.join('; ') || 'none'}; page: ${shown.replace(/\s+/g, ' ').slice(0, 600)}`);
+      const submits = await page.evaluate(() => window.__agoraSubmits).catch(() => 'unknown (the page changed)');
+      throw new Error(`signing in: no "Start an agent" ${Date.now() - signedIn} ms after submitting: ${e.message.split('\n')[0]}; at ${page.url().replace(origin, '')}; hub ${alive(hub)}, node ${alive(node)}; code typed: ${JSON.stringify(typed)}; submit events: ${submits}; POST /api/session sent ${session.sent}x, answered ${session.status}${session.answer ? ` ${JSON.stringify(session.answer)}` : ''}; failed requests: ${failed.join('; ') || 'none'}; page: ${shown.replace(/\s+/g, ' ').slice(0, 600)}`);
     }
     page.off('requestfailed', onFailed);
+    page.off('request', onRequest);
+    page.off('response', onResponse);
     await page.goto(`${origin}/#/device`);
     await page.waitForSelector('.codebox');
     const trust = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
