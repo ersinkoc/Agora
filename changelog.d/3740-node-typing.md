@@ -1,0 +1,1 @@
+- `agora node typing ask|free|status` chooses, at the machine itself, whether typing into its terminal agents through the hub asks for a grant each time or never; the node takes the change within seconds with no restart, and `agora doctor` says which (ADR-0041 Amendment B, A2).

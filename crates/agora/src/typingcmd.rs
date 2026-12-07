@@ -1,0 +1,114 @@
+//! `agora node typing ask|free|status` (ADR-0041 Amendment B, A2; t-3740): whether typing into this machine's terminal agents through
+//! the hub asks for a grant each time or never. Chosen here, at the machine, by rewriting the `signed_commands` line of the node's
+//! policy file (the rules are [`agora_node::typing`]); the node follows that line within seconds. Nothing is sent to the node or the
+//! hub, and no window can make this change.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use agora_i18n::key;
+use agora_node::daemon::{policy_of, POLICY_FILE};
+use agora_node::typing::{self, Refusal, Typing};
+
+use crate::trustcli::refuse_wrong_data_folder;
+use crate::{home, Opts, Say};
+
+fn policy_file(o: &Opts) -> PathBuf {
+    o.data
+        .clone()
+        .unwrap_or_else(|| home().join("data"))
+        .join(POLICY_FILE)
+}
+
+/// The policy file's text; a file that is not there is an empty policy.
+fn read(say: &Say, file: &Path) -> Result<String, ExitCode> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(_) => {
+            say.err(
+                key!("cli-typing-unreadable"),
+                &[("file", file.display().to_string().into())],
+            );
+            Err(ExitCode::from(1))
+        }
+    }
+}
+
+/// Says the state `text` makes of typing.
+fn say_state(say: &Say, text: &str) {
+    say.out(
+        match typing::typing_of(&policy_of(text)) {
+            Typing::Asks => key!("cli-typing-asks"),
+            Typing::NeverAsks => key!("cli-typing-never-asks"),
+            Typing::TeamAsks => key!("cli-typing-team-asks"),
+        },
+        &[],
+    );
+}
+
+/// Replaces the policy file with `text`: written beside it, flushed and renamed over it, so a full disk or an interruption leaves the
+/// old file whole.
+fn write(say: &Say, file: &Path, text: &str) -> Result<(), ExitCode> {
+    let _ = file.parent().map(std::fs::create_dir_all);
+    agora_platform::write_private_durable(file, text.as_bytes()).map_err(|e| {
+        say.err(
+            key!("cli-typing-failed"),
+            &[
+                ("file", file.display().to_string().into()),
+                ("reason", e.to_string().into()),
+            ],
+        );
+        ExitCode::from(1)
+    })
+}
+
+/// `agora node typing ask|free|status [--data DIR]`
+pub fn typing(say: &Say, o: &Opts) -> ExitCode {
+    if let Some(code) = refuse_wrong_data_folder(say, o) {
+        return code;
+    }
+    let args: Vec<&str> = o.positional.iter().map(String::as_str).collect();
+    let file = policy_file(o);
+    let text = match read(say, &file) {
+        Ok(text) => text,
+        Err(code) => return code,
+    };
+    let changed = match args.as_slice() {
+        ["status"] => None,
+        ["ask"] => typing::ask(&text),
+        ["free"] => match typing::free(&text) {
+            Ok(changed) => changed,
+            Err(Refusal::TeamMode) => {
+                say.err(key!("cli-typing-team-refused"), &[]);
+                return ExitCode::from(1);
+            }
+            Err(Refusal::Covers(pattern)) => {
+                say.err(
+                    key!("cli-typing-covered"),
+                    &[
+                        ("pattern", pattern.into()),
+                        ("file", file.display().to_string().into()),
+                    ],
+                );
+                return ExitCode::from(1);
+            }
+        },
+        _ => {
+            say.err(key!("cli-bad-arguments"), &[]);
+            say.err(key!("cli-usage"), &[]);
+            return ExitCode::from(2);
+        }
+    };
+    match changed {
+        Some(next) => {
+            if let Err(code) = write(say, &file, &next) {
+                return code;
+            }
+            say_state(say, &next);
+            say.out(key!("cli-typing-applies"), &[]);
+        }
+        None => say_state(say, &text),
+    }
+    ExitCode::SUCCESS
+}

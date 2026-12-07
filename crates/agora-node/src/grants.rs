@@ -68,7 +68,7 @@ pub fn now_ms() -> u64 {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SignedCommands(pub Vec<String>);
 
-fn matches(pattern: &str, name: &str) -> bool {
+pub(crate) fn matches(pattern: &str, name: &str) -> bool {
     match pattern.strip_suffix('*') {
         Some(prefix) => name.starts_with(prefix),
         None => pattern == name,
@@ -200,7 +200,10 @@ enum NonceSpendError {
 pub struct Grants {
     node_id: String,
     approvals: Arc<NodeApprovals>,
-    policy: SignedCommands,
+    /// t-3740: swapped when the policy file's `signed_commands` line changes ([`Self::follow_policy`]).
+    policy: Mutex<SignedCommands>,
+    /// t-3740: the policy file this node follows for its `signed_commands` line, and what it read there.
+    policy_file: Option<(std::path::PathBuf, Mutex<PolicyRead>)>,
     state: Mutex<State>,
     directory_nonces: NonceStore,
     preview_status_nonces: NonceStore,
@@ -218,6 +221,14 @@ pub struct Grants {
     /// ADR-0149 (t-832 F1): the trusted-devices file, whose owner marks (ADR-0086 step 2) say which devices are the owner's own.
     /// Unset: no device is, and the default login is refused to every one.
     owner_file: Option<std::path::PathBuf>,
+}
+
+/// t-3740: what [`Grants::follow_policy`] read in the policy file: the text whose set is in force, and a text that would ungate
+/// something, waiting to be read the same once more.
+#[derive(Default)]
+struct PolicyRead {
+    applied: Option<String>,
+    pending: Option<String>,
 }
 
 /// Whether something holds for an agent kind, by the node's own manifests.
@@ -286,7 +297,8 @@ impl Grants {
         Self {
             node_id: node_id.to_string(),
             approvals,
-            policy,
+            policy: Mutex::new(policy),
+            policy_file: None,
             state: Mutex::new(State::default()),
             directory_nonces: NonceStore::default(),
             preview_status_nonces: NonceStore::default(),
@@ -1219,9 +1231,57 @@ impl Grants {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Does a routed command need a grant at all on this node?
-    pub fn policy(&self) -> &SignedCommands {
-        &self.policy
+    /// Does a routed command need a grant at all on this node? The commands gated now.
+    pub fn policy(&self) -> SignedCommands {
+        self.policy
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// ADR-0041 Amendment B, A2 (t-3740): follows the policy file `path` for its `signed_commands` line, so `agora node typing
+    /// ask|free` applies with no restart ([`Self::follow_policy`]).
+    #[must_use]
+    pub fn with_policy_file(mut self, path: std::path::PathBuf) -> Self {
+        self.policy_file = Some((path, Mutex::new(PolicyRead::default())));
+        self
+    }
+
+    /// t-3740: reads the followed policy file again (the node does every 2 s, off every hot path) and, when its text changed, takes
+    /// the commands it gates as [`crate::daemon::Policy::effective_signed_commands`] says, so a device limited to projects keeps typing
+    /// gated. Returns the new set when the commands gated changed.
+    /// Fail-closed (agora-ac's F1): a set that gates everything the one in force does (it lists every pattern of it) applies at once; one
+    /// that ungates anything applies only when the same text comes back at the next read, so a file seen half written (an editor that
+    /// truncates and then writes, a write cut short) never ungates. A file that cannot be read keeps the set in force: it may still say
+    /// what it said; a missing one reads as an empty file, which gates nothing once it is seen twice, as at the node's start without one.
+    /// Only `signed_commands` (and the device limits it is read with) is followed: a key the node reads only at its start must not be
+    /// made part of [`crate::daemon::Policy::effective_signed_commands`] without being followed here too.
+    pub fn follow_policy(&self) -> Option<SignedCommands> {
+        let (path, read) = self.policy_file.as_ref()?;
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => return None,
+        };
+        let mut read = read.lock().unwrap_or_else(|e| e.into_inner());
+        if read.applied.as_deref() == Some(text.as_str()) {
+            read.pending = None;
+            return None;
+        }
+        let next = crate::daemon::policy_of(&text).effective_signed_commands();
+        let mut policy = self.policy.lock().unwrap_or_else(|e| e.into_inner());
+        let tightens = policy.0.iter().all(|p| next.0.contains(p));
+        if !tightens && read.pending.as_deref() != Some(text.as_str()) {
+            read.pending = Some(text);
+            return None;
+        }
+        read.applied = Some(text);
+        read.pending = None;
+        if *policy == next {
+            return None;
+        }
+        policy.clone_from(&next);
+        Some(next)
     }
 
     /// Accepts a grant signed by a trusted device. Nothing changes unless every check passes.
@@ -1408,7 +1468,12 @@ impl Grants {
         let subject = subject(c);
         // ADR-0041 Amendment A: the gate follows the effect: typing into a terminal agent, whichever command carries it.
         let typing = self.types_into_terminal(name, subject.agent.as_deref());
-        if !self.policy.requires_as(name, typing) {
+        if !self
+            .policy
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .requires_as(name, typing)
+        {
             return Ok(());
         }
         let project = subject.project.clone().or_else(|| {
@@ -2014,6 +2079,70 @@ mod tests {
 
     fn refused(r: Result<(), Error>) -> bool {
         matches!(r, Err(e) if e.code == ErrorCode::ApprovalGrantRequired)
+    }
+
+    /// ADR-0041 Amendment B, A2 (t-3740): the node follows its policy file's `signed_commands` line with no restart (`agora node typing
+    /// free`, then `ask`). Fail-closed (agora-ac's F1): a set that gates more applies at the first read; one that ungates anything only
+    /// when the same text is read twice, so a file seen empty or half written once changes nothing. A file that cannot be read keeps
+    /// the set in force, and a missing one, seen twice, gates nothing.
+    #[test]
+    fn the_signed_commands_line_is_followed_with_no_restart_and_ungates_only_on_a_second_equal_read(
+    ) {
+        let dir = std::env::temp_dir().join(format!("agora-follow-policy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(crate::daemon::POLICY_FILE);
+        let text = "mesh.remote = true\nsigned_commands = files.write, agent.prompt\n";
+        std::fs::write(&file, text).unwrap();
+        let g = grants(&["files.write", "agent.prompt"]).with_policy_file(file.clone());
+        assert_eq!(g.follow_policy(), None, "the set the node started with");
+        assert!(refused(g.gate(&typing("a-1"), NOW)));
+        // Seen truncated, or half written, once: nothing changes, and the whole text back changes nothing either.
+        for half in ["", "mesh.remote = true\nsigned_commands = files.wr"] {
+            std::fs::write(&file, half).unwrap();
+            assert_eq!(g.follow_policy(), None, "{half:?}");
+            assert!(refused(g.gate(&typing("a-1"), NOW)), "{half:?}");
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(g.follow_policy(), None);
+            assert_eq!(g.follow_policy(), None);
+            assert!(refused(g.gate(&typing("a-1"), NOW)));
+        }
+        // `free`: it ungates, so it applies at the second equal read.
+        let freed = crate::typing::free(text).unwrap().unwrap();
+        std::fs::write(&file, &freed).unwrap();
+        assert_eq!(g.follow_policy(), None, "read once");
+        assert!(refused(g.gate(&typing("a-1"), NOW)));
+        assert_eq!(
+            g.follow_policy(),
+            Some(SignedCommands(vec!["files.write".into()]))
+        );
+        assert_eq!(g.gate(&typing("a-1"), NOW), Ok(()));
+        assert_eq!(g.gate(&prompt("a-1"), NOW), Ok(()));
+        assert_eq!(g.follow_policy(), None, "nothing changed");
+        // Unreadable (a folder in its place): the set in force stays.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(g.follow_policy(), None);
+        assert_eq!(g.policy(), SignedCommands(vec!["files.write".into()]));
+        std::fs::remove_dir(&file).unwrap();
+        // `ask`: it gates more, so it applies at the first read.
+        std::fs::write(&file, crate::typing::ask(&freed).unwrap()).unwrap();
+        assert_eq!(
+            g.follow_policy(),
+            Some(SignedCommands(vec![
+                "files.write".into(),
+                "terminal.input".into()
+            ]))
+        );
+        assert!(refused(g.gate(&typing("a-1"), NOW)));
+        assert!(refused(g.gate(&prompt("a-1"), NOW)), "the whole class");
+        // Gone: as a node that starts with no policy file, nothing is gated, once it is seen gone twice.
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(g.follow_policy(), None);
+        assert!(refused(g.gate(&typing("a-1"), NOW)));
+        assert_eq!(g.follow_policy(), Some(SignedCommands::default()));
+        assert_eq!(g.gate(&typing("a-1"), NOW), Ok(()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

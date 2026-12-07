@@ -74,6 +74,7 @@ cli-usage =
       agora node trust DEVICE_ID PUBLIC_KEY_HEX [--data DIR]
       agora node trust --from-hub [--yes --fingerprint FP]... [--include-others] [--replace] [--data DIR]
       agora node untrust DEVICE_ID [--data DIR]
+      agora node typing ask | free | status [--data DIR]
       agora node secret set NAME | list | remove NAME [--data DIR]
       agora node account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]
       agora history purge [--data DIR]
@@ -273,11 +274,14 @@ doctor-agent-install-dir-refused = { $detail }: its install folder { $dir } is n
 doctor-policy-path-dropped = The node's policy line "{ $detail }" names a path the node cannot use (relative, "..", or "~" without a home folder); agents start without it. Write a full path or one starting with "~/".
 doctor-policy-path-missing = The node's policy line "{ $detail }" names a path that does not exist yet; agents start without it until it does.
 doctor-policy-write-terminals = The node's policy line "{ $detail }" lets confined agents open terminals, and so reopens every terminal of the user to every confined agent on this machine: an agent can read what you type in another terminal (another agent's, or your own shell) and write into it. Keep it only if an agent must make terminals of its own (tmux, script, expect).
-doctor-policy-restart = The node reads its policy file { $detail } only when it starts: after you change it, restart the node ("agora node run"). Trusting or removing a device needs no restart.
-doctor-policy-changed = The policy file { $detail } changed after this node started, so the change does not apply yet. Restart the node ("agora node run") to apply it.
+doctor-policy-restart = The node reads its policy file { $detail } only when it starts: after you change it, restart the node ("agora node run"). Its signed_commands line ("agora node typing") and trusting or removing a device need no restart.
+doctor-policy-changed = The policy file { $detail } changed after this node started. A change to its signed_commands line applies within seconds; any other change applies only after you restart the node ("agora node run").
 doctor-signed-commands = Commands sent to this machine through the hub need a signature from one of your trusted devices: { $detail }.
 doctor-signed-commands-team = Some devices are limited to certain projects, so every command sent through the hub that changes something needs a signature from a trusted device: { $detail }.
-doctor-signed-commands-none = Commands sent to this machine through the hub (stop an agent, type into its terminal, write a file) run without a signature from your device, so whoever controls the hub could send them. Starting an agent in a folder from the window is always signed. To require a signature, add this line to { $detail } and restart the node: signed_commands = agent.start, agent.stop, agent.prompt, task.dispatch, terminal.input, files.write
+doctor-signed-commands-none = Commands sent to this machine through the hub (stop an agent, type into its terminal, write a file) run without a signature from your device, so whoever controls the hub could send them. Starting an agent in a folder from the window is always signed. To require a signature, add this line to { $detail }: signed_commands = agent.start, agent.stop, agent.prompt, task.dispatch, terminal.input, files.write
+doctor-typing-asks = Typing into this machine's terminal agents through the hub asks each time for a grant from a trusted device ("agora node typing free" turns that off).
+doctor-typing-team-asks = Typing into this machine's terminal agents through the hub asks each time, and stays so while a device here is limited to some projects.
+doctor-typing-never-asks = Typing into this machine's terminal agents through the hub never asks, so whoever controls the hub can type into them, give any agent here a task and send any agent here a message. To ask again: agora node typing ask
 doctor-signed-detail = A single approval on this machine must name the words you read (approvals.signed_detail = required), so a hub cannot show your device other words than the agent asked.
 doctor-signed-detail-optional = This machine also takes single approvals signed the older way, which do not name the words you read: a hub that hides that the machine checks them can have your answer taken for other words. Once your windows and terminal clients are updated, add the line "approvals.signed_detail = required" to { $detail } and restart the node.
 doctor-devices = { $detail ->
@@ -465,6 +469,14 @@ cli-local-link-address-unsaved = The hub is listening. The address for this mach
 cli-devices-failed = Could not get the devices from the hub ({ $reason }).
 cli-untrusted = Device { $id } is no longer trusted on this machine.
 cli-untrust-unknown = Device { $id } was not trusted on this machine. It stays refused if the hub carries an earlier approval of it.
+cli-typing-asks = Typing into this machine's terminal agents through the hub asks each time: it needs a grant from one of your trusted devices.
+cli-typing-never-asks = Typing into this machine's terminal agents through the hub never asks: whoever controls the hub can type into them, give any agent here a task and send any agent here a message. To ask again, run "agora node typing ask" on this machine.
+cli-typing-team-asks = Typing into this machine's terminal agents through the hub asks each time, and stays so: a device here is limited to some projects, and typing that nobody signed names no device to hold to them.
+cli-typing-applies = The node applies this within a few seconds, with no restart.
+cli-typing-team-refused = Typing stays asking on this machine: a device here is limited to some projects, and typing that nobody signed names no device to hold to them.
+cli-typing-covered = The signed_commands line in { $file } has { $pattern }, which covers typing and other commands, so typing cannot be turned off alone. Replace { $pattern } in that line with the commands you want signed, then run this again.
+cli-typing-unreadable = The policy file { $file } cannot be read, so it was left as it is.
+cli-typing-failed = The policy file { $file } could not be written: { $reason }
 cli-hub-device-forgotten = Device { $id } is no longer listed. Machines keep refusing it.
 cli-hub-device-not-forgotten = Device { $id } is not a removed device on this hub; only removed devices can be forgotten.
 # ADR-0086 Amendment C: after `agora hub user add|role|remove|grant|revoke` and `agora hub devices forget`, the running hub carries the

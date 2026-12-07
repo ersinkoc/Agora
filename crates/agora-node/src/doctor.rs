@@ -604,6 +604,9 @@ fn now_ms() -> u64 {
 ///   an agent in a folder from the window is signed regardless (ADR-0052).
 ///   The detail spells out the effect class (ADR-0041 Amendment A): a line that gates any form of typing into a terminal agent gates
 ///   `terminal.input`, `agent.prompt` and `task.dispatch` alike, and all three are shown.
+/// - `typing-asks`, `typing-team-asks` (a device limited to projects keeps it so) or `typing-never-asks` (a note): whether typing into a
+///   terminal agent through the hub asks for a grant each time, as `agora node typing ask|free` set it (ADR-0041 Amendment B, A2); not
+///   said when no command is gated at all.
 /// - `signed-detail` (the policy requires single approvals over `agora-approval-v2`) or `signed-detail-optional` (a warning; detail: the
 ///   policy file): whether a single approval must name the words the person read (ADR-0028 Amendment A). With the default a hub that
 ///   drops `signed_detail` on its way to a signer still gets an older answer taken; the line closes it.
@@ -633,6 +636,15 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
     } else {
         check("signed-commands", Status::Ok, signed.shown().join(", "))
     });
+    // ADR-0041 Amendment B, A2 (t-3740): whether typing into a terminal agent asks each time, as `agora node typing` set it. With nothing
+    // gated at all the line above already says so.
+    if !signed.0.is_empty() {
+        out.push(match crate::typing::typing_of(policy) {
+            crate::typing::Typing::Asks => check("typing-asks", Status::Ok, ""),
+            crate::typing::Typing::TeamAsks => check("typing-team-asks", Status::Ok, ""),
+            crate::typing::Typing::NeverAsks => check("typing-never-asks", Status::Warn, ""),
+        });
+    }
 
     // ADR-0028 Amendment A: whether a single approval must name the words read; nothing else tells the owner the line exists.
     out.push(if policy.signed_detail_required {
@@ -2430,6 +2442,38 @@ mod tests {
             shown("class-all", "signed_commands = *\n").as_deref(),
             Some("*")
         );
+    }
+
+    /// ADR-0041 Amendment B, A2 (t-3740): whether typing asks each time is said, as `agora node typing` set it; with nothing gated the
+    /// `signed-commands-none` note says it already.
+    #[test]
+    fn whether_typing_asks_each_time_is_said() {
+        let typing = |tag: &str, policy: &str| {
+            let c = authority_of(tag, policy, &format!("laptop {}\n", key(1)));
+            c.iter()
+                .filter(|c| c.id.starts_with("typing-"))
+                .map(|c| (c.id, c.status))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            typing("typing-asks", "signed_commands = agent.prompt\n"),
+            [("typing-asks", Status::Ok)]
+        );
+        assert_eq!(
+            typing(
+                "typing-free",
+                "signed_commands = agent.start, files.write\n"
+            ),
+            [("typing-never-asks", Status::Warn)]
+        );
+        assert_eq!(
+            typing(
+                "typing-team",
+                "device.phone.projects = web\nsigned_commands = files.write\n"
+            ),
+            [("typing-team-asks", Status::Ok)]
+        );
+        assert!(typing("typing-none", "mesh.remote = true\n").is_empty());
     }
 
     #[test]

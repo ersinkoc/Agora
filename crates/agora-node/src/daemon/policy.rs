@@ -134,15 +134,24 @@ impl ResumePolicy {
 }
 
 impl Policy {
-    /// The routed commands this node gates behind a device-signed grant (ADR-0041), as the node applies them when it starts: the
-    /// `signed_commands` line, or, without one, the team default when some device is limited to projects (ADR-0049), since limited
-    /// devices only mean something if the commands they could sign are the ones that need a signature. Empty: none is gated.
+    /// The routed commands this node gates behind a device-signed grant (ADR-0041), as the node applies them (at its start, and
+    /// whenever the `signed_commands` line changes, t-3740): the `signed_commands` line, or, without one, the team default when some
+    /// device is limited to projects (ADR-0049), since limited devices only mean something if the commands they could sign are the
+    /// ones that need a signature. Empty: none is gated.
+    /// With a device limited to projects, typing into a terminal agent (`grants::TERMINAL_INPUT`) stays gated even when the line
+    /// leaves it out (ADR-0041 Amendment B, A2): an unsigned command carries no device the node could hold to its projects.
     pub fn effective_signed_commands(&self) -> crate::grants::SignedCommands {
-        if self.signed_commands.0.is_empty() && !self.device_projects.is_empty() {
-            crate::grants::SignedCommands::team_default()
-        } else {
-            self.signed_commands.clone()
+        if self.device_projects.is_empty() {
+            return self.signed_commands.clone();
         }
+        if self.signed_commands.0.is_empty() {
+            return crate::grants::SignedCommands::team_default();
+        }
+        let mut signed = self.signed_commands.clone();
+        if !signed.requires_as(crate::grants::TERMINAL_INPUT[0], true) {
+            signed.0.push(crate::grants::TERMINAL_INPUT[0].to_string());
+        }
+        signed
     }
 }
 
@@ -280,6 +289,13 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             return p;
         }
     };
+    policy_of(&text)
+}
+
+/// The policy `text` says, as [`read_policy`] takes a file it could read (t-3740: the node follows its `signed_commands` line with it,
+/// [`crate::grants::Grants::follow_policy`]).
+pub fn policy_of(text: &str) -> Policy {
+    let mut p = Policy::default();
     for line in text
         .lines()
         .map(str::trim)

@@ -210,6 +210,7 @@ mod teamgrant;
 mod themecmd;
 mod trustcli;
 mod tuicmd;
+mod typingcmd;
 mod update;
 mod workspacescmd;
 
@@ -820,6 +821,8 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["node", "trust"] => Box::new(trustcli::node_trust),
         ["node", "follow"] => Box::new(followcmd::node_follow),
         ["node", "untrust"] => Box::new(trustcli::node_untrust),
+        // ADR-0041 Amendment B, A2: whether typing into this machine's agents through the hub asks for a grant, chosen here.
+        ["node", "typing"] => Box::new(typingcmd::typing),
         ["node", "trust-alternates"] => Box::new(alternatescmd::trust),
         ["node", "secret"] => Box::new(secretcmd::secret),
         ["node", "account"] => Box::new(accountcmd::account),
@@ -982,6 +985,9 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("signed-commands", _) => key!("doctor-signed-commands"),
         ("signed-commands-team", _) => key!("doctor-signed-commands-team"),
         ("signed-commands-none", _) => key!("doctor-signed-commands-none"),
+        ("typing-asks", _) => key!("doctor-typing-asks"),
+        ("typing-team-asks", _) => key!("doctor-typing-team-asks"),
+        ("typing-never-asks", _) => key!("doctor-typing-never-asks"),
         ("signed-detail", _) => key!("doctor-signed-detail"),
         ("signed-detail-optional", _) => key!("doctor-signed-detail-optional"),
         ("node-project-missing", _) => key!("doctor-node-project-missing"),

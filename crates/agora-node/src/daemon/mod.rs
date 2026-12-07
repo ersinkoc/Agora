@@ -32,7 +32,7 @@ mod workers;
 
 use policy::*;
 pub use policy::{
-    policy_sandbox_entries, read_policy, Policy, ResumePolicy, UpdateAuto, POLICY_FILE,
+    policy_of, policy_sandbox_entries, read_policy, Policy, ResumePolicy, UpdateAuto, POLICY_FILE,
 };
 use workers::*;
 pub use workers::{load_manifests, DRAIN_WAIT, LOCK_RETRY_UNTIL, LOCK_WAIT, LOOP_WAIT};

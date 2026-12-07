@@ -74,6 +74,7 @@ cli-usage =
       agora node trust CİHAZ_ID AÇIK_ANAHTAR_HEX [--data DİZİN]
       agora node trust --from-hub [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace] [--data DİZİN]
       agora node untrust CİHAZ_ID [--data DİZİN]
+      agora node typing ask | free | status [--data DİZİN]
       agora node secret set AD | list | remove AD [--data DİZİN]
       agora node account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]
       agora history purge [--data DİZİN]
@@ -275,11 +276,14 @@ doctor-agent-broken = { $detail } ({ $from ->
 doctor-policy-path-dropped = Node politikasındaki "{ $detail }" satırı node'un kullanamayacağı bir yol içeriyor (göreli, ".." ya da ev klasörü olmayan "~"); ajanlar bu yol olmadan başlar. Tam bir yol ya da "~/" ile başlayan bir yol yazın.
 doctor-policy-path-missing = Node politikasındaki "{ $detail }" satırı henüz var olmayan bir yol içeriyor; yol oluşana kadar ajanlar onsuz başlar.
 doctor-policy-write-terminals = Node politikasındaki "{ $detail }" satırı sınırlanmış ajanların terminal açmasına izin veriyor ve böylece kullanıcının bütün terminallerini bu makinedeki her sınırlanmış ajana yeniden açıyor: bir ajan başka bir terminalde (başka bir ajanınkinde ya da kendi kabuğunuzda) yazdıklarınızı okuyabilir ve oraya yazabilir. Bunu yalnızca bir ajanın kendi terminallerini açması gerekiyorsa tutun (tmux, script, expect).
-doctor-policy-restart = Node, politika dosyası { $detail } dosyasını yalnızca başlarken okur: değiştirdikten sonra node'u yeniden başlatın ("agora node run"). Bir cihaza güvenmek ya da onu kaldırmak yeniden başlatma gerektirmez.
-doctor-policy-changed = Politika dosyası { $detail } bu node başladıktan sonra değişti, bu yüzden değişiklik henüz uygulanmıyor. Uygulamak için node'u yeniden başlatın ("agora node run").
+doctor-policy-restart = Node, politika dosyası { $detail } dosyasını yalnızca başlarken okur: değiştirdikten sonra node'u yeniden başlatın ("agora node run"). signed_commands satırı ("agora node typing") ile bir cihaza güvenmek ya da onu kaldırmak yeniden başlatma gerektirmez.
+doctor-policy-changed = Politika dosyası { $detail } bu node başladıktan sonra değişti. signed_commands satırındaki bir değişiklik birkaç saniye içinde uygulanır; başka her değişiklik ancak node'u yeniden başlatınca uygulanır ("agora node run").
 doctor-signed-commands = Hub üzerinden bu makineye gelen komutlar, güvendiğin cihazlarından birinin imzasını ister: { $detail }.
 doctor-signed-commands-team = Bazı cihazlar belirli projelerle sınırlı; bu yüzden hub üzerinden gelen ve bir şeyi değiştiren her komut, güvenilen bir cihazın imzasını ister: { $detail }.
-doctor-signed-commands-none = Hub üzerinden bu makineye gelen komutlar (bir ajanı durdurmak, terminaline yazmak, dosya yazmak) cihazının imzası olmadan çalışır; yani hub'ı ele geçiren biri de bunları gönderebilir. Pencereden bir klasörde ajan başlatmak her zaman imzalıdır. İmza istemek için { $detail } dosyasına şu satırı ekleyip düğümü yeniden başlat: signed_commands = agent.start, agent.stop, agent.prompt, task.dispatch, terminal.input, files.write
+doctor-signed-commands-none = Hub üzerinden bu makineye gelen komutlar (bir ajanı durdurmak, terminaline yazmak, dosya yazmak) cihazının imzası olmadan çalışır; yani hub'ı ele geçiren biri de bunları gönderebilir. Pencereden bir klasörde ajan başlatmak her zaman imzalıdır. İmza istemek için { $detail } dosyasına şu satırı ekle: signed_commands = agent.start, agent.stop, agent.prompt, task.dispatch, terminal.input, files.write
+doctor-typing-asks = Hub üzerinden bu makinenin terminal ajanlarına yazmak her seferinde güvenilen bir cihazın iznini ister ("agora node typing free" bunu kapatır).
+doctor-typing-team-asks = Hub üzerinden bu makinenin terminal ajanlarına yazmak her seferinde sorar ve buradaki bir cihaz belirli projelerle sınırlı oldukça öyle kalır.
+doctor-typing-never-asks = Hub üzerinden bu makinenin terminal ajanlarına yazmak hiç sormaz; yani hub'ı ele geçiren biri de onlara yazabilir, buradaki herhangi bir ajana görev verebilir ve mesaj gönderebilir. Yeniden sorması için: agora node typing ask
 # t-944: needs a native read.
 doctor-signed-detail = Bu makinede tek seferlik bir onay, okuduğunuz sözcükleri adlandırmak zorunda (approvals.signed_detail = required); böylece bir hub cihazınıza ajanın istediğinden başka sözcükler gösteremez.
 # t-944: needs a native read.
@@ -432,6 +436,14 @@ cli-local-link-address-unsaved = Hub bağlantı kabul ediyor. Bu makinenin bağl
 cli-devices-failed = Cihazlar hub'dan alınamadı ({ $reason }).
 cli-untrusted = { $id } cihazına artık bu makinede güvenilmiyor.
 cli-untrust-unknown = { $id } cihazına bu makinede zaten güvenilmiyordu. Hub onun daha önceki bir onayını getirse de reddedilir.
+cli-typing-asks = Hub üzerinden bu makinenin terminal ajanlarına yazmak her seferinde sorar: güvendiğin cihazlarından birinin izni gerekir.
+cli-typing-never-asks = Hub üzerinden bu makinenin terminal ajanlarına yazmak hiç sormaz: hub'ı ele geçiren biri de onlara yazabilir, buradaki herhangi bir ajana görev verebilir ve mesaj gönderebilir. Yeniden sorması için bu makinede "agora node typing ask" komutunu çalıştır.
+cli-typing-team-asks = Hub üzerinden bu makinenin terminal ajanlarına yazmak her seferinde sorar ve öyle kalır: buradaki bir cihaz belirli projelerle sınırlı, kimsenin imzalamadığı bir yazma ise onlara bağlanacak bir cihaz adlandırmaz.
+cli-typing-applies = Node bunu birkaç saniye içinde, yeniden başlatmadan uygular.
+cli-typing-team-refused = Bu makinede yazmak sormaya devam eder: buradaki bir cihaz belirli projelerle sınırlı, kimsenin imzalamadığı bir yazma ise onlara bağlanacak bir cihaz adlandırmaz.
+cli-typing-covered = { $file } dosyasındaki signed_commands satırında { $pattern } var; bu, yazmayı ve başka komutları da kapsar, bu yüzden yalnızca yazma kapatılamaz. O satırdaki { $pattern } yerine imza istediğin komutları yaz, sonra bunu yeniden çalıştır.
+cli-typing-unreadable = { $file } politika dosyası okunamıyor, bu yüzden olduğu gibi bırakıldı.
+cli-typing-failed = { $file } politika dosyası yazılamadı: { $reason }
 cli-hub-device-forgotten = { $id } cihazı artık listelenmiyor. Makineler onu reddetmeye devam eder.
 cli-hub-device-not-forgotten = { $id } bu hub'da kaldırılmış bir cihaz değil; yalnızca kaldırılmış cihazlar unutulabilir.
 # ADR-0086 Amendment C: `agora hub user add|role|remove|grant|revoke` ve `agora hub devices forget` sonrasında çalışan hub değişikliği

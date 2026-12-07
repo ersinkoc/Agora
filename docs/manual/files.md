@@ -31,7 +31,7 @@ Do not change these unless the person asks, and show them the change first.
 | Path | What it is |
 | --- | --- |
 | `machine.toml` | what this machine runs (its roles, which interface opens, the hub's address and folder); written by `agora` the first time; never a secret |
-| `data/policy` | what the owner allows on this machine: `key = value` lines, `#` for comments. The hub can never widen it. The node reads it only when it starts, and a line it does not understand makes it refuse launch options that skip permissions. `agora doctor` shows how it was read |
+| `data/policy` | what the owner allows on this machine: `key = value` lines, `#` for comments. The hub can never widen it. The node reads it only when it starts, except its `signed_commands` line, which it follows within seconds (`agora node typing free` and `agora node typing ask` rewrite it), and a line it does not understand makes it refuse launch options that skip permissions. `agora doctor` shows how it was read |
 | `data/trusted-devices` | the devices whose signatures this machine accepts; change it with `agora node trust` and `agora node untrust` only. The owner's own devices among them are listed in `data/trusted-devices.owners` (trusted from the hub's list of the owner's devices with a yes, or added by hand); only they may confirm the hub's address record (ADR-0086). A device trusted before that, or approved from another device, is offered by `agora node trust --from-hub` to be marked |
 
 ## Files only Agora writes

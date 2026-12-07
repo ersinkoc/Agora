@@ -105,11 +105,13 @@
   right after each start and requires the window to show it within 3 s.
 - **`agora doctor`** (implemented: `agora-node::doctor`, local checks only, plus the days left on this machine's hub certificate and the hub's own (`agora::certs`); the redacted bundle and hub connectivity come with the hub client): collects versions, config (redacted), connectivity checks, agent detection status,
   and recent errors into one bundle for bug reports.
-  It also notes that the node reads its policy file (`<data>/policy`) only when it starts, and warns when that file changed after
-  the running node started (compared with its local socket's time), since such a change waits for a restart.
+  It also notes that the node reads its policy file (`<data>/policy`) only when it starts, except its `signed_commands` line, which
+  it follows within seconds (t-3740), and warns when that file changed after the running node started (compared with its local
+  socket's time), since any other change waits for a restart.
   It states who may make the machine act, as the node applies its files when it starts: which commands routed through the hub
   need a device-signed grant (the `signed_commands` line, the team default a limited device turns on, or none: a note, since a
-  compromised hub could then send them, threat model T1), how many devices are trusted and how many of them may act in every
+  compromised hub could then send them, threat model T1), whether typing into a terminal agent asks each time or never (`agora node
+  typing`, ADR-0041 Amendment B), how many devices are trusted and how many of them may act in every
   project, the `skip_permissions` setting, a warning when `files.show_secret` is on (ADR-0080), and how many policy lines the node did not understand.
 - **Failure drills** (architecture review R8). Each one runs in CI and says which hop failed and what it recovered:
 

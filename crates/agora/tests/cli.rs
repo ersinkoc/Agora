@@ -2303,3 +2303,107 @@ fn hub_task_review_enable_refuses_a_board_kept_on_one_machine() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// ADR-0041 Amendment B, A2 (t-3740): `agora node typing ask|free|status` rewrites only the `signed_commands` line of the node's policy
+/// file, and a running node takes the change with no restart (one log line a change). A pattern that covers typing and more, and a
+/// machine with a device limited to projects, are refused with the file left as it was.
+#[test]
+fn typing_asks_or_never_asks_on_this_machine_with_no_restart() {
+    let s = setup("typing");
+    let data = s.home.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let policy = data.join("policy");
+    let d = data.to_str().unwrap();
+    std::fs::write(
+        &policy,
+        "# mine\nmesh.remote = true\nsigned_commands = agent.start, terminal.input, agent.prompt\n",
+    )
+    .unwrap();
+    let (code, out, err) = cli(&s, &["node", "typing", "status", "--data", d]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("asks each time"), "{out}");
+    // A running node follows the line.
+    let stderr = s.home.join("node.stderr");
+    let node = supported().then(|| {
+        let node = NodeProc(
+            Command::new(AGORA)
+                .current_dir(&s.home)
+                .args(["node", "run", "--project"])
+                .arg(&s.repo)
+                .env("AGORA_HOME", &s.home)
+                .stdout(Stdio::null())
+                .stderr(std::fs::File::create(&stderr).unwrap())
+                .spawn()
+                .expect("start node"),
+        );
+        let end = Instant::now() + Duration::from_secs(60);
+        while !s.home.join("node.sock").exists() {
+            assert!(Instant::now() < end, "node did not create its socket");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        node
+    });
+    let (code, out, err) = cli(&s, &["node", "typing", "free", "--data", d]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.contains("never asks") && out.contains("no restart"),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&policy).unwrap(),
+        "# mine\nmesh.remote = true\nsigned_commands = agent.start\n"
+    );
+    if node.is_some() {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let log = std::fs::read_to_string(&stderr).unwrap_or_default();
+            if log.contains("policy: signed_commands changed, gated now: [agent.start]") {
+                break;
+            }
+            assert!(
+                Instant::now() < end,
+                "the node did not take the change: {log}"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    let (code, out, _) = cli(&s, &["node", "typing", "ask", "--data", d]);
+    assert_eq!(code, 0);
+    assert!(out.contains("asks each time"), "{out}");
+    assert_eq!(
+        std::fs::read_to_string(&policy).unwrap(),
+        "# mine\nmesh.remote = true\nsigned_commands = agent.start, terminal.input\n"
+    );
+    if node.is_some() {
+        let end = Instant::now() + Duration::from_secs(30);
+        let gated = "gated now: [agent.start, terminal.input, agent.prompt, task.dispatch]";
+        loop {
+            let log = std::fs::read_to_string(&stderr).unwrap_or_default();
+            if log.contains(gated) {
+                break;
+            }
+            assert!(
+                Instant::now() < end,
+                "the node did not take the change: {log}"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    drop(node);
+    // Refused, the file unchanged: a covering pattern, named; a device limited to projects.
+    for (text, said) in [
+        ("signed_commands = terminal.*, files.write\n", "terminal.*"),
+        (
+            "device.phone.projects = web\nsigned_commands = files.write\n",
+            "limited to some projects",
+        ),
+    ] {
+        std::fs::write(&policy, text).unwrap();
+        let (code, _, err) = cli(&s, &["node", "typing", "free", "--data", d]);
+        assert_eq!(code, 1, "{text}: {err}");
+        assert!(err.contains(said), "{err}");
+        assert_eq!(std::fs::read_to_string(&policy).unwrap(), text);
+    }
+    let (code, _, err) = cli(&s, &["node", "typing", "sometimes", "--data", d]);
+    assert_eq!(code, 2, "{err}");
+}

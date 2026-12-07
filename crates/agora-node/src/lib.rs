@@ -70,6 +70,7 @@ pub mod supervisor;
 pub mod task_dispatch;
 pub mod terminal;
 pub mod transcript;
+pub mod typing;
 pub mod unread_feed;
 pub mod updates;
 pub mod uplink;

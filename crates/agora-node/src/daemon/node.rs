@@ -395,7 +395,9 @@ impl Node {
             crate::grants::Grants::new(&cfg.node_id, Arc::clone(&approvals), signed)
                 .with_limits(Arc::clone(&limits))
                 .with_directory_nonce_file(cfg.data_dir.join("directory-nonces.json"))
-                .with_owner_file(cfg.data_dir.join(crate::approvals::TRUSTED_DEVICES_FILE)),
+                .with_owner_file(cfg.data_dir.join(crate::approvals::TRUSTED_DEVICES_FILE))
+                // ADR-0041 Amendment B, A2 (t-3740): `agora node typing ask|free` applies with no restart.
+                .with_policy_file(cfg.data_dir.join(POLICY_FILE)),
         );
 
         let supervisor = Arc::new(Mutex::new(sup));
@@ -1413,9 +1415,14 @@ impl Node {
         };
         // ADR-0061: what this machine trusts, said at start and whenever it changes (the owner's CLI, an endorsement, a revocation, an
         // expiry), so a window can tell whether this machine trusts its device. The file is small and read every 2 s off every hot path.
+        // t-3740: the policy file's `signed_commands` line is followed the same way (`agora node typing ask|free`), one log line a change.
         let devices_watch = {
-            let (ev, stop, devices) =
-                (Arc::clone(&events), Arc::clone(&stop), Arc::clone(&devices));
+            let (ev, stop, devices, grants) = (
+                Arc::clone(&events),
+                Arc::clone(&stop),
+                Arc::clone(&devices),
+                Arc::clone(&grants),
+            );
             std::thread::Builder::new()
                 .name("agora-devices".into())
                 .spawn(move || {
@@ -1425,6 +1432,12 @@ impl Node {
                         if said.as_ref() != Some(&now) {
                             ev.node_trusted_devices(now.clone());
                             said = Some(now);
+                        }
+                        if let Some(signed) = grants.follow_policy() {
+                            crate::log_line!(
+                                "policy: signed_commands changed, gated now: [{}]",
+                                signed.shown().join(", ")
+                            );
                         }
                         for _ in 0..20 {
                             if stop.load(Ordering::Acquire) {

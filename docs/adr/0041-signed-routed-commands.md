@@ -153,15 +153,21 @@ there, until it is turned back on.
   signed bytes). **Not recommended** while T55 stands. It becomes reasonable only with a key the hub's code cannot reach (the terminal
   client's, the CLI's), and the node cannot tell such a key from a page's today (ADR-0097 proposed exactly that record; closed "not now"
   on 2026-11-22).
-- *A2, on the machine itself:* the owner turns typing back to unsigned on the machine, through the node's own control socket: a CLI
-  command (for example `agora node typing ask|free`) that rewrites the `signed_commands` line without the typing class, or with it again.
+- *A2, on the machine itself:* the owner turns typing back to unsigned on the machine, by the machine's own files: a CLI command
+  (`agora node typing ask|free|status`, built in t-3740) that rewrites the `signed_commands` line of `<data>/policy` without the typing
+  class, or with it again; the node follows that line. Nothing goes through the control socket or the hub.
   The window shows the state ("Typing on this machine: asks each time / never asks") and, for "never asks", says what to run there; it
   never sends the change. This is the same as an owner who never listed the class, a choice ADR-0041 already allows, so nothing widens
   what the hub can do: the owner's hand at the machine, which T55 does not reach, makes the choice. No schema change.
 - *Team mode (ADR-0049) for both:* on a machine with limited devices (`device.<id>.projects`) the typing class stays gated, because an
   unsigned command carries no device the node can hold to its projects (the second fact). A2 refuses there and says why.
 - Today the node reads `signed_commands` only when it starts. A2 either asks for a node restart (agents held through it, grants
-  ended) or the node re-reads that line when the control socket changes it; the second is better and small.
+  ended) or the node re-reads that line when the control socket changes it; the second is better and small. Built (t-3740): the node
+  reads the policy file again every 2 s and takes its `signed_commands` line when it changed, one log line a change: a change that
+  gates more at once, one that ungates anything only when the same text is read twice in a row (fail-closed: a file seen half written
+  never ungates); a file it cannot read keeps the set in force. `free` takes out only the exact members of the class; a pattern that covers one and more (`terminal.*`,
+  `agent.*`, `task.*`, `*`) is refused by name, and on a machine with limited devices the node keeps typing gated whatever the line
+  says.
 
 **Option B: a longer standing grant per device and agent** (for example "until this device locks" or 7 days).
 - "Until the device locks" is not something the node can see. Ending the grant then rests on the window sending `GrantRevoke` through
@@ -189,12 +195,12 @@ is out of the hub's reach (ADR-0097's record, reopened), and then accept only su
 
 **Threat-model diff for the recommendation.**
 - T1, after "the hub cannot forge one": "An owner can turn the typing class off on one machine from that machine (`agora node typing
-  free`, the control socket only; refused on a machine with limited devices); that machine is then in the state of a node without the
+  free`, the machine's own policy file only; refused on a machine with limited devices); that machine is then in the state of a node without the
   class in `signed_commands`: a compromised hub can type into its terminal agents. The window shows the state and never changes it."
 - T55: no change (A2 is not signed by any device key; C signs only grants within the 8-hour cap).
 - The signed-commands section gains one sentence for the CLI command and the state the window shows; `agora doctor` lists the machine
   as "typing: never asks" so the choice stays visible.
 
-**Cost.** C: window work only (t-3728). A2: one CLI command on the control socket, the node re-reading `signed_commands` when it
-changes (or a restart), a doctor line, the window's state row and its text, tests (the command toggles the class; refused with
+**Cost.** C: window work only (t-3728). A2: one CLI command that rewrites the policy file (not the control socket, t-3740), the
+node re-reading `signed_commands` when it changes (or a restart), a doctor line, the window's state row and its text, tests (the command toggles the class; refused with
 limited devices; a routed typing command passes after "free" and needs a grant after "ask"; nothing reaches it through the hub).
