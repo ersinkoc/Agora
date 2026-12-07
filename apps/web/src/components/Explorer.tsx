@@ -245,9 +245,10 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
       <FinishedMark agentId={a.id} compact />
       <StatusMark state={a.state} />
     </button>}
-    {/* Rename and Close agent: the target is this card's agent. Shown on hover or focus; always on a touch screen. Where they show only
+    {/* Rename and Close agent: the target is this card's agent. Shown on hover, while the card or they have keyboard focus (t-4157: Tab goes
+        card, Rename, ⋯) and while the ⋯ menu is open; always on a touch screen. Where they show only
         on hover or focus they take no room of the card (they lie over its end as a chip); on a touch screen they have room of their own. */}
-    {!isNaming(a.id, place) && <span data-agent-actions className="absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
+    {!isNaming(a.id, place) && <span data-agent-actions className="absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
       <button type="button" className="ide-iconbtn size-6" data-agent-rename={a.id} onClick={() => startNaming(a.id, place)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
       <CloseAgentMenu agent={a} where="row" />
     </span>}
