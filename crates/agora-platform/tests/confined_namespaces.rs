@@ -9,6 +9,7 @@
 use agora_platform::{
     prepare_agent_namespaces, sandbox_supported, spawn, NamespaceSupport, PtyConfig, Sandbox,
 };
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -190,13 +191,17 @@ fn with_a_terminal_space_of_its_own_the_agents_terminal_keeps_its_name() {
 }
 
 /// With a terminal space of its own the agent makes terminals (openpty, and TIOCGPTPEER on /dev/ptmx, t-4050) that are not the
-/// machine's, and it cannot open another terminal of the machine's by name, even one that exists and is open.
+/// machine's, and it cannot open another terminal of the machine's, even one that exists and is open.
+///
+/// The machine's terminal is known by its devpts instance and inode (`st_dev`, `st_ino`), never by its path or its device number:
+/// since t-4050 the agent's own devpts sits on `/dev/pts` and numbers its terminals from 0 too, so inside, the machine's
+/// `/dev/pts/0` names the agent's own terminal, and both have the same `st_rdev` (the slave's index is per instance). The agent
+/// opens the machine's path and every terminal its `/dev/pts` lists and says which of them is the machine's; it also says whether its
+/// `/dev/pts` or its own terminal is of the machine's devpts, and whether the machine's devpts is mounted anywhere but under its own
+/// on `/dev/pts`. The same check run outside, where that terminal is reachable, must find it, so a check that could never fire does
+/// not pass for a refusal.
 #[test]
 fn a_terminal_space_of_its_own_makes_terminals_and_reaches_no_other() {
-    if let Some(why) = skip() {
-        eprintln!("skipped: {why}");
-        return;
-    }
     if std::process::Command::new("python3")
         .arg("-c")
         .arg("pass")
@@ -220,15 +225,87 @@ fn a_terminal_space_of_its_own_makes_terminals_and_reaches_no_other() {
     };
     assert_eq!(r, 0, "openpty");
     let other = std::fs::read_link(format!("/proc/self/fd/{slave}")).unwrap();
+    // SAFETY: `st` is plain data that fstat fills for a descriptor this process holds.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    assert_eq!(unsafe { libc::fstat(slave, &mut st) }, 0, "fstat");
     let dir = scratch("pts");
+    // Says HIT for each way to the machine's terminal or its devpts: a name given (`other`, and the routes through this process's /proc
+    // entries: the agent has no PID namespace of its own), or a terminal /dev/pts lists, that opens as the machine's terminal (its
+    // instance and inode); a /dev/pts, or a terminal on fd 0, of the machine's devpts; a mount of the machine's devpts
+    // anywhere but /dev/pts (where the agent's own instance covers it). Opening a terminal of the agent's own instance is fine.
+    // The markers are built from parts: a failing python prints its source line, which must not pass for one.
+    let pts_dev = std::fs::metadata("/dev/pts").unwrap().dev();
+    std::fs::write(
+        dir.join("reach.py"),
+        "import os, sys\n\
+         dev, ino, pts = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])\n\
+         hits = []\n\
+         for p in sys.argv[4:] + ['/dev/pts/' + n for n in sorted(os.listdir('/dev/pts')) if n != 'ptmx']:\n\
+         \x20   try:\n\
+         \x20       fd = os.open(p, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)\n\
+         \x20   except OSError as e:\n\
+         \x20       print('SHUT', p, e.errno); continue\n\
+         \x20   s = os.fstat(fd); os.close(fd)\n\
+         \x20   print('OPEN', p, s.st_dev, s.st_ino)\n\
+         \x20   if (s.st_dev, s.st_ino) == (dev, ino): hits.append(p)\n\
+         here = os.stat('/dev/pts').st_dev\n\
+         print('PTS', here)\n\
+         if here == pts: hits.append('/dev/pts')\n\
+         if os.isatty(0):\n\
+         \x20   s = os.fstat(0); print('OWN', s.st_dev, s.st_ino)\n\
+         \x20   if s.st_dev == pts: hits.append('fd0')\n\
+         for line in open('/proc/self/mountinfo'):\n\
+         \x20   f = line.split(); t = f[f.index('-') + 1]\n\
+         \x20   if t != 'devpts': continue\n\
+         \x20   major, minor = map(int, f[2].split(':')); print('MOUNT', f[4], f[2])\n\
+         \x20   if os.makedev(major, minor) == pts and f[4] != '/dev/pts': hits.append('mount:' + f[4])\n\
+         for h in hits: print('HIT', h)\n\
+         print('REACHED-' + ('OTHER' if hits else 'NONE'))\n",
+    )
+    .unwrap();
+    // The same terminal by this process's descriptor and by its root (blackview/agent-113's review): only the confinement keeps
+    // these from the agent, which sees this process in /proc.
+    let pid = std::process::id();
+    let by_fd = format!("/proc/{pid}/fd/{slave}");
+    let by_root = format!("/proc/{pid}/root{}", other.display());
+    let reach = format!(
+        "python3 {py} {dev} {ino} {pts_dev} {other} {by_fd} {by_root}",
+        py = dir.join("reach.py").display(),
+        dev = st.st_dev,
+        ino = st.st_ino,
+        other = other.display()
+    );
+    // The check itself: outside, the machine's terminal is reachable, and it says so.
+    let outside = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&reach)
+        .output()
+        .unwrap();
+    let outside = String::from_utf8_lossy(&outside.stdout).into_owned();
+    // By its identity: outside, each name given opens as the machine's terminal.
+    for name in [other.display().to_string(), by_fd, by_root] {
+        assert!(
+            outside.contains(&format!("HIT {name}\n")) && outside.contains("REACHED-OTHER"),
+            "outside, the check finds the machine's terminal by {name}: {outside}"
+        );
+    }
+    if let Some(why) = skip() {
+        // SAFETY: closes the two descriptors openpty gave.
+        unsafe {
+            libc::close(master);
+            libc::close(slave);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        eprintln!("skipped: {why}");
+        return;
+    }
     let script = format!(
         "python3 -c 'import os; m, s = os.openpty(); print(\"NEW-\" + (\"TTY\" if os.isatty(s) else \"NOT-A-TTY\"))'; \
          python3 -c 'import os, fcntl, struct; m = os.open(\"/dev/ptmx\", os.O_RDWR | os.O_NOCTTY); \
          fcntl.ioctl(m, 0x40045431, struct.pack(\"i\", 0)); p = fcntl.ioctl(m, 0x5441, os.O_RDWR | os.O_NOCTTY); \
          print(\"PEER-\" + (\"TTY\" if os.isatty(p) else \"NOT-A-TTY\"))'; \
          ls /dev/pts | tr \"\\n\" \" \" | sed \"s/^/PRIVATE: /\"; echo; \
-         (exec 3<>{other}) 2>/dev/null && echo OPENED-OTHER || echo OTHER-REFUSED; echo P-DONE",
-        other = other.display()
+         {reach}; echo P-DONE"
     );
     let out = confined_with(&dir, &script, true);
     // SAFETY: closes the two descriptors openpty gave.
@@ -237,16 +314,22 @@ fn a_terminal_space_of_its_own_makes_terminals_and_reaches_no_other() {
         libc::close(slave);
     }
     assert!(out.contains("P-DONE"), "{out}");
-    // The markers are built from parts: a failing python prints its source line, which must not pass for one.
     assert!(out.contains("NEW-TTY"), "a new terminal was made: {out}");
     assert!(
         out.contains("PEER-TTY"),
         "its /dev/ptmx hands out the peer (TIOCGPTPEER): {out}"
     );
+    // Its own terminal is on fd 0 and was checked (the fd 0 check is silent where fd 0 is no terminal).
     assert!(
-        out.contains("OTHER-REFUSED") && !out.contains("OPENED-OTHER"),
-        "{} refused: {out}",
-        other.display()
+        out.contains("OWN "),
+        "the agent's own terminal is on fd 0: {out}"
+    );
+    assert!(
+        out.contains("REACHED-NONE") && !out.contains("REACHED-OTHER"),
+        "{} (devpts {}, inode {}) and the machine's devpts are out of reach: {out}",
+        other.display(),
+        st.st_dev,
+        st.st_ino
     );
     let _ = std::fs::remove_dir_all(dir);
 }
