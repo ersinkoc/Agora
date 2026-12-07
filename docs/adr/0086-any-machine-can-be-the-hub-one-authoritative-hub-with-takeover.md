@@ -545,7 +545,10 @@ built.
     - `takeover_members`: the hub-capable machines other than the hub, in the owner's order, each marked as candidate or voter only;
     - `auto_takeover_until_ms`: when the permission ends; answer 6's switch, and ADR section 4's "expires";
     - `takeover_signature`: the same owner device's second signature, over `agora-hub-record-takeover-v1`, which covers the record's
-      own signed bytes, the list and the end.
+      own signed bytes, the hub's machine, the list and the end;
+    - `takeover_hub_node_id`: the hub's own machine, which is never a member (added 2026-12-07 after agora-ac's re-read: the v1
+      record names no hub machine, so a voter could not check that rule otherwise). The record hash a vote names is the hash of the
+      takeover signed bytes.
   - The record's first signature stays over `agora-hub-record-v1`, unchanged. A machine of an older build follows the record as
     before, and knows nothing of automatic takeover.
   - A record whose takeover part is missing, does not verify, or has ended means automatic takeover is off, on every machine. So
@@ -571,7 +574,8 @@ built.
   - It waits 30 s more for each candidate before it in the list. So the first reachable one asks first, and "the owner's list" is the
     order. ADR section 4's tie-break by replicated position is not needed, since the list has no ties.
   - It then sends a vote request to each member's addresses (its node's link host and the LAN, as `AGORA-FIND1` finds them) and counts
-    the answers. Its own vote counts once.
+    the answers. Its own vote counts once. The request is signed with its node certificate's key (2026-12-07), so no other group
+    member can spend the voters' one vote of an epoch in its name.
   - With a majority, it runs the manual takeover of `--from-standby` unattended:
     - the same refusals and the probe of the old hub (an answering old hub refuses);
     - a record of epoch n+1 signed by its owner key;

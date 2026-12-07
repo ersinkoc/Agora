@@ -19,10 +19,11 @@ Decided 2026-12-06 (to agent-191, the maintainer: "hepsine evet"): every recomme
   `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG`) are not set in the repository yet (checked
   2026-12-06); that stays with M2.12. **Waits:** the maintainer's explicit OK of
   [its schema supplement](../reviews/2026-12-06-auto-takeover-schema-supplement.md) (sha256
-  915a6e3be0747bcf5c8ad5a625a5171b05075c978d31a8d64f41418691078687; its numbers re-checked free on main at 81efd2538): `HubRecord`
-  takeover_members 12, auto_takeover_until_ms 13, takeover_signature 14; the new messages `TakeoverMember`, `TakeoverVoteRequest` and
-  `TakeoverVote`; the error code `hub.lease_lapsed`; and the capability `hub.auto_takeover.v1`. Recommendation: yes. The `.proto` step
-  is built only after the real manual takeover and back (answer 1), and in a free schema slot.
+  60ad11e5c7428a92e89eac39da5433d71ae61e7688b555198f8c93887f7478c9, revised 2026-12-07 after agora-ac's re-read and OK'd by it; its
+  numbers re-checked free on main at 2342cd66c): `HubRecord` takeover_members 12, auto_takeover_until_ms 13, takeover_signature 14,
+  takeover_hub_node_id 15; the new messages `TakeoverMember`, `TakeoverVoteRequest` (signed by the candidate) and `TakeoverVote`; the
+  error code `hub.lease_lapsed`; and the capability `hub.auto_takeover.v1`. Recommendation: yes. The `.proto` step is built only after
+  the real manual takeover and back (answer 1), and in a free schema slot.
 - [ADR-0161](../adr/0161-an-agent-says-in-one-line-what-it-is-doing.md), option (a): the node keeps one line per agent from its
   structured stream and sends it on change, at most every 2 s, as an additive event and snapshot field, with its schema.
 - ADR-0117 decision 6 (signed detection-rule updates), option A: the rule list follows ADR-0142 Amendment B (sshsig with the release
