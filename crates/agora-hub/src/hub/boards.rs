@@ -512,6 +512,7 @@ impl Hub {
             ),
             events: Vec::new(),
             handoff: None,
+            give: None,
             fanout: None,
             notices: Vec::new(),
         };
@@ -525,6 +526,7 @@ impl Hub {
                 ),
                 events: Vec::new(),
                 handoff: None,
+                give: None,
                 fanout: None,
                 notices: Vec::new(),
             };
@@ -577,6 +579,12 @@ impl Hub {
         // ADR-0156 slice 3 (t-3205 S8): the holder's checkpoint, kept by the hub as its own event (the board record is not rewritten).
         if call.tool == super::task_checkpoint::TOOL {
             let mut answer = self.checkpoint_call(&mut g, node, call, project, now_ms);
+            answer.notices.extend(notices);
+            return answer;
+        }
+        // ADR-0155 slice 2 (t-2128 S7c): a leader's give, decided here and carried outside the lock (`server::node_calls`).
+        if call.tool == super::task_give::TOOL {
+            let mut answer = self.give_call(&g, node, call, project, now_ms);
             answer.notices.extend(notices);
             return answer;
         }

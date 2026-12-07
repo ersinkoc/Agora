@@ -114,6 +114,15 @@ grant ended at that version). For a one-machine project, the node is the writer 
     The hub agrees on `team.leader_give.target.v1` in this step (S8 leaves it offered, not agreed), and a node lists `task_give` on a
     shared project only where the hub agreed on it. A gated machine's `approval.grant_required` reaches the leader as a refusal it can
     name, and the window asks the person for a typing grant for that machine or project (agent-191's decision, 2026-12-07).
+  - **S7c, built** (agent-193, 2026-12-07): `hub/task_give.rs` decides under the lock (condition B, the target on a machine that agreed
+    on `team.leader_give.target.v1`, an open task, the hub's rates last) and `server::node_calls::carry_leader_give` sends the
+    `TaskDispatch` with `leader_give` outside it, the target machine's answer the leader's tool result; the leader's node lists and
+    forwards `task_give` on a shared project from the statement it kept (`mesh_server::replies::shared_give_reply`); `agent` may name
+    `machine/agent_id`. No `dispatch_ref` yet (follow-up). Protocol spec: "A leader's give on a shared board".
+  - **S9, built with S7c** (2026-12-07): `crates/agora/tests/hub_dial.rs`
+    `a_leader_on_one_machine_gives_a_shared_task_to_an_agent_on_another_through_the_hub`: a real hub and two real nodes; the owner's
+    device registered on the hub and trusted on both; the leader named and granted through the window's commands; the target machine's
+    policy `other_machines`; the give lands as the desk agent's claim on the hub's board. Manual: `mesh.md`, `team.md`.
   - **The ADR-0041 gate stays in front** (agora-ac's F1 on S8, agent-191's decision, 2026-12-07): on a machine whose signed_commands
     gates typing, a carried give also needs a live person grant covering the target; the owner's team grant does not stand in for it.
   - **S8 first** (agent-193's finding, 2026-12-07): a node of 0.3.57 offers `team.leader_give.v1` but reads no `leader_give`, so it would

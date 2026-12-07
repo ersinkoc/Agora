@@ -67,6 +67,9 @@ agora team grant github.com/acme/shop#9f1c2d end
   `--actions` chooses what it may do; `--include-skip-permissions` also lets it give to agents that act without asking.
 - It is signed with this machine's terminal key, which must be one of your own devices on the leader's machine; that machine checks it,
   and its own `team.leader_give` policy says whether it takes a leader's gives at all.
+- On a project shared across machines the hub keeps the grant and states it to every machine with the project, and each checks it
+  with the owner's devices it trusts. The leader can then give to an agent of another machine (`machine/agent_id`) when that machine's
+  policy is `team.leader_give = other_machines`.
 - A new leader, a restart of the leader, or `end` ends it. Give it again after a leader restarts.
 - In the window, the Team tab's **Allow the leader…** offers the same choices. **Move a task when an agent's plan runs out**
   (`move_on_quota`) appears only where the machine that keeps the team acts on it, and is never chosen by default (ADR-0156).

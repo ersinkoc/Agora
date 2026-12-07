@@ -60,6 +60,7 @@ impl MeshServer {
                 hub: AtomicBool::new(false),
                 quota: AtomicBool::new(false),
                 checkpoint: AtomicBool::new(false),
+                give: AtomicBool::new(false),
             }),
             shares: Arc::new(Shares::default()),
             renewals,
@@ -69,7 +70,7 @@ impl MeshServer {
             local_board_records: AtomicBool::new(false),
             team_writer: Arc::new(AtomicBool::new(local_board::TEAM_WRITER)),
             hub_teams: Arc::new(AtomicBool::new(false)),
-            hub_statements: std::sync::OnceLock::new(),
+            hub_statements: Arc::new(std::sync::OnceLock::new()),
             local_board_at: Mutex::new(None),
             local_board_events: Mutex::new(None),
             dir: dir.to_path_buf(),
@@ -516,6 +517,12 @@ impl MeshServer {
                 .any(|c| c == agora_protocol::handshake::BOARD_TAKE_NEXT_V1),
             Ordering::Release,
         );
+        self.fleet.give.store(
+            capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1),
+            Ordering::Release,
+        );
         self.team_hub.store(
             if capabilities
                 .iter()
@@ -551,6 +558,7 @@ impl MeshServer {
         self.fleet.hub.store(false, Ordering::Release);
         self.fleet.quota.store(false, Ordering::Release);
         self.fleet.checkpoint.store(false, Ordering::Release);
+        self.fleet.give.store(false, Ordering::Release);
     }
 
     /// ADR-0156 slice 2 (t-2155): whether this node offers its agents the plan-limit tools at all: only while its messages may cross
@@ -2091,6 +2099,7 @@ impl MeshServer {
             let suggest_slot = Arc::clone(&self.preview_suggest);
             let identities_slot = Arc::clone(&self.identities);
             let gives_slot = Arc::clone(&self.leader_gives);
+            let statements_slot = Arc::clone(&self.hub_statements);
             let team_writer = Arc::clone(&self.team_writer);
             let (mesh, stop, agent, remote, allowed, shares, helpers, fleet, renewals) = (
                 Arc::clone(&self.mesh),
@@ -2167,6 +2176,7 @@ impl MeshServer {
                                     .unwrap_or_else(|e| e.into_inner())
                                     .clone();
                                 let team_writer = Arc::clone(&team_writer);
+                                let hub_statements = statements_slot.get().cloned();
                                 let leader_gives = gives_slot
                                     .lock()
                                     .unwrap_or_else(|e| e.into_inner())
@@ -2196,6 +2206,7 @@ impl MeshServer {
                                                 team_writer: &team_writer,
                                                 identities,
                                                 leader_gives,
+                                                hub_statements,
                                             },
                                             &stop,
                                         )

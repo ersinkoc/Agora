@@ -164,6 +164,8 @@ pub(super) struct Links<'a> {
     pub(super) identities: Option<Arc<dyn AgentIdentities>>,
     /// ADR-0155 slice 2: who carries out a leader's `task_give`.
     pub(super) leader_gives: Option<Arc<dyn LeaderGives>>,
+    /// t-2128 S7c: the hub's team statements this node kept, for a shared project's `task_give`.
+    pub(super) hub_statements: Option<Arc<super::hub_team::HubTeams>>,
 }
 
 impl Links<'_> {
@@ -704,9 +706,48 @@ pub(super) fn route(
                     })
             })
         });
+    // t-2128 S7c: on a shared project, `task_give` for the leader the hub's statement this node kept names, while it carries `give`, and
+    // only while the hub agreed on carrying gives (`team.leader_give.target.v1`). Listed while the grant has not expired by this
+    // machine's clock and this machine's policy lets its leaders give (`team.leader_give` not `off`); a call under an expired grant is
+    // answered `team.grant_expired` here, and one this machine's policy refuses `team.grant_refused` `reason` `policy`.
+    let shared_give = (hub_team && links.fleet.give.load(Ordering::Acquire))
+        .then(|| {
+            let (me, p, statements) = (
+                identity.as_ref()?,
+                project.as_deref().filter(|p| shared(p))?,
+                links.hub_statements.as_ref()?,
+            );
+            let (_, grant) = statements.grant_in_force(p)?;
+            (grant.leader == *me && grant.actions.contains(&agora_core::team::GrantAction::Give))
+                .then_some((p.to_owned(), grant))
+        })
+        .flatten();
     // Kept for `task_transfer`'s listing below.
     s.conn.set_team(team, identity.clone());
-    s.conn.set_leader_give(leader_give);
+    let gives_from_here = links
+        .leader_gives
+        .as_ref()
+        .is_some_and(|g| g.gives_from_here());
+    s.conn.set_leader_give(
+        leader_give
+            || (gives_from_here
+                && shared_give
+                    .as_ref()
+                    .is_some_and(|(_, g)| now_ms() < g.expires_at_ms)),
+    );
+    if let Some((p, grant)) = &shared_give {
+        if let Some(msg) = shared_give_reply(
+            &s.conn,
+            text,
+            remote,
+            links.take_next,
+            p,
+            grant,
+            gives_from_here,
+        ) {
+            return Step::Reply(msg);
+        }
+    }
     if let Some(msg) = leader_give_reply(
         &s.conn,
         text,

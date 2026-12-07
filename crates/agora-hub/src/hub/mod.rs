@@ -33,6 +33,7 @@ mod project_quota;
 mod quota_view;
 mod stream;
 mod task_checkpoint;
+mod task_give;
 mod task_history;
 pub(crate) mod task_transfer;
 mod tasks;
@@ -312,6 +313,8 @@ pub struct Hub {
     dispatches: crate::dispatch::DispatchRates,
     /// ADR-0130 Amendment B: the references of routed dispatches waiting for their claim and answer (memory only).
     dispatch_refs: Arc<crate::dispatch_ref::DispatchRefs>,
+    /// ADR-0155 slice 2 (t-2128 S7c): the leaders' gives on shared projects counted against the writer's rates (memory only).
+    leader_gives: Mutex<task_give::GiveRates>,
     /// ADR-0130 Amendment B: a counter per person, raised when their own notices change; each of their windows compares it with the one
     /// it last saw and tells its window to read them again (`PersonalNoticesChanged`, never in the log).
     personal_hints: Mutex<std::collections::HashMap<String, u64>>,
@@ -568,6 +571,7 @@ impl Hub {
             metrics_on: std::sync::atomic::AtomicBool::new(false),
             dispatches: crate::dispatch::DispatchRates::default(),
             dispatch_refs: Arc::default(),
+            leader_gives: Mutex::default(),
             personal_hints: Mutex::new(std::collections::HashMap::new()),
             starters: Mutex::new(std::collections::VecDeque::new()),
             settings_writes: crate::dispatch::WriteRates::new(

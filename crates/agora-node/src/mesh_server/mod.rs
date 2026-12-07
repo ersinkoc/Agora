@@ -44,6 +44,9 @@ pub(crate) use server::BoundTransfer;
 
 /// How long an agent's board call waits for the hub before it is treated as unreachable.
 const BOARD_WAIT: Duration = Duration::from_secs(10);
+/// t-2128 S7c: how long a leader's `task_give` on a shared project waits: past the hub's own wait for the target's machine (30 s) and
+/// the uplink's for any request (`uplink_client::POST_DEADLINE`, 40 s), so the leader reads the hub's answer whenever one comes.
+const GIVE_WAIT: Duration = Duration::from_secs(45);
 /// How long "this project is not shared" is believed before the hub is asked again.
 const LOCAL_FOR: Duration = Duration::from_secs(10);
 
@@ -208,6 +211,19 @@ pub trait RemoteLink: Send + Sync {
     /// ADR-0156 slice 3 (t-3205 S8): the holder's `task_checkpoint` on a shared project's board, stamped with the calling run `run`.
     /// `done` is called once. Must not block.
     fn checkpoint(
+        &self,
+        _from_agent: &str,
+        _project: &str,
+        _arguments_json: &str,
+        _run: [u8; 16],
+        done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+    ) {
+        done(Err(BoardError::Link("node.offline")));
+    }
+
+    /// ADR-0155 slice 2 (t-2128 S7c): the leader's `task_give` on a shared project's board, stamped with the calling run `run`. `done`
+    /// is called once, with the target machine's answer as the hub relays it. Must not block.
+    fn give(
         &self,
         _from_agent: &str,
         _project: &str,
@@ -769,6 +785,12 @@ pub trait LeaderGives: Send + Sync {
         )
     }
 
+    /// t-2128 S7c: whether this machine's policy lets a leader that runs here give at all (its `team.leader_give` is not `off`): a shared
+    /// project's `task_give` goes through the hub, never through [`Self::give`], and is offered only when this says yes. No by default.
+    fn gives_from_here(&self) -> bool {
+        false
+    }
+
     /// ADR-0155 slice 2 (t-2128 S8): a leader's give on a shared project as the hub carried it (`TaskDispatch.leader_give`): this
     /// machine's policy and rates, then the control layer's checks of the grant. A carrier that takes none answers
     /// `protocol.capability_missing` `team.leader_give.target.v1`.
@@ -1025,6 +1047,10 @@ struct Fleet {
     /// ADR-0156 slice 3 (t-3205 S8): the hub agreed on `task.checkpoint.shared.v1` in its last `Welcome`: its board takes the holder's
     /// `task_checkpoint` on a shared project, so the node lists it there and forwards it, stamped with the calling run.
     checkpoint: AtomicBool,
+    /// ADR-0155 slice 2 (t-2128 S7c): the hub agreed on `team.leader_give.target.v1` in its last `Welcome`: its board takes the leader's
+    /// `task_give` on a shared project and carries it only to machines that check it, so the node lists it there for the leader the
+    /// statement it kept names, and forwards it stamped with the calling run.
+    give: AtomicBool,
 }
 
 impl Fleet {
@@ -1156,7 +1182,8 @@ pub struct MeshServer {
     hub_teams: Arc<AtomicBool>,
     /// ADR-0155 slice 2 (t-2128 S7b): the hub's team statements of shared projects as this node keeps them, set once at startup and
     /// taken only on the hub link. Unset: a statement is a missing capability.
-    hub_statements: std::sync::OnceLock<Arc<hub_team::HubTeams>>,
+    /// Shared with the agents' connections, which list a shared project's `task_give` from it (S7c).
+    hub_statements: Arc<std::sync::OnceLock<Arc<hub_team::HubTeams>>>,
     /// Where the local board lives and whose it is, from startup: a team adoption starts the board there if the node has none (ADR-0155).
     local_board_at: Mutex<Option<(PathBuf, String)>>,
     /// Serializes live deltas and restatements. The timestamp is the next full retry after a log error.

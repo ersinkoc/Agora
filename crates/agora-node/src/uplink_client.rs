@@ -696,6 +696,32 @@ impl crate::mesh_server::RemoteLink for MeshOut {
         );
     }
 
+    fn give(
+        &self,
+        from_agent: &str,
+        project: &str,
+        arguments_json: &str,
+        run: [u8; 16],
+        done: Box<
+            dyn FnOnce(Result<crate::mesh_server::BoardReply, crate::mesh_server::BoardError>)
+                + Send,
+        >,
+    ) {
+        // ADR-0155 slice 2 (t-2128 S7c): the calling run goes with the leader's give, and the hub takes it only from the grant's bound run
+        // live on this machine, as S8a's checkpoint (`BoardCall.from_run_id`).
+        self.board_request(
+            agora_protocol::v1::BoardCall {
+                project_id: project.to_string(),
+                from_agent: from_agent.to_string(),
+                tool: agora_mesh::mcp::TASK_GIVE_TOOL.to_string(),
+                arguments_json: arguments_json.to_string(),
+                from_run_id: run.to_vec(),
+                ..Default::default()
+            },
+            done,
+        );
+    }
+
     fn claim_dispatched(
         &self,
         from_agent: &str,

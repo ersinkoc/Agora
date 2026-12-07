@@ -636,8 +636,10 @@ pub(super) fn board_for_node(
 ) {
     use crate::board::Verdict;
     use std::sync::atomic::Ordering;
-    // A handoff waits for the receiving node, so it counts against the same cap as a mesh post.
-    if call.tool == "handoff" && open.load(Ordering::Relaxed) >= MAX_NODE_POSTS {
+    // A handoff (and a leader's give, t-2128 S7c) waits for the receiving node, so it counts against the same cap as a mesh post.
+    if (call.tool == "handoff" || call.tool == agora_mesh::mcp::TASK_GIVE_TOOL)
+        && open.load(Ordering::Relaxed) >= MAX_NODE_POSTS
+    {
         let e = Error::new(ErrorCode::NodeResourceLimit)
             .with("resource", "requests")
             .with("limit", MAX_NODE_POSTS as i64);
@@ -693,6 +695,10 @@ pub(super) fn board_for_node(
             let _ = hub.router().send(&to_node, post);
         }
         let _ = answers.send(ok(true, result, is_error));
+        return;
+    }
+    if let Some(give) = a.give {
+        carry_leader_give(hub, rid, give, open, answers);
         return;
     }
     let Some(handoff) = a.handoff else {
@@ -761,6 +767,104 @@ pub(super) fn board_for_node(
         };
         let _ = answers.send(resp);
     });
+}
+
+/// ADR-0155 slice 2 (t-2128 S7c): the leader's give the board decided on goes to the target's machine as a `TaskDispatch` with
+/// `leader_give`, outside the hub's lock; that machine's answer becomes the leader's tool result: what a give on the leader's own
+/// machine answers when it is done, its refusal as the tool's error (`approval.grant_required` from a machine that gates typing, or the
+/// machine's own checks), and `node.offline` when it does not answer in time (the give may still have been made there).
+fn carry_leader_give(
+    hub: &Arc<Hub>,
+    rid: &str,
+    give: crate::board::LeaderGive,
+    open: &Arc<std::sync::atomic::AtomicUsize>,
+    answers: tokio::sync::mpsc::UnboundedSender<v1::CommandResponse>,
+) {
+    use std::sync::atomic::Ordering;
+    let rid = rid.to_string();
+    let tool = move |result: serde_json::Value, is_error: bool| {
+        let (result_json, is_error) = bounded_board_result(result.to_string(), is_error);
+        v1::CommandResponse {
+            request_id: rid.clone(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::BoardResult(v1::BoardResult {
+                    shared: true,
+                    result_json,
+                    is_error,
+                })),
+            })),
+        }
+    };
+    let (task, agent) = (
+        give.dispatch.task_id.clone(),
+        crate::projection::qualified(&give.to_node, &give.dispatch.agent_id),
+    );
+    let request = v1::CommandRequest {
+        request_id: String::new(),
+        idempotency_key: String::new(),
+        target_node: give.to_node.clone(),
+        command: Some(command_request::Command::TaskDispatch(give.dispatch)),
+    };
+    let reply = match hub.router().send(&give.to_node, request) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = answers.send(tool(agora_mesh::mcp::protocol_error_result(&e), true));
+            return;
+        }
+    };
+    open.fetch_add(1, Ordering::Relaxed);
+    let (open, node) = (Arc::clone(open), give.to_node);
+    tokio::spawn(async move {
+        let answered = tokio::time::timeout(COMMAND_DEADLINE, reply).await;
+        open.fetch_sub(1, Ordering::Relaxed);
+        let resp = match answered {
+            Ok(Ok(v1::CommandResponse {
+                result: Some(command_response::Result::Ok(done)),
+                ..
+            })) => {
+                let r = match done.result {
+                    Some(v1::command_ok::Result::TaskDispatch(r)) => r,
+                    _ => v1::TaskDispatchResult::default(),
+                };
+                tool(
+                    agora_mesh::mcp::ok_tool_result(&serde_json::json!({
+                        "task_id": task,
+                        "agent": agent,
+                        "queued": r.queued,
+                        "queue_len": r.queue_len,
+                    })),
+                    false,
+                )
+            }
+            Ok(Ok(v1::CommandResponse {
+                result: Some(command_response::Result::Err(info)),
+                ..
+            })) => tool(
+                agora_mesh::mcp::protocol_error_result(&error_of(&info)),
+                true,
+            ),
+            _ => tool(
+                agora_mesh::mcp::protocol_error_result(
+                    &Error::new(ErrorCode::NodeOffline).with("node_id", node.as_str()),
+                ),
+                true,
+            ),
+        };
+        let _ = answers.send(resp);
+    });
+}
+
+/// A machine's error as the hub relays it: its code and parameters, unchanged.
+fn error_of(info: &v1::ErrorInfo) -> Error {
+    use v1::param_value::Value;
+    info.params.iter().fold(
+        Error::new(ErrorCode::parse(&info.code)),
+        |e, (k, v)| match &v.value {
+            Some(Value::Str(s)) => e.with(k, s.as_str()),
+            Some(Value::Int(i)) => e.with(k, *i),
+            None => e,
+        },
+    )
 }
 
 /// The largest board tool result the hub sends a node (well inside one frame, `DEFAULT_MAX_PAYLOAD`, with room for the envelope).
@@ -842,4 +946,141 @@ pub(super) fn agent_effort(a: &crate::projection::AgentView) -> String {
         .filter(|e| !e.is_empty())
         .unwrap_or_else(|| launch_setting(a, "effort"))
         .to_string()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod give_tests {
+    use super::*;
+    use crate::router::ToNode;
+    use crate::store::SqliteStore;
+
+    fn give() -> crate::board::LeaderGive {
+        crate::board::LeaderGive {
+            to_node: "n1".into(),
+            dispatch: v1::TaskDispatch {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                agent_id: "b".into(),
+                leader_give: Some(Box::new(v1::TeamLeaderGive {
+                    team_version: 2,
+                    from_run_id: vec![2; 16],
+                    grant: Some(v1::TeamGrant::default()),
+                })),
+                ..Default::default()
+            },
+        }
+    }
+
+    /// The leader's tool result the hub answered: (is_error, the value inside).
+    fn result(resp: v1::CommandResponse) -> (bool, serde_json::Value) {
+        assert_eq!(resp.request_id, "r-1");
+        match resp.result {
+            Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::BoardResult(b)),
+            })) => {
+                assert!(b.shared);
+                let tool: serde_json::Value = serde_json::from_str(&b.result_json).unwrap();
+                let text = tool["content"][0]["text"].as_str().unwrap();
+                (b.is_error, serde_json::from_str(text).unwrap())
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// t-2128 S7c: the give goes to the target's machine as the `TaskDispatch` the board decided on, and that machine's answer becomes
+    /// the leader's tool result: its done answer, its refusal with code and parameters unchanged (a code this hub does not know too), and
+    /// `node.offline` when no answer comes; a machine the hub cannot reach is the tool's error at once. The open count goes back to 0.
+    #[tokio::test]
+    async fn a_carried_give_answers_with_what_the_target_machine_said() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        // A machine that takes dispatches (the router sends `TaskDispatch` to no other).
+        let (_link, mut to_n1) = hub
+            .router()
+            .register_with_capabilities("n1", vec!["task.dispatch".into()]);
+        let within = std::time::Duration::from_secs(5);
+        let open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cases: Vec<(Option<command_response::Result>, bool, serde_json::Value)> = vec![
+            (
+                Some(command_response::Result::Ok(v1::CommandOk {
+                    result: Some(v1::command_ok::Result::TaskDispatch(
+                        v1::TaskDispatchResult {
+                            queued: true,
+                            queue_len: 1,
+                            prompt_sha256: String::new(),
+                        },
+                    )),
+                })),
+                false,
+                serde_json::json!({"task_id": "t-1", "agent": "n1/b", "queued": true, "queue_len": 1}),
+            ),
+            (
+                Some(command_response::Result::Err(
+                    Error::new(ErrorCode::ApprovalGrantRequired)
+                        .with("command", "task.dispatch")
+                        .to_info(),
+                )),
+                true,
+                serde_json::json!({"error": {"code": "approval.grant_required", "params": {"command": "task.dispatch"}}}),
+            ),
+            (
+                Some(command_response::Result::Err(v1::ErrorInfo {
+                    code: "team.some_later_code".into(),
+                    params: Default::default(),
+                })),
+                true,
+                serde_json::json!({"error": {"code": "team.some_later_code", "params": {}}}),
+            ),
+            (
+                None,
+                true,
+                serde_json::json!({"error": {"code": "node.offline", "params": {"node_id": "n1"}}}),
+            ),
+        ];
+        for (reply, is_error, expected) in cases {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            carry_leader_give(&hub, "r-1", give(), &open, tx);
+            let Some(ToNode::Command {
+                request,
+                reply: back,
+                ..
+            }) = tokio::time::timeout(within, to_n1.recv())
+                .await
+                .expect("sent")
+            else {
+                panic!("nothing sent")
+            };
+            match &request.command {
+                Some(command_request::Command::TaskDispatch(d)) => assert_eq!(*d, give().dispatch),
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(open.load(std::sync::atomic::Ordering::Relaxed), 1);
+            match reply {
+                Some(r) => {
+                    let _ = back.send(v1::CommandResponse {
+                        request_id: request.request_id.clone(),
+                        result: Some(r),
+                    });
+                }
+                None => drop(back), // the machine went away without an answer
+            }
+            let answer = tokio::time::timeout(within, rx.recv())
+                .await
+                .expect("answered");
+            assert_eq!(result(answer.unwrap()), (is_error, expected));
+            assert_eq!(open.load(std::sync::atomic::Ordering::Relaxed), 0);
+        }
+        // A machine the hub has no link to: the tool's error at once, nothing counted.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut to_n9 = give();
+        to_n9.to_node = "n9".into();
+        carry_leader_give(&hub, "r-1", to_n9, &open, tx);
+        let answer = tokio::time::timeout(within, rx.recv())
+            .await
+            .expect("answered");
+        let (is_error, value) = result(answer.unwrap());
+        assert!(is_error, "{value}");
+        assert!(value["error"]["code"].is_string());
+        assert_eq!(open.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
 }

@@ -22,6 +22,7 @@ impl Hub {
             ),
             events: Vec::new(),
             handoff: None,
+            give: None,
             fanout: None,
             notices: Vec::new(),
         };

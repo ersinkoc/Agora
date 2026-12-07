@@ -42,6 +42,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   it is read for `task_take_next` only ("ignored for every other tool"), but `task_claim` (ADR-0130 Amendment B), `task_checkpoint`
   (ADR-0156 slice 3 S8a) and, from t-2128 S7c, `task_give` read it too, each as the calling run its node stamps. Reword the comment in the
   next schema step (a comment-only change still needs the maintainer's schema OK).
+- **A leader's give on a shared board records no provenance** (t-2128 S7c, 2026-12-07): the hub carries it without a `dispatch_ref`,
+  so the claim is a legacy dispatch's: no verified provenance, and no acceptance notice to anyone when the work is accepted (a leader is
+  not a person, and the notice reads a person's id). Decide whom the notice goes to (the owner who granted, or nobody), then mint a
+  reference bound to the grant version as `issue_transfer` binds a transfer, re-checked at the claim.
 - **The window does not say a node's project is missing** (t-3228 follow-up, mac, 2026-12-06): a node whose `--project` /
   `node_projects` folder is not a checkout it can open (moved, deleted, its `.git` gone, no commit yet) now starts without it, refuses
   agents there (`project.not_found`), and says so in its log, at `agora node run` and in `agora doctor` (`node-project-missing`). The

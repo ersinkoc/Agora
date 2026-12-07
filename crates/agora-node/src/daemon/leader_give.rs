@@ -117,6 +117,10 @@ impl LeaderGives for ControlGives {
         crate::control::leader_task_transfer(&ctx, t)
     }
 
+    fn gives_from_here(&self) -> bool {
+        policy_refusal(self.policy).is_none()
+    }
+
     /// t-2128 S8: a leader's give on a shared project as the hub carried it. The policy by where the leader runs (from the give's own
     /// grant; the control layer then holds it to the grant this node kept), then the control layer's checks
     /// ([`crate::control::hub_leader_dispatch`]), which ask the rates last, with the leader named by its machine.

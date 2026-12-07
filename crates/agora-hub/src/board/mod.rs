@@ -77,8 +77,18 @@ pub struct Answer {
     /// Audit events the call produced, to be published as hub events.
     pub events: Vec<Body>,
     pub handoff: Option<Handoff>,
+    /// ADR-0155 slice 2 (t-2128 S7c): a leader's give the hub decided to carry, sent outside the lock to the target's machine, whose
+    /// answer becomes the tool's.
+    pub give: Option<LeaderGive>,
     /// Board notices for agents to send with the answer (ADR-0115: the owners of tasks a merge of older boards gave new ids, #1150).
     pub notices: Vec<Notice>,
+}
+
+/// ADR-0155 slice 2 (t-2128 S7c): a leader's give the hub decided to carry: the dispatch, with `leader_give`, for the target's machine.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeaderGive {
+    pub to_node: String,
+    pub dispatch: agora_protocol::v1::TaskDispatch,
 }
 
 pub(crate) fn answer(verdict: Verdict) -> Answer {
@@ -86,6 +96,7 @@ pub(crate) fn answer(verdict: Verdict) -> Answer {
         verdict,
         events: Vec::new(),
         handoff: None,
+        give: None,
         fanout: None,
         notices: Vec::new(),
     }
@@ -1949,6 +1960,7 @@ impl Boards {
             verdict: Verdict::Done { result, is_error },
             events,
             handoff,
+            give: None,
             fanout: None,
             notices: Vec::new(),
         }

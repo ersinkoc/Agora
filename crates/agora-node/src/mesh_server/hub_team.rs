@@ -682,4 +682,208 @@ mod tests {
         mesh.take_team_statement(&statement(5, None)).unwrap();
         assert_eq!(*ended.0.lock().unwrap(), vec![("p".to_string(), 3)]);
     }
+
+    /// t-2128 S7c: on a shared project the leader the kept statement names is listed `task_give` once the hub agreed on carrying gives
+    /// (`team.leader_give.target.v1`), and only then; its call goes to the hub's board stamped with the calling run (another machine's
+    /// agent named as `machine/agent`), and the hub's answer is the tool's. A run other than the grant's bound run is refused here,
+    /// before the hub is asked; a hub that left lists it no more.
+    #[test]
+    fn a_shared_projects_leader_gives_through_the_hub_from_its_bound_run() {
+        use crate::mesh_server::{BoardError, BoardReply, RemoteLink, TakeNextGate};
+        use agora_core::AgentId;
+        use agora_mesh::broker::AgentInfo;
+        use serde_json::{json, Value};
+        use std::io::{BufRead, BufReader};
+        struct Run(Mutex<[u8; 16]>);
+        impl TakeNextGate for Run {
+            fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+                Ok(*self.0.lock().unwrap())
+            }
+            fn reporting_run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+                Ok(*self.0.lock().unwrap())
+            }
+        }
+        struct Ledger;
+        impl crate::mesh_server::AgentIdentities for Ledger {
+            fn identity(&self, agent: &AgentId) -> Option<agora_core::team::AgentIdentity> {
+                Some(agora_core::team::AgentIdentity {
+                    node: agora_core::NodeId::new("n2"),
+                    agent: agent.clone(),
+                    first_run: agora_core::RunId::new([1; 16]),
+                })
+            }
+        }
+        /// This machine's policy: whether its leaders may give at all.
+        struct Policy(std::sync::atomic::AtomicBool);
+        impl crate::mesh_server::LeaderGives for Policy {
+            fn give(
+                &self,
+                _: &crate::mesh_server::LeaderGive<'_>,
+            ) -> Result<serde_json::Value, Error> {
+                Err(Error::new(ErrorCode::Internal))
+            }
+            fn gives_from_here(&self) -> bool {
+                self.0.load(std::sync::atomic::Ordering::SeqCst)
+            }
+        }
+        type Forwarded = (String, String, Value, [u8; 16]);
+        #[derive(Default)]
+        struct Hub(Mutex<Vec<Forwarded>>);
+        impl RemoteLink for Hub {
+            fn post(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: &[String],
+                done: Box<dyn FnOnce(Result<(), String>) + Send>,
+            ) {
+                done(Err("node.offline".into()));
+            }
+            fn board(
+                &self,
+                _: &str,
+                project: &str,
+                _: &str,
+                _: &str,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+            ) {
+                let answer =
+                    json!({"project": project, "team_version": 3, "you": {"role": "leader"}});
+                done(Ok(BoardReply {
+                    shared: true,
+                    result_json: agora_mesh::mcp::ok_tool_result(&answer).to_string(),
+                }));
+            }
+            fn give(
+                &self,
+                from: &str,
+                project: &str,
+                arguments: &str,
+                run: [u8; 16],
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+            ) {
+                let args: Value = serde_json::from_str(arguments).unwrap();
+                let answer = json!({"task_id": args["task_id"], "agent": args["agent"], "queued": false, "queue_len": 0});
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((from.to_owned(), project.to_owned(), args, run));
+                done(Ok(BoardReply {
+                    shared: true,
+                    result_json: agora_mesh::mcp::ok_tool_result(&answer).to_string(),
+                }));
+            }
+        }
+        struct Client {
+            w: agora_platform::LocalStream,
+            r: BufReader<agora_platform::LocalStream>,
+        }
+        impl Client {
+            fn rpc(&mut self, method: &str, params: Value) -> Value {
+                crate::mesh_server::send_line(
+                    &mut self.w,
+                    &json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+                        .to_string(),
+                )
+                .unwrap();
+                let mut line = String::new();
+                self.r.read_line(&mut line).unwrap();
+                serde_json::from_str(&line).unwrap()
+            }
+            fn gives(&mut self) -> bool {
+                let list = self.rpc("tools/list", json!({}));
+                list["result"]["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|t| t["name"] == "task_give")
+            }
+            fn give(&mut self, agent: &str) -> Value {
+                let r = self.rpc(
+                    "tools/call",
+                    json!({"name": "task_give", "arguments": {"task_id": "t-1", "agent": agent}}),
+                );
+                let text = r["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                serde_json::from_str(&text).unwrap()
+            }
+        }
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let d = dir("shared-give");
+        let k = key();
+        trust(&d.0, "dev-1", &k);
+        let mesh =
+            super::super::MeshServer::new(&d.0.join("m"), agora_mesh::broker::Limits::default())
+                .unwrap();
+        mesh.set_team_writer(true);
+        mesh.set_agent_identities(Arc::new(Ledger));
+        mesh.set_hub_statements(Arc::new(teams(&d.0)));
+        let hub = Arc::new(Hub::default());
+        mesh.set_remote(hub.clone());
+        let policy = Arc::new(Policy(false.into()));
+        mesh.set_leader_gives(policy.clone());
+        let run = Arc::new(Run(Mutex::new([2; 16])));
+        mesh.set_take_next_gate(run.clone());
+        mesh.mark_shared_for_test("p");
+        mesh.take_team_statement(&statement(3, Some(grant(&k, "dev-1", "p", 3, 2))))
+            .unwrap();
+        let sock = mesh
+            .register(AgentInfo {
+                id: AgentId::new("lead"),
+                node: "n2".into(),
+                project: "p".into(),
+                kind: "fixture".into(),
+                label: "lead".into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+        let w = agora_platform::local_connect(&sock).unwrap();
+        let r = w.try_clone().unwrap();
+        r.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        let mut a = Client {
+            w,
+            r: BufReader::new(r),
+        };
+        a.rpc("initialize", json!({"protocolVersion": "2025-06-18"}));
+
+        // A hub that does not carry gives: not listed.
+        mesh.hub_welcomed(&[agora_protocol::handshake::TEAM_V1.into()]);
+        assert!(!a.gives());
+        mesh.hub_welcomed(&[
+            agora_protocol::handshake::TEAM_V1.into(),
+            agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1.into(),
+        ]);
+        // This machine's policy is `off`: not listed, and a call is refused here.
+        assert!(!a.gives());
+        assert_eq!(a.give("m1/b")["error"]["params"]["reason"], "policy");
+        assert!(hub.0.lock().unwrap().is_empty());
+        policy.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(a.gives());
+        assert_eq!(
+            a.give("m1/b"),
+            json!({"task_id": "t-1", "agent": "m1/b", "queued": false, "queue_len": 0})
+        );
+        assert_eq!(
+            hub.0.lock().unwrap().as_slice(),
+            &[(
+                "lead".to_owned(),
+                "p".to_owned(),
+                json!({"task_id": "t-1", "agent": "m1/b"}),
+                [2; 16]
+            )]
+        );
+        // Another run of the leader: refused here, the hub not asked.
+        *run.0.lock().unwrap() = [3; 16];
+        assert_eq!(a.give("m1/b")["error"]["code"], "team.not_leader");
+        assert_eq!(hub.0.lock().unwrap().len(), 1);
+        mesh.hub_disconnected();
+        assert!(!a.gives());
+    }
 }

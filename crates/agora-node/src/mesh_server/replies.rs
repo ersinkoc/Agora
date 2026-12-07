@@ -1324,6 +1324,94 @@ pub(super) fn shared_checkpoint_reply(
     })
 }
 
+/// ADR-0155 slice 2 (t-2128 S7c): the leader's `task_give` on a shared project (`project`), listed only for the leader `grant` names, the
+/// grant in force in the hub's statement this node kept. The calling run, as the supervisor runs it now, must be the grant's bound run;
+/// the call goes to the hub's board stamped with it, and the hub checks it again (the run live on this machine in its view, the grant in
+/// force by its clock) before it carries the give to the target's machine, which checks it once more (S8). The answer is that machine's,
+/// as the hub relays it. `None` when the line is not a `task_give`.
+pub(super) fn shared_give_reply(
+    conn: &McpConnection,
+    line: &str,
+    remote: &RemoteSlot,
+    runs: &TakeNext,
+    project: &str,
+    grant: &agora_core::team::LeaderGrant,
+    gives_from_here: bool,
+) -> Option<Message> {
+    use agora_protocol::{Error, ErrorCode};
+    if !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    if method != "tools/call"
+        || params.get("name").and_then(Value::as_str) != Some(agora_mesh::mcp::TASK_GIVE_TOOL)
+    {
+        return None;
+    }
+    let refuse = |e: Error| tool_reply(&id, agora_mesh::mcp::protocol_error_result(&e));
+    let unavailable =
+        || refuse(Error::new(ErrorCode::BoardUnavailable).with("project_id", project));
+    let args = match params.get("arguments") {
+        Some(a) if a.is_object() => a.to_string(),
+        _ => {
+            return Some(refuse(
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "arguments"),
+            ))
+        }
+    };
+    // This machine's own policy: a leader of a machine whose `team.leader_give` is `off` gives nowhere.
+    if !gives_from_here {
+        return Some(refuse(
+            Error::new(ErrorCode::TeamGrantRefused)
+                .with("project_id", project)
+                .with("reason", "policy"),
+        ));
+    }
+    if now_ms() >= grant.expires_at_ms {
+        return Some(refuse(
+            Error::new(ErrorCode::TeamGrantExpired).with("project_id", project),
+        ));
+    }
+    let gate = runs.gate.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let run = match gate.map(|g| g.reporting_run(conn.agent())) {
+        Some(Ok(run)) => run,
+        Some(Err("supervisor_busy")) => return Some(unavailable()),
+        _ => {
+            return Some(refuse(
+                Error::new(ErrorCode::TeamNotLeader).with("project_id", project),
+            ))
+        }
+    };
+    // Refused here first: a run other than the bound one speaks for no grant (the hub refuses it too).
+    if &run != grant.bound_run.as_bytes() {
+        return Some(refuse(
+            Error::new(ErrorCode::TeamNotLeader).with("project_id", project),
+        ));
+    }
+    let Some(link) = remote.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        return Some(unavailable());
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    link.give(
+        conn.agent().as_str(),
+        project,
+        &args,
+        run,
+        Box::new(move |result| {
+            let _ = tx.send(result);
+        }),
+    );
+    Some(match rx.recv_timeout(GIVE_WAIT) {
+        Ok(Ok(reply)) if reply.shared => serde_json::from_str(&reply.result_json)
+            .map(|result| tool_reply(&id, result))
+            .unwrap_or_else(|_| unavailable()),
+        _ => unavailable(),
+    })
+}
+
 /// ADR-0156 slice 3 (t-3205 S3): the holder's `task_checkpoint` on a task of a board this node writes (`project`: the caller's, `None`
 /// when this node does not write its board). The node stamps the holder (the connection's agent) and the claim revision; the board
 /// writes it durably before it answers. `None` when the line is not a `task_checkpoint`.

@@ -1120,7 +1120,7 @@ pub fn task_give_tool() -> Value {
         "inputSchema": schema(
             &[
                 ("task_id", string("The open task to give")),
-                ("agent", string("The agent_id to give it to, an agent of this project on this machine")),
+                ("agent", string("The agent_id to give it to, an agent of this project; on a project shared across machines, an agent of another machine as machine/agent_id")),
             ],
             &["task_id", "agent"],
         ),

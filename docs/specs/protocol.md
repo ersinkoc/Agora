@@ -3209,8 +3209,9 @@ make it the only thing that gives a leader anything.
   carries it (`TeamChanged.grant`), the hub's copy keeps it, and the snapshot's `ProjectTeam.grant` holds it for the owner's full
   window only. Every 5 s the serving hub ends a grant whose expiry it reached, at the next version (`grant_ended`); a renewal states only
   its new grant, never `grant_ended`. A grant a machine handed over with its board (`BoardJoinV2Result.team`) is not taken: the owner
-  grants again on the shared board. The leader gives nothing on a shared board yet (S7c, S8), so the hub does not offer
-  `team.leader_give.v1` to windows yet and the window offers no grant for the shared board (`agora team grant` can send one).
+  grants again on the shared board. The leader gives on a shared board through the hub from S7c ("A leader's give on a shared
+  board"); the hub does not offer `team.leader_give.v1` to windows yet and the window offers no grant for the shared board (`agora
+  team grant` can send one), until the window's step after S9.
 - **The machines keep the hub's statement** (t-2128 S7b): the hub sends `CommandRequest.team_statement`, a full `TeamChanged` of a
   shared project's team (no writer, the grant in force), to every node that agreed `team.leader_give.v1` and has an agent or a checkout
   of the project in the hub's view: at its Welcome, after each stored change (a role, a grant, its end at expiry, a sweep), when the
@@ -3231,8 +3232,8 @@ make it the only thing that gives a leader anything.
   its log); at most 1024 projects (`board.full`). The kept grant is what a carried give is checked against (S8, below).
 - **A machine checks a leader's give the hub carries** (t-2128 S8, capability `team.leader_give.target.v1`, the lead's call; no new
   message). A node offers it while its mesh writes teams; `team.leader_give.v1` cannot tell, since a node of 0.3.57 offers that and reads
-  no `TaskDispatch.leader_give`. The hub agrees on it from S7c, when it carries gives, and gives a leader's task only to a machine
-  that agreed on it; until then it is offered and not agreed. A `TaskDispatch` with `leader_give` is never carried out as a person's
+  no `TaskDispatch.leader_give`. The hub agrees on it since S7c, when it began to carry gives, and gives a leader's task only to a
+  machine that agreed on it. A `TaskDispatch` with `leader_give` is never carried out as a person's
   dispatch. ADR-0041's gate runs first, as for any routed dispatch: on a machine whose signed_commands gates typing, a leader's give
   also needs a live person grant covering the target; the owner's team grant does not stand in for it (`approval.grant_required`;
   agora-ac's F1, agent-191's decision). Then, in order, the node refuses:
@@ -3253,7 +3254,25 @@ make it the only thing that gives a leader anything.
   - by the rates, the leader named by its machine (`mesh.rate_limited`), asked last so a give that does not hold never spends them.
   The give then goes as a local leader's give does (`by_user` `leader:<node>/<agent>`, or `leader:<agent>` for a leader on this
   machine): held until it reaches its agent, and dropped with its task given back when a statement ends its grant or it expires
-  first. A local client's `leader_give` is held to the same checks. Nothing sends one before S7c.
+  first. A local client's `leader_give` is held to the same checks.
+- **A leader's give on a shared board** (t-2128 S7c; no new message: a `BoardCall` with `tool` `task_give` and `from_run_id`, as S8a's
+  `task_checkpoint`, and the hub's `TaskDispatch` with `leader_give`). The leader's node lists `task_give` on a shared project to the
+  leader the statement it kept names (with `give`, unexpired by its clock) while the hub agreed on `team.leader_give.target.v1` and its
+  own `team.leader_give` is not `off`, and sends the call stamped with the calling run once that run is the grant's bound run. Refused
+  there, the hub not asked: its policy `off` (`team.grant_refused` `reason` `policy`), an expired grant (`team.grant_expired`), another
+  run (`team.not_leader`). The leader machine's own rates are not asked: the hub's are the writer's.
+  `agent` names an agent of the leader's machine, or of another as `machine/agent_id`. Under its lock the hub refuses, in order: a
+  board being joined (`team.joining`); no grant in force, a leader other than the grant's on the machine the call came in on (the link's
+  identity, never the call's word), a grant without `give` or a stamped run other than its bound run, or a leader the hub's view does not
+  show running that run there under the grant's first run (`team.not_leader`); a grant past its expiry by the hub's clock
+  (`team.grant_expired`); a target the view does not show running in the project (`mesh.recipient_unknown` `to`); a task not on the
+  board (`task.not_found`), or done or held by any agent, the target included (`task.not_open`); a target machine that did not agree on `team.leader_give.target.v1` (`protocol.capability_missing`,
+  nothing sent); and last its own rates, 1 give per second per leader and 30 per minute per project, in memory (`mesh.rate_limited`). A
+  refusal is the tool's error. Otherwise it sends the target's machine a `TaskDispatch` with `leader_give` (the team version, the stamped
+  run, the owner's signed grant), no `by_user`, no `dispatch_ref` (the board's own answer stays an error until it is carried), outside its lock and counted against the node's open requests as a
+  handoff is, and waits up to 30 s: the machine's answer is the tool's (`{ task_id, agent, queued, queue_len }`, `agent` as
+  `machine/agent_id`, or its refusal unchanged), and no answer in time is `node.offline` (the give may still have been made, and a retry then answers `task.not_open`). The
+  leader's node waits 45 s. The claim records no person's provenance, so no acceptance notice is written for a leader's give.
 - Golden fixtures: `schema/fixtures/team-grant/` (`TeamGrant`, `TeamGrantSet` grant and end, `CommandRequest.team_grant_set`).
 - **Schema supplement** (t-2128, the maintainer's approval 2026-12-06, `docs/reviews/2026-12-06-t2128-schema-supplement.md`), inert
   until t-2128 S7/S8. The hub fills `ProjectTeam.grant` and `TeamChanged.grant`/`grant_ended` for a shared board from S7a on, and sends

@@ -1168,6 +1168,272 @@ mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-2128 S7c (agora-ac's condition B): the hub takes a leader's `task_give` on a shared board only from the leader the grant in
+    /// force names, on the machine the call came in on (another machine naming the leader's run, even with an agent of the same name
+    /// running that run there, is refused), from the grant's bound run, under a grant not expired by its clock, to a running agent of the
+    /// project on a machine that agreed on `team.leader_give.target.v1`, for an open task, within its rates. What it carries is a
+    /// `TaskDispatch` with `leader_give` (the team version, the stamped run and the owner's signed grant) for the target's machine; a
+    /// refusal carries nothing.
+    #[test]
+    fn the_hub_carries_a_leaders_give_only_from_the_bound_run_on_its_own_machine() {
+        use agora_protocol::v1 as v;
+        let dir = std::env::temp_dir().join(format!("hub-leader-give-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let support = support();
+        let real = crate::server::now_ms();
+        let now = real + crate::board::JOIN_WAIT_MS + 100;
+        let event = |node: &str, seq, body| {
+            Event {
+                producer_id: node.into(),
+                seq,
+                at_ms: seq,
+                body: Some(body),
+            }
+            .encode_to_vec()
+        };
+        let checkout = |node: &str| {
+            Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                checkout_id: format!("c-{node}"),
+                node_id: node.into(),
+                project_id: "p".into(),
+                path: "/project".into(),
+            })
+        };
+        let running = |node: &str, seq, id: &str, first: u8, run: u8| {
+            let mut started = Event::decode(agent(node, seq, id).as_slice()).unwrap();
+            if let Some(Body::AgentStarted(a)) = &mut started.body {
+                a.first_run_id = vec![first; 16];
+                a.run_id = vec![run; 16];
+            }
+            started.encode_to_vec()
+        };
+        let give_v1 = agora_protocol::handshake::TEAM_LEADER_GIVE_V1.to_string();
+        let target_v1 = agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1.to_string();
+        let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+        let (_l1, _rx1) = hub
+            .router()
+            .register_with_capabilities("n1", vec![give_v1.clone(), target_v1]);
+        let (_l2, _rx2) = hub
+            .router()
+            .register_with_capabilities("n2", vec![give_v1.clone()]);
+        let (_l3, _rx3) = hub.router().register_with_capabilities("n3", vec![give_v1]);
+        let mut sessions: Vec<_> = ["n1", "n2", "n3"]
+            .iter()
+            .map(|n| open_session(&hub, &support, n))
+            .collect();
+        for (i, n) in ["n1", "n2", "n3"].iter().enumerate() {
+            hub.ingest(&mut sessions[i], &online(n, 1)).unwrap();
+            hub.ingest(&mut sessions[i], &event(n, 2, checkout(n)))
+                .unwrap();
+        }
+        // The leader on n2 (first run 1, bound run 2); b on n1; c on n3; and on n1 an agent also named `lead`, running a run 2 of its own.
+        hub.ingest(&mut sessions[1], &running("n2", 3, "lead", 1, 2))
+            .unwrap();
+        hub.ingest(&mut sessions[0], &running("n1", 3, "b", 5, 5))
+            .unwrap();
+        hub.ingest(&mut sessions[0], &running("n1", 4, "lead", 1, 2))
+            .unwrap();
+        hub.ingest(&mut sessions[2], &running("n3", 3, "c", 6, 6))
+            .unwrap();
+        let call = |tool: &str, from: &str, args: &str| v::BoardCall {
+            from_agent: from.into(),
+            project_id: "p".into(),
+            tool: tool.into(),
+            arguments_json: args.into(),
+            ..Default::default()
+        };
+        let _ = hub.board_call("n2", &call("task_list", "lead", "{}"), now);
+        assert!(hub.boards.has("p"), "the shared board");
+        let _ = hub.board_call(
+            "n2",
+            &call("task_create", "lead", r#"{"title":"ship it"}"#),
+            now,
+        );
+        let task = hub
+            .view()
+            .0
+            .tasks
+            .keys()
+            .find_map(|k| k.strip_prefix("p/").map(str::to_owned))
+            .expect("the task");
+        let lead = v::TeamAgentIdentity {
+            node_id: "n2".into(),
+            agent_id: "lead".into(),
+            first_run_id: vec![1; 16],
+        };
+        let role = v::CommandRequest {
+            command: Some(v::command_request::Command::TeamRoleSet(v::TeamRoleSet {
+                project_id: "p".into(),
+                expected_team_version: 0,
+                agent: Some(lead.clone()),
+                expected_run_id: vec![2; 16],
+                change: Some(v::team_role_set::Change::Role(v::TeamRole::Leader as i32)),
+            })),
+            ..Default::default()
+        };
+        hub.shared_team_command(&role, "owner", now)
+            .unwrap()
+            .unwrap();
+        let key = crate::devices::tests::Key::new();
+        crate::devices::Devices::new(hub.store())
+            .register("owner", &key.register("d1", "phone", real), real)
+            .unwrap();
+        let expires = real + agora_protocol::team_grant::DEFAULT_GRANT_MS;
+        let mut g = v::TeamGrant {
+            project_id: "p".into(),
+            leader: Some(lead),
+            bound_run_id: vec![2; 16],
+            team_version: 2,
+            actions: vec!["give".into()],
+            issued_at_ms: real,
+            expires_at_ms: expires,
+            nonce: "0123456789abcdef0123456789abcdef".into(),
+            signer_device_id: "d1".into(),
+            ..Default::default()
+        };
+        g.signature = key.sign(&agora_protocol::team_grant::message_of(&g));
+        let grant = v::CommandRequest {
+            command: Some(v::command_request::Command::TeamGrantSet(v::TeamGrantSet {
+                project_id: "p".into(),
+                expected_team_version: 1,
+                change: Some(v::team_grant_set::Change::Grant(g.clone())),
+            })),
+            ..Default::default()
+        };
+        hub.shared_team_command(&grant, "owner", now)
+            .unwrap()
+            .unwrap();
+        let give = |node: &str, from: &str, run: u8, agent: &str, task: &str, at: u64| {
+            let mut c = call(
+                agora_mesh::mcp::TASK_GIVE_TOOL,
+                from,
+                &serde_json::json!({"task_id": task, "agent": agent}).to_string(),
+            );
+            c.from_run_id = vec![run; 16];
+            hub.board_call(node, &c, at)
+        };
+        let code = |a: crate::board::Answer| -> String {
+            assert!(a.give.is_none(), "a refusal carries nothing");
+            match a.verdict {
+                crate::board::Verdict::Done {
+                    result,
+                    is_error: true,
+                } => {
+                    let text: serde_json::Value =
+                        serde_json::from_str(result["content"][0]["text"].as_str().unwrap())
+                            .unwrap();
+                    text["error"]["code"].as_str().unwrap().to_owned()
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        // Another machine naming the leader and its run: refused, even with its own `lead` running a run 2.
+        assert_eq!(
+            code(give("n1", "lead", 2, "b", &task, now)),
+            "team.not_leader"
+        );
+        assert_eq!(
+            code(give("n2", "lead", 3, "n1/b", &task, now)),
+            "team.not_leader",
+            "not the bound run"
+        );
+        assert_eq!(
+            code(give("n2", "b", 2, "n1/b", &task, now)),
+            "team.not_leader",
+            "not the leader"
+        );
+        assert_eq!(
+            code(give("n2", "lead", 2, "b", &task, now)),
+            "mesh.recipient_unknown",
+            "no b on n2"
+        );
+        assert_eq!(
+            code(give("n2", "lead", 2, "n1/x", &task, now)),
+            "mesh.recipient_unknown"
+        );
+        assert_eq!(
+            code(give("n2", "lead", 2, "n1/b", "t-none", now)),
+            "task.not_found"
+        );
+        // A task another agent holds is not open.
+        let _ = hub.board_call("n3", &call("task_create", "c", r#"{"title":"held"}"#), now);
+        let held = hub
+            .view()
+            .0
+            .tasks
+            .keys()
+            .filter_map(|k| k.strip_prefix("p/").map(str::to_owned))
+            .find(|t| *t != task)
+            .expect("the second task");
+        let mut claim = call(
+            "task_claim",
+            "c",
+            &serde_json::json!({"task_id": held}).to_string(),
+        );
+        claim.from_run_id = vec![6; 16];
+        let _ = hub.board_call("n3", &claim, now);
+        assert_eq!(hub.view().0.tasks[&format!("p/{held}")].owner, "n3/c");
+        assert_eq!(
+            code(give("n2", "lead", 2, "n1/b", &held, now)),
+            "task.not_open"
+        );
+        assert_eq!(
+            code(give("n2", "lead", 2, "n3/c", &held, now)),
+            "task.not_open",
+            "a task its target already holds is not given again"
+        );
+        assert_eq!(
+            code(give("n2", "lead", 2, "n3/c", &task, now)),
+            "protocol.capability_missing",
+            "a machine that does not check gives"
+        );
+        assert_eq!(
+            code(give("n2", "lead", 2, "n1/b", &task, expires)),
+            "team.grant_expired"
+        );
+        // The give that holds: the dispatch for n1, with the grant as the owner signed it.
+        let answer = give("n2", "lead", 2, "n1/b", &task, now);
+        assert!(
+            matches!(
+                answer.verdict,
+                crate::board::Verdict::Done { is_error: true, .. }
+            ),
+            "an error until it is carried"
+        );
+        let carried = answer.give.expect("carried");
+        assert_eq!(carried.to_node, "n1");
+        let d = &carried.dispatch;
+        assert_eq!(
+            (
+                d.project_id.as_str(),
+                d.task_id.as_str(),
+                d.agent_id.as_str(),
+                d.by_user.as_str()
+            ),
+            ("p", task.as_str(), "b", "")
+        );
+        assert!(
+            d.dispatch_ref.is_empty()
+                && d.local_board_node_id.is_empty()
+                && d.replace_claim_revision == 0
+        );
+        let lg = d.leader_give.as_ref().unwrap();
+        assert_eq!(
+            (lg.team_version, lg.from_run_id.clone(), lg.grant.clone()),
+            (2, vec![2; 16], Some(g))
+        );
+        assert_eq!(
+            code(give("n2", "lead", 2, "n1/b", &task, now + 10)),
+            "mesh.rate_limited",
+            "one give a second"
+        );
+        assert!(give("n2", "lead", 2, "n1/b", &task, now + 1_000)
+            .give
+            .is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// t-3156 (ADR-0155 decision 6, t-2931 follow-ups): a change to a shared board's team tells each changed agent with the fixed team
     /// notice (a `hub`/`team` post to its machine) while the hub's view shows it running under its first run, and no agent that is not
     /// running; a board the hub only stored, whose bound run ended meanwhile, is swept when it is loaded.
