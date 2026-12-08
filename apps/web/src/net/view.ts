@@ -432,7 +432,17 @@ export interface View {
   signInsEnded?: { key: string; outcome: SignInOutcome }[];
   /** ADR-0155: each board's team (`teamKey`), as its writer stated it. */
   teams?: Map<string, TeamV>;
+  /** Reports a machine made about one of its agents before that agent's start, held for it by hub-wide id (as the hub's view holds
+   * them, `View::early`). This window's own: never from a snapshot, which already shows them on the started agent. */
+  early?: Map<string, EarlyV>;
 }
+/** The reports held for one agent not started yet: the last of each kind, in arrival order. */
+interface EarlyV { producer: string; firstSeq: number; lastAtMs: number; bytes: number; events: Ev[] }
+// As the hub (`EARLY_HELD_MS` and the rest): by the machine's own clock, per machine, the oldest agent out first.
+const EARLY_HELD_MS = 60_000;
+const EARLY_AGENTS_PER_NODE = 64;
+const EARLY_BYTES_PER_NODE = 256 * 1024;
+const EARLY_KINDS = new Set<string>(['agentSessionOptions', 'agentSessionConfig', 'agentCommands', 'agentSessionReported', 'agentStateChanged']);
 export interface QuotaV { nodeId: string; tool: string; window: string; usedPercent: number; resetsAtMs: number; observedAtMs: number }
 const MAX_QUOTA = 64; // per machine, as the hub
 const QUOTA_SKEW_MS = 120_000;
@@ -649,6 +659,47 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
     || ev.body === 'agentQuotaObserved' || ev.body === 'localTaskBoardChanged');
   if (pos <= v.pos && !replacing) return;
   v.pos = pos;
+  applyAt(v, pos, ev);
+}
+
+// Holds `ev`, a report about the agent `key` its machine has not started yet, in place of the one of its kind held before. That
+// machine's agents held past `EARLY_HELD_MS` by this report's time go first; then its oldest, until it holds at most
+// `EARLY_AGENTS_PER_NODE` agents and `EARLY_BYTES_PER_NODE` bytes.
+function holdEarly(v: View, key: string, ev: Ev): void {
+  const producer = ev.producerId ?? '';
+  const at = num(ev.atMs);
+  const early = (v.early ??= new Map());
+  for (const [k, x] of early) if (x.producer === producer && x.lastAtMs + EARLY_HELD_MS < at) early.delete(k);
+  const held: EarlyV = early.get(key) ?? { producer, firstSeq: num(ev.seq), lastAtMs: at, bytes: 0, events: [] };
+  held.events = [...held.events.filter((x) => x.body !== ev.body), ev];
+  held.bytes = held.events.reduce((n, x) => n + agora.v1.Event.encode(x).finish().length, 0);
+  held.lastAtMs = at;
+  early.set(key, held);
+  for (;;) {
+    let agents = 0, bytes = 0, oldest: [number, string] | undefined;
+    for (const [k, x] of early) {
+      if (x.producer !== producer) continue;
+      agents += 1;
+      bytes += x.bytes;
+      if (!oldest || x.firstSeq < oldest[0]) oldest = [x.firstSeq, k];
+    }
+    if (!oldest || (agents <= EARLY_AGENTS_PER_NODE && bytes <= EARLY_BYTES_PER_NODE)) break;
+    early.delete(oldest[1]);
+  }
+}
+
+// Right after the start of the agent `key` at its machine's time `at`: the reports its machine made before it, in their order, as if
+// they came now, unless they are older than `EARLY_HELD_MS`.
+function applyEarly(v: View, pos: number, key: string, at: number): void {
+  const held = v.early?.get(key);
+  if (!held) return;
+  v.early?.delete(key);
+  if (held.lastAtMs + EARLY_HELD_MS < at) return;
+  for (const ev of held.events) applyAt(v, pos, ev);
+}
+
+// One event's change to the view, at log position `pos` (`applyEvent` checked it).
+function applyAt(v: View, pos: number, ev: Ev): void {
   const producer = ev.producerId ?? '';
   const q = (id: string | null | undefined) => `${producer}/${id ?? ''}`;
   // The hub's own events (the shared board) already carry `<node>/<agent>` ids.
@@ -657,6 +708,14 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
   const node = v.nodes.get(producer);
   if (node) node.lastEventMs = Math.max(node.lastEventMs, at);
   const e = ev as Record<string, any>;
+  // A report about an agent its machine has not started yet is held for that start (`v.early`), not dropped.
+  if (producer !== 'hub' && ev.body && EARLY_KINDS.has(ev.body)) {
+    const id = String(e[ev.body]?.agentId ?? '');
+    if (id && !id.includes('/') && !v.agents.has(q(id))) {
+      holdEarly(v, q(id), ev);
+      return;
+    }
+  }
   switch (ev.body) {
     // A folder is registered again for each agent started in it, with no count (#1017): the machine's Git watcher counts it and says
     // it again only when it changes, so a count already known for the folder stays.
@@ -776,6 +835,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       const n = v.nodes.get(id);
       if (n) n.forgotten = true;
       v.resolved?.delete(id); // #1150: its decisions are not remembered for it, as in the hub's view
+      for (const [k, x] of v.early ?? []) if (x.producer === id) v.early?.delete(k); // nor the reports it made before its agents' starts
       for (const [key, a] of [...v.agents]) {
         if (a.nodeId !== id) continue;
         if (a.running) a.hidden = true;
@@ -886,6 +946,8 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
         // The hub states it to the owner's full window only, here and in that window's snapshot (`AgentSnapshot.first_run_id`, t-2980).
         ...((runHex(b.firstRunId) ?? kept?.firstRunId) ? { firstRunId: runHex(b.firstRunId) ?? kept?.firstRunId } : {}),
       });
+      // Its reports its machine made before this start, as if they came now.
+      applyEarly(v, pos, q(b.agentId), at);
       break;
     }
     case 'teamChanged': {
@@ -999,6 +1061,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
     case 'agentForgotten': {
       const id = e.agentForgotten.agentId ?? '';
       v.agents.delete(id);
+      v.early?.delete(id);
       v.agentWorkspaces.delete(id);
       v.withTerminal.delete(id);
       (v.forgottenAgents ??= new Set()).add(id);
