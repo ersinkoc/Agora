@@ -15,7 +15,7 @@ import { FinishedMark } from './FinishedMark';
 import { AgentAvatar, Button, StatusMark } from './kit';
 import { GroupByControl, groupTitle } from './GroupByControl';
 import { ExplorerRows } from './ExplorerRows';
-import { ProjectChip, ProjectColourMenu, ProjectFolder, ProjectHint } from './ProjectMark';
+import { ProjectChip, ProjectColourMenu, ProjectFolder } from './ProjectMark';
 import { useProjectColourOf } from '../net/projectColour';
 import { modelWords } from './ModelChip';
 import { cleanAgentName, MAX_AGENT_NAME, setAgentName } from '../net/agentNames';
@@ -40,9 +40,12 @@ function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; sp
   const needs = live.filter((a) => a.state === 'needs-you').length;
   const working = live.filter((a) => a.state === 'working').length;
   const shared = sharedAcross(sp) ? sp : undefined;
+  // Agents on more than one machine have changes in it: a neutral mark, its words in the head's tooltip (round 3 close audit, gap 9).
+  const changing = sp && sp.changing >= 2 ? t('fleet-project-changing', { count: sp.changing }) : '';
   const words = [t('ide-status-agents', { count: live.length }), needs > 0 ? t('ide-status-needs', { count: needs }) : '',
     working > 0 ? t('shell-status-working', { count: working }) : '',
-    shared ? `${t('fleet-same-project', { count: shared.machines.length })}. ${t('fleet-same-project-on', { machines: shared.machines.map(visible).join(', ') })}` : '']
+    shared ? `${t('fleet-same-project', { count: shared.machines.length })}. ${t('fleet-same-project-on', { machines: shared.machines.map(visible).join(', ') })}` : '',
+    changing]
     .filter(Boolean).join(' · ');
   const ref = useRef<HTMLSpanElement>(null);
   const [fold, setFold] = useState(false);
@@ -74,6 +77,7 @@ function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; sp
     {/* Folded, all the counts stay drawn out of sight (no room, no pointer) so the head can tell when they fit again. */}
     <span aria-hidden className={`items-center gap-1.5 ${fold ? 'pointer-events-none invisible absolute end-0 top-0 flex w-0 overflow-hidden' : 'flex'}`} data-group-counts-wide>
       {shared && <ProjectChip spread={shared} compact />}
+      {changing && <span className="inline-flex flex-none" data-project-changing><Icon name="warn" className="size-3.5" /></span>}
       {needs > 0 && <span className="inline-flex flex-none items-center gap-0.5"><StatusMark state="needs-you" />{needs}</span>}
       {working > 0 && <span className="inline-flex flex-none items-center gap-0.5"><StatusMark state="working" />{working}</span>}
       <span className="flex-none">{live.length}</span>
@@ -343,7 +347,6 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         </span>
       </div>
       {!folded.has(key) && <div className="ms-3 border-s border-line ps-1">
-        {sp && <div className="px-2 pb-0.5"><ProjectHint spread={sp} /></div>}
         {starter && !watching && <ProjectStartNotes row={row} starter={starter} machines={machinesNow} />}
         {live.length === 0 && stopped.length === 0 && !starter?.pending.has(row.key) && <p className="m-0 px-2 py-1 text-xs text-muted" data-project-empty>{t('sidebar-no-agents')}</p>}
         <ExplorerRows {...rowWindow} items={live} idOf={agentId} renderRow={a => agentRow(a, 0)} />
@@ -419,8 +422,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
             {colour && <span className={groupActions} data-group-actions><ProjectColourMenu projectId={g.key} name={title} colour={colour} className="ide-iconbtn size-6" /></span>}
           </div>
           {!folded.has(key) && <div className="ms-3 border-s border-line ps-1">
-            {sp && <div className="px-2 pb-0.5"><ProjectHint spread={sp} /></div>}
-            <ExplorerRows {...rowWindow} items={g.agents.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
+                <ExplorerRows {...rowWindow} items={g.agents.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
             {g.agents.some((a) => a.closed) && <div role="group" aria-label={t('interrupted-section')}>
               <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
               <ExplorerRows {...rowWindow} items={g.agents.filter((a) => a.closed)} idOf={agentId} renderRow={stoppedRow} />

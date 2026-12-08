@@ -25,7 +25,8 @@ the list quicker to use, like the project list on the left of a desktop coding t
 ![The list, light](screens/sidebar-projects-list-light.png)
 
 1. **Projects first.** The list opens grouped by project (the other groupings stay under Group by). On top is **Needs you**, as today.
-   Below it come **Pinned** projects, then **Recent** ones, ordered by the last time something happened in them. A project row shows
+   Below it come **Pinned** projects, then **Recent** ones, ordered by the last time something happened in them, those with a running
+   agent first (round 3 close audit, t-4362). A project row shows
    its colour, its name, `×2` when it lives on several machines, and the counts of what needs you, what works and how many agents it
    has. It expands to its agents, drawn as the same two-line cards as today.
 2. **A project with no agent stays.** It says "No agents yet" with a button that starts its usual agent.

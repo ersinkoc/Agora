@@ -8,6 +8,9 @@
 //   2. The head's + and ⋯ take no room until the head is hovered, and then show.
 //   3. Each agent is listed once; the one that needs you comes first in its project.
 //   4. A card's second line shows one fact: what the agent asks or does, else its state and for how long.
+//   5. (t-4362, round 3 close audit gap 9) The projects with a running agent come first: a project kept in the list with no agent, added
+//      last, is listed below them. "Agents on 2 machines have changes" is a mark in the project's head, its words in the head's
+//      tooltip, never a note under it.
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-agents-list-fit.mjs
@@ -93,7 +96,11 @@ try {
       const label = `${scheme} ${Math.round(scale * 100)} % ${width} px`;
       const ctx = await browser.newContext({ viewport: { width: Math.round(1920 / scale), height: Math.round(1080 / scale) }, deviceScaleFactor: scale, colorScheme: scheme });
       const page = await ctx.newPage();
-      await page.addInitScript((s) => { localStorage.setItem('agora.theme', s); }, scheme);
+      await page.addInitScript((s) => {
+        localStorage.setItem('agora.theme', s);
+        // A project kept in the person's list with no agent, added after every agent here started.
+        localStorage.setItem('agora.projects.v1', JSON.stringify({ 'agora-projects': 1, projects: { 'id:api': { name: 'api', folders: [], pinned: false, at: Date.now() } } }));
+      }, scheme);
       await page.goto(`${base}?w=${width}`);
       await page.waitForFunction(() => window.__ready === true && document.querySelectorAll('[data-agent-row]').length > 0);
       await page.evaluate(() => document.fonts.ready);
@@ -130,6 +137,11 @@ try {
       const firsts = await page.$$eval('[data-group]', (groups) => groups.map((g) => g.querySelector('[data-agent-row]')?.dataset.agentRow));
       check(firsts.includes('laptop/a1') && firsts.includes('build/b2'), `${label}: the agent that needs you is first in its project (${firsts.join(', ')})`);
       check(await page.locator('[data-needs-you]').count() === 0, `${label}: no Needs you group above the projects`);
+      const order = await page.$$eval('[data-project-row]', (btns) => btns.map((b) => b.dataset.projectRow));
+      check(order.length === 3 && order[2] === 'id:api', `${label}: the projects with running agents come first (${order.join(', ')})`);
+      const changing = await page.$eval('[data-project-row="id:webshop"] [data-group-counts]', (c) => ({ title: c.title, mark: !!c.querySelector('[data-project-changing]') }));
+      check(changing.mark && changing.title.includes('Agents on 2 machines have changes in this project.'), `${label}: webshop's changes on two machines are a mark with its words in the tooltip`);
+      check(await page.locator('[role=note]').count() === 0, `${label}: no note under a project's head`);
       for (const r of rows) check(r.seen.length === 1, `${label} ${r.id}: line two is one fact ${JSON.stringify(r.seen)}`);
       if (shots && scale === 1 && width !== 480) await page.locator('#list').screenshot({ path: join(shots, `agents-list-fit-${width}-${scheme}.png`) });
       await ctx.close();

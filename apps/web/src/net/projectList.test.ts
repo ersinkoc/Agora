@@ -94,7 +94,7 @@ describe('the left list by project', () => {
   const agent = (id: string, projectId: string | undefined, startedMs: number, extra: Partial<AgentTileModel> = {}): AgentTileModel =>
     ({ id: `m/${id}`, name: id, accent: '', machine: 'm', machineId: 'm', workspace: `/w/${projectId ?? id}`, state: 'idle', preview: '', startedMs, ...(projectId ? { projectId, project: projectId } : {}), ...extra });
 
-  it('shows kept projects without agents, pinned ones first by name, then the newest start first; a removed project\'s agents go to Other', () => {
+  it('shows kept projects without agents, pinned ones first by name, then the running ones by newest start; a removed project\'s agents go to Other', () => {
     const list = new Map<string, ProjectEntry>([
       ['docs', entry(50, { name: 'docs-site' })],
       ['web', entry(10, { name: 'web-shop', pinned: true })],
@@ -105,8 +105,21 @@ describe('the left list by project', () => {
     const fleet = [agent('a1', 'auth', 5), agent('a2', 'parser', 100), agent('a3', 'web', 1), agent('a4', 'gone', 3), agent('a5', undefined, 40)];
     const rows = sidebarProjects(fleet, list);
     expect(rows.pinned.map((p) => [p.name, p.agents.map((a) => a.name)])).toEqual([['auth-service', ['a1']], ['web-shop', ['a3']]]);
-    expect(rows.recent.map((p) => [p.name, p.kept])).toEqual([['parser', false], ['docs-site', true], ['a5', false]]);
+    expect(rows.recent.map((p) => [p.name, p.kept])).toEqual([['parser', false], ['a5', false], ['docs-site', true]]);
     expect(rows.other.map((a) => a.name)).toEqual(['a4']);
+  });
+
+  // Round 3 close audit, gap 9 (t-4362): a project whose agents all stopped, or that has none, came above the ones whose agents run.
+  it('lists the projects with a running agent first, then the others, each part by its newest start', () => {
+    const list = new Map([['docs', entry(90, { name: 'docs-site' })]]);
+    const fleet = [
+      agent('w1', 'web', 80, { closed: true, interrupted: { resumable: true } } as Partial<AgentTileModel>),
+      agent('a1', 'api', 70, { closed: true }),
+      agent('s1', 'shop', 20),
+      agent('s2', 'shop', 85, { closed: true }),
+      agent('p1', 'parser', 30, { state: 'working' }),
+    ];
+    expect(sidebarProjects(fleet, list).recent.map((p) => p.key)).toEqual(['shop', 'parser', 'docs', 'web', 'api']);
   });
 
   it('a state change never moves a row; the search keeps a project by its name whole, or only the agents that match', () => {
@@ -115,7 +128,7 @@ describe('the left list by project', () => {
     const before = sidebarProjects(fleet, list).recent.map((p) => p.key);
     const after = sidebarProjects(fleet.map((a) => ({ ...a, state: 'working' as const, since: 99_999 })), list).recent.map((p) => p.key);
     expect(after).toEqual(before);
-    expect(before).toEqual(['docs', 'web', 'auth']);
+    expect(before).toEqual(['web', 'auth', 'docs']);
     expect(sidebarProjects(fleet, list, 'DOCS').recent.map((p) => [p.key, p.agents.length])).toEqual([['docs', 0]]);
     expect(sidebarProjects(fleet, list, 'beta').recent.map((p) => [p.key, p.agents.map((a) => a.name)])).toEqual([['auth', ['beta']]]);
     expect(sidebarProjects(fleet, list, 'nothing')).toEqual({ pinned: [], recent: [], other: [] });

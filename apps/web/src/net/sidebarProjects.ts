@@ -1,6 +1,7 @@
 // The left list grouped by project (docs/ux/sidebar-projects.md, ADR-0157): the projects the person keeps (added, pinned) and every
-// project an agent runs in, as one list of rows. Pinned ones first, by name; then the others, the one whose newest agent started last
-// first (a start, never a state change, moves a row, so rows do not jump under the pointer). A project the person took out of their list
+// project an agent runs in, as one list of rows. Pinned ones first, by name; then the others: those with a running agent first, then
+// those whose agents all stopped or that have none (round 3 close audit, gap 9), each part the one whose newest agent started last
+// first (an agent's start or end, never a state change, moves a row, so rows do not jump under the pointer). A project the person took out of their list
 // shows no row: its agents are listed under Other agents until they end. An agent that needs you is shown above all this anyway.
 // Pure over the fleet and the list.
 import type { AgentTileModel } from '../model';
@@ -51,7 +52,7 @@ export function sidebarProjects(agents: readonly AgentTileModel[], list: Project
     if (g) g.push(a); else groups.set(key, [a]);
   }
   const other: AgentTileModel[] = [];
-  const rows: { row: SidebarProject; started: number }[] = [];
+  const rows: { row: SidebarProject; started: number; running: boolean }[] = [];
   const keys = new Set([...groups.keys(), ...[...list].filter(([, e]) => !e.removed).map(([id]) => id)]);
   for (const key of keys) {
     const entry = list.get(key);
@@ -64,9 +65,11 @@ export function sidebarProjects(agents: readonly AgentTileModel[], list: Project
     const shown = !q || fold(name).includes(q) ? all : all.filter((a) => agentMatches(a, q));
     if (q && shown.length === 0 && !fold(name).includes(q)) continue;
     const started = Math.max(entry?.at ?? 0, ...all.map((a) => a.startedMs ?? 0));
-    rows.push({ row: { key, name, agents: shown, pinned: !!entry?.pinned, kept: !!entry, folders: entry?.folders ?? [] }, started });
+    const running = all.some((a) => !a.closed);
+    rows.push({ row: { key, name, agents: shown, pinned: !!entry?.pinned, kept: !!entry, folders: entry?.folders ?? [] }, started, running });
   }
   const pinned = rows.filter((r) => r.row.pinned).map((r) => r.row).sort(compareNames);
-  const recent = rows.filter((r) => !r.row.pinned).sort((a, b) => b.started - a.started || compareNames(a.row, b.row)).map((r) => r.row);
+  const recent = rows.filter((r) => !r.row.pinned)
+    .sort((a, b) => Number(b.running) - Number(a.running) || b.started - a.started || compareNames(a.row, b.row)).map((r) => r.row);
   return { pinned, recent, other };
 }
