@@ -5,12 +5,13 @@ amendments, [follow-ups](follow-ups.md) and the [roadmap](roadmap.md). Each line
 recommendation (agent-197 and agent-191 unless it says otherwise). A decision is recorded where the item lives (the ADR's status, the
 follow-up or roadmap line) and its line here is removed in the same commit.
 
-No ADR is Proposed today, and one amendment is: ADR-0100 Amendment A (item 20). Every other ADR is Accepted (its status line
+No ADR or amendment is Proposed today. Every ADR is Accepted (its status line
 says when and with which words), except [ADR-0146](../adr/0146-github-review-and-comment-receipts.md), which the maintainer deferred
 ("Ertele", 2026-12-02). The decisions taken
 from 2026-12-03 to 2026-12-07 (K1 to K23, D1 to D14, "1-5 evet", "1 a kabul", "Amendment E evet") were listed on this page until
 fc1a06026; each is written in its ADR or item since, and the page's history keeps the list. Decided since then and built: ADR-0048
-Amendment F (0db734784) and the typing chip's move (t-4403).
+Amendment F (0db734784) and the typing chip's move (t-4403). Decided 2026-12-08 night ("10: evet. 20: b."): the macOS power-off
+notice (below) and ADR-0100 Amendment A option (b).
 
 ## Waiting for an answer
 
@@ -50,9 +51,6 @@ Schema means an additive protocol step that the maintainer approves before it is
    back between the check before a command and the one after it is not seen. Options: (a) hold the Git folder open (fd-based pinning)
    in the node's git calls; (b) record the residual risk and wait for git to refuse links in its folder. Recommendation: (b), written
    into the threat model; (a) changes every git call the node makes.
-10. **A macOS power-off notice** (follow-ups "OS shutdown notices"). Linux writes the node's state before shutdown since K19 (logind
-    delay lock). The [macOS design note](../design/macos-shutdown-notice.md) recommends measuring the existing signal path first and
-    considering a best-effort login-session checkpoint only if the measurements show a gap. The maintainer's implementation decision is open.
 11. **Replication sends only the changed rows** ([the text](../reviews/2026-12-06-replica-settings-delta-schema-supplement.md), sha256
     d629e509adf7f502a083e324f4943df3ed79185d743335a98baa41b8487aea2b, t-3448; deferred: "şimdilik beklet bakalım"). Its store step
     (t-3461, the board kept by card) is built; `settings` still goes whole (265 KB on blackview) on any change. Recommendation: keep it
@@ -147,17 +145,13 @@ Schema means an additive protocol step that the maintainer approves before it is
 
     Recommendation: (c). (a) records what Windows needs, and (b) keeps every platform's headroom for the code still to come.
 
-20. **A terminal client that watches again after a resize loses history rows** ([ADR-0100 Amendment A](../adr/0100-the-terminal-repaint-carries-the-programs-modes-and-its-history.md#amendment-a-proposed-2026-12-08-a-client-that-watches-again-takes-what-its-old-stream-held-before-the-new-screen),
-    t-4606, agent-205; follow-ups "Terminal history can lose a row on resize re-subscription"). When `agora tui` watches again after a
-    size, it drops what its old stream still held. A clear or a smaller size there moved rows into the node's history that never reach
-    the pane's. Two ignored tests on main are red 20/20 (059661db8, f47121931). Blocks: those tests and the follow-up; the web window
-    is not affected. Options: (a) accept the gap; (b) an in-band repaint: the client asks on its open stream, and the node queues the
-    screen behind what the stream holds (a new client frame on the terminal stream, the hub copies it; no hot-path change);
-    (c) a stream position counted on the PTY read path, with two subscriptions at once. Recommendation: (b). Soft wraps at the
-    history/screen boundary, and between emulators, stay a named limit in every option.
-
 ## Decided, waiting on the build
 
+- **The macOS power-off notice** (was item 10): yes, 2026-12-08 (the maintainer to agent-204: "10: evet"). Built in the
+  [design note](../design/macos-shutdown-notice.md)'s order: measure the existing signal stop path first; the GUI notice probe and a
+  best-effort checkpoint only if the measurements show a gap.
+- **ADR-0100 Amendment A, option (b)** (was item 20): accepted 2026-12-08 ("20: b"), the schema step (a client frame on the
+  terminal stream) included. Built by t-4606.
 - **ADR-0086 Amendment E's `.proto` step** (automatic hub takeover, t-3558): accepted 2026-12-07 (sha256 60ad11e5…). Built only after
   one real manual takeover and back on the real machines (below).
 - **K22** the maintainer's Firefox on macOS (`web-860de08800494221`) trusted on WHITE and mac, after comparing its fingerprint: not

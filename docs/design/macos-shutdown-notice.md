@@ -1,6 +1,6 @@
 # macOS shutdown notice
 
-Decision input for [item 10](../backlog/decisions.md) · 2026-12-08 · t-4579
+Decision input for the macOS power-off notice ([decided yes](../backlog/decisions.md#decided-waiting-on-the-build), 2026-12-08) · 2026-12-08 · t-4579
 
 The node already catches `SIGTERM`, `SIGINT` and `SIGHUP` on Unix. Its stop path writes the ledger, usage and event log, drains the last
 conversation batch when time allows, and has a five-second process deadline. `agora --ui none` can start the supervisor in a detached

@@ -1,5 +1,5 @@
 # 0100. The terminal repaint carries the program's modes and its history
-Status: Accepted; Amendment A Proposed 2026-12-08 (an in-band repaint for a client that watches again, t-4606)
+Status: Accepted; Amendment A Accepted 2026-12-08, option (b) (an in-band repaint for a client that watches again, t-4606)
 Date: 2026-11-22
 Accepted: 2026-11-22 (the maintainer, in the merger chat: "Kabul, şema dahil" to the question that described decision 1, the modes in the
 repaint with no schema change, and decision 2, the history before the repaint with the new optional `TerminalSubscribe.history_lines`
@@ -267,10 +267,10 @@ step 2 is built.
    small patch, which is a dependency decision)? Proposed: accept now, ask upstream.
 3. Should a window send its focus state once after a repaint that switches 1004 on? Proposed: no; real terminals report only changes.
 
-## Amendment A (Proposed 2026-12-08): a client that watches again takes what its old stream held before the new screen
+## Amendment A (Accepted 2026-12-08): a client that watches again takes what its old stream held before the new screen
 
-Status: **Proposed** by agent-205 (t-4606), for the follow-up "Terminal history can lose a row on resize re-subscription" (t-682,
-t-689). It adds a message to the terminal stream (a protocol change), so it waits for the maintainer's decision. Nothing is built.
+Status: **Accepted** 2026-12-08, option (b), its schema step included (the maintainer to agent-204: "20: b"). Proposed the same day by
+agent-205 (t-4606), for the follow-up "Terminal history can lose a row on resize re-subscription" (t-682, t-689). Built by t-4606.
 
 **What happens.** The terminal client watches again after a size when output came since its screen (`Preview::pump` in
 `crates/agora-tui/src/preview.rs`, `REPAINT_AFTER` 300 ms). It closes its stream and opens another with no history, because it
