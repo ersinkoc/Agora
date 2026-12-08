@@ -409,3 +409,12 @@ down. Tests: `manifest.rs` `shared_in_config_needs_one_json_file_named_by_its_fl
 `crates/agora-node/tests/one_mcp_file.rs` (a stand-in agent that records its arguments, as the other launch tests use: one flag
 naming the one file, the restart after a prune, the worktree file once the one file is gone, and no change without shared servers).
 The one file is the servers' file the node already removes when the agent ends (`SharedItems::agent_ended`).
+
+
+**WrongStack 1.8.3 merges two files (t-4563, 2026-12-08); the one file stays.** Probed offline on blackview in WrongStack's setup mode
+(`--provider wrongstack-setup --model no-api-key "say hi"`, a scratch `HOME` and `WRONGSTACK_HOME`, no account) with stub stdio servers
+that log their start: `--mcp-config alpha.json` alone starts only alpha; `--mcp-config alpha.json --mcp-config beta.json` starts both
+(its `--help` now says "repeatable, merged"); two files that name the same server start only the later file's. The releases checked
+before (1.7.31, 1.7.39) replaced the first file, and the manifest engine has no gate on the tool's version, so a `shared_flag` would drop
+`agora-mesh` for an agent of an older WrongStack that gets a shared server. `shared_in_config` gives the same servers on every version,
+so WrongStack keeps it; a `shared_flag` for it waits for a version gate, an engine feature of its own if another kind ever needs one.
