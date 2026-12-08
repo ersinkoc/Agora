@@ -1007,6 +1007,25 @@ fn a_hub_keeps_a_release_only_as_its_signed_manifest_names_it() {
             assert_eq!(mode(&f.path()), 0, "{:?}", f.path());
         }
     }
+    // ADR-0142 Amendment B: a running hub reads it with the opener `agora hub` passes (no link followed beneath the releases
+    // folder): listed whole for a node, with its agent list, and its binary opens as a regular file.
+    let (releases, open) = (
+        hub.join("releases"),
+        agora_platform::open_read_beneath_no_follow,
+    );
+    let listed = agora_hub::releases::list_for_node(&releases, "stable", open);
+    assert_eq!(
+        listed
+            .iter()
+            .map(|e| e.version.as_str())
+            .collect::<Vec<_>>(),
+        ["9.9.9"]
+    );
+    assert_eq!(listed[0].agent_list, list);
+    let (rel, _) =
+        agora_hub::releases::file_for(&releases, "9.9.9", "x86_64-unknown-linux-gnu", open)
+            .unwrap();
+    assert!(open(&releases, &rel).unwrap().metadata().unwrap().is_file());
     let out = run(&["list"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains("9.9.9  stable"));
     let out = run(&["remove", "9.9.9"]);

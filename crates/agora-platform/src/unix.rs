@@ -21,6 +21,48 @@ pub(crate) fn directory_identity(path: &std::path::Path) -> io::Result<crate::Di
     Ok(crate::DirectoryIdentity(meta.dev(), u128::from(meta.ino())))
 }
 
+/// See [`crate::open_read_beneath_no_follow`]: `dir` is opened as a folder, each of `folders` from the one before it with
+/// `O_DIRECTORY | O_NOFOLLOW`, and `file` from the last with `O_NOFOLLOW | O_NONBLOCK | O_NOCTTY`. A link anywhere is refused
+/// (`ELOOP`, or `ENOTDIR` for a folder on some systems).
+pub(crate) fn open_read_beneath_no_follow(
+    dir: &std::path::Path,
+    folders: &[&std::ffi::OsStr],
+    file: &std::ffi::OsStr,
+) -> io::Result<File> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
+    fn open_at(at: &OwnedFd, name: &std::ffi::OsStr, flags: libc::c_int) -> io::Result<OwnedFd> {
+        let name = std::ffi::CString::new(name.as_bytes())
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        // SAFETY: `at` is an open descriptor and `name` a NUL-terminated string, both alive for the call.
+        let fd = unsafe {
+            libc::openat(
+                at.as_raw_fd(),
+                name.as_ptr(),
+                flags | libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            )
+        };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `fd` was just opened here and nothing else owns it.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+    let mut at: OwnedFd = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(dir)?
+        .into();
+    for name in folders {
+        at = open_at(&at, name, libc::O_DIRECTORY)?;
+    }
+    Ok(File::from(open_at(
+        &at,
+        file,
+        libc::O_NONBLOCK | libc::O_NOCTTY,
+    )?))
+}
+
 pub(crate) fn is_public_directory(meta: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     // SAFETY: plain call, no arguments.
@@ -2879,5 +2921,91 @@ mod writer_slot_tests {
         let t = Instant::now();
         assert!(control.write_input(b"after").is_err());
         assert!(t.elapsed() < Duration::from_millis(500));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod beneath_tests {
+    use std::io::Read;
+    use std::path::{Path, PathBuf};
+
+    use crate::{open_read_beneath_no_follow, open_read_no_follow};
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("agora-beneath-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn text(mut f: std::fs::File) -> String {
+        let mut s = String::new();
+        f.read_to_string(&mut s).unwrap();
+        s
+    }
+
+    /// The file beneath the folder is read; a link at any component of `rel` (a folder or the file) is refused, where
+    /// [`open_read_no_follow`] on the joined path follows a folder link; `rel` is only plain names.
+    #[test]
+    fn a_link_at_any_component_beneath_the_folder_is_refused() {
+        let base = temp("walk");
+        let (dir, outside) = (base.join("kept"), base.join("outside"));
+        for at in [&dir, &outside] {
+            std::fs::create_dir_all(at.join("a").join("b")).unwrap();
+        }
+        std::fs::write(dir.join("a/b/f"), "inside").unwrap();
+        std::fs::write(outside.join("a/b/f"), "outside").unwrap();
+        assert_eq!(
+            text(open_read_beneath_no_follow(&dir, Path::new("a/b/f")).unwrap()),
+            "inside"
+        );
+
+        // The first folder, then the second, swapped for a link to the same tree outside.
+        for swapped in ["a", "a/b"] {
+            let real = dir.join(format!("{swapped}.real"));
+            std::fs::rename(dir.join(swapped), &real).unwrap();
+            std::os::unix::fs::symlink(outside.join(swapped), dir.join(swapped)).unwrap();
+            assert_eq!(
+                text(open_read_no_follow(&dir.join("a/b/f")).unwrap()),
+                "outside",
+                "a no-follow open of the joined path goes through {swapped}"
+            );
+            assert!(
+                open_read_beneath_no_follow(&dir, Path::new("a/b/f")).is_err(),
+                "{swapped} is a link"
+            );
+            std::fs::remove_file(dir.join(swapped)).unwrap();
+            std::fs::rename(&real, dir.join(swapped)).unwrap();
+        }
+        // The file itself a link.
+        std::fs::remove_file(dir.join("a/b/f")).unwrap();
+        std::os::unix::fs::symlink(outside.join("a/b/f"), dir.join("a/b/f")).unwrap();
+        assert!(open_read_beneath_no_follow(&dir, Path::new("a/b/f")).is_err());
+
+        // Only plain names.
+        for rel in [
+            "",
+            "/etc/passwd",
+            "../outside/a/b/f",
+            "a/../a/b/f",
+            "./a/b/f",
+        ] {
+            assert_eq!(
+                open_read_beneath_no_follow(&dir, Path::new(rel))
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::InvalidInput,
+                "{rel:?}"
+            );
+        }
+        // A FIFO is opened without waiting (and is not a regular file).
+        let fifo = dir.join("a/b/fifo");
+        let name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a NUL-terminated path, alive for the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let f = open_read_beneath_no_follow(&dir, Path::new("a/b/fifo")).unwrap();
+        assert!(!f.metadata().unwrap().is_file());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

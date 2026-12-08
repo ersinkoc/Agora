@@ -17,8 +17,12 @@ use agora_protocol::release::{
 use agora_protocol::v1;
 use agora_protocol::{Error, ErrorCode};
 
-use crate::proxy::Opener;
 use crate::router::PreviewLink;
+
+/// How a kept release's file is opened: `rel` (the version's folder, then the file) beneath the releases folder `dir`. The hub's
+/// command passes `agora_platform::open_read_beneath_no_follow`, which follows no link at any component of `rel` (on Unix); this
+/// crate has no platform code of its own.
+pub type Opener = fn(&Path, &Path) -> std::io::Result<std::fs::File>;
 
 /// The folder of the releases, in the hub's folder.
 pub const DIR: &str = "releases";
@@ -59,15 +63,19 @@ pub fn prune(dir: &Path) {
     }
 }
 
-/// At most `max` bytes of `path`; `None` when it is longer or cannot be read, and when it is not a regular file of its own: a link is
-/// never followed (looked at without following it first, then opened with `open`, the platform's no-follow open in a running hub, so
-/// a link swapped in between the two is not followed either) and the opened handle must itself be a regular file, so a FIFO is never
-/// waited on (as `proxy::read_from`; this crate has no platform code of its own).
-fn read_bounded(path: &Path, max: usize, open: Opener) -> Option<Vec<u8>> {
-    if !std::fs::symlink_metadata(path).ok()?.file_type().is_file() {
+/// At most `max` bytes of `rel` beneath `dir`; `None` when it is longer or cannot be read, and when it is not a regular file of its
+/// own: a link is never followed (looked at without following it first, then opened with `open`, which in a running hub follows no
+/// link at any component of `rel`, so a file or folder swapped for a link in between is not followed either) and the opened handle
+/// must itself be a regular file, so a FIFO is never waited on.
+fn read_bounded(dir: &Path, rel: &Path, max: usize, open: Opener) -> Option<Vec<u8>> {
+    if !std::fs::symlink_metadata(dir.join(rel))
+        .ok()?
+        .file_type()
+        .is_file()
+    {
         return None;
     }
-    let file = open(path).ok()?;
+    let file = open(dir, rel).ok()?;
     if !file.metadata().ok()?.is_file() {
         return None;
     }
@@ -111,9 +119,15 @@ pub fn entry(dir: &Path, version: &str, open: Opener) -> Option<v1::ReleaseEntry
     if !std::fs::symlink_metadata(&at).ok()?.is_dir() {
         return None;
     }
-    let manifest = read_bounded(&at.join(MANIFEST_FILE), MAX_MANIFEST_BYTES, open)?;
+    let manifest = read_bounded(
+        dir,
+        &Path::new(version).join(MANIFEST_FILE),
+        MAX_MANIFEST_BYTES,
+        open,
+    )?;
     let sig = read_bounded(
-        &at.join(format!("{MANIFEST_FILE}.sig")),
+        dir,
+        &Path::new(version).join(format!("{MANIFEST_FILE}.sig")),
         agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
         open,
     )?;
@@ -123,7 +137,7 @@ pub fn entry(dir: &Path, version: &str, open: Opener) -> Option<v1::ReleaseEntry
         .ok()?
         .get("published_ms")?
         .as_u64()?;
-    let added_ms = read_bounded(&at.join(ADDED_FILE), 32, open)
+    let added_ms = read_bounded(dir, &Path::new(version).join(ADDED_FILE), 32, open)
         .and_then(|b| String::from_utf8(b).ok())
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(0);
@@ -157,11 +171,20 @@ pub const NODE_ANSWER_BUDGET: usize = agora_protocol::frame::DEFAULT_MAX_PAYLOAD
 /// The most of a detection-rule list a hub hands on (the node's own cap, `rules_update::MAX_RULES_LIST_BYTES`).
 const MAX_RULES_LIST_BYTES: usize = 256 * 1024;
 
-/// A signed file `name` and its `.sig` as `agora hub releases add` kept them for the release at `at`: both regular files of their own
-/// (never reached through a link), the file at most `max` bytes and the signature text UTF-8; `None` when either is missing or not so.
-fn kept_signed_pair(at: &Path, name: &str, max: usize, open: Opener) -> Option<(Vec<u8>, String)> {
-    let payload = read_bounded(&at.join(name), max, open)?;
+/// A signed file `name` and its `.sig` as `agora hub releases add` kept them for the release `version` in `dir`: both regular files
+/// of their own (never reached through a link), the file at most `max` bytes and the signature text UTF-8; `None` when either is
+/// missing or not so.
+fn kept_signed_pair(
+    dir: &Path,
+    version: &str,
+    name: &str,
+    max: usize,
+    open: Opener,
+) -> Option<(Vec<u8>, String)> {
+    let at = Path::new(version);
+    let payload = read_bounded(dir, &at.join(name), max, open)?;
     let sig = read_bounded(
+        dir,
         &at.join(format!("{name}.sig")),
         agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
         open,
@@ -193,10 +216,13 @@ pub fn list_for_node(dir: &Path, channel: &str, open: Opener) -> Vec<v1::Release
             .position(|e| dir.join(&e.version).join(name).is_file())
     };
     if let Some(i) = newest_with(&all, AGENT_LIST_FILE) {
-        let at = dir.join(&all[i].version);
-        if let Some((payload, sig)) =
-            kept_signed_pair(&at, AGENT_LIST_FILE, MAX_AGENT_LIST_BYTES, open)
-        {
+        if let Some((payload, sig)) = kept_signed_pair(
+            dir,
+            &all[i].version,
+            AGENT_LIST_FILE,
+            MAX_AGENT_LIST_BYTES,
+            open,
+        ) {
             all[i].agent_list = payload;
             all[i].agent_list_sig = sig;
             if node_answer_size(&all) > NODE_ANSWER_BUDGET {
@@ -206,10 +232,13 @@ pub fn list_for_node(dir: &Path, channel: &str, open: Opener) -> Vec<v1::Release
         }
     }
     if let Some(i) = newest_with(&all, RULES_LIST_FILE) {
-        let at = dir.join(&all[i].version);
-        if let Some((payload, sig)) =
-            kept_signed_pair(&at, RULES_LIST_FILE, MAX_RULES_LIST_BYTES, open)
-        {
+        if let Some((payload, sig)) = kept_signed_pair(
+            dir,
+            &all[i].version,
+            RULES_LIST_FILE,
+            MAX_RULES_LIST_BYTES,
+            open,
+        ) {
             all[i].detection_rules = payload;
             all[i].detection_rules_sig = sig;
             if node_answer_size(&all) > NODE_ANSWER_BUDGET {
@@ -281,9 +310,9 @@ impl Drop for FetchSlot {
     }
 }
 
-/// The kept binary of `target` in release `version`, and its entry: a plain file (never a link) of exactly the entry's size, named as
-/// the release workflow names it. `update.not_available` when the hub keeps no such release or its file is not whole;
-/// `update.manifest` (`field`) when the release has no such target. The release's own files are opened with `open`.
+/// The kept binary of `target` in release `version` (its path beneath `dir`), and its entry: a plain file (never a link) of exactly
+/// the entry's size, named as the release workflow names it. `update.not_available` when the hub keeps no such release or its file is
+/// not whole; `update.manifest` (`field`) when the release has no such target. The release's own files are opened with `open`.
 pub fn file_for(
     dir: &Path,
     version: &str,
@@ -307,9 +336,9 @@ pub fn file_for(
     if !plain || (t.file != format!("agora-{target}") && t.file != format!("agora-{target}.exe")) {
         return Err(Error::new(ErrorCode::UpdateManifest).with("field", "file"));
     }
-    let path = dir.join(version).join(&t.file);
-    match std::fs::symlink_metadata(&path) {
-        Ok(m) if m.is_file() && m.len() == t.size => Ok((path, t)),
+    let rel = Path::new(version).join(&t.file);
+    match std::fs::symlink_metadata(dir.join(&rel)) {
+        Ok(m) if m.is_file() && m.len() == t.size => Ok((rel, t)),
         _ => Err(not_available()),
     }
 }
@@ -336,20 +365,20 @@ async fn read_some(file: std::fs::File, want: usize) -> Option<(std::fs::File, V
     .flatten()
 }
 
-/// Sends the `size` bytes at `path` on `link` as the node's credit allows: nothing before its first `RELEASE_CREDIT`, then
+/// Sends the `size` bytes of `file` on `link` as the node's credit allows: nothing before its first `RELEASE_CREDIT`, then
 /// `RELEASE_DATA` frames of at most [`CHUNK`] on the link's low-priority queue (a full queue makes this wait: back-pressure), and
 /// `RELEASE_END` with the bytes sent (`bytes_from_target`) and why it ended: `CLOSED` when all went, `EXPIRED` when the node granted
 /// nothing for `first_credit` ([`FIRST_CREDIT`]) from the start or for `idle` ([`IDLE`]) after its first credit, or the stream ran
 /// [`MAX_STREAM`], `TARGET_GONE` when the file could not be read whole. A node's `RELEASE_END`
 /// or the stream's close ends it before the next read (at most one read, [`READ_AHEAD`], was on its way); [`MAX_STREAM`] is checked
 /// between reads, so a link that stops taking frames but stays open holds the node's place until it drops. The bytes never pass through the event store.
-/// The file is opened with `open` and sent only when the opened handle is a regular file: a link swapped in after [`file_for`] looked
-/// is not followed (the platform's no-follow open in a running hub), and a FIFO is not waited on (`TARGET_GONE`).
+/// `file` is the binary as [`begin_fetch`] opened it with the hub's opener (a file or folder swapped for a link after [`file_for`]
+/// looked is not followed: the platform's no-follow walk in a running hub). It is sent only when it opened and is a regular file,
+/// so a FIFO is not waited on; otherwise the end is `TARGET_GONE`.
 pub async fn send_binary(
     mut link: PreviewLink,
-    path: PathBuf,
+    file: std::io::Result<std::fs::File>,
     size: u64,
-    open: Opener,
     slot: FetchSlot,
     first_credit: Duration,
     idle: Duration,
@@ -365,7 +394,7 @@ pub async fn send_binary(
     let mut sent: u64 = 0;
     let mut why = Why::Closed;
     let mut ended_by_node = false;
-    let mut file = match open(&path) {
+    let mut file = match file {
         Ok(f) if f.metadata().is_ok_and(|m| m.is_file()) => Some(f),
         _ => {
             why = Why::TargetGone;
@@ -480,7 +509,7 @@ pub fn begin_fetch(
         Error::new(ErrorCode::ProtocolCapabilityMissing)
             .with("capability", agora_protocol::handshake::HUB_RELEASES_V1)
     })?;
-    let (path, t) = file_for(dir, &f.version, &f.target, open)?;
+    let (rel, t) = file_for(dir, &f.version, &f.target, open)?;
     let slot = hub.release_fetches().begin(node)?;
     let link = hub.router().open_release_stream(node)?;
     let result = v1::ReleaseFetchResult {
@@ -488,15 +517,9 @@ pub fn begin_fetch(
         size: t.size,
         sha256: t.sha256,
     };
-    tokio::spawn(send_binary(
-        link,
-        path,
-        t.size,
-        open,
-        slot,
-        FIRST_CREDIT,
-        IDLE,
-    ));
+    // Opened here, once: `send_binary` reads only this handle.
+    let file = open(dir, &rel);
+    tokio::spawn(send_binary(link, file, t.size, slot, FIRST_CREDIT, IDLE));
     Ok(result)
 }
 
@@ -506,7 +529,7 @@ mod tests {
     use super::*;
 
     /// A plain open (it follows a link): the look before it is all that refuses one here.
-    const PLAIN: Opener = |p| std::fs::File::open(p);
+    const PLAIN: Opener = |dir, rel| std::fs::File::open(dir.join(rel));
 
     fn manifest(version: &str, channel: &str) -> String {
         format!(
@@ -951,16 +974,15 @@ mod tests {
             crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
         let (reg, _commands) = hub.router().register_with_capabilities("n", vec![]);
         let mut q = reg.preview_queue().unwrap();
-        let (path, t) = file_for(&dir, "0.3.50", TARGET, PLAIN).unwrap();
+        let (rel, t) = file_for(&dir, "0.3.50", TARGET, PLAIN).unwrap();
         let slot = hub.release_fetches().begin("n").unwrap();
         let link = hub.router().open_release_stream("n").unwrap();
         let stream = link.stream();
         let began = std::time::Instant::now();
         send_binary(
             link,
-            path,
+            PLAIN(&dir, &rel),
             t.size,
-            PLAIN,
             slot,
             Duration::from_millis(50),
             Duration::from_secs(30),
@@ -995,16 +1017,15 @@ mod tests {
             crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
         let (reg, _commands) = hub.router().register_with_capabilities("n", vec![]);
         let mut q = reg.preview_queue().unwrap();
-        let (path, t) = file_for(&dir, "0.3.50", TARGET, PLAIN).unwrap();
-        std::fs::remove_file(&path).unwrap();
+        let (rel, t) = file_for(&dir, "0.3.50", TARGET, PLAIN).unwrap();
+        std::fs::remove_file(dir.join(&rel)).unwrap();
         let slot = hub.release_fetches().begin("n").unwrap();
         let link = hub.router().open_release_stream("n").unwrap();
         let stream = link.stream();
         let task = tokio::spawn(send_binary(
             link,
-            path,
+            PLAIN(&dir, &rel),
             t.size,
-            PLAIN,
             slot,
             FIRST_CREDIT,
             IDLE,
@@ -1062,34 +1083,99 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The file at `p` becomes a link to `outside` (beside the release folders) just before it is opened: what a swap between
-    /// the look and the open does. Only `added-ms` and the binary are swapped.
+    /// The file `rel` beneath `dir` becomes a link to `outside` (beside the release folders) just before it is opened: what a swap
+    /// between the look and the open does. Only `added-ms` and the binary are swapped.
     #[cfg(unix)]
-    fn swap_for_a_link(p: &Path) {
-        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    fn swap_for_a_link(dir: &Path, rel: &Path) {
+        let name = rel.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if name == ADDED_FILE || name == format!("agora-{TARGET}") {
-            let outside = p.parent().unwrap().parent().unwrap().join("outside");
-            std::fs::remove_file(p).unwrap();
-            std::os::unix::fs::symlink(outside, p).unwrap();
+            std::fs::remove_file(dir.join(rel)).unwrap();
+            std::os::unix::fs::symlink(dir.join("outside"), dir.join(rel)).unwrap();
         }
+    }
+
+    /// Opens `rel` beneath `dir` refusing a link at any of its components, as the platform's no-follow walk does (here by looking
+    /// first, which the test's own swaps never race).
+    #[cfg(unix)]
+    fn open_refusing_links(dir: &Path, rel: &Path) -> std::io::Result<std::fs::File> {
+        let mut at = dir.to_path_buf();
+        for name in rel {
+            at.push(name);
+            if std::fs::symlink_metadata(&at)?.file_type().is_symlink() {
+                return Err(std::io::Error::other("a link"));
+            }
+        }
+        std::fs::File::open(at)
     }
 
     /// The swap, then an open that follows the link: what a plain open did.
     #[cfg(unix)]
-    const SWAP_THEN_FOLLOW: Opener = |p| {
-        swap_for_a_link(p);
-        std::fs::File::open(p)
+    const SWAP_THEN_FOLLOW: Opener = |dir, rel| {
+        swap_for_a_link(dir, rel);
+        std::fs::File::open(dir.join(rel))
     };
 
-    /// The swap, then an open that refuses a link, as the platform's no-follow open does.
+    /// The swap, then an open that refuses a link, as the platform's no-follow walk does.
     #[cfg(unix)]
-    const SWAP_THEN_REFUSE: Opener = |p| {
-        swap_for_a_link(p);
-        if std::fs::symlink_metadata(p)?.file_type().is_symlink() {
-            return Err(std::io::Error::other("a link"));
-        }
-        std::fs::File::open(p)
+    const SWAP_THEN_REFUSE: Opener = |dir, rel| {
+        swap_for_a_link(dir, rel);
+        open_refusing_links(dir, rel)
     };
+
+    /// Just before `added-ms` is opened, its version folder becomes a link to a copy kept in `elsewhere` (whose `added-ms` says
+    /// 424242): a folder swapped between the look and the open. The opener is handed the releases folder and the path beneath it.
+    #[cfg(unix)]
+    fn swap_the_folder(dir: &Path, rel: &Path) {
+        assert_eq!(
+            rel.components().count(),
+            2,
+            "the version's folder, then the file"
+        );
+        if rel.ends_with(ADDED_FILE) {
+            let version = rel.parent().unwrap();
+            std::fs::rename(dir.join(version), dir.join("moved")).unwrap();
+            std::os::unix::fs::symlink(dir.join("elsewhere").join(version), dir.join(version))
+                .unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    const SWAP_FOLDER_THEN_FOLLOW: Opener = |dir, rel| {
+        swap_the_folder(dir, rel);
+        std::fs::File::open(dir.join(rel))
+    };
+
+    #[cfg(unix)]
+    const SWAP_FOLDER_THEN_REFUSE: Opener = |dir, rel| {
+        swap_the_folder(dir, rel);
+        open_refusing_links(dir, rel)
+    };
+
+    /// ADR-0142 Amendment B: a version folder swapped for a link after the look is not followed by the hub's opener, which is
+    /// handed the releases folder and the path beneath it; an open of the joined path would read the release kept outside.
+    #[cfg(unix)]
+    #[test]
+    fn a_version_folder_swapped_for_a_link_at_the_open_is_not_followed() {
+        for (open, added) in [
+            (SWAP_FOLDER_THEN_FOLLOW, 424242),
+            (SWAP_FOLDER_THEN_REFUSE, 0),
+        ] {
+            let dir = temp("releases-swap-folder");
+            keep(&dir, "0.3.50", &manifest("0.3.50", "stable"));
+            keep(
+                &dir.join("elsewhere"),
+                "0.3.50",
+                &manifest("0.3.50", "stable"),
+            );
+            std::fs::write(
+                dir.join("elsewhere").join("0.3.50").join(ADDED_FILE),
+                "424242",
+            )
+            .unwrap();
+            assert_eq!(entry(&dir, "0.3.50", open).unwrap().added_ms, added);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 
     /// ADR-0142 Amendment B: a kept release's files are opened with the hub's opener, after the look, so a link swapped in between
     /// the two is refused by it; a plain open would read the file outside.
@@ -1126,11 +1212,11 @@ mod tests {
     #[tokio::test]
     async fn a_binary_swapped_for_a_link_is_not_sent() {
         // The binary opens as its folder: a handle that is not a regular file.
-        const OPEN_THE_FOLDER: Opener = |p| {
-            if p.ends_with(format!("agora-{TARGET}")) {
-                return std::fs::File::open(p.parent().unwrap());
+        const OPEN_THE_FOLDER: Opener = |dir, rel| {
+            if rel.ends_with(format!("agora-{TARGET}")) {
+                return std::fs::File::open(dir.join(rel).parent().unwrap());
             }
-            std::fs::File::open(p)
+            std::fs::File::open(dir.join(rel))
         };
         for open in [SWAP_THEN_REFUSE, OPEN_THE_FOLDER] {
             let dir = temp("releases-swap-binary");

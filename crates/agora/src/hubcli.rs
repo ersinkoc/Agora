@@ -528,12 +528,12 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                 .previews()
                 .configure(addr, acceptor_slot.clone(), o.preview_ports);
             // ADR-0019 Amendment A decision 3: the releases `agora hub releases add` keeps, handed to nodes and the owner's window; their
-            // files are opened without following a link (ADR-0142 Amendment B).
+            // files are opened without following a link at any folder beneath it (ADR-0142 Amendment B).
             state
                 .hub
                 .keep_releases_in(
                     agora_hub::releases::dir_in(&dir),
-                    agora_platform::open_read_no_follow,
+                    agora_platform::open_read_beneath_no_follow,
                 );
             watch_remote_names(&dir, &leaf);
             keep_certificates_fresh(&state, &leaf);
