@@ -77,12 +77,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The window shows a leader's permission a machine kept out** (t-2128 window step, 2026-12-07): on the shared board the hub keeps the
   permission once a device registered on the hub signed it, but a machine that does not trust that device keeps it out (S7b), and the
   window still shows it in force. Show which machines of the project keep it, or say on the permission that each machine checks it.
-- **The window does not say a node's project is missing** (t-3228 follow-up, mac, 2026-12-06): a node whose `--project` /
-  `node_projects` folder is not a checkout it can open (moved, deleted, its `.git` gone, no commit yet) now starts without it, refuses
-  agents there (`project.not_found`), and says so in its log, at `agora node run` and in `agora doctor` (`node-project-missing`). The
-  window still shows nothing: the node only announces the projects it opened (`CheckoutDiscovered`), and no message says one is
-  missing. Needs a schema addition: proposed as [ADR-0157 Amendment A](../adr/0157-a-persons-project-list-is-kept-on-the-hub.md)
-  (`NodeOnline.missing_projects`, owner only), waiting for the maintainer's **decision**.
 - **Two boards for a team-only machine board** (t-2981 leftover, agent-193): a one-machine project with Review off, whose team was put
   on its machine's board, shows two boards in the window: the hub's copy ("One machine", now without a Team tab) and the machine's
   board (with the team). The window cannot tell a team-only machine board from a Review board (`LocalTaskBoardChanged` and
@@ -184,17 +178,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   bundle's `CFBundleShortVersionString`, Windows the program's product version (agent-113), Linux a Tauri-named AppImage's name or the
   `.deb`'s dpkg record (agent-28). An AppImage under the release's own name (`agora-desktop-linux-x86_64.AppImage`) still gives nothing:
   its version is only inside the image (its packed `.desktop` entry), so the link there is worded "if it is older than X".
-- **Audit retention: routine rows are kept forever** (t-815 measurements, 2026-12-03, **decision**). On blackview's hub, 21.5 days
-  held 288,754 audit rows (25 MB) against 126,275 events (17 MB); of the last day's 27,110 audit rows, 75 % were `TerminalInput`. Such
-  a row holds no typed content (checked by agent-113 and agent-86: only `at_ms`, who, session handle, the action name, node, outcome,
-  project, agent and the device columns; `Target::for_command` maps it to its terminal only). Nothing trims the audit or the event log,
-  so `hub.db`, every export and step 4's standby copy (which carries the audit in full) grow about 2 MB a day together (0.75 GB a
-  year). Decide: trim routine rows by age, or roll input up into one row per terminal and minute. The audit is append-only by trigger
-  (ADR-0049) and step 4 builds a hash chain over it first (ADR-0086 Amendment B), so either way is a decision of its own.
 - **Node-local board retention** (gmktec/agent-2's G020 (b) recheck, 2026-12-03). The shared board has per-project active and
   archive limits (ADR-0148). The node-local broker keeps every task. Decide whether to add a retention limit for node-local boards.
   The terminal client warns when its snapshot overflow limit or column page size leaves part of a board out of view.
-- **Co-owners and the hub record** (ADR-0086 step 3, **decision**). Only the hub owner's own devices (the person `owner`) sign a hub
+- **Co-owners and the hub record** (ADR-0086 step 3; kept as it is by K21, 2026-12-03). Only the hub owner's own devices (the person `owner`) sign a hub
   record, for a publish or a takeover: machines mark only those as the owner's (`agora node trust --from-hub`), and a hub must not
   accept a record no machine would follow. Letting a co-owner (a person with the owner role) take over is a change to the machines'
   owner mark and needs an ADR. The same mark gates the default login (ADR-0149, t-832 F1): the node refuses a co-owner's devices there too, though the
@@ -268,7 +255,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   replaying `change_acl_here`'s grant and revoke. `confined_git_commit` now removes them and resets the children, and the sandbox
   recipe says how; what makes them explicit (elevation, git, or the node's start) is not known yet.
 
-- **Board handoffs and members** (**decision**, narrowed): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
+- **Board handoffs and members** (narrowed; kept as it is by K21, 2026-12-03): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
   (stamped `producer_id: "hub"`, hub-wide agent keys) when the sender is theirs, and for a handoff when both ends are, as the node's
   copies already did (ADR-0103's both-ends rule, applied to the hub's keys the way leases were). The maintainer may still narrow it:
   `HandoffCreated.summary` is shared-board task text, and a member otherwise sees no board (`TaskChanged` stays hidden).
@@ -280,7 +267,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   names in `codex.toml`, `PostToolUse` included, ran on 0.174.0 on macOS against a fake model endpoint with no login
   ([the note](../reviews/2026-12-06-codex-hooks-macos.md)); not checked: a login run on macOS or Windows, and a confined agent's hooks.
   Codex ignores an unknown hook event name without an error, so recheck the six names when Codex changes its hooks.
-- **Agent names beyond the person's windows (decision).** ADR-0140 keeps a name given from the agent list the same on the person's
+- **Agent names beyond the person's windows** (kept per person by K21, 2026-12-03). ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.
 - **ADR-0130 channel notices, the rest** (the hub and the owner's window are built): members' reads with access checked per page wait
@@ -406,8 +393,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **ADR-0155 slice 3: a second machine's team cannot join a board that writes a team** (t-2931 slice 3d-2, agora-ac's F1,
   2026-12-06). The hub refuses a `BoardJoinV2` that brings a team when the shared board's team is past version 0 (set on the hub, or
   another machine's joined team), so roles are never lost and the version never moves back; that machine keeps its board and team.
-  A merge rule (the union of members at a version past both, refused on two leaders) needs a decision (`docs/backlog/decisions.md`).
-  Until then the owner clears that machine's roles (a joined team with no members joins such a board as no team), lets the board
+  A merge rule (the union of members at a version past both, refused on two leaders) was not taken: the maintainer chose to keep
+  refusing (option (a), 2026-12-06). The owner clears that machine's roles (a joined team with no members joins such a board as no team), lets the board
   join, and sets them again on the shared board.
 - **`agora team`: the end-to-end test against the real writer** (t-2158, d29032ff8, 2026-12-05). The CLI sends TeamRoleSet and
   TeamUnbind with an empty target node (`writer_target()` in `crates/agora/src/teamcmd.rs`), so the hub has to route them to the

@@ -196,7 +196,8 @@ shape is agent-187's proposal (2026-12-05).
       as a node counts a version 1 store's cards.
     - Implementation note (t-2931 slice 3d-2): a board that already writes a team of the project (set on the hub, or another
       machine's joined one) takes no joined team with members: that join is refused and the machine keeps its board and team; a joined
-      team with every role cleared joins it as no team. A merge rule waits for a decision (`docs/backlog/decisions.md`). A machine's
+      team with every role cleared joins it as no team. A merge rule was not taken: the maintainer chose to keep refusing (option
+      (a), 2026-12-06, recorded in `docs/backlog/decisions.md` by 5e4663ed5). A machine's
       own team leaves the hub's copy when its board says `Promoted`; its later `TeamChanged` for that project is ignored.
     - Implementation note (t-2931 slice 3d-3): the node hands its team over only to a hub that agreed on `team.v1`; a project
       adopted for its team only (Review off) is not handed over (the hub joins only Review projects and the join keeps the Review
