@@ -1,0 +1,1 @@
+- In a narrow pane the head card keeps Restart and Stop as their icons first (their tooltips stay), so the views' words and the agent's name stop crowding them (t-4420 follow-up: the narrow-window head card).

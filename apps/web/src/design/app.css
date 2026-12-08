@@ -745,6 +745,12 @@
 /* t-4420: below 20rem the state pill leaves the card (the pane's bar or tab beside it still marks the state), so the name and the buttons
    keep their room. */
 @container pane-head (max-width: 20rem) { .pane-head__state { display: none; } }
+/* The squeeze starts with the actions: below 36rem Restart and Stop keep only their icons (their tooltips stay their names), so the
+   views' words and the agent's name keep their room in the band above 28rem, where the card's whole row once pushed the name out. */
+@container pane-head (max-width: 36rem) {
+  [data-pane-restart] .pane-head__word, [data-pane-stop] .pane-head__word { max-width: 0; overflow: hidden; }
+  [data-pane-restart], [data-pane-stop] { gap: 0; padding: 0 var(--space-1); }
+}
 @container pane-head (max-width: 28rem) {
   .pane-head__word { max-width: 0; overflow: hidden; }
   .pane-head__machine { display: none; }
