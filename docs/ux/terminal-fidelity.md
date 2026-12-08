@@ -347,7 +347,8 @@ person made asks (the pointer merely moving over a pane under any-motion trackin
 The person's keys are asked about in the terminal's own bar, over its top (so the terminal keeps its size), never in a dialog over the
 window (t-3728, `terminal/TypingBar.tsx`). The key that was refused and every key typed after it wait, in the order typed
 (`terminal/typingHold.ts`, at most 64 KiB: from the first key that does not fit on, nothing is kept, so what waits is always the start
-of what was typed), and the bar says how many; Allow signs the OK and types them all before any new key, and Not now or Esc drops them
+of what was typed, even when an earlier key's refusal arrives late), and the bar says how many. Allow signs the OK and types them all
+before any new key. Not now or Esc drops them
 (not while the OK is being sent). Keys sent before Allow whose answer has not arrived are waited for, so a key typed after Allow never
 overtakes them. The keyboard stays in the terminal, so a key typed ahead never presses Allow: it takes a click or a tap, or the
 keyboard path (t-4565): **Ctrl+Shift+X** (⇧⌘X on a Mac; `typing.focus-bar`, [`keybindings.md`](keybindings.md)), a key no terminal

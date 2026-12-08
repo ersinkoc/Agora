@@ -131,6 +131,21 @@ describe('the typing hold', () => {
     expect(m.typed).toEqual(['a']);
   });
 
+  it('keeps an earlier refused key when a later paste filled the hold', () => {
+    const { m, send, answer } = machine();
+    const h = new TypingHold(send);
+    h.type(enc('a'));
+    h.type(enc('b'));
+    m.waiting.shift()?.();
+    h.type(new Uint8Array(MAX_HELD_BYTES - 1).fill(0x41));
+    answer();
+    expect(h.state()).toEqual({ holding: true, held: 2, cut: true, answering: false });
+    m.granted = true;
+    h.release();
+    answer();
+    expect(m.typed).toEqual(['a', 'b']);
+  });
+
   it('a key typed after Allow waits for the refusals of keys sent before it, whatever order the machine answers in', () => {
     const { m, send } = machine();
     const h = new TypingHold(send);
@@ -161,6 +176,19 @@ describe('the typing hold', () => {
     h.type(new Uint8Array(MAX_HELD_BYTES).fill(0x41)); // does not fit beside a: cut
     h.type(enc('z')); // typed after the cut: not kept either
     while (m.waiting.length) m.waiting.shift()?.();
+    expect(m.typed).toEqual(['a', 'b']);
+  });
+
+  it('keeps the earlier key if a paste fills the hold while Allow waits for it', () => {
+    const { m, send, answer } = machine();
+    const h = new TypingHold(send);
+    h.type(enc('a'));
+    h.type(enc('b'));
+    m.waiting.shift()?.();
+    m.granted = true;
+    h.release();
+    h.type(new Uint8Array(MAX_HELD_BYTES - 1).fill(0x41));
+    answer();
     expect(m.typed).toEqual(['a', 'b']);
   });
 

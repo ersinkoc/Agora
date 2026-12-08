@@ -84,19 +84,25 @@ export class TypingHold {
     const asked = !this.draining || seq <= this.settled;
     const cutAt = asked ? this.cutAt : this.afterCutAt;
     if (cutAt !== undefined && seq >= cutAt) return;
-    if (this.bytes + bytes.length > MAX_HELD_BYTES) {
-      if (!asked) { this.afterCutAt = seq; return; }
-      this.cutAt = seq;
-      // A refusal of an earlier key can arrive after later keys were held: those later keys go too, so what stays is a start.
-      this.items = this.items.filter((it) => it.seq < seq);
-      this.bytes = this.items.reduce((n, it) => n + it.bytes.length, 0);
-      return;
-    }
     this.bytes += bytes.length;
     // In the order typed: a refusal of a key sent earlier can arrive after a key typed since.
     let i = this.items.length;
     while (i > 0 && (this.items[i - 1]?.seq ?? 0) > seq) i--;
     this.items.splice(i, 0, { seq, bytes });
+    if (this.bytes <= MAX_HELD_BYTES) return;
+
+    // Find the first item that does not fit in typing order. A later paste can make an earlier refusal appear to overflow.
+    let keptBytes = 0;
+    for (const [index, item] of this.items.entries()) {
+      if (keptBytes + item.bytes.length > MAX_HELD_BYTES) {
+        if (this.draining && item.seq > this.settled) this.afterCutAt = item.seq;
+        else this.cutAt = item.seq;
+        this.items.length = index;
+        this.bytes = keptBytes;
+        break;
+      }
+      keptBytes += item.bytes.length;
+    }
   }
 
   /** The OK is being signed and sent: Not now waits for it. */

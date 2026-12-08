@@ -230,7 +230,8 @@ checkpoint and retention decision.
     role presets and retained review links: [the round's record](../reviews/2026-12-08-evidence-audit-adr0155-boards.md), t-4544; the
     shared-board hand-on of ADR-0156 slice 3, no finding: [its record](../reviews/2026-12-06-evidence-audit-t3590.md), t-3590; the
     night's leader grant, renewal after a takeover and the old holder's prompt drop, one fix:
-    [its record](../reviews/2026-12-06-evidence-audit-t3657.md), t-3657)
+    [its record](../reviews/2026-12-06-evidence-audit-t3657.md), t-3657; typing grants and the confirmation buffer, one fix:
+    [the round's record](../reviews/2026-12-09-evidence-audit-typing-grants.md), t-4597)
 
 ## M2. Finish what is half built (all ADRs Accepted)
 
