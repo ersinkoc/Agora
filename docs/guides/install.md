@@ -101,7 +101,8 @@ right-click > Open the first time, and Windows SmartScreen asks you to choose Mo
 
 The app's first screen asks for the hub's address and its certificate (`ca.pem` in the hub's folder; on a machine that joined
 another's hub, in `~/.agora/link`). It shows the certificate's fingerprint: compare it with `agora hub fingerprint` before you
-press Connect. The app updates separately from `agora`: after `agora update`, install the release's matching installer too.
+press Connect. `agora desktop` opens the installed app with this filled in. The app updates separately from `agora`: when a machine
+has the app, `agora update` ends with the link to the same release's installer for it, and installs nothing itself.
 
 ## Every day
 

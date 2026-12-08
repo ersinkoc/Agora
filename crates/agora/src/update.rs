@@ -588,6 +588,25 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             {
                 say.out(key!("cli-update-local-network"), &[]);
             }
+            // ADR-0048 Amendment F item 3: the desktop app updates on its own; `agora update` names the release's installer for it and
+            // installs nothing itself.
+            if let Some(app) = agora_platform::find_desktop_app() {
+                if let Some(file) =
+                    desktop_installer(std::env::consts::OS, std::env::consts::ARCH, &app.path)
+                {
+                    say.out(
+                        key!("cli-update-desktop-app"),
+                        &[
+                            ("app", app.path.display().to_string().into()),
+                            ("version", wanted.clone().into()),
+                            (
+                                "url",
+                                format!("{}/v{wanted}/{file}", base.trim_end_matches('/')).into(),
+                            ),
+                        ],
+                    );
+                }
+            }
             ExitCode::SUCCESS
         }
         Err((id, reason)) => {
@@ -597,10 +616,60 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
     }
 }
 
+/// The desktop installer a release carries for this system (ADR-0048 Amendment F item 3, named by release.yml's `desktop` job), given
+/// the app found here: on Linux the AppImage for an AppImage and the `.deb` for an installed program. `None` where no release builds
+/// one (Linux and Windows on Arm, macOS on Intel).
+fn desktop_installer(os: &str, arch: &str, app: &Path) -> Option<&'static str> {
+    match (os, arch) {
+        ("linux", "x86_64") => Some(
+            if app
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("AppImage"))
+            {
+                "agora-desktop-linux-x86_64.AppImage"
+            } else {
+                "agora-desktop-linux-amd64.deb"
+            },
+        ),
+        ("macos", "aarch64") => Some("agora-desktop-macos-arm64.dmg"),
+        ("windows", "x86_64") => Some("agora-desktop-windows-x64.setup.exe"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_desktop_installer_is_the_one_the_release_carries_for_this_system() {
+        let appimage = Path::new("/home/u/.local/bin/Agora_0.3.60_amd64.AppImage");
+        let deb = Path::new("/usr/bin/agora-desktop");
+        assert_eq!(
+            desktop_installer("linux", "x86_64", appimage),
+            Some("agora-desktop-linux-x86_64.AppImage")
+        );
+        assert_eq!(
+            desktop_installer("linux", "x86_64", deb),
+            Some("agora-desktop-linux-amd64.deb")
+        );
+        assert_eq!(
+            desktop_installer("macos", "aarch64", Path::new("/Applications/Agora.app")),
+            Some("agora-desktop-macos-arm64.dmg")
+        );
+        assert_eq!(
+            desktop_installer("windows", "x86_64", Path::new(r"C:\A\Agora.exe")),
+            Some("agora-desktop-windows-x64.setup.exe")
+        );
+        // No release builds these.
+        assert_eq!(desktop_installer("linux", "aarch64", appimage), None);
+        assert_eq!(
+            desktop_installer("macos", "x86_64", Path::new("/Applications/Agora.app")),
+            None
+        );
+        assert_eq!(desktop_installer("windows", "aarch64", deb), None);
+    }
 
     /// F2451's review: a program just written is "busy" while a child some other thread forked before the file was closed has not
     /// exec'd yet. Here that child waits 1.5 s before exec, longer than the old 1 s of retries: the program is run once it is free,
