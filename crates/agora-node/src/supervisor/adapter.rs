@@ -1189,6 +1189,12 @@ impl Supervisor {
         self.agents.get(id).and_then(|e| e.agent.session.clone())
     }
 
+    /// An adapter agent's own session id once its adapter reported it (`session/reported`); `None` before, and for a terminal agent
+    /// ([`Self::session_of`]).
+    pub fn reported_session_of(&self, id: &AgentId) -> Option<String> {
+        self.adapters.get(id).and_then(|e| e.agent.session.clone())
+    }
+
     /// Every session id the node's agents have (ADR-0060): a session file naming one of these is never another agent's.
     pub fn known_sessions(&self) -> std::collections::HashSet<String> {
         self.agents

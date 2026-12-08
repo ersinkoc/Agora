@@ -710,9 +710,7 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                     &launch,
                     view.as_ref().and_then(|v| v.run_id),
                 );
-                if let Some(session) = &session {
-                    ev.session_reported(&id, session);
-                }
+                say_session_after_start(ctx, ev, &id, session.as_ref());
             }
             if !a.prompt.is_empty() {
                 if let Some(control) = prompt_term {
@@ -1703,6 +1701,8 @@ pub(crate) fn resume_agent(
         } else {
             ev.supervisor_events(&events, &views);
         }
+        // Its first reports may have been recorded before the start just said, as for a new start.
+        say_session_after_start(ctx, ev, &id, None);
     }
     ctx.wake_git();
     Ok(v1::AgentLaunchResult {
@@ -2072,6 +2072,41 @@ fn wire_account_status(status: crate::accounts::Status) -> v1::AccountStatus {
     }
 }
 
+/// Right after a start's `AgentStarted`: the agent's session id (ADR-0060: one the node chose at launch, or one an adapter agent
+/// reported since) and what the supervisor already holds of an adapter agent's session (modes and models, config options, commands;
+/// `Supervisor::session_events`, as a taken-up agent's are said, #932). The tick records an agent's first reports itself and may do
+/// so before the start records `AgentStarted` (nearly always under a policy that refuses skipping, as the start waits for the tick's
+/// judgement first, P2-16). The hub and the window drop a report about an agent they do not know yet, so the window never offered
+/// that agent's Mode and Model menus (2026-12-08). Each report replaces the one before, so one said twice changes nothing; one the
+/// tick has not taken yet, it says after this.
+fn say_session_after_start(
+    ctx: &ControlContext,
+    ev: &EventSink,
+    id: &AgentId,
+    launched: Option<&String>,
+) {
+    let (session, events, views) = {
+        let sup = ctx.sup();
+        let events = sup.session_events(id);
+        let views = if events.is_empty() {
+            Vec::new()
+        } else {
+            sup.list()
+        };
+        let session = sup
+            .session_of(id)
+            .or_else(|| sup.reported_session_of(id))
+            .or_else(|| launched.cloned());
+        (session, events, views)
+    };
+    if let Some(session) = &session {
+        ev.session_reported(id, session);
+    }
+    if !events.is_empty() {
+        ev.supervisor_events(&events, &views);
+    }
+}
+
 pub(super) fn launch_in_folder(
     ctx: &ControlContext,
     a: &v1::AgentLaunch,
@@ -2228,10 +2263,7 @@ pub(super) fn launch_in_folder(
             &launch,
             view.run_id,
         );
-        // ADR-0060: a session id the node chose at launch, recorded right after the start.
-        if let Some(session) = &session {
-            ev.session_reported(&id, session);
-        }
+        say_session_after_start(ctx, ev, &id, session.as_ref());
     }
     // ADR-0154: and again here, for a start recorded without it (the node's tick writes it too): the pick is in the session ledger
     // before the start is answered, so a restart right after never replaces the conversation with a new one. As every ledger write,

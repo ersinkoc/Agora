@@ -22,9 +22,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   agent-193). The other 51 were not run under the shell, which they get since S5: run each, port what fails with `goPlace`, and until
   then run it with `AGORA_E2E_FRAME=old`. agent-28 checked agent-192's half (t-4097, 2026-12-08): 21 pass under both frames (the ports
   are in its commit); node-update still needs its second build (the workspace version raised two patches, `AGORA_NEW_BINARY`), phone
-  passes under both frames since its disk-warning link got the 44 px target, and session-options runs under both frames but fails on the
-  product item below. `e2e-terminal-paste` can time out once on the first
-  run after a build (vite's cold dependency bundle; the next run passes). agent-197's first batch (t-4097, 2026-12-08): activity-line,
+  passes under both frames since its disk-warning link got the 44 px target, and session-options since the node says an agent's session
+  again after its start. `e2e-terminal-paste` can time out once on the first run after a build (vite's cold dependency bundle; the
+  next run passes). agent-197's first batch (t-4097, 2026-12-08): activity-line,
   agent-rename, chat-history, chat-rich, chat-touch, dynamic-projects, fleet-rows, helper, home-no-stripes and integration pass under
   both frames (chat-rich, dynamic-projects and integration took the fake agent from the repository's own `target/debug`, now from beside
   `AGORA_PERF_BIN` as `browser-harness.mjs` does), explorer-no-bars passes under the shell and fails under the old frame on the item
@@ -38,10 +38,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `AGORA_E2E_FRAME=old node scripts/e2e-explorer-no-bars.mjs`: a 223 px pane bar shows 38 px of "codex · teal", under its 48 px floor.
   It already fails on the v0.3.59 tag (437c97f7e), so it is not new; under the window shell the same check passes. Give the old frame's
   pane bar the name's room first (its chips give way), or retire the check's old-frame run when the old frame goes.
-- **A chat agent's mode and model menus sometimes never appear** (t-4097, agent-28, 2026-12-08). In `e2e-session-options` the second
-  ACP agent (fake-acp-b) showed no Mode or Model menu within 30 s in 3 of about 20 runs on gmktec, under both frames, while `agora agent
-  list` had it idle and running and the first and third agents' menus came: the window never got that agent's `session`. No frame code
-  is involved; likely a race between the agent's session report and the window's view of it (node or hub).
+- **A report about an agent before its start is still dropped where it is read** (agent-28, agent-191, 2026-12-08). The node records
+  an adapter agent's first reports (modes and models, session, state) from its tick, which may come before the start records
+  `AgentStarted`; the hub's projection (`AgentSessionOptions` and the rest need a known agent) and the window's `net/view.ts` drop them.
+  The AgentStart, folder and resume starts now say the session again right after `AgentStarted` (`say_session_after_start` in
+  `control/execute.rs`, tests in `crates/agora/tests/acp.rs`). Still open: a helper another agent starts through the mesh
+  (`spawn.rs`, the same shape) is not covered, and as defense in depth the hub and the window could keep such a report until the
+  agent's `AgentStarted` (also the TUI).
 - **The hub's published node capabilities are at their documented cap of 16** (t-3205 S8b 2d, f603fbd3d; agent-191, 2026-12-06).
   `projection::PUBLISHED_CAPABILITIES` fails a const assert at a 17th word, and `agent.activity.v1` (ADR-0161) and
   `hub.auto_takeover.v1` are coming. Only `protocol.md` (ADR-0132's `NodeSnapshot.capabilities`, "at most 16") sets the number. Nothing

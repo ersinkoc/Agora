@@ -1892,3 +1892,157 @@ fn a_secret_the_bridge_cuts_while_halving_an_item_leaves_no_piece_in_the_window_
     drop(node);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// The hub and the window take an agent's modes and models, its session and its slash commands only for an agent they know, which
+/// `AgentStarted` makes: a report before it is dropped by both, and the window then never offers the agent's Mode and Model menus (seen
+/// in e2e-session-options, 2026-12-08). The start records `AgentStarted` after the tick has judged the agent's first reports (P2-16,
+/// under a policy that refuses skipping) or whenever the start thread gets to it, while the tick records those reports itself; so the
+/// node says what it holds again right after the start. Both start shapes, in a folder (`--cwd`, as the window) and in the project.
+#[test]
+fn an_acp_agents_first_reports_are_said_after_its_start() {
+    // Under `forbid` the start waits for the tick's judgement, so the tick records the first reports before the start nearly always.
+    let Some((home, node)) =
+        node_with_acp_policy("after-start", Some("skip_permissions = forbid\n"))
+    else {
+        return;
+    };
+    let repo = home.join("demo");
+    let ids: Vec<String> = (0..10)
+        .map(|i| {
+            let mut args = vec!["agent", "start", "acp-fake"];
+            if i % 2 == 0 {
+                args.extend(["--cwd", repo.to_str().unwrap()]);
+            }
+            let (code, out) = agora(&home, &args);
+            assert_eq!(code, 0, "{out}");
+            let id = out
+                .split_whitespace()
+                .find(|w| w.starts_with("agent-"))
+                .expect("an agent id")
+                .trim_matches(|c: char| !c.is_alphanumeric() && c != '-')
+                .to_string();
+            wait_ready(&home, &id);
+            id
+        })
+        .collect();
+    offers_modes(&home, &ids);
+    drop(node);
+    reports_follow_each_start(&home, &ids);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Every agent in `ids` has an `AgentSessionOptions` and an `AgentSessionReported` after its last `AgentStarted` in the node's event log
+/// (the node is stopped).
+fn reports_follow_each_start(home: &Path, ids: &[String]) {
+    use v1::event::Body;
+    let log = agora_node::event_buffer::DiskEventLog::open(&home.join("data/events"), u64::MAX)
+        .expect("the node's event log");
+    let events: Vec<v1::Event> = log
+        .replay_after(0)
+        .expect("replay")
+        .iter()
+        .map(|p| v1::Event::decode(p.as_slice()).expect("an event"))
+        .collect();
+    let mut missing = Vec::new();
+    for id in ids {
+        let start = events
+            .iter()
+            .rposition(|e| matches!(&e.body, Some(Body::AgentStarted(b)) if b.agent_id == *id))
+            .unwrap_or_else(|| panic!("{id} has no AgentStarted in the log"));
+        let after = &events[start + 1..];
+        if !after
+            .iter()
+            .any(|e| matches!(&e.body, Some(Body::AgentSessionOptions(b)) if b.agent_id == *id))
+        {
+            missing.push(format!(
+                "{id}: no AgentSessionOptions after its AgentStarted"
+            ));
+        }
+        if !after
+            .iter()
+            .any(|e| matches!(&e.body, Some(Body::AgentSessionReported(b)) if b.agent_id == *id))
+        {
+            missing.push(format!(
+                "{id}: no AgentSessionReported after its AgentStarted"
+            ));
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+/// Every agent in `ids` has reported its modes: a mode switch is accepted only then.
+fn offers_modes(home: &Path, ids: &[String]) {
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut c = Client::connect(&home.join("node.sock")).unwrap();
+    for id in ids {
+        while c
+            .call(Cmd::AgentSetMode(v1::AgentSetMode {
+                agent_id: id.clone(),
+                mode: "build".into(),
+            }))
+            .unwrap()
+            .is_err()
+        {
+            assert!(Instant::now() < end, "{id} never offered its modes");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+/// The same for a resume (ADR-0060): the resumed agent's first reports are said after the start that resumes it.
+#[test]
+fn a_resumed_acp_agents_first_reports_are_said_after_its_start() {
+    let Some((home, node)) = node_with_acp_before(
+        "after-resume",
+        Some("skip_permissions = forbid\n"),
+        |home| {
+            std::fs::write(
+                home.join("manifests/acp-load.toml"),
+                format!("kind = \"acp-load\"\ndisplay_name = \"Fake ACP\"\nversion = \"1\"\nmin_engine = 1\n[structured]\nacp = {{ argv = [{:?}, \"--acp\", \"--load-session\"] }}\n", fake_agent()),
+            )
+            .unwrap();
+        },
+    ) else {
+        return;
+    };
+    let ids: Vec<String> = (0..3)
+        .map(|_| started_agent_of(&home, "acp-load"))
+        .collect();
+    offers_modes(&home, &ids);
+    // Killed with its agents running: a restarted node finds them interrupted, with their own sessions, so Resume is offered.
+    drop(node);
+    let _ = std::fs::remove_file(home.join("node.sock"));
+    let mut cmd = Command::new(AGORA);
+    cmd.args(["node", "run", "--project"])
+        .arg(home.join("demo"))
+        .env("AGORA_HOME", &home)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let node = Node(cmd.spawn().expect("start node"));
+    for id in &ids {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let (_, list) = agora(&home, &["agent", "list"]);
+            let row = list
+                .lines()
+                .find(|l| l.starts_with(&format!("{id}\t")))
+                .unwrap_or_default()
+                .to_string();
+            if row.ends_with("\tstill-running") {
+                let (code, out) = agora(&home, &["agent", "stop", id]);
+                assert_eq!(code, 0, "{out}");
+            } else if row.ends_with("\tresume") {
+                break;
+            }
+            assert!(Instant::now() < end, "{id} is not offered Resume: {list}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let (code, out) = agora(&home, &["agent", "resume", id]);
+        assert_eq!(code, 0, "{out}");
+        wait_ready(&home, id);
+    }
+    offers_modes(&home, &ids);
+    drop(node);
+    reports_follow_each_start(&home, &ids);
+    let _ = std::fs::remove_dir_all(&home);
+}
