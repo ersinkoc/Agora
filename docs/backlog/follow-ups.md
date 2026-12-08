@@ -536,10 +536,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   even when nothing changed, so commit only the baselines a change really moved. If a compare ever counts pixels here with no change
   behind them, probe one variable at a time (viewport-only capture, an opaque overlay, Chromium raster flags) before any wider
   threshold.
-- `scripts/e2e-team.mjs` failed once in three runs under the window shell on d4ded20b4 + t-3205 S11c (blackview, agent-193,
-  2026-12-07): after "Leader not running", **Make leader** answered "Someone changed the team first" and the leader dialog stayed open
-  (line 347's wait for it to close). The old frame passed the same tree, and the shell passed it 2/2 right after. The window may have
-  read the team before the hub's statement of the unbound run reached it; find the version it sent, with the hub's log, before a fix.
 - `scripts/e2e-team-chat-reload.mjs` failed once in agent-113's local-ci at dcf76d723 (blackview, 2026-12-07). The run used a
   clean clone with its own target, with other cargo runs going beside it. The error was "no relay socket for agent-1" after
   `relaySocket`'s 15 s wait: the fake agent's relay never listened. A fresh rerun on dcc3e76a2 passed 8/8, and CI's web job
@@ -695,7 +691,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Which assertion failed on WHITE was not kept: if it fails again, note it. A second `idle` for the gated agent would mean a 350 ms
   frame outlasted 600 ms (a fake-agent sleep stretched by 250 ms or more).
 
-- **Terminal history can lose a row on resize re-subscription** (ADR-0100, t-682 and t-689, parked 2026-12-02).
+- **Terminal history can lose a row on resize re-subscription** (ADR-0100, t-682 and t-689, parked 2026-12-02; t-4606).
+  Pinned since 2026-12-08 by two ignored tests that drive the order instead of timing it: a clear (059661db8) and a size
+  (f47121931) that the node applied before the pane watched again. Both are red 20/20 in `crates/agora-tui/tests/history_replay.rs`.
+  The fix is ADR-0100 Amendment A, option (b), accepted 2026-12-08: the client asks for a repaint on its open stream, and the node
+  queues it behind what that stream holds. It is being built in steps under t-4606, and this entry goes when the tests pass.
+  Soft wraps at the history/screen boundary and between emulators stay named limits there (below).
   The PTY probe in `crates/agora-tui/tests/history_replay.rs` clears the display with ED 2 on SIGWINCH. The node moves the old
   screen into history. If the TUI re-subscribes after that clear, it reads the new repaint with zero history and misses the raw
   clear that would add the row locally. On macOS, the probe's `sleep 0.45`–`0.55` reproduced the gap in 5 of 36 runs.
