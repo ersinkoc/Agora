@@ -3429,6 +3429,10 @@ office-open-machine = Makineyi aç
 office-open-agent = Ajanı aç
 # t-2950: a "Needs you" row in the Office opens the request's own card in place.
 office-answer = Yanıtla
+office-needs-in-sidebar = { $count ->
+    [one] 1 tanesi kenar çubuğunda
+   *[other] { $count } tanesi kenar çubuğunda
+}
 office-answer-for = { $name } isteğini yanıtla
 office-board = Proje panosu
 office-recent = Son mesajlar

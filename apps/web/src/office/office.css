@@ -75,6 +75,8 @@
 }
 .office-tag:hover, .office-tag:focus-visible { border-color: var(--accent); z-index: 1; }
 .office-tag svg, .office-row svg { width: 1rem; height: 1rem; flex: none; color: var(--text-muted); }
+/* t-4478: a state's mark keeps its state's colour (the `state--*` around it): Working is blue here too, not the icons' grey. */
+.office-tag .state__mark, .office-row .state__mark { color: inherit; }
 .office-agent-tag small { display: block; color: var(--text-muted); text-align: start; }
 .office-hub { border-color: var(--accent); pointer-events: none; }
 .office-agent-tag { --office-status: var(--state-unknown); }

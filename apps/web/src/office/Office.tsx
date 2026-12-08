@@ -1,4 +1,5 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { SidebarNeeds } from './sidebarNeeds';
 import { useTouch } from '../terminal/KeyBar';
 import { Menu, type MenuItem } from '../layout/Menu';
 import { BoardView } from '../components/BoardView';
@@ -128,6 +129,8 @@ function Legend() {
 // `onMessages`: Team chat at the messages written to an agent, as its tile's unread chip opens it (t-3326, gap 18).
 export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChanges, onMessages, whole, loadHistory, onBoardNavigate }: { state: OfficeState; onOpen: (agentId: string) => void; onResolve?: OfficeResolve; onHandOff?: (agentId: string) => void; onMessages?: (agentId: string) => void; onOpenChanges?: (agentId: string) => void; whole?: boolean; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
   const { fleet, machines, approvals, boards, messages, link, locations, notice } = state;
+  // t-4478: the shell's right sidebar draws the requests while it is open; the campus column then points to it.
+  const inSidebar = useContext(SidebarNeeds);
   const buildings = useMemo(() => officePlan(machines, fleet, boards, approvals, locations), [machines, fleet, boards, approvals, locations]);
   const activity = useMemo(() => officeActivity(buildings, messages, boards), [buildings, messages, boards]);
   const places = useMemo(() => officePlaces(buildings), [buildings]);
@@ -694,7 +697,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
               return { words: first && t(`office-asks-${askKind(first)}`), waited: needsWaited(askedSince(agentId), now) };
             }}
             doing={feedDoing} requestIds={(agentId) => asking.get(agentId)?.map((approval) => approval.id) ?? []}
-            answering={answering} onAnswering={setAnswering} onHandOff={onHandOff} notice={askNotice} canAnswer={!!onResolve} footer={githubRow} onProject={(id) => {
+            answering={answering} onAnswering={setAnswering} onHandOff={onHandOff} notice={askNotice} canAnswer={!!onResolve} footer={githubRow} {...(inSidebar ? { inSidebar } : {})} onProject={(id) => {
               setProjectId(id);
               setRouteKey(undefined);
             }} onVisit={visit} onRoute={unavailable ? undefined : showRoute} onBoard={openProjectBoard} />

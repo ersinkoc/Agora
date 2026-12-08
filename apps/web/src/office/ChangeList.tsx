@@ -36,7 +36,8 @@ export function ChangeList({ changes, names, locations, now, onVisit, doing, lim
         const when = change.undated ? undefined : changeAgo(change.atMs, now);
         const state = change.state ?? 'unknown';
         const icon = change.kind === 'task' ? <Icon name="board" /> : change.kind === 'message' ? <Icon name="chat" />
-          : change.kind === 'approval' ? <Mark state="needs-you" /> : <Mark state={state} />;
+          // t-4478: a state's mark in that state's colour (Working blue, ADR-0102), as on every other surface.
+          : <span className={`state state--${change.kind === 'approval' ? 'needs-you' : state}`} data-change-mark=""><Mark state={change.kind === 'approval' ? 'needs-you' : state} /></span>;
         const main = change.kind === 'task'
           ? <span dir="auto">{visible(change.title || t('board-task-untitled'))}</span>
           : change.kind === 'message'

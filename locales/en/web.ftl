@@ -3553,6 +3553,10 @@ office-open-machine = Open machine
 office-open-agent = Open agent
 # t-2950: a "Needs you" row in the Office opens the request's own card in place.
 office-answer = Answer
+office-needs-in-sidebar = { $count ->
+    [one] 1 in the sidebar
+   *[other] { $count } in the sidebar
+}
 office-answer-for = Answer { $name }'s request
 office-board = Project board
 office-recent = Recent messages

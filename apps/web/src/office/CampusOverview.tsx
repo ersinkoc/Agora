@@ -13,7 +13,7 @@ import type { campusOverview, campusProjects } from './overview';
 type Overview = ReturnType<typeof campusOverview>;
 type Projects = ReturnType<typeof campusProjects>;
 
-export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, sinceOf, endedOf, ask, asks, doing, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, onProject, onVisit, onRoute, onBoard }: {
+export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, sinceOf, endedOf, ask, asks, doing, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, inSidebar, onProject, onVisit, onRoute, onBoard }: {
   overview: Overview;
   projects: Projects;
   project?: Projects[number];
@@ -49,6 +49,8 @@ export function CampusOverview({ overview, projects, project, route, changes, na
   canAnswer?: boolean;
   /** Drawn after everything else (the way into the GitHub pane). */
   footer?: ReactNode;
+  /** t-4478: while the window's right sidebar shows the requests, the way to it: "Needs you" is then one line that opens it, not a list. */
+  inSidebar?: () => void;
   onProject: (id: string) => void;
   onVisit: (location: OfficeSelection) => void;
   onRoute?: (route?: OfficeActivity) => void;
@@ -61,7 +63,8 @@ export function CampusOverview({ overview, projects, project, route, changes, na
   // to the overview when none is left (the list goes with its last row); a focus elsewhere (a terminal, the search) is left alone.
   const needsList = useRef<HTMLElement>(null);
   const top = useRef<HTMLDivElement>(null);
-  const openCard = !!answering && needsYou.some((entry) => entry.location.agent === answering) && !!ask?.(answering);
+  // t-4478: while the sidebar holds the requests no card opens here, so one open closes.
+  const openCard = !inSidebar && !!answering && needsYou.some((entry) => entry.location.agent === answering) && !!ask?.(answering);
   // t-3145: while this list is on screen, the window's "N things need you" banner is a copy of it for what it draws (each row's agent and
   // the requests drawn for it; the rows past "Show more" are not drawn), and is hidden when that is all it counts (needsPanel). Off screen
   // (a narrow Office scrolled away, or stacked under a tall stage) it does not count.
@@ -74,7 +77,8 @@ export function CampusOverview({ overview, projects, project, route, changes, na
     const seen = new IntersectionObserver((entries) => { for (const entry of entries) setNeedsInView(entry.isIntersecting); });
     seen.observe(section);
     return () => seen.disconnect();
-  }, [hasNeeds]);
+    // The list comes and goes with the sidebar too (t-4478); its one line is no copy of the banner.
+  }, [hasNeeds, !!inSidebar]);
   const drawnKeys = (needsExpanded ? needsYou : needsYou.slice(0, NEEDS_ROWS)).flatMap(({ location }) =>
     location.agent ? [location.agent, ...(requestIds?.(location.agent) ?? [])] : []).join('\n');
   useEffect(() => (needsInView && drawnKeys ? needsPanel.show(drawnKeys.split('\n')) : undefined), [needsInView, drawnKeys]);
@@ -104,7 +108,14 @@ export function CampusOverview({ overview, projects, project, route, changes, na
       </p>
     </section>
 
-    {needsYou.length > 0 && <section className="office-section" ref={needsList}>
+    {needsYou.length > 0 && inSidebar && <section className="office-section" data-office-needs-sidebar="">
+      <h3>{t('state-needs-you')}</h3>
+      <button type="button" className="office-row" onClick={inSidebar}>
+        <span className="office-dot" aria-hidden="true" data-state="needs-you" />
+        <span>{t('office-needs-in-sidebar', { count: needsYou.length })}</span><Icon name="chevron" />
+      </button>
+    </section>}
+    {needsYou.length > 0 && !inSidebar && <section className="office-section" ref={needsList}>
       <h3>{t('state-needs-you')}</h3>
       <OverviewRows rows={needsYou} expanded={needsExpanded} onExpand={() => setNeedsExpanded(true)} item={({ name, machine, floor, location }) => {
         const id = location.agent ?? '';

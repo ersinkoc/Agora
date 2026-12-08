@@ -52,6 +52,8 @@ describe('a state row in "Just now"', () => {
     expect([...host.querySelectorAll('.office-change-when')].map((x) => x.textContent)).toEqual(['· just now', '· just now']);
     act(() => root.render(<ChangeList changes={changes} names={names} locations={new Map()} now={now} onVisit={() => {}} />));
     expect(host.querySelector('.office-row small')?.textContent).toBe('Working · just now');
+    // t-4478 (R6-4): each row's mark is drawn in its state's colour (the state class around it), Working blue as everywhere else.
+    expect([...host.querySelectorAll('[data-change-mark]')].map((x) => x.className)).toEqual(['state state--working', 'state state--idle']);
     act(() => root.unmount());
   });
 });

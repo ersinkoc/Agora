@@ -109,12 +109,47 @@ const overview = (needsYou: Overview['needsYou']): Overview => ({
 } as unknown as Overview);
 
 // The Office keeps which request is open (its answer guard follows it); this host keeps it the same way.
-function Campus({ needsYou, asks }: { needsYou: Overview['needsYou']; asks: ReadonlyMap<string, ApprovalModel> }) {
+function Campus({ needsYou, asks, inSidebar }: { needsYou: Overview['needsYou']; asks: ReadonlyMap<string, ApprovalModel>; inSidebar?: () => void }) {
   const [answering, setAnswering] = useState<string>();
   return <CampusOverview overview={overview(needsYou)} projects={[]} changes={[]} names={new Map()} locations={new Map()} now={0}
     ask={(id) => { const x = asks.get(id); return x ? <OfficeAsk approval={x} agent={agent} onResolve={() => true} /> : undefined; }}
-    answering={answering} onAnswering={setAnswering} onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />;
+    answering={answering} onAnswering={setAnswering} {...(inSidebar ? { inSidebar } : {})} onProject={() => {}} onVisit={() => {}} onBoard={() => {}} />;
 }
+
+// t-4478 (R6-4, the round 5 close audit's gap 4): since t-4267 one request is never drawn twice. While the shell's right sidebar draws
+// the requests, the campus column's "Needs you" is one line saying how many wait there, which opens it; no rows, no Answer, no card.
+describe('Campus "Needs you" beside an open sidebar', () => {
+  it('is one line that opens the sidebar, and the rows come back when the sidebar closes', () => {
+    const one = ask();
+    const two = ask({ id: 'n1/p2', localId: 'p2', agentId: 'n1/a2', agentName: 'claude · plum' });
+    const asks = new Map([[one.agentId, one], [two.agentId, two]]);
+    const rows = [row('n1/a1', 'codex · mint'), row('n1/a2', 'claude · plum')];
+    const opened: string[] = [];
+    act(() => root.render(<Campus needsYou={rows} asks={asks} inSidebar={() => opened.push('needs')} />));
+    expect(host.querySelector('[data-office-answer]')).toBeNull();
+    expect(host.querySelector('.office-needs-row')).toBeNull();
+    const line = host.querySelector('[data-office-needs-sidebar] button') as HTMLButtonElement;
+    expect(line.textContent).toBe('2 in the sidebar');
+    act(() => line.click());
+    expect(opened).toEqual(['needs']);
+    act(() => root.render(<Campus needsYou={rows} asks={asks} />));
+    expect(host.querySelector('[data-office-needs-sidebar]')).toBeNull();
+    expect(host.querySelectorAll('[data-office-answer]').length).toBe(2);
+  });
+
+  it('closes a card that was open when the sidebar opens', () => {
+    const one = ask();
+    const asks = new Map([[one.agentId, one]]);
+    act(() => root.render(<Campus needsYou={[row('n1/a1', 'codex · mint')]} asks={asks} />));
+    act(() => host.querySelector<HTMLButtonElement>('[data-office-answer]')!.click());
+    expect(host.querySelector('[data-office-ask]')).not.toBeNull();
+    act(() => root.render(<Campus needsYou={[row('n1/a1', 'codex · mint')]} asks={asks} inSidebar={() => {}} />));
+    expect(host.querySelector('[data-office-ask]')).toBeNull();
+    act(() => root.render(<Campus needsYou={[row('n1/a1', 'codex · mint')]} asks={asks} />));
+    // Closed for good: it does not open again by itself when the sidebar closes.
+    expect(host.querySelector('[data-office-ask]')).toBeNull();
+  });
+});
 
 describe('Campus "Needs you" rows', () => {
   const draw = (needsYou: Overview['needsYou'], asks: ReadonlyMap<string, ApprovalModel>) =>

@@ -1,3 +1,4 @@
+import { SidebarNeeds } from '../office/sidebarNeeds';
 import type { ActionResult } from '../net/refusal';
 import { BoardTaskNavigation, currentTaskTarget, type TaskContextAction, type TaskContextActions, type TaskContextTarget } from './boardTaskNavigation';
 import { canCleanWorkspaces } from '../net/workspaces';
@@ -266,6 +267,9 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     if (!shellOn) { setShowDetails(open); return; }
     setPlaceSidebar((cur) => { const next = { ...cur, [shellAt.place]: open }; saveSidebarChoices(next); return next; });
   }, [endRoom, shellOn, shellAt.place]);
+  // t-4478 (R6-4): while the shell's right sidebar is open it draws the requests, so the Office's campus column points to it instead of
+  // listing them again; the way there opens the sidebar on Needs you.
+  const sidebarNeeds = useMemo(() => (shellOn && detailsShown ? () => { setRailTab('needs'); setDetailsOpen(true); } : undefined), [shellOn, detailsShown, setRailTab, setDetailsOpen]);
   const [reviewing, setReviewing] = useState<string | undefined>();
   const [browsing, setBrowsing] = useState<string | undefined>();
   const [history, setHistory] = useState<string | undefined>();
@@ -618,6 +622,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       <BoardTaskNavigation.Provider value={taskNavigation}>
       <Arrangement.Provider value={arrangement}>
       <AgentMenuContext.Provider value={agentMenu}>
+      <SidebarNeeds.Provider value={sidebarNeeds}>
         <Shell places={PLACES} props={shellProps} side={showAgents} onSide={setShowAgents} sideRoom={sideCap(windowWidth, frameBar, detailsShown ? rightWidth : RAIL_PX)}
           aside={<div className="shell-end" data-open={detailsShown} style={{ ['--shell-end-w' as string]: `${rightWidth}px` }}>
             {detailsShown && <div className="shell-end__resize"><Resizer side="end" value={rightWidth} min={260} max={560} reset={320} onChange={setRightWidth} /></div>}
@@ -668,6 +673,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
         {browsing && filesOf && find(browsing) && filesOf(find(browsing) as AgentTileModel) && <FilesDialog agent={find(browsing) as AgentTileModel} files={filesOf(find(browsing) as AgentTileModel) as WorkspaceFiles} load={loadDiff} held={heldFiles(boards, find(browsing) as AgentTileModel)} onClose={() => setBrowsing(undefined)} />}
         {removing && workspaces && <WorkspaceCleanup machine={{ id: removing.machineId ?? '', name: removing.machine }} actions={workspaces} only={{ branch: removing.worktree?.branch ?? '', folder: removing.worktree?.path ?? '' }} onClose={() => setRemoving(undefined)} />}
         {reviewing && loadDiff && find(reviewing) && <DiffDialog agent={find(reviewing) as AgentTileModel} load={loadDiff} read={filesOf?.(find(reviewing) as AgentTileModel)?.read} onClose={() => setReviewing(undefined)} />}
+      </SidebarNeeds.Provider>
       </AgentMenuContext.Provider>
       </Arrangement.Provider>
       </BoardTaskNavigation.Provider>
