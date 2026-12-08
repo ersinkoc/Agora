@@ -9,10 +9,11 @@
 //   3. Needs you lists every request as a card; Agents lists the agents and no request; More (t-4421) is a page of the frame's places in
 //      the icon bar's order (Team chat, Changes, Usage, Machines, 3D Office, Settings), each row a finger tall and none cut, with no
 //      Search; Team chat opens from it and its Back returns to More.
+//   4. Board's top bar is the other tabs' bar (t-4501): its title, Search and the theme button, no Back, as tall as Agents'.
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-phone-frame.mjs
-//   AGORA_SCREENSHOTS=docs/ux/screens PW_DIR=… node scripts/e2e-phone-frame.mjs   # also writes phone-frame-{home,needs,agents,more}-{dark,light}.png
+//   AGORA_SCREENSHOTS=docs/ux/screens PW_DIR=… node scripts/e2e-phone-frame.mjs   # also writes phone-frame-{home,needs,agents,more,board}-{dark,light}.png
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -108,6 +109,14 @@ try {
           const g = await agents.evaluate(() => ({ cards: document.querySelectorAll('[id^="phone-ask-"]').length, rows: document.querySelectorAll('[data-agent-row]').length, current: document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab') }));
           check(g.cards === 0 && g.rows > 0 && g.current === 'agents', `${tag}: Agents lists ${g.rows} agents and no request, marked in the bar`);
           if (shots) await agents.screenshot({ path: join(shots, `phone-frame-agents-${scheme}.png`) });
+          const topOf = (p) => p.evaluate(() => ({ h: Math.round(document.querySelector('.phone__top')?.getBoundingClientRect().height ?? 0),
+            buttons: [...document.querySelectorAll('.phone__top button')].map((b) => b.getAttribute('aria-label')) }));
+          const agentsTop = await topOf(agents);
+          const board = await go('board');
+          const b = await topOf(board);
+          check(b.buttons.join(',') === agentsTop.buttons.join(',') && b.buttons.includes('Search') && b.h === agentsTop.h,
+            `${tag}: Board's top bar is the other tabs' bar (${b.buttons.join(' | ')}, ${b.h} px; Agents ${agentsTop.buttons.join(' | ')}, ${agentsTop.h} px)`);
+          if (shots) await board.screenshot({ path: join(shots, `phone-frame-board-${scheme}.png`) });
         }
         await ctx.close();
       }

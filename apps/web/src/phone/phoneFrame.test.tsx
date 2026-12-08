@@ -49,6 +49,31 @@ describe('the phone addresses', () => {
   });
 });
 
+// t-4501 (R7-3, the round 6 close audit's gap 3): the Board tab's top bar is the other tabs' bar: its title, Search and the theme
+// button, with no Back (Board is a place of the bottom bar).
+describe("the phone's top bar on every tab", () => {
+  const top = () => host.querySelector('header.phone__top') as HTMLElement;
+  const controls = () => [...top().querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
+  it('is the same on Board as on Home, Needs you, Agents and More: the title, Search and the theme', () => {
+    const onCommand = vi.fn();
+    for (const view of ['needs', 'agents', 'more'] as const) {
+      act(() => root.render(<PhoneHome view={view} agents={fleet} machines={machines} approvals={asks} link="live" onOpen={() => undefined} onCommand={onCommand} />));
+      expect(controls()).toEqual(['Search', 'Choose theme']);
+    }
+    act(() => root.render(<PhoneDetails tab="board" agents={fleet} machines={machines} boards={demoBoards} messages={[]} onOpen={() => undefined} onBack={() => undefined}
+      onCommand={onCommand} bottom={<a href="#/board">Board</a>} />));
+    expect(top().querySelector('h1')?.textContent).toBe('Board');
+    expect(controls()).toEqual(['Search', 'Choose theme']);
+    act(() => { (top().querySelector('button[aria-label="Search"]') as HTMLButtonElement).click(); });
+    expect(onCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Back, and no Search, on the screens More opens', () => {
+    act(() => root.render(<PhoneDetails tab="usage" agents={fleet} machines={machines} boards={[]} messages={[]} onOpen={() => undefined} onBack={() => undefined} onCommand={() => undefined} />));
+    expect(controls()).toEqual(['Back to More']);
+  });
+});
+
 describe("the phone's bottom bar", () => {
   it('is Home, Needs you with its count, Agents, Board and More, the screen shown marked', () => {
     draw('agents');

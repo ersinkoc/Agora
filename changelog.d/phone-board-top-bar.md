@@ -1,0 +1,1 @@
+- On a phone the Board tab has the same top bar as the other tabs, with Search and the theme button (t-4501).

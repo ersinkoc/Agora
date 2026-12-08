@@ -69,7 +69,8 @@ terminals get the key bar when the screen is a touch screen.
    - **Home**;
    - **Needs you**, with its count;
    - **Agents**;
-   - **Board** (`#/board`, which keeps the bar): a project's tasks as the window's Board draws them (t-4361). The project is a choice
+   - **Board** (`#/board`, which keeps the bar and the other tabs' top bar: its title, Search and the theme, t-4501; screens
+     `screens/phone-frame-board-{dark,light}.png`): a project's tasks as the window's Board draws them (t-4361). The project is a choice
      (the last one chosen on this device, else the first), the columns are tabs with their counts, and Add task is there where the
      board can be written;
    - **More** (`#/more`, t-4421, the frame `phoneMore`): a page, not a sheet over the bar. It lists the places that do not fit the

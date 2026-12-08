@@ -634,7 +634,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
 const DETAILS_LABEL: Record<PhoneDetailsTab, string> = { board: 'board-title', messages: 'ide-tab-messages', changes: 'ide-tab-changes', usage: 'ide-tab-usage' };
 
 // One of them on a phone: a screen with Back, as the theme editor. It draws what the side panel draws for that subject.
-export function PhoneDetails({ tab, agents, machines, boards, messages, onOpen, onBack, conversationAvailable, bottom }: {
+export function PhoneDetails({ tab, agents, machines, boards, messages, onOpen, onBack, onCommand, conversationAvailable, bottom }: {
   tab: PhoneDetailsTab;
   // t-4269: the board is a place of the bottom bar, so its screen keeps the bar (PhoneBar); Team chat and Usage, reached from More, do not.
   bottom?: ReactNode;
@@ -645,9 +645,12 @@ export function PhoneDetails({ tab, agents, machines, boards, messages, onOpen, 
   messages: readonly MessageModel[];
   onOpen: (id: string) => void;
   onBack: () => void;
+  // t-4501: Search (the command palette), in the Board tab's top bar as on the other tabs'.
+  onCommand?: () => void;
   conversationAvailable?: boolean;
 }) {
-  // t-4361: the bottom bar's Board is a place, named as the bar names it, with no Back.
+  // t-4361: the bottom bar's Board is a place, named as the bar names it, with no Back. t-4501 (R7-3, the round 6 close audit's gap 3):
+  // its top bar is the other tabs' bar: the title, Search and the theme button.
   const title = t(tab === 'board' ? 'shell-place-board' : DETAILS_LABEL[tab]);
   const place = tab === 'board' && !!bottom;
   const taskNavigation: TaskContextActions = conversationAvailable ? {
@@ -664,6 +667,8 @@ export function PhoneDetails({ tab, agents, machines, boards, messages, onOpen, 
       top={<>
         {!place && <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back-more')} title={t('phone-back-more')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>}
         <h1 className="phone-title">{title}</h1>
+        {place && onCommand && <button type="button" className="phone-iconbtn" onClick={onCommand} aria-label={t('phone-search')} title={t('phone-search')}><Icon name="search" className="size-5" /></button>}
+        {place && <ThemePicker />}
       </>}>
       <BoardTaskNavigation.Provider value={taskNavigation}>
       {tab === 'board' && boards.length > 0 ? <PhoneBoard boards={boards} />
