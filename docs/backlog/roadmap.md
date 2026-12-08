@@ -76,8 +76,8 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   the Mac. The hub recorded the helper in the same portable project with its Blackview parent, the browser showed that
   relationship, and the parent followed the helper over the mesh. A separate two-node rehearsal on Blackview with the same
   release and web build also verified that a standing grant covered a later matching start.
-- [ ] **M8.2 The board drives the work** (ADR-0095): shared-board Review and subtasks are built (M3.2). A task can be given to an
-  agent on another machine. Acceptance notices and automatic pickup follow the steps below.
+- [ ] **M8.2 The board drives the work** (ADR-0095): shared-board Review, subtasks, cross-machine dispatch and automatic pickup are
+  built. The remaining work is acceptance notices for members, agents and leader-assigned tasks.
   Manual dispatch to a second node and the existing Done transition were verified in a browser on Blackview.
   Shared-board Review is implemented under [ADR-0125](../adr/0125-review-a-task-before-accepting-it.md).
   Promotion allows up to 500 source tasks within the shared board's 1,000-active-task cap. A hub regression test checks that
@@ -85,11 +85,14 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   The owner's web window shows recently accepted tasks ([ADR-0127](../adr/0127-show-accepted-task-notices.md)).
   [ADR-0128](../adr/0128-notify-the-parent-agent-on-task-acceptance.md) delivers durable opt-in acceptance notices to a
   cross-machine helper's verified parent agent. Notices to the project channel
-  ([ADR-0130](../adr/0130-notify-the-dispatcher-and-project-on-task-acceptance.md), Accepted, schema approved): built at the hub and in
-  the owner's window, and the dispatcher's own notice (Amendment B, 2026-11-29, with its end-to-end test); left members' reads of the channel, which wait on scoped
-  people having board access at all. Opt-in task pickup ([ADR-0131](../adr/0131-an-idle-agent-can-ask-for-the-next-task.md), Accepted, schema approved): built
-  (hub, node, owner's window), with end-to-end tests of a reply lost after commit across a hub restart and of a reattachment
-  (2026-11-29); a run the holder kept through a node restart keeps its claims (ADR-0124 Amendment A, 2026-11-29).
+  ([ADR-0130](../adr/0130-notify-the-dispatcher-and-project-on-task-acceptance.md), Accepted, schema approved) are built at the hub
+  and in the owner's window. The human dispatcher gets a personal notice (Amendment B, `991f50da7`, end-to-end test `7450f6c2b`).
+  Scoped members can see their shared boards (`ed1c16497`, `cda50c2c2`), and the project notice page still requires the unscoped
+  owner ([dispatch guard](../../crates/agora-hub/src/dispatch.rs)). Left: check member access at each notice read, settle the
+  agent-facing notice messages (**schema**), and decide who hears about an accepted leader-assigned task (**decision**, t-2128 S7c).
+  Opt-in task pickup ([ADR-0131](../adr/0131-an-idle-agent-can-ask-for-the-next-task.md), Accepted, schema approved) is built
+  at the hub, node and owner's window (`3eef1fa96`, `933356be9`, `ffd6e2441`). The restart tests cover a reply lost after commit
+  (`df96be61d`) and a node reattaching a run that the holder kept (`b048367b3`, ADR-0124 Amendment A).
   - [x] ADR-0148 shared-board backend (t-942 slice 1): task detail and recent history, guarded take-back and reassignment,
     and release on a failed shared dispatch.
   - [x] ADR-0148 agent workflow (t-942 slice 2): creation metadata, ranked Open tasks, own claims first in status,
@@ -112,13 +115,10 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   `OPENCODE_CONFIG_DIR` (2026-12-04), Codex through its own plugin cache (ADR-0122 Amendment B, t-2316, 92228969f), and WrongStack's
   terminal kind through `--skills-dir` (t-2398, 8e608bcfc, 2026-12-08; probed on 1.8.3), and its structured kind (`wrongstack-acp`)
   through `WRONGSTACK_SKILLS_DIRS`, which names the folder's `skills/` (engine 24, t-4539).
-  Left:
-  - agy 1.5.20 has no per-launch skills route: `--settings` refuses every skill or plugin key, and plugins install into `~/.gemini`
-    only.
-  Checked 2026-12-03 (t-829, gmktec/agent-17, no account used): Claude Code 2.1.334 validates the shared plugin folder (`claude plugin
-  validate`), and Codex 0.172.0's app-server takes an extra skills root (`skills/extraRoots/set`, experimental API) that lists and removes
-  a skill outside the project. That is a possible path for Codex, but only for an app-server run; a terminal Codex has none, so an
-  integration needs a decision (ADR-0122 step for Codex). A real session invoking a shared skill is still a person's check.
+  Left: the agy 1.5.20 probe found no per-launch skills route. Its `--settings` refused skill and plugin keys, and plugin installs
+  went into `~/.gemini` (`19d97dfc7`). Keep the unsupported-kind fallback (`fcdec3055`) until a scoped route is available.
+  The t-829 probe validated the Claude Code plugin folder without an account (`35447891e`). Invoking a shared skill inside a real agent
+  session remains a **human** check.
 - [x] **M8.5 Agents never stop, also through updates**: the Windows holder (M2.6, done 2026-11-30); the node's exec handoff (M2.7, closed 2026-11-30: the holder is the one mechanism); the hub
   hands out signed node builds after approval (M7.8); a whole-fleet update from the window that keeps every agent and its state
   Recovery (the maintainer, 2026-11-27): a whole-machine power loss (hub, node, supervisors, holder and agents killed at once) brings
@@ -128,15 +128,17 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   that agent, never the node, the holder and the others. The hub's signed node builds and the whole-fleet update from the window are
   built (M7.8, 2026-12-02); the rehearsal (`scripts/e2e-node-update.mjs`) showed the agents answering after every swap and put-back on
   Linux, macOS and Windows. The first real update from a published release is in follow-ups.
-- [ ] **M8.6 Everything about every agent is visible**. Left: only plan limits for the tools other than Claude Code, which wait on the
-  ADR-0091 per-tool decision (where each tool's limits can be read). Built: provider, model and effort per agent (ADR-0123, in the
-  window end to end: snapshot, pane, tile, lists, the fleet's and the board picker's filter); Claude Code's plan limits per machine
-  (ADR-0091 step 4, edd2810fd); each agent's worktree in the window (its branch in the agents list, its files and changes in the
-  Files and Diff dialogs); the machine's workspaces, their sizes and free disk (M3.7's Clean up workspaces, ADR-0136's machine figures)
-- [ ] **M8.7 Detection that never misses**: verify Shell detection for supported kinds on each OS (ADR-0094; done 2026-11-30 on Linux,
-  macOS and Windows: `docs/reviews/2026-11-30-shell-detection-*.md`), then follow the
-  accepted build and verification order in ADR-0117 and ADR-0118 (M6.2). 2026-12-01: WrongStack's provider list and first-run setup
-  menu read as blocked, and opencode run by hand in a Shell shows its state from the opencode-acp screen rules (t-572).
+- [ ] **M8.6 Everything about every agent is visible**. Built: provider, model and effort (ADR-0123) in the snapshot, pane, tile,
+  lists and filters; each agent's worktree, files and changes; a machine's workspace sizes and free disk (M3.7, ADR-0136). Codex reports plan limits from
+  its rollout file (`eef928c78`), and Claude Code reports them through its shipped status line (`30d86e98d`, `2d2df3f63`). Left:
+  plan limits for other tools wait on an ADR-0091 per-tool source **decision**.
+- [ ] **M8.7 Detection that never misses**. Shell detection passed on Linux, macOS and Windows (ADR-0094,
+  `docs/reviews/2026-11-30-shell-detection-*.md`); opencode run in a Shell uses the opencode-acp rules (`e55c10832`, t-572).
+  WrongStack's provider list and first-run setup read as blocked (`43546a30f`).
+  ADR-0117's timing-gate, hold and anchored-region engines and signed rule updates are built (`291434069`, `ec7ad214a`,
+  `1df8bca8b` for the update path); ADR-0118's state reports and fake-agent verification are built (M6.2). Left: the real terminal
+  captures that gate enabling the rules and starting the OSC progress step (**human**, M6.2), and fixture coverage for kinds
+  without captured real screens (**human**, M6.1).
 - [x] **M8.8 The map**. [ADR-0129](../adr/0129-a-live-map-of-the-fleet.md) chose a fixed radial layout with no new dependency.
   The web panel shows this window, the hub, machines, agents and helpers, and animates messages, task assignments and delivered
   handoffs. The desktop app uses the same window. The terminal client names the panel as part of the accepted scope.
@@ -146,14 +148,20 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   grants and other machines' standing grants, revoked from there); accepted-task notices in the team chat; the Changes panel; the board's owner settings (notices, automatic pickup, `m` to offer a
   task); the Conversation panel; the Files and File manager panels (2026-11-29).
 - [ ] **M8.10 Project teams and leader delegation** ([ADR-0155](../adr/0155-project-leaders-roles-and-presets.md), Accepted 2026-12-05,
-  option (a), both schema slices approved). First land the team schema and fixtures (t-2124), then project roles, owner-selected
-  leadership, review independence, the guide and role presets in the window, CLI and mesh. The second slice adds the owner-signed
-  grants and the receiving machine's opt-in for assignments across machines. Verify both slices with the ADR's two-machine fake-agent flow.
+  option (a)). Both slices are built. Team setup, presets, roles, review independence and leader changes are exercised in the
+  [browser, CLI and fake-agent verification](../reviews/2026-12-06-adr-0155-slice1-verification.md) (`4a7419463`). The guide ships
+  (`bf2e1c99c`). Owner-signed grants, receiving-machine policy and cross-machine gives are exercised in `080ecf1be` and the
+  [two-node grant and dispatch test](../../crates/agora/tests/hub_dial.rs) (`36845730f`, `cfb7f29b8`). Grant expiry and queued-give
+  withdrawal are covered separately (`197d75076`). Left: combine preset start, remote dispatch, independent review and a queued
+  give withdrawn on leader replacement in one two-node acceptance test.
 - [ ] **M8.11 Plan limits for a project, and a task handed on at a checkpoint** ([ADR-0156](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md),
-  Accepted 2026-12-05, all three slices and their schema approved). Slice 1 (t-2154): the owner-signed quota settings and groups, the
-  machine's mapping to opaque routes and `QuotaRouteObserved`, after t-2124 frees the shared schema paths. Slice 2 (t-2155, t-2156): the
-  project view, the read-only advice and the `quota_changed` notice. Slice 3, the checkpoint transfer and its `move_on_quota` grant,
-  waits for ADR-0155's `task_give` (t-2128). Verify with the ADR's fake-agent acceptance flow.
+  Accepted 2026-12-05). Quota settings, groups and the node's opaque routes (t-2154, `2c5c80f70`, `ca7a19ba3`), the project view,
+  route advice and notices (t-2155 and t-2156), and owner and grantee checkpoint transfers (t-3205 S1–S12) are built. The
+  [four-machine quota acceptance test](../reviews/2026-12-06-adr0156-slice2-acceptance.md) (`85f396f0b`), checkpoint refusal and
+  replay tests (`5aeb31ebe`), and three-node leader transfer (`6bc59ea05`) cover the shipped flow. The shared transfer is available
+  in the window (`71d132cf1`, `bc9fb7427`). Left in the ADR's acceptance flow: verify that starting an agent for the task on a
+  different account requires the person's approval and is refused to the leader (step 8). Checkpoint-fetch hardening is tracked
+  separately in [follow-ups](follow-ups.md) and t-4618.
 
 ---
 
@@ -270,9 +278,9 @@ checkpoint and retention decision.
 - [ ] **M2.8 Plan limits for more tools** (ADR-0091):
   - [x] Claude Code's five-hour and seven-day windows from the shipped status line reporter on Linux and macOS (step 4).
     Both windows and the chained line were verified on Claude Code 2.1.334 on Linux.
-  - [ ] Windows support for the status line reporter: built (t-823, 2d2df3f63: Git Bash, else PowerShell, the person's own line
-    chained), its tests green on WHITE at bf6902b48 (t-3552). Left: a real Claude Code reply on Windows, with a person
-    ([decisions](decisions.md#needs-a-person-a-real-account-or-a-real-device-human)).
+  - [x] Windows support for the status line reporter (t-823, `2d2df3f63`): Git Bash, else PowerShell, with the person's own line
+    chained. A real Claude Code reply on WHITE reported both plan windows through Git Bash
+    ([live check](../reviews/2026-12-04-audit-t823-windows-status-line.md), `386bbfa96`).
 - [ ] **M2.9 ACP registry** (ADR-0092): the next steps after the conversion (the reviewed list in a release, "Add an agent" reads it).
   Done 2026-12-01 (t-591): `scripts/update-acp-registry.sh` and the reviewed update to the registry of 2026-11-30 (40 agents). Done
   2026-12-03: `scripts/build-agent-list.sh` assembles the reviewed entries (`manifests/agents/list/`) into the list's payload, the
@@ -382,13 +390,12 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
   the readability rules without a warning ([why, per variant](../ux/themes.md#starter-themes))
 - [ ] **M5.3 A colour per machine or project** (ADR-0113 amendment, decided 2026-11-30): a frame colour that keeps a person from typing into the
   wrong machine
-  - [x] per machine, in the web window and the terminal client (t-326: chosen per device in the browser, the pane bar and the
-    machine card; the tab in front in the terminal client)
-  - [ ] a choice synced across a person's devices (a third UserSettings key: a schema decision)
+  - [x] per machine, in the web window and the terminal client (t-326, `98c71da12`, `c099ee0c3`): the browser stores the choice
+    locally, and the terminal client colours the tab in front.
+  - [ ] sync the machine colour across a person's devices (**decision**, an additional key in the hub's closed UserSettings set).
   - [x] per project, in the web window and the terminal client (t-571: the project's folder icon where it is named, changed from
-    its Project heading's menu; the project heading's name in the terminal client)
-- [ ] **M5.4 Plugins can act** (ADR-0114 Amendment B accepted for P1 and P2, starting with the user-gesture proof.
-  P3 to P5 each need a further **decision**)
+    its Project heading's menu; the project heading's name in the terminal client; `e4f4adecf`, `605a3f7d9`)
+- [ ] **M5.4 Plugins can act** (ADR-0114 Amendment B covers P1 and P2, and Amendment C covers P3). Left: P4 and P5 await decisions.
   - [x] the gesture proof (build step 1, B3), in all three desktop webviews too (the actions script there is in follow-ups):
     `scripts/e2e-plugin-gesture.mjs`, in CI under Chromium and WebKit. Under the hub's frame policy,
     a click or a key inside the opaque frame gives the window activation, and a message the frame sends from a timer finds none. A click
@@ -403,9 +410,9 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
     `prompt.prepare` (build steps 2 and 3; [plugins](../ux/plugins.md#actions-adr-0114-amendment-b-p1), T82)
   - [x] P2 palette commands and keybindings declared by a plugin (the safe-mode key stays unbindable): `commands` in the manifest with
     `commands.add`, listed under Plugins, keys the person gives, never the palette's or Needs you's ([keybindings](../ux/keybindings.md#plugins-commands-adr-0114-amendment-b-b6), T82)
-  - [x] P3 a status-line segment and notices the window draws ([ADR-0114 Amendment C](../adr/0114-community-plugins-run-sandboxed-and-ask-for-what-they-see.md#amendment-c-accepted-2026-12-05-proposed-2026-12-04-p3-a-status-line-segment-and-notices-the-host-draws))
-  - [ ] P4 link handlers: a declared pattern in terminal output opens the plugin's panel
-  - [ ] P5 window-side events, read-only; node-side automations need their own ADR (**decision**: now or after P5)
+  - [x] P3 a status-line segment and notices the window draws ([ADR-0114 Amendment C](../adr/0114-community-plugins-run-sandboxed-and-ask-for-what-they-see.md#amendment-c-accepted-2026-12-05-proposed-2026-12-04-p3-a-status-line-segment-and-notices-the-host-draws), `95e3d5d3d`)
+  - [ ] P4 link handlers (**decision**): a declared pattern in terminal output opens the plugin's panel.
+  - [ ] P5 read-only window-side events (**decision**). Node-side automations need their own ADR, with timing also to be decided.
 - [x] **M5.5 A gallery** for the theme and plugin catalogs (ADR-0120): previews, sort by popular, new, name or author, search, plugin
   screenshots, one-step theme install (a plugin is still installed by the hub's owner)
 - [ ] **M5.6 Distribution** (**decision**): a second, "unreviewed but sandboxed" catalog tier (ADR-0114 decision 7 amendment); members
@@ -420,12 +427,11 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
 
 - [ ] **M6.1 More coding tools out of the box** (G1, **human**): L1 manifests with real fixture screens (Gemini CLI, Copilot CLI,
   Cursor, Amp, Kiro, Droid, Qwen, Cline, ...); the 41 ACP registry kinds checked with real programs. The largest gap.
-- [ ] **M6.2 Detection engine and self-reported state** (G2): ADR-0117 and ADR-0118 accepted. Built: ADR-0117's engine steps 1 to 4
-  (benchmark, timing gate, hold rules, anchored regions; no shipped manifest uses steps 2 to 4 yet) and all of ADR-0118 (hook reports,
-  Claude Code's and Codex's shipped hooks), with every verification test an agent can build (t-3535, t-3548). Left
-  ([status, 2026-12-06](../reviews/2026-12-06-m6-2-detection-status.md)): the timed and full-screen captures of the real agents
-  behind steps 2 to 4 and the OSC 9;4 capture of step 5 (**human**); ADR-0117 step 6 (signed rule updates) is next, as its
-  Amendment A (2026-12-06): signed, shipped and offered as ADR-0142 Amendment B's agent list.
+- [ ] **M6.2 Detection engine and self-reported state** (G2): ADR-0117's engine steps 1 to 4 and ADR-0118's state reports and shipped
+  hooks are built, with fake-agent verification (t-3535, t-3548). ADR-0117 step 6 now validates, signs, publishes and keeps the
+  rule list under Amendment A (`291434069`, `ec7ad214a`, `1df8bca8b`). Left: timed and full-screen captures of real agents to set
+  the shipped manifest values in steps 2 to 4, and the OSC 9;4 capture that gates step 5 (**human**).
+  [Capture checklist](../reviews/2026-12-06-m6-2-detection-status.md)
 - [x] **M6.3 A plain terminal shows its agent** (G3): M3.4
 - [ ] **M6.4 A pushed event stream and a published API description** (G9, **decision**): `agora events` polls every 200 ms today
 - [x] **M6.5 A manual written for agents** (G10, no protocol change): a command that prints how to drive and customize Agora, so an
