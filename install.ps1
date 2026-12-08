@@ -36,6 +36,9 @@ function Install-AgoraRelease {
 
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest's progress bar makes 5.1 downloads many times slower.
+    # A relative -Dir (or AGORA_INSTALL_DIR) is the folder under the location this runs in (PowerShell's, which .NET's current directory
+    # may not be): as given it would go on PATH relative, naming another folder from every other directory (F2462, as install.sh's F2461).
+    if ($Dir) { $Dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Dir) }
 
     # The product's name and where it is published: the one place they appear in this script.
     $Bin = 'agora'
@@ -232,7 +235,8 @@ function Install-AgoraRelease {
         # else %LOCALAPPDATA%\Programs\agora.
         $previous = (Get-Command "$Bin.exe" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
         if (-not $Dir) {
-            if ($previous -and $previous.StartsWith($env:USERPROFILE, [StringComparison]::OrdinalIgnoreCase)) {
+            # Inside the profile folder, not one whose name only starts the same (C:\Users\bobby for C:\Users\bob, F2463).
+            if ($previous -and $previous.StartsWith($env:USERPROFILE.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
                 $Dir = Split-Path -Parent $previous
             }
             else {

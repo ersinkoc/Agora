@@ -192,6 +192,25 @@ publish 0.3.10 0.3.10
 echo 0.3.10 > "$T/latest"
 expect "the newest, newer than the copy it replaces (0.3.10 > 0.3.9), installs" ok "Agora 0.3.10" "$(install 0.3.9)"
 
+# F2461: a relative --dir is the folder under the directory the installer ran in; the PATH line it writes names that folder whole, so
+# agora is found from any directory (a relative PATH entry would name another folder in each).
+publish 0.3.51 0.3.51
+rm -rf "${T:?}/home" "${T:?}/work"
+mkdir -p "$T/home" "$T/work" "$T/elsewhere"
+code=$(cd "$T/work" && PATH="$T/fake:$PATH" HOME="$T/home" SHELL=/bin/bash AGORA_HOME="$T/home/.agora" \
+    sh "$T/install.sh" --no-service --version 0.3.51 --dir bin > "$T/out" 2>&1; echo $?)
+line=$(grep -F '# added by the agora installer' "$T/home/.bashrc" 2> /dev/null | head -1)
+# The line ends with a comment, so the lookup goes on a line of its own.
+found=$(cd "$T/elsewhere" && env PATH=/usr/bin:/bin sh -c "$line
+command -v agora" 2> /dev/null) || found=""
+if [ "$code" = 0 ] && [ "$found" = "$T/work/bin/agora" ]; then
+    echo "ok   a relative --dir is written into PATH as the folder it names"
+else
+    echo "FAIL a relative --dir is written into PATH as the folder it names: exit $code, agora from elsewhere: ${found:-not found}, line: $line"
+    sed 's/^/     /' "$T/out"
+    failures=$((failures + 1))
+fi
+
 # Without an ssh-keygen that checks signatures, --unsigned: the program must still say the version asked for.
 cat > "$T/fake/ssh-keygen" << 'KG'
 #!/bin/sh

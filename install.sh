@@ -59,6 +59,12 @@ install_main() {
         esac
     done
     version="${version#v}"
+    # A relative --dir (or AGORA_INSTALL_DIR) is the folder under the directory this runs in: written into PATH as it was given, it
+    # would name another folder from every other directory (F2461).
+    case "$dir" in
+        ''|/*) ;;
+        *) dir="$(pwd)/$dir" ;;
+    esac
 
     if [ "$(id -u)" = 0 ] && [ -z "$dir" ]; then
         die "run this as the user who will use $BIN, not as root ($BIN runs per user; to install for root anyway, pass --dir)"
