@@ -216,6 +216,72 @@ dropped most windows, and every window recovered and agreed on the final board d
 this harness tests, are not settled by these runs: they need a quiet host (see `docs/backlog/follow-ups.md`). The per-run JSON is
 in `.temp_files/t2887-ab/`.
 
+### Separate processes on a quiet gmktec (t-803, 2026-12-08)
+
+The first harness (`load.mjs`) was never checked in. It is rebuilt from the
+[t-803 description](#hub-delivery-during-local-board-churn-t-803-2026-12-04) as `scripts/perf-hub-fanout.mjs`, so these numbers
+compare with the earlier tables only as well as that description allows:
+
+```
+node scripts/perf-hub-fanout.mjs --bin target/release/agora [--rows 1,...,6|all] [--json out.json]
+```
+
+**How the rebuilt harness runs:**
+- **The hub:** a release hub with SQLite on disk, pinned to CPUs 2 and 4 (two physical cores).
+- **The nodes:** each node is a real node link over mutual TLS, with its own enrolled certificate. All of them run in one producer process
+  on CPU 6.
+- **The windows:** 50 signed-in windows run in ten processes on CPUs 8, 10 and 12. The orchestrator runs on CPU 14.
+- **The board:** the nodes seed a board, then offer 78,000 board events at 5,200/s. The batches match the
+  [in-process fixture](#legacy-board-refresh-and-per-subscriber-copies-t-2887-2026-12-06).
+- **Window modes:**
+  - A modern window subscribes with `local_review_boards` only.
+  - A raw window reads only each event's position.
+- **What is measured:**
+  - **Applied rate:** runs to the last acknowledgement.
+  - **Drops:** a window counts as dropped when the hub closes it. The hub's `agora_hub_subscribers_dropped_total` agreed in every run.
+  - **Catch-up delay:** the time from a batch being sent to a window showing that batch's marker card. It is counted only while the
+    window was connected.
+  - **Recovery:** a dropped window resumes by its cursor after the load. A raw window checks a fresh snapshot instead.
+  - **Agreement:** every window has to end on the final board of a fresh modern window.
+
+**Measured on gmktec** (AMD Ryzen 7 PRO 6850H, ext4 on NVMe, release build of `e58e54377`). Resident agents were idle, there was no
+cargo and no browser. The load average was 2.2–4.3 before and 2.2–4.4 during the runs. The CPUs outside the harness were 4–9% busy
+during the load.
+
+| Row (nodes, cards, windows, batch) | Applied events/s | Hub peak RSS | Hub CPU | Drops / 50 | First drop | Catch-up delay p50 / p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1, 2,000, legacy, 50 ms | 5,188 | 68.4 MiB | 5.34 s | 50 | 0.39 s | 338 / 602 ms |
+| 1, 2,000, modern, 50 ms | 5,188 | 58.5 MiB | 5.67 s | 50 | 0.79 s | 490 / 820 ms |
+| 1, 4,095, legacy, 10 ms | 5,177 | 96.5 MiB | 5.84 s | 50 | 0.64 s | 478 / 716 ms |
+| 1, 4,095, modern, 10 ms | 5,177 | 77.9 MiB | 5.84 s | 50 | 0.61 s | 385 / 752 ms |
+| 1, 2,000, modern raw readers, 50 ms | 5,187 | 57.9 MiB | 5.39 s | 50 | 0.41 s | — |
+| 100, 4,095 across 100 boards, modern raw readers, 10 ms | 5,183 | 83.0 MiB | 8.23 s | 50 | 0.78 s | — |
+
+**Against the budget** (100 nodes, 50 clients, 5,000 events/s sustained, ≤ 300 MB RSS):
+- **Met:** ingest and memory. Every row applied more than 5,000 events/s, and the hub's peak RSS stayed under 100 MiB.
+- **Missed:** delivery to 50 windows, on a quiet host too. Every window of every row was dropped, 0.4–1.4 s into the load. All of them
+  recovered after the load, and all 50 agreed on the final board.
+- **Fewer windows** (row 2 with fewer windows):
+  - 10 windows: no window dropped, but the rate fell to 4,899/s, with a catch-up delay of 659 ms p50 and 925 ms p95.
+  - 1 window: 54 ms p50 and 85 ms p95.
+
+**The cause: the windows wait for the hub's lock, which ingest holds most of the time.** The hub's CPU is not the limit. A trace
+sampled every 2 ms from `/proc` (`AGORA_FANOUT_TRACE=1`, row 2: each thread's state and, while it waits, its kernel `wchan`) shows
+where the time goes:
+- **Ingest holds the hub's lock (`Hub::ingest`) for 10.9 s of the 15 s load.** That is 0.14 ms for each event, which caps ingest
+  near 7,000 events/s on this machine. Most of that time goes to the store:
+  - one WAL commit per event, which wrote 1.36 GB for 78,000 events (about 17 KB per event);
+  - the blocking threads that run ingest were 11–12% of samples in `jbd2_log_wait_commit`, waiting for ext4's journal.
+- **Every window takes the same lock for every board event.** The live loop in `server/client.rs` calls
+  `Hub::local_board_adopted_after` for each `LocalTaskBoardChanged`. That call locks the hub, and it blocks the worker thread, because
+  it is a `std` mutex in async code. With 50 windows it is taken 260,000 times a second.
+  - The hub's two runtime workers were 46–47% of samples in `futex_do_wait` and only 6% running. They were idle (`ep_poll`) 44–46%
+    of the time, so the hub used 6.1 CPU-seconds of the 30 its two cores had.
+  - Each window's live queue holds 1,024 events, about 0.2 s at 5,200/s. It fills, and the hub drops the window.
+
+The windows were not the limit either: each reader process used at most 2% of a core. Their sockets' receive queues and the hub's send
+queues peaked at 8–25 KiB; one row reached 273 KiB.
+
 ### Measured on macOS and Windows (2026-11-25, `0b7295d1`)
 
 Release `agora-bench` (`footprint`, `history`, `run --secs 2`) run on two real machines: Apple M4 (10 cores, 24 GB, macOS 27.2.1,

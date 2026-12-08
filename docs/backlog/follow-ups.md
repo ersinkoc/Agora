@@ -117,16 +117,22 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   maintainer's decision): agent terminals get the same session walk as pipe agents (killpg, then every process whose session is the
   leader's, while the leader is not collected), and a plain Shell terminal keeps today's behaviour, its jobs left to the person; a job
   that left the session (`setsid`) is never found either way. Not built.
-- **Hub delivery to 50 windows across processes still needs a quiet-host run after t-2887** (t-803, 2026-12-06). On blackview the
-  [separate-process run](../design/performance.md#hub-delivery-during-local-board-churn-t-803-2026-12-04) dropped all 50 raw-drain
-  modern windows at 5,165 applied events/s (47 of 50 in the 100-node run at 4,548/s). The in-process fixture there dropped 34 of 50
-  legacy windows at 5,175/s. [t-2887](../design/performance.md#legacy-board-refresh-and-per-subscriber-copies-t-2887-2026-12-06)
-  removed the per-subscriber event copy under the hub's lock and the refresh each legacy window built. On gmktec the in-process
-  fixture dropped no window before or after. The separate-process A/B on blackview after t-2887
-  ([busy host](../design/performance.md#separate-processes-after-t-2887-a-busy-blackview-2026-12-06)) ran at load 16–21: hub RSS
-  fell 30–37% in every pair, but both builds dropped most windows, so it settles nothing about drops. Run it again with the resident
-  agents stopped (`bash .temp_files/t2887-ab/run.sh BEFORE AFTER` on blackview). Measure a longer soak and bandwidth-limited clients
-  as well, before tuning the queue or the refresh cadence.
+- **Hub delivery to 50 windows misses the budget: each window waits for the hub's lock on every board event** (t-803, 2026-12-08).
+  The [quiet-host run](../design/performance.md#separate-processes-on-a-quiet-gmktec-t-803-2026-12-08) on gmktec, with
+  `scripts/perf-hub-fanout.mjs` and the six t-803 rows, gave these results:
+  - Every row applied more than 5,000 events/s, and hub RSS stayed under 100 MiB.
+  - All 50 windows were dropped within 1.4 s.
+  - With 10 windows none dropped, but the catch-up delay was 0.66 s p50 and 0.93 s p95.
+
+  The cause, from a trace:
+  - The live loop calls `Hub::local_board_adopted_after` for each `LocalTaskBoardChanged`. That takes the hub's `std` mutex from a
+    runtime worker.
+  - Ingest holds the same lock for 0.14 ms per event (10.9 s of the 15 s load). Most of that time is the store's per-event WAL commit:
+    about 17 KB written per event, and waits on ext4's journal.
+  - The two workers sat in `futex_do_wait` 46–47% of the time, and the hub used 6.1 of its 30 CPU-seconds.
+  - The in-process fixture, whose store is in memory, holds the lock far shorter. That is why it dropped no window on gmktec.
+
+  Not fixed. Also not measured yet: a longer soak, and clients with limited bandwidth.
 
 - **A removed browser trusted again by hand acts, while the window tells it it never can** (mac/agent-40, t-937 RM-36, 0.3.52,
   2026-12-03). The owner removes browser B in the window. Then, on a machine, the owner runs `agora node trust <B's id> <B's old key>`
