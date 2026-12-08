@@ -77,6 +77,7 @@ What the kernel does instead:
 - [ADR-0162](../adr/0162-on-macos-a-login-reaches-its-agent-by-descriptor-not-in-the-environment.md) (Proposed) asks the maintainer
   whether a login should reach its agent by descriptor on macOS.
 - Linux (Landlock's ptrace scoping is expected to refuse `/proc/<pid>/environ` across domains) and Windows are measured in t-4668.
+  Linux, measured: refused, so this is a macOS gap there ([the Linux record](2026-12-09-evidence-audit-linux-proc-environ.md)).
 - Severity: medium. It is a read across agents, and confinement is expected to stop it. The token is one revocable login (T29).
 
 ### The proof (kept so a fix can flip it)
