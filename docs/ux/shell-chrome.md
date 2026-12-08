@@ -173,7 +173,11 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
 - **What today's agent row holds goes here** (it is the second toolbar the strip replaces):
   - the machine › folder › branch crumbs and the chips (model, runs inside, no-ask…) stay visible in one slim info row under the strip:
     24 px, muted, one line, cut from the end ("which machine, which branch" is the question asked most);
-  - the state badge becomes the tab's state dot, with the state's word in the tab's tooltip;
+  - the state badge becomes the tab's state dot, with the state's word in the tab's tooltip; the info row also starts with it (a dot and
+    the word), and says each fact once: no row for the agent's address (**Copy agent address** is in ⋯) and no second state row
+    (t-4239, agent-85);
+  - a tab never cuts the agent's name to a stub: its colour word stays whole, and the number beside it gives way first, its machine
+    shrinking before "#N" (t-4239);
   - the typing-grant chip stays in the strip, right after the tabs and before the tools: a security fact is never hidden in ⋯;
   - A−/A+ and the terminal settings go into ⋯ under a "Terminal" heading, shown in the Terminal view only;
   - Close agent… is the last row of ⋯, in the danger colour.

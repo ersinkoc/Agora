@@ -1,0 +1,72 @@
+// @vitest-environment jsdom
+// t-4239 (R3-2, the 0.3.60 shots): an agent pane's head is one info line. Its state as a dot and a word at the start, each fact once (the
+// files it changed, how long it ran, its tokens, who started it), no row for the agent's address and no second row for its state; the
+// address is copied from the pane's ⋯.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage, t } from '../i18n';
+import type { AgentTileModel } from '../model';
+import type { AnswerGuard } from '../components/useAnswerGuard';
+import type { TerminalSource } from '../terminal/source';
+import { BUILTIN_REGISTRY, type HostActions } from './builtinPanels';
+import { workspaceOf, type Action } from './engine';
+import type { PanelState } from './panels';
+import { LAYOUT_VERSION } from './tree';
+import { Workspace } from './Workspace';
+import { shortCount } from '../components/sessionChoice';
+
+// The terminal is lazy: under load it can arrive during a test, and xterm needs a layout jsdom does not have.
+vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); localStorage.clear(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); document.body.replaceChildren(); localStorage.clear(); vi.restoreAllMocks(); });
+
+const a: AgentTileModel = {
+  id: 'laptop/agent-3', name: 'shell · teal', kind: 'shell', accent: 'var(--agent-teal)', state: 'idle', machine: 'Laptop', machineId: 'laptop',
+  workspace: '/w/webshop', project: 'webshop', projectId: 'id:webshop', branch: 'main', preview: '$ ls\nREADME.md', terminal: true,
+  filesChanged: 1, startedMs: 0, tokens: 12_000, parentName: 'claude · mint',
+};
+const noop = () => {};
+const state: PanelState = Object.freeze({ fleet: [a], machines: [], approvals: [], attention: [], changed: [], messages: [], boards: [], projects: [], now: 125_000, link: 'live' as const });
+const actions = Object.freeze({ openAgent: noop, openFromHome: noop, openTool: noop, review: noop, history: noop, browse: noop, showNeeds: noop, showChanges: noop, dismiss: noop,
+  answers: {} as AnswerGuard, chat: {}, closeAgent: async () => undefined }) as HostActions;
+const terminalFor = (): TerminalSource => ({ connect: () => ({ sendInput() {}, resize() {}, close() {} }) });
+const draw = () => {
+  const ws = workspaceOf({ version: LAYOUT_VERSION, root: { type: 'pane', id: 'p1', panel: 'agent', bind: { agent: a.id } } });
+  act(() => root.render(<div style={{ position: 'relative', width: 1000, height: 700 }}>
+    <Workspace ws={ws} dispatch={(_x: Action) => {}} fleet={[a]} bindings={{ attention: new Map() }} narrow={false} panels={BUILTIN_REGISTRY} state={state} sources={{}}
+      actions={actions} terminalFor={terminalFor} welcome={<p />} />
+  </div>));
+};
+// What is on screen: screen-reader words (a status dot's own name) do not count.
+const count = (text: string) => { const shown = host.cloneNode(true) as HTMLElement; shown.querySelectorAll('.sr-only').forEach((e) => e.remove()); return (shown.textContent ?? '').split(text).length - 1; };
+
+describe('an agent pane\'s head (t-4239)', () => {
+  it('is one info line: the state first, then where it works, and each fact once', () => {
+    draw();
+    const info = host.querySelector<HTMLElement>('[data-agent-info]');
+    expect(info).not.toBeNull();
+    expect(info?.firstElementChild?.textContent?.trim()).toBe(t('state-idle'));
+    expect(count(t('changes-files', { count: 1 }))).toBe(1);
+    expect(count(t('state-idle'))).toBe(1);
+    expect(host.querySelector('[data-agent-address]')).toBeNull();
+    expect(info?.textContent).toContain(t('helper-started-by', { name: 'claude · mint' }));
+    expect(info?.textContent).toContain(t('agent-tokens', { count: shortCount(12_000) }));
+  });
+
+  it('copies the agent\'s address from the pane\'s ⋯', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    draw();
+    act(() => { host.querySelector<HTMLButtonElement>(`[aria-label^="${t('layout-pane-menu', { name: '' }).trim()}"]`)?.click(); });
+    const item = [...document.querySelectorAll<HTMLElement>('[role^=menuitem]')].find((m) => m.textContent?.trim() === t('agent-address-copy'));
+    expect(item).toBeDefined();
+    await act(async () => { item?.click(); await Promise.resolve(); });
+    expect(writeText).toHaveBeenCalledWith('laptop/agent-3');
+  });
+});

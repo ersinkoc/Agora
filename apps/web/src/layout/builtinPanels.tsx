@@ -3,9 +3,11 @@
 import { Fragment, Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import { visible } from '../net/hidden';
 import { t } from '../i18n';
-import { type AgentTileModel, machineKey } from '../model';
+import { type AgentTileModel, endedWithError, machineKey } from '../model';
 import { asksUnderHeader } from '../net/chatView';
-import { AgentAddress } from '../components/AgentAddress';
+import { StateBadge, shownState } from '../components/StateBadge';
+import { duration } from '../net/time';
+import { shortCount } from '../components/sessionChoice';
 import { AsksLessChip } from '../components/AllowAlways';
 import { ConfinedChip } from '../components/Confined';
 import { UnreadChip } from '../components/UnreadChip';
@@ -27,7 +29,6 @@ import { ProjectFolder } from '../components/ProjectMark';
 import { subscribeOfficeRequests, takeOfficeRequest } from './requests';
 import { useProjectColourOf } from '../net/projectColour';
 import { Details, type DetailsTab } from '../components/Inspector';
-import { LiveSummary } from '../components/LiveSummary';
 import { NoAskBadge } from '../components/NoAskBadge';
 import { PromptBox } from '../components/PromptBox';
 import { ChangesPane, FilesPane, ManagerPane, TerminalPane, ToolChooser } from '../components/ToolPanes';
@@ -42,7 +43,7 @@ import { typingPlaces } from '../terminal/typingChoice';
 const Office = lazy(() => import('../office/Office'));
 /** t-2935: which header chips leave first when the row has no room: the account, the shared items, the model, then the rest; the
  *  "does not ask" mark and the unread count leave last. */
-const HEADER_CHIPS_CUT_FIRST = ['account', 'shared', 'model', 'runs-inside', 'confined', 'asks-less', 'unread', 'no-ask'] as const;
+const HEADER_CHIPS_CUT_FIRST = ['tokens', 'elapsed', 'started-by', 'account', 'shared', 'model', 'runs-inside', 'confined', 'asks-less', 'unread', 'no-ask'] as const;
 const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 /** The window's actions before they are given to one pane (which adds its own `rebind`). */
@@ -88,10 +89,12 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
   return (
     <div className="agent-body flex min-h-0 min-w-0 flex-1 flex-col">
       {/* t-3977 (the pane strip, docs/ux/shell-chrome.md): the agent's info row, 24 px, one line cut from its end: where it works (the
-          machine, the folder, the branch) and its chips. Its state is the tab's dot, who may type into it is in the strip, and its tools
-          (the terminal's size and settings, Close agent) are in the pane's ⋯. In a narrow pane the machine and the branch leave first
-          (app.css `.agent-body`), so the folder is read whole. */}
+          machine, the folder, the branch) and its chips. Who may type into it is in the strip, and its tools (the terminal's size and
+          settings, Close agent, Copy agent address) are in the pane's ⋯. In a narrow pane the machine and the branch leave first
+          (app.css `.agent-body`), so the folder is read whole. t-4239 (R3-2): the head is this one line. It starts with the agent's state
+          (a dot and a word), and says each fact once: no row for the address, no second row for the state, its files changed or its time. */}
       <div className="agent-info flex h-6 flex-none items-center gap-3 overflow-hidden border-b border-line bg-surface-1 px-3" data-agent-info="">
+        <span className="flex flex-none items-center text-xs" data-agent-state><StateBadge state={shownState(a).state} word={shownState(a).word} failed={endedWithError(a)} /></span>
         <AgentMenuArea agent={a} where="pane" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs text-muted" title={`${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}`}>
           <span className="flex min-w-0 items-center gap-1.5" data-crumb="machine"><Icon name="machine" className="size-3.5 flex-none" /><span className="truncate">{visible(a.machine)}</span>
           <Icon name="chevron" className="size-3 flex-none rtl:rotate-180" /></span><CrumbFolder fleet={fleet} projectId={a.projectId} /><span className="min-w-[4ch] truncate">{visible(a.project || a.workspace)}</span>
@@ -108,6 +111,9 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
             { key: 'confined', node: <ConfinedChip agent={a} /> },
             { key: 'unread', node: <UnreadChip agent={a} onOpen={showMessages ? () => showMessages(a.id) : undefined} /> },
             { key: 'account', node: <AccountChip agent={a} /> },
+            { key: 'started-by', node: a.parentName ? <span className="ide-chip">{t('helper-started-by', { name: visible(a.parentName) })}</span> : null },
+            { key: 'elapsed', node: !a.closed && a.startedMs !== undefined ? <span className="ide-chip" title={t('session-elapsed-hint')}><Icon name="clock" className="size-3" />{duration(Math.max(0, now - a.startedMs))}</span> : null },
+            { key: 'tokens', node: a.tokens ? <span className="ide-chip">{t('agent-tokens', { count: shortCount(a.tokens) })}</span> : null },
           ]} />
         </AgentMenuArea>
         {(a.filesChanged ?? 0) > 0 && (loadDiff
@@ -116,7 +122,6 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
       </div>
       <CloseConfirm agent={a} where="pane" />
       {!asksUnderHeader(a) ? null : <ApprovalBanners approvals={approvals.filter((x) => x.agentId === a.id)} agent={a} guard={banners} onResolve={onResolve} />}
-      <AgentAddress agent={a} />
       {!a.closed && <FirstMessageLeft agentKey={a.id} />}
       {/* ADR-0119 (review of d37ac8c9): a live grant is shown whether or not helpers are listed: it is what acts next. */}
       {helperGrants && revokeGrant && !a.closed &&
@@ -128,7 +133,6 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
         onRemoveWorkspace={removeWorkspaceOf?.(a)}
         onResume={resume && a.interrupted ? (action) => resume(a, action) : undefined} resuming={resuming === a.id}
         resumeError={resumeError?.id === a.id ? resumeError.code : undefined} /> : <>
-        {a.terminal !== false && <LiveSummary agent={a} now={now} onChanges={() => showChanges()} />}
         <div className="pane min-h-0 flex-1 p-1.5">
         {a.terminal === false ? <PromptBox key={a.id} agent={a} send={sendPrompt} source={chatOf?.(a)} choose={chooseOption} onReview={loadDiff ? () => review(a.id) : undefined} approvals={pinnedAsks(a.id)} /> : (
           terminal && <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>

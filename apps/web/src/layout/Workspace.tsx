@@ -177,6 +177,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     ...(a ? [
       ...(lastReply?.offered(a) ? [{ label: t('last-reply-copy'), icon: 'copy' as const, divider: true, run: () => lastReplyAsk.ask(a.id) }] : []),
       { label: t('agent-copy-name'), icon: 'copy' as const, command: 'agent.copy-name', divider: !lastReply?.offered(a), run: () => { void navigator.clipboard?.writeText(visibleText(a.name)).catch(() => undefined); } },
+      // t-4239: the agent's address (the hub-qualified id other agents and `agora` reach it by) left the pane's head for here.
+      ...(a.machineId ? [{ label: t('agent-address-copy'), icon: 'copy' as const, run: () => { void navigator.clipboard?.writeText(a.id).catch(() => undefined); } }] : []),
       ...(soundsOn && !a.closed ? [{ label: t('keys-cmd-mute-agent'), icon: 'volume' as const, command: 'agent.mute-sounds', checked: soundPrefs.isMuted(a.id), run: () => soundPrefs.setMuted(a.id, !soundPrefs.isMuted(a.id)) }] : []),
     ] : []),
     ...(panels.get(p.panel)?.plugin ? [{ label: t('safe-mode-open'), icon: 'puzzle' as const, divider: true, run: () => location.assign(safeAddress(location.href)) }] : []),
@@ -376,8 +378,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
                   className={`ide-tab pane-tab group cursor-pointer ${drag && drag !== p.id ? 'ring-1 ring-inset ring-accent/50' : ''}`} title={label(p)}
                   onClick={() => dispatch({ type: 'activate', pane: p.id })} {...mergeHandlers(tabMenu(p, f), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => tabKey(e, f, i) }, dragProps(p))}>
                   {pa ? <AgentAvatar accent={pa.accent} kind={agentKind(pa)} size="s" /> : <Icon name="layout" className="size-3.5 text-muted" />}
-                  <PaneName text={label(p)} />
-                  {pa && <AgentNumber label={numbers.get(pa.id)} />}
+                  <PaneName text={label(p)} keep />
+                  {pa && <AgentNumber label={numbers.get(pa.id)} fit />}
                   {panels.get(p.panel)?.plugin && <PluginMark dev={!!panels.get(p.panel)?.plugin?.dev} />}
                   {pa && <NoAskBadge agent={pa} nested bare />}
                   {pa && <FinishedMark agentId={pa.id} compact />}
@@ -609,11 +611,14 @@ function DividerLine({ d, host, dispatch }: { d: Divider; host: { current: HTMLD
 // A pane's or tab's name gives way from the front, never its last part ("clau… · teal", "Changes · cl… · amber"): the avatar already
 // shows the kind's letter, and the colour word is what tells two agents of one kind apart. The front shows a few letters or leaves whole
 // with its " · " (t-3963: "f.. · mint 1" said nothing), app.css `.pane-name`. A name without " · " ends in an ellipsis as usual.
-function PaneName({ text, className = '' }: { text: string; className?: string }) {
+// `keep` (t-4239, a pane's tab): the name never shrinks below its last part (the colour word, its length in ch), so a tab never shows a one-letter stub
+// ("s." for "codex · slate"); the front still wraps away first (app.css), and the agent's number gives way (AgentNumber `fit`). Its high
+// flex-shrink makes the name give up its room first; the number (factor 1) takes the rest, so a tab never holds empty room beside a cut number.
+function PaneName({ text, className = '', keep = false }: { text: string; className?: string; keep?: boolean }) {
   const cut = text.lastIndexOf(' · ');
   if (cut <= 0) return <span className={`min-w-0 truncate ${className}`} data-pane-name>{text}</span>;
   return (
-    <span className={`pane-name truncate min-w-0 ${className}`} data-pane-name>
+    <span className={`pane-name truncate min-w-0 ${className}`} style={keep ? { minWidth: `${[...text.slice(cut + 3)].length + 0.5}ch`, flexShrink: 20 } : undefined} data-pane-name>
       <span className="pane-name__front"><span className="min-w-0 truncate">{text.slice(0, cut)}</span><span className="flex-none whitespace-pre"> · </span></span>
       <span className="pane-name__last">{text.slice(cut + 3)}</span>
     </span>

@@ -69,15 +69,15 @@ try {
     assert.ok(s.below <= 0, `${s.agent}: the message box ends ${s.below} px below its pane (${JSON.stringify(s)})`);
     assert.ok(s.own, `${s.agent}: the point under the message box belongs to another pane (${JSON.stringify(s)})`);
     assert.ok(s.lines >= 2, `${s.agent}: the chat log keeps room for two lines of its text, not ${s.lines} (${JSON.stringify(s)})`);
-    assert.ok(!s.address, `${s.agent}: a pane this short leaves the Agent address card out (${JSON.stringify(s)})`);
+    assert.ok(!s.address, `${s.agent}: a pane has no Agent address row (t-4239: it is copied from the pane's ⋯) (${JSON.stringify(s)})`);
   }
 
-  // A tall pane keeps the card: the same six panes in a 1200 x 1600 window.
+  // A tall pane too: the same six panes in a 1200 x 1600 window keep their message box in their pane, and no address row (t-4239).
   await page.setViewportSize({ width: 1200, height: 1600 });
   await page.waitForFunction(() => innerHeight === 1600);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const tall = await measure();
-  for (const s of tall) assert.ok(s.address && s.below <= 0, `${s.agent}: a tall pane shows the Agent address card (${JSON.stringify(s)})`);
+  for (const s of tall) assert.ok(!s.address && s.below <= 0, `${s.agent}: a tall pane has no address row and keeps its message box (${JSON.stringify(s)})`);
 
   assert.deepEqual(errors, []);
   console.log('PASS: with six panes in a 1200 x 800 window every chat keeps its message box inside its pane, and its log some room.');
