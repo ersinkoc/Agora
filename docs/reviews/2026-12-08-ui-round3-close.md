@@ -8,8 +8,8 @@ Date: 2026-12-08. By agent-113 for agent-191. Same method as mac/agent-67's open
   [notes-199.md](../ux/mockups/2026-12-shell/notes-199.md).
 - **Code:** `main` at 8e608bcfc, after t-4238, t-4239, t-4240, t-4241, t-4242, t-4267, t-4268 (both slices), t-4269, t-4270 and
   t-4304.
-- **Not in it:** t-4271 (Needs you shows the request whole) was still waiting for its review, so the Needs you shots are from before
-  it (gap 7).
+- **Not in it:** t-4271 (Needs you shows the request whole) was still in review at the first pass; Needs you was re-shot on
+  70e65fea9 once it landed (gap 7).
 - **Shots:** Chromium at 1440 px in both themes and 1280 px dark; WebKit (Playwright's, the desktop app's engine on macOS) at 1440 px
   dark; the phone at 390 × 844.
 - **Files:** in [`docs/screenshots/ui-round3-close-2026-12-08/`](../screenshots/ui-round3-close-2026-12-08/),
@@ -82,12 +82,14 @@ Ranked by what a person notices first. Size: S ≤ 1 h, M 1–2 h, L more (split
    short rows (avatar, name, what it does · machine, the state's dot). Today it is the machine list of the phone's Home, with state
    pills.
    - **Top bar:** the frame's phone top bar has a search button (today Search is only in More).
-7. **Needs you shows a summary, not the request** (M, **t-4271, waiting for its review**). Shots: `now-chromium-needs-1440-*`
-   (before t-4271), `frame-needs-dark`.
-   - **Frame's main area:** the request whole, with its diff and Allow always, under a head (who, what, where, how long ago).
-   - **Frame's second area:** each request with its avatar, how long it has waited, and its state's dot.
-
-   Recheck once t-4271 is on main; what it leaves becomes a card.
+7. **Needs you: the request is whole now (t-4271), its head and diff are not** (S). Shots: `now-chromium-needs-after-t4271-1440-*`
+   (70e65fea9, re-shot after t-4271 landed; `now-chromium-needs-1440-*` are from before it), `frame-needs-dark`.
+   - **Done by t-4271:** the main area draws the chosen request's full card (else the one that expires first), the crumb names it, and
+     each row says how long it waited.
+   - **Still off:** the frame heads the main area with the ask as a title and who, where and when beside it, then shows the change
+     itself (the file and its diff) above Deny, Allow always and Allow. Today the card holds the ask as one line (`Edit src/auth.rs ·
+     +12 −3`).
+   - **Second area:** the frame's rows carry the agent's avatar and its state's dot; today a bell icon.
 8. **The Office at 1280 px with both sidebars** (S). Shot: `now-chromium-office-1280-dark`.
    - **Building tags:** they still lay over each other (Build server over Windows PC) in the shots. t-4340 (8904cfdce, the tags keep
      6 px clear of each other) landed after them; recheck on it.
@@ -116,6 +118,6 @@ Not counted as gaps (decided):
 | 5 | Team chat, part 2: the room's head and the framed message list with the composer under it | M | gap 4 |
 | 6 | Phone Board: a project's tasks, columns as tabs with counts, Add task; titled Board | M | gap 5 |
 | 7 | Phone Agents: the list's groupings and filter, short rows; Search in the phone's top bar | S–M | gap 6 |
-| 8 | Needs you after t-4271: what is left of the frame (second area rows, head) | S | gap 7 |
+| 8 | Needs you: the ask as the main area's title with who, where and when; the change (file and diff) in the card; avatar and dot in the rows | S | gap 7 |
 | 9 | Office at 1280 px: route names that fit; building tags that do not overlap | S | gap 8 |
 | 10 | Agents list: working projects first; the changes note as a mark with its tooltip | S | gap 9 |
