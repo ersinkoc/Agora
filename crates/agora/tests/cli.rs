@@ -896,14 +896,28 @@ fn doctor_notes_a_holder_that_speaks_only_link_version_1() {
         "{out}"
     );
     assert!(out.contains("2 agents now"), "{out}");
+    assert_eq!(
+        out.contains("uses link version 1"),
+        !agora_platform::HOLDER_PROOF_REQUIRED,
+        "{out}"
+    );
     // Read only: no socket was made or used, and the holder still runs.
     assert!(!s.home.join("run/hold.sock").exists());
     assert!(fake.try_wait().unwrap().is_none());
 
-    // A version 2 holder: nothing.
+    // A version 2 holder has its own upgrade notice on Unix and can already keep structured agents.
     std::fs::write(&note, format!("2 {} {start}\n", fake.id())).unwrap();
-    let (_, out, _) = cli(&s, &["doctor"]);
-    assert!(!out.contains("agent keeper"), "{out}");
+    let (code, out, err) = cli(&s, &["doctor"]);
+    assert_eq!(code, base_code, "{out}{err}");
+    assert!(
+        !out.contains("Chat agents on this machine are resumed"),
+        "{out}"
+    );
+    assert_eq!(
+        out.contains("uses link version 2"),
+        !agora_platform::HOLDER_PROOF_REQUIRED,
+        "{out}"
+    );
 
     // Version 1 but the holder has ended: nothing.
     std::fs::write(&note, format!("1 {} {start}\n", fake.id())).unwrap();

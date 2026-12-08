@@ -1181,14 +1181,29 @@ fn version_older(a: &str, b: &str) -> bool {
     }
 }
 
-/// ADR-0093: a notice when the holder running here speaks only link version 1 (built before 0.3.27), so structured agents are resumed
-/// after a node restart, not kept. Read only: it looks at the note the node leaves (`holder_note`), never at the holder or an agent.
-/// A warning, never a failure: it does not change the exit status. `detail` is how many agents the holder keeps.
+/// ADR-0093 and ADR-0137: warn about the holder's negotiated link version using the node's note. The check never contacts it.
 pub fn holder_checks(home: &Path) -> Vec<Check> {
-    match crate::holder_note::old_holder(home) {
-        Some(h) => vec![check("holder-old", Status::Warn, h.kept.to_string())],
-        None => Vec::new(),
+    use crate::holder_link::{LINK_VERSION, LINK_VERSION_PIPES};
+
+    let Some(holder) = crate::holder_note::running_holder(home) else {
+        return Vec::new();
+    };
+    let mut checks = Vec::new();
+    if let Some(old) = holder.as_version_one(home) {
+        checks.push(check("holder-old", Status::Warn, old.kept.to_string()));
     }
+    if !agora_platform::HOLDER_PROOF_REQUIRED
+        && matches!(holder.version, LINK_VERSION | LINK_VERSION_PIPES)
+    {
+        let mut legacy = check(
+            "holder-link-legacy",
+            Status::Warn,
+            holder.version.to_string(),
+        );
+        legacy.args.push(("pid", holder.pid.to_string()));
+        checks.push(legacy);
+    }
+    checks
 }
 
 /// t-3228 follow-up: `node-project-missing` (detail: the folder) for each of the node's own projects that is not a git checkout it can

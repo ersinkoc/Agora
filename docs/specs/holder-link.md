@@ -416,10 +416,11 @@ A holder started before link version 2 keeps running until every agent it keeps 
 version 1 and then runs structured agents itself: a node restart ends them (automatic resume brings them back). `agora doctor` and
 `agora status` are not the node, so the holder does not answer them (admission above) and they never connect to it. Instead the node writes
 what its own `Hello` agreed to `<home>/run/hold.link` (`version pid start`, owner-only, replaced atomically; `agora_node::holder_note`).
-A reader names a holder as older only when the note says version 1 **and** that pid still has that start time; the number of agents it keeps
-comes from the holder's own `run/hold.pid`. `agora doctor` then prints a warning (exit status unchanged) and `agora status` a line under the
-node; there is nothing to print without a holder, with a version 2 holder, or on Windows. The node logs `holder.link_v1: ...` once, the first
-time it starts a structured agent itself for this reason. Nothing here stops, restarts or signals the holder or reads an agent.
+The reader checks that the process ID in the note still has that start time. For version 1, the number of agents it keeps comes from
+the holder's own `run/hold.pid`. `agora doctor` prints a warning about how structured agents resume (exit status unchanged), and
+`agora status` prints a line under the node. The node logs `holder.link_v1: ...` once, the first time it starts a structured agent itself
+for this reason. On Unix `agora doctor` also prints `holder-link-legacy` for version 1 or 2, with the process ID, version and upgrade
+instructions (ADR-0137). These checks only read the notes.
 
 ## Terminals inside the frame (Windows, M2.6)
 

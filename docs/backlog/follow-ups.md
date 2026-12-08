@@ -310,11 +310,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - Holder link v1/v2 on Unix (ADR-0137 decision 3): a v3 node still takes an older holder, until the release that drops the fallback.
   Holders can live for a long time: mac's holder from the 0.3.40 era is still running (agora-ac, 2026-11-28). After the drop, the node
-  refuses such a holder, and its agents are lost. No path moves running agents from an old holder to a new one. So the release that drops
-  v1/v2 needs both:
-  - a release note that says plainly the agents end: at a quiet moment before updating, `agora down --agents` stops them and the old
-    holder. After `agora` starts the new holder, they resume from their sessions where the kind can resume. It is not lossless;
-  - a `doctor` check that names a running holder older than v3.
+  refuses such a holder, and its agents are lost. No path moves running agents from an old holder to a new one. `agora doctor` now
+  gives the running holder's process ID and link version for v1/v2 (t-4583). The release that drops them still needs a release note
+  that says the agents end. At a quiet moment before updating, `agora down --agents` stops them and the old holder. After `agora`
+  starts the node again, agents can resume from their sessions where the kind supports it.
 
 - **The node's git in agent folders, what G019 left** (review of G019, 2026-12-02):
   - A change undone between the check before a command and the one after it (t-688 checks both) is not seen: a `.git`, `objects` or

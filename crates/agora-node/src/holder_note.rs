@@ -32,6 +32,26 @@ pub struct OldHolder {
 /// The holder of `home` when the node's note says it speaks only version 1 and that process still runs (same pid and start time).
 /// `None` for no note, a newer holder, an ended holder or a stale note. Read only.
 pub fn old_holder(home: &Path) -> Option<OldHolder> {
+    running_holder(home)?.as_version_one(home)
+}
+
+/// The running holder's identity and negotiated link version, from the node's note.
+pub(crate) struct RunningHolder {
+    pub(crate) pid: u32,
+    pub(crate) version: u16,
+}
+
+impl RunningHolder {
+    pub(crate) fn as_version_one(&self, home: &Path) -> Option<OldHolder> {
+        (self.version == LINK_VERSION).then(|| OldHolder {
+            pid: self.pid,
+            kept: kept(home, self.pid).unwrap_or(0),
+        })
+    }
+}
+
+/// Read the version without contacting the holder. A reused PID does not validate the old note.
+pub(crate) fn running_holder(home: &Path) -> Option<RunningHolder> {
     if !agora_platform::HOLDER_BUILT {
         return None;
     }
@@ -42,13 +62,10 @@ pub fn old_holder(home: &Path) -> Option<OldHolder> {
         w.next()?.parse().ok()?,
         w.next()?.parse().ok()?,
     );
-    if version != LINK_VERSION || agora_platform::process_start_time(pid) != Some(start) {
+    if agora_platform::process_start_time(pid) != Some(start) {
         return None;
     }
-    Some(OldHolder {
-        pid,
-        kept: kept(home, pid).unwrap_or(0),
-    })
+    Some(RunningHolder { pid, version })
 }
 
 /// Agents the holder `pid` keeps, from its own `run/hold.pid` (`pid start agents`).

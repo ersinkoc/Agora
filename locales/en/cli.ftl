@@ -339,6 +339,7 @@ doctor-holder-old = Chat agents on this machine are resumed after a node restart
     [one] 1 agent now
    *[other] { $detail } agents now
 }), and a new one then starts.
+doctor-holder-link-legacy = The agent keeper (process { $pid }) uses link version { $detail }. Before updating, run "agora down --agents" when you can stop its agents. After updating, run "agora" to start the node again.
 doctor-agent-list = The signed list of agents to install that came with Agora is good for { $detail ->
     [one] 1 more day
    *[other] { $detail } more days

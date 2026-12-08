@@ -1036,6 +1036,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("firewall-not-allowed", _) => key!("doctor-firewall-not-allowed"),
         ("firewall-blocked", _) => key!("doctor-firewall-blocked"),
         ("holder-old", _) => key!("doctor-holder-old"),
+        ("holder-link-legacy", _) => key!("doctor-holder-link-legacy"),
         ("agent-list", _) => key!("doctor-agent-list"),
         ("agent-list-expiring", _) => key!("doctor-agent-list-expiring"),
         ("agent-list-expired", _) => key!("doctor-agent-list-expired"),
@@ -1078,7 +1079,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
     checks.extend(certs::checks_now(&hubcli::link_dir(), &hubcli::hub_dir(o)));
     // ADR-0067 rung 3: how the hub is reached from outside this machine, and whether the screen password protects it.
     checks.extend(remotecmd::checks(o));
-    // ADR-0093: a holder that speaks only link version 1 cannot keep structured agents across a node restart.
+    // ADR-0093 and ADR-0137: warn about the running holder's older link version.
     checks.extend(agora_node::doctor::holder_checks(&h));
     // t-3228 follow-up: a project of this machine's node that it cannot open any more, so the node runs without it.
     if let Some(m) = frontdoor::load(&h) {

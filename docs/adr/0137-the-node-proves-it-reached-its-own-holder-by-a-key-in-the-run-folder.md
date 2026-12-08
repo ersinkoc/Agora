@@ -38,6 +38,12 @@ has no such folder for a pipe name.
 - A holder from before version 3 is still taken up on Unix; on Windows the flip ships with version 3, so there is none older.
 - The Windows flip (`HOLDER_BUILT` on Windows) waits for this decision (main developer, 2026-11-28).
 
+### Upgrade warning (t-4583)
+
+`agora doctor` warns when a running Unix holder negotiated link version 1 or 2. It shows the holder's process ID and version from
+the node's note after matching the process start time. It tells the person to run `agora down --agents` at a quiet moment before
+updating. Both versions remain accepted on Unix.
+
 ## Not decided here
 
 How long a version-1/2 holder is still accepted on Unix (proposed: one release).

@@ -753,6 +753,93 @@ fn a_new_node_falls_back_to_version_one_against_a_holder_that_only_speaks_it() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// The node records the version agreed with the holder. Doctor uses that note even when the holder only admits the node.
+#[test]
+fn doctor_warns_about_a_running_version_two_holder() {
+    use agora_node::holder::{HolderHub, HolderSetup};
+
+    let home = temp_home("v2doc");
+    std::fs::create_dir(home.join("run")).expect("run folder");
+    let listener = agora_platform::local_listen(&socket_path(&home)).expect("listen");
+    let pid = std::process::id();
+    let start = agora_platform::process_start_time(pid).expect("holder start");
+    let holder = std::thread::spawn(move || {
+        let request = |stream: &mut _| {
+            let (payload, _) = read_frame(stream, Duration::from_secs(5))
+                .expect("read holder request")
+                .expect("holder request");
+            Request::decode(&payload).expect("decode holder request")
+        };
+        let mut newer = listener.accept().expect("v3 connection");
+        assert_eq!(
+            request(&mut newer),
+            Request::Hello {
+                version: LINK_VERSION_PROOF
+            }
+        );
+        let refusal = Reply::Refused {
+            code: Refusal::VersionMismatch,
+            holder_version: LINK_VERSION,
+        };
+        write_frame(&mut newer, &refusal.encode(), None).expect("refuse v3");
+        drop(newer);
+
+        let mut older = listener.accept().expect("v2 connection");
+        assert_eq!(
+            request(&mut older),
+            Request::Hello {
+                version: LINK_VERSION_PIPES
+            }
+        );
+        let hello = Reply::HelloOk {
+            version: LINK_VERSION_PIPES,
+            holder_pid: pid,
+            holder_start: start,
+        };
+        write_frame(&mut older, &hello.encode(), None).expect("v2 hello");
+        for attach in [Request::Attach, Request::AttachPipes] {
+            assert_eq!(request(&mut older), attach);
+            write_frame(&mut older, &Reply::AttachDone { count: 0 }.encode(), None)
+                .expect("attach done");
+        }
+    });
+    let node = HolderHub::new(HolderSetup {
+        home: home.clone(),
+        exe: AGORA.into(),
+    });
+    assert!(
+        node.attach_existing().is_some(),
+        "v2 holder remains supported"
+    );
+    holder.join().expect("fake holder");
+
+    let output = Command::new(AGORA)
+        .arg("doctor")
+        .env("AGORA_HOME", &home)
+        .env("AGORA_LANG", "en")
+        .output()
+        .expect("run doctor");
+    let out = String::from_utf8_lossy(&output.stdout).replace(['\u{2068}', '\u{2069}'], "");
+    assert!(
+        out.lines()
+            .any(|line| line.contains(&format!("process {pid}"))
+                && line.contains("uses link version 2")
+                && line.contains("agora down --agents")),
+        "doctor did not warn about holder {pid} with link v2: {out}"
+    );
+    agora_node::holder_note::write(&home, LINK_VERSION_PIPES, pid, start + 1);
+    assert!(
+        agora_node::doctor::holder_checks(&home).is_empty(),
+        "stale note"
+    );
+    agora_node::holder_note::write(&home, LINK_VERSION_PROOF, pid, start);
+    assert!(
+        agora_node::doctor::holder_checks(&home).is_empty(),
+        "v3 holder"
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
 /// #929: a pipe agent's id is bounded as a terminal agent's: a longer one is refused on `StartPipe` and nothing starts; one at the
 /// bound starts, is listed, and is handed over by `AttachPipes`.
 #[test]
