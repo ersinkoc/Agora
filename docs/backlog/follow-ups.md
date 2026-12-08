@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The 3D Office's building tags lie over each other** (t-4242, mac/agent-67, 2026-12-08; R3-5's shots
+  `docs/ux/screens/office-fit-1200-*.png`). At 1200 px on the demo page the Build server tag covers the top of the Windows PC tag: each
+  tag sits at its building's projected point, and nothing moves a tag when two meet. Scene placement, a card of its own (R3-5 fixed
+  only the text inside a tag and the "Just now" rows).
 - **The pane strip's leftovers** (t-3977, agent-193, 2026-12-07; docs/ux/shell-chrome.md "Pane strip"). (1) The spec's **Restart**
   button beside the views is not built: no action restarts an agent today (a closed one resumes; a running one is closed and started
   again by hand), so it needs that action first. (2) The tool panes (`components/ToolPanes.tsx`: the terminal, Changes and Files

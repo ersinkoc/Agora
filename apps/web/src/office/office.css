@@ -532,14 +532,17 @@
 .office-tag-note { color: var(--text-muted); font-weight: 500; }
 .office-building-body .office-tag-note { font-size: var(--text-12); }
 /* A machine's tag says which projects it holds: a second line of small, quiet chips, each count its agents here. */
-.office-building-body { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
-.office-project-chips { display: flex; gap: var(--space-1); min-width: 0; max-width: 13rem; overflow: hidden; }
+.office-building-body { display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+/* t-4242 (R3-5): the chips stay inside the tag's text column (never over the tally); a chip that does not fit beside the one before it
+   goes to the next line, and a name longer than the column ends in an ellipsis. */
+.office-project-chips { display: flex; flex-wrap: wrap; gap: 2px var(--space-1); min-width: 0; max-width: min(13rem, 100%); overflow: hidden; }
 .office-project-chip {
   display: inline-flex;
-  flex: none;
+  flex: 0 1 auto;
   align-items: center;
   gap: 0.2rem;
-  max-width: 7.5rem;
+  min-width: 0;
+  max-width: min(7.5rem, 100%);
   padding: 0 0.25rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-s);
@@ -646,10 +649,12 @@
 .office-change-route { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* Round 5: each name shortens its kind and keeps its colour word (the part that tells two agents of one kind apart). */
 .office-route-names { display: flex; align-items: baseline; gap: 0.3em; min-width: 0; }
-.office-route-name { display: inline-flex; flex: 0 1 auto; min-width: 0; white-space: nowrap; }
-.office-route-head { min-width: 1.5em; overflow: hidden; text-overflow: ellipsis; }
-.office-route-tail, .office-route-arrow { flex: none; }
-.office-route-tail { padding-inline-start: 0.25em; }
+/* t-4242 (R3-5): a name is clipped to its own box, so it never draws over the arrow. The head ("claude") gives way first, down to
+   1.5em with an ellipsis; then the tail ("· amber") ends in one too. The arrow keeps its room. */
+.office-route-name { display: inline-flex; flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
+.office-route-head { flex: 0 100 auto; min-width: 1.5em; overflow: hidden; text-overflow: ellipsis; }
+.office-route-tail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-inline-start: 0.25em; }
+.office-route-arrow { flex: none; }
 .office-agent-waiting { margin: 0; color: var(--state-needs-you); font-size: var(--text-12); font-weight: 600; }
 /* Audit round 4 Gap 16: what the work changed, with the way to the window's Changes. */
 .office-agent-changes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-1) 0 0; font-size: var(--text-12); }

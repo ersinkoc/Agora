@@ -1,0 +1,99 @@
+// Real-DOM check for the 3D Office's tags and rows (t-4242, UI round 3, R3-5). On 0.3.60 at 1200–1280 px a building's tag drew its
+// project chips over its tally ("login-fix 1" over "2 working"), and a "Just now" row about a message drew its names over the arrow
+// ("c… · amber wr… · rose"). The Office is drawn on the window's own demo page (#/demo), the place chosen as the shell keeps it, at
+// 1000, 1200, 1280, 1440 and 1920 px, dark and light. Checks:
+//   1. In every building tag the project chips lie inside the tag's text column: none reaches into the tally, none past the tag.
+//   2. In every "Just now" route (sender → receiver) the names and the arrow do not overlap, and none passes the row's text column.
+//
+//   cd apps/web && npm ci && npm run gen
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-office-fit.mjs
+//   E2E_ENGINE=webkit PW_DIR=… node scripts/e2e-office-fit.mjs                      # the desktop app's engine
+//   AGORA_SCREENSHOTS=docs/ux/screens PW_DIR=… node scripts/e2e-office-fit.mjs      # also writes office-fit-{1200,1440}-{dark,light}.png
+//
+// Runs the web app's own Vite dev server on a free port (no files are added to apps/web).
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launch } from './e2e-engine.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const web = join(root, 'apps/web');
+const requireWeb = createRequire(join(web, 'package.json'));
+const { createServer } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
+const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
+const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
+if (shots) mkdirSync(shots, { recursive: true });
+
+const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { port: 0, host: '127.0.0.1' } });
+await server.listen();
+const { port } = server.httpServer.address();
+const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
+const failures = [];
+const fail = (msg) => { failures.push(msg); console.log(`FAIL ${msg}`); };
+
+// Rectangles in CSS pixels; "inside" allows half a pixel for rounding.
+const MEASURE = () => {
+  const r = (e) => e.getBoundingClientRect();
+  const over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+  const shown = (e) => { const b = r(e); return b.width > 0 && b.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const out = { tags: 0, chips: 0, routes: 0, problems: [] };
+  for (const tag of document.querySelectorAll('.office-building-tag')) {
+    if (!shown(tag)) continue;
+    out.tags += 1;
+    const name = tag.querySelector('.office-tag-name')?.textContent ?? '?';
+    const body = tag.querySelector('.office-building-body');
+    const tally = tag.querySelector('.office-tally');
+    for (const chip of tag.querySelectorAll('.office-project-chip, .office-project-more')) {
+      if (!shown(chip)) continue;
+      out.chips += 1;
+      const c = r(chip);
+      if (tally && shown(tally) && over(c, r(tally))) out.problems.push(`${name}: chip "${chip.textContent}" lies over the tally`);
+      if (body && c.right > r(body).right + 0.5) out.problems.push(`${name}: chip "${chip.textContent}" passes the text column by ${Math.round(c.right - r(body).right)} px`);
+      if (c.right > r(tag).right + 0.5) out.problems.push(`${name}: chip "${chip.textContent}" passes the tag`);
+    }
+  }
+  for (const names of document.querySelectorAll('.office-route-names')) {
+    if (!shown(names)) continue;
+    out.routes += 1;
+    const parts = [...names.querySelectorAll('.office-route-head, .office-route-tail, .office-route-arrow')].filter(shown);
+    const text = names.closest('[title]')?.getAttribute('title') ?? names.textContent;
+    for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
+      if (over(r(parts[i]), r(parts[j]))) out.problems.push(`route "${text}": "${parts[i].textContent}" lies over "${parts[j].textContent}"`);
+    }
+    const column = names.parentElement?.parentElement;
+    if (column) for (const p of parts) if (r(p).right > r(column).right + 0.5) out.problems.push(`route "${text}": "${p.textContent}" passes its row`);
+  }
+  return out;
+};
+
+try {
+  for (const scheme of ['dark', 'light']) {
+    for (const width of [1000, 1200, 1280, 1440, 1920]) {
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
+      const page = await ctx.newPage();
+      await page.goto(`http://127.0.0.1:${port}/#/demo`);
+      await page.evaluate(() => {
+        localStorage.setItem('agora.shell', 'on');
+        localStorage.setItem('agora.shell.place', 'office');
+        localStorage.setItem('agora.attention.mode', 'off');
+      });
+      await page.reload();
+      await page.locator('.office-building-tag').first().waitFor({ timeout: 30000 });
+      await page.locator('.office-route-names').first().waitFor({ timeout: 30000 });
+      await page.waitForTimeout(1500);
+      const m = await page.evaluate(MEASURE);
+      console.log(`${scheme} ${width}: ${m.tags} tags, ${m.chips} chips, ${m.routes} routes, ${m.problems.length} problems`);
+      if (!m.tags || !m.chips || !m.routes) fail(`${scheme} ${width}: nothing to measure (${JSON.stringify(m)})`);
+      for (const p of m.problems) fail(`${scheme} ${width}: ${p}`);
+      if (shots && (width === 1200 || width === 1440)) await page.screenshot({ path: join(shots, `office-fit-${width}-${scheme}.png`) });
+      await ctx.close();
+    }
+  }
+} finally {
+  await browser.close();
+  await server.close();
+}
+if (failures.length) { console.log(`${failures.length} failed`); process.exit(1); }
+console.log('office fit: all ok');
