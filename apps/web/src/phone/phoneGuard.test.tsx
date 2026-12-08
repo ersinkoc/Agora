@@ -40,7 +40,8 @@ const dwell = (ms = ATTENTION_DWELL_MS) => act(() => { vi.advanceTimersByTime(ms
 const flush = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
 
 const surfaces: [string, (approvals: ApprovalModel[], onResolve: Resolve, o?: Opts) => ReactElement][] = [
-  ['the phone list', (approvals, onResolve, o = {}) => <PhoneHome agents={[agent]} machines={machines} approvals={approvals} onResolve={onResolve} link={o.stale ? 'offline' : 'live'} onOpen={() => {}} />],
+  // Every request is a card on Needs you (t-4269: Home shows the first one only, the same card with the same guard).
+  ['the phone list', (approvals, onResolve, o = {}) => <PhoneHome view="needs" agents={[agent]} machines={machines} approvals={approvals} onResolve={onResolve} link={o.stale ? 'offline' : 'live'} onOpen={() => {}} />],
   ['an agent on the phone', (approvals, onResolve, o = {}) => <PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={approvals} onResolve={onResolve} link={o.stale ? 'offline' : 'live'} onOpen={() => {}} onBack={() => {}} />],
 ];
 
@@ -257,11 +258,12 @@ describe('node-supplied phone labels', () => {
   });
 });
 
+// The bar is on an agent's own screen (t-4269: the list screens show each request once, as a card).
 describe('the phone bar keeps T44 with the shared guard (#1048 item 4)', () => {
   const bar = () => host.querySelector('.phone-dock') as HTMLElement;
   const barBtn = (name: string) => [...bar().querySelectorAll('button')].find((b) => b.textContent === name) as HTMLButtonElement;
   const home = (approvals: ApprovalModel[], onResolve: Resolve, link: 'live' | 'offline' = 'live') =>
-    act(() => root.render(<PhoneHome agents={[agent]} machines={machines} approvals={approvals} onResolve={onResolve} link={link} onOpen={() => {}} />));
+    act(() => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={approvals} onResolve={onResolve} link={link} onOpen={() => {}} onBack={() => {}} />));
 
   it('keeps an answer that went: "Answer sent", Allow and Deny off, even after the person comes back', async () => {
     const on = vi.fn(() => Promise.resolve(true));
@@ -336,13 +338,13 @@ describe('what a phone card draws restarts its dwell', () => {
 });
 
 describe('one answer per request across the phone\'s screens (the window\'s holds)', () => {
-  it('an answer on its way from the list\'s bar holds the request on the agent\'s screen', () => {
+  it('an answer on its way from the list\'s card holds the request in the agent\'s bar', () => {
     const on = vi.fn(() => new Promise(() => {}));
     const list = [plain('r1', 'a.rs')];
     const inWindow = (screen: ReactElement) => act(() => root.render(<AnswerHoldsProvider listed={list.map((x) => x.id)}>{screen}</AnswerHoldsProvider>));
     inWindow(<PhoneHome key="home" agents={[agent]} machines={machines} approvals={list} onResolve={on} link="live" onOpen={() => {}} />);
     dwell();
-    act(() => ([...host.querySelectorAll('.phone-dock button')].find((b) => b.textContent === 'Allow') as HTMLButtonElement).click());
+    act(() => btn('a.rs', 'Allow').click());
     inWindow(<PhoneAgent key="agent" agent={agent} agents={[agent]} machines={machines} approvals={list} onResolve={on} onOpen={() => {}} onBack={() => {}} />);
     dwell(60_000);
     const allow = [...host.querySelectorAll('.phone-dock button')].find((b) => b.textContent === 'Allow') as HTMLButtonElement;
@@ -371,7 +373,7 @@ describe('one answer per request across the phone\'s screens (the window\'s hold
 
 describe('the phone\'s requests are the one request component, in the row density (redesign PR 13)', () => {
   it('draws each plain request as ApprovalRequest in the row density with its buttons under the text, an avatar and the ask whole', () => {
-    act(() => root.render(<PhoneHome agents={[agent]} machines={machines} approvals={[ask('r1', 'a.rs'), plain('r2', 'b.rs', { expiresAtMs: 1 })]} onResolve={() => {}} link="live" onOpen={() => {}} />));
+    act(() => root.render(<PhoneHome view="needs" agents={[agent]} machines={machines} approvals={[ask('r1', 'a.rs'), plain('r2', 'b.rs', { expiresAtMs: 1 })]} onResolve={() => {}} link="live" onOpen={() => {}} />));
     const cards = [...host.querySelectorAll('.phone__main .phone-req > section.approval-req')];
     expect(cards.length).toBe(2);
     for (const c of cards) {
@@ -382,9 +384,9 @@ describe('the phone\'s requests are the one request component, in the row densit
     }
     // The whole detail, both lines, is on the card that answers it.
     expect(cardOf('a.rs')?.querySelector('.phone-card__detail')?.textContent).toBe('a.rs\n+1 -1');
-    // The plain one the bar answers says so, and keeps no second pair of buttons.
-    expect(cardOf('b.rs')?.textContent).toContain(t('phone-answer-below'));
-    expect([...(cardOf('b.rs')?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).not.toContain('Allow');
+    // A plain one answers on its own card too: the list screens have no bar (t-4269), so nothing says "answer below".
+    expect(cardOf('b.rs')?.textContent).not.toContain(t('phone-answer-below'));
+    expect([...(cardOf('b.rs')?.querySelectorAll('.kit-callout__actions button') ?? [])].map((b) => b.textContent)).toEqual(['Deny', 'Allow']);
     // Deny first, then Allow (the primary, last).
     expect([...(cardOf('a.rs')?.querySelectorAll('.kit-callout__actions button') ?? [])].map((b) => b.textContent)).toEqual(['Deny', 'Allow']);
     // No amber outline per card any more, no repeated trust warning.
@@ -392,7 +394,7 @@ describe('the phone\'s requests are the one request component, in the row densit
   });
 
   it('draws the bar\'s request in the row density too, stacked, with Deny then Allow', () => {
-    act(() => root.render(<PhoneHome agents={[agent]} machines={machines} approvals={[plain('r1', 'a.rs')]} onResolve={() => {}} link="live" onOpen={() => {}} />));
+    act(() => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={[plain('r1', 'a.rs')]} onResolve={() => {}} link="live" onOpen={() => {}} onBack={() => {}} />));
     const req = host.querySelector('.phone-dock section.approval-req')!;
     expect(req.getAttribute('data-density')).toBe('row');
     expect(req.classList.contains('approval-req--stacked')).toBe(true);
@@ -404,7 +406,7 @@ describe('the phone\'s requests are the one request component, in the row densit
   it('names every machine that does not trust this device once, at the top, with Settings', () => {
     const other = { ...agent, id: 'n2/b', name: 'codex · rose', machine: 'server', machineId: 'n2' };
     const approvals = [ask('r1', 'a.rs'), ask('r2', 'b.rs', { node: 'n2', agentId: 'n2/b', machineName: 'server' }), ask('r3', 'c.rs')];
-    act(() => root.render(<PhoneHome agents={[agent, other]} machines={machines} approvals={approvals} onResolve={() => {}} untrusted={() => true} link="live" onOpen={() => {}} />));
+    act(() => root.render(<PhoneHome view="needs" agents={[agent, other]} machines={machines} approvals={approvals} onResolve={() => {}} untrusted={() => true} link="live" onOpen={() => {}} />));
     const notes = [...host.querySelectorAll('.phone__main section.kit-callout:not(.approval-req)')];
     expect(notes.length).toBe(1);
     expect(notes[0]?.textContent).toContain(t('phone-untrusted-title'));

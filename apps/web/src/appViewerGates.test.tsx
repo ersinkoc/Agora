@@ -203,16 +203,16 @@ describe('a viewer\'s window shows each request with no answers (ADR-0106, #1140
     expect(answers(document.body)).toEqual([]);
   });
 
-  it('the phone\'s list and its bar', async () => {
+  // t-4269: the phone's Home shows the request once, as its card (no bar at the bottom of the list).
+  it('the phone\'s list', async () => {
     phone = true;
     await windowAs(MEMBER);
-    await until(() => expect(answers(document.querySelector('.phone-dock'))).toEqual([t('approval-deny'), t('approval-allow')]));
+    await until(() => expect(answers(document.querySelector('.phone__main'))).toEqual([t('approval-deny'), t('approval-allow')]));
+    expect(document.querySelector('.phone-dock')).toBeNull();
     again();
     await windowAs(VIEWER);
-    await until(() => expect(document.querySelector('.phone-dock')?.textContent).toContain('src/auth.rs'));
-    const dock = document.querySelector('.phone-dock');
+    await until(() => expect(document.querySelector('.phone__main')?.textContent).toContain('src/auth.rs'));
     expect(answers(document.body)).toEqual([]);
-    expect(dock?.querySelector('[data-watching]')?.textContent).toBe(t('approval-watching'));
   });
 
   it('the agent on the phone', async () => {

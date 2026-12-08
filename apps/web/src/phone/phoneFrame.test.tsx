@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+// t-4269 (UI round 3, R3-8; the t-4232 gap audit item 3, notes-199.md): the phone as the frame draws it. The bottom bar is Home, Needs
+// you (with its count), Agents, Board and More (Search, Start, Machines, Settings and the deep subjects, then Lock). Home starts with the
+// first request once, as a card with its wide Allow, then "N more in Needs you" and the agents, with a low disk as one quiet line under
+// them; no stat tiles and no second copy of the request in a bar at the bottom. Needs you lists every request as a card; Agents lists
+// the machines and their agents. The bar at the bottom for a request stays on an agent's own screen.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage } from '../i18n';
+import type { AgentTileModel } from '../model';
+import type { ApprovalModel, MachineModel } from '../net/view';
+import { DOCK_DWELL_MS, PhoneHome } from './Phone';
+import { phoneScreen } from './nav';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); vi.useFakeTimers(); window.location.hash = ''; host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); window.location.hash = ''; });
+
+const GB = 1024 ** 3;
+const agent = (id: string, over: Partial<AgentTileModel> = {}): AgentTileModel =>
+  ({ id: `n1/${id}`, name: `claude · ${id}`, accent: '', machine: 'laptop', machineId: 'n1', workspace: 'w', project: 'shop', state: 'working', preview: '', ...over });
+const ask = (id: string, agentId: string): ApprovalModel =>
+  ({ id: `n1/${id}`, node: 'n1', localId: id, agentId, agentName: '', action: 'Edit src/auth.rs', detail: '+12 -3', expiresAtMs: 0 }) as ApprovalModel;
+const fleet = [agent('a', { state: 'needs-you' }), agent('b', { state: 'needs-you' }), agent('c', { state: 'needs-you' }), agent('d')];
+const asks = [ask('r1', 'n1/a'), ask('r2', 'n1/b'), ask('r3', 'n1/c')];
+const lowDisk = { cpuCount: 4, cpuBusy: 0, memTotal: 8 * GB, memAvailable: 4 * GB, workspaces: 0, atMs: 1, disks: [{ mount: '/home', total: 100 * GB, free: 2 * GB, data: true, workspaces: true }] };
+const machines = [{ id: 'n1', name: 'laptop', os: 'linux', online: true, agentsRunning: 4, lastSeenMs: 0, machine: lowDisk }] as MachineModel[];
+const dwell = () => act(async () => { await vi.advanceTimersByTimeAsync(DOCK_DWELL_MS + 50); });
+const draw = (view: 'home' | 'needs' | 'agents', approvals = asks, onResolve = vi.fn(async () => undefined)) => {
+  act(() => root.render(<PhoneHome view={view} agents={fleet} machines={machines} approvals={approvals} onResolve={onResolve} link="live" onOpen={() => undefined}
+    onCommand={() => undefined} onStart={() => undefined} onLock={() => undefined} />));
+  return onResolve;
+};
+const bar = () => host.querySelector('nav.phone__bottom') as HTMLElement;
+const cards = () => [...host.querySelectorAll('[id^="phone-ask-"]')];
+const allows = () => [...host.querySelectorAll('button')].filter((b) => b.textContent === 'Allow');
+
+describe('the phone addresses', () => {
+  it('has a screen for Needs you and one for Agents', () => {
+    expect(phoneScreen('#/needs')).toEqual({ kind: 'needs' });
+    expect(phoneScreen('#/agents')).toEqual({ kind: 'agents' });
+    expect(phoneScreen('#/agent/n1%2Fa')).toEqual({ kind: 'agent', id: 'n1/a' });
+  });
+});
+
+describe("the phone's bottom bar", () => {
+  it('is Home, Needs you with its count, Agents, Board and More, the screen shown marked', () => {
+    draw('agents');
+    const items = [...bar().children] as HTMLElement[];
+    // More is the window's menu button (its own wrapper), the last of the five.
+    expect(items.map((el) => el.getAttribute('data-phone-tab') ?? (el.querySelector('button[aria-haspopup="menu"]') ? 'more' : null))).toEqual(['home', 'needs', 'agents', 'board', 'more']);
+    expect(items.slice(0, 4).map((el) => el.getAttribute('href'))).toEqual(['#/', '#/needs', '#/agents', '#/board']);
+    expect(items[1]?.textContent).toContain('3');
+    expect(items[1]?.getAttribute('aria-label')).toBe('Needs you · 3');
+    expect(items[2]?.getAttribute('aria-current')).toBe('page');
+    expect(items[0]?.getAttribute('aria-current')).toBeNull();
+    // Search, Start, Machines and Settings are inside More, no longer in the bar.
+    expect(bar().textContent).not.toContain('Search');
+    expect(bar().textContent).not.toContain('Machines');
+  });
+
+  it("holds Search, Start, Machines (with how many are online), Settings, the deep subjects and Lock in More", () => {
+    draw('home');
+    const more = bar().querySelector('button[aria-haspopup="menu"]') as HTMLButtonElement;
+    expect(more.textContent).toBe('More');
+    act(() => { more.click(); });
+    const items = [...document.querySelectorAll('[role=menu] [role=menuitem]')].map((x) => x.textContent);
+    expect(items).toEqual(['Search', 'Start', 'Machines1 of 1 machine online', 'Settings', 'Team chat', 'Usage', '3D Office', 'Lock']);
+  });
+});
+
+describe('phone Home', () => {
+  it('starts with the first request once, as a card with Allow, then how many more wait in Needs you, then the agents', () => {
+    draw('home');
+    expect(cards()).toHaveLength(1);
+    expect(allows()).toHaveLength(1);
+    expect(host.querySelector('.phone-dock')).toBeNull();
+    expect(host.querySelector('.fleet-summary')).toBeNull();
+    const more = host.querySelector('a[href="#/needs"].phone-more') as HTMLAnchorElement;
+    expect(more.textContent).toBe('2 more in Needs you');
+    // The first section is Needs you; the agents follow.
+    const titles = [...host.querySelectorAll('.phone-section__title')].map((h) => h.textContent);
+    expect(titles[0]).toMatch(/^Needs you/);
+    expect(host.querySelectorAll('.phone-list li').length).toBe(4);
+  });
+
+  it('says a low disk as one quiet line under the agents, not as a card on top', () => {
+    draw('home');
+    expect(host.querySelector('[data-disk-alerts]')).toBeNull();
+    const line = host.querySelector('[data-disk-line]') as HTMLElement;
+    expect(line.textContent).toContain('laptop');
+    const order = [...host.querySelectorAll('[id^="phone-ask-"], .phone-list, [data-disk-line]')].map((el) => el.matches('[data-disk-line]') ? 'disk' : el.matches('.phone-list') ? 'agents' : 'ask');
+    expect(order).toEqual(['ask', 'agents', 'disk']);
+  });
+
+  it('a tap right after the shown request was swapped answers nothing; after the dwell it answers the new one', async () => {
+    const onResolve = draw('home', asks);
+    await dwell();
+    act(() => { allows()[0]!.click(); });
+    expect(onResolve).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'n1/r1' }), true);
+    draw('home', asks.slice(1), onResolve);
+    act(() => { allows()[0]!.click(); });
+    expect(onResolve).toHaveBeenCalledTimes(1);
+    await dwell();
+    act(() => { allows()[0]!.click(); });
+    expect(onResolve).toHaveBeenCalledTimes(2);
+    expect(onResolve).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'n1/r2' }), true);
+  });
+});
+
+describe('phone Needs you and Agents', () => {
+  it('Needs you lists every request as a card with its own Allow, and no bar repeats one', () => {
+    draw('needs');
+    expect(cards()).toHaveLength(3);
+    expect(allows()).toHaveLength(3);
+    expect(host.querySelector('.phone-dock')).toBeNull();
+    expect(host.textContent).not.toContain('Answer with the buttons at the bottom');
+    expect(host.querySelector('.phone-list li')).toBeNull();
+  });
+
+  it('Agents lists the machines and their agents, and no request', () => {
+    draw('agents');
+    expect(cards()).toHaveLength(0);
+    expect(host.querySelectorAll('.phone-list li').length).toBe(4);
+    expect(host.querySelector('h1')?.textContent).toBe('Agents');
+  });
+});

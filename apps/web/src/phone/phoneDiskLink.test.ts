@@ -10,6 +10,8 @@ describe('the phone disk warning', () => {
     const css = readFileSync(join(__dirname, 'phone.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     const rule = /(?:^|\n)([^{}\n]*\[data-disk-alerts\][^{}]*)\{([^}]*)\}/.exec(css);
     expect(rule?.[1]).toContain('.phone');
+    // t-4269: Home's one-line disk warning (DiskAlertsLine) names its machines as links too.
+    expect(rule?.[1]).toContain('.phone [data-disk-line] a.link');
     expect(rule?.[1]).toContain('a.link');
     const body = rule?.[2] ?? '';
     expect(body).toContain('min-height: var(--tap)');

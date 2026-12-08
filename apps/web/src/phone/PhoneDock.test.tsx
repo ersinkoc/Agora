@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // Click-driven tests of the phone's bar for what needs you: they run the real screen in a DOM and press its buttons, so a change that
-// lets a request to start an agent, or a machine asking to join, be answered from the bar, or that lets an answer go out while the link
-// is down or twice at once, is caught here.
+// lets a request to start an agent be answered from the bar, or that lets an answer go out while the link is down or twice at once, is
+// caught here. Since t-4269 the bar is on an agent's own screen only (the list screens show each request once, as a card), so these run
+// there; phoneFrame.test.tsx covers the list screens.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -39,19 +40,26 @@ const home = (approvals: ApprovalModel[], over: Partial<Parameters<typeof PhoneH
   act(() => root.render(<PhoneHome agents={[agent]} machines={machines} approvals={approvals} onResolve={onResolve} link="live" onOpen={() => undefined} {...over} />));
   return onResolve;
 };
+// The agent's own screen, where the bar for its requests is (t-4269).
+const screen = (approvals: ApprovalModel[], over: Partial<Parameters<typeof PhoneAgent>[0]> = {}) => {
+  const onResolve = vi.fn(async () => undefined);
+  const shown = over.agent ?? agent;
+  act(() => root.render(<PhoneAgent agent={shown} agents={[shown]} machines={machines} approvals={approvals} onResolve={onResolve} link="live" onOpen={() => undefined} onBack={() => undefined} {...over} />));
+  return onResolve;
+};
 
 describe('a switch to a mode that skips permissions on the phone', () => {
-  it('is read in the node\'s own rendering, never as raw JSON, and the bar never answers it', async () => {
+  it('is read in the node\'s own rendering, never as raw JSON, as a card of its own on Needs you (no bar repeats it)', async () => {
     const { markSkipCapable, forgetSkipCapable } = await import('../net/skipApproval');
     const detail = JSON.stringify({ node: 'n1', agent: 'a1', agent_kind: 'claude-acp', folder: '/home/dev/p', option_type: 'mode', option: 'mode', option_name: '', value: 'yolo', value_name: 'Bypass', skips: true, scope: 'session' });
     const r = ask('s1', { action: 'agent.skip_permissions', detail, skip: { node: 'n1', agent: 'a1', agentKind: 'claude-acp', folder: '/home/dev/p', optionType: 'mode', option: 'mode', optionName: '', value: 'yolo', valueName: 'Bypass' } });
     markSkipCapable('n1');
-    const onResolve = home([r]);
+    const onResolve = home([r], { view: 'needs' });
     await dwell(DOCK_DWELL_MS + 700);
     expect(host.textContent).toContain('act without asking?');
     expect(host.textContent).toContain('/home/dev/p');
     expect(host.textContent).not.toContain('"option_type"');
-    expect(dock()?.textContent ?? '').not.toContain('Allow'); // the bar never answers it
+    expect(dock()).toBeNull(); // the list screens have no bar (t-4269)
     press(host, 'Allow');
     expect(onResolve.mock.calls.map((c) => c.slice(0, 2))).toEqual([[r, true]]);
     forgetSkipCapable();
@@ -61,7 +69,7 @@ describe('a switch to a mode that skips permissions on the phone', () => {
 describe('the phone bar for what needs you', () => {
   it('answers a short plain request with one press, and the card does not repeat the buttons', async () => {
     const r = ask('p1');
-    const onResolve = home([r]);
+    const onResolve = screen([r]);
     await dwell();
     expect(dock()?.textContent).toContain('Edit src/auth.rs · +12 -3');
     expect(host.querySelectorAll('button.kit-btn--primary').length).toBe(1);
@@ -72,7 +80,7 @@ describe('the phone bar for what needs you', () => {
   it('a second press waits for the first', async () => {
     let done: () => void = () => undefined;
     const onResolve = vi.fn(() => new Promise<void>((res) => { done = res; }));
-    act(() => root.render(<PhoneHome agents={[agent]} machines={machines} approvals={[ask('p1')]} onResolve={onResolve} link="live" onOpen={() => undefined} />));
+    act(() => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} onBack={() => undefined} approvals={[ask('p1')]} onResolve={onResolve} link="live" onOpen={() => undefined} />));
     await dwell();
     press(dock()!, 'Allow');
     press(dock()!, 'Allow');
@@ -81,7 +89,7 @@ describe('the phone bar for what needs you', () => {
     await act(async () => { done(); });
   });
   it('never offers Allow or Deny in the bar for a request to start an agent; its own card answers it', () => {
-    const onResolve = home([demoStartApproval as ApprovalModel]);
+    const onResolve = screen([{ ...(demoStartApproval as ApprovalModel), agentId: agent.id }]);
     const d = dock()!;
     expect([...d.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Review and decide']);
     press(d, 'Review and decide');
@@ -89,12 +97,12 @@ describe('the phone bar for what needs you', () => {
   });
   it('does not answer long, multi-line or hidden-character text from the bar', () => {
     for (const over of [{ detail: 'x'.repeat(200) }, { detail: 'a\nb' }, { action: 'rm‮ -rf' }]) {
-      home([ask('p9', over)]);
+      screen([ask('p9', over)]);
       expect([...dock()!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Review and decide']);
     }
   });
   it('is disabled with its reason while the link is down, and sends nothing', () => {
-    const onResolve = home([ask('p1')], { link: 'offline' });
+    const onResolve = screen([ask('p1')], { link: 'offline' });
     const d = dock()!;
     expect(d.textContent).toContain('Cannot answer while the connection is down.');
     for (const b of d.querySelectorAll('button')) { expect((b as HTMLButtonElement).disabled).toBe(true); (b as HTMLButtonElement).click(); }
@@ -102,12 +110,12 @@ describe('the phone bar for what needs you', () => {
     // The card in the list is held back the same way.
     expect([...host.querySelectorAll('.phone-card button')].filter((b) => /^(Allow|Deny)$/.test(b.textContent ?? '')).every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
   });
-  it('a machine that asks to join is only reviewed from the bar, never approved', () => {
+  it('a machine that asks to join is a card of its own on the list, with no bar, and nothing is approved by drawing it', () => {
     const answers: unknown[] = [];
     const pairing: PairingUi = { cards: [{ id: 'aa', kind: 'machine', name: 'new-box', os: 'linux', address: '10.0.0.9', number: '482193', expiresMs: Date.now() + 300_000 }], recent: [], offline: false, onAnswer: async (...a: unknown[]) => { answers.push(a); return 'ok'; }, onWindow: async () => true } as unknown as PairingUi;
     home([], { agents: [{ ...agent, state: 'working' }], pairing });
-    expect([...dock()!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Review and decide']);
-    press(dock()!, 'Review and decide');
+    expect(dock()).toBeNull();
+    expect(host.querySelector('#phone-pair')?.textContent).toContain('new-box');
     expect(answers).toEqual([]);
   });
   it('on an agent, the bar answers its first plain request and the top card keeps no second pair of buttons', async () => {
@@ -124,7 +132,7 @@ describe('the phone bar for what needs you', () => {
     const A = ask('A');
     const B = ask('B', { action: 'Run sudo reboot', detail: '' });
     const show = (approvals: ApprovalModel[], onResolve: (a: ApprovalModel, ok: boolean) => unknown) =>
-      act(() => root.render(<PhoneHome agents={[agent]} machines={machines} approvals={approvals} onResolve={onResolve} link="live" onOpen={() => undefined} />));
+      act(() => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} onBack={() => undefined} approvals={approvals} onResolve={onResolve} link="live" onOpen={() => undefined} />));
     it('a tap right after the swap answers nothing, and the new request shows its buttons disabled', async () => {
       const onResolve = vi.fn(async () => undefined);
       show([A, B], onResolve);
@@ -170,7 +178,7 @@ describe('the phone bar for what needs you', () => {
     const B = ask('B', { action: 'Run ls', detail: '' });
     const R = ask('R', { detail: 'x'.repeat(200) });
     const show = (approvals: ApprovalModel[], onResolve: (a: ApprovalModel, ok: boolean) => unknown) =>
-      act(() => root.render(<PhoneHome agents={[agent]} machines={machines} approvals={approvals} onResolve={onResolve} link="live" onOpen={() => undefined} />));
+      act(() => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} onBack={() => undefined} approvals={approvals} onResolve={onResolve} link="live" onOpen={() => undefined} />));
     it('A ready, a review item shown for a while, then A again: a tap at once answers nothing, one after the dwell answers A', async () => {
       const onResolve = vi.fn(async () => undefined);
       show([A], onResolve);
@@ -214,7 +222,7 @@ describe('the phone bar for what needs you', () => {
   });
   describe('what a screen reader and the keyboard get', () => {
     it('is a polite status (never an alert), and its reason is inside it', () => {
-      home([ask('p1')], { link: 'offline' });
+      screen([ask('p1')], { link: 'offline' });
       const d = dock()!;
       expect(d.getAttribute('role')).toBe('status');
       expect(d.getAttribute('aria-live')).toBe('polite');
@@ -223,7 +231,7 @@ describe('the phone bar for what needs you', () => {
     });
     it('moves a focus that was on the request that went to the bar, not to the page; takes no focus otherwise', async () => {
       const r = vi.fn(async () => undefined);
-      const show = (a: ApprovalModel[]) => act(() => root.render(<PhoneHome agents={[agent]} machines={machines} approvals={a} onResolve={r} link="live" onOpen={() => undefined} />));
+      const show = (a: ApprovalModel[]) => act(() => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} onBack={() => undefined} approvals={a} onResolve={r} link="live" onOpen={() => undefined} />));
       show([ask('A'), ask('B', { action: 'Run ls' })]);
       await dwell();
       const allow = [...dock()!.querySelectorAll('button')].find((b) => b.textContent === 'Allow') as HTMLButtonElement;
@@ -241,7 +249,7 @@ describe('the phone bar for what needs you', () => {
     });
   });
   it('writes the agent and machine names in the bar with hidden characters visible, and the machine the agent header names', () => {
-    home([ask('p1')], { agents: [{ ...agent, name: 'claude\u202e amber', machine: 'Laptop' }] });
+    screen([ask('p1')], { agent: { ...agent, name: 'claude\u202e amber', machine: 'Laptop' } });
     const head = dock()!.textContent!;
     expect(head).toContain('claude\\u{202e} amber');
     expect(head).toContain('Laptop');
@@ -254,21 +262,21 @@ describe('the phone bar for what needs you', () => {
   });
 });
 
-// A phone has no side panel, so Tools in its bottom bar reaches the board, Team chat and Usage, each a
+// A phone has no side panel, so More in its bottom bar reaches Team chat and Usage (the board has its own place in the bar, t-4269), each a
 // screen of its own with Back.
 describe('the board, Team chat and Usage on a phone', () => {
-  it('are reached from Tools in the bottom bar', () => {
+  it('are reached from the bottom bar: Board itself, the others from More', () => {
     home([]);
-    const tools = [...host.querySelectorAll('nav button')].find((b) => b.textContent === 'Tools') as HTMLButtonElement;
-    expect(tools.getAttribute('aria-haspopup')).toBe('menu');
-    act(() => { tools.click(); });
-    const items = [...document.querySelectorAll('[role=menu] [role=menuitem]')];
-    expect(items.map((x) => x.textContent)).toEqual(['Projects', 'Team chat', 'Usage', '3D Office']);
-    act(() => { (items[1] as HTMLElement).click(); });
+    expect(host.querySelector('nav a[data-phone-tab="board"]')?.getAttribute('href')).toBe('#/board');
+    const more = [...host.querySelectorAll('nav button')].find((b) => b.textContent === 'More') as HTMLButtonElement;
+    expect(more.getAttribute('aria-haspopup')).toBe('menu');
+    act(() => { more.click(); });
+    const items = () => [...document.querySelectorAll('[role=menu] [role=menuitem]')] as HTMLElement[];
+    act(() => { items().find((x) => x.textContent === 'Team chat')!.click(); });
     expect(window.location.hash).toBe('#/messages');
     // The 3D Office (option (b)): a screen of its own.
-    act(() => { tools.click(); });
-    act(() => { ([...document.querySelectorAll('[role=menu] [role=menuitem]')][3] as HTMLElement).click(); });
+    act(() => { more.click(); });
+    act(() => { items().find((x) => x.textContent === '3D Office')!.click(); });
     expect(window.location.hash).toBe('#/office');
     window.location.hash = '';
   });
@@ -284,19 +292,19 @@ describe('the board, Team chat and Usage on a phone', () => {
 });
 
 describe('a disk running low on the phone', () => {
-  it('leads the list with the machine, the disk and what is free, as on the desktop\'s Home, and says nothing when every disk has room', () => {
+  it('says the machine, the disk and what is free in one line under the agents, as on the desktop\'s Home, and nothing when every disk has room', () => {
     const GB = 1024 ** 3;
     const laptop = { id: 'n1', name: 'laptop', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: 0 };
     const figures = (free: number) => ({ cpuCount: 4, cpuBusy: 100, memTotal: 8 * GB, memAvailable: 4 * GB, workspaces: 0, atMs: 1,
       disks: [{ mount: '/home', total: 100 * GB, free, data: true, workspaces: true }] });
     home([], { machines: [{ ...laptop, machine: figures(2 * GB) }] });
-    const block = host.querySelector('[data-disk-alerts]');
+    const block = host.querySelector('[data-disk-line]');
     expect(block?.textContent).toContain('laptop');
     expect(block?.textContent).toContain('/home');
     expect(block?.querySelector('a')?.getAttribute('href')).toBe('#/machines/n1');
     home([], { machines: [{ ...laptop, machine: figures(50 * GB) }] });
-    expect(host.querySelector('[data-disk-alerts]')).toBeNull();
+    expect(host.querySelector('[data-disk-line]')).toBeNull();
     home([], { machines: [{ ...laptop, online: false, machine: figures(2 * GB) }] });
-    expect(host.querySelector('[data-disk-alerts]')).toBeNull();
+    expect(host.querySelector('[data-disk-line]')).toBeNull();
   });
 });

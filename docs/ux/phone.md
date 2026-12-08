@@ -11,8 +11,14 @@ terminals get the key bar when the screen is a touch screen.
 
 ## The flow
 
-1. **The list** (`#/`): the same stat tiles as Home, two to a row; **Needs you** first, then every machine (online first) with its
-   agents, most urgent first and closed ones last. Agents are kit rows: the agent's avatar, its name and folder, its state as a pill;
+1. **The list screens** (t-4269, UI round 3, the frame in `docs/ux/mockups/2026-12-shell/notes-199.md`):
+   - **Home** (`#/`) starts with the first thing that needs you, once, as its card with the wide **Allow**, and "N more in Needs you"
+     under it.
+   - Then every machine (online first) with its agents, most urgent first and closed ones last.
+   - A disk running low is one quiet line under them (each machine a link to its card).
+   - There are no stat tiles, and no second copy of the request in a bar at the bottom.
+   - **Needs you** (`#/needs`) lists every request as its card; **Agents** (`#/agents`) lists the machines and their agents.
+   - Screens: `screens/phone-frame-{home,needs,agents,more}-{dark,light}.png` (`scripts/e2e-phone-frame.mjs`). Agents are kit rows: the agent's avatar, its name and folder, its state as a pill;
    a working agent without a claimed task says first on its second line what it is doing now ("Editing …/src/main.rs", ADR-0161).
    A request is the one request component ([approvals.md](approvals.md#one-request-three-sizes)) in its row size, stacked: the icon
    chip, the avatar and the ask as the title ("claude · teal wants to change a file"), the machine, the action as one chip and its whole
@@ -25,8 +31,8 @@ terminals get the key bar when the screen is a touch screen.
    Allow and Deny; then its terminal, or its conversation for a chat agent. **Next · N** in the top bar opens the next thing that
    needs you. Above the terminal, **N files changed** opens the review screen ([review.md](review.md)) and **Files** the file
    browser, each full-screen with Close; a closed agent's summary offers **Review the changes** and **Files** the same way.
-   **What needs you stays in reach of the thumb**: a bar above the bottom bar (alone at the bottom of an agent) shows the first thing that
-   needs you and how many there are. A plain yes or no that can be read whole there (the fleet console's rule, `decidableInline`: one
+   **What needs you stays in reach of the thumb**: on an agent's screen a bar at the bottom shows the first thing that needs you there
+   and how many there are (the list screens show each request once, as its card, with the bottom bar's count on Needs you; t-4269). A plain yes or no that can be read whole there (the fleet console's rule, `decidableInline`: one
    short line each of action and detail, no hidden character, never a request to start an agent, never one that offers only an answer the
    agent remembers, ADR-0101) is drawn as the same request component in its row size (who, where, the ask as one chip) with **Deny**
    and **Allow** (the primary, last, as on every request) as 52 px buttons inside the safe area, and its card above does not repeat them. Everything else (a request to start an agent, long or
@@ -47,12 +53,18 @@ terminals get the key bar when the screen is a touch screen.
    A phone has no card over the window (that is the desktop's, [main-window.md](main-window.md#needs-you-loudly)); this bar is its way of keeping Needs you in reach.
    While the link is down Allow and Deny are disabled everywhere on the phone and say why. The state of the link has a row of its own
    under the title bar (it no longer pushes the buttons off a 390 px screen); that row is the one banner for the link, and the bar adds only the reason next to its disabled buttons.
-3. The bar at the bottom of the list: **Search** (the command palette: agents, language, pages), **Start**, **Machines**, **This
-   device** and **Tools**. **Projects** (project summaries and boards, `#/board`), **Team chat** (`#/messages`) and **Usage**
-   (`#/usage`) draw the same content as the side panel. A project's board shows one column at a time behind tabs that say each
+3. The bottom bar (t-4269) has five places, the one shown marked:
+   - **Home**;
+   - **Needs you**, with its count;
+   - **Agents**;
+   - **Board** (`#/board`, which keeps the bar);
+   - **More**: **Search** (the command palette: agents, language, pages), **Start**, **Machines** (with how many are online),
+     **Settings**, **Team chat** (`#/messages`), **Usage** (`#/usage`), **Preview** for owners, **3D Office**, then **Lock**.
+
+   The board, Team chat and Usage draw the same content as the side panel. A project's board shows one column at a time behind tabs that say each
    column's count (Backlog 2, Doing 1, …; t-4141): it opens on the first column that holds a task, a tab stays chosen while a filter
-   empties it, and grouping by agent or machine keeps its lanes one under another. Owners can also open **Preview** (`#/preview`) to choose an app or enter a
-   port. Each opens full-screen with Back. The other pages (machines, this device, activity) keep their own frame with Back. **Edit theme** (palette or This
+   empties it, and grouping by agent or machine keeps its lanes one under another. **Preview** (`#/preview`) lets an owner choose an app
+   or enter a port. Each opens full-screen with Back. The other pages (machines, this device, activity) keep their own frame with Back. **Edit theme** (palette or This
    device) opens the theme editor ([themes.md](themes.md)) as a screen of its own (`#/theme`) with Back.
    **3D Office** (`#/office`, the maintainer's option (b), 2026-12-06) opens the Office as a screen of its own with Back, in its narrow
    layout (the stage over Campus, Places and Traffic): where agents work, who needs you, what they wrote to each other. It answers

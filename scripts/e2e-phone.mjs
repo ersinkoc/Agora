@@ -144,7 +144,9 @@ try {
   // screen of its own with Back.
   const pickTheme = async (name) => {
     await page.goto(`${origin}/#/`);
-    await page.locator('.phone').getByRole('button', { name: 'Search', exact: true }).click();
+    // Search is in the bottom bar's More (t-4269).
+    await page.locator('.phone').getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Search', exact: true }).click();
     await page.keyboard.type(name);
     await page.keyboard.press('Enter');
     await page.waitForTimeout(400);

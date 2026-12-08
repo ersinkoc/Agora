@@ -1,0 +1,106 @@
+// Real-browser check of the phone as the frame draws it (t-4269, UI round 3, R3-8), on the demo window on a touch screen (the web app's own
+// Vite dev server, which keeps the demo data at every address, so Needs you and Agents open as they do with a hub):
+//   1. The bottom bar is Home, Needs you (with its count), Agents, Board and More; its five places fit the width (none wider than its
+//      cell, nothing past the screen) and each takes a finger (44 px), at 360 × 740, 390 × 844 and 844 × 390, in English and Turkish, and
+//      in the Large text theme.
+//   2. Home starts with the first request once, as its card with Allow, on the first screen and above the bars at the bottom; there is
+//      no bar repeating it and there are no stat tiles. A low disk is one line under the agents, its machine link 44 px.
+//   3. Needs you lists every request as a card; Agents lists the agents and no request; More opens with Search first and Lock last.
+//
+//   cd apps/web && npm ci && npm run gen
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-phone-frame.mjs
+//   AGORA_SCREENSHOTS=docs/ux/screens PW_DIR=… node scripts/e2e-phone-frame.mjs   # also writes phone-frame-{home,needs,agents,more}-{dark,light}.png
+import { createRequire } from 'node:module';
+import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launch } from './e2e-engine.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const web = join(root, 'apps/web');
+const { createServer } = await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite')).href);
+const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
+const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
+if (shots) mkdirSync(shots, { recursive: true });
+const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { port: 0, host: '127.0.0.1', watch: null } });
+await server.listen();
+const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
+
+let failed = 0;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
+const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
+const open = async (ctx, hash) => {
+  const page = await ctx.newPage();
+  await page.goto(`${base}${hash}`);
+  await page.waitForSelector('.phone__bottom', { timeout: 60000 });
+  await page.waitForTimeout(600);
+  return page;
+};
+try {
+  for (const [w, h] of [[360, 740], [390, 844], [844, 390]]) {
+    for (const [lang, choice] of [['en', ''], ['tr', ''], ['en', 'large-text']]) {
+      for (const scheme of choice ? ['dark'] : ['dark', 'light']) {
+        const tag = `${w}×${h} ${lang}${choice ? ` ${choice}` : ''} ${scheme}`;
+        const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+        await ctx.addInitScript(([l, c, s]) => {
+          localStorage.setItem('ui.language', l);
+          localStorage.setItem('agora.attention.mode', 'off');
+          if (c) { localStorage.setItem('agora.theme', s); localStorage.setItem('agora.theme.choice.v1', JSON.stringify({ dark: c, light: 'light' })); }
+        }, [lang, choice, scheme]);
+        const page = await open(ctx, '#/');
+        const bar = await page.$eval('.phone__bottom', (nav) => {
+          const box = nav.getBoundingClientRect();
+          const cells = [...nav.children].map((c) => {
+            const el = c.matches('a, button') ? c : c.querySelector('a, button');
+            const r = el.getBoundingClientRect();
+            const label = el.querySelector('.truncate');
+            return { tab: c.getAttribute('data-phone-tab') ?? 'more', w: r.width, h: r.height, inside: r.left >= box.left - 0.5 && r.right <= box.right + 0.5, cut: !!label && label.scrollWidth > label.clientWidth + 1, text: label?.textContent };
+          });
+          return { cells, wide: nav.scrollWidth > nav.clientWidth + 1, right: box.right, screen: document.documentElement.clientWidth };
+        });
+        check(bar.cells.map((c) => c.tab).join(',') === 'home,needs,agents,board,more', `${tag}: the bar is Home, Needs you, Agents, Board, More`);
+        check(!bar.wide && bar.right <= bar.screen + 0.5 && bar.cells.every((c) => c.inside), `${tag}: the bar fits the width`);
+        check(bar.cells.every((c) => c.w >= 43.5 && c.h >= 43.5), `${tag}: every place takes a finger (${bar.cells.map((c) => `${Math.round(c.w)}×${Math.round(c.h)}`).join(' ')})`);
+        const cut = bar.cells.filter((c) => c.cut).map((c) => c.text);
+        check(cut.length === 0, `${tag}: no label is cut${cut.length ? ` (${cut.join(', ')})` : ''}`);
+        const home = await page.evaluate(() => {
+          const allows = [...document.querySelectorAll('.phone__main button')].filter((b) => /^(Allow|İzin ver)$/.test(b.textContent ?? ''));
+          const foot = document.querySelector('.phone__foot')?.getBoundingClientRect();
+          const a = allows[0]?.getBoundingClientRect();
+          const link = document.querySelector('[data-disk-line] a.link')?.getBoundingClientRect();
+          return { allows: allows.length, above: !!a && !!foot && a.bottom <= foot.top + 0.5, dock: !!document.querySelector('.phone-dock'), tiles: document.querySelectorAll('.kit-stat').length,
+            more: !!document.querySelector('a.phone-more[href="#/needs"]'), disk: link ? { w: link.width, h: link.height } : undefined };
+        });
+        check(home.allows === 1 && !home.dock && home.tiles === 0, `${tag}: Home shows the request once, as its card (Allow ${home.allows}, bar ${home.dock}, tiles ${home.tiles})`);
+        check(home.above, `${tag}: Allow is on the first screen, above the bars at the bottom`);
+        if (home.disk) check(home.disk.w >= 43.5 && home.disk.h >= 43.5, `${tag}: the disk line's machine link takes a finger (${Math.round(home.disk.w)}×${Math.round(home.disk.h)})`);
+        if (w === 390 && lang === 'en' && !choice) {
+          if (shots) await page.screenshot({ path: join(shots, `phone-frame-home-${scheme}.png`) });
+          await page.locator('.phone__bottom button[aria-haspopup="menu"]').click();
+          await page.waitForTimeout(300);
+          const items = await page.$$eval('[role=menu] [role=menuitem]', (els) => els.map((e) => e.textContent));
+          check(items[0] === 'Search' && items.at(-1) === 'Lock' || items[0] === 'Search' && !items.includes('Lock'), `${tag}: More opens with Search first (${items.join(' | ')})`);
+          if (shots) await page.screenshot({ path: join(shots, `phone-frame-more-${scheme}.png`) });
+          await page.keyboard.press('Escape');
+          // The other places are reached through the bar, as a person does.
+          const go = async (tab) => { await page.locator(`.phone__bottom [data-phone-tab="${tab}"]`).click(); await page.waitForTimeout(500); return page; };
+          const needs = await go('needs');
+          const n = await needs.evaluate(() => ({ cards: document.querySelectorAll('[id^="phone-ask-"]').length, current: document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab'), dock: !!document.querySelector('.phone-dock') }));
+          check(n.cards >= 1 && n.current === 'needs' && !n.dock, `${tag}: Needs you lists its requests as cards (${n.cards}), marked in the bar`);
+          if (shots) await needs.screenshot({ path: join(shots, `phone-frame-needs-${scheme}.png`) });
+          const agents = await go('agents');
+          const g = await agents.evaluate(() => ({ cards: document.querySelectorAll('[id^="phone-ask-"]').length, rows: document.querySelectorAll('.phone-list li').length, current: document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab') }));
+          check(g.cards === 0 && g.rows > 0 && g.current === 'agents', `${tag}: Agents lists ${g.rows} agents and no request, marked in the bar`);
+          if (shots) await agents.screenshot({ path: join(shots, `phone-frame-agents-${scheme}.png`) });
+        }
+        await ctx.close();
+      }
+    }
+  }
+} finally {
+  await browser.close();
+  await server.close();
+}
+console.log(failed ? `${failed} failed` : 'all ok');
+process.exit(failed ? 1 : 0);

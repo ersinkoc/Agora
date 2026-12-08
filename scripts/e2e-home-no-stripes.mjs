@@ -68,13 +68,14 @@ for (const [vname, viewport, phone] of [['desktop', { width: 1440, height: 900 }
     await page.goto(base);
     // Under the window shell Home is a place of its own (the phone draws neither frame's bar, so it stays as it opens).
     if (!phone) await goPlace(page, 'Home');
-    // The shell's Home has no stat tiles (t-4241: the status bar and the request card say those counts); the old frame's and the phone's do.
+    // The shell's Home has no stat tiles (t-4241: the status bar and the request card say those counts), nor has the phone's (t-4269:
+    // the request first, then the agents); the old frame's has.
     const shell = !phone && (await page.locator('nav.shell-bar').count()) > 0;
-    await page.waitForSelector(phone ? '.fleet-summary' : '.fleet-groups');
+    await page.waitForSelector(phone ? '.phone-list' : '.fleet-groups');
     await page.waitForTimeout(800);
     const { count, problems } = await page.evaluate(inspect);
-    // The desktop demo has tiles and a request card; the phone draws its own list (redesign PR 13), so only its counts are checked there.
-    const enough = phone ? count.stats >= 5 : count.tiles >= 4 && count.cards >= 1 && (shell ? count.stats === 0 : count.stats >= 5);
+    // The desktop demo has tiles and a request card; the phone draws its own list (redesign PR 13) and no counts.
+    const enough = phone ? count.stats === 0 : count.tiles >= 4 && count.cards >= 1 && (shell ? count.stats === 0 : count.stats >= 5);
     if (!enough || problems.length) { failed++; console.log(`FAIL ${vname} ${scheme} ${JSON.stringify(count)}`); for (const p of problems) console.log(`  ${p}`); }
     else console.log(`ok   ${vname} ${scheme}: ${count.tiles} tiles, ${count.cards} request cards, ${count.stats} counts, no bar on one side`);
     await ctx.close();

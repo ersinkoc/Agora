@@ -29,7 +29,7 @@ rendered page for it.
 - **Low disk:** one quiet line below the agents ("A disk is running low: Build server · / · 2.4 GB free of 80 GB", each machine a
   link to its card, the hint as its tooltip), not a card before the request (the UI round 3 gap audit, item 6).
 
-The old frame's Home and the phone keep the five counts below. Screens: `screens/home-framed-{1440,1280,phone}-{dark,light}.png`, and the page's end with the disk line `screens/home-framed-1440-end-{dark,light}.png`.
+The old frame's Home keeps the five counts below; the phone's Home has none either (t-4269, [phone.md](phone.md)). Screens: `screens/home-framed-{1440,1280,phone}-{dark,light}.png`, and the page's end with the disk line `screens/home-framed-1440-end-{dark,light}.png`.
 
 1. **Five counts**, one per question: needs you, working, finished, failed, machines online, as the kit's stat tiles (a big number and
    its name with the state's mark). They are live. Only Needs you is tinted (amber), and only above zero; a zero is muted. The first four
