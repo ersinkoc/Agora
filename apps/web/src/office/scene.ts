@@ -26,6 +26,13 @@ import oakUrl from './assets/oak.webp';
 
 export const CAMPUS_LIMIT = 12;
 export const FLOOR_LIMIT = 4;
+// t-4340: two tags of the floor never come closer than this (px): stacked 2 px apart, an offline tag (it has no border) read as lying
+// under the one above it.
+const LABEL_GAP = 6;
+/** Whether two placed tags (centres and sizes) lie over each other or come closer than LABEL_GAP. */
+function meets(o: { x: number; y: number; w: number; h: number }, l: { x: number; y: number; w: number; h: number }): boolean {
+  return Math.abs(o.x - l.x) * 2 < o.w + l.w + 2 * LABEL_GAP && Math.abs(o.y - l.y) * 2 < o.h + l.h + 2 * LABEL_GAP;
+}
 // t-3145: room kept above the campus for a building's tag stack, in CSS px.
 const CAMPUS_TAG_ROOM = 96;
 // On a narrow stage the farthest building's tags are pushed up over the nearer ones' (placeLabels): one more row of room.
@@ -1260,7 +1267,7 @@ export class OfficeScene {
           label.x = k === 1 ? lowest.x + (lowest.w + label.w) / 2 + 4 : k === 2 ? lowest.x - (lowest.w + label.w) / 2 - 4 : lowest.x;
           label.y = k === 0 ? below : lowest.y;
           if (label.y > limit || label.x - label.w / 2 < 4 || label.x + label.w / 2 > this.width - 4) continue;
-          free = !placed.some((o) => Math.abs(o.x - label.x) * 2 < o.w + label.w && Math.abs(o.y - label.y) * 2 < o.h + label.h);
+          free = !placed.some((o) => meets(o, label));
         }
         if (!free) { label.x = lowest.x; label.y = below; }
         label.ax = label.x;
@@ -1269,9 +1276,9 @@ export class OfficeScene {
       // t-3145: a name whose place is under a narrow stage's controls starts just above them; the steps below keep it off the others.
       if (label.w > 0 && label.element !== more && this.insets.bottom > 0) label.y = Math.min(label.y, this.height - this.insets.bottom - label.h / 2 - 4);
       for (let step = 0; step < 8 && label.w > 0 && label.element !== more; step++) {
-        const hit = placed.find((o) => Math.abs(o.x - label.x) * 2 < o.w + label.w && Math.abs(o.y - label.y) * 2 < o.h + label.h);
+        const hit = placed.find((o) => meets(o, label));
         if (!hit) break;
-        label.y = hit.y - (hit.h + label.h) / 2 - 2;
+        label.y = hit.y - (hit.h + label.h) / 2 - LABEL_GAP;
       }
       // A label stays whole inside the viewport, so a close-up's tag never hangs off an edge (its leader still finds the anchor).
       if (label.w > 0) {
@@ -1285,13 +1292,13 @@ export class OfficeScene {
         // Held down at the top, it may land on a label placed already: then it goes beside that one (right, else left) where it fits,
         // else just under it, and on under the next one it meets (a few steps at most), not over it.
         for (let step = 0; clamped && step < 8; step++) {
-          const hit = placed.find((o) => Math.abs(o.x - label.x) * 2 < o.w + label.w && Math.abs(o.y - label.y) * 2 < o.h + label.h);
+          const hit = placed.find((o) => meets(o, label));
           if (!hit) break;
-          const right = hit.x + (hit.w + label.w) / 2 + 4;
-          const left = hit.x - (hit.w + label.w) / 2 - 4;
+          const right = hit.x + (hit.w + label.w) / 2 + LABEL_GAP;
+          const left = hit.x - (hit.w + label.w) / 2 - LABEL_GAP;
           if (step === 0 && right + label.w / 2 + 4 <= this.width) label.x = right;
           else if (step === 0 && left - label.w / 2 - 4 >= 0) label.x = left;
-          else label.y = Math.min(hit.y + (hit.h + label.h) / 2 + 2, bottom);
+          else label.y = Math.min(hit.y + (hit.h + label.h) / 2 + LABEL_GAP, bottom);
         }
       }
       placed.push(label);

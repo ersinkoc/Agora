@@ -4,6 +4,7 @@
 // 1000, 1200, 1280, 1440 and 1920 px, dark and light. Checks:
 //   1. In every building tag the project chips lie inside the tag's text column: none reaches into the tally, none past the tag.
 //   2. In every "Just now" route (sender → receiver) the names and the arrow do not overlap, and none passes the row's text column.
+//   3. (t-4340) No two tags of the floor (buildings, desks, the "+N", the needs-you chip) lie over each other or touch (4 px clear).
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-office-fit.mjs
@@ -65,6 +66,15 @@ const MEASURE = () => {
     const column = names.parentElement?.parentElement;
     if (column) for (const p of parts) if (r(p).right > r(column).right + 0.5) out.problems.push(`route "${text}": "${p.textContent}" passes its row`);
   }
+  // 3. (t-4340) No two tags of the floor lie over each other or touch: at least 4 px clear between any two (stacked 2 px apart, an
+  //    offline tag, which has no border, read as lying under the one above it).
+  const tags = [...document.querySelectorAll('.office-tag')].filter(shown);
+  out.all = tags.length;
+  const label = (e) => (e.querySelector('.office-tag-name')?.textContent ?? e.textContent ?? '?').replace(/\s+/g, ' ').trim().slice(0, 30);
+  const near = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > -4 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > -4;
+  for (let i = 0; i < tags.length; i++) for (let j = i + 1; j < tags.length; j++) {
+    if (near(r(tags[i]), r(tags[j]))) out.problems.push(`tag "${label(tags[i])}" lies over or touches tag "${label(tags[j])}"`);
+  }
   return out;
 };
 
@@ -84,7 +94,7 @@ try {
       await page.locator('.office-route-names').first().waitFor({ timeout: 30000 });
       await page.waitForTimeout(1500);
       const m = await page.evaluate(MEASURE);
-      console.log(`${scheme} ${width}: ${m.tags} tags, ${m.chips} chips, ${m.routes} routes, ${m.problems.length} problems`);
+      console.log(`${scheme} ${width}: ${m.tags} building tags (${m.all} in all), ${m.chips} chips, ${m.routes} routes, ${m.problems.length} problems`);
       if (!m.tags || !m.chips || !m.routes) fail(`${scheme} ${width}: nothing to measure (${JSON.stringify(m)})`);
       for (const p of m.problems) fail(`${scheme} ${width}: ${p}`);
       if (shots && (width === 1200 || width === 1440)) await page.screenshot({ path: join(shots, `office-fit-${width}-${scheme}.png`) });
