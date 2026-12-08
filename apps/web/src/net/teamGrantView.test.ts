@@ -14,7 +14,7 @@ const held = (version: string, extra: Partial<TeamV> = {}): Map<string, TeamV> =
   projectId: 'github.com/acme/shop', writer: 'laptop', version, members: [{ identity: leader, role: 'leader', boundRun: hex(0xa1) }], ...extra,
 }]]);
 const issued = () => agora.v1.TeamChanged.decode(bin('agora.v1.TeamChanged.grant_issued'));
-const grant = { leader, boundRun: hex(0xa1), actions: ['create', 'give'], includeSkipPermissions: false, issuedAtMs: 1796480000000, expiresAtMs: 1796494400000 };
+const grant = { leader, boundRun: hex(0xa1), actions: ['create', 'give'], includeSkipPermissions: false, issuedAtMs: 1796480000000, expiresAtMs: 1796494400000, signerDeviceId: 'web-0011223344556677' };
 
 describe('the leader\'s permission the window holds', () => {
   it('reads it from the team in a snapshot', () => {

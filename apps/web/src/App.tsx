@@ -922,6 +922,8 @@ export function App() {
     const online = new Set(list.filter((m) => m.online).map((m) => m.id));
     return {
       teams: live.teams, agents, online,
+      // t-2128 follow-up: whom each machine trusts, so the leader's permission names the machines that keep it out.
+      ...(live.trusted ? { trusted: live.trusted } : {}),
       // Only the owner changes a team (the writer checks it too).
       ...(api && role === 'owner' ? { send: (request: { node: string; body: CommandBody }) => api.command(request.node, request.body) } : {}),
       speaks: () => hubCapabilities.includes(TEAM_CAPABILITY),

@@ -194,7 +194,9 @@ unless ticked. **Allow** signs it with this device's key for the leader's curren
 the window holds. Once allowed, the section lists what the leader may do and **Until** when, with **Renew** (the same dialog, starting
 from what is allowed now) and **Remove**. When the time has passed it says so and offers **Renew**; when the permission names an
 earlier run of the leader it asks for a new one. Choosing another leader ends it, and the confirmation says so. Moving a task when an
-agent's plan runs out is shown when a permission carries it, never offered yet. Only the owner's windows see the permission.
+agent's plan runs out is shown when a permission carries it, never offered yet. When a machine with a folder of the project does not
+trust the device that signed the permission, the section names it ("Not in force on desk: it does not trust the device that gave it"):
+that machine keeps the permission out, and its own check decides. Only the owner's windows see the permission.
 
 **Start an agent with a role** (t-2126, ADR-0155 point 10 "Start from preset") is there in a window that can start agents, when a
 connected machine has a folder of the project (for a machine's local board, that machine). The owner picks one of the five roles, and

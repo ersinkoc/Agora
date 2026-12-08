@@ -43,6 +43,8 @@ export interface TeamSource {
     movesOnQuota?: (board: { writer?: { id: string } }) => boolean;
     sign: (request: GrantRequest) => Promise<agora.v1.TeamGrantSet.$Properties | undefined>;
   };
+  /** ADR-0061: the devices each machine said it trusts (`NodeTrustedDevices`), by machine id; a machine that has not said is absent. */
+  trusted?: ReadonlyMap<string, readonly string[]>;
 }
 
 export const TeamContext = createContext<TeamSource | undefined>(undefined);
@@ -272,9 +274,22 @@ function useRenderAt(atMs: number | undefined): number {
   return now;
 }
 
+/** t-2128 follow-up: the project's machines (its folders' and its team's) that keep the permission out because they do not trust the
+ *  device that signed it (S7b: each machine checks the signature against the devices it trusts). Only machines that said whom they
+ *  trust are named; display only, the machine's own check decides. */
+export function keptOutOn(grant: Pick<TeamGrantV, 'signerDeviceId'> | undefined, board: Pick<BoardModel, 'folders'>,
+  team: Pick<TeamV, 'members'> | undefined, trusted: ReadonlyMap<string, readonly string[]> | undefined): string[] {
+  const signer = grant?.signerDeviceId;
+  if (!signer || !trusted) return [];
+  const machines = new Set([...board.folders.map((f) => f.nodeId), ...(team?.members ?? []).map((m) => m.identity.node)]);
+  return [...machines].filter((m) => { const ids = trusted.get(m); return !!ids && !ids.includes(signer); }).sort();
+}
+
 /** t-2128: what the leader may do, as the owner sees it under the leader, with Allow, Renew and Remove where they apply. */
-function LeaderPermission({ state, grant, now, busy, canAllow, onAllow, onRemove }: {
+function LeaderPermission({ state, grant, now, busy, canAllow, onAllow, onRemove, keptOut }: {
   state: PermissionState; grant?: TeamGrantV; now: number; busy: boolean; canAllow: boolean; onAllow: () => void; onRemove?: () => void;
+  /** The names of the machines that keep it out (`keptOutOn`). */
+  keptOut: readonly string[];
 }) {
   const kept = state === 'in-force' || state === 'expired';
   return <div className="grid min-w-0 gap-1.5 border-t border-line pt-2" data-team-permission={state}>
@@ -288,6 +303,7 @@ function LeaderPermission({ state, grant, now, busy, canAllow, onAllow, onRemove
         {grant.includeSkipPermissions && <li><Tag>{t('team-permission-skip-on')}</Tag></li>}
       </ul>
       <p className="m-0 text-xs text-muted" data-team-permission-until="">{t('team-permission-until', { time: resetAtText(grant.expiresAtMs, now) })}</p>
+      {keptOut.length > 0 && <p className="m-0 text-xs text-ink" data-team-permission-kept-out="">{t('team-permission-kept-out', { machines: keptOut.join(', '), count: keptOut.length })}</p>}
     </>}
     <div className="flex flex-wrap justify-end gap-2">
       {kept && onRemove && <Button size="sm" variant="ghost" disabled={busy} data-team-permission-remove="" onClick={onRemove}>{t('team-permission-remove')}</Button>}
@@ -398,6 +414,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
         : <EmptyState icon="shared" title={t('team-no-leader-title')} line={t('team-no-leader-line')} />}
       {act && <div className="flex flex-wrap justify-end gap-2"><Button size="sm" disabled={busy} onClick={() => { setError(undefined); setAsk('leader'); }}>{t(leader ? 'team-change-leader' : 'team-choose-leader')}</Button></div>}
       {offered && leader && <LeaderPermission state={permission} grant={grant} now={now} busy={busy} canAllow={allowable}
+        keptOut={keptOutOn(grant, board, team, source?.trusted).map((m) => visible(names.get(m) ?? m))}
         onAllow={() => { setError(undefined); setAllowing(true); }} onRemove={() => { void removePermission(); }} />}
     </section>
     <section className="kit-card min-w-0 gap-2" aria-labelledby={`team-roles-${board.projectId}`}>

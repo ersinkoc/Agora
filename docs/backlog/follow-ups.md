@@ -64,13 +64,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   so the claim is a legacy dispatch's: no verified provenance, and no acceptance notice to anyone when the work is accepted (a leader is
   not a person, and the notice reads a person's id). Decide whom the notice goes to (the owner who granted, or nobody), then mint a
   reference bound to the grant version as `issue_transfer` binds a transfer, re-checked at the claim.
-- **A refused carried give does not reach the owner's window** (t-2128 window step, agent-191, 2026-12-07): a gated machine's
-  `approval.grant_required` stays at the leader, which says in Team chat that the person must allow typing on that machine; the hub
-  writes no row for a refused give, so the window cannot ask. The option recorded: notify the owner's window of a refused carried give,
-  naming the machine and the agent, so it offers the typing grant there.
-- **The window shows a leader's permission a machine kept out** (t-2128 window step, 2026-12-07): on the shared board the hub keeps the
-  permission once a device registered on the hub signed it, but a machine that does not trust that device keeps it out (S7b), and the
-  window still shows it in force. Show which machines of the project keep it, or say on the permission that each machine checks it.
+- **A refused carried give does not reach the owner's window** (t-2128 window step, agent-191, 2026-12-07; needs schema, checked by
+  agent-197 on 2026-12-08): a gated machine's `approval.grant_required` stays at the leader, which says in Team chat that the person must
+  allow typing on that machine. The hub's `carry_leader_give` (`server/node_calls.rs`) only returns the target's answer as the leader's
+  tool result and writes no row, and no event the window gets carries it (`ProjectNotice` is for accepted tasks only). The need: a new
+  `Event` arm, e.g. `TeamGiveRefused { project_id, task_id, node_id, agent_id, code }` after `AgentStartRefused` (events.proto field
+  65), written by the hub when a carried give's answer is an error and sent only to the project owner's windows, so the window offers
+  the typing grant for that machine and agent. It needs an ADR-0155 amendment and the maintainer's OK.
 - **Two boards for a team-only machine board** (t-2981 leftover, agent-193): a one-machine project with Review off, whose team was put
   on its machine's board, shows two boards in the window: the hub's copy ("One machine", now without a Team tab) and the machine's
   board (with the team). The window cannot tell a team-only machine board from a Review board (`LocalTaskBoardChanged` and

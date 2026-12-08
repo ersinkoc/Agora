@@ -159,8 +159,10 @@ const teamSample: TeamV = { projectId: 'auth', writer: '', version: '7', members
 ],
 // t-2128: the owner allowed the leader to create and give tasks, also to agents that act without asking, for three more hours.
 grant: { leader: { node: 'laptop', agent: 'a1', firstRun: teamHex(1) }, boundRun: teamHex(11), actions: ['create', 'give'], includeSkipPermissions: true,
-  issuedAtMs: Date.now() - 3_600_000, expiresAtMs: Date.now() + 3 * 3_600_000 } };
+  issuedAtMs: Date.now() - 3_600_000, expiresAtMs: Date.now() + 3 * 3_600_000, signerDeviceId: 'web-01' } };
 const teamSource: TeamSource = {
+  // t-2128 follow-up: build does not trust the device that gave the permission, so the Team tab says it is not in force there.
+  trusted: new Map([['laptop', ['web-01']], ['build', ['web-02']]]),
   teams: new Map([[teamKey('auth', ''), teamSample]]),
   agents: [
     chatAgent({ id: 'laptop/a1', projectId: 'auth', firstRunId: teamHex(1), runId: teamRun(11), state: 'working' }),

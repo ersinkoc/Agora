@@ -425,6 +425,7 @@ team-permission-confirm = İzin ver
 team-permission-renew = Yenile
 team-permission-remove = Kaldır
 team-permission-until = { $time } saatine kadar
+team-permission-kept-out = { $machines } üzerinde geçerli değil: izni veren cihaza güvenmiyor.
 team-permission-expired = Liderin izninin süresi doldu. Liderin devam edebilmesi için yenileyin.
 team-permission-other-run = Liderin önceki bir çalışmasına verilmişti. Şu anki çalışması için yeniden izin verin.
 team-permission-ends-on-change = Liderin şu anki izni bu değişiklikle sona erer.

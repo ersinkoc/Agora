@@ -53,7 +53,11 @@ export interface TeamMemberV { identity: TeamIdentity; role: TeamRoleName; bound
  * The owner's permission for the leader in force (ADR-0155 slice 2, `ProjectTeam.grant`): what the leader's bound run may do, until when.
  * Only the owner's windows get it; any other window holds a team without one.
  */
-export interface TeamGrantV { leader: TeamIdentity; boundRun: string; actions: string[]; includeSkipPermissions: boolean; issuedAtMs: number; expiresAtMs: number }
+export interface TeamGrantV {
+  leader: TeamIdentity; boundRun: string; actions: string[]; includeSkipPermissions: boolean; issuedAtMs: number; expiresAtMs: number;
+  /** The device that signed it: a machine keeps the permission only while it trusts that device (t-2128 S7b). */
+  signerDeviceId?: string;
+}
 
 export interface TeamV {
   projectId: string; writer: string; version: string; members: TeamMemberV[];
@@ -115,7 +119,8 @@ function grantOf(w: agora.v1.TeamGrant.$Properties | null | undefined): TeamGran
   const expiresAtMs = msOf(w.expiresAtMs);
   const actions = (w.actions ?? []).filter((a) => typeof a === 'string' && a !== '');
   if (!leader || !boundRun || !expiresAtMs || actions.length === 0) return undefined;
-  return { leader, boundRun, actions, includeSkipPermissions: !!w.includeSkipPermissions, issuedAtMs, expiresAtMs };
+  const signer = w.signerDeviceId || undefined;
+  return { leader, boundRun, actions, includeSkipPermissions: !!w.includeSkipPermissions, issuedAtMs, expiresAtMs, ...(signer ? { signerDeviceId: signer } : {}) };
 }
 
 /** A permission stays only while its leader is the team's leader: a leader change or removal ends it (the writer says so too). */

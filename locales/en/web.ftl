@@ -440,6 +440,12 @@ team-permission-confirm = Allow
 team-permission-renew = Renew
 team-permission-remove = Remove
 team-permission-until = Until { $time }
+# t-2128 follow-up: the project's machines that keep the permission out ($machines, joined by commas) because they do not trust the
+# device that signed it.
+team-permission-kept-out = Not in force on { $machines }: { $count ->
+    [one] it does
+   *[other] they do
+} not trust the device that gave it.
 team-permission-expired = What the leader was allowed has expired. Renew it to let the leader go on.
 team-permission-other-run = Allowed for an earlier run of the leader. Allow again for its current run.
 team-permission-ends-on-change = What the leader may do now ends with this change.
