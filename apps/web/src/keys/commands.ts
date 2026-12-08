@@ -93,6 +93,9 @@ export const COMMANDS: readonly CommandDef[] = [
   { id: 'tabs.close-group', label: 'layout-close-group', group: 'actions', icon: 'close', context: 'tabs', keys: [] },
   { id: 'layout.close-all', label: 'layout-close-all', group: 'actions', icon: 'close', context: 'window', keys: [] },
   { id: 'layout.reopen', label: 'layout-reopen', group: 'actions', icon: 'history', context: 'window', keys: ['ctrl+shift+t'] },
+  // t-4565: from a terminal to its typing OK bar (the machine asks for the owner's OK). A key no terminal program can receive
+  // (strokes.ts reachesPastTerminal); it moves the keyboard to the bar, never answers it (Allow stays a press of its own).
+  { id: 'typing.focus-bar', label: 'keys-cmd-typing-bar', group: 'go', icon: 'keyboard', context: 'pane', keys: ['ctrl+shift+x', 'shift+meta+x'] },
   { id: 'layout.move-out', label: 'layout-move-out', group: 'actions', icon: 'move', context: 'pane', keys: [] },
   { id: 'agent.copy-name', label: 'agent-copy-name', group: 'actions', icon: 'copy', context: 'pane', keys: [] },
   { id: 'layout.reset', label: 'layout-reset', group: 'actions', icon: 'layout', context: 'window', keys: [] },

@@ -89,6 +89,7 @@ const option = (id: string) => document.getElementById(`palette-${id}`);
 const ELSEWHERE: Record<string, string> = {
   'window.lock': 'only with a screen password set',
   'machines.allow': 'only while this hub can open the window for new machines',
+  'typing.focus-bar': 'only while a terminal shows its typing OK bar (t-4565)',
 };
 
 describe('the command palette lists every command', () => {

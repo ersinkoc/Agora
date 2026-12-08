@@ -349,8 +349,16 @@ window (t-3728, `terminal/TypingBar.tsx`). The key that was refused and every ke
 (`terminal/typingHold.ts`, at most 64 KiB: from the first key that does not fit on, nothing is kept, so what waits is always the start
 of what was typed), and the bar says how many; Allow signs the OK and types them all before any new key, and Not now or Esc drops them
 (not while the OK is being sent). Keys sent before Allow whose answer has not arrived are waited for, so a key typed after Allow never
-overtakes them. The keyboard stays in the terminal, so a key typed ahead never presses Allow: it takes a click or a tap (the terminal
-keeps Tab as input; a keyboard path to Allow is a follow-up). A window without a key on this device offers Try again, which sends the
+overtakes them. The keyboard stays in the terminal, so a key typed ahead never presses Allow: it takes a click or a tap, or the
+keyboard path (t-4565): **Ctrl+Shift+X** (⇧⌘X on a Mac; `typing.focus-bar`, [`keybindings.md`](keybindings.md)), a key no terminal
+program receives, moves the keyboard to the bar itself, never to Allow, so a key typed right after it presses nothing. A screen reader
+reads the bar's question. Tab and Shift+Tab then go round the choices, Never ask, Not now and Allow and stay inside the bar; Esc gives
+the keyboard back to the terminal with the keys still waiting, and no other key goes on to the terminal or the window.
+
+![The bar with the keyboard on it, dark](screens/typing-bar-keyboard-dark.png)
+![The bar with the keyboard on it, light](screens/typing-bar-keyboard-light.png)
+
+A window without a key on this device offers Try again, which sends the
 held keys once more for an OK given on another device. A key sent again after Allow and refused again is not held again. The bar
 offers how long (15 min, 1 h, 4 h, 8 h; an hour by default), for whom (this agent, every agent in its project, every agent on its
 machine) and, for a wider grant, whether sending messages to the agents in its reach that have no terminal comes with it

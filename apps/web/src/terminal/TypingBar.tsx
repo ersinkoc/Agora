@@ -1,6 +1,8 @@
-import { useContext, useEffect, useId, useState, useSyncExternalStore } from 'react';
+import { type KeyboardEvent, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { SegmentedControl, Toggle } from '../components/kit';
 import { t } from '../i18n';
+import { registerCommand } from '../keys/registry';
+import { reachesPastTerminal, strokeOf } from '../keys/strokes';
 import { grantFailureKey } from '../net/useGrantFlow';
 import type { TypingGate } from './source';
 import { TYPING_MINUTES, offeredScope, readTypingChoice, saveTypingChoice, typingAsk, type TypingChoice, type TypingMinutes, type TypingPlaces, type TypingScope } from './typingChoice';
@@ -9,12 +11,31 @@ import { TypingNeverAsk } from './TypingNeverAsk';
 import { MachineTypingContext, TypingOkContext, TypingOwnerContext } from './typingOk';
 
 const noState = { holding: false, held: 0, cut: false, answering: false };
+
+// t-4565: the bars on screen, and the one command that moves the keyboard to one (Ctrl+Shift+X, keys/commands.ts). It takes the bar of
+// the terminal that has the keyboard, or the only bar there is; with none (or several and the keyboard in none of their terminals) the
+// command cannot act, so its key goes on as if it were not bound.
+const bars = new Set<HTMLElement>();
+let unregister: (() => void) | undefined;
+function barToFocus(): HTMLElement | undefined {
+  const on = [...bars].filter((b) => b.isConnected);
+  const here = document.activeElement;
+  return on.find((b) => !!here && !!b.closest('.terminal-frame')?.contains(here)) ?? (on.length === 1 ? on[0] : undefined);
+}
+function trackBar(el: HTMLElement): () => void {
+  bars.add(el);
+  unregister ??= registerCommand('typing.focus-bar', { run: () => barToFocus()?.focus(), get available() { return !!barToFocus(); } });
+  return () => { bars.delete(el); if (bars.size === 0) { unregister?.(); unregister = undefined; } };
+}
+// What Tab moves through in the bar, in order.
+const FOCUSABLE = 'button:not([disabled]), [role=radio][tabindex="0"]:not([disabled]), [role=switch]:not([disabled]), input:not([disabled])';
 const never = () => () => {};
 
 // t-3728 (ADR-0041 Amendment B, C): the machine wants the owner's OK before it takes typing into this terminal. A bar over the top of
 // the terminal (never beside it: the terminal keeps its size) says so; the keys typed meanwhile wait (typingHold.ts) and are typed on
 // Allow, Not now (or Esc) drops them. The keyboard stays in the terminal, so nothing typed ahead can press Allow: it takes a click or a
-// tap. The terminal keeps Tab as input, so from the keyboard only Esc (Not now) is reached; a keyboard path to Allow is a follow-up.
+// tap. The terminal keeps Tab as input, so from the terminal only Esc (Not now) is reached; Ctrl+Shift+X (⌘⇧X) moves the keyboard to
+// the bar itself (t-4565), and from there Tab reaches its choices, Not now and Allow.
 // A window without a key on this device cannot sign: its Try again sends the held keys once more, for an OK given on another device.
 // A click on the bar does not take the keyboard from the terminal either (choosing 4 h and typing on types into the terminal).
 // The owner picks how long, how far and whether messages come with it (typingChoice.ts); the sentence under the choices states the
@@ -36,6 +57,9 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
   const [choice, setChoice] = useState<TypingChoice>(readTypingChoice);
   const [neverOpen, setNeverOpen] = useState(false);
   const id = useId();
+  const barRef = useRef<HTMLDivElement>(null);
+  const shown = !!gate && state.holding;
+  useEffect(() => (shown && barRef.current ? trackBar(barRef.current) : undefined), [shown]);
   // A new question (the hold started again) starts without the last one's failure, from this device's last choice.
   // A new question also means a grant this pane's chip shows may have ended: the machine's grants are read again.
   useEffect(() => {
@@ -80,11 +104,28 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
   };
   const later = () => { if (busy) return; gate.drop(); onAnswered(); };
   const retry = () => { gate.retry(); onAnswered(); };
+  // t-4565: with the keyboard on the bar (Ctrl+Shift+X), Tab and Shift+Tab go round its controls, Esc gives the keyboard back to the
+  // terminal (the keys still wait; Not now drops them), and no other key goes on to the terminal or the window, except one that would
+  // reach past a terminal too (a ⌘ key, Ctrl+Shift+letter): from the keyboard's point of view the bar is part of its terminal.
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const s = strokeOf(e.nativeEvent);
+    if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); onAnswered(); return; }
+    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      const all = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      const at = all.indexOf(document.activeElement as HTMLElement);
+      const to = e.shiftKey ? (at <= 0 ? all.at(-1) : all[at - 1]) : (at < 0 || at === all.length - 1 ? all[0] : all[at + 1]);
+      e.preventDefault(); e.stopPropagation(); to?.focus();
+      return;
+    }
+    if (!s || !reachesPastTerminal(s)) e.stopPropagation();
+  };
   return (
     // The bar never takes the keyboard on a press: the terminal keeps it, and what is typed next goes on into it.
     // Only the question and the count are announced; the choices announce themselves as they are reached.
     <>
-    <div role="group" aria-labelledby={`${id}-title`} aria-busy={busy || undefined} className="terminal-typing" data-typing-bar onMouseDown={(e) => e.preventDefault()}>
+    // t-4565: focusable from the keyboard only (Ctrl+Shift+X), as itself: a key typed right after it presses nothing.
+    <div ref={barRef} tabIndex={-1} role="group" aria-labelledby={`${id}-title`} aria-busy={busy || undefined} className="terminal-typing" data-typing-bar
+      onMouseDown={(e) => e.preventDefault()} onKeyDown={onKey}>
       <div className="terminal-typing__text">
         <div role="status" aria-live="polite" className="grid gap-0.5">
           <strong id={`${id}-title`}>{agent ? t('typing-bar-title', { agent }) : t('typing-bar-title-here')}</strong>

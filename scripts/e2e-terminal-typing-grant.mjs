@@ -185,8 +185,29 @@ try {
   await page.focus('.xterm-helper-textarea');
   await page.keyboard.type('d');
   await bar.waitFor();
-  await bar.getByRole('button', { name: 'Allow', exact: true }).click();
+  // t-4565: this time from the keyboard. Ctrl+Shift+X (⇧⌘X on a Mac) moves the keyboard to the bar itself, and a key typed there goes
+  // neither to the program nor into the waiting keys; Esc gives the keyboard back to the terminal with the key still waiting; then the
+  // chord again, Shift+Tab goes round to Allow (the bar's last control), and Enter presses it.
+  const chord = process.platform === 'darwin' ? 'Meta+Shift+X' : 'Control+Shift+X';
+  const focusIs = (sel) => page.evaluate((s) => !!document.activeElement?.matches(s), sel);
+  await page.keyboard.press(chord);
+  assert.ok(await focusIs('[data-typing-bar]'), 'Ctrl+Shift+X did not move the keyboard to the typing bar');
+  await page.keyboard.press('e');
+  await page.getByText(/1 key is waiting/).waitFor();
+  await shoot('typing-bar-keyboard', async () => {
+    const box = await bar.boundingBox();
+    return { x: Math.max(0, box.x - 12), y: Math.max(0, box.y - 12), width: box.width + 24, height: box.height + 24 };
+  });
+  assert.ok(await focusIs('[data-typing-bar]'), 'the typing bar lost the keyboard while it was shot');
+  await page.keyboard.press('Escape');
+  assert.ok(await focusIs('.xterm-helper-textarea'), 'Esc on the typing bar did not give the keyboard back to the terminal');
+  assert.equal(await bar.count(), 1, 'Esc on the typing bar answered it');
+  await page.keyboard.press(chord);
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Allow', 'Shift+Tab from the bar did not reach Allow');
+  await page.keyboard.press('Enter');
   await grantLine.waitFor();
+  assert.ok(!responses.some(({ input }) => input === 'e'), 'a key typed on the typing bar reached the program');
   assert.match(await grantLine.innerText(), /You can type .* all on /);
   assert.equal(await page.locator('[data-typing-grant]').count(), 1, 'the machine\'s grant is shown more than once in the full-size view');
   await page.evaluate(() => { location.hash = '#/'; });
