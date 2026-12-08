@@ -45,6 +45,7 @@ import { Details } from '../components/Inspector';
 import { Menu, type MenuItem } from '../layout/Menu';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { BoardModel, MessageModel } from '../net/view';
+import { heldFiles } from '../net/fileview';
 import { type FleetFilter, askLine, emptyKind, fleetCounts, matchesFilter } from '../net/fleet';
 import { FleetEmpty, FleetSummary } from '../components/FleetConsole';
 import { PairCards, PairRecentList, PairWindowControl, type PairingUi } from '../components/Pairing';
@@ -508,7 +509,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
             )}
           </div>}
         {shown === 'changes' && loadDiff && <DiffDialog agent={agent} load={loadDiff} read={files?.read} onClose={() => setShown(undefined)} />}
-        {shown === 'files' && files && <FilesDialog agent={agent} files={files} load={loadDiff} onClose={() => setShown(undefined)} />}
+        {shown === 'files' && files && <FilesDialog agent={agent} files={files} load={loadDiff} held={heldFiles(boards ?? [], agent)} onClose={() => setShown(undefined)} />}
       </>}
     </PhoneShell>
   );

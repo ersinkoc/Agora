@@ -1,6 +1,7 @@
 // What the file browser shows next to a file's text, derived from data it already has: the change marks in the gutter (from the
 // workspace diff), which files and folders hold changes, matches of a search, and the folders of a path. Pure: data in, data out.
 import type { DiffFile, DiffStatus } from './diff';
+import type { BoardModel } from './view';
 
 /** A line's mark in the gutter: added, changed, or "lines were removed just above this line". */
 export type ChangeMark = 'add' | 'mod' | 'del';
@@ -132,4 +133,24 @@ export function crumbs(path: string): Crumb[] {
 /** The folders to open so that `path` shows in the tree. */
 export function ancestors(path: string): string[] {
   return crumbs(path).slice(0, -1).map((c) => c.path);
+}
+
+/** t-4158: a file or folder another agent of the project holds through a mesh lease, as the file tree marks it. */
+export interface HeldFile { path: string; holder: string; untilMs: number }
+
+/** The leases of `agent`'s project held by other agents (the project's board lists them). A lease's path is relative to the project's
+ *  folder, the tree's to the agent's: the same for an agent in the project's folder or in a worktree of it. */
+export function heldFiles(boards: readonly BoardModel[], agent: { id: string; projectId?: string }): HeldFile[] {
+  if (!agent.projectId) return [];
+  const board = boards.find((b) => b.projectId === agent.projectId && !b.writer);
+  return (board?.leases ?? []).filter((l) => l.holderId !== agent.id).map((l) => ({ path: l.path, holder: l.holder, untilMs: l.expiresAtMs }));
+}
+
+/** The lease that covers `path`: one on the path itself or on a folder above it (a lease on a folder covers everything below it). */
+export function holderOf(path: string, held: readonly HeldFile[]): HeldFile | undefined {
+  for (const h of held) {
+    const at = h.path.replace(/^(\.\/)+/, '').replace(/\/+$/, '');
+    if (at !== '' && (path === at || path.startsWith(`${at}/`))) return h;
+  }
+  return undefined;
 }

@@ -3,6 +3,7 @@ import { t } from '../i18n';
 import { machineKey, type AgentTileModel } from '../model';
 import type { DiffSource } from '../net/diff';
 import type { WorkspaceFiles } from '../net/files';
+import type { HeldFile } from '../net/fileview';
 import { folderChoices, folderKey, type ToolPanel } from '../net/paneTools';
 import type { TerminalSource } from '../terminal/source';
 import { Menu, type MenuItem } from '../layout/Menu';
@@ -108,7 +109,7 @@ export function ChangesPane({ agent, fleet, loadDiff, filesOf, onPick }: { agent
 }
 
 // Files: the agent's folder as a tree, a file with syntax colours and the places it changed, search by name. Read-only.
-export function FilesPane({ agent, fleet, loadDiff, filesOf, onPick }: { agent: AgentTileModel; fleet: readonly AgentTileModel[]; loadDiff?: (a: AgentTileModel, path?: string) => Promise<DiffSource>; filesOf?: (a: AgentTileModel) => WorkspaceFiles | undefined; onPick: (id: string) => void }) {
+export function FilesPane({ agent, fleet, loadDiff, filesOf, onPick, held }: { agent: AgentTileModel; fleet: readonly AgentTileModel[]; loadDiff?: (a: AgentTileModel, path?: string) => Promise<DiffSource>; filesOf?: (a: AgentTileModel) => WorkspaceFiles | undefined; onPick: (id: string) => void; held?: readonly HeldFile[] }) {
   const files = filesOf?.(agent);
   const latest = useRef({ loadDiff, agent });
   latest.current = { loadDiff, agent };
@@ -118,7 +119,7 @@ export function FilesPane({ agent, fleet, loadDiff, filesOf, onPick }: { agent: 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <FolderBar agent={agent} fleet={fleet} panel="files" onPick={onPick} />
-      <div className="min-h-0 flex-1"><FilesView key={folderKey(agent)} files={files} load={loadDiff && agent.git !== false ? load : undefined} changed={agent.filesChanged} compact /></div>
+      <div className="min-h-0 flex-1"><FilesView key={folderKey(agent)} files={files} load={loadDiff && agent.git !== false ? load : undefined} changed={agent.filesChanged} compact held={held} /></div>
     </div>
   );
 }

@@ -644,6 +644,7 @@ files-binary = Bu dosya metin olmadığı için gösterilmiyor.
 files-too-large = Bu dosya okunamadı (çok büyük olabilir).
 files-secret = Gizli tutuluyor: bir sır içeriyor olabilir
 files-secret-row = { $name }, gizli tutuluyor
+files-held = { $agent } bunu { $when } saatine kadar tutuyor
 files-failed = Bu klasör listelenemedi.
 files-filter = Dosyaları ada göre süz
 files-only-changed = Yalnızca değişen dosyaları göster

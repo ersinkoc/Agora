@@ -20,6 +20,7 @@ import { HistoryDialog } from './HistoryDialog';
 import type { CommitItem } from '../net/history';
 import type { DiffSource } from '../net/diff';
 import type { WorkspaceFiles } from '../net/files';
+import { heldFiles } from '../net/fileview';
 import { Explorer } from './Explorer';
 import { EmptyState } from './EmptyState';
 import type { PairingUi } from './Pairing';
@@ -643,7 +644,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           </>} />
         {start}
         {history && loadHistory && find(history) && <HistoryDialog agent={find(history) as AgentTileModel} load={loadHistory} onClose={() => setHistory(undefined)} />}
-        {browsing && filesOf && find(browsing) && filesOf(find(browsing) as AgentTileModel) && <FilesDialog agent={find(browsing) as AgentTileModel} files={filesOf(find(browsing) as AgentTileModel) as WorkspaceFiles} load={loadDiff} onClose={() => setBrowsing(undefined)} />}
+        {browsing && filesOf && find(browsing) && filesOf(find(browsing) as AgentTileModel) && <FilesDialog agent={find(browsing) as AgentTileModel} files={filesOf(find(browsing) as AgentTileModel) as WorkspaceFiles} load={loadDiff} held={heldFiles(boards, find(browsing) as AgentTileModel)} onClose={() => setBrowsing(undefined)} />}
         {removing && workspaces && <WorkspaceCleanup machine={{ id: removing.machineId ?? '', name: removing.machine }} actions={workspaces} only={{ branch: removing.worktree?.branch ?? '', folder: removing.worktree?.path ?? '' }} onClose={() => setRemoving(undefined)} />}
         {reviewing && loadDiff && find(reviewing) && <DiffDialog agent={find(reviewing) as AgentTileModel} load={loadDiff} read={filesOf?.(find(reviewing) as AgentTileModel)?.read} onClose={() => setReviewing(undefined)} />}
       </AgentMenuContext.Provider>
@@ -707,7 +708,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
 
       {start}
       {history && loadHistory && find(history) && <HistoryDialog agent={find(history) as AgentTileModel} load={loadHistory} onClose={() => setHistory(undefined)} />}
-      {browsing && filesOf && find(browsing) && filesOf(find(browsing) as AgentTileModel) && <FilesDialog agent={find(browsing) as AgentTileModel} files={filesOf(find(browsing) as AgentTileModel) as WorkspaceFiles} load={loadDiff} onClose={() => setBrowsing(undefined)} />}
+      {browsing && filesOf && find(browsing) && filesOf(find(browsing) as AgentTileModel) && <FilesDialog agent={find(browsing) as AgentTileModel} files={filesOf(find(browsing) as AgentTileModel) as WorkspaceFiles} load={loadDiff} held={heldFiles(boards, find(browsing) as AgentTileModel)} onClose={() => setBrowsing(undefined)} />}
       {removing && workspaces && <WorkspaceCleanup machine={{ id: removing.machineId ?? '', name: removing.machine }} actions={workspaces} only={{ branch: removing.worktree?.branch ?? '', folder: removing.worktree?.path ?? '' }} onClose={() => setRemoving(undefined)} />}
       {reviewing && loadDiff && find(reviewing) && <DiffDialog agent={find(reviewing) as AgentTileModel} load={loadDiff} read={filesOf?.(find(reviewing) as AgentTileModel)?.read} onClose={() => setReviewing(undefined)} />}
     </div>

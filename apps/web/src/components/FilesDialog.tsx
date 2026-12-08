@@ -4,14 +4,17 @@ import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { DiffSource } from '../net/diff';
 import type { WorkspaceFiles } from '../net/files';
+import type { HeldFile } from '../net/fileview';
 import { FilesView } from './FilesView';
 import { Icon } from './Icon';
 import { visible } from '../net/hidden';
 
 // The files of one agent's workspace in a window of their own (the same view a Files pane shows). The agent's tile is replaced on
 // every fleet update; the files are read again only when asked, or for another agent.
-export function FilesDialog({ agent, files, load, onClose, returnFocus }: {
+export function FilesDialog({ agent, files, load, onClose, returnFocus, held }: {
   agent: AgentTileModel;
+  /** t-4158: the files other agents of the project hold, marked in the tree. */
+  held?: readonly HeldFile[];
   files: WorkspaceFiles;
   load?: (a: AgentTileModel, path?: string) => Promise<DiffSource>;
   onClose: () => void;
@@ -41,7 +44,7 @@ export function FilesDialog({ agent, files, load, onClose, returnFocus }: {
             <Dialog.Close className="button">{t('diff-close')}</Dialog.Close>
           </header>
           <div className="min-h-0 flex-1">
-            <FilesView files={files} load={load && agent.git !== false ? loadFor : undefined} changed={agent.filesChanged} />
+            <FilesView files={files} load={load && agent.git !== false ? loadFor : undefined} changed={agent.filesChanged} held={held} />
           </div>
         </Dialog.Content>
       </Dialog.Portal>

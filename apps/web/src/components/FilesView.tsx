@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { baseName, diffCut, namesAll, readDiff, type DiffFile, type DiffSource, type DiffStatus } from '../net/diff';
-import { ancestors, changedFolders, changeMarks, crumbs, findMatches, statusByPath, type ChangeMark, type Match } from '../net/fileview';
+import { ancestors, changedFolders, changeMarks, crumbs, findMatches, holderOf, statusByPath, type ChangeMark, type HeldFile, type Match } from '../net/fileview';
 import { decodeText, formatSize, joinPath, readFailure, type FileItem, type WorkspaceFiles } from '../net/files';
 import { markRanges } from '../net/highlight';
 import { useHighlightedFile } from '../highlight/useHighlight';
@@ -23,8 +23,10 @@ const LINE = 20; // px per line: text-xs with leading-5
 const OVERSCAN = 30;
 const MAX_TABS = 12;
 
-export function FilesView({ files, load, changed, compact = false }: {
+export function FilesView({ files, load, changed, compact = false, held }: {
   files: WorkspaceFiles;
+  /** t-4158: the files and folders other agents of the project hold (mesh leases), marked with a lock in the tree. */
+  held?: readonly HeldFile[];
   /** The workspace's diff, for the change marks; absent for a folder without Git. */
   load?: (path?: string) => Promise<DiffSource>;
   /** How many files the node counts as changed (it counts every few seconds): the marks are read again when it moves, so they
@@ -336,7 +338,7 @@ export function FilesView({ files, load, changed, compact = false }: {
                 );
               })
           ) : (
-            <TreeLevel dir="" depth={0} listings={listings} open={open} list={list} toggle={toggle} pick={openFile} active={active} status={status} folders={folders} />
+            <TreeLevel dir="" depth={0} listings={listings} open={open} list={list} toggle={toggle} pick={openFile} active={active} status={status} folders={folders} held={held} />
           )}
         </div>
         {secretNote !== undefined && <p role="status" className="m-0 flex flex-none items-start gap-1.5 border-t border-line px-3 py-1.5 text-xs text-muted"><Icon name="lock" className="mt-0.5 size-3.5" /><span className="min-w-0"><span className="font-mono text-ink" dir="ltr">{visible(baseName(secretNote))}</span>. {t('files-secret')}</span></p>}
@@ -420,9 +422,9 @@ export function FilesView({ files, load, changed, compact = false }: {
   );
 }
 
-export function TreeLevel({ dir, depth, listings, open, list, toggle, pick, active, status, folders }: {
+export function TreeLevel({ dir, depth, listings, open, list, toggle, pick, active, status, folders, held }: {
   dir: string; depth: number; listings: Map<string, Listing>; open: Set<string>; list: (dir: string) => void; toggle: (path: string) => void;
-  pick: (path: string, size: number) => void; active?: string; status: Map<string, DiffStatus>; folders: Set<string>;
+  pick: (path: string, size: number) => void; active?: string; status: Map<string, DiffStatus>; folders: Set<string>; held?: readonly HeldFile[];
 }) {
   const l = listings.get(dir);
   // FilesView loads the root on open and refresh, even when the filter hides the tree.
@@ -438,6 +440,8 @@ export function TreeLevel({ dir, depth, listings, open, list, toggle, pick, acti
         const st = status.get(path);
         const isOpen = open.has(path);
         const secret = !f.isDir && f.secret === true;
+        const holder = held && held.length > 0 ? holderOf(path, held) : undefined;
+        const heldText = holder ? t('files-held', { agent: visible(holder.holder), when: clock(holder.untilMs) }) : undefined;
         return (
           <div key={path}>
             <button type="button" role="treeitem" aria-level={depth + 1} data-path={path} aria-expanded={f.isDir ? isOpen : undefined} aria-selected={path === active} aria-current={path === active}
@@ -449,15 +453,19 @@ export function TreeLevel({ dir, depth, listings, open, list, toggle, pick, acti
               <Icon name={f.isDir ? 'folder' : secret ? 'lock' : 'files'} className={`size-3.5 flex-none ${f.isDir ? 'text-muted' : 'text-muted/70'}`} />
               <span className={`min-w-0 flex-1 truncate text-start ${st ? 'text-ink' : ''}`} dir="ltr">{visible(f.name)}</span>
               {f.isDir && folders.has(path) && <span className="size-1.5 flex-none rounded-full bg-working" title={t('files-folder-changed')} />}
+              {heldText && <span role="img" aria-label={heldText} title={heldText} className="flex-none text-muted"><Icon name="lock" className="size-3" /></span>}
               {st && <StatusBadge status={st} />}
             </button>
-            {f.isDir && isOpen && <TreeLevel dir={path} depth={depth + 1} listings={listings} open={open} list={list} toggle={toggle} pick={pick} active={active} status={status} folders={folders} />}
+            {f.isDir && isOpen && <TreeLevel dir={path} depth={depth + 1} listings={listings} open={open} list={list} toggle={toggle} pick={pick} active={active} status={status} folders={folders} held={held} />}
           </div>
         );
       })}
     </div>
   );
 }
+
+/** The hour and minute a lease runs until, in the person's own format. */
+const clock = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 // Letters typed in this view are this view's: the window's one-letter shortcuts (`n`, the next agent that needs you) must not act
 // behind it. Keys with a modifier, Escape and the like still reach the window (the dialog closes on Escape, the palette opens).
