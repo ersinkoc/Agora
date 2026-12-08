@@ -351,8 +351,9 @@ fn agora_brings_the_machine_up_and_killing_the_interface_leaves_agents_running()
         assert_eq!(code, 0, "{out}{err}");
     }
     // Linux: an installed AppImage is started with the hub's address and the path of its CA, never a sign-in code, and the output says
-    // the CA's fingerprint the app shows.
-    if std::env::consts::OS == "linux" {
+    // the CA's fingerprint the app shows. Compiled on Linux only: it makes the stand-in app runnable with Unix permissions.
+    #[cfg(target_os = "linux")]
+    {
         let args_file = home.join("app-args");
         let app = home.join(".local/bin/Agora_0.0.0_amd64.AppImage");
         std::fs::create_dir_all(app.parent().unwrap()).unwrap();
