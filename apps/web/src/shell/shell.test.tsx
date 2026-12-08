@@ -8,7 +8,7 @@ import type { MachineModel } from '../net/view';
 import { Icon, type IconName } from '../components/Icon';
 import { LUCIDE } from '../components/iconSet';
 import { loadBarVariant, loadPlace, parsePlace, savePlace } from './nav';
-import { BoardCounts, PLACES, needsCount } from './places';
+import { PLACES, needsCount } from './places';
 import { machineOrder, machineRole } from './MachinesPlace';
 import { Shell } from './Shell';
 import type { PlaceProps } from './place';
@@ -126,19 +126,17 @@ describe('the Board place', () => {
   it('counts the tasks in progress for the icon bar, across the shared boards', () => {
     expect(PLACES.find((p) => p.id === 'board')?.count?.(state({ boards: demoBoards }))).toBe(3);
   });
-  it('says in words what a board row counts: the tasks not done, then those being worked on (t-3845)', () => {
+  it('says under each board row how many tasks it has and how many are being done (t-4357, was the t-3845 counts)', () => {
     const Second = PLACES.find((p) => p.id === 'board')?.Second;
     if (!Second) throw new Error('no Board place');
     const html = renderToStaticMarkup(<Second {...props('demo-login')} />);
     const login = demoBoards.find((b) => b.projectId === 'demo-login');
-    const total = login?.tasks.filter((x) => x.status !== 'done').length ?? 0;
-    const count = login?.tasks.filter((x) => x.status === 'claimed').length ?? 0;
-    expect(count).toBeGreaterThan(0);
-    expect(html).toContain(`aria-label="${t('shell-board-counts', { total, count })}"`);
-    expect(html).toContain('shell-dot--working');
-    const quiet = renderToStaticMarkup(<BoardCounts tasks={[{ status: 'open' }, { status: 'done' }]} />);
-    expect(quiet).toContain(`aria-label="${t('shell-board-counts', { total: 1, count: 0 })}"`);
-    expect(quiet).not.toContain('shell-dot--working');
+    const count = login?.tasks.length ?? 0;
+    const doing = login?.tasks.filter((x) => x.status === 'claimed').length ?? 0;
+    expect(doing).toBeGreaterThan(0);
+    expect(html).toContain(t('shell-board-project-line', { count, doing }));
+    expect(html).not.toContain('shell-board-counts');
+    expect(t('shell-board-project-line', { count: 1, doing: 0 })).toBe('1 task · 0 doing');
   });
 });
 

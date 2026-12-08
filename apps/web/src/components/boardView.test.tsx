@@ -144,7 +144,7 @@ it('gives all three context icons matching tooltips and accessible names', () =>
   }
 });
 
-it('shows compact task metadata and keeps the full task title and paths available', () => {
+it('shows compact task metadata, the whole title up to its cut, and keeps the full title and paths available', () => {
   const title = 'A long title that needs two lines '.repeat(8).trim();
   const data = task('1', 'claimed', {
     title,
@@ -160,7 +160,9 @@ it('shows compact task metadata and keeps the full task title and paths availabl
   });
   const html = renderToStaticMarkup(<BoardColumns board={board([data])} />);
   expect(html).toContain(`title="${title}"`);
-  expect(html).toContain('line-clamp-2');
+  // R4-1: the card shows the whole title up to the cut, never a two-line clamp.
+  expect(html).not.toContain('line-clamp');
+  expect(html).toContain(`>${plain(title, TITLE_MAX)}</button>`);
   expect(html).toContain('kit-avatar__icon');
   expect(html).toContain('feat/parser');
   expect(html).toContain('>parser</span>');

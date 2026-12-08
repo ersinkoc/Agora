@@ -29,11 +29,13 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   agents that wait without one. Agents: Start; the filter and the project on one row (the project a button, **All projects ▾**, whose
   menu checks the chosen one and counts each project's agents, then Add a project); **Machine · Project · Agent · State** as tabs with
   an accent underline that never cut a word; then the list in flat 40 px rows (the one in front tinted, no framed cards), which scrolls
-  only up and down; a hovered row's Rename and Close cover its end on the row's colour (t-3977, `docs/ux/shell-chrome.md`). Board: the shared
-  boards, then All projects last, each with how many tasks are not done and, after a blue dot, how many are being worked on (the words in
-  its tooltip); a project is named as Home names it (its first open agent's name for it), also in its title, the crumb and All
-  projects, though its folder may be named differently on each machine (t-3963); under them, **Show** (folded at first): the shown
-  board's agent, machine, role, label and priority filters, which its columns read (t-4304); then a Project group with the shown project's
+  only up and down; a hovered row's Rename and Close cover its end on the row's colour (t-3977, `docs/ux/shell-chrome.md`). Board: its head holds
+  **Add task**, the one primary action, for a shared board you can edit (it opens the new-task dialog over the project's columns,
+  t-4357); a Projects group lists the shared boards, then All projects last, each with a second line of its tasks and how many are
+  being done ("12 tasks · 4 doing"); a project is named as Home names it (its first open agent's name for it), also in its title, the
+  crumb and All projects, though its folder may be named differently on each machine (t-3963); under them, **Show** (folded at first):
+  the shown board's order and grouping, then its agent, machine, role, label and priority filters, which its columns read (t-4304,
+  t-4357); then a Project group with the shown project's
   Team (its leader and how many hold a role, where the project dialog offered the Team tab) and Workspaces (copies on machines), each
   opening its page in the main area until the project's own row is chosen again (t-4304). Team chat: all messages, then each agent. Changes:
   the projects with changes. Machines (t-4271): All machines (how many are online), then each machine in the main area's order with its
@@ -60,7 +62,7 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   shows the chosen request whole, else the one that expires first (t-4271, `NeedsRequest.tsx`): the ask, how long it waited and is left,
   the agent's full request open under it, then Deny, Allow always where offered and Allow, a start or a switch as Review shows it, with
   the answer rules of every request card (docs/ux/approvals.md; T44); with none waiting, the agents that wait without one or the calm line; Agents is the panes; Board is a project's columns: the one chosen, else the one last opened there, else the first, named in
-  the crumb (t-4270), and All projects every board with the ones other people write; Team chat, Changes and Office are today's
+  the crumb (t-4270) and in its title with its task count, its bar holding only the search (t-4357), and All projects every board with the ones other people write; Team chat, Changes and Office are today's
   panels. Machines lists one machine per row (the one chosen in its second area alone) (the hub's first, then a standby, then online before offline), its facts and gauges at
   the start and its open projects, agents and terminals at the end, with Manage opening its page. Usage's All plans is a table of each
   plan's windows as the tools last reported them (ADR-0091), the agents on it and where it is signed in, then tokens by project (since

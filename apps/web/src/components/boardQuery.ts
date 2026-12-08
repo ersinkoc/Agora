@@ -18,3 +18,18 @@ export function useSharedBoardQuery(key: string | undefined): { query: BoardQuer
   const query = useSyncExternalStore(subscribe, () => (key !== undefined && held?.key === key ? held.query : ALL_TASKS), () => ALL_TASKS);
   return key === undefined ? undefined : { query, set: (q) => setSharedBoardQuery(key, q) };
 }
+
+/** t-4357: Add task in the second area's head asks the shown board's columns for their dialog (they may not be drawn yet: Team or
+ *  Workspaces is open); the columns take the ask once they are, and focus goes back to `trigger` when the dialog closes. */
+let asked: { key: string; trigger: HTMLElement } | undefined;
+export function askAddTask(key: string, trigger: HTMLElement): void {
+  asked = { key, trigger };
+  for (const l of listeners) l();
+}
+export function takeAddTask(): void {
+  asked = undefined;
+  for (const l of listeners) l();
+}
+export function useAddTaskAsk(key: string | undefined): { trigger: HTMLElement } | undefined {
+  return useSyncExternalStore(subscribe, () => (key !== undefined && asked?.key === key ? asked : undefined), () => undefined);
+}

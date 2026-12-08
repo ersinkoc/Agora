@@ -6,8 +6,8 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   empty state. The columns follow the board's own width, not the window's (t-4304): all four side by side from 44rem (704 px) of
   board, two by two from 26rem, one under the other below that; three columns (no Review) side by side from 36rem. So at 1280 px with
   the right sidebar open no chip or count is cut (`scripts/e2e-board-fit.mjs` measures it from 1000 to 1920 px, with the sidebar open
-  and closed). A column shows up to 200 cards at a time with **Show more** below. Each card shows two lines of its plain-text title
-  and gives the full title on hover. Select a card to outline it. With the title focused, Enter or Space moves focus into the card's
+  and closed). A column shows up to 200 cards at a time with **Show more** below. Each card shows its whole plain-text title, cut
+  at 120 characters (t-4357), and gives the full title on hover. Select a card to outline it. With the title focused, Enter or Space moves focus into the card's
   available actions.
 - The compact metadata row shows the owner's avatar and name, the machine name and colour, the branch, and the workspace's
   last folder segment. Claimed cards also show the owner's live state. The full workspace path and branch are available on hover. **Conversation**, **Files**, and **History** are
@@ -87,9 +87,10 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   task count. **Clear the filter** restores the whole board from the no-matches state. Sort by **Added**, **Newest** or **A–Z**.
   Group by **Column**, **Agent**, or **Machine** on a project with more than one machine. Cards in agent and machine lanes also
   show their status. These choices apply to the current project in this window. **Newest** uses the order the window learnt of the tasks.
-  In the window shell (t-4304) the agent, machine, role, label and priority filters are the Board's second area's **Show** group
-  (folded at first, its head counting the filters in force; open or folded is kept in this browser), and the main bar keeps the
-  search, the order and the grouping. They hold for the shown board while it stays shown, also across its Team and Workspaces pages.
+  In the window shell (t-4304, t-4357) the order, the grouping and the agent, machine, role, label and priority filters are the Board's
+  second area's **Show** group (folded at first, its head counting the filters in force; open or folded is kept in this browser),
+  **Add task** is the second area's head, and the main bar keeps only the search. They hold for the shown board while it stays shown,
+  also across its Team and Workspaces pages.
 - **The terminal client** (`agora tui`, ADR-0095 step 2): `b` (also in Ctrl-K) opens the selected agent's project board. Its
   one-line cards show the title, owner, live state while claimed, machine, branch, and last folder segment. Recorded assignments
   supply their original machine, branch, and folder. A parent card shows accepted/total subtasks. Held files show a count and

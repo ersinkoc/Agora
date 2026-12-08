@@ -2,9 +2,9 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { COLUMN_PAGE, OWNER_MAX, STATUS_COLUMN, plain, type ColumnId } from './boardColumns';
+import { COLUMN_PAGE, OWNER_MAX, STATUS_COLUMN, TITLE_MAX, plain, type ColumnId } from './boardColumns';
 import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, boardLabels, choreTasks, filterChoices, filtering, lanesOf, roleChoices, unfiltered, withRoles, type BoardCard, type BoardGroup, type BoardIdentity, type BoardQuery, type Lane } from './boardChores';
-import { useSharedBoardQuery } from './boardQuery';
+import { takeAddTask, useAddTaskAsk, useSharedBoardQuery } from './boardQuery';
 import { belowAnotherDialog } from './dialogStack';
 import { GiveButton, useCanGive } from './GiveTask';
 import { giveAsk, giveTaskOf, offersLocalGive } from '../net/give';
@@ -154,11 +154,11 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
       {...mergeHandlers(contextMenu(t('board-menu', { title }), menuItems), { onClick: (event: ReactMouseEvent<HTMLLIElement>) => {
         if (event.target instanceof Element && event.currentTarget.contains(event.target) && !event.target.closest('button, a, summary, input, [tabindex]')) onSelect();
       } })}>
-      <button type="button" className="line-clamp-2 min-w-0 cursor-pointer rounded-xs text-start text-strong font-semibold wrap-anywhere"
+      <button type="button" className="min-w-0 cursor-pointer rounded-xs text-start text-strong font-semibold wrap-anywhere"
         dir="auto" title={title} aria-pressed={selected} aria-controls={actionsId} data-task-select={task.id} onClick={event => {
           onSelect();
           if (event.detail === 0) actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')?.focus();
-        }}>{title}</button>
+        }}>{plain(title, TITLE_MAX)}</button>
       <TaskChips task={task} colours={colours} />
       <div className="flex flex-wrap gap-1 empty:hidden">
         {!!task.fields?.priority && <Tag>{t(priorityKey(task.fields.priority))}</Tag>}
@@ -245,7 +245,7 @@ function LaneTabs({ lanes, chosen, idOf, panel, onChoose }: {
   </div>;
 }
 
-function BoardTools({ query, onChange, shown, tasks, groups, colours, add, facets: withFacets = true }: {
+function BoardTools({ query, onChange, shown, tasks, groups, colours, add, side = false }: {
   query: BoardQuery;
   onChange: (q: BoardQuery) => void;
   shown: number;
@@ -253,9 +253,10 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours, add, facet
   groups: readonly BoardGroup[];
   colours: ReadonlyMap<string, MachineColour>;
   add?: ReactNode;
-  /** Whether this bar holds the agent, machine, role, label and priority filters (not when the window's second area does). */
-  facets?: boolean;
+  /** The window's second area holds the agent, machine, role, label and priority filters, the order and the grouping (t-4304, t-4357). */
+  side?: boolean;
 }) {
+  const withFacets = !side;
   const facets = (by: 'agent' | 'machine', items: BoardIdentity[]) => items.length > 0 &&
     <div role="group" aria-label={t(`board-filter-${by}`)} className="flex min-w-0 flex-wrap items-center gap-1">
       <span className="text-caption text-muted">{t(`board-filter-${by}`)}</span>
@@ -280,7 +281,7 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours, add, facet
           className="min-h-11 min-w-0 flex-1 text-body" onChange={(e) => onChange({ ...query, text: e.target.value })} />
       </label>
       {add}
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+      {!side && <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <SegmentedControl label={t('board-sort-label')} value={query.sort} onChange={(sort) => onChange({ ...query, sort })}
           items={BOARD_SORTS.map(value => {
             const label = t(value === 'added' && ranked ? 'board-sort-backlog' : `board-sort-${value}`);
@@ -288,7 +289,7 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours, add, facet
           })} />
         <SegmentedControl label={t('board-group-label')} value={query.group} onChange={(group) => onChange({ ...query, group })}
           items={groups.map((v) => ({ value: v, label: t(`board-group-${v}`), title: t(`board-group-${v}`) }))} />
-      </div>
+      </div>}
       {withFacets && (hasPriority || labels.length > 0 || query.label) && <div className="flex min-w-0 flex-wrap gap-2">
         {hasPriority && <select aria-label={t('board-task-filter-priority')} value={query.priority ?? ''} className="min-h-11 rounded-s border border-line bg-surface-1 px-2 text-sm"
           onChange={event => onChange({ ...query, priority: event.target.value === '' ? undefined : Number(event.target.value) })}>
@@ -316,6 +317,13 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours, add, facet
   );
 }
 
+/** How a board's cards may be grouped: by machine only where the project spans more than one. */
+export function boardGroups(board: Pick<BoardModel, 'folders' | 'tasks'>): readonly BoardGroup[] {
+  const ids = new Set(board.folders.map(folder => folder.nodeId));
+  for (const task of board.tasks) if (task.machine) ids.add(task.machine.id);
+  return ids.size > 1 ? BOARD_GROUPS : BOARD_GROUPS.filter(group => group !== 'machine');
+}
+
 /** The board's cards with each holder's team role (ADR-0155 point 10), as its columns and the window's Show rows (t-4304) filter them. */
 export function useBoardCards(board: BoardModel): readonly BoardCard[] {
   const team = useContext(TeamContext);
@@ -325,7 +333,8 @@ export function useBoardCards(board: BoardModel): readonly BoardCard[] {
 }
 
 /** A board's columns. With `queryKey` the filter is the one the window's second area also shows (t-4304, `boardQuery.ts`): the agent,
- *  machine, role, label and priority filters are then there, and this bar keeps the search, the order and the grouping. */
+ *  machine, role, label and priority filters, the order and the grouping are then there (t-4357), and so is Add task (the second area's
+ *  head asks for its dialog here); this bar keeps the search. */
 export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardModel; onNavigate?: () => void; queryKey?: string }) {
   const [shown, setShown] = useState<Record<string, number>>({});
   const [ownQuery, setOwnQuery] = useState<BoardQuery>(ALL_TASKS);
@@ -364,7 +373,7 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
   }, [board.folders, board.tasks]);
   const chosenColours = useMachineColours();
   const colours = useMemo(() => assignMachineColours(board.machineIds ?? projectMachines, chosenColours), [board.machineIds, projectMachines, chosenColours]);
-  const groups = projectMachines.length > 1 ? BOARD_GROUPS : BOARD_GROUPS.filter(group => group !== 'machine');
+  const groups = boardGroups(board);
   const activeQuery = groups.includes(query.group) ? query : { ...query, group: 'column' } as const;
   const changeQuery = (next: BoardQuery) => { setQuery(next); setShown({}); setReveal(undefined); };
   // Each project starts with its full board.
@@ -387,7 +396,15 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
   // ADR-0095 Amendment A (t-2315): a local board's card is given on its writer's machine, while the hub published that machine's link with
   // `task.dispatch.local_writer.v1`.
   const canGive = useCanGive(board.writer && !offersLocalGive(board.writer.id) ? '' : board.projectId, board.writer?.id);
-  const add = board.shared && api?.edit && <Button variant="primary" size="sm" onClick={event => setDialog({ trigger: event.currentTarget })}>
+  // t-4357: with the second area holding the filter, Add task is its head's (the frame's one primary action), which asks for this dialog.
+  const ask = useAddTaskAsk(queryKey);
+  const adds = !!board.shared && !!api?.edit;
+  useEffect(() => {
+    if (!ask || !adds) return;
+    takeAddTask();
+    setDialog({ trigger: ask.trigger });
+  }, [ask, adds]);
+  const add = !shared && adds && <Button variant="primary" size="sm" onClick={event => setDialog({ trigger: event.currentTarget })}>
     <Icon name="plus" className="size-4" />{t('board-task-add')}
   </Button>;
   const lookup = api?.byId && api.read && <Button onClick={event => setDialog({ lookup: true, trigger: event.currentTarget })}>{t('board-task-find')}</Button>;
@@ -402,7 +419,7 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
   const panelId = `${headingPrefix}-panel`;
   return (
     <div ref={root} tabIndex={-1} className="@container flex min-h-0 flex-1 flex-col">
-      <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} facets={!shared} />
+      <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} side={!!shared} />
       {tabLane && matching > 0 && <LaneTabs lanes={lanes} chosen={tabLane.id} idOf={tabId} panel={panelId} onChoose={setLaneTab} />}
       {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
         <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')}

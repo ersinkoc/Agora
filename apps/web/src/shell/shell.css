@@ -152,8 +152,6 @@
 .shell-dot--on { background: var(--state-finished); box-shadow: none; }
 .shell-dot--needs { box-shadow: inset 0 0 0 2px var(--state-needs-you); }
 .shell-dot--working { background: var(--state-working); box-shadow: none; }
-.shell-board-counts { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
-.shell-board-counts__doing { display: inline-flex; align-items: center; gap: 4px; }
 
 .shell-main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .shell-main--wide { grid-column: side / main; }

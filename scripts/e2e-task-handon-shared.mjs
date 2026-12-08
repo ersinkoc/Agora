@@ -128,10 +128,10 @@ try {
   if (await shellShown(page)) {
     // The window shell (t-3703): the Board place lists the shared boards, each with its open tasks; the project's row draws its columns.
     await goPlace(page, 'Board');
-    // A row's counts say in words what its numbers count (t-3845): the project's row with exactly one task not done.
-    const rows = page.locator('aside.shell-side button').filter({ hasNotText: 'All projects' }).filter({ has: page.locator('[aria-label^="1 not done,"]') });
+    // A project row's second line says its tasks and how many are being done (t-4357): the project's row with exactly one task.
+    const rows = page.locator('aside.shell-side [data-board-projects] button').filter({ hasNotText: 'All projects' }).filter({ hasText: /1 task · / });
     const shownRow = await until(async () => (await rows.count()) > 0, 20000);
-    console.log(`board rows: ${JSON.stringify(await page.locator('aside.shell-side button').evaluateAll((bs) => bs.map((b) => `${b.innerText.replace(/\s+/g, ' ')} (${b.querySelector('[aria-label]')?.getAttribute('aria-label') ?? ''})`)))}`);
+    console.log(`board rows: ${JSON.stringify(await page.locator('aside.shell-side button').evaluateAll((bs) => bs.map((b) => b.innerText.replace(/\s+/g, ' '))))}`);
     check(!!shownRow, 'the window lists the project with its one task on the shared board');
     await rows.first().click();
     await page.locator('main[data-place="board"]').getByRole('button', { name: `Details for ${title}` }).click();

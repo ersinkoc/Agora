@@ -4253,8 +4253,11 @@ shell-project-line =
 shell-machine-offline = offline
 shell-all-projects = All projects
 shell-all-machines = All machines
-shell-board-counts = { $total } not done, { $count } being worked on
 shell-board-project = Project
+shell-board-project-line = { $count ->
+    [one] 1 task
+   *[other] { $count } tasks
+} · { $doing } doing
 shell-board-team-line = Leader { $agent } · { $count ->
     [one] 1 role
    *[other] { $count } roles
