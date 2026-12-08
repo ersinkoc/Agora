@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+// The desktop app's connect screen (apps/desktop/ui, ADR-0048 Amendment F, t-4246), run as the app runs it: its index.html and shell.js
+// in a page, with the app's commands answered here. agent-85's WHITE check (0.3.61): with a saved hub that did not answer and another
+// hub asked for by `agora desktop`, the note "asked for the hub at X" sat right above the saved hub's fingerprint, so it read as X's.
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+
+// Under jsdom the module's URL is not a file URL: its path is.
+const ui = join(dirname(decodeURIComponent(new URL(import.meta.url).pathname)), '../../../desktop/ui');
+const html = readFileSync(join(ui, 'index.html'), 'utf8');
+const script = readFileSync(join(ui, 'shell.js'), 'utf8');
+
+const SAVED = { hub: 'old-hub:7444', ca_pem: '-----BEGIN CERTIFICATE-----OLD', port: 0 };
+const ASKED = { hub: 'new-hub:7444', ca_pem: '-----BEGIN CERTIFICATE-----NEW' };
+
+type Call = [string, Record<string, unknown> | undefined];
+function start(saved: typeof SAVED | null, asked: typeof ASKED | null) {
+  const calls: Call[] = [];
+  document.documentElement.innerHTML = html.replace(/^[\s\S]*?<html[^>]*>/, '').replace(/<\/html>\s*$/, '');
+  const invoke = (cmd: string, args?: Record<string, unknown>) => {
+    calls.push([cmd, args]);
+    switch (cmd) {
+      case 'saved': return Promise.resolve(saved);
+      case 'asked': return Promise.resolve(asked);
+      case 'ca_fingerprint': {
+        const pem = String(args?.caPem ?? '');
+        return pem.startsWith('-----BEGIN CERTIFICATE-----') ? Promise.resolve(`print of ${pem.slice(27)}`) : Promise.reject(new Error('bad'));
+      }
+      case 'connect': return Promise.reject('unreachable');
+      default: return Promise.resolve(null);
+    }
+  };
+  (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke } };
+  new Function(script)();
+  return calls;
+}
+const flush = async () => { for (let i = 0; i < 10; i++) await new Promise((ok) => setTimeout(ok, 0)); };
+const $ = (id: string) => document.getElementById(id) as HTMLElement & HTMLInputElement;
+const shown = (id: string) => !$(id).hidden;
+const connects = (calls: Call[]) => calls.filter(([c]) => c === 'connect').map(([, a]) => a?.hub);
+
+afterEach(() => { document.documentElement.innerHTML = ''; });
+
+describe('the desktop connect screen with a hub asked for by agora desktop', () => {
+  it('names the asked hub below the error, apart from the saved hub\'s fingerprint, and fills it in only when asked to', async () => {
+    const calls = start(SAVED, ASKED);
+    await flush();
+    expect([$('hub').value, $('print').textContent]).toEqual(['old-hub:7444', 'print of OLD']);
+    expect(shown('error') && shown('other') && shown('use-other')).toBe(true);
+    expect($('other').textContent).toContain('new-hub:7444');
+    expect($('use-other').textContent).toBe('Use new-hub:7444 instead');
+    expect(shown('note')).toBe(false);
+    // Below the error, outside the form: never read as the fingerprint's.
+    expect($('error').compareDocumentPosition($('other')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect($('form').contains($('other'))).toBe(false);
+    expect($('use-other').getAttribute('type')).toBe('button');
+    expect(connects(calls)).toEqual(['old-hub:7444']);
+    $('use-other').click();
+    await flush();
+    expect([$('hub').value, $('ca').value, $('print').textContent]).toEqual(['new-hub:7444', ASKED.ca_pem, 'print of NEW']);
+    expect(shown('note') && !shown('other') && !shown('use-other') && !shown('error')).toBe(true);
+    expect(connects(calls)).toEqual(['old-hub:7444']);
+    ($('form') as unknown as HTMLFormElement).requestSubmit();
+    await flush();
+    expect(connects(calls)).toEqual(['old-hub:7444', 'new-hub:7444']);
+  });
+
+  it('with no saved hub, fills the asked one in and connects nothing until Connect', async () => {
+    const calls = start(null, ASKED);
+    await flush();
+    expect([$('hub').value, $('print').textContent, shown('note'), shown('other')]).toEqual(['new-hub:7444', 'print of NEW', true, false]);
+    expect(connects(calls)).toEqual([]);
+  });
+
+  it('says nothing more when the asked hub is the saved one, or nothing was asked', async () => {
+    for (const asked of [{ ...ASKED, hub: SAVED.hub }, null]) {
+      start(SAVED, asked);
+      await flush();
+      expect([shown('error'), shown('other'), shown('use-other')]).toEqual([true, false, false]);
+    }
+  });
+});

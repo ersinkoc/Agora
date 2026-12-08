@@ -41,6 +41,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   is the skills themselves, or the variable's value with `/skills`. The terminal kind (`wrongstack`) has them through `--skills-dir`.
 - **WrongStack's `--mcp-config` merges when given twice, from the release with `--skills-dir`** (upstream's notes, t-2398; not probed).
   The combined file (`shared_in_config`, ADR-0122 Amendment C) could become `shared_flag` once a probe on a real version confirms it.
+- **The Windows desktop app panics when started right after a killed instance** (t-4246, white/agent-85's 0.3.61 check, 2026-12-08;
+  seen, not yet reproduced on purpose). Started again at once after its process was killed, the app panicked on "webview resource in
+  use" (WebView2, 0x800700AA): no window, exit 101. The previous instance's WebView2 still held its user data folder. The app should
+  say so (a native message, not a panic) and retry for a few seconds before giving up.
 - **The hub's published node capabilities are at their documented cap of 16** (t-3205 S8b 2d, f603fbd3d; agent-191, 2026-12-06).
   `projection::PUBLISHED_CAPABILITIES` fails a const assert at a 17th word, and `agent.activity.v1` (ADR-0161) and
   `hub.auto_takeover.v1` are coming. Only `protocol.md` (ADR-0132's `NodeSnapshot.capabilities`, "at most 16") sets the number. Nothing
