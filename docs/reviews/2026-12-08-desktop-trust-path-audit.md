@@ -54,18 +54,23 @@ passes a verifier with edge cases. The proofs and the ledger stay in the ignored
   writes 0.0.0.0 or 127.0.0.1, `agora web` opens `https://localhost:<port>` the same way, and `desktop_hub`'s doc says
   `localhost`.
 - **The saved hub is untrusted while `agora desktop` asks for the same address with a new CA, and no "Use … instead" is offered:**
-  `desktopShell.test.ts` pins this on purpose ("says nothing more when the asked hub is the saved one", with a different CA). It
-  is the common case after a local hub's CA changes, because every local hub is `localhost:<port>`. Then the person has to paste
-  `ca.pem` by hand. **A question for agent-191:** should "another hub" mean another address *or* another CA?
+  `desktopShell.test.ts` pinned this on purpose. It is the common case after a local hub's CA changes, because every local hub is
+  `localhost:<port>`. Then the person had to paste `ca.pem` by hand. **Decided by agent-191:** another hub is another address
+  *or* another CA, so this case now gets an offer of its own (below).
 
-## Not reproduced (observation only)
-- **F2042: the asked CA file's size bound.** `asked_from` checks `metadata().len()` against 64 KiB, then reads the file with no
-  bound.
-  - A file that reports 0 bytes but holds more (`/proc/kallsyms`, about 18 MB on gmktec) would be read whole before `fingerprint`
-    refuses it. `Asked`'s doc says "a regular file of at most 64 KiB".
-  - It is not proven: that needs the desktop crate built and run. It is also not a trust issue, since the path comes from the app's
-    own command line.
-  - A bounded read (`take(ASKED_CA_MAX + 1)`) would close it if wanted.
+## Follow-ups agent-191 asked for (second commit)
+- **F2042 (Low): the asked CA file was read past its bound.**
+  - **Cause:** `asked_from` checked `metadata().len()` against 64 KiB, then read the file with no bound. A file that reports 0 bytes
+    but holds more was read whole before `fingerprint` refused it. `Asked`'s doc says "a regular file of at most 64 KiB".
+  - **Red proof:** the desktop crate's new test `the_asked_ca_file_is_read_no_further_than_its_bound` reads `/proc/kallsyms`, whose
+    size says 0, and counts the bytes this process read (`/proc/self/io`'s `rchar`). Before the fix it read 18,207,132 bytes, for a
+    file that holds 18,207,011. Where either file is missing there is nothing to measure.
+  - **Fix:** the read is `take(ASKED_CA_MAX + 1)`, and text past the bound is refused.
+  - **Impact:** no trust boundary is crossed, since the path comes from the app's own command line.
+- **Another certificate for the same address:** when the saved hub fails, and `agora desktop` asked for the same address with a CA
+  whose fingerprint differs, the screen now says "“agora desktop” asked for this hub with another certificate". Its button, "Use
+  this certificate instead", fills that CA in and shows its fingerprint. Nothing connects until Connect. Two texts of one
+  certificate are judged by fingerprint and count as one. Red first in `desktopShell.test.ts`.
 
 ## Validation
 - **Run:**
@@ -73,9 +78,11 @@ passes a verifier with edge cases. The proofs and the ledger stay in the ignored
   - `npx vitest run src/net/desktopShell.test.ts` three times: 4 passed;
   - `npm run -s typecheck` and `node --check apps/desktop/ui/shell.js`: ok;
   - `git diff --check`: clean.
-- **Not run:**
-  - the desktop crate's cargo tests, because no Rust changed;
-  - a linter, because none is configured for these files.
+- **Second commit:**
+  - desktop crate `cargo test`: 70/70 three times (red before: 69 passed, 1 failed);
+  - `cargo clippy --all-targets -D warnings` and `cargo fmt --check`: clean;
+  - `desktopShell.test.ts`: 5/5 (red before: 1 failed); tsc ok.
+- **Not run:** a linter for shell.js, because none is configured.
 
 ## Next round, if wanted
 The tunnel's `PinnedVerifier` and `server_name` (its IP-name fallback), where the one-CA rule meets the name check.

@@ -16,7 +16,7 @@ const SAVED = { hub: 'old-hub:7444', ca_pem: '-----BEGIN CERTIFICATE-----OLD', p
 const ASKED = { hub: 'new-hub:7444', ca_pem: '-----BEGIN CERTIFICATE-----NEW' };
 
 type Call = [string, Record<string, unknown> | undefined];
-function start(saved: typeof SAVED | null, asked: typeof ASKED | null) {
+function start(saved: typeof SAVED | null, asked: { hub: string; ca_pem: string | null } | null) {
   const calls: Call[] = [];
   document.documentElement.innerHTML = html.replace(/^[\s\S]*?<html[^>]*>/, '').replace(/<\/html>\s*$/, '');
   const invoke = (cmd: string, args?: Record<string, unknown>) => {
@@ -26,7 +26,7 @@ function start(saved: typeof SAVED | null, asked: typeof ASKED | null) {
       case 'asked': return Promise.resolve(asked);
       case 'ca_fingerprint': {
         const pem = String(args?.caPem ?? '');
-        return pem.startsWith('-----BEGIN CERTIFICATE-----') ? Promise.resolve(`print of ${pem.slice(27)}`) : Promise.reject(new Error('bad'));
+        return pem.startsWith('-----BEGIN CERTIFICATE-----') ? Promise.resolve(`print of ${pem.slice(27).trim()}`) : Promise.reject(new Error('bad'));
       }
       case 'connect': return Promise.reject('unreachable');
       default: return Promise.resolve(null);
@@ -84,8 +84,29 @@ describe('the desktop connect screen with a hub asked for by agora desktop', () 
     expect($('use-other').textContent).toBe(`Use ${hub} instead`);
   });
 
-  it('says nothing more when the asked hub is the saved one, or nothing was asked', async () => {
-    for (const asked of [{ ...ASKED, hub: SAVED.hub }, null]) {
+  // agent-191 (2026-12-08, the desktop trust path audit): another hub is another address or another CA. After a CA change (a
+  // takeover, a reinstall) `agora desktop` asks for the same address with the new CA, and the saved hub fails: the screen offers that
+  // certificate the same way, apart from the saved one's fingerprint, and nothing connects until Connect.
+  it('offers the certificate agora desktop asked for when it is another one for the same address', async () => {
+    const calls = start(SAVED, { ...ASKED, hub: SAVED.hub });
+    await flush();
+    expect([$('hub').value, $('print').textContent]).toEqual(['old-hub:7444', 'print of OLD']);
+    expect(shown('error') && shown('other') && shown('use-other')).toBe(true);
+    expect($('other').textContent).toBe('“agora desktop” asked for this hub with another certificate. The certificate above is the one this app trusted before.');
+    expect($('use-other').textContent).toBe('Use this certificate instead');
+    expect($('form').contains($('other'))).toBe(false);
+    $('use-other').click();
+    await flush();
+    expect([$('hub').value, $('ca').value, $('print').textContent]).toEqual(['old-hub:7444', ASKED.ca_pem, 'print of NEW']);
+    expect(connects(calls)).toEqual(['old-hub:7444']);
+    ($('form') as unknown as HTMLFormElement).requestSubmit();
+    await flush();
+    expect(calls.filter(([c]) => c === 'connect').map(([, x]) => x?.caPem)).toEqual([SAVED.ca_pem, ASKED.ca_pem]);
+  });
+
+  it('says nothing more when the asked hub is the saved one with the same certificate, or nothing was asked', async () => {
+    // The same certificate saved with other line ends is still the same one: judged by its fingerprint.
+    for (const asked of [{ hub: SAVED.hub, ca_pem: SAVED.ca_pem }, { hub: SAVED.hub, ca_pem: `${SAVED.ca_pem}\r\n` }, { hub: SAVED.hub, ca_pem: null }, null]) {
       start(SAVED, asked);
       await flush();
       expect([shown('error'), shown('other'), shown('use-other')]).toEqual([true, false, false]);

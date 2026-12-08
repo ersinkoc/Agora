@@ -13,6 +13,8 @@ const T = {
     askedca: '“agora desktop” named a certificate file that is not a certificate (or is larger than 64 KB). Paste the hub’s ca.pem here.',
     askedother: '“agora desktop” asked for another hub: {hub}. The address and certificate above are the hub this app connected to before.',
     useother: 'Use {hub} instead',
+    askedca2: '“agora desktop” asked for this hub with another certificate. The certificate above is the one this app trusted before.',
+    useca: 'Use this certificate instead',
   },
   tr: {
     title: 'Bir hub’a bağlan',
@@ -26,6 +28,8 @@ const T = {
     askedca: '“agora desktop” sertifika olmayan (ya da 64 KB’tan büyük) bir sertifika dosyası verdi. Hub’ın ca.pem dosyasını buraya yapıştırın.',
     askedother: '“agora desktop” başka bir hub istedi: {hub}. Yukarıdaki adres ve sertifika, bu uygulamanın daha önce bağlandığı hub’ın.',
     useother: 'Bunun yerine {hub} hub’ını kullan',
+    askedca2: '“agora desktop” bu hub’ı başka bir sertifikayla istedi. Yukarıdaki sertifika, bu uygulamanın daha önce güvendiği sertifika.',
+    useca: 'Bunun yerine bu sertifikayı kullan',
   },
 };
 const t = T[(navigator.language || 'en').toLowerCase().startsWith('tr') ? 'tr' : 'en'];
@@ -76,7 +80,9 @@ async function fillAsked(a) {
 
 // A hub chosen before opens again without asking (what `agora desktop` asked for never replaces it by itself). If it cannot be reached
 // now, the form is filled in with it (fingerprint shown, so Connect works) and says why. Below the error, apart from the form (its
-// fingerprint is the saved hub's), a line names the other hub `agora desktop` asked for, with a button that fills that one in.
+// fingerprint is the saved hub's), a line names the other hub `agora desktop` asked for, with a button that fills that one in. Another
+// hub is another address or another certificate (agent-191, 2026-12-08): after a CA change the same address comes with a new CA, and
+// the line says so; two texts of one certificate are one (compared by fingerprint).
 // With no hub chosen, the form is filled in with what `agora desktop` asked for.
 // Nothing here submits the form: only Connect (or Enter in a field) does, and the only `connect` without it is the saved hub's own.
 invoke('saved').then(async (s) => {
@@ -85,10 +91,13 @@ invoke('saved').then(async (s) => {
     $('hub').value = s.hub; $('ca').value = s.ca_pem;
     await showPrint();
     fail(reason(err));
-    if (!a || a.hub === s.hub) return;
+    if (!a) return;
+    const print = (pem) => (pem ? invoke('ca_fingerprint', { caPem: pem }).catch(() => null) : Promise.resolve(null));
+    const sameHub = a.hub === s.hub;
+    if (sameHub && (!a.ca_pem || (await print(a.ca_pem)) === (await print(s.ca_pem)))) return;
     // The hub as given: a function's result is never read as a replacement pattern (`$'`, `$&`), a string's is (F2041).
-    $('other').textContent = t.askedother.replace('{hub}', () => a.hub);
-    $('use-other').textContent = t.useother.replace('{hub}', () => a.hub);
+    $('other').textContent = sameHub ? t.askedca2 : t.askedother.replace('{hub}', () => a.hub);
+    $('use-other').textContent = sameHub ? t.useca : t.useother.replace('{hub}', () => a.hub);
     $('other').hidden = $('use-other').hidden = false;
     $('use-other').addEventListener('click', async () => {
       $('other').hidden = $('use-other').hidden = $('error').hidden = true;

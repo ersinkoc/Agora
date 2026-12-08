@@ -131,7 +131,17 @@ where
         if !meta.is_file() || meta.len() > ASKED_CA_MAX {
             return None;
         }
-        let pem = std::fs::read_to_string(path).ok()?;
+        // Read no further than the bound whatever the size said (F2042: a file that says 0 bytes, such as /proc/kallsyms, holds
+        // megabytes); one byte past it tells a file that is too large.
+        let mut pem = String::new();
+        std::io::Read::read_to_string(
+            &mut std::io::Read::take(std::fs::File::open(path).ok()?, ASKED_CA_MAX + 1),
+            &mut pem,
+        )
+        .ok()?;
+        if pem.len() as u64 > ASKED_CA_MAX {
+            return None;
+        }
         fingerprint(&pem).ok().map(|_| pem)
     };
     let ca_pem = ca.as_ref().and_then(read);
@@ -1617,6 +1627,42 @@ mod tests {
         let a: Vec<std::ffi::OsString> = args("", &good);
         assert_eq!(asked_from(a), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F2042 (the desktop trust path audit, 2026-12-08): the CA file is read no further than [`super::ASKED_CA_MAX`], even when its
+    /// size says less than it holds. Linux's `/proc/kallsyms` says 0 bytes and holds megabytes; the bytes this process read
+    /// (`/proc/self/io`'s `rchar`) tell how far the read went. Where either is missing there is nothing to measure.
+    #[test]
+    fn the_asked_ca_file_is_read_no_further_than_its_bound() {
+        let rchar = || {
+            std::fs::read_to_string("/proc/self/io")
+                .ok()?
+                .lines()
+                .find_map(|l| l.strip_prefix("rchar:")?.trim().parse::<u64>().ok())
+        };
+        let big = std::path::Path::new("/proc/kallsyms");
+        let Some(holds) = std::fs::read(big).ok().map(|b| b.len() as u64) else {
+            return;
+        };
+        if rchar().is_none() || holds < 4 * 1024 * 1024 {
+            return;
+        }
+        let before = rchar().unwrap();
+        let args: Vec<std::ffi::OsString> = vec![
+            "agora-desktop".into(),
+            "--hub".into(),
+            "localhost:7443".into(),
+            "--ca".into(),
+            big.as_os_str().to_owned(),
+        ];
+        let asked = super::asked_from(args);
+        let read = rchar().unwrap() - before;
+        assert_eq!(asked.and_then(|a| a.ca_pem), None);
+        // Other tests read beside this one: a margin far above the bound and far below what the file holds.
+        assert!(
+            read < 2 * 1024 * 1024,
+            "{read} bytes read for a CA file that holds {holds}"
+        );
     }
 
     #[test]
