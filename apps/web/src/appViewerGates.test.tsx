@@ -50,8 +50,8 @@ class HubSocket {
     const r = v1.CommandRequest.decode(f.payload);
     const ok = r.deviceList ? { deviceList: { devices: [{ deviceId: 'web-me', name: 'This browser' }, { deviceId: 'web-other', name: 'Phone' }] } }
       : r.deviceRegister ? {}
-      // t-3728: a live typing grant for a1, for the chip in its pane.
-      : r.grantList ? { grantList: { grants: [{ grantId: 'g1', scope: 'agent:a1', commands: ['terminal.input'], expiresAtMs: Date.now() + 3_600_000 }] } }
+      // t-3728: a live typing grant for a1, for the chip in its pane (t-4403: or one for its whole machine, for the status bar).
+      : r.grantList ? { grantList: { grants: [{ grantId: 'g1', scope: grantScope, commands: ['terminal.input'], expiresAtMs: Date.now() + 3_600_000 }] } }
       : undefined;
     if (ok) queueMicrotask(() => this.deliver(STREAM_COMMANDS, 1, v1.CommandResponse.encode({ requestId: r.requestId, ok }).finish()));
   }
@@ -62,6 +62,7 @@ class HubSocket {
   }
 }
 
+let grantScope = 'agent:a1';
 const OLD_MS = Date.now() - 90 * 24 * 3600 * 1000;
 const fleet = (): agora.v1.Snapshot.$Properties => ({
   pos: 3,
@@ -100,6 +101,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(() => {
+  grantScope = 'agent:a1';
   act(() => root.unmount());
   host.remove();
   vi.restoreAllMocks();
@@ -302,6 +304,16 @@ describe('a viewer\'s window offers no other change the hub would refuse (ADR-01
       }
       again();
     }
+  });
+
+  it('a grant for the whole machine shows once, in the status bar, and in no agent\'s pane (t-4403)', async () => {
+    grantScope = 'node';
+    await windowAs(MEMBER);
+    await click(document.querySelector('[data-agent-row="n1/a1"]'));
+    await click(document.querySelector('[data-agent-row="n1/h1"]'));
+    await until(() => expect(document.querySelector('[data-region="status-line"] [data-typing-grant]')?.textContent).toContain('You can type · 1 h 0 min · all on Box'));
+    expect(document.querySelectorAll('[data-typing-grant]')).toHaveLength(1);
+    expect(document.querySelector('[data-pane] [data-typing-grant]')).toBeNull();
   });
 
   it('forgetting a machine is the owner\'s alone (and an older hub\'s window keeps it)', async () => {

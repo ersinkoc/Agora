@@ -187,7 +187,8 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
     (t-4239, agent-85);
   - a tab never cuts the agent's name to a stub: its colour word stays whole, and the number beside it gives way first, its machine
     shrinking before "#N" (t-4239);
-  - the typing-grant chip stays in the strip, right after the tabs and before the tools: a security fact is never hidden in ⋯;
+  - the typing grant is never hidden in ⋯, but it is not in the strip either (t-4403, the maintainer): a grant for the pane's agent is a
+    slim line at the pane's bottom, under the terminal, and one for a whole project or machine shows once in the status bar;
   - A−/A+ and the terminal settings go into ⋯ under a "Terminal" heading, shown in the Terminal view only;
   - Close agent… is the last row of ⋯, in the danger colour, and Stop in the head card.
 - The ⋯ rows use the key registry's commands where they exist, so their keys show: `layout.move-out` (Take out of the tabs),

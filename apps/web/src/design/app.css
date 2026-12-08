@@ -528,13 +528,16 @@
   /* t-3854: "Never ask on this machine…", the owner's way to the sheet that says what to run there (terminal/TypingNeverAsk.tsx). */
   .terminal-typing__never { @apply justify-self-start; font-size: var(--text-caption); }
   .typing-never { @apply col-start-2 mt-2 grid min-w-0 gap-2 text-ink; }
-  /* t-3728: the live typing grant in a pane header, its End a pill inside it (mockup 2026-12-shell dialogs, Grant). */
+  /* t-3728: the live typing grant (t-4403: at a pane's bottom or in the status bar), its End a pill inside it (mockup 2026-12-shell dialogs, Grant). */
   .typing-grant { @apply inline-flex min-w-0 items-center gap-1.5 rounded-full py-0.5 ps-2.5 pe-0.5 text-xs font-semibold; background: var(--tint-finished); color: var(--state-finished); }
   .typing-grant__end { @apply rounded-full bg-surface-1 px-2 py-0.5 font-medium text-ink hover:bg-surface-2 disabled:opacity-50; }
   .typing-grant__failed { @apply font-medium text-danger; }
   /* t-3816: the last minutes, when Extend shows: no longer the "you can" green, so the end is seen while typing (not amber, which
      means only "needs you", ADR-0102). */
   .typing-grant--ending { @apply bg-surface-2 text-ink; }
+  /* t-4403: a grant for one agent is a slim line at the bottom of its pane, under the terminal; with no grant it takes no room. */
+  .pane-typing { @apply flex min-w-0 flex-none items-center border-t border-line bg-surface-1 px-2 py-0.5; }
+  .pane-typing:empty { display: none; }
   .terminal-find__input { @apply w-48 rounded-xs border border-line bg-surface-0 px-2 py-1 text-sm text-ink; }
   .terminal-float { @apply pointer-events-none absolute inset-x-3 bottom-3 z-10 flex flex-col items-end gap-2; }
   .terminal-float > * { @apply pointer-events-auto; }

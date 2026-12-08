@@ -78,7 +78,6 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         <AsksLessChip agent={agent} />
         <span className="hidden min-w-0 items-center gap-1.5 truncate text-xs text-muted md:flex"><Icon name="machine" className="size-3.5" />{visible(agent.machine)}<Icon name="chevron" className="size-3 rtl:rotate-180" /><Icon name="folder" className="size-3.5" />{visible(agent.project || agent.workspace)}{agent.branch && <><Icon name="branch" className="ms-1 size-3.5" /><span className="font-mono">{visible(agent.branch)}</span></>}</span>
         <span className="flex-1" />
-        {(() => { const c = live ? typingGrantChipFor(agent) : undefined; return c && <TypingGrantChip {...c} />; })()}
         {agent.tokens && agent.terminal !== false ? <span className="ide-chip">{t('agent-tokens', { count: agent.tokens })}</span> : null}
         <PublicReach variant="bar" />
         <CloseAgentMenu agent={agent} />
@@ -97,6 +96,9 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
           )}
         </div>
         {agent.terminal !== false && !live && <p className="muted m-0 border-t border-line bg-surface-1 px-3 py-1.5">{t('focus-terminal-placeholder')}</p>}
+        {/* t-4403: the typing grant at the bottom, under the terminal, never in the header. One agent and no status bar here, so a grant
+            for its whole project or machine shows here too. */}
+        {(() => { const c = live ? typingGrantChipFor(agent) : undefined; return c && <div className="pane-typing" data-pane-typing=""><TypingGrantChip {...c} /></div>; })()}
       </main>
     </div>
   );

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { GrantAsk } from '../net/grant';
-import { TypingGrantChip, typingGrantChipFor, useGrantRereads } from './TypingGrantChip';
+import { TypingGrantChip, TypingGrantsStatus, typingGrantChipFor, useGrantRereads } from './TypingGrantChip';
 import { GrantReads, grantsChanged, onGrantsChanged, type ListedGrant } from './typingGrant';
 import { TypingGrantsContext, TypingOkContext, type GiveTypingOk, type TypingGrants } from './typingOk';
 
@@ -104,6 +104,57 @@ describe('the typing grant chip (t-3728)', () => {
     expect(typingGrantChipFor({ id: 'n1/a-1', machineId: 'n1', closed: true })).toBeUndefined();
     expect(typingGrantChipFor({ id: 'n1/a-1', machineId: 'n1', terminal: false })).toBeUndefined();
     m.reads.close();
+  });
+});
+
+describe('a pane shows only its agent\'s own grant; the status bar each wider grant once (t-4403)', () => {
+  it('a pane\'s chip (agentOnly) leaves a project\'s or machine\'s grant out, and shows the agent\'s own beside one', async () => {
+    const m = machine([{ grantId: 'g2', scope: 'project:p-9', commands: ['terminal.input'], expiresAtMs: NOW + 50 * 60_000 },
+      { grantId: 'g3', scope: 'node', commands: ['terminal.input'], expiresAtMs: NOW + 90 * 60_000 }]);
+    const props = { ...typingGrantChipFor({ id: 'n1/a-1', machineId: 'n1', projectId: 'p-9', project: 'shop-api', machine: 'laptop' })!, agentOnly: true };
+    show({ list: (x) => m.reads.list(x), end: m.end }, props);
+    await flush();
+    expect(chip()).toBeNull();
+    m.list.push({ grantId: 'g1', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 20 * 60_000 });
+    act(() => grantsChanged('n1'));
+    await flush();
+    expect(chip()?.textContent).toContain('You can type · 20 min');
+    expect(chip()?.textContent).not.toContain('all ');
+    m.reads.close();
+  });
+
+  const chips = () => [...host.querySelectorAll('[data-typing-grant]')].map((c) => c.querySelector('.truncate')?.textContent);
+  const status = (grants: TypingGrants) => act(() => root.render(<TypingGrantsContext.Provider value={grants}>
+    <TypingGrantsStatus machines={[{ id: 'n1', name: 'laptop', online: true }, { id: 'n2', name: 'server', online: true }, { id: 'n3', name: 'old', online: false }]}
+      projects={[{ projectId: 'github.com/acme/Shop-API#main', project: 'shop-api' }, { projectId: 'p-9', project: 'shop-api' }]} />
+  </TypingGrantsContext.Provider>));
+
+  it('the status bar shows each grant for a whole project or machine once, on each online machine, and never one agent\'s', async () => {
+    const lists: Record<string, ListedGrant[]> = {
+      n1: [{ grantId: 'g1', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 30 * 60_000 },
+        { grantId: 'g2', scope: 'project:github.com/acme/shop-api#main', commands: ['terminal.input'], expiresAtMs: NOW + 157 * 60_000 }],
+      n2: [{ grantId: 'g3', scope: 'node', commands: ['terminal.input', 'agent.prompt'], expiresAtMs: NOW + 45 * 60_000 },
+        { grantId: 'g4', scope: 'project:p-unknown', commands: ['terminal.input'], expiresAtMs: NOW + 10 * 60_000 },
+        { grantId: 'g5', scope: 'node', commands: ['agent.stop'], expiresAtMs: NOW + 10 * 60_000 },
+        { grantId: 'g6', scope: 'node', commands: ['terminal.input'], expiresAtMs: 0 }],
+      n3: [{ grantId: 'g7', scope: 'node', commands: ['terminal.input'], expiresAtMs: NOW + 10 * 60_000 }],
+    };
+    const asked: string[] = [];
+    const end = vi.fn(async (node: string, id: string) => { lists[node]!.splice(lists[node]!.findIndex((g) => g.grantId === id), 1); });
+    status({ list: async (node) => { asked.push(node); return lists[node] ?? []; }, end });
+    await flush();
+    expect(chips()).toEqual(['You can type · 2 h 37 min · all of shop-api', 'You can type · 45 min · all on server', 'You can type · 10 min · all of p-unknown']);
+    expect(asked).not.toContain('n3');
+    // End there ends it on its machine, and the line goes.
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-grant-reach="machine"] button')!.click(); });
+    await flush();
+    expect(end).toHaveBeenCalledWith('n2', 'g3');
+    expect(chips()).toEqual(['You can type · 2 h 37 min · all of shop-api', 'You can type · 10 min · all of p-unknown']);
+  });
+
+  it('a window without the grants (a viewer\'s) shows none', () => {
+    act(() => root.render(<TypingGrantsStatus machines={[{ id: 'n1', name: 'laptop', online: true }]} projects={[]} />));
+    expect(host.querySelector('[data-typing-grant]')).toBeNull();
   });
 });
 

@@ -423,9 +423,6 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
           </div>
         )}
         {f.tabs && followOf(front) && <span className="ide-chip mx-1 flex-none self-center">{t(`layout-follows-${followOf(front)}`)}</span>}
-        {/* t-3977 (the pane strip): who may type into the agent is a security fact, so it stays in sight here, after the tabs and before
-            the tools, never in ⋯. */}
-        {(() => { const c = a ? typingGrantChipFor(a) : undefined; return c ? <span className="flex flex-none items-center px-1" data-pane-typing=""><TypingGrantChip {...c} /></span> : null; })()}
         {(() => {
           const tools = <>
             {barTools(front, f)}
@@ -552,6 +549,9 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
         data-pane={p.id} data-agent={a?.id} onPointerDownCapture={() => dispatch({ type: 'focus', pane: p.id })} onFocusCapture={() => dispatch({ type: 'focus', pane: p.id })}>
         {paneHead(p)}
         {content(p)}
+        {/* t-4403 (the maintainer): who may type into the agent stays in sight, never in ⋯, but at the pane's bottom, under the terminal
+            where the person types, and only a grant for this agent; one for its whole project or machine is the status bar's, once. */}
+        {(() => { const c = a ? typingGrantChipFor(a) : undefined; return c ? <div className="pane-typing" data-pane-typing=""><TypingGrantChip {...c} agentOnly /></div> : null; })()}
       </div>
     );
   });

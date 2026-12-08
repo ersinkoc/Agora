@@ -2,59 +2,43 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { grantFailureKey } from '../net/useGrantFlow';
-import { EXTEND_BEFORE_MS, extendable, grantsChanged, machineReturned, minutesLeft, onGrantsChanged, typingGrantFor, type TypingGrant } from './typingGrant';
+import { EXTEND_BEFORE_MS, extendable, grantsChanged, machineReturned, minutesLeft, onGrantsChanged, sameProject, typingGrantFor, wideTypingGrants,
+  type ListedGrant, type TypingGrant } from './typingGrant';
 import { visible } from '../net/hidden';
 import { readTypingChoice } from './typingChoice';
 import { TypingGrantsContext, TypingOkContext } from './typingOk';
 
-// t-3728 (ADR-0041 Amendment B, C): in an agent's pane header, the live grant that lets this window type into it, "You can type ·
-// 52 min", with End. A grant wider than this agent says so ("· all of shop-api", "· all on laptop"): End here ends it for every agent
-// in its reach. The minutes count down here; the machine's list is read again only when something changed (typingGrant.ts), the
-// window linked to its hub again, or the machine came back (App.tsx).
+// t-3728 (ADR-0041 Amendment B, C): the live grant that lets this window type into an agent, "You can type · 52 min", with End. A grant
+// wider than one agent says so ("· all of shop-api", "· all on laptop"): End there ends it for every agent in its reach. The minutes
+// count down here; the machine's list is read again only when something changed (typingGrant.ts), the window linked to its hub again,
+// or the machine came back (App.tsx).
+// t-4403 (the maintainer): where it shows. A grant for one agent is a slim line at the bottom of that agent's pane, under the terminal
+// where the person types (`TypingGrantChip` with `agentOnly`); a grant for a whole project or machine is shown once, in the window's
+// status bar (`TypingGrantsStatus`), never repeated in every pane it covers; nothing about typing is in the pane's head. The full-size
+// view, one agent and no status bar, shows whichever grant covers its agent at its bottom.
 // In the last minutes (`EXTEND_BEFORE_MS`) the owner's chip offers Extend, one press while typing goes on (ADR-0041 Amendment B, C:
 // ask ahead, not on refusal): it signs the same grant again (same reach, same typing commands) for this device's last chosen length,
 // then ends the old one, so End on the chip still ends typing there. Only a grant of typing alone is extended (`extendable`), and
 // only one this person's own devices signed (t-3777).
-export function TypingGrantChip({ machine, agent, projectId, project, machineName }: {
-  /** The agent's machine (its id), the agent's own id there, and where it runs, for the words. */
-  machine?: string; agent: string; projectId?: string; project?: string; machineName?: string;
-}) {
+
+/** One live grant, its minutes counting down, with End and, in its last minutes, Extend. Keyed by the grant: a new grant starts anew. */
+function TypingGrantShown({ machine, grant, project, machineName }: { machine: string; grant: TypingGrant; project?: string; machineName?: string }) {
   const grants = useContext(TypingGrantsContext);
   const give = useContext(TypingOkContext);
-  const [grant, setGrant] = useState<TypingGrant | undefined>();
   const [now, setNow] = useState(() => Date.now());
   const [ending, setEnding] = useState(false);
   const [failed, setFailed] = useState<string | undefined>();
-  // Reads can answer out of order (a slow one before a change, a fast one after it): only the latest one counts.
-  const reads = useRef(0);
   // One End or Extend at a time, at once: two presses in one tick (before `ending` disables the buttons) must not sign two grants.
   const inFlight = useRef(false);
-  useEffect(() => {
-    if (!grants || !machine) return;
-    let live = true;
-    const read = () => {
-      const n = ++reads.current;
-      grants.list(machine).then((g) => {
-        if (!live || n !== reads.current) return;
-        const at = Date.now();
-        setNow(at);
-        setGrant(typingGrantFor(g, `agent:${agent}`, projectId, at, grants.mine));
-      }, () => { /* the chip waits for the next change: no grant shown is the safe side */ });
-    };
-    read();
-    const off = onGrantsChanged(machine, read);
-    return () => { live = false; off(); };
-  }, [grants, machine, agent, projectId]);
   // The minutes tick at each minute's turn (Extend shows at one of them); the chip goes when the grant ends.
   useEffect(() => {
-    if (!grant) return;
     const left = grant.expiresAtMs - now;
-    if (left <= 0) { setGrant(undefined); return; }
+    if (left <= 0) return;
     const next = left % 60_000 || 60_000;
     const timer = setTimeout(() => setNow(Date.now()), next + 5);
     return () => clearTimeout(timer);
   }, [grant, now]);
-  if (!grant || !machine || grant.expiresAtMs <= now) return null;
+  if (grant.expiresAtMs <= now) return null;
   const end = grants?.end;
   const minutes = minutesLeft(grant.expiresAtMs, now);
   const left = t('typing-grant-left', { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
@@ -99,7 +83,7 @@ export function TypingGrantChip({ machine, agent, projectId, project, machineNam
     }
   };
   return (
-    <span className={endingSoon ? 'typing-grant typing-grant--ending' : 'typing-grant'} data-typing-grant>
+    <span className={endingSoon ? 'typing-grant typing-grant--ending' : 'typing-grant'} data-typing-grant data-grant-reach={grant.reach}>
       <Icon name="keyboard" />
       <span className="truncate">{text}</span>
       {failed && <span role="alert" className="typing-grant__failed">{t(failed)}</span>}
@@ -111,6 +95,67 @@ export function TypingGrantChip({ machine, agent, projectId, project, machineNam
         aria-label={t('typing-grant-end-label', { what: text })}>{t('typing-grant-end')}</button>}
     </span>
   );
+}
+
+/** A machine's grant list, read now and again whenever it changes; only the latest read counts (reads can answer out of order: a slow
+ *  one before a change, a fast one after it). Undefined until the first answer, and after a failed read the last answer stays: the
+ *  next change reads again. */
+function useMachineGrants(machine: string | undefined): readonly ListedGrant[] | undefined {
+  const grants = useContext(TypingGrantsContext);
+  const [list, setList] = useState<readonly ListedGrant[] | undefined>();
+  const reads = useRef(0);
+  useEffect(() => {
+    setList(undefined);
+    if (!grants || !machine) return;
+    let live = true;
+    const read = () => {
+      const n = ++reads.current;
+      // A copy each time: a read may answer with the very list it gave before, changed in place, and it must still redraw.
+      grants.list(machine).then((g) => { if (live && n === reads.current) setList([...g]); }, () => { /* no grant shown is the safe side */ });
+    };
+    read();
+    const off = onGrantsChanged(machine, read);
+    return () => { live = false; off(); };
+  }, [grants, machine]);
+  return list;
+}
+
+/** The grant that lets this window type into `agent` (t-3728), drawn where its pane puts it. `agentOnly` (an agent's pane, t-4403): a
+ *  grant for this agent alone; one for its whole project or machine is the status bar's (`TypingGrantsStatus`). */
+export function TypingGrantChip({ machine, agent, projectId, project, machineName, agentOnly = false }: {
+  /** The agent's machine (its id), the agent's own id there, and where it runs, for the words. */
+  machine?: string; agent: string; projectId?: string; project?: string; machineName?: string; agentOnly?: boolean;
+}) {
+  const grants = useContext(TypingGrantsContext);
+  const list = useMachineGrants(machine);
+  if (!list || !machine) return null;
+  const scope = `agent:${agent}`;
+  const grant = typingGrantFor(agentOnly ? list.filter((g) => g.scope === scope) : list, scope, projectId, Date.now(), grants?.mine);
+  return grant ? <TypingGrantShown key={grant.id} machine={machine} grant={grant} project={project} machineName={machineName} /> : null;
+}
+
+/** The grants of one machine that reach a whole project or the machine, one chip each. */
+function MachineWideGrants({ machine, machineName, projectName }: { machine: string; machineName: string; projectName: (id: string) => string | undefined }) {
+  const list = useMachineGrants(machine);
+  if (!list) return null;
+  return <>{wideTypingGrants(list, Date.now()).map((g) => <TypingGrantShown key={g.id} machine={machine} grant={g}
+    project={g.projectId ? projectName(g.projectId) ?? visible(g.projectId) : undefined} machineName={machineName} />)}</>;
+}
+
+/** t-4403: the status bar's typing grants, each grant that reaches a whole project or machine shown once, on the online machines this
+ *  window sees. `projects` names a grant's project as the window knows it (the agents' projects); an unknown one shows its id. */
+export function TypingGrantsStatus({ machines, projects }: {
+  machines: readonly { id: string; name: string; online: boolean }[];
+  projects: readonly { projectId?: string; project?: string }[];
+}) {
+  const grants = useContext(TypingGrantsContext);
+  if (!grants) return null;
+  const projectName = (id: string) => {
+    const p = projects.find((x) => x.projectId && sameProject(x.projectId, id));
+    const name = p?.project || p?.projectId;
+    return name ? visible(name) : undefined;
+  };
+  return <>{machines.filter((m) => m.online).map((m) => <MachineWideGrants key={m.id} machine={m.id} machineName={m.name} projectName={projectName} />)}</>;
 }
 
 /** The window's link and its online machines (one id a line), for App: a grant may have ended while the window was away from its hub

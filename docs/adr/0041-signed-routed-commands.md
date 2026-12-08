@@ -47,7 +47,8 @@ a stretch of use.
    typed is lost: the refused key and every key typed while the bar shows wait in order and are typed once the grant is given (Not now
    drops them). The bar offers the length (15 min to 8 h, signed 5 minutes under the node's cap for clock skew), the scope (this
    agent, its project, its machine) and, for a wider scope, messages to agents without a terminal (`agent.prompt`), and its sentence
-   states exactly the grant signed. A live grant shows as a chip in the agent's pane with the minutes left and End. The owner's window
+   states exactly the grant signed. A live grant shows as a chip in the agent's pane with the minutes left and End (t-4403: a grant for
+   the agent alone at the pane's bottom, under the terminal; one for a whole project or machine once in the window's status bar). The owner's window
    offers every scope; since t-3777 (ADR-0049) a member's window offers Allow and the chip too, for an agent in its own
    projects or one of those projects, never its machine: the hub lets a member's `GrantCreate` through only for those scopes, shows it
    only the grants of `GrantList` that its own devices signed for them, and sends its `GrantRevoke` only after the machine's own list

@@ -68,6 +68,28 @@ export function typingGrantFor(grants: readonly ListedGrant[], agentScope: strin
   return best;
 }
 
+/** A typing grant that reaches further than one agent, with the project it covers (t-4403). */
+export interface WideTypingGrant extends TypingGrant { reach: 'project' | 'machine'; projectId?: string }
+
+/**
+ * The live typing grants of one machine that reach a whole project (`project:<id>`) or the whole machine (`node`), in the machine's
+ * order (t-4403): the window's status bar shows each of these once, where every pane they cover used to repeat it in its head. A
+ * helper grant (`expires_at_ms` 0) never counts.
+ */
+export function wideTypingGrants(grants: readonly ListedGrant[], now: number): WideTypingGrant[] {
+  const out: WideTypingGrant[] = [];
+  for (const g of grants) {
+    const expiresAtMs = ms(g.expiresAtMs);
+    if (!g.grantId || expiresAtMs <= now) continue;
+    if (!(g.commands ?? []).some((p) => TYPING_CLASS.some((n) => matches(p, n)))) continue;
+    const scope = g.scope ?? '';
+    const base = { id: g.grantId, expiresAtMs, scope, commands: [...(g.commands ?? [])], signer: g.signerDeviceId ?? '' };
+    if (scope === 'node') out.push({ ...base, reach: 'machine' });
+    else if (scope.startsWith('project:') && scope.length > 'project:'.length) out.push({ ...base, reach: 'project', projectId: scope.slice('project:'.length) });
+  }
+  return out;
+}
+
 // ADR-0115: a project id on a host that ignores case (crates/agora-core/src/project.rs `CASE_INSENSITIVE_HOSTS`) may be signed in
 // another case, or with a `.git` the machine drops; the machine folds those before it compares (`fold_project_id`), and any other id
 // is compared as it is.

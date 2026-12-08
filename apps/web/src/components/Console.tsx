@@ -12,6 +12,7 @@ import { type AgentTileModel, machineKey, needsAttention, sortFleet, type Resume
 import type { UsageSummary } from '../net/usage';
 import type { ApprovalModel, BoardModel, MachineModel, MessageModel, ProjectCost, ProjectLocation } from '../net/view';
 import type { TerminalSource } from '../terminal/source';
+import { TypingGrantsStatus } from '../terminal/TypingGrantChip';
 import { DiffDialog } from './DiffDialog';
 import type { PromptSend } from './chatActions';
 import type { ChatSource } from '../net/chat';
@@ -650,6 +651,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           </>}
           status={<>
             {forgetError && <span role="alert" className="truncate text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</span>}
+            {/* t-4403: a typing grant for a whole project or machine, once here rather than in every pane it covers. */}
+            <TypingGrantsStatus machines={machines} projects={fleet} />
             <PublicReach variant="bar" />
             <PluginPresentation plugins={plugins.plugins} panes={allPanes} openPane={(id) => {
               goPlace('agents');
@@ -714,6 +717,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
         <span>{t('ide-status-agents', { count: fleet.filter((a) => !a.closed).length })}</span>
         {needs > 0 && <button type="button" className="text-needs-you hover:underline" onClick={() => { setRailTab('needs'); setDetailsOpen(true); }}>{t('ide-status-needs', { count: needs })}</button>}
         {forgetError && <span role="alert" className="truncate text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</span>}
+        <TypingGrantsStatus machines={machines} projects={fleet} />
         <PublicReach variant="bar" />
         <PluginPresentation plugins={plugins.plugins} panes={allPanes} openPane={(id) => {
           if (ws.zoom && ws.zoom !== id) dispatch({ type: 'restore' });

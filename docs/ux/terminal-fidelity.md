@@ -357,9 +357,12 @@ machine) and, for a wider grant, whether sending messages to the agents in its r
 (`agent.prompt`; typing into an agent already covers sending it messages, ADR-0041 Amendment A), and a sentence under the choices
 states exactly the grant
 Allow signs (`terminal/typingChoice.ts` builds both from one ask). A press on a choice leaves the keyboard in the terminal. The last
-choice is kept on this device as the next default. While a grant covers typing into the agent, its pane header shows a chip with
-the minutes left ("You can type · 52 min", and "· all of <project>" or "· all on <machine>" for a wider grant, which End ends there
-too) and End (GrantRevoke); the machine's grant list is read once for all its panes and again after Allow, End or a new question,
+choice is kept on this device as the next default. While a grant covers typing into the agent, a chip shows the minutes left ("You
+can type · 52 min", and "· all of <project>" or "· all on <machine>" for a wider grant, which End ends there too) and End
+(GrantRevoke). Where (t-4403, the maintainer): a grant for the agent alone is a slim line at the bottom of its pane, under the
+terminal; a grant for a whole project or machine shows once in the window's status bar (`TypingGrantsStatus`, each online
+machine's wide grants), never in each pane it covers; nothing about typing is in a pane's strip or head. The full-size view has no
+status bar and shows its agent's grant of any reach at its bottom (`scripts/e2e-terminal-typing-grant.mjs` checks both places); the machine's grant list is read once for all its panes and again after Allow, End or a new question,
 after the window links to its hub again and when the machine comes back online (a restart ends its grants)
 (`terminal/TypingGrantChip.tsx`, `terminal/typingGrant.ts`). In the last 5 minutes the chip turns neutral and offers Extend (t-3816):
 one press, which leaves the keyboard in the terminal, signs the same grant again (same reach, same typing commands) for this device's

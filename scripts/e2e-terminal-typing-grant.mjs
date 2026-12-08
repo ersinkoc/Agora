@@ -2,6 +2,8 @@
 // Run after building the web app, with PW_DIR as for scripts/e2e-browser.mjs.
 import assert from 'node:assert/strict';
 import { once, EventEmitter } from 'node:events';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { agora } from '../apps/web/src/gen/agora.js';
 import { decodeFrame, STREAM_COMMANDS } from '../apps/web/src/net/frame.ts';
 import { startStack } from './browser-harness.mjs';
@@ -125,9 +127,83 @@ try {
   assert.deepEqual(responses.filter(({ input, code }) => /^[abc]$/.test(input) && !code).map(({ input }) => input).sort(), ['a', 'b', 'c'],
     'every key typed before Allow reached the program');
   assert.equal(await bar.count(), 0, 'the bar stayed after Allow');
+  // t-4403: the grant just given (this agent, the bar's default) is a slim line at the bottom of the agent's view (here its full-size
+  // view; a pane in the window draws it the same way, layout/paneTyping.test.tsx), under the terminal, and nothing about typing is in
+  // a pane's strip or head.
+  const grantLine = page.locator('[data-pane-typing] [data-typing-grant]');
+  await grantLine.waitFor();
+  assert.match(await grantLine.innerText(), /You can type/);
+  const term = await page.locator('.xterm').first().boundingBox();
+  const line = await grantLine.boundingBox();
+  assert.ok(term && line && line.y >= term.y + term.height - 1, `the typing grant is not under the terminal: ${JSON.stringify({ term, line })}`);
+  assert.equal(await page.locator('.pane-bar [data-typing-grant], [data-pane-head] [data-typing-grant]').count(), 0, 'the typing grant is in the pane\'s head');
+  const shots = process.env.AGORA_SCREENSHOTS;
+  const shoot = async (name, clip) => {
+    if (!shots) return;
+    mkdirSync(shots, { recursive: true });
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((mode) => document.documentElement.dataset.theme === mode, theme);
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: join(shots, `${name}-${theme}.png`), clip: await clip(), animations: 'disabled' });
+    }
+    await page.emulateMedia({ colorScheme: null });
+  };
+  // In the window, the agent's pane draws it the same way: the pane's last line, under its terminal.
+  const focusHash = await page.evaluate(() => location.hash);
+  await page.evaluate(() => { location.hash = '#/'; });
+  const pane = page.locator('[data-pane]').filter({ has: page.locator('[data-pane-typing] [data-typing-grant]') });
+  // The shell's Agents place keeps the agent open in a pane; the old frame opens on Home, where a click on its row opens its pane.
+  await page.locator('[data-pane]').first().waitFor();
+  await page.waitForTimeout(500);
+  if (!(await page.locator('[data-pane][data-agent]').count())) await page.locator('[data-agent-row]').first().click();
+  await pane.waitFor({ timeout: 10_000 }).catch(async (e) => {
+    const where = await page.evaluate(() => ({ panes: [...document.querySelectorAll('[data-pane]')].map((p) => p.getAttribute('data-agent')),
+      chips: [...document.querySelectorAll('[data-typing-grant]')].map((c) => c.parentElement?.className) }));
+    throw new Error(`no agent pane with the grant's line in the window: ${e.message.split('\n')[0]}; ${JSON.stringify(where)}`);
+  });
+  const paneBox = await pane.boundingBox();
+  const paneLine = await pane.locator('[data-pane-typing]').boundingBox();
+  const paneTerm = await pane.locator('.xterm').first().boundingBox();
+  assert.ok(Math.abs(paneLine.y + paneLine.height - (paneBox.y + paneBox.height)) <= 1, `the grant's line is not the pane's bottom: ${JSON.stringify({ paneBox, paneLine })}`);
+  assert.ok(paneTerm.y + paneTerm.height <= paneLine.y + 1, `the grant's line is not under the pane's terminal: ${JSON.stringify({ paneTerm, paneLine })}`);
+  assert.equal(await page.locator('.pane-bar [data-typing-grant], [data-pane-head] [data-typing-grant], [data-region="status-line"] [data-typing-grant]').count(), 0,
+    'the agent\'s grant is in a pane\'s strip or head, or in the status bar');
+  // The pane's bottom: the terminal's last rows and the grant's line under them.
+  await shoot('typing-grant-pane', async () => {
+    const box = await pane.boundingBox();
+    return { x: box.x, y: box.y + box.height - 160, width: box.width, height: 160 };
+  });
+  await page.evaluate((h) => { location.hash = h; }, focusHash);
+  await grantLine.waitFor();
+
+  // End ends it; a grant for the whole machine then shows once: at the bottom of this full-size view, which has no status bar, and
+  // back in the window, in its status bar and in no pane.
+  await grantLine.locator('.typing-grant__end').last().click();
+  await grantLine.waitFor({ state: 'detached' });
+  await page.evaluate(() => localStorage.setItem('agora.typingOk.v1', JSON.stringify({ minutes: 60, scope: 'machine', messages: false })));
+  await page.focus('.xterm-helper-textarea');
+  await page.keyboard.type('d');
+  await bar.waitFor();
+  await bar.getByRole('button', { name: 'Allow', exact: true }).click();
+  await grantLine.waitFor();
+  assert.match(await grantLine.innerText(), /You can type .* all on /);
+  assert.equal(await page.locator('[data-typing-grant]').count(), 1, 'the machine\'s grant is shown more than once in the full-size view');
+  await page.evaluate(() => { location.hash = '#/'; });
+  const statusGrant = page.locator('[data-region="status-line"] [data-typing-grant]');
+  await statusGrant.waitFor({ timeout: 10_000 }).catch(async (e) => {
+    const where = await page.evaluate(() => [...document.querySelectorAll('[data-typing-grant]')].map((c) => `${c.closest('[data-region]')?.getAttribute('data-region') ?? c.parentElement?.className}: ${c.textContent}`));
+    throw new Error(`no machine grant in the status bar: ${e.message.split('\n')[0]}; chips: ${JSON.stringify(where)}`);
+  });
+  assert.match(await statusGrant.innerText(), /You can type .* all on /);
+  assert.equal(await page.locator('[data-typing-grant]').count(), 1, 'the machine\'s grant is shown more than once in the window');
+  await shoot('typing-grant-status', async () => {
+    const v = page.viewportSize();
+    return { x: 0, y: v.height - 140, width: v.width, height: 140 };
+  });
   assert.ok(responses.some(({ input, code }) => /\x1b\[\d+;\d+R/.test(input) && !code), 'the subsequent CPR reached the program');
   assert.deepEqual(errors, []);
-  console.log('Typing asked in the terminal\'s bar. After Allow, every key typed before it and the next automatic reply reached the program.');
+  console.log('Typing asked in the terminal\'s bar. After Allow, every key typed before it and the next automatic reply reached the program, the grant shows under the terminal, and a grant for the machine once in the status bar.');
 } finally {
   await stack?.close();
 }
