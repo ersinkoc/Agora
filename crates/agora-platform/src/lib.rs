@@ -391,6 +391,19 @@ pub fn find_desktop_app() -> Option<DesktopApp> {
     found.map(|path| DesktopApp { path })
 }
 
+/// The installed desktop app's version, where this system can read it (t-4396): on macOS its bundle's `CFBundleShortVersionString`;
+/// nothing elsewhere yet, and nothing when it cannot be read.
+pub fn desktop_app_version(app: &DesktopApp) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    let version = macos::desktop_app_version(&app.path);
+    #[cfg(not(target_os = "macos"))]
+    let version = {
+        let _ = app;
+        None
+    };
+    version
+}
+
 /// Starts `app` with `args` on its command line and does not wait for it: the app runs on after `agora` ends. On macOS through
 /// `open -a <bundle> --args …` (an app already running is brought forward and keeps its hub; the arguments reach a new one only),
 /// elsewhere the program itself, its output going nowhere.

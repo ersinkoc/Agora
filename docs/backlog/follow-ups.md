@@ -186,8 +186,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The release workflow's desktop job has not run on a tag yet** (t-4247, 2026-12-08, agent-191). `desktop.yml` built all three on
   2026-12-08 (run 48023002459); `release.yml`'s `desktop` job and its renames are first proved at the 0.3.61 tag: check that the four
   `agora-desktop-*` files, their `.sha256` and `.sig` are attached and that `agora-manifest.json` does not list them as targets.
-- **`agora update` does not read the desktop app's version** (t-4247, 2026-12-08, agent-191). It names the installer whenever it finds
-  the app, worded "if it is older than X"; reading the app's version is agora-platform work per OS.
+- **`agora update` does not read the desktop app's version on Linux and Windows** (t-4247, 2026-12-08, agent-191). It names the installer
+  whenever it finds the app there, worded "if it is older than X". macOS reads the bundle's `CFBundleShortVersionString` and names the
+  installer only for an older app (t-4396); the other systems' halves of `agora_platform::desktop_app_version` are agora-platform work in
+  their `<os>.rs` (the AppImage's or `.deb`'s version, the Windows program's file version).
 - **Audit retention: routine rows are kept forever** (t-815 measurements, 2026-12-03, **decision**). On blackview's hub, 21.5 days
   held 288,754 audit rows (25 MB) against 126,275 events (17 MB); of the last day's 27,110 audit rows, 75 % were `TerminalInput`. Such
   a row holds no typed content (checked by agent-113 and agent-86: only `at_ms`, who, session handle, the action name, node, outcome,

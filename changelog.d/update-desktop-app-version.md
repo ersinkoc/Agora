@@ -1,0 +1,1 @@
+- On macOS, `agora update` reads the desktop app's version and names the release's installer only while the app is older, instead of every time (t-4396).

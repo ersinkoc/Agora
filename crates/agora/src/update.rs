@@ -590,14 +590,18 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             }
             // ADR-0048 Amendment F item 3: the desktop app updates on its own; `agora update` names the release's installer for it and
             // installs nothing itself.
+            // t-4396: an app whose version this system reads gets the note only while it is older than the release.
             if let Some(app) = agora_platform::find_desktop_app() {
-                if let Some(file) =
-                    desktop_installer(std::env::consts::OS, std::env::consts::ARCH, &app.path)
-                {
+                let have = agora_platform::desktop_app_version(&app);
+                if let (Some(note), Some(file)) = (
+                    desktop_note(have.as_deref(), &wanted),
+                    desktop_installer(std::env::consts::OS, std::env::consts::ARCH, &app.path),
+                ) {
                     say.out(
-                        key!("cli-update-desktop-app"),
+                        note,
                         &[
                             ("app", app.path.display().to_string().into()),
+                            ("have", have.unwrap_or_default().into()),
                             ("version", wanted.clone().into()),
                             (
                                 "url",
@@ -613,6 +617,16 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             say.err(id, &[("reason", reason.into())]);
             ExitCode::from(1)
         }
+    }
+}
+
+/// t-4396: the note `agora update` gives for the desktop app whose version is `have` (when this system can read it) once the release is
+/// `wanted`: none when the app is that version or newer, the older app's note when it is older, the plain one when its version is unknown.
+fn desktop_note(have: Option<&str>, wanted: &str) -> Option<&'static str> {
+    match have {
+        Some(v) if newer(wanted, v) => Some(key!("cli-update-desktop-app-older")),
+        Some(v) if v == wanted || newer(v, wanted) => None,
+        _ => Some(key!("cli-update-desktop-app")),
     }
 }
 
@@ -746,6 +760,23 @@ mod tests {
             None
         );
         assert_eq!(version_from_redirect("https://x/tag/v1.2-beta"), None);
+    }
+
+    #[test]
+    fn the_desktop_note_names_the_installer_only_for_an_older_or_unknown_app() {
+        // t-4396: an app already at the release (or newer) gets no note; an older one is told it is older; one whose version this
+        // system cannot read keeps the "if it is older" note.
+        assert_eq!(desktop_note(Some("0.3.61"), "0.3.61"), None);
+        assert_eq!(desktop_note(Some("0.3.62"), "0.3.61"), None);
+        assert_eq!(
+            desktop_note(Some("0.3.60"), "0.3.61"),
+            Some("cli-update-desktop-app-older")
+        );
+        assert_eq!(desktop_note(None, "0.3.61"), Some("cli-update-desktop-app"));
+        assert_eq!(
+            desktop_note(Some("odd"), "0.3.61"),
+            Some("cli-update-desktop-app")
+        );
     }
 
     #[test]

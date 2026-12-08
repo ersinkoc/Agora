@@ -2,7 +2,7 @@
 
 use std::ffi::CStr;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(crate) const COMMON_PROGRAM_FOLDERS: &[&str] = &[
     "~/.local/bin",
@@ -3139,4 +3139,74 @@ pub(crate) fn find_desktop_app(home: Option<PathBuf>) -> Option<PathBuf> {
         .chain(home.map(|h| h.join("Applications")))
         .map(|d| d.join("Agora.app"))
         .find(|app| app.join("Contents/MacOS").is_dir())
+}
+
+/// t-4396: the version of the desktop app bundle at `app`, its `Contents/Info.plist`'s `CFBundleShortVersionString`, from the XML
+/// plist the app is built with. A binary plist, a missing or odd value, or a file over 1 MiB gives nothing.
+pub(crate) fn desktop_app_version(app: &Path) -> Option<String> {
+    const KEY: &str = "<key>CFBundleShortVersionString</key>";
+    let plist = app.join("Contents/Info.plist");
+    if std::fs::metadata(&plist).ok()?.len() > 1 << 20 {
+        return None;
+    }
+    let text = std::fs::read_to_string(plist).ok()?;
+    let rest = text[text.find(KEY)? + KEY.len()..]
+        .trim_start()
+        .strip_prefix("<string>")?;
+    let version = rest[..rest.find("</string>")?].trim();
+    let plain = (1..=32).contains(&version.len())
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
+    plain.then(|| version.to_string())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod desktop_app_version_tests {
+    use super::desktop_app_version;
+    use std::path::PathBuf;
+
+    fn bundle(tag: &str, plist: Option<&[u8]>) -> PathBuf {
+        let app = std::env::temp_dir()
+            .join(format!(
+                "agora-desktop-version-{tag}-{}",
+                std::process::id()
+            ))
+            .join("Agora.app");
+        let _ = std::fs::remove_dir_all(app.parent().unwrap());
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        if let Some(p) = plist {
+            std::fs::write(app.join("Contents/Info.plist"), p).unwrap();
+        }
+        app
+    }
+
+    #[test]
+    fn the_desktop_apps_version_comes_from_its_info_plist() {
+        // As Tauri writes it (the installed 0.3.60 app's own layout).
+        let xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>CFBundleName</key>\n\t<string>Agora</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>0.3.60</string>\n\t<key>CFBundleVersion</key>\n\t<string>0.3.60</string>\n</dict>\n</plist>\n";
+        // (tag, the plist's bytes or none, the version read)
+        type Case<'a> = (&'a str, Option<&'a [u8]>, Option<&'a str>);
+        let cases: [Case; 5] = [
+            ("xml", Some(xml), Some("0.3.60")),
+            ("none", None, None),
+            ("binary", Some(b"bplist00\xd1\x01\x02"), None),
+            (
+                "odd",
+                Some(b"<key>CFBundleShortVersionString</key><string>0.3.60; rm -rf</string>"),
+                None,
+            ),
+            (
+                "empty",
+                Some(b"<key>CFBundleShortVersionString</key><string></string>"),
+                None,
+            ),
+        ];
+        for (tag, plist, want) in cases {
+            let app = bundle(tag, plist);
+            assert_eq!(desktop_app_version(&app).as_deref(), want, "{tag}");
+            let _ = std::fs::remove_dir_all(app.parent().unwrap());
+        }
+    }
 }
