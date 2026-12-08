@@ -171,13 +171,15 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   the pane's edges, and the card says the name on one line (`scripts/e2e-pane-composer.mjs` keeps two lines of a chat's log in six
   small panes). Someone who may not close the
   agent gets the views only. A head narrower than 28rem keeps the icons: the words are squeezed out of sight but stay the buttons'
-  names, and each has its tooltip.
+  names, and each has its tooltip. The views keep their whole width; when the card is short of room the name gives way, never the
+  views' frame (t-4585: squeezed with the name, the frame was drawn narrower than its buttons and Changes stood on its edge).
 - **A lone agent pane has no strip** (t-4420 slice B): a frame that holds one pane showing an agent, without tabs, draws no strip; its
   head card is its strip. The avatar and name are where the pane is dragged from and its context menu opens (the name is the grip's
   tooltip), ⋯ (and Restore while maximized) and Close pane sit at the card's end, the machine's colour runs along its lower edge,
   and the focus or needs-you rule is on its top. Nothing else marks a narrow card's state, so below 28rem it keeps the state's mark
   (its word in the tooltip) in place of the pill and leaves Restart and Stop to ⋯; below 17rem the avatar alone is the grip, the name
-  its tooltip. A frame of tabs, and a pane that does not show an agent, keep
+  its tooltip, and the card closes up (no spacer, the grip's gap halved) so the avatar with its mark, the whole views and ⋯ with Close
+  still fit a card of 13rem. A frame of tabs, and a pane that does not show an agent, keep
   the strip.
 - **Restart…** is also in the ⋯, just above Close agent (agent-191, t-4126; agent-85). It asks first, in Close agent's confirm: "Restart
   <name>?". The confirm says the agent stops, then the Start window opens with its machine, folder, kind, account, launch settings and

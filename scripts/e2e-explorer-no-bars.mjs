@@ -104,8 +104,12 @@ function identity() {
       folder: shown(folder) ? Math.round(folder.getBoundingClientRect().width) : 0 };
   });
   // t-4359: a narrow pane's head card keeps its buttons whole (the words squeezed out of sight, still their names), never cut or over.
+  // t-4585: and the views' frame holds its buttons (`spill`, px past it): squeezed with the name, Changes stood on its edge, and under
+  // the wider fonts of CI's WebKit the card itself ran over. A card that is its pane's bar also keeps its grip whole (avatar and mark).
+  const spill = (v) => (v ? v.scrollWidth - v.clientWidth : 0);
   const cards = [...document.querySelectorAll('[data-pane-head]')].map((h) => ({ width: Math.round(h.getBoundingClientRect().width),
-    over: h.scrollWidth > h.clientWidth + 1, buttons: [...h.querySelectorAll('button')].map((b) => [b.textContent, Math.round(b.getBoundingClientRect().width)]) }));
+    over: h.scrollWidth > h.clientWidth + 1, spill: spill(h.querySelector('[data-pane-views]')),
+    grip: h.classList.contains('pane-head--bar') ? spill(h.querySelector('[data-pane-who]')) : 0, buttons: [...h.querySelectorAll('button')].map((b) => [b.textContent, Math.round(b.getBoundingClientRect().width)]) }));
   return { bars: out, heads, cards };
 }
 
@@ -198,7 +202,7 @@ for (const scheme of ['dark', 'light']) {
     check(bars.length >= 2, `${scheme} ${setup}: ${bars.length} narrow pane bars show an agent`, JSON.stringify(bars));
     const named = (b) => b.avatar && (b.shown >= 48 || (b.hiddenName && b.tip.includes(b.name)));
     for (const b of bars) check(named(b) && b.folded, `${scheme} ${setup}: a ${b.width} px pane bar keeps the avatar and ${b.hiddenName ? 'the name as its tooltip' : `${b.shown} px of "${b.name}"`}, its views in the head card`, JSON.stringify(b));
-    for (const c of cards) check(!c.over && c.buttons.every(([, w]) => w >= 20), `${scheme} ${setup}: a ${c.width} px pane head keeps its buttons whole`, JSON.stringify(c));
+    for (const c of cards) check(!c.over && c.spill <= 0 && c.grip <= 0 && c.buttons.every(([, w]) => w >= 20), `${scheme} ${setup}: a ${c.width} px pane head keeps its buttons whole, inside their frame`, JSON.stringify(c));
     for (const h of heads) check(h.crumbs === 0 && h.folder >= 24, `${scheme} ${setup}: a ${h.width} px agent header shows its folder (${h.folder} px), not single letters`, JSON.stringify(h));
     const r = await page.evaluate(inspect, '.tab-strip [role=tab]');
     check(r.problems.length === 0, `${scheme} ${setup}: narrow tabs have no bar on one side`, r.problems.join('\n  '));
