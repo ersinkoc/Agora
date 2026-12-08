@@ -5,7 +5,7 @@ import type { PanelState } from '../../../layout/panels';
 import type { HostActions } from '../../../layout/builtinPanels';
 import type { PlaceProps, SettingsHost } from '../../place';
 import { settingsPlace } from './index';
-import { SETTINGS_GROUPS, SETTINGS_SECTIONS } from './sections';
+import { SETTINGS_GROUPS, SETTINGS_SECTIONS, firstSection } from './sections';
 
 beforeEach(() => setLanguage('en'));
 
@@ -55,8 +55,12 @@ describe('the Settings place', () => {
     expect(renderToStaticMarkup(<Main {...props('keyboard')} />)).toContain('href="#/device/keyboard"');
   });
 
-  it('names the chosen section in the breadcrumb, old anchors included', () => {
-    expect(settingsPlace.itemLabel?.(state, 'helper')).toBe('Helpers');
-    expect(settingsPlace.itemLabel?.(state, 'machines')).toBeUndefined();
+  it('names the section the main area shows in the breadcrumb, old anchors included, and the first when none was chosen (t-4268)', () => {
+    const crumb = (item: string | undefined) => settingsPlace.trail?.(props(item, host())).map((c) => c.label);
+    expect(crumb('helper')).toEqual(['Helpers']);
+    const first = SETTINGS_SECTIONS.find((s) => s.id === firstSection(host().reach));
+    expect(first).toBeDefined();
+    expect(crumb(undefined)).toEqual([t(first?.labelKey ?? '')]);
+    expect(crumb('machines')).toEqual(crumb(undefined));
   });
 });

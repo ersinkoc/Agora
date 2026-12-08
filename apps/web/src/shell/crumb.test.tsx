@@ -3,7 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { demoAgents, demoMachines } from '../fixtures';
+import { demoAgents, demoMachines, demoStartApproval } from '../fixtures';
 import { setLanguage } from '../i18n';
 import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
@@ -97,6 +97,31 @@ describe('the header breadcrumb', () => {
     expect(machinesPlace.itemLabel?.(state(), 'gone')).toBeUndefined();
     expect(usagePlace.itemLabel?.(state(), 'plan:group:claude:team-max')).toBe('team-max');
     expect(usagePlace.itemLabel?.(state(), 'project:shop-api')).toBe('shop-api');
+  });
+});
+
+// t-4268 (the t-4232 gap audit, item 11): the crumb goes past the place outside Agents, to what the main area shows.
+describe('the crumb past the place', () => {
+  const draw = (place: PlaceProps['nav']['place'], item: string | undefined, more: Partial<PanelState> = {}) => {
+    const p = props(place, item, undefined);
+    act(() => root.render(<Shell places={PLACES} props={{ ...p, state: { ...p.state, ...more } }} start={null} end={null} />));
+  };
+  it('names a chosen request by its ask, as its card does', () => {
+    draw('needs', 'demo/2', { approvals: [demoStartApproval] as unknown as PanelState['approvals'] });
+    expect(crumbs()).toEqual(['Needs you', 'claude · amber wants to start another agent']);
+  });
+  it('names the chosen project in Changes, and the projectless group by its words', () => {
+    const changed = demoAgents.filter((a) => a.projectId === 'demo-login').slice(0, 1);
+    draw('changes', 'demo-login', { changed });
+    expect(crumbs()).toEqual(['Changes', 'login-fix']);
+    draw('changes', '', { changed: [{ ...demoAgents[0]!, projectId: undefined, project: undefined }] });
+    expect(crumbs()).toEqual(['Changes', 'No project']);
+  });
+  it('names the Settings section the main area shows, also the first one when none was chosen', () => {
+    draw('settings', undefined);
+    expect(crumbs()).toHaveLength(2);
+    expect(crumbs()[0]).toBe('Settings');
+    expect(host.querySelector('.shell-crumb__part--here')?.textContent).toBe(host.querySelector('.shell-side [aria-current]')?.textContent);
   });
 });
 

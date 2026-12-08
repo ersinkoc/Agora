@@ -10,7 +10,7 @@ import { BoardColumns } from '../components/BoardView';
 import { Icon } from '../components/Icon';
 import { ListRow } from '../components/kit';
 import { needsAttention } from '../model';
-import { askKind } from '../components/ApprovalRequest';
+import { askKind, askTitle } from '../components/ApprovalRequest';
 import { useGroupBy } from '../net/fleetPrefs';
 import { agentKindOf } from '../net/fleet';
 import { FleetConsole } from '../components/FleetConsole';
@@ -270,6 +270,11 @@ function ChangesSecond({ state, nav }: PlaceProps) {
     </div>
   </>;
 }
+/** The crumb of a project chosen in Changes (t-4268): its name as the second area lists it, the projectless group by its words. */
+export function changesLabel(s: PanelState, id: string): string | undefined {
+  const a = s.changed.find((x) => (x.projectId ?? '') === id);
+  return a ? a.project || t('fleet-no-project') : undefined;
+}
 function ChangesMain(p: PlaceProps) {
   const changed = p.nav.item !== undefined ? p.state.changed.filter((a) => (a.projectId ?? '') === p.nav.item) : p.state.changed;
   return <DetailsMain {...p} state={{ ...p.state, changed }} tab="changes" />;
@@ -284,11 +289,11 @@ function OfficeMain({ host }: PlaceProps) {
 
 export const PLACES: readonly Place[] = [
   { id: 'home', icon: 'home', labelKey: 'home-title', Second: HomeSecond, Main: HomeMain },
-  { id: 'needs', icon: 'bell', labelKey: 'attention-title', count: needsCount, tone: 'needs', itemLabel: (s, id) => s.approvals.find((x) => x.id === id)?.agentName || undefined, Second: NeedsSecond, Main: NeedsMain },
+  { id: 'needs', icon: 'bell', labelKey: 'attention-title', count: needsCount, tone: 'needs', itemLabel: (s, id) => { const x = s.approvals.find((y) => y.id === id); return x ? askTitle(x) : undefined; }, Second: NeedsSecond, Main: NeedsMain },
   { id: 'agents', icon: 'agents', labelKey: 'shell-place-agents', count: running, trail: agentsTrail, leave: ({ host }) => host.project?.choose(''), Second: AgentsSecond, Main: AgentsMain },
   { id: 'board', icon: 'board', labelKey: 'shell-place-board', count: doing, itemLabel: (s, id) => id === ALL_BOARDS ? t('shell-all-projects') : namedBoards(s).find((b) => b.projectId === id)?.project, Second: BoardSecond, Main: BoardMain },
   { id: 'chat', icon: 'chat', labelKey: 'ide-tab-messages', count: unread, itemLabel: (s, id) => s.fleet.find((a) => a.id === id)?.name, Second: ChatSecond, Main: (p) => <DetailsMain {...p} tab="messages" /> },
-  { id: 'changes', icon: 'diff', labelKey: 'ide-tab-changes', count: (s) => s.changed.length, Second: ChangesSecond, Main: ChangesMain },
+  { id: 'changes', icon: 'diff', labelKey: 'ide-tab-changes', count: (s) => s.changed.length, itemLabel: changesLabel, Second: ChangesSecond, Main: ChangesMain },
   usagePlace,
   machinesPlace,
   { id: 'office', icon: 'office', labelKey: 'shell-place-office', Main: OfficeMain },

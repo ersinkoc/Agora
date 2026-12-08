@@ -71,7 +71,11 @@ needs-you colour for Needs you), and a tooltip with the place's name on hover an
 
 For Agents (the others follow the same parts):
 
-- The title row: **Agents** and **Start**.
+- The head row: **Start**, and the fold button at its end. The head has no title beside the labelled icon bar (the place's name is under
+  its icon and in the crumb); with icons only, the title names the place (t-4268, notes-199.md).
+  Shots: [Needs you, dark](screens/side-no-title-needs-1440-dark.png), [light](screens/side-no-title-needs-1440-light.png);
+  [Settings at 1280, dark](screens/side-no-title-settings-1280-dark.png), [light](screens/side-no-title-settings-1280-light.png);
+  [icons only](screens/side-icons-title-1440-dark.png).
 - One row: the filter field and a **project** text button (`All projects ▾`) that opens the shell's own menu: All projects (checked by
   default), then each project with a check and its agent count at the right, then **Open a project…**. It replaces the native select.
 - Group by as four short tabs, **Machine · Project · Agent · State**, with a 2 px accent underline on the chosen one; no word is ever cut.

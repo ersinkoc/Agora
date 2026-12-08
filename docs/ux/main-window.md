@@ -23,7 +23,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
 - **Second area** (288 px at first; dragged wider or narrower on its inner edge, from 220 px to 560 px and at most 45 % of the window,
   also with the arrow keys, Home and End there, a double-click going back to 288 px; the width is remembered in this browser): what the
   place lists. A button in its head, a click on the current place's icon or Ctrl+B folds it away; the icon bar stays, and a click
-  on the place brings it back. Home: projects and machines. Needs you: each request, oldest deadline
+  on the place brings it back. Its head has no title beside the labelled icon bar, which names the place under its icon (as does the
+  crumb); with icons only, the title names the place (t-4268, from the t-4232 gap audit; notes-199.md). Home: projects and machines. Needs you: each request, oldest deadline
   first, then
   agents that wait without one. Agents: Start; the filter and the project on one row (the project a button, **All projects ▾**, whose
   menu checks the chosen one and counts each project's agents, then Add a project); **Machine · Project · Agent · State** as tabs with
@@ -58,16 +59,17 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   the phone and the old frame still draw; under the shell an address of it, `#/device[/<section>]` or `#/settings`, opens this place on
   that section, and `machines` the Machines place). Notifications has no Card/Banner choice, since under the shell no card or banner opens.
 - **Top bar:** the mark (opens Home), where you are, the search and command field, the connection only when it is not live (with
-  Retry), and on the right what the old frame's title bar had (t-3974): **Preview** (while one exists), **Tools ▾** (Terminal,
-  Changes, Files and the other tools, beside the focused agent), **Layout ▾** (presets, Save, Save as, Rename, Delete, Import, Export,
-  Reset, Maximize or Restore), **Choose theme** (the palette), the map, Settings and Machines, then Lock. The map, Settings and
-  Machines open the Office, Settings and Machines places (the open one marked); Preview, Tools and Layout open the Agents place first,
-  where the panes are. The search stays centred; when the right side does not fit (measured, whatever it holds) it folds into one
-  **More ⋯** menu holding the same items, Lock and the connection staying outside it (docs/ux/shell-chrome.md).
+  Retry), and on the right **Tools ▾** (Terminal, Changes, Files and the other tools, beside the focused agent) and **Choose theme**
+  (the palette), as the maintainer asked (t-3974), then **More ⋯**, the right sidebar's switch and Lock. More is always there:
+  **Preview** (while one exists) and **Layout** (presets, Save, Save as, Rename, Delete, Import, Export, Reset, Maximize or Restore).
+  The Office, Settings and Machines are places of the icon bar, so the top bar does not repeat them (t-4268). Preview, Tools and
+  Layout open the Agents place first, where the panes are. The search stays centred; when the right side does not fit (measured,
+  whatever it holds) Tools and the theme fold into More, Lock and the connection staying outside it (docs/ux/shell-chrome.md).
   Where you are reads place › the second area's choice › item, each part but the last a link (t-3845): Agents › the project › the
   agent (the project is the chosen agent's own, else the project the list is narrowed to; it narrows the list again, and Agents alone
-  shows every project), Machines › the machine, Usage › the plan or the project, Board › the project, Team chat › the agent, Settings ›
-  the section. It takes the room beside the search before it cuts anything (the search narrows first, down to 15rem, and stays
+  shows every project), Needs you › the chosen request as its card names it ("claude · amber wants to change a file"), Machines › the
+  machine, Usage › the plan or the project, Board › the project, Team chat › the agent, Changes › the project, Settings › the section
+  the main area shows, also the first one when none was chosen (t-4268). It takes the room beside the search before it cuts anything (the search narrows first, down to 15rem, and stays
   centred); then the item is cut first, down to a few letters, then the middle parts, which keep a few letters too; the place's word is
   never cut, and a short name holds no empty room after it.
 - **Menus** (one component, `layout/Menu.tsx`; [shell-chrome.md](shell-chrome.md#the-one-menu), t-3977): a row may have an icon in a

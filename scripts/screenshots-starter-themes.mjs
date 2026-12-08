@@ -11,6 +11,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chooseFrame } from './e2e-frame.mjs';
 const dist = process.argv[2] ?? fileURLToPath(new URL('../apps/web/dist/', import.meta.url));
 const out = process.argv[3] ?? fileURLToPath(new URL('../docs/screenshots', import.meta.url));
 const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
@@ -27,6 +28,8 @@ const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbo
 const errors = [];
 async function open(scheme, setup) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
+  // The shots show the themes on the old frame's window (its Layout button, `.ide`); the window shell's own are in the visual baselines.
+  await chooseFrame(ctx, 'old');
   // The demo's "Needs you" card would cover the window: these shots are of the theme (This device > Needs you > Off).
   await ctx.addInitScript(() => { try { localStorage.setItem('agora.attention.mode', 'off'); } catch { /* dismissed below */ } });
   const page = await ctx.newPage();

@@ -55,10 +55,11 @@ export const settingsPlace: Place = {
   icon: 'settings',
   labelKey: 'settings-link',
   foot: true,
-  itemLabel: (_state, item) => {
-    const target = settingsTarget(item);
-    const def = target && 'section' in target ? SETTINGS_SECTIONS.find((s) => s.id === target.section) : undefined;
-    return def ? t(def.labelKey) : undefined;
+  // The crumb names the section the main area shows (t-4268, the t-4232 gap audit): the chosen one, also the first when none was chosen.
+  trail: ({ nav, host }) => {
+    const section = chosenSection(nav.item, host.settings?.reach ?? ALONE);
+    const def = SETTINGS_SECTIONS.find((s) => s.id === section);
+    return def ? [{ label: t(def.labelKey) }] : [];
   },
   Second: SettingsSecond,
   Main: SettingsMain,
