@@ -1,4 +1,4 @@
-# Roadmap (from 2026-11-21, updated 2026-11-27)
+# Roadmap (from 2026-11-21, updated 2026-12-08)
 
 The order the work is done in. One milestone at a time, top to bottom; inside a milestone, the tasks in their order unless a task waits
 on a gate. From 2026-11-26 work lands straight on `main` after local tests (fmt, clippy, the affected tests, the web checks, docs
@@ -25,6 +25,37 @@ it. What is left of M0 is decisions. The order from here: the community mileston
 Accepted work (M2, M3, M7), with real-machine proof (M1) alongside.
 The [architecture gap review](../reviews/2026-11-26-architecture-gap-review.md) is the source of M5 and M6; its gap numbers (G1 to G15)
 are cited in the tasks.
+
+Where things stand (2026-12-08): 0.3.61 is released (v0.3.61 = 70b20088d) and runs on all four machines.
+
+UI rounds 3 and 4: the window shell is brought to the t-3703 frames ([round 3's opening audit](../reviews/2026-12-08-ui-round3-gaps.md),
+[its close](../reviews/2026-12-08-ui-round3-close.md)).
+- Round 3:
+  - the Agents list (t-4238 3bd37fd4d);
+  - the pane head and tabs (t-4239 428c04879);
+  - Team chat's tags and To (t-4240 b415e34ab);
+  - Home without tiles (t-4241 96e40e890);
+  - the Office at 1280 px (t-4242 4ed8eb97e);
+  - the right sidebar without a repeated request, kept per place (t-4267 06abd050a);
+  - the top bar and the crumbs (t-4268 cdc88098e, 23625612e, 84460075e);
+  - the phone's bottom bar and Home (t-4269 85a365291);
+  - the Board on its columns (t-4270 55544de05);
+  - Needs you with the request whole (t-4271 70e65fea9).
+- Round 4:
+  - the Board's head and width (t-4357 b6b8f0c56);
+  - Home's grid of short cards (t-4358 e25403200);
+  - the pane's head card (t-4359 742042399);
+  - Team chat's rooms and room head (t-4360 470411bb4, 0f3788fa5);
+  - the phone's Board and Agents (t-4361 76b4640ee);
+  - the leftovers (t-4362 d06afccf9, acefbe8dd, 499075daf).
+
+Other work in 0.3.61:
+- ADR-0048 Amendment F:
+  - `agora desktop` opens the installed app (t-4246 245cb8e54);
+  - every release carries the desktop installers with `.sha256` and `.sig` (t-4247 ee28131d2, c4584d15d);
+  - `agora update` names the installer while the app is older (macOS 63a619da3, Linux 511b0779b).
+- A report about an agent before its start is held for that start in the hub and the window (t-4343 10815b295, 34fa7b98a).
+- WrongStack takes shared skills (M8.4, t-2398 8e608bcfc).
 
 ---
 
@@ -78,9 +109,12 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   started-with list in its pane, skills for Claude Code (a plugin folder per agent, shared from the window's form), and
   [ADR-0133](../adr/0133-shared-mcp-servers-can-restart-within-an-agent-run.md)'s restarts and URL bridge (its server stream and session end
   too, 2026-11-29), a held run's bindings taken back after a node restart (2026-11-29), and skills for opencode through
-  `OPENCODE_CONFIG_DIR` (2026-12-04); left: skills for other kinds (a real check per kind; Codex waits on ADR-0122 Amendment B, WrongStack
-  on its own flag; agy 1.5.20 has no per-launch skills route: `--settings` refuses every skill or plugin key, and plugins install into
-  `~/.gemini` only).
+  `OPENCODE_CONFIG_DIR` (2026-12-04), Codex through its own plugin cache (ADR-0122 Amendment B, t-2316, 92228969f), and WrongStack's
+  terminal kind through `--skills-dir` (t-2398, 8e608bcfc, 2026-12-08; probed on 1.8.3).
+  Left:
+  - WrongStack's structured kind (`wrongstack-acp`, an engine step: follow-ups);
+  - agy 1.5.20 has no per-launch skills route: `--settings` refuses every skill or plugin key, and plugins install into `~/.gemini`
+    only.
   Checked 2026-12-03 (t-829, gmktec/agent-17, no account used): Claude Code 2.1.334 validates the shared plugin folder (`claude plugin
   validate`), and Codex 0.172.0's app-server takes an extra skills root (`skills/extraRoots/set`, experimental API) that lists and removes
   a skill outside the project. That is a possible path for Codex, but only for an app-server run; a terminal Codex has none, so an
@@ -216,7 +250,9 @@ checkpoint and retention decision.
   - [x] the Windows socket rule (ADR-0083 Amendment A, accepted and built 2026-12-01): the confinement refuses pipes and sockets an agent
     was not given, and `sandbox.sockets` grants an AF_UNIX socket file
 - [ ] **M2.4 Team mode** (ADR-0049, P7-09): the remaining steps in `phase-7.md`, then a two-person run on the LAN (**human**)
-- [ ] **M2.5 Desktop app** (ADR-0048, P7-06): the remaining steps; signed and notarized builds wait on M4.2
+- [ ] **M2.5 Desktop app** (ADR-0048, P7-06): the remaining steps; signed and notarized builds wait on M4.2. Built for 0.3.61 (ADR-0048
+  Amendment F): `agora desktop` / `agora --ui desktop` opens the installed app with the machine's hub filled in (t-4246, 245cb8e54), and
+  every release publishes the NSIS, DMG, AppImage and `.deb` with `.sha256` and the release key's `.sig` (t-4247, ee28131d2).
   - [ ] the desktop stays the Tauri shell, held to native-app quality (ADR-0099 closed 2026-11-22): a terminal that feels native, the
     OS's conventions, performance gates, an embedded browser, and checks on real devices (the terminal fixes of #950 were measured in
     three browser engines in a lab, not on real devices)
@@ -297,9 +333,16 @@ checkpoint and retention decision.
   - [x] the signed hub record (**schema**), 2026-12-02: schema 79b2ae99d, hub e7b7d7fec, node 36b1fb35a and 274559f35, the owner's card
     in the web window 25f5cc661, and `agora hub record` on the hub machine.
   - [x] manual takeover with partition tests (`docs/design/hub-takeover.md`, a6d071aef..879125d95 and ea90af470, 2026-12-03)
-  - [ ] continuous replication with a drill (design: `docs/design/hub-replication.md`; Amendment B accepted, K7, ce366ce23; built
-    in t-947, the audit hash chain first)
-  - [ ] automatic takeover (3+ machines)
+  - [x] continuous replication with a drill (design: `docs/design/hub-replication.md`; Amendment B accepted, K7, ce366ce23; built
+    in t-947, the audit hash chain first; its last step 19936886e, 2026-12-04): a standby copy follows the hub, and
+    `agora hub takeover --from-standby` makes it the hub.
+  - [ ] automatic takeover (3+ machines).
+    - Done:
+      - ADR-0086 Amendment E is Accepted (1b3fde209), with [the plan](../reviews/2026-12-06-automatic-hub-takeover-plan.md);
+      - its pure rules are in agora-core (37e6b550b, 8b6e3cd18, 14abfb4f0);
+      - [its schema supplement](../reviews/2026-12-06-auto-takeover-schema-supplement.md) was accepted 2026-12-07 (t-3558).
+    - Left: the `.proto` step and what follows. Its gate is one real manual takeover and back on the real machines (**human**: the
+      owner's key and the machines' firewalls; [the checklist](../reviews/2026-12-07-live-takeover-checklist.md)).
 - [ ] **M3.10 Agent login and accounts**. [ADR-0134](../adr/0134-agent-accounts-are-configured-on-the-node.md)
   - [x] Show the default Claude Code subscription login per machine to the owner ([ADR-0149](../adr/0149-show-the-default-subscription-account-on-its-machine.md)).
   (Accepted) starts with node-local account management (built 2026-11-30: `agora node account`). Built since: a confined agent's own
