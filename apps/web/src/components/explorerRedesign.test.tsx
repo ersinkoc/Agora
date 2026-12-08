@@ -149,6 +149,7 @@ describe('pane tabs and bars', () => {
   const split = workspaceOf({ version: LAYOUT_VERSION, root: { type: 'split', direction: 'row', ratios: [0.5, 0.5], children: [tabs(['a1', 'a2']), { type: 'pane', id: 'p-solo', panel: 'agent', bind: { agent: 'laptop/a2' } }] } });
 
   // t-3977 (the pane strip): the agent's views are one segmented control that switches what the pane shows, the one shown pressed.
+  // t-4359: it is the pane's head card's, under the strip, its views named.
   it('switches a pane between the agent and its files and changes with one segmented control', () => {
     const tool = (id: string, label: string): PanelDef => ({ id, label, kind: 'tool', binds: 'agent', streams: false, render: ({ agent }) => <p data-tool-view={id}>{agent?.name}</p> });
     const withTools = panelRegistry<PanelDef>([
@@ -157,8 +158,9 @@ describe('pane tabs and bars', () => {
     ]);
     act(() => root.render(<Harness ws={split} registry={withTools} />));
     const solo = () => [...host.querySelectorAll<HTMLElement>('.pane-bar')].find((b) => !b.querySelector('[role=tablist]')) as HTMLElement;
-    const views = () => [...solo().querySelectorAll<HTMLElement>('[data-pane-views] button')];
-    expect(views().map((b) => [b.dataset.paneView, b.getAttribute('aria-pressed'), b.getAttribute('aria-label')])).toEqual([
+    const views = () => [...host.querySelectorAll<HTMLElement>('[data-pane="p-solo"] [data-pane-head] [data-pane-views] button')];
+    expect(solo().querySelector('[data-pane-views]')).toBeNull();
+    expect(views().map((b) => [b.dataset.paneView, b.getAttribute('aria-pressed'), b.textContent])).toEqual([
       ['agent', 'true', 'Terminal'], ['files', 'false', 'Files'], ['changes', 'false', 'Changes'],
     ]);
     act(() => views()[1]?.click());
@@ -303,7 +305,8 @@ describe('no bar on one side (the stylesheet and the components)', () => {
 
   it('folds a narrow pane by its own width and keeps the avatar when the name goes', () => {
     expect(css).toMatch(/\.pane-bar \{ container: pane-bar \/ inline-size; \}/);
-    expect(css).toMatch(/@container pane-bar \(max-width: 26rem\) \{ \.pane-bar \[data-pane-views\] \{ display: none; \} \}/);
+    // t-4359: the views are the head card's; a narrow head keeps their icons, the words squeezed (still the buttons' names).
+    expect(css).toMatch(/@container pane-head \(max-width: 28rem\) \{\s*\.pane-head__word \{ max-width: 0; overflow: hidden; \}/);
     expect(css).toMatch(/@container tab-strip \(max-width: 11rem\) \{[^}]*\{ min-width: auto; \}\s*\.ide-tab \[data-pane-name\] \{ @apply sr-only; \}/);
     expect(css).not.toMatch(/\[data-pane-name\] \{ display: none/); // hidden from sight only: it stays the tab's accessible name
   });

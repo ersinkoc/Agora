@@ -687,12 +687,24 @@
 /* The size container of a tab strip is its whole row, "more" button included (t-2276): measured on the strip alone, the button's coming
    and going moved the strip across 11rem, the tabs' floors below flipped with it and the strip measured itself forever (a blank window). */
 .tab-row { container: tab-strip / inline-size; }
-/* t-3977 (the pane strip): the views are one segmented control (docs/ux/shell-chrome.md); a narrow pane folds them into ⋯ ("Show") first
-   and keeps its name. */
-.pane-views { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--radius-s); background: var(--surface-0); border: var(--line-width, 1px) solid var(--border); }
-.pane-views .ide-iconbtn { width: 1.625rem; height: 1.5rem; min-height: 0; }
-.pane-views .ide-iconbtn[aria-pressed='true'] { background: var(--tint-accent); color: var(--accent); }
-@container pane-bar (max-width: 26rem) { .pane-bar [data-pane-views] { display: none; } }
+/* t-4359 (R4-3): the head card of a pane that shows an agent, under the strip (docs/ux/shell-chrome.md): its views as one segmented
+   control of named buttons, then Restart and Stop as quiet buttons at its end. On the agent's own view the info line follows on the same
+   surface, so the two read as one card; on its files or changes the head closes with a line. A narrow pane keeps the icons: the words
+   are squeezed, not removed, so they stay the buttons' names (each also has its tooltip). */
+.pane-head { container: pane-head / inline-size; display: flex; flex: none; align-items: center; gap: var(--space-2); min-width: 0; height: 2.25rem;
+  padding: 0 var(--space-2); background: var(--surface-1); }
+.pane-head:not([data-view='agent']) { border-bottom: var(--line-width, 1px) solid var(--border); }
+.pane-views { display: inline-flex; min-width: 0; gap: 2px; padding: 2px; border-radius: var(--radius-s); background: var(--surface-0); border: var(--line-width, 1px) solid var(--border); }
+.pane-head__btn { display: inline-flex; flex: none; align-items: center; gap: var(--space-1); height: 1.5rem; padding: 0 var(--space-2); border-radius: var(--radius-xs);
+  font-size: var(--text-caption); color: var(--text-muted); white-space: nowrap; transition: color 150ms, background-color 150ms; }
+.pane-head__btn:hover { color: var(--text); background: var(--surface-2); }
+.pane-head__btn[aria-pressed='true'] { background: var(--tint-accent); color: var(--accent); font-weight: 600; }
+.pane-head__btn--stop, .pane-head__btn--stop:hover { color: var(--danger); }
+.pane-head__btn--stop:hover { background: var(--tint-danger); }
+@container pane-head (max-width: 28rem) {
+  .pane-head__word { max-width: 0; overflow: hidden; }
+  .pane-head__btn { gap: 0; padding: 0 var(--space-1); }
+}
 @container pane-bar (max-width: 13rem) { .pane-bar [data-pane-name] { @apply sr-only; } }
 /* A narrow plugin pane keeps its "Plugin" marker whole (ADR-0114 decision 4): its own space comes first, the name and the pane's buttons
    give way, then the word "development" (still in the marker's tooltip), and in the narrowest pane the marker's icon. "development"

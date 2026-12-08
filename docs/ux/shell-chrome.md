@@ -154,11 +154,18 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
 - **A tab**: the agent's mark (18 px), the name, a state dot, and a close button (shown on the chosen tab and on hover, `Ctrl W`). It is
   120–200 px wide and cuts only the end of the name; the chosen tab sits on `surface-0` with a 1 px border, a hovered one on `surface-2`.
 - When the tabs don't fit, a **+N ▾** text button lists the hidden ones (the one menu).
-- **Tools**, at the right: the four views (Terminal, Conversation, Files, Changes) as one segmented group of icon buttons, Restart,
-  then **⋯** with the rest: History; Split right, Split down, Maximize, Take out of the tabs; Copy agent name, Mute this agent's
+- **Tools**, at the right: **⋯** with the rest (the views, Restart and Stop are the head card's, below): History; Split right, Split down, Maximize, Take out of the tabs; Copy agent name, Mute this agent's
   sounds; Reopen closed tab (`Ctrl Shift T`), Close pane (`Ctrl W`; not in the danger colour, since its agent keeps running). Every
   icon button has its name as a tooltip.
-- **Restart…** is in the ⋯, just above Close agent (agent-191, t-4126; agent-85). It asks first, in Close agent's confirm: "Restart
+- **The head card** (t-4359, R4-3, the round 3 close audit's gap 3; agent-85): under the strip, a pane that shows an agent has one head,
+  36 px, in each of its views. It holds the views as one segmented control of named buttons (Terminal or Conversation, Files,
+  Changes), then **Restart** and **Stop** as quiet buttons at its end (Stop in the danger colour). They have the same guards as ⋯'s
+  Restart… and Close agent… rows, which stay, and open the same confirm. The head belongs to the pane, not to the agent view, so it
+  stays while the pane shows the agent's files or changes, and Stop asks there too. On the agent's own view the info row follows on
+  the same surface, so the two read as one card; on its files or changes the head ends with a line. Someone who may not close the
+  agent gets the views only. A head narrower than 28rem keeps the icons: the words are squeezed out of sight but stay the buttons'
+  names, and each has its tooltip.
+- **Restart…** is also in the ⋯, just above Close agent (agent-191, t-4126; agent-85). It asks first, in Close agent's confirm: "Restart
   <name>?". The confirm says the agent stops, then the Start window opens with its machine, folder, kind, account, launch settings and
   conversation chosen. A new agent starts only when the person presses Start there, and cancelling leaves it stopped. A turn under way
   gets Close agent's warning.
@@ -170,7 +177,7 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   - A Shell with an agent inside it starts again as the Shell.
   - Nothing here is a new command: the stop is `AgentStop`, and the start is the person's own signed `AgentLaunch`.
   - `scripts/e2e-restart-agent.mjs` covers an agent in the project folder and one in an isolated working copy.
-- **The views switch what this pane shows**: the four buttons are one segmented control (`aria-pressed` on the one shown). Seeing a
+- **The views switch what this pane shows**: the head's view buttons are one segmented control (`aria-pressed` on the one shown). Seeing a
   view beside the pane is Split right or Split down, which open the same agent in a new pane.
 - **What today's agent row holds goes here** (it is the second toolbar the strip replaces):
   - the machine › folder › branch crumbs and the chips (model, runs inside, no-ask…) stay visible in one slim info row under the strip:
@@ -182,7 +189,7 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
     shrinking before "#N" (t-4239);
   - the typing-grant chip stays in the strip, right after the tabs and before the tools: a security fact is never hidden in ⋯;
   - A−/A+ and the terminal settings go into ⋯ under a "Terminal" heading, shown in the Terminal view only;
-  - Close agent… is the last row of ⋯, in the danger colour.
+  - Close agent… is the last row of ⋯, in the danger colour, and Stop in the head card.
 - The ⋯ rows use the key registry's commands where they exist, so their keys show: `layout.move-out` (Take out of the tabs),
   `agent.mute-sounds`, `layout.reopen` (`Ctrl Shift T`), `layout.split-right`, `layout.split-down`, `layout.maximize`,
   `layout.close-pane`. Copy agent name is the only new action.

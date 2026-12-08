@@ -16,7 +16,7 @@ import { hasClosed, takeClosed } from './closed';
 import { soundPrefs } from '../net/sounds';
 import { closeAsk } from '../net/closeAgent';
 import { restartPlan } from '../net/restartAgent';
-import { RestartAgentContext } from '../components/CloseAgent';
+import { CloseAgentContext, CloseConfirm, RestartAgentContext } from '../components/CloseAgent';
 import { lastReplyAsk } from '../net/lastReply';
 import { useSoundPrefs } from '../components/SoundSettings';
 import { canPlaySounds } from '../components/chime';
@@ -247,17 +247,38 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
       ...(has('changes') ? [{ panel: 'changes', label: t('ide-tab-changes'), icon: 'diff' as const }] : []),
     ];
   };
-  // The pane's tools: its views, then ⋯ with the rest (split, maximize and the others leave the bar for it); a maximized pane keeps
-  // its way back in the bar.
-  const barTools = (p: Pane, f: Frame) => {
-    const views = viewsOf(p);
+  // t-4359 (R4-3, the round 3 close audit's gap 3): the head card of a pane that shows an agent, under the strip in each of its views: the
+  // views as named buttons, then Restart and Stop, with the same guards and the same confirm as ⋯'s rows (which stay). It is the pane's,
+  // not the agent view's, so it stays while the pane shows the agent's files or changes, and Stop asks there too (the confirm is drawn
+  // once, by whichever pane asks first). A narrow pane keeps the icons; the words stay their names (app.css `.pane-head`).
+  const paneHead = (p: Pane) => {
+    const a = agentFor(p);
     const bound = bindOf(p);
+    const views = viewsOf(p);
+    if (!a || !bound || !views.length) return null;
+    const canRestart = !!(closeAgent && restart && restartPlan(a));
+    const canStop = !!closeAgent && !a.closed;
+    if (views.length < 2 && !canRestart && !canStop) return null;
+    return (
+      <div className="pane-head" data-pane-head="" data-view={p.panel}>
+        {views.length > 1 && <span role="group" aria-label={t('pane-views')} className="pane-views" data-pane-views="">
+          {views.map((v) => <button key={v.panel} type="button" className="pane-head__btn" data-pane-view={v.panel} aria-pressed={p.panel === v.panel} title={v.label}
+            onClick={() => dispatch({ type: 'bind', pane: p.id, panel: v.panel, bind: { agent: bound } })}><Icon name={v.icon} className="size-3.5 flex-none" /><span className="pane-head__word">{v.label}</span></button>)}
+        </span>}
+        <span className="flex-1" />
+        {canRestart && <button type="button" className="pane-head__btn" data-pane-restart="" title={t('agent-restart')} onClick={() => closeAsk.ask(a.id, 'pane', true)}>
+          <Icon name="play" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-restart')}</span></button>}
+        {canStop && <button type="button" className="pane-head__btn pane-head__btn--stop" data-pane-stop="" title={t('close-agent')} onClick={() => closeAsk.ask(a.id, 'pane')}>
+          <Icon name="single" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-stop')}</span></button>}
+        {closeAgent && <CloseAgentContext.Provider value={closeAgent}><CloseConfirm agent={a} where="pane" /></CloseAgentContext.Provider>}
+      </div>
+    );
+  };
+  // The pane's tools in the strip: ⋯ with the rest (split, maximize and the others), and a maximized pane's way back. Its views, Restart
+  // and Stop are the head card's (t-4359).
+  const barTools = (p: Pane, f: Frame) => {
     return (
       <div className="flex flex-none items-center gap-0.5 px-1">
-        {views.length > 1 && bound && <span role="group" aria-label={t('pane-views')} className="pane-views" data-pane-views="">
-          {views.map((v) => <button key={v.panel} type="button" className="ide-iconbtn" data-pane-view={v.panel} aria-pressed={p.panel === v.panel} aria-label={v.label} title={v.label}
-            onClick={() => dispatch({ type: 'bind', pane: p.id, panel: v.panel, bind: { agent: bound } })}><Icon name={v.icon} /></button>)}
-        </span>}
         {ws.zoom && <button type="button" className="ide-iconbtn" aria-pressed onClick={() => dispatch({ type: 'restore' })} aria-label={t('layout-restore')} title={t('layout-restore')}><Icon name="restore" /></button>}
         <Menu label={t('layout-pane-menu', { name: label(p) })} items={() => paneItems(p, f)}><Icon name="more" /></Menu>
       </div>
@@ -529,6 +550,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
       <div key={p.id} id={`pane-${p.id}`} tabIndex={-1} style={bodyBox(f.rect)} className="flex min-h-0 min-w-0 flex-col bg-surface-0 outline-none"
         {...(f.tabs ? { role: 'tabpanel', 'aria-labelledby': `tab-${p.id}` } : { role: 'region', 'aria-label': t('layout-pane', { name }) })}
         data-pane={p.id} data-agent={a?.id} onPointerDownCapture={() => dispatch({ type: 'focus', pane: p.id })} onFocusCapture={() => dispatch({ type: 'focus', pane: p.id })}>
+        {paneHead(p)}
         {content(p)}
       </div>
     );

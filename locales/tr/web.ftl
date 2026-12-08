@@ -1480,6 +1480,9 @@ menu-why-no-other-tab = Burada başka sekme yok
 menu-why-none-after = Bundan sonra sekme yok
 menu-why-nothing-closed = Henüz kapatılan yok
 pane-views = Görünümler
+# t-4359: the pane's head card. Restart opens the same confirm as ⋯'s "Restart…", Stop the one of "Close agent".
+pane-restart = Yeniden başlat
+pane-stop = Durdur
 menu-why-no-history = Bu ajanın klasöründe gösterilecek geçmiş yok
 menu-why-one-tab = Burada tek sekme var
 menu-why-no-focus = Önce bir bölmeye tıklayın: hiçbirinde odak yok

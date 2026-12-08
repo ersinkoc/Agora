@@ -87,15 +87,18 @@ function identity() {
     out.push({
       width: Math.round(box.width), avatar: visible(avatar, strip ? strip.getBoundingClientRect() : box), name: label.textContent,
       shown: hidden(label) ? 0 : nameWidth, hiddenName: hidden(label), tip,
-      // t-3977 (the pane strip): the views are what a narrow pane folds into ⋯ (split and maximize are always there).
-      folded: [...bar.querySelectorAll('[data-pane-views]')].every((b) => getComputedStyle(b).display === 'none'),
+      // t-4359: the views left the strip for the pane's head card (split and maximize are always in ⋯).
+      folded: !bar.querySelector('[data-pane-views]'),
     });
   }
   const heads = [...document.querySelectorAll('.agent-body')].map((b) => {
     const folder = b.querySelector('[data-crumb="machine"] ~ span.truncate, [data-crumb="machine"] + svg + span');
     return { width: Math.round(b.getBoundingClientRect().width), crumbs: [...b.querySelectorAll('[data-crumb]')].filter((c) => getComputedStyle(c).display !== 'none').length, folder: Math.round(folder?.getBoundingClientRect().width ?? 0) };
   });
-  return { bars: out, heads };
+  // t-4359: a narrow pane's head card keeps its buttons whole (the words squeezed out of sight, still their names), never cut or over.
+  const cards = [...document.querySelectorAll('[data-pane-head]')].map((h) => ({ width: Math.round(h.getBoundingClientRect().width),
+    over: h.scrollWidth > h.clientWidth + 1, buttons: [...h.querySelectorAll('button')].map((b) => [b.textContent, Math.round(b.getBoundingClientRect().width)]) }));
+  return { bars: out, heads, cards };
 }
 
 const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
@@ -183,10 +186,11 @@ for (const scheme of ['dark', 'light']) {
     await page.getByRole('button', { name: solo }).last().click();
     await page.waitForTimeout(400);
     if (shots && setup === 'A') await page.screenshot({ path: join(shots, `explorer-redesign-narrow-${scheme}.png`), animations: 'disabled' });
-    const { bars, heads } = await page.evaluate(identity);
+    const { bars, heads, cards } = await page.evaluate(identity);
     check(bars.length >= 2, `${scheme} ${setup}: ${bars.length} narrow pane bars show an agent`, JSON.stringify(bars));
     const named = (b) => b.avatar && (b.shown >= 48 || (b.hiddenName && b.tip.includes(b.name)));
-    for (const b of bars) check(named(b) && b.folded, `${scheme} ${setup}: a ${b.width} px pane bar keeps the avatar and ${b.hiddenName ? 'the name as its tooltip' : `${b.shown} px of "${b.name}"`}, its views folded into ⋯`, JSON.stringify(b));
+    for (const b of bars) check(named(b) && b.folded, `${scheme} ${setup}: a ${b.width} px pane bar keeps the avatar and ${b.hiddenName ? 'the name as its tooltip' : `${b.shown} px of "${b.name}"`}, its views in the head card`, JSON.stringify(b));
+    for (const c of cards) check(!c.over && c.buttons.every(([, w]) => w >= 20), `${scheme} ${setup}: a ${c.width} px pane head keeps its buttons whole`, JSON.stringify(c));
     for (const h of heads) check(h.crumbs === 0 && h.folder >= 24, `${scheme} ${setup}: a ${h.width} px agent header shows its folder (${h.folder} px), not single letters`, JSON.stringify(h));
     const r = await page.evaluate(inspect, '.tab-strip [role=tab]');
     check(r.problems.length === 0, `${scheme} ${setup}: narrow tabs have no bar on one side`, r.problems.join('\n  '));

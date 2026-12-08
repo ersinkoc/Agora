@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+// t-4359 (R4-3, the round 3 close audit's gap 3): an agent pane's head is one card. Its views are named buttons (Terminal or Conversation,
+// Files, Changes) and Restart and Stop are buttons at its end, not only rows of ⋯. The head is the pane's, not the agent view's, so it
+// stays while the pane shows the agent's files or changes, and Stop asks there too.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage, t } from '../i18n';
+import type { AgentTileModel } from '../model';
+import type { AnswerGuard } from '../components/useAnswerGuard';
+import { RestartAgentContext } from '../components/CloseAgent';
+import { closeAsk } from '../net/closeAgent';
+import type { TerminalSource } from '../terminal/source';
+import { BUILTIN_REGISTRY, type HostActions } from './builtinPanels';
+import { workspaceOf, type Action } from './engine';
+import type { PanelState } from './panels';
+import { LAYOUT_VERSION } from './tree';
+import { Workspace } from './Workspace';
+
+vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); localStorage.clear(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => { closeAsk.cancel(); root.unmount(); }); document.body.replaceChildren(); localStorage.clear(); vi.restoreAllMocks(); });
+
+const a: AgentTileModel = {
+  id: 'laptop/agent-3', name: 'claude · sky', kind: 'claude', hostKind: 'claude', accent: 'var(--agent-sky)', state: 'working', machine: 'Laptop', machineId: 'laptop',
+  workspace: '/w/webshop', project: 'webshop', projectId: 'id:webshop', preview: '', terminal: true, worktree: { path: '/w/webshop' },
+} as AgentTileModel;
+const noop = () => {};
+const state: PanelState = Object.freeze({ fleet: [a], machines: [], approvals: [], attention: [], changed: [], messages: [], boards: [], projects: [], now: 0, link: 'live' as const });
+const actions = (close: boolean) => Object.freeze({ openAgent: noop, openFromHome: noop, openTool: noop, review: noop, history: noop, browse: noop, showNeeds: noop, showChanges: noop,
+  dismiss: noop, answers: {} as AnswerGuard, chat: {}, ...(close ? { closeAgent: async () => undefined } : {}), loadDiff: async () => undefined }) as unknown as HostActions;
+const terminalFor = (): TerminalSource => ({ connect: () => ({ sendInput() {}, resize() {}, close() {} }) });
+const restart = { plan: async () => undefined, open: noop };
+const draw = (panel: string, close = true) => {
+  const ws = workspaceOf({ version: LAYOUT_VERSION, root: { type: 'pane', id: 'p1', panel, bind: { agent: a.id } } });
+  act(() => root.render(<RestartAgentContext.Provider value={restart}><div style={{ position: 'relative', width: 1000, height: 700 }}>
+    <Workspace ws={ws} dispatch={(_x: Action) => {}} fleet={[a]} bindings={{ attention: new Map() }} narrow={false} panels={BUILTIN_REGISTRY} state={state}
+      sources={{ loadDiff: async () => undefined, filesOf: () => undefined } as never} actions={actions(close)} terminalFor={terminalFor} welcome={<p />} />
+  </div></RestartAgentContext.Provider>));
+};
+const head = () => host.querySelector<HTMLElement>('[data-pane="p1"] [data-pane-head]');
+const views = () => [...(head()?.querySelectorAll<HTMLButtonElement>('[data-pane-view]') ?? [])];
+
+describe('an agent pane\'s head card (t-4359)', () => {
+  it('names its views and has Restart and Stop as buttons', () => {
+    draw('agent');
+    expect(head()).not.toBeNull();
+    expect(views().map((v) => v.textContent?.trim())).toEqual([t('focus-terminal'), t('console-files'), t('ide-tab-changes')]);
+    expect(views()[0]?.getAttribute('aria-pressed')).toBe('true');
+    expect(head()?.querySelector('[data-pane-restart]')?.textContent?.trim()).toBe(t('pane-restart'));
+    expect(head()?.querySelector('[data-pane-stop]')?.textContent?.trim()).toBe(t('pane-stop'));
+    // The views are the head's now, not the strip's.
+    expect(host.querySelector('.pane-bar [data-pane-views]')).toBeNull();
+  });
+
+  it('stays while the pane shows the agent\'s files, and Stop asks there', () => {
+    draw('files');
+    expect(views().find((v) => v.getAttribute('aria-pressed') === 'true')?.dataset.paneView).toBe('files');
+    act(() => { head()?.querySelector<HTMLButtonElement>('[data-pane-stop]')?.click(); });
+    expect(document.querySelector('[data-close-confirm]')?.textContent).toContain(t('close-title', { name: 'claude · sky' }));
+  });
+
+  it('offers neither Restart nor Stop to someone who may not close the agent', () => {
+    draw('agent', false);
+    expect(head()).not.toBeNull();
+    expect(head()?.querySelector('[data-pane-restart], [data-pane-stop]')).toBeNull();
+  });
+});
