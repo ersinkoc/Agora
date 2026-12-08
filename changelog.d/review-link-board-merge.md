@@ -1,1 +1,2 @@
-- Merging stored task boards keeps review links and their history when the reviewed card has already been purged (ADR-0155).
+- When a task board kept on two machines is merged, a review's link to the card it reviewed, and that history, are kept even when the
+  card itself is already gone (ADR-0155, t-4544).
