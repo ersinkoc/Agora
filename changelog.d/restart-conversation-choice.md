@@ -1,1 +1,0 @@
-- Restart keeps the conversation you choose, rather than switching back to the stopped agent’s conversation when it becomes available (t-4126).

@@ -1,1 +1,0 @@
-- When a machine restarts, the open window shows the correct end time for agents that stop at the restart (ADR-0055).

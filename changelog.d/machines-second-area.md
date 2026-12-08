@@ -1,1 +1,0 @@
-- The window: Machines has a second area like the other places, All machines and then each machine with its state; a row shows that machine alone (t-4271).

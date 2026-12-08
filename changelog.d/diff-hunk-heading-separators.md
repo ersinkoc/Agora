@@ -1,1 +1,0 @@
-- Changes and Conversation keep changed lines and line numbers when a Git diff heading contains a Unicode line or paragraph separator (t-583).

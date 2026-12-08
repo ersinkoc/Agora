@@ -1,1 +1,0 @@
-- The window: the agent list beside the panes keeps room for a scrollbar only while it scrolls, so its rows get that width back and a helper's name is no longer cut short (t-4097).

@@ -1,1 +1,0 @@
-- Changes no longer reports a missing final newline as an LF/CRLF conversion, and shows a lone final carriage return instead of hiding it (ADR-0071).

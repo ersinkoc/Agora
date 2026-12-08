@@ -1,1 +1,0 @@
-- The window: the second area no longer repeats the place's name as its title beside the labelled icon bar (with icons only, it still names the place), and the crumb goes past the place in Needs you (the request as its card says it), Changes (the project) and Settings (the section shown, also the first one) (t-4268).

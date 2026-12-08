@@ -1,1 +1,0 @@
-- On a phone, Board shows a project's tasks: pick the project, and the columns are tabs with their counts. Agents is the window's agent list, with its filter, its four groupings and short rows. Search is in the top bar (t-4361).

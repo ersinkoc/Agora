@@ -1,1 +1,0 @@
-- Find in the Files viewer moves from the highlighted match after switching to a file with fewer matches.

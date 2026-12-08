@@ -1,1 +1,0 @@
-- Escape cancels a pending two-key shortcut even when it also closes a menu (ADR-0068).

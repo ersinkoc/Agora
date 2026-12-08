@@ -1,1 +1,0 @@
-- Files and File Manager now show a literal carriage return at the end of a file without marking ordinary Windows line endings (t-583).

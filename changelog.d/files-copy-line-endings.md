@@ -1,1 +1,0 @@
-- Copy in the Files viewer keeps the file’s line endings and no longer adds a newline to files without one (t-583).

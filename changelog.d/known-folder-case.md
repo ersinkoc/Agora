@@ -1,1 +1,0 @@
-- Start an agent and Add a project now list distinct known folders even when their names differ only by case on Linux or a case-sensitive Mac (ADR-0052).

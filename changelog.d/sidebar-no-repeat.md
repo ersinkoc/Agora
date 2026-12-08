@@ -1,1 +1,0 @@
-- The right sidebar's Needs you tab no longer repeats the request the main area already shows: Home's first request, or the one chosen in Needs you. It lists the others, or says "Nothing else waits" (t-4267). Whether the sidebar is open is now remembered per place, so Board and the Office stay folded once you fold them there. It is still open by default.

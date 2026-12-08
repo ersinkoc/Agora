@@ -1,1 +1,0 @@
-- Files and File Manager keep syntax colours when a file ends with blank lines (t-583).

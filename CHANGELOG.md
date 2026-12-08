@@ -6,6 +6,87 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.61
+
+- Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.60 keeps working with it.
+- The hub's database stays at store version 27, as in 0.3.60, so a hub can go back to 0.3.60 without a restore.
+- From this release the desktop app's installers come with each release (AppImage and .deb, .dmg, Windows setup), each with its
+  .sha256 and .sig. The app updates separately: `agora update` ends with the link to the matching installer.
+- `agora desktop` (and `agora --ui desktop`) opens the installed desktop app with this machine's hub already filled in, and prints
+  the hub's fingerprint to check before you press Connect; without the app it says where to get it and opens the hub in the browser.
+  `agora doctor` says whether the desktop app is found.
+- An agent pane opens with one head card: its views are named buttons (Terminal or Conversation, Files, Changes), and Restart and Stop are
+  buttons at its end. They stay while the pane shows the agent's files or changes, and a narrow pane keeps their icons (t-4359).
+- The window: Team chat's second area lists a room per project, with how many of its messages the agents have not read, then the
+  conversations two agents had with each other; a row shows its messages, and the place sees every message the window holds, not only
+  the 5 newest (t-4360).
+- The Board's side panel is its frame: Add task sits in its head, each project row says how many tasks it has and how many are being done, and Show holds the order and grouping beside the filters, so the board's own bar keeps only the search. The project's title shows its task count, and a card shows its whole title instead of two lines (t-4357).
+- On a phone, Board shows a project's tasks: pick the project, and the columns are tabs with their counts. Agents is the window's agent list, with its filter, its four groupings and short rows. Search is in the top bar (t-4361).
+- The Agents list shows the projects whose agents run above those whose agents all stopped, and "agents on 2 machines have
+  changes" is a small mark in the project's head with its words in the tooltip, not three lines under it (t-4362).
+- The Office's "Just now" rows never cut an agent's colour word ("· amber") in a message's route: the kind before it gives way, and
+  where the two names still do not fit, "→ receiver" takes a second line (t-4362).
+- Home in the window now opens with "Home" and how many agents work on how many machines and need you. Your agents are one grid of short cards: each shows the agent, its state, what it is doing, and its machine and project (t-4358). The request card offers Review beside Deny and Allow.
+- When the top bar is very tight (the Windows app at 150 % zoom and 1280 px, offline), the connection shows as a dot and Lock as its icon,
+  so nothing lies over the search; their words stay as tooltips (t-4268).
+- The window: Machines has a second area like the other places, All machines and then each machine with its state; a row shows that machine alone (t-4271).
+- The window: Needs you opens on the request that expires first and draws the chosen one whole in its main area (the agent's full request open, how long it waited, Deny, Allow always where offered, Allow; a start or a switch as Review shows it), with the same answer rules as every request card (t-4271).
+- The 3D Office's tags keep a clear gap between each other, so a tag stacked under another (an offline machine's has no border) no
+  longer reads as lying under it.
+- WrongStack agents get the skills you share with agents, through WrongStack's `--skills-dir` (1.8.3 and later; t-2398). Your own WrongStack skills, including `WRONGSTACK_SKILLS_DIRS`, stay in use beside them. WrongStack's structured kind does not get them yet.
+- An agent pane's head is one line: its state first, then where it works and each fact once (files changed, how long it ran, tokens,
+  who started it). The address is copied from the pane's ⋯. A tab never cuts the agent's name to a one-letter stub (t-4239).
+- The right sidebar's Needs you tab no longer repeats the request the main area already shows: Home's first request, or the one chosen in Needs you. It lists the others, or says "Nothing else waits" (t-4267). Whether the sidebar is open is now remembered per place, so Board and the Office stay folded once you fold them there. It is still open by default.
+- The window's Board keeps its agent, machine, role, label and priority filters in a **Show** group beside the projects, folded at
+  first; the bar above the columns keeps the search, the order and the grouping.
+- The window's Board lists the shown project's Team and Workspaces under the projects, as the project dialog's tabs did; each opens
+  in the main area, and the project's own row goes back to its columns.
+- The window: the second area no longer repeats the place's name as its title beside the labelled icon bar (with icons only, it still names the place), and the crumb goes past the place in Needs you (the request as its card says it), Changes (the project) and Settings (the section shown, also the first one) (t-4268).
+- On a phone, the bottom bar is now Home, Needs you (with its count), Agents, Board and More (t-4269). More holds Search, Start, Machines with how many are online, Settings, Team chat, Usage, Preview, the 3D Office and Lock. Home starts with the first request, once, as a card with a wide Allow and how many more wait in Needs you. Then come your agents, and a low disk is one quiet line under them. The count tiles and the request bar that repeated the card are gone from the lists; an agent's own screen keeps its request bar.
+- The Board's columns follow the board's own width instead of the window's: with the right sidebar open at 1280 px they stand two by
+  two, so no card's chip or column count is cut.
+- The file browser marks a file or folder another agent of the project holds (a mesh lease) with a lock; its tooltip says which
+  agent holds it and until when. A lease on a folder marks what is below it too.
+- The window's Board opens on a project's columns (the one opened there last, else the first) instead of a list the side already
+  shows; All projects is the side's last row.
+- The window: the top bar no longer repeats the icon bar's Office (the map), Settings and Machines; Preview and Layout are in its ⋯ menu, which is always there, so the bar keeps the search, the connection, Tools, the theme, the right sidebar's switch and Lock (t-4268).
+- Home in the window shows the first request, with Allow, and how many more wait in Needs you, then your agents by project (t-4241). It drops the five count tiles, which repeated the status bar, and the Group by control, which belongs to the Agents list. When agents ended with an error, one line says how many and shows only them. A low disk is one quiet line under the agents instead of a card above the request.
+- `agora update` on a machine with the Agora desktop app ends with the link to the same release's desktop installer (AppImage or
+  `.deb`, `.dmg`, or the Windows setup), since the app updates separately; it installs nothing itself. The install guide lists the
+  desktop installers each release carries and how to check their checksum and signature.
+- The 3D Office keeps its text in its boxes at every width: a building's project chips go to a second line instead of over its
+  counts, and a "Just now" message row shortens its names instead of drawing them over the arrow.
+- The window: Team chat's tags and recipients are no longer cut in the narrow right sidebar (a tag, the recipient or the time moves to a line of its own, and "via Laptop" replaces "reported by Laptop"), and the composer's **To** is the window's own menu, grouped by project, instead of the browser's list (t-4240).
+- The Agents list reads plainly (t-4238). A project's name keeps at least 12 characters: where its counts don't fit beside it, they fold into one count, and the tooltip says them in words. The head's + and ⋯ no longer take room while hidden. In the window shell, an agent that needs you is listed once, first in its project with its request, instead of again in a group above. An agent's second line says one thing: what it asks or does, or else its state and how long it has been in it. Branch, machine, model, shared folder and changed files are in its tooltip.
+- A chat agent's Mode and Model menus, its slash commands and its conversation for Resume no longer go missing when the agent reports them
+  before the machine has announced its start; this happened often on a machine whose policy forbids skipping permissions.
+- The window: the agent list beside the panes keeps room for a scrollbar only while it scrolls, so its rows get that width back and a helper's name is no longer cut short (t-4097).
+- Needs you rows and request cards now show seconds as soon as the final minute starts, including “60 sec left” (t-4156).
+- Changes lists Git-detected copies once under their full destination names, marked as added (ADR-0071).
+- Conversation replies preserve list numbering when a Markdown list starts at zero (ADR-0090).
+- Subscription accounts no longer starts duplicate checks when a slow refresh is still running (ADR-0149).
+- Changes no longer reports a missing final newline as an LF/CRLF conversion, and shows a lone final carriage return instead of hiding it (ADR-0071).
+- Changes and Conversation keep changed lines and line numbers when a Git diff heading contains a Unicode line or paragraph separator (t-583).
+- Files and File Manager keep syntax colours when a file ends with blank lines (t-583).
+- With two File Manager panes open, `/` now focuses the filter in the pane where you pressed it (ADR-0068).
+- File Manager shows a generic file kind for unrecognized extensions so those files sort correctly by Kind.
+- Copy in the Files viewer keeps the file’s line endings and no longer adds a newline to files without one (t-583).
+- Find in the Files viewer moves from the highlighted match after switching to a file with fewer matches.
+- Files and File Manager now show a literal carriage return at the end of a file without marking ordinary Windows line endings (t-583).
+- The File Manager’s folder tree stays reachable by Tab when you collapse a folder above the one you’re viewing (ADR-0068).
+- The fleet lists on desktop and phone no longer put an agent under another machine whose name happens to match its machine ID (ADR-0067).
+- Update machines no longer stalls when a machine reports its new version or rollback before the update request finishes (t-645).
+- The GitHub tab no longer brings back “Check requested” if a newer check status is already on screen (ADR-0141).
+- Start an agent and Add a project now list distinct known folders even when their names differ only by case on Linux or a case-sensitive Mac (ADR-0052).
+- Closing a pane or applying a saved layout now moves focus to a visible pane, not a tab in the background (ADR-0068).
+- Choosing a replacement layout file clears the previous one, so Import cannot apply it while the replacement loads or after its read fails (ADR-0068).
+- Escape cancels a pending two-key shortcut even when it also closes a menu (ADR-0068).
+- When a machine restarts, the open window shows the correct end time for agents that stop at the restart (ADR-0055).
+- Pressing Down in an empty command palette no longer prevents Enter from opening a match that appears while you search (ADR-0102).
+- Reopen closed tab can bring back the summary of a finished agent that is still in the agent list (t-3729).
+- Restart keeps the conversation you choose, rather than switching back to the stopped agent’s conversation when it becomes available (t-4126).
+- On a phone, the machine named in Home's low-disk warning is a full-size touch target, as every other control there (t-4097).
+
 ## 0.3.60
 
 - Update the hub first, then the machines: several changes below need both on this version, and the hub serves the window that

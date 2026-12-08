@@ -1,1 +1,0 @@
-- The GitHub tab no longer brings back “Check requested” if a newer check status is already on screen (ADR-0141).

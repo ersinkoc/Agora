@@ -1,1 +1,0 @@
-- Pressing Down in an empty command palette no longer prevents Enter from opening a match that appears while you search (ADR-0102).

@@ -1,1 +1,0 @@
-- The Board's side panel is its frame: Add task sits in its head, each project row says how many tasks it has and how many are being done, and Show holds the order and grouping beside the filters, so the board's own bar keeps only the search. The project's title shows its task count, and a card shows its whole title instead of two lines (t-4357).

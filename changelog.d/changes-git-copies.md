@@ -1,1 +1,0 @@
-- Changes lists Git-detected copies once under their full destination names, marked as added (ADR-0071).
