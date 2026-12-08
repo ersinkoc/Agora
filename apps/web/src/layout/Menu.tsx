@@ -204,14 +204,14 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
 }
 
 // A menu button: the list opens below it on a click or Down, and Escape or a choice gives focus back to the button.
-export function Menu({ label, items, children, className = 'ide-iconbtn', align = 'end' }: { label: string; items: MenuItem[] | (() => MenuItem[]); children: ReactNode; className?: string; align?: 'start' | 'end' }) {
+export function Menu({ label, items, children, className = 'ide-iconbtn', align = 'end', disabled }: { label: string; items: MenuItem[] | (() => MenuItem[]); children: ReactNode; className?: string; align?: 'start' | 'end'; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const anchor = useCallback(() => button.current?.getBoundingClientRect(), []);
   const close = (refocus: boolean) => { setOpen(false); if (refocus) button.current?.focus(); };
   return (
     <span className="relative inline-flex max-w-full">
-      <button ref={button} type="button" className={className} aria-haspopup="menu" aria-expanded={open} aria-label={visible(label)} title={visible(label)}
+      <button ref={button} type="button" className={className} aria-haspopup="menu" aria-expanded={open} aria-label={visible(label)} title={visible(label)} disabled={disabled}
         onClick={() => (open ? close(true) : setOpen(true))}
         onKeyDown={(e) => { if (e.key === 'ArrowDown' && !open) { e.preventDefault(); setOpen(true); } }}>
         {children}

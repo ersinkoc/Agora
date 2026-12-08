@@ -1,0 +1,1 @@
+- The window: Team chat's tags and recipients are no longer cut in the narrow right sidebar (a tag, the recipient or the time moves to a line of its own, and "via Laptop" replaces "reported by Laptop"), and the composer's **To** is the window's own menu, grouped by project, instead of the browser's list (t-4240).

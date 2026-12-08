@@ -109,7 +109,7 @@ function Meta({ m }: { m: MessageModel }) {
     {m.person ? <span className="team-msg__tag" title={t('team-chat-person-hint')}><Tag>{t('team-chat-person-tag')}</Tag></span> : null}
     {m.person?.delivered === 0 ? <span className="team-msg__tag" title={t('team-chat-post-nobody')}><Tag>{t('team-chat-post-nobody-tag')}</Tag></span> : null}
     {m.crossMachine ? <span className="team-msg__tag" title={t('message-cross')}><Tag>{m.toMachine ? visible(m.toMachine) : t('message-cross')}</Tag><span className="sr-only">{t('message-cross')}</span></span> : null}
-    {m.via ? <span className="team-msg__tag" title={t('message-via', { machine: visible(m.via) })}><Tag>{t('message-via', { machine: visible(m.via) })}</Tag></span> : null}
+    {m.via ? <span className="team-msg__tag" title={t('message-via', { machine: visible(m.via) })}><Tag>{t('message-via-tag', { machine: visible(m.via) })}</Tag><span className="sr-only">{t('message-via', { machine: visible(m.via) })}</span></span> : null}
   </>;
 }
 

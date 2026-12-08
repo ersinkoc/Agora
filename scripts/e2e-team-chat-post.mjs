@@ -61,8 +61,19 @@ try {
   await teamChat();
   const composer = page.locator('form.team-composer');
   check(await composer.waitFor({ timeout: 15000 }).then(() => true, () => false), 'the owner\'s window shows the composer');
-  const to = await composer.locator('select option:checked').textContent();
+  const to = await composer.locator('[data-team-to]').textContent();
   check(/^Everyone in /.test(to ?? ''), `it writes to everyone in the project first (${to})`);
+  // t-4240: the recipient is the window's own menu, not the browser's select, and the keyboard opens and closes it.
+  check(await composer.locator('select').count() === 0, 'the composer has no browser select');
+  const pick = composer.getByRole('button', { name: /^To: / });
+  await pick.focus();
+  await page.keyboard.press('ArrowDown');
+  const menu = page.getByRole('menu');
+  const options = await menu.getByRole('menuitemradio').allTextContents().catch(() => []);
+  check(options.length >= 3 && /^Everyone in /.test(options[0] ?? '') && (await menu.getByRole('menuitemradio', { checked: true }).textContent()) === to,
+    `ArrowDown opens the menu: everyone, then the project's agents, the chosen one checked (${options.join(', ')})`);
+  await page.keyboard.press('Escape');
+  check(await menu.count() === 0 && await pick.evaluate((el) => el === document.activeElement), 'Escape closes it and gives the focus back');
   await composer.locator('textarea').fill(body);
   await composer.locator('button[type="submit"]').click();
   const said = composer.locator('[role="status"]', { hasText: 'Sent to 2 agents.' });

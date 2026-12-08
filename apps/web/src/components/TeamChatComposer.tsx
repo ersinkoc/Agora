@@ -1,9 +1,11 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
+import { Menu, type MenuItem } from '../layout/Menu';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { foldProjectId } from '../terminal/typingGrant';
 import { postBytes, postErrorKey, TEAM_CHAT_MAX_BYTES, useTeamChatPostAccess } from '../net/teamChatPost';
+import { Icon } from './Icon';
 
 // t-3741: Team chat's composer. The person writes to everyone in a project or to one of its running agents, chosen beside the field;
 // the hub says who may write to whom and hands the text to the agents as information, never as an order. Shown only while the hub offers
@@ -68,13 +70,17 @@ export function TeamChatComposer({ fleet }: { fleet: readonly AgentTileModel[] }
     }
   };
   return <form className="team-composer" aria-label={t('team-chat-post-label')} onSubmit={(e) => { e.preventDefault(); void send(); }}>
+    {/* t-4240: the window's own menu, as "All projects ▾" in the Agents list (keyboard included), not the browser's select; each
+        project's name heads its group. */}
     <div className="team-composer__to">
-      <label htmlFor={`${id}-to`} className="team-composer__label">{t('team-chat-post-to')}</label>
-      <select id={`${id}-to`} className="team-composer__select" value={keyOf(chosen)} disabled={state.busy} onChange={(e) => edit(() => setTo(e.target.value))}>
-        {groups.map((g) => <optgroup key={g.projectId} label={visible(g.project)}>
-          {g.options.map((r) => <option key={keyOf(r)} value={keyOf(r)}>{r.label}</option>)}
-        </optgroup>)}
-      </select>
+      <span className="team-composer__label" aria-hidden>{t('team-chat-post-to')}</span>
+      <Menu label={`${t('team-chat-post-to')}: ${chosen.label}`} align="start" disabled={state.busy} className="team-composer__pick kit-btn kit-btn--sm"
+        items={() => groups.flatMap((g): MenuItem[] => g.options.map((r, i) => ({
+          label: r.label, checked: keyOf(r) === keyOf(chosen), run: () => edit(() => setTo(keyOf(r))),
+          ...(i === 0 ? { heading: visible(g.project), divider: g !== groups[0] } : {}),
+        })))}>
+        <span className="min-w-0 truncate" data-team-to>{chosen.label}</span><Icon name="chevronDown" className="size-3.5 flex-none" />
+      </Menu>
     </div>
     <textarea id={`${id}-body`} className="team-composer__body" rows={2} dir="auto" value={body} disabled={state.busy}
       aria-label={t('team-chat-post-body')} placeholder={t('team-chat-post-placeholder')} aria-invalid={tooLong || undefined}

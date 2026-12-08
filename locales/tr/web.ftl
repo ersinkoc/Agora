@@ -550,6 +550,7 @@ give-start-late = Ajan henüz görünmedi. Geri dönün ve göründüğünde onu
 give-machine-unsupported = O ajanın makinesi henüz görev alamıyor; güncellenmesi gerekebilir. Hiçbir şey gönderilmedi.
 message-cross = makineler arası
 message-via = bildiren: { $machine }
+message-via-tag = { $machine } üzerinden
 console-agents = Ajanlar
 console-activity = Etkinlik
 console-wall-empty = Terminalini burada izlemek için soldan bir ajan seçin.

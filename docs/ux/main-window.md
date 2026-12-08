@@ -121,7 +121,9 @@ More sizes and themes: `screens/panels-redesign-*` (desktop and narrow, dark and
 - **Team chat** (the agents' messages, the mesh; the rail's Messages subject is named Team chat, as the UI vocabulary says): one row per message with the sender's avatar (its colour and the first letter of its
   kind; a neutral one for a sender this window does not list), the sender in bold, "to" the recipient, and how long ago on one line;
   the text under it is cut to two lines. **Show all** appears under the text when the two lines cut it, beside the machine of a message
-  between machines and "reported by" for a copy only another machine recorded, as tags. A post to a channel is one row "to #channel",
+  between machines and "via" the machine for a copy only another machine recorded ("reported by" it in the tooltip), as tags. Tags
+  are never cut: they move to a line of their own when the row is narrow, and so do the first line's recipient and time (t-4240;
+  `docs/ux/screens/team-chat-sidebar-*.png`). A post to a channel is one row "to #channel",
   its text without the `[#channel]` the copies carry, however many agents on however many machines it reached; copies only one
   receiving machine recorded fold into one row that keeps its "reported by", and they never fold with another machine's. The whole
   row is one button: a click, Enter or Space opens the message in full in a reading view (sender, recipient, time, tags and the whole
@@ -131,7 +133,8 @@ More sizes and themes: `screens/panels-redesign-*` (desktop and narrow, dark and
   or reconnects shows the recent messages from the hub (ADR-0103: up to 50); a person given a project sees its recent messages from
   before the grant too, as they see its board and agents, and only the messages an agent of a project they were given sent.
 - **Writing in Team chat (t-3741):** the owner's and a member's window (never a viewer's) has a composer under Team chat while the hub
-  offers it: **To** (everyone in a project, or one of its running agents, by project), the text (Ctrl+Enter or Cmd+Enter sends, at
+  offers it: **To** (everyone in a project, or one of its running agents, by project, in the window's own menu as **All projects**
+  is, with each project's name heading its agents; t-4240), the text (Ctrl+Enter or Cmd+Enter sends, at
   most 4096 bytes), a line that says what the agents do with it ("information, not an order") and then what became of the post ("Sent
   to 2 agents", "Nobody got it", or why it was refused, in words), and **Send**. The post is one row from the person (their name, or
   **You** for this window's own posts) with a **Person** tag, "to everyone in" the project or to the agent; a post to everyone counts

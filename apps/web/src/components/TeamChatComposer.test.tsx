@@ -31,6 +31,8 @@ function type(el: HTMLTextAreaElement, value: string) {
 }
 const status = () => host.querySelector('[role="status"]')?.textContent;
 const send = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+const toButton = () => host.querySelector<HTMLButtonElement>('.team-composer__to button[aria-haspopup="menu"]')!;
+const item = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitemradio"]')].find((b) => b.textContent?.includes(name))!;
 
 describe('the Team chat composer (t-3741)', () => {
   it('lists each project with a running agent: everyone first, then its agents by name', () => {
@@ -70,8 +72,8 @@ describe('the Team chat composer (t-3741)', () => {
     const post = vi.fn<TeamChatPostAccess['post']>(async () => { throw { code: 'rate.limited' }; });
     setTeamChatPostAccess({ post });
     act(() => root.render(<TeamChatComposer fleet={fleet} />));
-    const select = host.querySelector('select')!;
-    act(() => { select.value = 'p2\nn/c'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    act(() => { toButton().click(); });
+    act(() => { item('claude · amber').click(); });
     type(host.querySelector('textarea')!, 'hi');
     await act(async () => { send().click(); });
     expect(status()).toBe('Too many messages in a minute. Wait a moment, then send it again.');
@@ -85,6 +87,32 @@ describe('the Team chat composer (t-3741)', () => {
     expect(keys[0]).toBe(keys[1]);
     expect(keys[2]).not.toBe(keys[1]);
     expect(status()).toBe('Nobody got it: no agent it was for can be reached now.');
+  });
+
+  // t-4240: the recipient is the window's own menu (as "All projects ▾"), not the browser's select: the project names head their groups,
+  // the chosen one is checked, the keyboard opens it (ArrowDown), and it cannot change while a post is on its way.
+  it('chooses the recipient in the window\'s own menu, grouped by project', async () => {
+    let done: (v: { messageId: string; delivered: number }) => void = () => {};
+    const post = vi.fn<TeamChatPostAccess['post']>(() => new Promise((r) => { done = r; }));
+    setTeamChatPostAccess({ post });
+    act(() => root.render(<TeamChatComposer fleet={fleet} />));
+    expect(host.querySelector('select')).toBeNull();
+    expect(toButton().getAttribute('aria-label')).toBe('To: Everyone in agora');
+    expect(toButton().textContent).toContain('Everyone in agora');
+    act(() => { toButton().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
+    expect([...document.querySelectorAll('[role="menu"] [data-menu-heading]')].map((h) => h.textContent)).toEqual(['agora', 'blog']);
+    expect([...document.querySelectorAll('[role="menu"] [role="menuitemradio"]')].map((b) => [b.textContent, b.getAttribute('aria-checked')])).toEqual([
+      ['Everyone in agora', 'true'], ['claude · plum', 'false'], ['codex · teal', 'false'], ['Everyone in blog', 'false'], ['claude · amber', 'false'],
+    ]);
+    act(() => { item('Everyone in blog').click(); });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(toButton().getAttribute('aria-label')).toBe('To: Everyone in blog');
+    type(host.querySelector('textarea')!, 'hello');
+    act(() => { send().click(); });
+    expect(post).toHaveBeenCalledWith('p2', '', 'hello', expect.any(String));
+    expect(toButton().disabled).toBe(true);
+    await act(async () => { done({ messageId: 'tc-3', delivered: 1 }); });
+    expect(toButton().disabled).toBe(false);
   });
 
   it('says a text over 4096 bytes is too long and does not send it', () => {

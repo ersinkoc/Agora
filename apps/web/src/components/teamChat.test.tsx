@@ -82,8 +82,11 @@ describe('team chat rows', () => {
   it('a message between machines names the other machine in a tag; one another machine reported says who', () => {
     act(() => root.render(<TeamChat messages={[msg({ crossMachine: true, toMachine: 'win', via: 'laptop' })]} now={NOW} />));
     const tags = [...(rows()[0]?.querySelectorAll('.kit-tag') ?? [])].map((x) => x.textContent);
-    expect(tags).toEqual(['win', 'reported by laptop']);
+    // t-4240: the chips use short words that fit a 320 px sidebar ("via laptop"); the sentence is the tooltip and is said to a screen reader.
+    expect(tags).toEqual(['win', 'via laptop']);
     expect(rows()[0]?.textContent).toContain('between machines'); // said to a screen reader, and in the tag's tooltip
+    expect(rows()[0]?.textContent).toContain('reported by laptop');
+    expect(rows()[0]?.querySelector('[title="reported by laptop"]')).not.toBeNull();
   });
 });
 
@@ -95,6 +98,19 @@ describe('the two-line cut is in the style sheet', () => {
     expect(rule('.team-msg__body')).toMatch(/\bline-clamp-2\b/);
     expect(rule('.team-reader__body')).toMatch(/\bwhitespace-pre-wrap\b/);
     expect(rule('.team-reader__body')).toMatch(/\boverflow-auto\b/);
+  });
+  // t-4240 (0.3.60 shots: "between machin…", "reported by lapt…", "to #p…"): a chip never shrinks, and the chips and the first line's
+  // sender, recipient and time wrap to a new line instead of cutting (a name or chip is cut only when it alone is wider than the row).
+  it('wraps chips, sender and recipient whole instead of cutting them', () => {
+    expect(rule('.team-msg__tag')).toMatch(/\bflex-none\b/);
+    expect(rule('.team-msg__tag')).toMatch(/\bmax-w-full\b/);
+    expect(rule('.team-msg__tag')).not.toMatch(/\bmax-w-40\b/);
+    expect(rule('.team-msg__foot')).toMatch(/\bflex-wrap\b/);
+    expect(rule('.team-msg__line')).toMatch(/\bflex-wrap\b/);
+    for (const name of ['.team-msg__from', '.team-msg__to']) {
+      expect(rule(name)).toMatch(/\bmax-w-full\b/);
+      expect(rule(name)).not.toMatch(/\bflex-none\b|max-width: 60%/);
+    }
   });
 });
 

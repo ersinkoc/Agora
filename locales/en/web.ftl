@@ -571,6 +571,8 @@ give-machine-unsupported = That agent's machine cannot take tasks yet; it may ne
 message-cross = between machines
 # Only that machine says who sent this message; the sender's own machine has not confirmed it.
 message-via = reported by { $machine }
+# t-4240: the same in a chip, short enough to stay whole in a 320 px sidebar (the sentence above is its tooltip).
+message-via-tag = via { $machine }
 console-agents = Agents
 console-activity = Activity
 console-wall-empty = Pick an agent on the left to watch its terminal here.
