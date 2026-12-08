@@ -68,13 +68,17 @@ function useFirstToShow(wants: boolean): boolean {
 // Asked as Restart… (t-4126) it says so: once the stop was sent it waits to see the agent closed, then opens the start window with what the
 // agent ran with (a stop that first needs a permission ends there too, once it is allowed); after RESTART_WAIT_MS it says the agent has
 // not stopped yet and offers to keep waiting. A failed stop shows its error here and opens nothing.
+// The plan a Restart… read before its stop, for the ask that sent the stop (t-4126). Kept here, not in the confirm that showed: a pane draws
+// the confirm both in its head card (t-4359) and in the agent view, and the head card is gone once the agent is closed, which is just when
+// the plan is wanted. Whichever confirm for that ask sees the agent closed opens the start window, once. A later ask never matches it.
+let restartSent: { ask: CloseAsk; plan: RestartPlan } | undefined;
+
 export function CloseConfirm({ agent, where }: { agent: AgentTileModel; where: CloseAsk['where'] }) {
   const close = useContext(CloseAgentContext);
   const restart = useContext(RestartAgentContext);
   const asked = useCloseAsk();
   const mine = asked?.id === agent.id && asked.where === where;
   const again = mine && !!asked?.restart && !!restart;
-  const plan = useRef<RestartPlan | undefined>(undefined);
   const [waiting, setWaiting] = useState<'no' | 'yes' | 'slow'>('no');
   useEffect(() => {
     if (waiting !== 'yes') return;
@@ -87,16 +91,17 @@ export function CloseConfirm({ agent, where }: { agent: AgentTileModel; where: C
   const goGen = useRef(0);
   const body = `close-body-${useId()}`;
   // Closed meanwhile (here, from another window, or after a permission was given): nothing is left to ask.
-  // Restart…: the agent this confirm stopped is closed now, so its start window opens (only the confirm that sent the stop holds a plan).
+  // Restart…: the agent the ask stopped is closed now, so its start window opens (only an ask whose stop was sent has a plan, `restartSent`).
   useEffect(() => {
     if (!agent.closed || asked?.id !== agent.id) return;
-    const ready = mine && asked.restart ? plan.current : undefined;
-    plan.current = undefined;
+    const sent = restartSent?.ask === asked ? restartSent : undefined;
+    if (sent) restartSent = undefined;
+    const ready = asked.restart ? sent?.plan : undefined;
     closeAsk.cancel();
     if (ready) restart?.open(ready);
   }, [agent.closed, asked?.id, agent.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const busyRef = useRef(false);
-  useEffect(() => { if (!mine) { goGen.current++; busyRef.current = false; setBusy(false); setError(undefined); setWaiting('no'); plan.current = undefined; } }, [mine]);
+  useEffect(() => { if (!mine) { goGen.current++; busyRef.current = false; setBusy(false); setError(undefined); setWaiting('no'); } }, [mine]);
   useEffect(() => () => { goGen.current++; busyRef.current = false; }, []);
   const shows = useFirstToShow(mine && !!close && !agent.closed);
   if (!mine || !close || agent.closed || !shows) return null;
@@ -108,16 +113,18 @@ export function CloseConfirm({ agent, where }: { agent: AgentTileModel; where: C
     setError(undefined);
     try {
       if (again) {
-        plan.current = await restart?.plan(agent).catch(() => undefined);
+        const ask = asked;
+        const plan = await restart?.plan(agent).catch(() => undefined);
         if (goGen.current !== gen) return;
-        if (!plan.current) { setError('agent.not_found'); return; }
+        if (!plan || !ask) { setError('agent.not_found'); return; }
+        restartSent = { ask, plan };
       }
       const code = await close(agent);
       if (goGen.current !== gen) return;
       // A stop that needs a permission first is sent again by its own dialog once allowed, so Restart… still ends in the start window;
       // any other refusal is the end of it.
       // While that permission is asked the confirm waits as after a sent stop (agent-193: a second click would ask a second time).
-      if (code) { setError(code); if (again && code === 'approval.grant_required') setWaiting('yes'); else plan.current = undefined; } else if (again) setWaiting('yes'); else closeAsk.cancel();
+      if (code) { setError(code); if (again && code === 'approval.grant_required') setWaiting('yes'); else restartSent = undefined; } else if (again) setWaiting('yes'); else closeAsk.cancel();
     } catch {
       if (goGen.current === gen) setError('hub.unreachable');
     } finally {

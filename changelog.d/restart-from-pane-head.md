@@ -1,0 +1,1 @@
+- Restart in an agent pane's head card (and Restart… in the pane's ⋯ menu) opens the Start window again once the agent has stopped. Since 0.3.61 it stopped the agent and then opened nothing.

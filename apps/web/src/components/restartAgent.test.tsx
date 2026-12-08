@@ -237,3 +237,29 @@ describe('Restart…: a conversation picked before the delayed reload', () => {
     expect(onStart.mock.calls[0]?.[5].session).toBe(expected);
   });
 });
+
+// The round 5 live-hub check (agent-28): a pane draws the confirm twice for its agent, in its head card (t-4359) and in the agent view, and
+// the head card is gone once the agent is closed. Restart… from either must still open the start window: the plan read before the stop
+// cannot live only in the confirm that showed, which unmounts with the head card at the very moment the agent is seen closed.
+describe('Restart…: the confirm that sent the stop is gone when the agent closes', () => {
+  it('still opens the start window with the plan', async () => {
+    const plan: RestartPlan = { node: 'n1', path: '/w/shop', kind: 'shell', settings: [] };
+    const restart = { plan: async () => plan, open: vi.fn() };
+    const close = async () => undefined;
+    // `head`: the head card's confirm, drawn first (so it is the one that shows); the head card draws nothing for a closed agent.
+    const draw = (a: AgentTileModel) => act(() => root.render(<CloseAgentContext.Provider value={close}><RestartAgentContext.Provider value={restart}>
+      {!a.closed && <div data-head=""><CloseConfirm agent={a} where="pane" /></div>}
+      <div data-view=""><CloseConfirm agent={a} where="pane" /></div>
+    </RestartAgentContext.Provider></CloseAgentContext.Provider>));
+    draw(agent({ kind: 'shell' }));
+    act(() => closeAsk.ask('n1/a-1', 'pane', true));
+    expect(document.querySelectorAll('[role=alertdialog]')).toHaveLength(1);
+    click(byText(t('restart-go')));
+    await flush();
+    expect(confirmBox()?.textContent).toContain(t('restart-waiting'));
+    draw(agent({ kind: 'shell', closed: true }));
+    await flush();
+    expect(restart.open).toHaveBeenCalledWith(plan);
+    expect(closeAsk.get()).toBeUndefined();
+  });
+});
