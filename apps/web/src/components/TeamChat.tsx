@@ -26,7 +26,9 @@ import { isMine, useMineVersion } from '../net/teamChatPost';
 // t-3741: a person's post (from a window's composer, `TeamChatComposer`) is a row too, from the person ("You" for this window's own),
 // marked as a person's, and marked when no agent got it.
 // t-4360: `oldestFirst` (the Team chat place's framed list, which reads down to the composer under it) draws the same rows oldest first.
-export function TeamChat({ messages: all, notices: allNotices = [], fleet = [], now, oldestFirst = false }: { messages: readonly MessageModel[]; notices?: readonly NoticeRowModel[]; fleet?: readonly AgentTileModel[]; now: number; oldestFirst?: boolean }) {
+// t-4421: `machineTags` false (a room whose agents all work on one machine) leaves out the tag naming the machine a message went to;
+// the whole message (its reader) still says it.
+export function TeamChat({ messages: all, notices: allNotices = [], fleet = [], now, oldestFirst = false, machineTags = true }: { messages: readonly MessageModel[]; notices?: readonly NoticeRowModel[]; fleet?: readonly AgentTileModel[]; now: number; oldestFirst?: boolean; machineTags?: boolean }) {
   const focus = useChatFocus();
   // t-3741: a post this window just wrote says "You" once the hub answered.
   useMineVersion();
@@ -47,7 +49,7 @@ export function TeamChat({ messages: all, notices: allNotices = [], fleet = [], 
     <ul className="m-0 grid list-none gap-0.5 p-0" aria-label={focusName === undefined ? t('ide-tab-messages') : t('team-chat-for', { name: focusName })}>
       {(oldestFirst ? merged(messages, notices).reverse() : merged(messages, notices)).map((r) => r.notice
         ? <li key={`notice-${r.notice.id}`}><NoticeRow n={r.notice} now={now} /></li>
-        : <li key={`${r.m.atMs}-${r.at}`}><MessageRow m={r.m} agent={sender(r.m)} now={now} onOpen={(row) => { opener.current = row; setReading(r.m); }} /></li>)}
+        : <li key={`${r.m.atMs}-${r.at}`}><MessageRow m={r.m} agent={sender(r.m)} now={now} machineTags={machineTags} onOpen={(row) => { opener.current = row; setReading(r.m); }} /></li>)}
     </ul>
     {reading && <MessageReader m={reading} agent={sender(reading)} now={now} onClose={() => setReading(undefined)} returnTo={opener} />}
   </>;
@@ -105,11 +107,11 @@ export function fromLabel(m: MessageModel): string {
   return m.person.personId === 'owner' ? t('team-chat-person-owner') : t('team-chat-person-someone');
 }
 
-function Meta({ m }: { m: MessageModel }) {
+function Meta({ m, machineTags = true }: { m: MessageModel; machineTags?: boolean }) {
   return <>
     {m.person ? <span className="team-msg__tag" title={t('team-chat-person-hint')}><Tag>{t('team-chat-person-tag')}</Tag></span> : null}
     {m.person?.delivered === 0 ? <span className="team-msg__tag" title={t('team-chat-post-nobody')}><Tag>{t('team-chat-post-nobody-tag')}</Tag></span> : null}
-    {m.crossMachine ? <span className="team-msg__tag" title={t('message-cross')}><Tag>{m.toMachine ? visible(m.toMachine) : t('message-cross')}</Tag><span className="sr-only">{t('message-cross')}</span></span> : null}
+    {m.crossMachine && machineTags ? <span className="team-msg__tag" title={t('message-cross')}><Tag>{m.toMachine ? visible(m.toMachine) : t('message-cross')}</Tag><span className="sr-only">{t('message-cross')}</span></span> : null}
     {m.via ? <span className="team-msg__tag" title={t('message-via', { machine: visible(m.via) })}><Tag>{t('message-via-tag', { machine: visible(m.via) })}</Tag><span className="sr-only">{t('message-via', { machine: visible(m.via) })}</span></span> : null}
   </>;
 }
@@ -119,7 +121,7 @@ function When({ atMs, now, style }: { atMs: number; now: number; style: 'long' |
   return <time className="team-msg__time" dateTime={new Date(atMs).toISOString()} title={new Date(atMs).toLocaleString()}>{ago(atMs, now, style)}</time>;
 }
 
-function MessageRow({ m, agent, now, onOpen }: { m: MessageModel; agent?: AgentTileModel; now: number; onOpen: (row: HTMLElement) => void }) {
+function MessageRow({ m, agent, now, machineTags, onOpen }: { m: MessageModel; agent?: AgentTileModel; now: number; machineTags: boolean; onOpen: (row: HTMLElement) => void }) {
   // "Show all" only when the two lines really cut the text: measured in the page (and again when the panel is resized).
   const body = useRef<HTMLSpanElement>(null);
   const [cut, setCut] = useState(false);
@@ -150,9 +152,9 @@ function MessageRow({ m, agent, now, onOpen }: { m: MessageModel; agent?: AgentT
       <When atMs={m.atMs} now={now} style="short" />
     </span>
     <span ref={body} className="team-msg__body" data-team-msg-body>{visible(m.body)}</span>
-    {(cut || m.crossMachine || m.via || m.person) && <span className="team-msg__foot">
+    {(cut || (m.crossMachine && machineTags) || m.via || m.person) && <span className="team-msg__foot">
       {cut && <span className="team-msg__more" aria-hidden>{t('team-chat-show-all')}</span>}
-      <Meta m={m} />
+      <Meta m={m} machineTags={machineTags} />
     </span>}
   </button>;
 }

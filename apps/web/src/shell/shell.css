@@ -253,6 +253,8 @@
 .chat-place__body { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .chat-place__log { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--space-6); }
 .chat-place__frame { padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); }
+/* t-4421 (the frame `chat`): the messages are split by thin rules. */
+.chat-place__frame li + li { border-top: 1px solid var(--border); padding-top: var(--space-1); margin-top: var(--space-1); }
 .chat-place__jump { position: absolute; left: 50%; bottom: var(--space-3); transform: translateX(-50%); }
 .chat-place__compose { flex: none; padding: var(--space-3) var(--space-6) var(--space-4); }
 .chat-place__compose:empty { display: none; }

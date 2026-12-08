@@ -21,6 +21,18 @@ import type { PanelState } from '../layout/panels';
 import type { Place, PlaceProps } from './place';
 import { SideHead } from './sideHead';
 
+// t-4421 (the round 4 close audit's gap 6): what was chosen last here (a room's or a conversation's key, '' for All messages), so the
+// place opens on it; never chosen, on the first room with unread messages. Storage may be blocked: then the choice holds for this visit.
+const LAST_KEY = 'agora.shell.chat.last';
+let lastThisVisit: string | undefined;
+function loadLast(): string | undefined {
+  try { return localStorage.getItem(LAST_KEY) ?? undefined; } catch { return lastThisVisit; }
+}
+function saveLast(key: string) {
+  lastThisVisit = key;
+  try { localStorage.setItem(LAST_KEY, key); } catch { /* holds for this visit */ }
+}
+
 // ADR-0147 Amendment B: one post that reached several agents counts once (the badge and the status bar).
 const unread = (s: PanelState) => teamUnread(s.fleet);
 const held = (p: Pick<PlaceProps, 'state' | 'host'>) => p.host.heldMessages ?? p.state.messages;
@@ -55,7 +67,7 @@ function ChatSecond(p: PlaceProps) {
   const messages = held(p);
   const { rooms, talks } = useMemo(() => chatRooms(state.fleet, messages), [state.fleet, messages]);
   const c = chosen(nav.item, state.fleet, rooms, talks);
-  const pick = (key?: string) => { setChatFocus(undefined); nav.go('chat', key); };
+  const pick = (key?: string) => { setChatFocus(undefined); saveLast(key ?? ''); nav.go('chat', key); };
   return <>
     <SideHead labelKey="ide-tab-messages" />
     <div className="shell-list">
@@ -102,6 +114,15 @@ function ChatMain(p: PlaceProps) {
   // A room or conversation this window no longer knows (a reload, an agent gone): All messages, as the second area shows it.
   const { item, go } = nav;
   useEffect(() => { if (item !== undefined && !c) go('chat'); }, [item, c, go]);
+  // Opened with nothing chosen: the room or conversation chosen last once this window knows it (until then, All messages), else the
+  // first room with unread messages; All messages chosen by hand stays.
+  const opensOn = useMemo(() => {
+    if (item !== undefined) return undefined;
+    const last = loadLast();
+    if (last !== undefined) return last !== '' && (rooms.some((r) => r.key === last) || talks.some((x) => x.key === last)) ? last : undefined;
+    return rooms.find((r) => teamUnread(state.fleet.filter((a) => r.agents.includes(a.id))) > 0)?.key;
+  }, [item, rooms, talks, state.fleet]);
+  useEffect(() => { if (opensOn !== undefined) go('chat', opensOn); }, [opensOn, go]);
   const filter = inChat(c ? item : undefined, state.fleet);
   const shown = messages.filter(filter.message);
   const shownNotices = notices.filter((n) => filter.notice(n, c?.room?.project));
@@ -109,7 +130,8 @@ function ChatMain(p: PlaceProps) {
   // The head: what is shown and who is in it (the frame's "Everyone · shop-api  5 agents …").
   const title = c?.room ? roomLabel(c.room) : c?.talk ? talkLabel(state.fleet, c.talk) : c?.agent ? t('team-chat-for', { name: visible(c.agent.name) }) : t('team-chat-for-all');
   const machinesOf = (ids: readonly string[]) => [...new Set(state.fleet.filter((a) => ids.includes(a.id)).map((a) => visible(a.machine)))];
-  const facts = c?.room ? t('team-chat-room-facts', { agents: c.room.agents.length, machines: machinesOf(c.room.agents).length })
+  const roomMachines = c?.room ? machinesOf(c.room.agents).length : 0;
+  const facts = c?.room ? t('team-chat-room-facts', { agents: c.room.agents.length, machines: roomMachines })
     : c?.talk ? machinesOf([c.talk.a, c.talk.b]).join(' · ') : undefined;
   const empty = shown.length === 0 && shownNotices.length === 0;
   return <div className="chat-place">
@@ -118,7 +140,7 @@ function ChatMain(p: PlaceProps) {
     <div className="chat-place__log" ref={log} onScroll={onScroll}>
       {empty
         ? <EmptyState icon="chat" title={t('empty-messages-title')} hint={t('empty-messages-hint')} />
-        : <div className="chat-place__frame"><TeamChat messages={shown} notices={shownNotices} fleet={state.fleet} now={state.now} oldestFirst /></div>}
+        : <div className="chat-place__frame"><TeamChat messages={shown} notices={shownNotices} fleet={state.fleet} now={state.now} oldestFirst machineTags={!c?.room || roomMachines > 1} /></div>}
     </div>
     {!follow.following && !empty && <button type="button" className="terminal-jump chat-place__jump" onClick={toLatest}>
       <Icon name="chevronDown" className="size-3.5" />{follow.unseen > 0 ? t('chat-jump-new', { count: follow.unseen }) : t('chat-jump')}
