@@ -3007,6 +3007,8 @@ quota-chip = Limit { $percent } %
 quota-chip-short = { $percent } %
 quota-chip-title = { $kind }, { $what }: { $percent } % of the plan limit used.
 quota-resets = Resets in { $time } ({ $when })
+# t-4422: a reset said short where room is short (Usage's plan table); $when is its day and time ("Sun 3:58 PM").
+quota-resets-at = Resets { $when }
 quota-reset-unknown = Reset time not reported
 quota-observed = Observed { $when }
 quota-stale = Out of date

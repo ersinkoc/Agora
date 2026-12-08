@@ -15,10 +15,13 @@
 .shell-usage__cell { display: grid; gap: 2px; }
 .shell-usage__cellrow { display: flex; align-items: center; gap: var(--space-2); }
 .shell-usage__meter { position: relative; display: block; width: 96px; height: 6px; flex: none; overflow: hidden; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); }
+/* t-4422: in the plan table the meter gives way first (down to 32 px), so the table fits beside the sidebar at 1280 px. */
+.shell-usage__cellrow .shell-usage__meter { width: auto; flex: 1 1 96px; min-width: 32px; max-width: 96px; }
 .shell-usage__fill { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 999px; background: var(--accent); transition: width var(--duration-3) var(--ease-standard); }
 .shell-usage__fill--warn { background: var(--state-needs-you); }
-.shell-usage__pct { font-size: var(--text-12); font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.shell-usage__pct { white-space: nowrap; font-size: var(--text-12); font-variant-numeric: tabular-nums; color: var(--text-muted); }
 .shell-usage__pct--warn { color: var(--state-needs-you); font-weight: 600; }
+.shell-usage__machine { white-space: nowrap; }
 .shell-usage__avatars { display: inline-flex; align-items: center; gap: 4px; }
 .shell-usage__two { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
 .shell-usage__bars, .shell-usage__ctx { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }

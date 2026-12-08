@@ -9,7 +9,7 @@ import { AgentAvatar, EmptyState, ListRow, Pill, Tag } from '../../../components
 import { useQuota } from '../../../components/Quota';
 import { shortCount } from '../../../components/sessionChoice';
 import { visible } from '../../../net/hidden';
-import { quotaView, resetAtText, resetsText, toolName, windowLabel, WARN_PERCENT, type QuotaBar } from '../../../net/quota';
+import { quotaView, resetAtText, resetShortText, resetsText, toolName, windowLabel, WARN_PERCENT, type QuotaBar } from '../../../net/quota';
 import { routeStateKey, routeTone, useQuotaViewAccess, type GroupWord, type ProjectQuotaView, type QuotaViewAccess } from '../../../net/quotaView';
 import { ago, duration } from '../../../net/time';
 import { agentKindOf } from '../../../net/fleet';
@@ -151,7 +151,10 @@ function WindowCell({ b, now }: { b: QuotaBar | undefined; now: number }) {
   const label = `${windowLabel(b.window)}: ${t('quota-percent', { percent: b.percent })}`;
   return <span className="shell-usage__cell">
     <span className="shell-usage__cellrow"><Meter value={b.percent} label={label} /><Percent value={b.percent} warn={b.percent >= WARN_PERCENT} /></span>
-    <span className="shell-meta">{b.state === 'stale' ? t('quota-stale') : b.resetsAtMs > now ? resetsText(b.resetsAtMs, now) : t('quota-reset-unknown')}</span>
+    {/* t-4422: the reset short (its day and time) beside the sidebar, the long form in its tooltip. */}
+    {b.state === 'stale' ? <span className="shell-meta">{t('quota-stale')}</span>
+      : b.resetsAtMs > now ? <span className="shell-meta" title={resetsText(b.resetsAtMs, now)}>{t('quota-resets-at', { when: resetShortText(b.resetsAtMs, now) })}</span>
+        : <span className="shell-meta">{t('quota-reset-unknown')}</span>}
   </span>;
 }
 
@@ -171,7 +174,7 @@ function AllPlans({ plans, projects, v, now, chosen }: ReturnType<typeof useUsag
               : windows.map((w) => <td key={w}><WindowCell b={p.windows.find((b) => b.window === w)} now={now} /></td>)}
             <td>{p.agents.length === 0 ? <span className="shell-meta">{t('shell-usage-none')}</span>
               : <span className="shell-usage__avatars">{p.agents.slice(0, 4).map((a) => <AgentAvatar key={a.id} accent={a.accent} kind={agentKindOf(a)} size="s" label={a.name} />)}<span className="shell-meta">{p.agents.length}</span></span>}</td>
-            <td className="shell-meta">{p.machines.map((m) => visible(m.name)).join(', ')}</td>
+            <td className="shell-meta">{p.machines.map((m, i) => <span key={m.id}>{i > 0 && ', '}<span className="shell-usage__machine">{visible(m.name)}</span></span>)}</td>
           </tr>)}</tbody>
         </table>
       </div>

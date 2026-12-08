@@ -176,5 +176,16 @@ export function resetAtText(resetsAtMs: number, now: number): string {
   } catch { return new Date(resetsAtMs).toISOString(); }
 }
 
+/** The reset time short, in the reader's own timezone and without its name (t-4422): "3:58 PM" today, "Sun 3:58 PM" within the week,
+ *  "Dec 20, 3:58 PM" later, its parts joined by no-break spaces so a narrow cell breaks only before it. Shown where room is short,
+ *  with [`resetsText`] in its tooltip. */
+export function resetShortText(resetsAtMs: number, now: number): string {
+  const sameDay = new Date(resetsAtMs).toDateString() === new Date(now).toDateString();
+  const day = sameDay ? {} : resetsAtMs - now < 6 * 86_400_000 ? { weekday: 'short' as const } : { day: 'numeric' as const, month: 'short' as const };
+  try {
+    return new Intl.DateTimeFormat(getLanguage(), { ...day, hour: 'numeric', minute: '2-digit' }).format(resetsAtMs).replace(/\s/g, '\u00a0');
+  } catch { return new Date(resetsAtMs).toISOString(); }
+}
+
 /** "Resets in 1 h 20 min (14:30 CET)". */
 export const resetsText = (resetsAtMs: number, now: number): string => t('quota-resets', { time: untilText(resetsAtMs - now), when: resetAtText(resetsAtMs, now) });

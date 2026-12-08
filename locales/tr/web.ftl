@@ -2884,6 +2884,7 @@ quota-chip = Limit %{ $percent }
 quota-chip-short = %{ $percent }
 quota-chip-title = { $kind }, { $what }: plan limitinin %{ $percent } kadarı kullanıldı.
 quota-resets = { $time } içinde sıfırlanır ({ $when })
+quota-resets-at = Sıfırlanma: { $when }
 quota-reset-unknown = Sıfırlanma zamanı bildirilmedi
 quota-observed = Okunma: { $when }
 quota-stale = Güncel değil

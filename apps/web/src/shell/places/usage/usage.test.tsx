@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLanguage, t } from '../../../i18n';
 import type { AgentTileModel } from '../../../model';
-import { quotaView, type QuotaObs } from '../../../net/quota';
+import { quotaView, resetShortText, resetsText, type QuotaObs } from '../../../net/quota';
 import { usageView } from '../../../net/usageView';
 import type { MachineModel } from '../../../net/view';
 import type { PanelState } from '../../../layout/panels';
@@ -120,6 +121,34 @@ describe('the Usage place', () => {
     expect(html).toContain('Not seen since');
     expect(html).toContain('Tokens by project');
     expect(html).not.toMatch(/\$|USD|route/i);
+  });
+
+  it('keeps a window cell short beside the sidebar: the reset as its day and time, the long form in its tooltip (t-4422)', () => {
+    const html = draw(<usagePlace.Main {...props()} />);
+    const long = resetsText(NOW + 3_600_000, NOW);
+    expect(long).toMatch(/^Resets in 1 h 0 min \(/);
+    const cell = new RegExp(`<span class="shell-meta" title="${long.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}">Resets ([^<]+)</span>`);
+    const short = html.match(cell)?.[1];
+    expect(short).toBe(resetShortText(NOW + 3_600_000, NOW));
+    expect(short).not.toMatch(/ in |\(|GMT|UTC/);
+    // Each machine a sign-in is on stays on one line.
+    expect(html).toContain('<span class="shell-usage__machine">studio-mac</span>');
+  });
+
+  it('never breaks a percentage from its sign or a machine name (t-4422)', () => {
+    const css = readFileSync(new URL('./usage.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.shell-usage__pct \{[^}]*white-space: nowrap/);
+    expect(css).toMatch(/\.shell-usage__machine \{[^}]*white-space: nowrap/);
+  });
+
+  it('says a reset short: the time today, the weekday and time this week, the date later (t-4422)', () => {
+    const at = new Date(2026, 11, 7, 12, 0).getTime();
+    const time = (ms: number) => new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(ms).replace(/\s/g, '\u00a0');
+    expect(resetShortText(at + 3_600_000, at)).toBe(time(at + 3_600_000));
+    expect(resetShortText(at + 2 * 86_400_000, at)).toBe(`Wed\u00a0${time(at + 2 * 86_400_000)}`);
+    expect(resetShortText(at + 9 * 86_400_000, at)).toMatch(/^Dec\u00a016,?\u00a0/);
+    // One piece: a narrow cell breaks only between "Resets" and it.
+    expect(resetShortText(at + 2 * 86_400_000, at)).not.toMatch(/ /);
   });
 
   it('shows a chosen project with its agents', () => {

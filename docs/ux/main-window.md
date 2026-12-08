@@ -66,7 +66,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   the crumb (t-4270) and in its title with its task count, its bar holding only the search (t-4357), and All projects every board with the ones other people write; Team chat shows the chosen room's,
   conversation's or agent's messages under its head, oldest first, with the composer under them (t-4360); Changes and Office are today's panels. Machines lists one machine per row (the one chosen in its second area alone) (the hub's first, then a standby, then online before offline), its facts and gauges at
   the start and its open projects, agents and terminals at the end, with Manage opening its page. Usage's All plans is a table of each
-  plan's windows as the tools last reported them (ADR-0091), the agents on it and where it is signed in, then tokens by project (since
+  plan's windows as the tools last reported them (ADR-0091; a cell keeps its percentage with its sign and says its reset short, "Resets
+  Sun 3:58 PM", with the long form in its tooltip, t-4422), the agents on it and where it is signed in, then tokens by project (since
   each agent started; no money) and the fullest contexts. A project shows its plans' reports, its agents, and **Plans it may use**: one
   chip per plan, saved when pressed (ADR-0156) and read-only without the owner's key. Settings shows one section at a time: Notifications,
   Terminal, Plugins and Advanced are drawn by the place, the others are that section's cards of This device's page (`#/device`, which
