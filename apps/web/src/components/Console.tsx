@@ -72,7 +72,8 @@ import { setChatFocus } from './chatFocus';
 import { GiveContext } from './GiveTask';
 import { Shell } from '../shell/Shell';
 import { PLACES } from '../shell/places';
-import { RAIL_PX, barWidth, endFits, isNarrow, loadItem, loadPlace, parsePlace, savePlace, shownSideWidth, sideCap, sideMax, subscribeNarrow, useBarVariant, useSideWidth, useWindowHeight, useWindowWidth } from '../shell/nav';
+import { RAIL_PX, barWidth, endFits, isNarrow, loadItem, loadPlace, loadSidebarChoices, parsePlace, savePlace, saveSidebarChoices, shownSideWidth, sideCap, sideMax, subscribeNarrow, useBarVariant, useSideWidth, useWindowHeight, useWindowWidth, type SidebarChoices } from '../shell/nav';
+import { mainNeeds, withoutMain } from '../shell/sidebarShown';
 import type { PlaceId, PlaceProps, SettingsHost } from '../shell/place';
 
 const MAX_AUTO_PINNED = 4;
@@ -251,9 +252,17 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const endRoom = endFits(windowWidth, frameBar, sideShown, rightWidth);
   const [overFloor, setOverFloor] = useState(false);
   useEffect(() => { if (endRoom) setOverFloor(false); }, [endRoom]);
-  const detailsShown = showDetails && (!shellOn || endRoom || overFloor);
-  const foldedForRoom = showDetails && !detailsShown;
-  const setDetailsOpen = useCallback((open: boolean) => { setOverFloor(open && !endRoom); setShowDetails(open); }, [endRoom]);
+  // t-4267 (UI round 3, R3-6): in the shell whether the right sidebar is open is remembered per place once the person opens or folds it
+  // there (Board and the Office remember folded); a place with no choice follows the window's (open by default, t-3974).
+  const [placeSidebar, setPlaceSidebar] = useState<SidebarChoices>(() => loadSidebarChoices());
+  const showHere = shellOn ? (placeSidebar[shellAt.place] ?? showDetails) : showDetails;
+  const detailsShown = showHere && (!shellOn || endRoom || overFloor);
+  const foldedForRoom = showHere && !detailsShown;
+  const setDetailsOpen = useCallback((open: boolean) => {
+    setOverFloor(open && !endRoom);
+    if (!shellOn) { setShowDetails(open); return; }
+    setPlaceSidebar((cur) => { const next = { ...cur, [shellAt.place]: open }; saveSidebarChoices(next); return next; });
+  }, [endRoom, shellOn, shellAt.place]);
   const [reviewing, setReviewing] = useState<string | undefined>();
   const [browsing, setBrowsing] = useState<string | undefined>();
   const [history, setHistory] = useState<string | undefined>();
@@ -555,7 +564,12 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const shellLayout = useLayoutMenu({ ws, dispatch, agents: presetAgents, onReset: resetLayout, narrow });
   const [themeAsked, setThemeAsked] = useState(0);
   // The right panel: the old frame's rail and subject, and in the shell its right sidebar (t-3974 part 1), the same in both.
-  const inspector = (tabs = false) => <Inspector tabs={tabs} fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={messages} usage={usage} projects={projects} onOpen={onOpen}
+  // t-4267: the shell's right sidebar never repeats what needs you that the main area shows (Home's first request, Needs you's chosen one
+  // or, with none chosen, all of them): it lists the others, or says nothing else waits.
+  const shownInMain = shellOn ? mainNeeds(shellAt.place, shellAt.item, approvals, fleet, pairing?.cards ?? []) : undefined;
+  const sideNeeds = withoutMain(shownInMain, { approvals, attention, pairing });
+  const inspector = (tabs = false) => <Inspector tabs={tabs} fleet={fleet} machines={machines} now={now} pairing={tabs ? sideNeeds.pairing : pairing} attention={tabs ? sideNeeds.attention : attention} approvals={tabs ? sideNeeds.approvals : approvals}
+          calm={tabs && shownInMain ? t('shell-sidebar-nothing-else') : undefined} notice={notice} changed={changed} boards={boards} messages={messages} usage={usage} projects={projects} onOpen={onOpen}
           onResolve={onResolve} stale={link !== 'live'} onReview={loadDiff ? setReviewing : undefined} onPane={loadDiff ? (id) => openTool('changes', id) : undefined} open={detailsShown} onOpenChange={setDetailsOpen} tab={railTab} onTab={setRailTab} foldedNote={foldedForRoom ? t('shell-sidebar-folded-for-room') : undefined} />
   if (shellOn) {
     // A tool, a preset or the preview opens in the panes, and the panes are the Agents place: go there first.

@@ -30,7 +30,9 @@ type Tab = RailTab;
 // time (at most two panels are ever visible, visual-language.md). On a wide window the subject sits in the layout; from 700 px up to
 // that it takes its own room and pushes the content aside, so it never covers a terminal (t-1149); below 700 px it is a drawer over the
 // content, so the rail never clips (app.css).
-export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, open, onOpenChange, tab, onTab, pairing, tabs = false, foldedNote }: {
+export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, open, onOpenChange, tab, onTab, pairing, tabs = false, foldedNote, calm }: {
+  // t-4267: what the Needs you tab says when it lists nothing because the main area shows what needs you ("Nothing else waits.").
+  calm?: string;
   fleet?: readonly AgentTileModel[];
   // The machines the person can see, for Usage's glance at each one's CPU, memory and disk.
   machines?: readonly MachineModel[];
@@ -127,7 +129,7 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
         {items.map(tabButton)}
       </nav>}
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        <Details tab={active} fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={messages} usage={usage} projects={projects} onOpen={onOpen} onResolve={onResolve} stale={stale} onReview={onReview} onPane={onPane} />
+        <Details tab={active} fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={messages} usage={usage} projects={projects} onOpen={onOpen} onResolve={onResolve} stale={stale} onReview={onReview} onPane={onPane} calm={calm} />
       </div>
     </section>}
     {!across && <nav ref={rail} className="rail" role="tablist" aria-orientation="vertical" aria-label={t('ide-details')} onKeyDown={railKey}>
@@ -144,7 +146,8 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
 
 // One subject of the details, on its own: the Inspector's tabs and the layout's panels (ADR-0068) draw the same thing.
 export type DetailsTab = Tab;
-export function Details({ tab, fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, pairing }: {
+export function Details({ tab, fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, pairing, calm }: {
+  calm?: string;
   tab: Tab;
   fleet?: readonly AgentTileModel[];
   machines?: readonly MachineModel[];
@@ -182,7 +185,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
     pairing?.cards.map((c) => c.id) ?? [], approvals.map((a) => [requestShown(a, agentOf(a.agentId)), status(a.id)])]), !!stale);
   return <>
     {tab === 'needs' && <div className="grid gap-2" data-plugin-notice-needs="">
-        {needs === 0 && <p className="muted">{t('attention-empty')}</p>}
+        {needs === 0 && <p className="muted">{calm ?? t('attention-empty')}</p>}
         {attention.filter((a) => !carded(a.id)).map(a => <button key={a.id} type="button" className="ide-row justify-between border border-needs-you/60 px-3 py-2" onClick={() => onOpen(a.id)}><span className="truncate font-medium">{visible(a.name)}</span><StateBadge state={a.state} /></button>)}
         {notice && <p role="alert" className="text-danger">{notice}</p>}
         {pairing && <PairCards ui={pairing} />}

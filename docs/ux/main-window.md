@@ -45,8 +45,13 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   panel in a column of its own beside the main area, never over it. Open, it has the subject's title and a close button, a row of
   icon tabs (Needs you, Changes, Projects, Team chat, Usage, with their counts and Alt+Shift+1…5), then the subject, at the width
   dragged on its inner edge (320 px at first; a double-click resets it). Closed, a 44 px rail of the same icons stays; one opens it
-  on that subject, and the top bar's switch beside Lock opens and closes it. Open or
-  closed, the subject and the width are remembered in this browser; a window under 1280 px starts with it closed. The phone has none.
+  on that subject, and the top bar's switch beside Lock opens and closes it.
+  - **Remembered:** the subject and the width in this browser. Open or closed is remembered per place (t-4267): Board and the Office
+    stay folded once the person folds them there. A place with no choice keeps the default, open; a window under 1280 px starts with it
+    closed.
+  - **Phone:** has none.
+  - **Needs you tab:** never repeats what the main area shows (t-4267, UI round 3). On Home it leaves out Home's first request; in
+    Needs you, the request chosen there, or every request when none is chosen. It lists the others, or says "Nothing else waits".
   The panes keep at least 480 px (t-4132): while they would not, the sidebar folds to its rail by itself, and the rail's open button
   says "Folded to give the panes room"; it opens again by itself once the window has room, unless the person closed it, and opens
   anyway when the person asks. The second area's drag then stops at the width that keeps the 480 px beside the sidebar as shown.

@@ -101,10 +101,11 @@ The old right rail's five places as tabs, beside the main area, never over it (t
 - 320 px wide at first (dragged on its inner edge, 260 to 560 px), a 40 px header with the tab's name and a close button, then
   five icon tabs (**Needs you, Changes, Projects, Team chat, Usage**, `Alt Shift 1…5` in the old rail's order, so each key means
   the same in both frames; the counts as pills), then the tab's list.
-- Closed, it keeps a 44 px rail of the same five icons with their counts; a click opens it on that tab. Open or closed and the tab are
-  remembered per window.
+- Closed, it keeps a 44 px rail of the same five icons with their counts; a click opens it on that tab. The tab is remembered per window;
+  open or closed per place, once the person opens or folds it there (t-4267). A place with no choice keeps the default, open.
 - The top bar's sidebar switch opens and closes it. Needs you shows compact request cards with Deny and Allow; the full card stays in
-  the Needs you place.
+  the Needs you place. It never repeats a request the main area shows (Home's first; Needs you's chosen one, or all of them when none
+  is chosen): it lists the others, or "Nothing else waits" (t-4267; `screens/sidebar-{home,needs}-{1440,1280}-{dark,light}.png`).
 - Below 1280 px it is closed by default (at 1200 px six panes beside it were too narrow for a chat); at the phone width there is
   none (the phone has its tabs).
 

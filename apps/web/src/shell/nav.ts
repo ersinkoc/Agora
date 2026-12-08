@@ -112,3 +112,21 @@ export function useShellOn(): boolean {
 function storage(): Storage | undefined {
   try { return typeof window !== 'undefined' ? window.localStorage : undefined; } catch { return undefined; }
 }
+
+/** t-4267 (UI round 3, R3-6): whether the right sidebar is open, remembered per place once the person opens or folds it there (Board and
+ *  the Office remember folded). A place with no choice follows the window's default, open (the maintainer, t-3974). t-4132's fold for
+ *  room still folds it by itself where the panes would be too narrow. */
+export type SidebarChoices = Partial<Record<PlaceId, boolean>>;
+const SIDEBAR_KEY = 'agora.shell.sidebar.v1';
+export function loadSidebarChoices(kv: Pick<Storage, 'getItem'> | undefined = storage()): SidebarChoices {
+  try {
+    const raw: unknown = JSON.parse(kv?.getItem(SIDEBAR_KEY) ?? '{}');
+    if (!raw || typeof raw !== 'object') return {};
+    const out: SidebarChoices = {};
+    for (const [k, v] of Object.entries(raw)) { const p = parsePlace(k); if (p && typeof v === 'boolean') out[p] = v; }
+    return out;
+  } catch { return {}; }
+}
+export function saveSidebarChoices(choices: SidebarChoices, kv: Pick<Storage, 'setItem'> | undefined = storage()): void {
+  try { kv?.setItem(SIDEBAR_KEY, JSON.stringify(choices)); } catch { /* holds for this visit */ }
+}

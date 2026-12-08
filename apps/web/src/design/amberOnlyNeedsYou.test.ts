@@ -55,6 +55,7 @@ const TAB_ID: Record<string, { uses: number; why: string }> = {
   'components/Inspector.tsx': { uses: 3, why: 'the tab id: opening the Needs you tab and showing its list' },
   'components/Console.tsx': { uses: 4, why: 'the tab id: the first tab, and Review and the status bar count opening it; the shell going to the Needs you place' },
   'shell/nav.ts': { uses: 1, why: 'the place id: Needs you among the places this browser may remember (t-3703)' },
+  'shell/sidebarShown.ts': { uses: 1, why: "the place id: what Needs you's main area shows, which the right sidebar leaves out (t-4267)" },
   'shell/place.ts': { uses: 1, why: 'the place id: Needs you in the PlaceId type (t-3703)' },
   'shell/places.tsx': { uses: 7, why: "the place id and the side panel's Needs you view it draws: its entry, a request chosen in it, Home's Review and its 'more in Needs you' going there, and the view's tab (t-3703)" },
   'layout/builtinPanels.tsx': { uses: 1, why: 'the tab id: the Needs you panel (approvals) draws that tab of the side panel' },
