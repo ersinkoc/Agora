@@ -93,8 +93,8 @@ fn parse<'a>(op: &str, args: &'a [String]) -> Result<Ask<'a>, Said> {
     }
 }
 
-/// Where the change goes. ADR-0155 / t-2125: the project's board writer, as the hub routes it (open with agent-188: this seam is the
-/// only place that names the target).
+/// Leave the target empty so the hub routes the change to the project's board writer. It answers for its shared boards itself
+/// (ADR-0155, t-2931), and routes a node-local team's change to the agent's machine (t-2125).
 fn writer_target(_team: Option<&v1::ProjectTeam>) -> String {
     String::new()
 }
