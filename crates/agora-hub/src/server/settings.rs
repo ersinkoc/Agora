@@ -413,7 +413,7 @@ pub(crate) fn release_list(
     channel: &str,
     any_channel: bool,
 ) -> Result<command_ok::Result, Error> {
-    let Some(dir) = hub.releases_dir() else {
+    let Some((dir, open)) = hub.kept_releases() else {
         return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
             .with("capability", agora_protocol::handshake::HUB_RELEASES_V1));
     };
@@ -423,9 +423,9 @@ pub(crate) fn release_list(
     Ok(command_ok::Result::ReleaseList(v1::ReleaseListResult {
         // ADR-0142 Amendment B: a node's answer carries the first-party agent list; the owner's window has no use for it.
         releases: if any_channel {
-            crate::releases::list(dir, channel)
+            crate::releases::list(dir, channel, open)
         } else {
-            crate::releases::list_for_node(dir, channel)
+            crate::releases::list_for_node(dir, channel, open)
         },
         hub_version: env!("CARGO_PKG_VERSION").to_string(),
     }))

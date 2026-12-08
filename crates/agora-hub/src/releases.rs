@@ -17,6 +17,7 @@ use agora_protocol::release::{
 use agora_protocol::v1;
 use agora_protocol::{Error, ErrorCode};
 
+use crate::proxy::Opener;
 use crate::router::PreviewLink;
 
 /// The folder of the releases, in the hub's folder.
@@ -59,13 +60,14 @@ pub fn prune(dir: &Path) {
 }
 
 /// At most `max` bytes of `path`; `None` when it is longer or cannot be read, and when it is not a regular file of its own: a link is
-/// never followed (looked at without following it first) and the opened handle must itself be a regular file, so a FIFO is never
+/// never followed (looked at without following it first, then opened with `open`, the platform's no-follow open in a running hub, so
+/// a link swapped in between the two is not followed either) and the opened handle must itself be a regular file, so a FIFO is never
 /// waited on (as `proxy::read_from`; this crate has no platform code of its own).
-fn read_bounded(path: &Path, max: usize) -> Option<Vec<u8>> {
+fn read_bounded(path: &Path, max: usize, open: Opener) -> Option<Vec<u8>> {
     if !std::fs::symlink_metadata(path).ok()?.file_type().is_file() {
         return None;
     }
-    let file = std::fs::File::open(path).ok()?;
+    let file = open(path).ok()?;
     if !file.metadata().ok()?.is_file() {
         return None;
     }
@@ -97,16 +99,23 @@ fn targets_of(manifest: &[u8], version: &str) -> Option<Vec<v1::ReleaseTarget>> 
         .collect()
 }
 
-/// The kept release `version`, as `ReleaseList` hands it on; `None` when it is not kept whole.
-pub fn entry(dir: &Path, version: &str) -> Option<v1::ReleaseEntry> {
+/// The kept release `version`, as `ReleaseList` hands it on, its files opened with `open` ([`read_bounded`]); `None` when it is not
+/// kept whole.
+pub fn entry(dir: &Path, version: &str, open: Opener) -> Option<v1::ReleaseEntry> {
     if !version_shape(version) {
         return None;
     }
     let at = dir.join(version);
-    let manifest = read_bounded(&at.join(MANIFEST_FILE), MAX_MANIFEST_BYTES)?;
+    // The release's own folder, never a link, as [`kept`] lists them (a node names the version it fetches, which skips `kept`). The
+    // folders above it are not checked at the open: see the follow-up on intermediate links.
+    if !std::fs::symlink_metadata(&at).ok()?.is_dir() {
+        return None;
+    }
+    let manifest = read_bounded(&at.join(MANIFEST_FILE), MAX_MANIFEST_BYTES, open)?;
     let sig = read_bounded(
         &at.join(format!("{MANIFEST_FILE}.sig")),
         agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
+        open,
     )?;
     let manifest_sig = String::from_utf8(sig).ok()?;
     let targets = targets_of(&manifest, version)?;
@@ -114,7 +123,7 @@ pub fn entry(dir: &Path, version: &str) -> Option<v1::ReleaseEntry> {
         .ok()?
         .get("published_ms")?
         .as_u64()?;
-    let added_ms = read_bounded(&at.join(ADDED_FILE), 32)
+    let added_ms = read_bounded(&at.join(ADDED_FILE), 32, open)
         .and_then(|b| String::from_utf8(b).ok())
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(0);
@@ -130,13 +139,13 @@ pub fn entry(dir: &Path, version: &str) -> Option<v1::ReleaseEntry> {
     })
 }
 
-/// The releases kept in `dir`, newest first, of `channel` (`""`: every channel).
-pub fn list(dir: &Path, channel: &str) -> Vec<v1::ReleaseEntry> {
+/// The releases kept in `dir`, newest first, of `channel` (`""`: every channel), their files opened with `open`.
+pub fn list(dir: &Path, channel: &str, open: Opener) -> Vec<v1::ReleaseEntry> {
     kept(dir)
         .iter()
         .rev()
         .filter(|v| channel.is_empty() || channel_of(v) == channel)
-        .filter_map(|v| entry(dir, v))
+        .filter_map(|v| entry(dir, v, open))
         .collect()
 }
 
@@ -150,11 +159,12 @@ const MAX_RULES_LIST_BYTES: usize = 256 * 1024;
 
 /// A signed file `name` and its `.sig` as `agora hub releases add` kept them for the release at `at`: both regular files of their own
 /// (never reached through a link), the file at most `max` bytes and the signature text UTF-8; `None` when either is missing or not so.
-fn kept_signed_pair(at: &Path, name: &str, max: usize) -> Option<(Vec<u8>, String)> {
-    let payload = read_bounded(&at.join(name), max)?;
+fn kept_signed_pair(at: &Path, name: &str, max: usize, open: Opener) -> Option<(Vec<u8>, String)> {
+    let payload = read_bounded(&at.join(name), max, open)?;
     let sig = read_bounded(
         &at.join(format!("{name}.sig")),
         agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
+        open,
     )
     .and_then(|b| String::from_utf8(b).ok())?;
     Some((payload, sig))
@@ -176,15 +186,17 @@ fn node_answer_size(releases: &[v1::ReleaseEntry]) -> usize {
 /// out when the answer with it would encode to more than [`NODE_ANSWER_BUDGET`], so a list never costs a node its releases; the agent
 /// list takes the room first, then the rule list. The node then gets them from `agora update`. Only handed on: the node checks each
 /// under its own pin and record, and takes the rule list only under its own `manifests.updates`.
-pub fn list_for_node(dir: &Path, channel: &str) -> Vec<v1::ReleaseEntry> {
-    let mut all = list(dir, channel);
+pub fn list_for_node(dir: &Path, channel: &str, open: Opener) -> Vec<v1::ReleaseEntry> {
+    let mut all = list(dir, channel, open);
     let newest_with = |all: &[v1::ReleaseEntry], name: &str| {
         all.iter()
             .position(|e| dir.join(&e.version).join(name).is_file())
     };
     if let Some(i) = newest_with(&all, AGENT_LIST_FILE) {
         let at = dir.join(&all[i].version);
-        if let Some((payload, sig)) = kept_signed_pair(&at, AGENT_LIST_FILE, MAX_AGENT_LIST_BYTES) {
+        if let Some((payload, sig)) =
+            kept_signed_pair(&at, AGENT_LIST_FILE, MAX_AGENT_LIST_BYTES, open)
+        {
             all[i].agent_list = payload;
             all[i].agent_list_sig = sig;
             if node_answer_size(&all) > NODE_ANSWER_BUDGET {
@@ -195,7 +207,9 @@ pub fn list_for_node(dir: &Path, channel: &str) -> Vec<v1::ReleaseEntry> {
     }
     if let Some(i) = newest_with(&all, RULES_LIST_FILE) {
         let at = dir.join(&all[i].version);
-        if let Some((payload, sig)) = kept_signed_pair(&at, RULES_LIST_FILE, MAX_RULES_LIST_BYTES) {
+        if let Some((payload, sig)) =
+            kept_signed_pair(&at, RULES_LIST_FILE, MAX_RULES_LIST_BYTES, open)
+        {
             all[i].detection_rules = payload;
             all[i].detection_rules_sig = sig;
             if node_answer_size(&all) > NODE_ANSWER_BUDGET {
@@ -269,17 +283,18 @@ impl Drop for FetchSlot {
 
 /// The kept binary of `target` in release `version`, and its entry: a plain file (never a link) of exactly the entry's size, named as
 /// the release workflow names it. `update.not_available` when the hub keeps no such release or its file is not whole;
-/// `update.manifest` (`field`) when the release has no such target.
+/// `update.manifest` (`field`) when the release has no such target. The release's own files are opened with `open`.
 pub fn file_for(
     dir: &Path,
     version: &str,
     target: &str,
+    open: Opener,
 ) -> Result<(PathBuf, v1::ReleaseTarget), Error> {
     let not_available = || Error::new(ErrorCode::UpdateNotAvailable).with("version", version);
     if !version_shape(version) {
         return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "version"));
     }
-    let entry = entry(dir, version).ok_or_else(not_available)?;
+    let entry = entry(dir, version, open).ok_or_else(not_available)?;
     let t = entry
         .targets
         .into_iter()
@@ -328,10 +343,13 @@ async fn read_some(file: std::fs::File, want: usize) -> Option<(std::fs::File, V
 /// [`MAX_STREAM`], `TARGET_GONE` when the file could not be read whole. A node's `RELEASE_END`
 /// or the stream's close ends it before the next read (at most one read, [`READ_AHEAD`], was on its way); [`MAX_STREAM`] is checked
 /// between reads, so a link that stops taking frames but stays open holds the node's place until it drops. The bytes never pass through the event store.
+/// The file is opened with `open` and sent only when the opened handle is a regular file: a link swapped in after [`file_for`] looked
+/// is not followed (the platform's no-follow open in a running hub), and a FIFO is not waited on (`TARGET_GONE`).
 pub async fn send_binary(
     mut link: PreviewLink,
     path: PathBuf,
     size: u64,
+    open: Opener,
     slot: FetchSlot,
     first_credit: Duration,
     idle: Duration,
@@ -347,9 +365,9 @@ pub async fn send_binary(
     let mut sent: u64 = 0;
     let mut why = Why::Closed;
     let mut ended_by_node = false;
-    let mut file = match std::fs::File::open(&path) {
-        Ok(f) => Some(f),
-        Err(_) => {
+    let mut file = match open(&path) {
+        Ok(f) if f.metadata().is_ok_and(|m| m.is_file()) => Some(f),
+        _ => {
             why = Why::TargetGone;
             None
         }
@@ -458,11 +476,11 @@ pub fn begin_fetch(
     node: &str,
     f: &v1::ReleaseFetch,
 ) -> Result<v1::ReleaseFetchResult, Error> {
-    let dir = hub.releases_dir().ok_or_else(|| {
+    let (dir, open) = hub.kept_releases().ok_or_else(|| {
         Error::new(ErrorCode::ProtocolCapabilityMissing)
             .with("capability", agora_protocol::handshake::HUB_RELEASES_V1)
     })?;
-    let (path, t) = file_for(dir, &f.version, &f.target)?;
+    let (path, t) = file_for(dir, &f.version, &f.target, open)?;
     let slot = hub.release_fetches().begin(node)?;
     let link = hub.router().open_release_stream(node)?;
     let result = v1::ReleaseFetchResult {
@@ -470,7 +488,15 @@ pub fn begin_fetch(
         size: t.size,
         sha256: t.sha256,
     };
-    tokio::spawn(send_binary(link, path, t.size, slot, FIRST_CREDIT, IDLE));
+    tokio::spawn(send_binary(
+        link,
+        path,
+        t.size,
+        open,
+        slot,
+        FIRST_CREDIT,
+        IDLE,
+    ));
     Ok(result)
 }
 
@@ -478,6 +504,9 @@ pub fn begin_fetch(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// A plain open (it follows a link): the look before it is all that refuses one here.
+    const PLAIN: Opener = |p| std::fs::File::open(p);
 
     fn manifest(version: &str, channel: &str) -> String {
         format!(
@@ -521,9 +550,12 @@ mod tests {
         )
         .unwrap();
         keep(&dir, "agora-update-0123", &manifest("0.3.53", "stable"));
-        let all: Vec<String> = list(&dir, "").into_iter().map(|e| e.version).collect();
+        let all: Vec<String> = list(&dir, "", PLAIN)
+            .into_iter()
+            .map(|e| e.version)
+            .collect();
         assert_eq!(all, ["0.3.52-preview.1", "0.3.51", "0.3.50"]);
-        let stable = list(&dir, "stable");
+        let stable = list(&dir, "stable", PLAIN);
         assert_eq!(stable.len(), 2);
         let e = &stable[0];
         assert_eq!(
@@ -539,9 +571,9 @@ mod tests {
         assert_eq!(e.targets[0].size, 3);
         assert_eq!(e.manifest, manifest("0.3.51", "stable").into_bytes());
         assert!(e.manifest_sig.starts_with("-----BEGIN SSH SIGNATURE-----"));
-        assert_eq!(list(&dir, "preview").len(), 1);
+        assert_eq!(list(&dir, "preview", PLAIN).len(), 1);
         // No folder at all: nothing kept.
-        assert!(list(&dir.join("none"), "").is_empty());
+        assert!(list(&dir.join("none"), "", PLAIN).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -560,7 +592,7 @@ mod tests {
             }
         };
         // No release has one: nothing carried.
-        assert!(list_for_node(&dir, "stable")
+        assert!(list_for_node(&dir, "stable", PLAIN)
             .iter()
             .all(|e| e.agent_list.is_empty() && e.agent_list_sig.is_empty()));
         // 0.3.52 has a list without its signature, 0.3.51 a whole one, 0.3.50 an older one: the newest with a list is 0.3.52, which is
@@ -568,19 +600,21 @@ mod tests {
         put("0.3.52", b"{\"v\":52}", None);
         put("0.3.51", b"{\"v\":51}", Some("SIG51"));
         put("0.3.50", b"{\"v\":50}", Some("SIG50"));
-        let got = list_for_node(&dir, "stable");
+        let got = list_for_node(&dir, "stable", PLAIN);
         assert_eq!(got.len(), 3);
         assert!(got.iter().all(|e| e.agent_list.is_empty()));
         // Whole on the newest: carried there only.
         put("0.3.52", b"{\"v\":52}", Some("SIG52"));
-        let got = list_for_node(&dir, "stable");
+        let got = list_for_node(&dir, "stable", PLAIN);
         assert_eq!(
             (got[0].agent_list.as_slice(), got[0].agent_list_sig.as_str()),
             (&b"{\"v\":52}"[..], "SIG52")
         );
         assert!(got[1..].iter().all(|e| e.agent_list.is_empty()));
         // The window's list never carries it.
-        assert!(list(&dir, "").iter().all(|e| e.agent_list.is_empty()));
+        assert!(list(&dir, "", PLAIN)
+            .iter()
+            .all(|e| e.agent_list.is_empty()));
         // A list that is a link (to a file the hub's folder does not hold) is never read: nothing carried.
         #[cfg(unix)]
         {
@@ -589,14 +623,14 @@ mod tests {
             std::fs::remove_file(dir.join("0.3.52").join(AGENT_LIST_FILE)).unwrap();
             std::os::unix::fs::symlink(&elsewhere, dir.join("0.3.52").join(AGENT_LIST_FILE))
                 .unwrap();
-            assert!(list_for_node(&dir, "stable")
+            assert!(list_for_node(&dir, "stable", PLAIN)
                 .iter()
                 .all(|e| e.agent_list.is_empty()));
             std::fs::remove_file(dir.join("0.3.52").join(AGENT_LIST_FILE)).unwrap();
         }
         // Too large for a frame with the rest of the answer: left out, the releases still listed.
         put("0.3.52", &vec![b' '; NODE_ANSWER_BUDGET], Some("SIG52"));
-        let got = list_for_node(&dir, "stable");
+        let got = list_for_node(&dir, "stable", PLAIN);
         assert_eq!(got.len(), 3);
         assert!(got.iter().all(|e| e.agent_list.is_empty()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -633,12 +667,12 @@ mod tests {
                 .collect()
         };
         // No release has one: nothing carried.
-        assert!(rules(&list_for_node(&dir, "stable")).is_empty());
+        assert!(rules(&list_for_node(&dir, "stable", PLAIN)).is_empty());
         // The rule list is on 0.3.58, the agent list on 0.3.59: each goes on its own newest entry.
         put("0.3.58", RULES_LIST_FILE, b"{\"r\":58}", Some("RSIG58"));
         put("0.3.57", RULES_LIST_FILE, b"{\"r\":57}", Some("RSIG57"));
         put("0.3.59", AGENT_LIST_FILE, b"{\"a\":59}", Some("ASIG59"));
-        let got = list_for_node(&dir, "stable");
+        let got = list_for_node(&dir, "stable", PLAIN);
         assert_eq!(got.len(), 3);
         assert_eq!(
             rules(&got),
@@ -650,13 +684,13 @@ mod tests {
         );
         assert_eq!(got[0].agent_list, b"{\"a\":59}");
         // The window's list never carries it.
-        assert!(rules(&list(&dir, "")).is_empty());
+        assert!(rules(&list(&dir, "", PLAIN)).is_empty());
         // The newest with a list has no signature: nothing carried, never an older list in its place.
         put("0.3.59", RULES_LIST_FILE, b"{\"r\":59}", None);
-        assert!(rules(&list_for_node(&dir, "stable")).is_empty());
+        assert!(rules(&list_for_node(&dir, "stable", PLAIN)).is_empty());
         put("0.3.59", RULES_LIST_FILE, b"{\"r\":59}", Some("RSIG59"));
         assert_eq!(
-            rules(&list_for_node(&dir, "stable")),
+            rules(&list_for_node(&dir, "stable", PLAIN)),
             [(
                 "0.3.59".to_string(),
                 b"{\"r\":59}".to_vec(),
@@ -671,7 +705,7 @@ mod tests {
             std::fs::remove_file(dir.join("0.3.59").join(RULES_LIST_FILE)).unwrap();
             std::os::unix::fs::symlink(&elsewhere, dir.join("0.3.59").join(RULES_LIST_FILE))
                 .unwrap();
-            assert!(rules(&list_for_node(&dir, "stable")).is_empty());
+            assert!(rules(&list_for_node(&dir, "stable", PLAIN)).is_empty());
             std::fs::remove_file(dir.join("0.3.59").join(RULES_LIST_FILE)).unwrap();
         }
         // Over the rule list's own cap: not read.
@@ -681,7 +715,7 @@ mod tests {
             &vec![b' '; MAX_RULES_LIST_BYTES + 1],
             Some("RSIG59"),
         );
-        assert!(rules(&list_for_node(&dir, "stable")).is_empty());
+        assert!(rules(&list_for_node(&dir, "stable", PLAIN)).is_empty());
         // The agent list fits alone, but not with the rule list too: the agent list stays, the rule list is left out, the releases
         // are all listed.
         put(
@@ -690,14 +724,14 @@ mod tests {
             &vec![b' '; 200 * 1024],
             Some("RSIG59"),
         );
-        assert_eq!(rules(&list_for_node(&dir, "stable")).len(), 1);
+        assert_eq!(rules(&list_for_node(&dir, "stable", PLAIN)).len(), 1);
         put(
             "0.3.59",
             AGENT_LIST_FILE,
             &vec![b' '; 800 * 1024],
             Some("ASIG59"),
         );
-        let got = list_for_node(&dir, "stable");
+        let got = list_for_node(&dir, "stable", PLAIN);
         assert_eq!(got.len(), 3);
         assert_eq!(got[0].agent_list.len(), 800 * 1024);
         assert!(rules(&got).is_empty());
@@ -711,7 +745,7 @@ mod tests {
         let mut big = manifest("0.3.50", "stable");
         big.push_str(&" ".repeat(MAX_MANIFEST_BYTES));
         keep(&dir, "0.3.50", &big);
-        assert!(list(&dir, "").is_empty());
+        assert!(list(&dir, "", PLAIN).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -815,7 +849,7 @@ mod tests {
         keep_binary(&dir, "0.3.50", &program);
         let hub =
             crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
-        hub.keep_releases_in(dir.clone());
+        hub.keep_releases_in(dir.clone(), PLAIN);
         let (reg, _commands) = hub.router().register_with_capabilities("n", vec![]);
         let mut q = reg.preview_queue().unwrap();
 
@@ -877,7 +911,7 @@ mod tests {
         keep_binary(&dir, "0.3.50", &program);
         let hub =
             crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
-        hub.keep_releases_in(dir.clone());
+        hub.keep_releases_in(dir.clone(), PLAIN);
         let (reg, _commands) = hub.router().register_with_capabilities("n", vec![]);
         let mut q = reg.preview_queue().unwrap();
         let r = begin_fetch(&hub, "n", &fetch("0.3.50", TARGET)).unwrap();
@@ -917,7 +951,7 @@ mod tests {
             crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
         let (reg, _commands) = hub.router().register_with_capabilities("n", vec![]);
         let mut q = reg.preview_queue().unwrap();
-        let (path, t) = file_for(&dir, "0.3.50", TARGET).unwrap();
+        let (path, t) = file_for(&dir, "0.3.50", TARGET, PLAIN).unwrap();
         let slot = hub.release_fetches().begin("n").unwrap();
         let link = hub.router().open_release_stream("n").unwrap();
         let stream = link.stream();
@@ -926,6 +960,7 @@ mod tests {
             link,
             path,
             t.size,
+            PLAIN,
             slot,
             Duration::from_millis(50),
             Duration::from_secs(30),
@@ -960,12 +995,20 @@ mod tests {
             crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
         let (reg, _commands) = hub.router().register_with_capabilities("n", vec![]);
         let mut q = reg.preview_queue().unwrap();
-        let (path, t) = file_for(&dir, "0.3.50", TARGET).unwrap();
+        let (path, t) = file_for(&dir, "0.3.50", TARGET, PLAIN).unwrap();
         std::fs::remove_file(&path).unwrap();
         let slot = hub.release_fetches().begin("n").unwrap();
         let link = hub.router().open_release_stream("n").unwrap();
         let stream = link.stream();
-        let task = tokio::spawn(send_binary(link, path, t.size, slot, FIRST_CREDIT, IDLE));
+        let task = tokio::spawn(send_binary(
+            link,
+            path,
+            t.size,
+            PLAIN,
+            slot,
+            FIRST_CREDIT,
+            IDLE,
+        ));
         assert!(
             next(&mut q).await.is_none(),
             "nothing before the first credit"
@@ -996,7 +1039,7 @@ mod tests {
         let (_reg, _commands) = hub.router().register_with_capabilities("n", vec![]);
         let code = |v: &str, t: &str| begin_fetch(&hub, "n", &fetch(v, t)).unwrap_err().code;
         assert_eq!(code("0.3.50", TARGET), ErrorCode::ProtocolCapabilityMissing);
-        hub.keep_releases_in(dir.clone());
+        hub.keep_releases_in(dir.clone(), PLAIN);
         assert_eq!(code("0.3.49", TARGET), ErrorCode::UpdateNotAvailable);
         assert_eq!(code("../0.3.50", TARGET), ErrorCode::ProtocolInvalidMessage);
         assert_eq!(
@@ -1017,6 +1060,100 @@ mod tests {
             "a refused fetch keeps no place"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The file at `p` becomes a link to `outside` (beside the release folders) just before it is opened: what a swap between
+    /// the look and the open does. Only `added-ms` and the binary are swapped.
+    #[cfg(unix)]
+    fn swap_for_a_link(p: &Path) {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name == ADDED_FILE || name == format!("agora-{TARGET}") {
+            let outside = p.parent().unwrap().parent().unwrap().join("outside");
+            std::fs::remove_file(p).unwrap();
+            std::os::unix::fs::symlink(outside, p).unwrap();
+        }
+    }
+
+    /// The swap, then an open that follows the link: what a plain open did.
+    #[cfg(unix)]
+    const SWAP_THEN_FOLLOW: Opener = |p| {
+        swap_for_a_link(p);
+        std::fs::File::open(p)
+    };
+
+    /// The swap, then an open that refuses a link, as the platform's no-follow open does.
+    #[cfg(unix)]
+    const SWAP_THEN_REFUSE: Opener = |p| {
+        swap_for_a_link(p);
+        if std::fs::symlink_metadata(p)?.file_type().is_symlink() {
+            return Err(std::io::Error::other("a link"));
+        }
+        std::fs::File::open(p)
+    };
+
+    /// ADR-0142 Amendment B: a kept release's files are opened with the hub's opener, after the look, so a link swapped in between
+    /// the two is refused by it; a plain open would read the file outside.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_swapped_in_at_the_open_is_not_followed() {
+        let dir = temp("releases-swap");
+        std::fs::write(dir.join("outside"), "424242").unwrap();
+        keep(&dir, "0.3.50", &manifest("0.3.50", "stable"));
+        assert_eq!(
+            entry(&dir, "0.3.50", SWAP_THEN_FOLLOW).unwrap().added_ms,
+            424242
+        );
+        std::fs::remove_file(dir.join("0.3.50").join(ADDED_FILE)).unwrap();
+        std::fs::write(dir.join("0.3.50").join(ADDED_FILE), "42").unwrap();
+        let e = entry(&dir, "0.3.50", SWAP_THEN_REFUSE).unwrap();
+        assert_eq!(e.added_ms, 0, "the file outside is never read");
+        // A version folder that is a link (to a release kept outside) is not read through, as `kept` never lists one.
+        keep(
+            &dir.join("elsewhere"),
+            "0.3.51",
+            &manifest("0.3.51", "stable"),
+        );
+        std::os::unix::fs::symlink(dir.join("elsewhere").join("0.3.51"), dir.join("0.3.51"))
+            .unwrap();
+        assert!(entry(&dir.join("elsewhere"), "0.3.51", PLAIN).is_some());
+        assert!(entry(&dir, "0.3.51", PLAIN).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A binary swapped for a link after [`file_for`] looked, or opened as something other than a regular file, is not sent: the
+    /// node gets `TARGET_GONE` (after its first credit) and none of the bytes outside.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_binary_swapped_for_a_link_is_not_sent() {
+        // The binary opens as its folder: a handle that is not a regular file.
+        const OPEN_THE_FOLDER: Opener = |p| {
+            if p.ends_with(format!("agora-{TARGET}")) {
+                return std::fs::File::open(p.parent().unwrap());
+            }
+            std::fs::File::open(p)
+        };
+        for open in [SWAP_THEN_REFUSE, OPEN_THE_FOLDER] {
+            let dir = temp("releases-swap-binary");
+            std::fs::write(dir.join("outside"), "xyz").unwrap();
+            keep_binary(&dir, "0.3.50", b"abc");
+            let hub = crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap())
+                .unwrap();
+            hub.keep_releases_in(dir.clone(), open);
+            let (reg, _commands) = hub.router().register_with_capabilities("n", vec![]);
+            let mut q = reg.preview_queue().unwrap();
+            let stream = begin_fetch(&hub, "n", &fetch("0.3.50", TARGET))
+                .unwrap()
+                .stream;
+            credit(&hub, stream, 1024);
+            let end = next(&mut q).await.unwrap();
+            assert_eq!((end.stream, end.kind), (stream, RELEASE_END));
+            let end = v1::PreviewEnd::decode(end.payload.as_slice()).unwrap();
+            assert_eq!(
+                (end.reason(), end.bytes_from_target),
+                (v1::PreviewCloseReason::TargetGone, 0)
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

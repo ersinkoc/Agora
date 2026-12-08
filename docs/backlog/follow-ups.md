@@ -373,10 +373,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   non-append `ReplicaTable` replaces the whole table). The board is kept by card from store version 27 (t-3461); the row delta of
   [the settings delta supplement](../reviews/2026-12-06-replica-settings-delta-schema-supplement.md) is what is left, and waits on the
   maintainer.
-- ADR-0142 Amendment B (t-948, 49f171137): the hub reads a kept release's files (`releases::read_bounded`) only as regular files of
-  their own, checked without following a link before the open and again on the opened handle, but with a plain `open`: a link
-  swapped in between the two is followed. That needs write access to the hub's private releases folder, so it is accepted for now
-  (agent-113, 2026-12-04). Closing it means passing the platform's no-follow opener in, as `proxy::read_from` takes one.
+- ADR-0142 Amendment B (t-948; sweep 11, agent-28): the hub opens a kept release's files with the platform's no-follow open, and a
+  version folder that is a link is refused at the look (`releases::entry`), but a folder above the file (the releases folder or the
+  version folder) swapped for a link between the look and the open is still followed: the no-follow open guards the last component
+  only. That needs write access to the hub's private folder, so it is accepted for now (agent-113, 2026-12-08). Closing it needs an
+  `openat`-style walk from the hub's folder in `agora-platform`.
 - **Open question: can a Codex dialog appear after the empty composer, while the node types?** ([the framed composer audit](../reviews/2026-12-04-codex-framed-composer-audit.md),
   O3, 2026-12-04). ADR-0057 gates the Enter after typing (`[[typed]]` and `input_box`). The typing itself is gated by `[[ready]]` only
   when it starts. A Codex dialog that appeared between that check and the typing would take the typed letters as its keys. The worst case

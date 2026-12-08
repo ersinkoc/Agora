@@ -3846,7 +3846,7 @@ mod release_list_tests {
         for v in ["0.3.50", "0.3.51", "0.3.52-preview.1"] {
             keep(&dir, v);
         }
-        hub.keep_releases_in(dir.clone());
+        hub.keep_releases_in(dir.clone(), |p| std::fs::File::open(p));
         let owner = |c: &str| versions(release_command(&hub, &who(Role::Owner), &ask(c)).unwrap());
         assert_eq!(
             owner(""),

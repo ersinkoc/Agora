@@ -358,8 +358,9 @@ pub struct Hub {
     replication: crate::server::Replication,
     /// ADR-0119: the cross-machine helper starts this hub carries (chains, pending starts, per-machine limits), in memory only.
     helpers: std::sync::Mutex<crate::helpers::HelperBroker>,
-    /// ADR-0019 Amendment A decision 3: the folder of the releases this hub keeps (`agora hub releases`), set once at its start.
-    releases: std::sync::OnceLock<std::path::PathBuf>,
+    /// ADR-0019 Amendment A decision 3: the folder of the releases this hub keeps (`agora hub releases`) and how their files are
+    /// opened, set once at its start.
+    releases: std::sync::OnceLock<(std::path::PathBuf, crate::proxy::Opener)>,
     /// ADR-0019 Amendment A (t-601): the nodes streaming a release binary now (`ReleaseFetch`).
     release_fetches: Arc<crate::releases::Fetching>,
     inner: Mutex<Inner>,
@@ -859,14 +860,17 @@ impl Hub {
     }
 
     /// ADR-0019 Amendment A decision 3: keeps the releases in `dir` (`<hub dir>/releases`, filled by `agora hub releases add`), said
-    /// once at the hub's start; a hub never told keeps none and answers `ReleaseList` with `protocol.capability_missing`.
-    pub fn keep_releases_in(&self, dir: std::path::PathBuf) {
-        let _ = self.releases.set(dir);
+    /// once at the hub's start; a hub never told keeps none and answers `ReleaseList` with `protocol.capability_missing`. Their files
+    /// are opened with `open`: the hub's command passes `agora_platform::open_read_no_follow` (this crate has no platform code).
+    pub fn keep_releases_in(&self, dir: std::path::PathBuf, open: crate::proxy::Opener) {
+        let _ = self.releases.set((dir, open));
     }
 
-    /// The folder of the releases this hub keeps, when it keeps any.
-    pub fn releases_dir(&self) -> Option<&std::path::Path> {
-        self.releases.get().map(std::path::PathBuf::as_path)
+    /// The folder of the releases this hub keeps and how their files are opened, when it keeps any.
+    pub fn kept_releases(&self) -> Option<(&std::path::Path, crate::proxy::Opener)> {
+        self.releases
+            .get()
+            .map(|(dir, open)| (dir.as_path(), *open))
     }
 
     /// The nodes streaming a release binary now.
