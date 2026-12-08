@@ -47,7 +47,7 @@ const props = (item?: string, over: Partial<PanelState> = {}): PlaceProps => ({
 });
 const draw = (p: PlaceProps) => act(() => root.render(<><aside><Second {...p} /></aside><main><Main {...p} /></main></>));
 const title = () => host.querySelector('main .shell-main__title')?.textContent;
-const rows = () => [...host.querySelectorAll<HTMLButtonElement>('aside button')];
+const rows = () => [...host.querySelectorAll<HTMLButtonElement>('aside .shell-list:not([data-board-project-rows]) button')];
 
 describe('the Board place opens on a project\'s columns (R3-9)', () => {
   it('opens on the first project when none was opened before, and names it in the crumb', () => {

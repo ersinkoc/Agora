@@ -24,6 +24,7 @@ import { visible } from '../net/hidden';
 import { setChatFocus, useChatFocus } from '../components/chatFocus';
 import { AgentAvatar } from '../components/kit';
 import { teamUnread } from '../components/UnreadChip';
+import { BoardProjectPage, BoardProjectRows, openBoardPage, useBoardPage } from './boardProject';
 
 // What needs you: every request, and every agent that waits without one (the same count as the window's status line).
 export function needsCount(s: Pick<PanelState, 'approvals' | 'fleet'>): number {
@@ -197,15 +198,18 @@ export function agentsTrail({ state, nav, host }: PlaceProps): Crumb[] {
 function BoardSecond({ state, nav }: PlaceProps) {
   const boards = namedBoards(state).filter((b) => !b.writer);
   const shown = shownBoard(boards, nav.item);
+  const shownOne = boards.find((b) => b.projectId === shown);
   return <>
     <SideTitle labelKey="shell-place-board" />
     <div className="shell-list">
-      {boards.map((b) => <ListRow key={b.projectId} current={shown === b.projectId} onClick={() => nav.go('board', b.projectId)} leading={<Icon name="folder" className="size-4 text-muted" />}
+      {boards.map((b) => <ListRow key={b.projectId} current={shown === b.projectId} onClick={() => { openBoardPage(b.projectId, 'columns'); nav.go('board', b.projectId); }} leading={<Icon name="folder" className="size-4 text-muted" />}
         label={<b>{b.project}</b>} meta={<BoardCounts tasks={b.tasks} />} />)}
       {boards.length > 0 && <ListRow current={nav.item === ALL_BOARDS} onClick={() => nav.go('board', ALL_BOARDS)} leading={<Icon name="board" className="size-4 text-muted" />}
         label={t('shell-all-projects')} meta={<BoardCounts tasks={boards.flatMap((b) => b.tasks)} />} />}
       {boards.length === 0 && <SideCalm line={t('board-view-empty-title')} hint={t('board-view-empty-hint')} />}
     </div>
+    {/* t-4304: the shown project's Team and Workspaces (the frame's "Project" group), which open in the main area. */}
+    {shownOne && <BoardProjectRows board={shownOne} group={(label) => <Group label={label} />} />}
   </>;
 }
 /** Board's item for All projects: every board, the boards other people write included, as the side panel lists them. */
@@ -249,11 +253,13 @@ function BoardMain(p: PlaceProps) {
     keepBoard(id);
     if (item !== id) go('board', id);
   }, [id, item, go]);
+  const page = useBoardPage(id);
   const board = id ? own.find((b) => b.projectId === id) : undefined;
   if (!board) return <DetailsMain {...p} state={{ ...p.state, boards }} tab="board" />;
   return <div className="shell-scroll">
     <h2 className="shell-main__title">{board.project}</h2>
-    <BoardColumns board={board} onNavigate={() => p.nav.go('agents')} />
+    {page === 'columns' ? <BoardColumns board={board} onNavigate={() => p.nav.go('agents')} />
+      : <BoardProjectPage board={board} page={page} machines={p.state.machines} />}
   </div>;
 }
 
