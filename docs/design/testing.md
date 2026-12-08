@@ -18,3 +18,31 @@
 - **Performance:** benchmarks for PTY → VT → detection → fanout with 1 and 20+ terminals and several clients;
   regressions fail CI above a threshold.
 - **Real-agent smoke tests:** manual or nightly, opt-in, with dedicated accounts.
+
+## Browser checks of what a person does to an agent
+
+Each script starts a throw-away hub and node with `agora-fake-agent` only (`scripts/browser-harness.mjs`), except those marked
+"fixture", which use the web app's own Vite server and fake data. `AGORA_E2E_FRAME=shell|old` chooses the frame (`scripts/e2e-frame.mjs`);
+unset is the app's default, the shell. ci.yml's web job runs the scripts marked CI (CI runs by hand), and `scripts/local-ci.sh` reads
+that list from ci.yml, frames included; the others are run by hand when their area changes.
+
+| Action | Script | Frame | CI |
+| --- | --- | --- | --- |
+| A pane's head card: Restart (asks, stops, opens Start with the kind chosen) and Stop (asks, closes) | `e2e-live-controls` | shell and old | yes |
+| A pane's ⋯ Restart… (an agent in the project folder and one in its own working copy) | `e2e-restart-agent` | shell only | yes |
+| Lock (the agents keep running; a reload stays signed out) | `e2e-live-controls` | shell and old | yes |
+| Board's Add task on a shared board | `e2e-live-controls` | shell and old | yes |
+| Moving a pane by pointer (Chromium and WebKit) | `e2e-pane-move` | default | yes |
+| A chat's message box in a crowded window | `e2e-pane-composer` | default | yes |
+| The grid, a divider, maximize, a pane as a tab, a saved layout | `e2e-layout` | default | no |
+| Typing into a terminal under signed input (the terminal's own replies never ask) | `e2e-terminal-typing-grant` | default | yes |
+| Handing a task on at its holder's checkpoint, on a machine's board and on the shared board | `e2e-task-handon`, `e2e-task-handon-shared` | default | yes |
+| Writing in Team chat (each agent gets it as a person's message) | `e2e-team-chat-post` | either | no |
+| Team chat after a reload | `e2e-team-chat-reload` | default | yes |
+| Allow on a request, signed by the browser | `e2e-browser` | default | yes |
+| Allow once, Allow always and Deny, and the Activity page that records them | `e2e-audit-approval-decisions` | default | no |
+| A request answered in its row, never on cut text | `e2e-fleet-rows` (fixture) | default | no |
+| The request cards' shared slot: Later, a failed answer, the count of others | `e2e-request-cards` (fixture) | default | no |
+| Allow on a phone, in reach, at phone and tablet sizes | `e2e-phone` | phone | no |
+| A phone's Home: the first request with Allow on the first screen, at three sizes | `e2e-phone-frame` (fixture) | phone | no |
+| A structured agent's permission record, Stop turn, a queued prompt | `e2e-chat-rich` | default | no |

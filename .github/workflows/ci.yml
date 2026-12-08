@@ -237,6 +237,15 @@ jobs:
       - name: Team chat still shows a message after a reload (ADR-0103)
         run: node scripts/e2e-team-chat-reload.mjs
         timeout-minutes: 5
+      - name: A pane's head card Restart and Stop, Board's Add task on a shared board, and Lock, under both frames (t-4441)
+        run: |
+          AGORA_E2E_FRAME=shell node scripts/e2e-live-controls.mjs
+          AGORA_E2E_FRAME=old node scripts/e2e-live-controls.mjs
+        timeout-minutes: 10
+      # The script reads the shell's Agents count, so it runs under the shell only (t-4448).
+      - name: A pane's ⋯ Restart… asks, stops the agent and opens the Start window with its place chosen (t-4126)
+        run: AGORA_E2E_FRAME=shell node scripts/e2e-restart-agent.mjs
+        timeout-minutes: 5
       - name: The owner hands a task on at its holder's checkpoint on a machine's own board (ADR-0156 slice 3, t-3205 S10a)
         run: node scripts/e2e-task-handon.mjs
         timeout-minutes: 5

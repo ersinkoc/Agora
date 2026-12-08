@@ -125,24 +125,31 @@ else
   if ! TMPDIR="$e2e_tmp" node -e "require(process.env.PW_DIR + '/node_modules/playwright-core').webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {}).then((b) => b.close(), () => process.exit(3))" >"$logs/webkit-probe.log" 2>&1; then
     webkit=no
   fi
-  # One line per script run: `SCRIPT [--engine ENGINE]`, or `SCRIPT env webkit` for a step of ci.yml that sets `E2E_ENGINE: webkit`.
+  # One line per script run: `FRAME SCRIPT [--engine ENGINE]`, or `FRAME SCRIPT env webkit` for a step of ci.yml that sets
+  # `E2E_ENGINE: webkit`. FRAME is the `AGORA_E2E_FRAME=` a run line of ci.yml puts before `node` (t-4448), else `-`.
   awk '
     function flush() { for (i = 0; i < n; i++) print list[i] (env != "" ? " env " env : ""); n = 0; env = "" }
     /^ *- name:/ { flush() }
-    match($0, /node scripts\/[a-z0-9-]+\.mjs( --engine [a-z]+)?/) { list[n++] = substr($0, RSTART + 5, RLENGTH - 5) }
+    match($0, /(AGORA_E2E_FRAME=[a-z]+ )?node scripts\/[a-z0-9-]+\.mjs( --engine [a-z]+)?/) {
+      s = substr($0, RSTART, RLENGTH); f = "-"
+      if (s ~ /^AGORA_E2E_FRAME=/) { f = substr(s, 17, index(s, " ") - 17); s = substr(s, index(s, " ") + 1) }
+      list[n++] = f " " substr(s, 6)
+    }
     /E2E_ENGINE: *webkit/ { env = "webkit" }
     END { flush() }
   ' .github/workflows/ci.yml >"$logs/browser-list"
-  while read -r script how engine; do
+  while read -r frame script how engine; do
     name=$(basename "$script" .mjs)${engine:+-$engine}
+    frame_env=
+    if [ "$frame" != - ]; then name="$name-$frame"; frame_env="AGORA_E2E_FRAME=$frame"; fi
     if [ "${engine:-}" = webkit ] && [ "$webkit" = no ]; then
       skip "$name" "WebKit cannot start here (its system libraries are missing; the by-hand CI runs it)"
       continue
     fi
+    # shellcheck disable=SC2086 # the engine flag and its value are two words on purpose
     case "${how:-}" in
-      env) step "$name" env TMPDIR="$e2e_tmp" E2E_ENGINE="$engine" timeout 900 node "$script" ;;
-      # shellcheck disable=SC2086 # the engine flag and its value are two words on purpose
-      *) step "$name" env TMPDIR="$e2e_tmp" timeout 900 node "$script" ${how:+$how $engine} ;;
+      env) step "$name" env TMPDIR="$e2e_tmp" ${frame_env:+"$frame_env"} E2E_ENGINE="$engine" timeout 900 node "$script" ;;
+      *) step "$name" env TMPDIR="$e2e_tmp" ${frame_env:+"$frame_env"} timeout 900 node "$script" ${how:+$how $engine} ;;
     esac
   done <"$logs/browser-list"
 fi
