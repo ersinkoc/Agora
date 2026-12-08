@@ -1,10 +1,10 @@
-// The repository README's pictures (docs/screenshots/0.3.60/): the window shell on a throw-away hub with two machines and agents that
+// The repository README's pictures (docs/screenshots/0.3.61/; 0.3.60/ keeps the release before): the window shell on a throw-away hub with two machines and agents that
 // stand in for real ones, at 1440 × 900 and 2× (a phone at 390 × 844, 2×). The names are made up: the machines are "Laptop" and
 // "Build server", the project is "webshop" and the agents' kinds are shown as Claude Code and Codex, which here are the test agent
 // (`agora-fake-agent`), so nothing needs an account. Before each shot the page's text is checked for this machine's name, the user's
 // name and folder, and the test agent's own words; a hit stops the run.
 //   (cd apps/web && npm run gen && npm run build); cargo build -p agora -p agora-fake-agent
-//   PW_DIR=... node scripts/screenshots-readme.mjs [outdir]        # default docs/screenshots/0.3.60
+//   PW_DIR=... node scripts/screenshots-readme.mjs [outdir]        # default docs/screenshots/0.3.61
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,7 +16,7 @@ import { relaySocket, settleHubRecord, startStack } from './browser-harness.mjs'
 import { goPlace } from './e2e-frame.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const out = process.argv[2] ?? join(root, 'docs/screenshots/0.3.60');
+const out = process.argv[2] ?? join(root, 'docs/screenshots/0.3.61');
 mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
