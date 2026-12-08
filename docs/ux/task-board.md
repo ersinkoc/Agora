@@ -3,7 +3,10 @@
 Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
 
 - The web board opens from a project card. Backlog, Doing, Review when available, and Done each have an icon, a task count and an
-  empty state. A column shows up to 200 cards at a time with **Show more** below. Each card shows two lines of its plain-text title
+  empty state. The columns follow the board's own width, not the window's (t-4304): all four side by side from 44rem (704 px) of
+  board, two by two from 26rem, one under the other below that; three columns (no Review) side by side from 36rem. So at 1280 px with
+  the right sidebar open no chip or count is cut (`scripts/e2e-board-fit.mjs` measures it from 1000 to 1920 px, with the sidebar open
+  and closed). A column shows up to 200 cards at a time with **Show more** below. Each card shows two lines of its plain-text title
   and gives the full title on hover. Select a card to outline it. With the title focused, Enter or Space moves focus into the card's
   available actions.
 - The compact metadata row shows the owner's avatar and name, the machine name and colour, the branch, and the workspace's

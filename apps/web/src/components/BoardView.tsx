@@ -387,13 +387,13 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const tabId = (lane: Lane) => `${headingPrefix}-tab-${lane.id}`;
   const panelId = `${headingPrefix}-panel`;
   return (
-    <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
+    <div ref={root} tabIndex={-1} className="@container flex min-h-0 flex-1 flex-col">
       <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} />
       {tabLane && matching > 0 && <LaneTabs lanes={lanes} chosen={tabLane.id} idOf={tabId} panel={panelId} onChoose={setLaneTab} />}
       {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
         <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')}
           action={<Button onClick={() => changeQuery(unfiltered(activeQuery))}>{t('board-filter-clear')}</Button>} />
-      </div> : <div data-board-lanes="" className={`grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-auto bg-surface-0 p-3 ${columns === 4 ? 'md:grid-cols-2 xl:grid-cols-4' : columns ? 'md:grid-cols-3' : 'md:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]'}`}>
+      </div> : <div data-board-lanes="" className={`grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-auto bg-surface-0 p-3 ${columns === 4 ? '@min-[26rem]:grid-cols-2 @min-[44rem]:grid-cols-4' : columns ? '@min-[36rem]:grid-cols-3' : '@min-[34rem]:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]'}`}>
         {(tabLane ? [tabLane] : lanes).map((lane, i) => {
           const headId = `${headingPrefix}-${i}`;
           return (

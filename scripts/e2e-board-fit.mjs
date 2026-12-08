@@ -1,0 +1,106 @@
+// Real-DOM check for the Board's columns (t-4304, UI round 3, R3-11). On 0.3.60 the Board chose four columns from the window's width, so
+// at 1280 px with the right sidebar open each column was 134 px: a card's Working chip ran past its card and the Backlog count was cut.
+// The columns now follow the board's own width. The window's own demo page (#/demo) is drawn on the Board place at 1000, 1280, 1440 and
+// 1920 px, the right sidebar open and closed, dark and light. Checks:
+//   1. Every column head, card and chip lies inside its column, and every part of a card inside the card.
+//   2. No two columns overlap, and the board shows four columns when it is at least 44rem wide.
+//
+//   cd apps/web && npm ci && npm run gen
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-board-fit.mjs
+//   E2E_ENGINE=webkit PW_DIR=… node scripts/e2e-board-fit.mjs                      # the desktop app's engine
+//   AGORA_SCREENSHOTS=docs/ux/screens PW_DIR=… node scripts/e2e-board-fit.mjs      # also writes board-fit-{1280,1440}-{open,closed}-{dark,light}.png
+//
+// Runs the web app's own Vite dev server on a free port (no files are added to apps/web).
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launch } from './e2e-engine.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const web = join(root, 'apps/web');
+const requireWeb = createRequire(join(web, 'package.json'));
+const { createServer } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
+const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
+const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
+if (shots) mkdirSync(shots, { recursive: true });
+
+const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { port: 0, host: '127.0.0.1' } });
+await server.listen();
+const { port } = server.httpServer.address();
+const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
+const failures = [];
+const fail = (msg) => { failures.push(msg); console.log(`FAIL ${msg}`); };
+
+// Rectangles in CSS pixels; "inside" allows half a pixel for rounding. Screen-reader-only parts (1 px or less) are skipped.
+const MEASURE = () => {
+  const r = (e) => e.getBoundingClientRect();
+  const shown = (e) => { const b = r(e); return b.width > 1 && b.height > 1 && getComputedStyle(e).visibility !== 'hidden'; };
+  const inside = (a, b) => a.left >= b.left - 0.5 && a.right <= b.right + 0.5;
+  const name = (e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const lanes = document.querySelector('main [data-board-lanes]');
+  const out = { board: lanes ? Math.round(r(lanes.parentElement).width) : 0, columns: 0, cards: 0, parts: 0, problems: [] };
+  if (!lanes) return out;
+  const sections = [...lanes.querySelectorAll(':scope > section')].filter(shown);
+  out.columns = new Set(sections.map((s) => Math.round(r(s).left))).size;
+  for (let i = 0; i < sections.length; i++) for (let j = i + 1; j < sections.length; j++) {
+    const a = r(sections[i]), b = r(sections[j]);
+    if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5) out.problems.push(`columns ${i} and ${j} overlap`);
+  }
+  for (const section of sections) {
+    const column = name(section.querySelector('h3') ?? section);
+    for (const e of section.querySelectorAll('h3 *, li.kit-card')) {
+      if (!shown(e)) continue;
+      out.parts += 1;
+      if (!inside(r(e), r(section))) out.problems.push(`${column}: "${name(e)}" passes its column by ${Math.round(Math.max(r(section).left - r(e).left, r(e).right - r(section).right))} px`);
+    }
+    for (const card of section.querySelectorAll('li.kit-card')) {
+      if (!shown(card)) continue;
+      out.cards += 1;
+      for (const e of card.querySelectorAll('*')) {
+        if (!shown(e)) continue;
+        out.parts += 1;
+        if (!inside(r(e), r(card))) out.problems.push(`${column} / ${name(card.querySelector('button') ?? card)}: "${name(e)}" passes its card by ${Math.round(Math.max(r(card).left - r(e).left, r(e).right - r(card).right))} px`);
+      }
+    }
+  }
+  return out;
+};
+
+try {
+  for (const scheme of ['dark', 'light']) {
+    for (const width of [1000, 1280, 1440, 1920]) {
+      for (const sidebar of [true, false]) {
+        const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
+        const page = await ctx.newPage();
+        await page.goto(`http://127.0.0.1:${port}/#/demo`);
+        await page.evaluate(() => {
+          localStorage.setItem('agora.shell', 'on');
+          localStorage.setItem('agora.shell.place', 'board');
+          localStorage.removeItem('agora.shell.item');
+          localStorage.setItem('agora.attention.mode', 'off');
+        });
+        await page.reload();
+        await page.locator('main [data-board-lanes] section').first().waitFor({ timeout: 30000 });
+        const toggle = page.locator('[data-sidebar-switch]');
+        if ((await toggle.getAttribute('aria-pressed')) !== String(sidebar)) await toggle.click();
+        await page.waitForFunction((want) => document.querySelector('[data-sidebar-switch]')?.getAttribute('aria-pressed') === String(want), sidebar);
+        await page.waitForTimeout(800);
+        const m = await page.evaluate(MEASURE);
+        const where = `${scheme} ${width} sidebar ${sidebar ? 'open' : 'closed'}`;
+        console.log(`${where}: board ${m.board} px, ${m.columns} columns, ${m.cards} cards, ${m.parts} parts, ${m.problems.length} problems`);
+        if (!m.cards || !m.parts) fail(`${where}: nothing to measure (${JSON.stringify(m)})`);
+        if (m.board >= 704 && m.columns !== 4) fail(`${where}: a ${m.board} px board shows ${m.columns} columns, not 4`);
+        for (const p of m.problems) fail(`${where}: ${p}`);
+        if (shots && (width === 1280 || width === 1440)) await page.screenshot({ path: join(shots, `board-fit-${width}-${sidebar ? 'open' : 'closed'}-${scheme}.png`) });
+        await ctx.close();
+      }
+    }
+  }
+} finally {
+  await browser.close();
+  await server.close();
+}
+if (failures.length) { console.log(`${failures.length} failed`); process.exit(1); }
+console.log('board fit: all ok');
