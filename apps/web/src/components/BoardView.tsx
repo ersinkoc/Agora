@@ -9,7 +9,7 @@ import { belowAnotherDialog } from './dialogStack';
 import { GiveButton, useCanGive } from './GiveTask';
 import { giveAsk, giveTaskOf, offersLocalGive } from '../net/give';
 import { Icon, type IconName } from './Icon';
-import { AgentAvatar, Button, EmptyState, SegmentedControl, StatusPill, Tag, type Tone } from './kit';
+import { AgentAvatar, Button, EmptyState, SegmentedControl, StatusMark, StatusPill, Tag, type Tone } from './kit';
 import { TaskAnchor, TaskContextButton } from './TaskAnchor';
 import { assignMachineColours, defaultMachineColour, machineColourVar, useMachineColours, type MachineColour } from '../net/machineColour';
 import { BoardHandoffs } from './BoardHandoffs';
@@ -56,11 +56,16 @@ function MachineDot({ id, colours }: { id: string; colours: ReadonlyMap<string, 
 function TaskChips({ task, colours }: { task: BoardCard; colours: ReadonlyMap<string, MachineColour> }) {
   const folder = task.context?.path;
   const branch = task.context?.branch;
-  return <div className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
-    {task.owner && <span className="inline-flex max-w-full items-center gap-1.5 rounded-s bg-surface-0 px-1.5 py-0.5 text-caption text-muted">
+  // t-4477 (R6-3): the chips are measured on their own row (app.css `.board-chips`): in a narrow card the holder's state is its mark
+  // (the word in its tooltip and for a screen reader), so the agent's name keeps the room; a wide card shows the pill.
+  return <div className="board-chips flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
+    {task.owner && <span className="board-holder inline-flex max-w-full items-center gap-1.5 rounded-s bg-surface-0 px-1.5 py-0.5 text-caption text-muted" data-board-holder="">
       {task.ownerAvatar ? <AgentAvatar {...task.ownerAvatar} size="s" /> : <Icon name="terminal" className="size-3.5 shrink-0" />}
       <span className="min-w-0 truncate" dir="auto" title={visible(task.owner)}>{plain(task.owner, OWNER_MAX)}</span>
-      {task.status === 'claimed' && task.ownerState && <StatusPill state={task.ownerState} />}
+      {task.status === 'claimed' && task.ownerState && <>
+        <span className="board-holder__pill"><StatusPill state={task.ownerState} /></span>
+        <span className="board-holder__mark"><StatusMark state={task.ownerState} /></span>
+      </>}
     </span>}
     {/* ADR-0155 point 10: the holder's role in the project's team. */}
     {task.owner && task.ownerRole && <span data-team-role-badge={task.ownerRole} className="kit-tag">{t(`team-role-${task.ownerRole}`)}</span>}

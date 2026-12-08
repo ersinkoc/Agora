@@ -6,7 +6,9 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   empty state. The columns follow the board's own width, not the window's (t-4304): all four side by side from 44rem (704 px) of
   board, two by two from 26rem, one under the other below that; three columns (no Review) side by side from 36rem. So at 1280 px with
   the right sidebar open no chip or count is cut (`scripts/e2e-board-fit.mjs` measures it from 1000 to 1920 px, with the sidebar open
-  and closed). A column shows up to 200 cards at a time with **Show more** below. Each card shows its whole plain-text title, cut
+  and closed). A holder chip names its agent at every width (t-4477): where the chips row is narrower than 16rem (four columns beside
+  the sidebar at 1440 px, or at 1000 and 1280 px without it) the holder's state is its mark, its word in the tooltip, instead of the
+  pill, so at least 48 px of the name shows (the script's check 3). A column shows up to 200 cards at a time with **Show more** below. Each card shows its whole plain-text title, cut
   at 120 characters (t-4357), and gives the full title on hover. Select a card to outline it. With the title focused, Enter or Space moves focus into the card's
   available actions.
 - The compact metadata row shows the owner's avatar and name, the machine name and colour, the branch, and the workspace's

@@ -4,6 +4,8 @@
 // 1920 px, the right sidebar open and closed, dark and light. Checks:
 //   1. Every column head, card and chip lies inside its column, and every part of a card inside the card.
 //   2. No two columns overlap, and the board shows four columns when it is at least 44rem wide.
+//   3. A holder chip names its agent: the name whole or at least 48 px of it (t-4477: at 1440 px beside the sidebar it showed the avatar
+//      and the state alone).
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-board-fit.mjs
@@ -58,6 +60,13 @@ const MEASURE = () => {
     for (const card of section.querySelectorAll('li.kit-card')) {
       if (!shown(card)) continue;
       out.cards += 1;
+      // 3. t-4477 (R6-3): a holder chip names its agent: the name whole, or at least 48 px of it, never the avatar and the state alone.
+      for (const avatar of card.querySelectorAll('.kit-avatar')) {
+        const label = avatar.parentElement?.querySelector(':scope > span[title]');
+        if (!label) continue;
+        const w = r(label).width;
+        if (label.scrollWidth > label.clientWidth + 1 && w < 48) out.problems.push(`${column}: the holder chip shows ${Math.round(w)} px of "${label.title}"`);
+      }
       for (const e of card.querySelectorAll('*')) {
         if (!shown(e)) continue;
         out.parts += 1;

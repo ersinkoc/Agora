@@ -183,6 +183,16 @@
   .board-lane-tabs [role='tab'][aria-selected='true'] { color: var(--text); border-bottom-color: var(--accent); }
   .board-lane-tabs [role='tab']:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-xs); }
   .board-lane-tabs__count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  /* t-4477 (R6-3): a holder chip names its agent at every column width. Below 16rem of chips row (four columns beside the sidebar at
+     1440 px, or at 1000 and 1280 px without it) the state's pill gives way to its mark, whose word is its tooltip and screen-reader
+     text, and the name keeps the room (e2e-board-fit check 3). */
+  .board-chips { container: board-chips / inline-size; }
+  .board-holder__pill, .board-holder__mark { display: inline-flex; flex: none; }
+  .board-holder__mark { display: none; }
+  @container board-chips (max-width: 16rem) {
+    .board-holder__pill { display: none; }
+    .board-holder__mark { display: inline-flex; }
+  }
   .tab-strip .pane-tab { max-width: 12.5rem; }
   .tab-strip .pane-tab[aria-selected='true'] { max-width: min(12.5rem, 100%); }
   .pane-tab__close { opacity: 0; }
