@@ -105,3 +105,27 @@ describe("an agent pane's head card names the agent (t-4420)", () => {
   });
 });
 
+
+describe("a frame with one agent pane folds its bar into the card (t-4420, slice B)", () => {
+  it('draws no bar; the card is where the pane is dragged from, with ⋯ and its tools', () => {
+    draw('agent');
+    expect(host.querySelector('.pane-bar')).toBeNull();
+    const card = head() as HTMLElement;
+    expect(card.hasAttribute('data-bar-folded')).toBe(true);
+    const grip = card.querySelector<HTMLElement>('[data-pane-label]') as HTMLElement;
+    expect(grip.hasAttribute('data-pane-who')).toBe(true);
+    expect(grip.title).toBe('claude · sky');
+    expect(card.querySelector('[data-pane-tools] [aria-haspopup=menu]')).not.toBeNull();
+  });
+
+  it('keeps the bar over a frame of tabs, and the card under it unfolded', () => {
+    const ws = workspaceOf({ version: LAYOUT_VERSION, root: { type: 'tabs', active: 0, children: [
+      { type: 'pane', id: 'p1', panel: 'agent', bind: { agent: a.id } }, { type: 'pane', id: 'p2', panel: 'files', bind: { agent: a.id } }] } });
+    act(() => root.render(<RestartAgentContext.Provider value={restart}><div style={{ position: 'relative', width: 1000, height: 700 }}>
+      <Workspace ws={ws} dispatch={(_x: Action) => {}} fleet={[a]} bindings={{ attention: new Map() }} narrow={false} panels={BUILTIN_REGISTRY} state={state}
+        sources={{ loadDiff: async () => undefined, filesOf: () => undefined } as never} actions={actions(true)} terminalFor={terminalFor} welcome={<p />} />
+    </div></RestartAgentContext.Provider>));
+    expect(host.querySelector('.pane-bar [role=tablist]')).not.toBeNull();
+    expect(host.querySelector('[data-bar-folded]')).toBeNull();
+  });
+});

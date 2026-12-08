@@ -157,9 +157,9 @@ describe('pane tabs and bars', () => {
       tool('files', 'console-files'), tool('changes', 'ide-tab-changes'),
     ]);
     act(() => root.render(<Harness ws={split} registry={withTools} />));
-    const solo = () => [...host.querySelectorAll<HTMLElement>('.pane-bar')].find((b) => !b.querySelector('[role=tablist]')) as HTMLElement;
+    const solo = () => host.querySelector<HTMLElement>('[data-pane="p-solo"] [data-bar-folded]') as HTMLElement;
     const views = () => [...host.querySelectorAll<HTMLElement>('[data-pane="p-solo"] [data-pane-head] [data-pane-views] button')];
-    expect(solo().querySelector('[data-pane-views]')).toBeNull();
+    expect(solo().querySelector('[data-pane-views]')).not.toBeNull(); // t-4420: the solo pane's card is its bar
     expect(views().map((b) => [b.dataset.paneView, b.getAttribute('aria-pressed'), b.textContent])).toEqual([
       ['agent', 'true', 'Terminal'], ['files', 'false', 'Files'], ['changes', 'false', 'Changes'],
     ]);
@@ -181,7 +181,7 @@ describe('pane tabs and bars', () => {
   it('ends an agent and sets its terminal from the pane\'s ⋯ only where the window can', () => {
     const rowsOf = (closeAgent?: HostActions['closeAgent']) => {
       act(() => root.render(<Harness ws={split} with={closeAgent ? { closeAgent } : {}} />));
-      const solo = [...host.querySelectorAll<HTMLElement>('.pane-bar')].find((b) => !b.querySelector('[role=tablist]')) as HTMLElement;
+      const solo = host.querySelector<HTMLElement>('[data-pane="p-solo"] [data-bar-folded]') as HTMLElement;
       const trigger = solo.querySelector<HTMLElement>('[aria-haspopup=menu]') as HTMLElement;
       act(() => trigger.click());
       const rows = [...document.querySelectorAll<HTMLElement>('[role^=menuitem]')].map((r) => ({ text: r.textContent ?? '', danger: r.className.includes('danger') || r.hasAttribute('data-danger') }));
@@ -213,10 +213,10 @@ describe('pane tabs and bars', () => {
     expect(bar.querySelectorAll('[data-pane-tool]')).toHaveLength(0);
     // With no other view of the agent, there is nothing to switch between.
     expect(bar.querySelector('[data-pane-views]')).toBeNull();
-    // A pane without tabs keeps the avatar (its tooltip is the name) and the name.
-    const solo = [...host.querySelectorAll<HTMLElement>('.pane-bar')].find((b) => !b.querySelector('[role=tablist]')) as HTMLElement;
+    // t-4420: a pane without tabs has no bar; its head card keeps the avatar (its tooltip is the name) and the name.
+    const solo = host.querySelector<HTMLElement>('[data-pane="p-solo"] [data-bar-folded]') as HTMLElement;
     expect(solo.querySelector('[title="codex · teal"] .kit-avatar')).not.toBeNull();
-    expect(solo.querySelector('[data-pane-name]')?.textContent).toBe('codex · teal');
+    expect(solo.querySelector('[data-pane-who-name]')?.textContent).toBe('codex · teal');
     expect(solo.querySelector('[data-no-ask]')?.className).not.toContain('ide-chip');
   });
 

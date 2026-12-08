@@ -75,20 +75,23 @@ function identity() {
   const out = [];
   const visible = (el, box) => { const r = el.getBoundingClientRect(); return r.width >= 16 && r.left >= box.left - 0.5 && r.right <= box.right + 0.5; };
   const hidden = (el) => { const s = getComputedStyle(el); return s.position === 'absolute' && (s.clipPath.includes('inset(50%)') || el.getBoundingClientRect().width <= 1); };
-  for (const bar of document.querySelectorAll('.pane-bar')) {
+  // t-4420 slice B: a frame with one agent pane has no bar; its head card is the bar, so it is measured the same way.
+  for (const bar of document.querySelectorAll('.pane-bar, [data-bar-folded]')) {
     const box = bar.getBoundingClientRect();
+    const card = bar.hasAttribute('data-bar-folded');
     const strip = bar.querySelector('.tab-strip');
-    const holder = strip ? strip.querySelector('[role=tab][aria-selected=true]') : bar;
+    const holder = strip ? strip.querySelector('[role=tab][aria-selected=true]') : card ? bar.querySelector('[data-pane-label]') : bar;
     const avatar = holder?.querySelector('.kit-avatar');
     if (!holder || !avatar) continue; // a pane that shows no agent (Home, an empty pane)
-    const label = holder.querySelector('[data-pane-name]');
+    const label = holder.querySelector(card ? '[data-pane-who-name]' : '[data-pane-name]');
+    const gone = hidden(card ? label.closest('.pane-head__names') : label);
     const nameWidth = Math.round(label.getBoundingClientRect().width);
-    const tip = (strip ? holder.title : avatar.closest('[title]')?.title) ?? '';
+    const tip = (strip || card ? holder.title : avatar.closest('[title]')?.title) ?? '';
     out.push({
       width: Math.round(box.width), avatar: visible(avatar, strip ? strip.getBoundingClientRect() : box), name: label.textContent,
-      shown: hidden(label) ? 0 : nameWidth, hiddenName: hidden(label), tip,
-      // t-4359: the views left the strip for the pane's head card (split and maximize are always in ⋯).
-      folded: !bar.querySelector('[data-pane-views]'),
+      shown: gone ? 0 : nameWidth, hiddenName: gone, tip,
+      // t-4359: the views left the strip for the pane's head card (split and maximize are always in ⋯); a folded card holds them.
+      folded: card || !bar.querySelector('[data-pane-views]'),
     });
   }
   // t-4420: the machine and the folder are the head card's; the info row under it keeps the branch.

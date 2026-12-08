@@ -44,7 +44,7 @@ const quota = (names: ReadonlyMap<string, string>) => {
 describe('workspace and quota labels make hidden characters visible', () => {
   it('writes hidden characters in the pane Show menu agent name as escapes', () => {
     draw(one, [agent({ name: 'co\u202edex' })]);
-    act(() => host.querySelector<HTMLButtonElement>('.pane-bar button[aria-haspopup=menu]')?.click());
+    act(() => host.querySelector<HTMLButtonElement>('[data-bar-folded] [data-pane-tools] button[aria-haspopup=menu]')?.click());
     const show = [...document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')].find((b) => b.textContent?.includes('Show'))!;
     act(() => show.click());
     expect(document.querySelector('[role=menu]')?.textContent).toContain('co\\u{202e}dex');
@@ -52,7 +52,7 @@ describe('workspace and quota labels make hidden characters visible', () => {
 
   it('writes hidden characters in pane-bar machine names as escapes', () => {
     draw(one, [agent({ machine: 'lap\u3164top' })]);
-    expect(host.querySelector('.pane-bar')?.textContent).toContain('lap\\u{3164}top');
+    expect(host.querySelector('[data-bar-folded]')?.textContent).toContain('lap\\u{3164}top');
   });
 
   it('writes hidden characters in empty-pane agent names as escapes', () => {
@@ -75,7 +75,7 @@ describe('workspace and quota labels make hidden characters visible', () => {
 describe('workspace and quota label controls', () => {
   it('keeps an ordinary agent in the Show menu', () => {
     draw(one, [agent()]);
-    act(() => host.querySelector<HTMLButtonElement>('.pane-bar button[aria-haspopup=menu]')?.click());
+    act(() => host.querySelector<HTMLButtonElement>('[data-bar-folded] [data-pane-tools] button[aria-haspopup=menu]')?.click());
     const show = [...document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')].find((b) => b.textContent?.includes('Show'))!;
     act(() => show.click());
     expect(document.querySelector('[role=menu]')?.textContent).toContain('codex');
@@ -83,7 +83,7 @@ describe('workspace and quota label controls', () => {
 
   it('keeps an ordinary pane-bar machine and agent identity', () => {
     draw(one, [agent()]);
-    expect(host.querySelector('.pane-bar')?.textContent).toContain('laptop');
+    expect(host.querySelector('[data-bar-folded]')?.textContent).toContain('laptop');
     expect(host.querySelector('#pane-p-agent')?.getAttribute('data-agent')).toBe('n1/a1');
   });
 
@@ -108,7 +108,7 @@ describe('workspace and quota label multi-edge verifier', () => {
   it('covers Show-menu agent names without changing pane binding', () => {
     for (const [char, escaped] of edges) {
       draw(one, [agent({ name: `co${char}dex` })]);
-      const menuButton = host.querySelector<HTMLButtonElement>('.pane-bar button[aria-haspopup=menu]')!;
+      const menuButton = host.querySelector<HTMLButtonElement>('[data-bar-folded] [data-pane-tools] button[aria-haspopup=menu]')!;
       act(() => menuButton.click());
       const show = [...document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')].find((b) => b.textContent?.includes('Show'))!;
       act(() => show.click());
@@ -121,7 +121,7 @@ describe('workspace and quota label multi-edge verifier', () => {
   it('covers pane-bar machine names without changing pane binding', () => {
     for (const [char, escaped] of edges) {
       draw(one, [agent({ machine: `ma${char}chine` })]);
-      expect(host.querySelector('.pane-bar')?.textContent).toContain(`ma${escaped}chine`);
+      expect(host.querySelector('[data-bar-folded]')?.textContent).toContain(`ma${escaped}chine`);
       expect(host.querySelector('#pane-p-agent')?.getAttribute('data-agent')).toBe('n1/a1');
     }
   });

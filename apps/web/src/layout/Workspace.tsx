@@ -254,23 +254,33 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   // t-4420 (R5-3, the round 4 close audit's gap 4): the card first names the agent, its avatar, its name, "machine · project" and its
   // state, in every pane that shows one (its views, Restart and Stop only where the pane is bound to it), so the agent view's info row no
   // longer says those.
-  const paneHead = (p: Pane) => {
+  // t-4420 slice B (R5-3): a frame that holds one pane showing an agent draws no bar; its card takes the bar's part: the name is where
+  // the pane is dragged from and its context menu opens, then ⋯ (and Restore) and Close pane at its end, the machine's colour along its
+  // lower edge and the focus or needs-you ring on its top. Tabs keep their strip.
+  const hasHead = (p: Pane) => !!agentFor(p) && panels.get(p.panel)?.binds === 'agent';
+  const folds = (f: Frame) => !f.tabs && f.panes.length === 1 && hasHead(f.panes[0] as Pane);
+  const paneHead = (p: Pane, f?: Frame) => {
     const a = agentFor(p);
-    if (!a || panels.get(p.panel)?.binds !== 'agent') return null;
+    if (!a || !hasHead(p)) return null;
+    const folded = !!f && folds(f);
     const bound = bindOf(p);
     const views = bound ? viewsOf(p) : []; // views only with a binding, so `bound` is set wherever a view button is drawn
     const canRestart = !!(bound && closeAgent && restart && restartPlan(a));
     const canStop = !!bound && !!closeAgent && !a.closed;
     const shown = shownState(a);
     return (
-      <div className="pane-head" data-pane-head="" data-view={p.panel}>
-        <span className="pane-head__who" data-pane-who="">
+      <div className={`pane-head${folded ? ` pane-head--bar ${barRing(p)}` : ''}`} data-pane-head="" data-view={p.panel} data-bar-folded={folded ? '' : undefined}>
+        {folded && machineIds.length > 1 && a.machineId && frameColours.get(a.machineId) &&
+          <span className="pane-bar__machine" data-machine-colour={frameColours.get(a.machineId)} title={t('pane-machine-colour', { machine: a.machine })}
+            style={{ background: machineColourVar(frameColours.get(a.machineId) as MachineColour) }} />}
+        <span className={`pane-head__who${folded ? ' cursor-grab select-none' : ''}`} data-pane-who="" {...(folded && f ? { title: label(p), 'data-pane-label': '', ...mergeHandlers(tabMenu(p, f), dragProps(p)) } : {})}>
           <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" />
           <span className="pane-head__names">
-            <span className="pane-head__name"><bdi className="truncate" data-pane-who-name="">{visibleText(a.name)}</bdi><AgentNumber label={numbers.get(a.id)} fit /></span>
+            <span className="pane-head__name"><bdi className="truncate" data-pane-who-name="">{visibleText(a.name)}</bdi><AgentNumber label={numbers.get(a.id)} fit />{folded && <NoAskBadge agent={a} bare />}{folded && <FinishedMark agentId={a.id} compact />}</span>
             <span className="pane-head__where" data-pane-who-where="">{a.machine && <span className="pane-head__machine" data-pane-who-machine="">{visibleText(a.machine)}</span>}<span className="pane-head__folder" data-pane-who-folder="">{visibleText(a.project || a.workspace)}</span></span>
           </span>
           <span className="pane-head__state" data-pane-who-state=""><StatusPill state={shown.state} label={shown.short} failed={endedWithError(a)} /></span>
+          {folded && <span className="pane-head__mark"><StatusMark state={shown.state} label={shown.word} failed={endedWithError(a)} /></span>}
         </span>
         <span className="flex-1" />
         {views.length > 1 && <span role="group" aria-label={t('pane-views')} className="pane-views" data-pane-views="">
@@ -281,9 +291,17 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
           <Icon name="play" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-restart')}</span></button>}
         {canStop && <button type="button" className="pane-head__btn pane-head__btn--stop" data-pane-stop="" title={t('close-agent')} onClick={() => closeAsk.ask(a.id, 'pane')}>
           <Icon name="single" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-stop')}</span></button>}
+        {folded && f && followOf(p) && <span className="ide-chip flex-none">{t(`layout-follows-${followOf(p)}`)}</span>}
+        {folded && f && <span className="pane-head__tools" data-pane-tools="">{barTools(p, f)}
+          {!lone && <button type="button" className="ide-iconbtn" onClick={() => dispatch({ type: 'close', pane: p.id })} aria-label={t('layout-close-pane')} title={t('layout-close-pane')}><Icon name="close" /></button>}</span>}
         {closeAgent && <CloseAgentContext.Provider value={closeAgent}><CloseConfirm agent={a} where="pane" /></CloseAgentContext.Provider>}
       </div>
     );
+  };
+  // A frame's top rule: the accent while it holds the focus (with more than one frame), the needs colour while its agent needs you.
+  const barRing = (front: Pane, f?: Frame) => {
+    const focused = f ? f.panes.some((p) => p.id === ws.focus) : front.id === ws.focus;
+    return tiled && focused ? 'shadow-[inset_0_2px_0_var(--accent)]' : agentFor(front)?.state === 'needs-you' ? 'shadow-[inset_0_2px_0_var(--state-needs-you)]' : '';
   };
   // The pane's tools in the strip: ⋯ with the rest (split, maximize and the others), and a maximized pane's way back. Its views, Restart
   // and Stop are the head card's (t-4359).
@@ -390,10 +408,11 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   };
 
   const bar = (f: Frame) => {
+    if (folds(f)) return null; // t-4420: its card is its bar
     const front = f.panes[f.active] as Pane;
     const focused = f.panes.some((p) => p.id === ws.focus);
+    const ring = barRing(front, f);
     const a = agentFor(front);
-    const ring = tiled && focused ? 'shadow-[inset_0_2px_0_var(--accent)]' : a?.state === 'needs-you' ? 'shadow-[inset_0_2px_0_var(--state-needs-you)]' : '';
     return (
       <div key={`bar:${f.key}`} data-bar-frame={f.key} style={barBox(f.rect)} className={`pane-bar flex items-stretch border-b border-panebar-line bg-panebar text-panebar-ink ${ring}`}
         onPointerDownCapture={() => dispatch({ type: 'focus', pane: front.id })}>
@@ -555,10 +574,10 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const a = agentFor(p);
     const name = label(p);
     return (
-      <div key={p.id} id={`pane-${p.id}`} tabIndex={-1} style={bodyBox(f.rect)} className="pane-body flex min-h-0 min-w-0 flex-col bg-surface-0 outline-none"
+      <div key={p.id} id={`pane-${p.id}`} tabIndex={-1} style={folds(f) ? box(f.rect) : bodyBox(f.rect)} className="pane-body flex min-h-0 min-w-0 flex-col bg-surface-0 outline-none"
         {...(f.tabs ? { role: 'tabpanel', 'aria-labelledby': `tab-${p.id}` } : { role: 'region', 'aria-label': t('layout-pane', { name }) })}
         data-pane={p.id} data-agent={a?.id} onPointerDownCapture={() => dispatch({ type: 'focus', pane: p.id })} onFocusCapture={() => dispatch({ type: 'focus', pane: p.id })}>
-        {paneHead(p)}
+        {paneHead(p, f)}
         {content(p)}
         {/* t-4403 (the maintainer): who may type into the agent stays in sight, never in ⋯, but at the pane's bottom, under the terminal
             where the person types, and only a grant for this agent; one for its whole project or machine is the status bar's, once. */}

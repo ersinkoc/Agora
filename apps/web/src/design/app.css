@@ -742,6 +742,19 @@
   .pane-head__btn { gap: 0; padding: 0 var(--space-1); }
 }
 @container pane-bar (max-width: 13rem) { .pane-bar [data-pane-name] { @apply sr-only; } }
+/* t-4420 slice B: a frame with one agent pane has no bar; its card is the bar. The name is where the pane is dragged from, ⋯ (and
+   Restore) and Close pane sit at the card's end, and the machine's colour runs along its lower edge. Nothing beside a narrow card marks
+   the state, so below 28rem it keeps the state's mark (its word in the tooltip) in place of the pill and leaves Restart and Stop to ⋯;
+   below 17rem the avatar alone is the grip, the name its tooltip and accessible name (as a bar's was, e2e-explorer-no-bars). */
+.pane-head--bar { position: relative; }
+.pane-head__tools { display: flex; flex: none; align-items: center; }
+.pane-head__mark { display: none; flex: none; }
+@container pane-head (max-width: 28rem) {
+  .pane-head--bar .pane-head__state { display: none; }
+  .pane-head--bar .pane-head__mark { display: flex; }
+  .pane-head--bar [data-pane-restart], .pane-head--bar [data-pane-stop] { display: none; }
+}
+@container pane-head (max-width: 17rem) { .pane-head--bar .pane-head__names { @apply sr-only; } }
 /* A narrow plugin pane keeps its "Plugin" marker whole (ADR-0114 decision 4): its own space comes first, the name and the pane's buttons
    give way, then the word "development" (still in the marker's tooltip), and in the narrowest pane the marker's icon. "development"
    goes below 21rem: kept there, it left a short name one letter in a pane of about 270 px (the Linux desktop review, 2026-12-05). */
