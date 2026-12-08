@@ -1,5 +1,5 @@
 # 0019. Updates and version skew
-Status: Accepted
+Status: Accepted; Amendment B Accepted 2026-12-08 (option (a), the desktop installers' own signed manifest)
 Date: 2026-11-06
 Accepted: 2026-11-07
 
@@ -205,9 +205,10 @@ any TCP forward does. And never from the id alone: a join code can enroll any no
 old one, so the id in this home could belong to another machine by then. Every unclear case (no files, another home, a garbled id or
 certificate, a renewal in flight) reads false, and the window then says what an update does on the hub's machine for any of them.
 
-## Amendment B: the desktop installers in a signed manifest of their own (Proposed 2026-12-08, t-4541)
+## Amendment B: the desktop installers in a signed manifest of their own (Accepted 2026-12-08, t-4541)
 
-Status: Proposed 2026-12-08 by agent-202, for the maintainer's decision (taken to the maintainer by agent-204). Nothing is built.
+Status: **Accepted** 2026-12-08, option (a) (the maintainer to agent-204: "onaylıyorum"). Proposed the same day by agent-202. Built in the
+order below, each step with its own review.
 
 **Why.** Since ADR-0048 Amendment F each release ships the desktop app's installers (`agora-desktop-linux-x86_64.AppImage`,
 `agora-desktop-linux-amd64.deb`, `agora-desktop-macos-arm64.dmg`, `agora-desktop-windows-x64.setup.exe`), each with its `.sha256` and a
