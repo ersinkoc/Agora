@@ -135,10 +135,27 @@ describe('Needs you’s main area', () => {
     const shown = card.cloneNode(true) as HTMLElement;
     shown.querySelectorAll('details').forEach((d) => d.remove());
     expect(shown.textContent?.split('src/auth.rs').length).toBe(2);
-    // The answers at the card's foot, after the change and the input.
+    // The answers right after the change; t-4478 (R6-4): with lines drawn, the input as it came is the card's foot, under the answers.
     const answers = card.querySelector('[data-needs-answers]') as HTMLElement;
     expect([...answers.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Deny', 'Allow']);
-    expect(card.querySelector('details')?.compareDocumentPosition(answers)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const diff = card.querySelector('[data-edit-diff]') as HTMLElement;
+    expect(diff.compareDocumentPosition(answers)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const foot = card.querySelector('[data-needs-foot]') as HTMLElement;
+    expect(foot.querySelector('details')?.open).toBe(false);
+    expect(answers.compareDocumentPosition(foot)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(foot.parentElement).toBe(card);
+  });
+
+  it('keeps the input open above the answers when no lines were drawn, and draws no empty foot', () => {
+    draw({ item: 'n1/p1' });
+    const card = main().querySelector('[data-needs-card]') as HTMLElement;
+    expect(card.querySelector('[data-needs-foot]')).toBeNull();
+    const answers = card.querySelector('[data-needs-answers]') as HTMLElement;
+    const input = card.querySelector('details');
+    if (input) {
+      expect(input.open).toBe(true);
+      expect(input.compareDocumentPosition(answers)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    }
   });
 
   it('says how long is left beside when it asked, and keeps a command whole in the card', () => {

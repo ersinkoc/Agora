@@ -12,6 +12,9 @@
 // left when it expires); under it one card across the width holds the change (an edit's file and lines, `editDiff` of the request's own
 // input; anything else its ask whole), the input as it came one click away (open when no lines were drawn), and the answers at its foot.
 // The kind is said by the title and the file by the change, each once. A start and a switch keep Review's forms, in a column.
+// t-4478 (R6-4, the round 5 close audit's gap 3): the change is that card's own body, not a framed box inside it: the file and its counts
+// head the card, the lines are one box, and with lines drawn the input as it came ("Full request") sits in the card's foot, under the
+// answers. Display only: the answers, their guards and their order are unchanged.
 import { useId, useMemo, type ReactNode } from 'react';
 import { CutNote, FullRequest, type RequestAgent } from '../components/ApprovalCard';
 import { AlwaysNote, AlwaysOnly, alwaysNoteId } from '../components/AllowAlways';
@@ -75,7 +78,7 @@ function NeedsPage({ approval: x, agent, project, stale, onResolve, onOpen }: Pa
       </header>
       <div className="needs-page__card" data-needs-card="">
         {diff ? <EditDiffView diff={diff} /> : <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>}
-        {x.detail && <FullRequest detail={x.detail} open={!diff} />}
+        {x.detail && !diff && <FullRequest detail={x.detail} open />}
         <CutNote approval={x} />
         {/* ADR-0101: "Allow always" only when the request offers it; in the place of Allow (the primary) when it offers nothing else. */}
         <AlwaysOnly approval={x} />
@@ -86,6 +89,7 @@ function NeedsPage({ approval: x, agent, project, stale, onResolve, onOpen }: Pa
             onDeny={() => answer(false)} onAllow={() => answer(true)} onAlways={() => answer(true, true)} />
         </div>}
         {x.always && <AlwaysNote approval={x} surface="main" className="needs-page__note" />}
+        {diff && x.detail && detailText(x.detail) !== x.detail && <div className="needs-page__foot" data-needs-foot=""><FullRequest detail={x.detail} open={false} /></div>}
       </div>
     </section>
   );
