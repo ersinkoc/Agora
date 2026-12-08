@@ -171,6 +171,18 @@ function Publish-Desktop([string]$version, [string]$says, [string]$sha = '', [st
     Sign $f 'file' $key
 }
 
+# Writes and signs the desktop manifest of tag v$version (ADR-0019 Amendment B) from the installers in its folder, with the release's
+# own script; $tag names another version in it, $namespace another signature namespace, and $append changes it after it is signed.
+$node = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
+function Publish-DesktopManifest([string]$version, [string]$tag = "v$version", [string]$namespace = 'agora-desktop-manifest', [switch]$append) {
+    $d = Join-Path $hostDir "v$version"
+    & $node (Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts\desktop-manifest.mjs') $d $tag 5 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "desktop-manifest.mjs could not write the manifest of $tag" }
+    $m = Join-Path $d 'agora-desktop-manifest.json'
+    Sign $m $namespace
+    if ($append) { [IO.File]::AppendAllText($m, ' ') }
+}
+
 $failures = 0
 # Runs the installer under $shell in a fresh scratch tree with an installed copy that says $old (none when empty) in $T\run\dir, and
 # the arguments in $extra (-Dir $T\run\dir unless $noDir). $setup runs first, in this process, with the tree's root as its argument.
@@ -369,6 +381,47 @@ try {
         Expect-App 'a setup signed with another key is not run' $app 'none'
         Install-Case $shell '' @('-Version', '0.3.51', '-Desktop')
         Expect '-Desktop for a release before 0.3.61 is refused' refused none
+
+        # ADR-0019 Amendment B: from 0.3.63 the setup must also be the one the release's signed desktop manifest names (its size and
+        # SHA-256, for this version, signed under its own namespace). Each refusal changes nothing: neither the program nor the app.
+        if (-not $node) { Write-Host "skip [$shell] the desktop manifest cases (no node to write the manifest)"; continue }
+        Publish 0.3.63 0.3.63
+        Publish-Desktop 0.3.63 0.3.63
+        Publish-DesktopManifest 0.3.63
+        Install-Case $shell '' @('-Version', '0.3.63', '-Desktop')
+        Expect 'from 0.3.63, a setup the signed desktop manifest names installs' ok 'Agora 0.3.63'
+        Expect-App 'from 0.3.63, the app it names is installed' $app '0.3.63'
+        Expect-Text 'from 0.3.63, the desktop manifest is said to be verified' 'Desktop app: checksum, release signature and desktop manifest verified'
+        $named = Join-Path $hostDir 'v0.3.63\agora-desktop-manifest.json'
+        $kept = [IO.File]::ReadAllBytes($named); $keptSig = [IO.File]::ReadAllBytes("$named.sig")
+        foreach ($other in @(@('0.3.62', 'an older signed setup'), @('0.3.63-other', 'another signed setup that says 0.3.63'))) {
+            if ($other[0] -eq '0.3.63-other') {
+                Copy-Item -LiteralPath (Build-Exe 'setup-0.3.63-other' ((Get-Content -Raw -LiteralPath (Join-Path $T 'setup-0.3.63.cs')) + "`n// another build`n")) `
+                    -Destination (Join-Path $hostDir 'v0.3.63\agora-desktop-windows-x64.setup.exe') -Force
+                $f = Join-Path $hostDir 'v0.3.63\agora-desktop-windows-x64.setup.exe'
+                [IO.File]::WriteAllText("$f.sha256", "$(Get-Sha $f)  agora-desktop-windows-x64.setup.exe`n", $utf8)
+                Sign $f 'file'
+            }
+            else { Publish-Desktop 0.3.63 $other[0] }
+            [IO.File]::WriteAllBytes($named, $kept); [IO.File]::WriteAllBytes("$named.sig", $keptSig)
+            Install-Case $shell '' @('-Version', '0.3.63', '-Desktop')
+            Expect "from 0.3.63, $($other[1]) under the tag, not the manifest's, is refused" refused none
+            Expect-App "from 0.3.63, $($other[1]) is not run" $app 'none'
+        }
+        Publish-Desktop 0.3.63 0.3.63
+        Remove-Item -LiteralPath $named, "$named.sig"
+        Install-Case $shell '' @('-Version', '0.3.63', '-Desktop')
+        Expect 'from 0.3.63, a release with no desktop manifest is refused' refused none
+        Publish-DesktopManifest 0.3.63 -tag 'v0.3.64'
+        Install-Case $shell '' @('-Version', '0.3.63', '-Desktop')
+        Expect 'from 0.3.63, a desktop manifest of another version is refused' refused none
+        Publish-DesktopManifest 0.3.63 -append
+        Install-Case $shell '' @('-Version', '0.3.63', '-Desktop')
+        Expect 'from 0.3.63, a desktop manifest changed after it was signed is refused' refused none
+        Publish-DesktopManifest 0.3.63 -namespace 'file'
+        Install-Case $shell '' @('-Version', '0.3.63', '-Desktop')
+        Expect 'from 0.3.63, a desktop manifest signed under another namespace is refused' refused none
+        Expect-App 'from 0.3.63, no refused case ran a setup' $app 'none'
     }
 }
 finally {
