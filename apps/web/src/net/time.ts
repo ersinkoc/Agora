@@ -65,6 +65,12 @@ export function agoShort(ms: number, now: number): string {
   return unitFormat(getLanguage(), unit).format(n);
 }
 
+/** "6 min ago", "15 sec ago": `agoShort` with "ago", as Needs you's "asked 8 min ago" says it (t-4500: Team chat's messages and lists,
+ *  where Intl's short style read "6 min. ago" and its long one "4 minutes ago"). */
+export function agoWords(ms: number, now: number): string {
+  return t('time-ago', { time: agoShort(ms, now) });
+}
+
 /** "45 sec", "3 min", "2 hr": how long is left, short enough for the end of a row, in the window's language. The final minute starts
  *  at "60 sec". Seconds and minutes round up (1 min 5 s reads "2 min"); hours round down. Nothing left reads "0 sec". */
 export function leftShort(ms: number): string {

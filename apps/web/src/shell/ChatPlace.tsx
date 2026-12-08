@@ -8,14 +8,13 @@ import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { AgentAvatar, ListRow } from '../components/kit';
 import { EmptyState } from '../components/EmptyState';
-import { ChannelNotices, TeamChat } from '../components/TeamChat';
+import { ChannelNotices, TeamChat, When } from '../components/TeamChat';
 import { TeamChatComposer } from '../components/TeamChatComposer';
 import { setChatFocus } from '../components/chatFocus';
 import { teamUnread } from '../components/UnreadChip';
 import { chatRooms, chatUnread, inChat, talkPair, type ChatRoom, type ChatTalk } from '../net/chatRooms';
 import { agentKindOf } from '../net/fleet';
 import { visible } from '../net/hidden';
-import { ago } from '../net/time';
 import { atBottom, grew, jumped, scrolled, start, type Follow } from '../net/follow';
 import type { PanelState } from '../layout/panels';
 import type { Place, PlaceProps } from './place';
@@ -79,12 +78,12 @@ function ChatSecond(p: PlaceProps) {
         // t-4476: the room's own unread (its channel and person posts), never its agents' direct messages, which are a conversation's.
         const count = unreadIn.rooms.get(r.key) ?? 0;
         return <ListRow key={r.key} current={c?.room?.key === r.key} onClick={() => pick(r.key)} leading={<Icon name="chat" className="size-4 text-muted" />}
-          label={<span className="shell-two" data-chat-room><b>{roomLabel(r)}</b>{count > 0 ? <span>{t('agent-unread', { count })}</span> : r.lastMs ? <span>{ago(r.lastMs, state.now)}</span> : null}</span>} />;
+          label={<span className="shell-two" data-chat-room><b>{roomLabel(r)}</b>{count > 0 ? <span>{t('agent-unread', { count })}</span> : r.lastMs ? <span><When atMs={r.lastMs} now={state.now} className="" /></span> : null}</span>} />;
       })}
       {talks.map((x) => {
         const count = unreadIn.talks.get(x.key) ?? 0;
         return <ListRow key={x.key} current={c?.talk?.key === x.key} onClick={() => pick(x.key)} leading={<Icon name="chat" className="size-4 text-muted" />}
-          label={<span className="shell-two" data-chat-talk><b>{talkLabel(state.fleet, x)}</b><span>{count > 0 ? t('agent-unread', { count }) : ago(x.lastMs, state.now)}</span></span>} />;
+          label={<span className="shell-two" data-chat-talk><b>{talkLabel(state.fleet, x)}</b>{count > 0 ? <span>{t('agent-unread', { count })}</span> : <span><When atMs={x.lastMs} now={state.now} className="" /></span>}</span>} />;
       })}
       {/* t-4126: nothing held and nothing unread: the calm line under the rooms, which stay (the composer can still write to them). */}
       {messages.length === 0 && unread(state) === 0 && <div className="shell-calm" role="status"><p>{t('empty-messages-title')}</p><p>{t('empty-messages-hint')}</p></div>}

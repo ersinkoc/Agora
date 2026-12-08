@@ -3384,6 +3384,7 @@ board-col-review-empty = İnceleme bekleyen görev yok.
 board-lane-tabs = Sütunlar
 ask-time-left = { $time } kaldı
 needs-asked-ago = { $time } önce sordu
+time-ago = { $time } önce
 board-review-read = Raporu oku
 board-review-return = Bekleyenlere geri gönder
 board-review-accept = Kabul et

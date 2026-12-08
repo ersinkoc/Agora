@@ -3493,6 +3493,8 @@ board-lane-tabs = Columns
 ask-time-left = { $time } left
 # t-4418: Needs you's page, beside the ask: how long ago the agent asked ("asked 8 min ago").
 needs-asked-ago = asked { $time } ago
+# t-4500: how long ago something happened, short ("6 min ago"); $time is the browser's short unit ("6 min").
+time-ago = { $time } ago
 board-review-read = Read report
 board-review-return = Return to Backlog
 board-review-accept = Accept

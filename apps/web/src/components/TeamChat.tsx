@@ -5,7 +5,7 @@ import { AgentMenuContext } from './agentMenu';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
-import { ago } from '../net/time';
+import { agoWords } from '../net/time';
 import type { NoticeRowModel } from '../net/notices';
 import { messageFor, TEAM_CHANNEL, type MessageModel } from '../net/view';
 import { setChatFocus, useChatFocus } from './chatFocus';
@@ -80,7 +80,7 @@ function NoticeRow({ n, now }: { n: NoticeRowModel; now: number }) {
     <span className="team-msg__line">
       <span className="team-msg__from">{n.personal ? t('team-chat-notice-yours') : visible(n.channel)}</span>
       <span className="team-msg__to">{t('team-chat-notice-accepted')}</span>
-      <When atMs={n.atMs} now={now} style="short" />
+      <When atMs={n.atMs} now={now} />
     </span>
     <span dir="auto" className="team-msg__body">{n.title !== undefined ? plain(n.title, TITLE_MAX) || t('board-task-untitled') : t('team-chat-notice-unseen')}</span>
     <span className="team-msg__foot"><span className="team-msg__tag" title={visible(n.project)}><Tag>{plain(n.project, OWNER_MAX)}</Tag></span></span>
@@ -116,9 +116,10 @@ function Meta({ m, machineTags = true }: { m: MessageModel; machineTags?: boolea
   </>;
 }
 
-function When({ atMs, now, style }: { atMs: number; now: number; style: 'long' | 'short' }) {
+/** How long ago, as the rest of the window says it ("6 min ago", t-4500), the exact time in its tooltip. */
+export function When({ atMs, now, className = 'team-msg__time' }: { atMs: number; now: number; className?: string }) {
   if (!atMs) return null;
-  return <time className="team-msg__time" dateTime={new Date(atMs).toISOString()} title={new Date(atMs).toLocaleString()}>{ago(atMs, now, style)}</time>;
+  return <time className={className || undefined} dateTime={new Date(atMs).toISOString()} title={new Date(atMs).toLocaleString()}>{agoWords(atMs, now)}</time>;
 }
 
 function MessageRow({ m, agent, now, machineTags, onOpen }: { m: MessageModel; agent?: AgentTileModel; now: number; machineTags: boolean; onOpen: (row: HTMLElement) => void }) {
@@ -149,7 +150,7 @@ function MessageRow({ m, agent, now, machineTags, onOpen }: { m: MessageModel; a
     <span className="team-msg__line">
       <span className="team-msg__from">{fromLabel(m)}</span>
       <span className="team-msg__to">{toLabel(m)}</span>
-      <When atMs={m.atMs} now={now} style="short" />
+      <When atMs={m.atMs} now={now} />
     </span>
     <span ref={body} className="team-msg__body" data-team-msg-body>{visible(m.body)}</span>
     {(cut || (m.crossMachine && machineTags) || m.via || m.person) && <span className="team-msg__foot">
@@ -172,7 +173,7 @@ function MessageReader({ m, agent, now, onClose, returnTo }: { m: MessageModel; 
             <Avatar m={m} agent={agent} size="l" />
             <div className="min-w-0 flex-1">
               <Dialog.Title className="team-reader__title">{fromLabel(m)}</Dialog.Title>
-              <p className="team-msg__line m-0"><span className="team-msg__to">{toLabel(m)}</span><Meta m={m} /><When atMs={m.atMs} now={now} style="long" /></p>
+              <p className="team-msg__line m-0"><span className="team-msg__to">{toLabel(m)}</span><Meta m={m} /><When atMs={m.atMs} now={now} /></p>
             </div>
             <Dialog.Close className="ide-iconbtn flex-none" aria-label={t('team-chat-close')} title={t('team-chat-close')}><Icon name="close" /></Dialog.Close>
           </header>
