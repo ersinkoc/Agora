@@ -65,9 +65,9 @@ describe('Needs you’s main area', () => {
   it('opens on the request that expires first, whole, and names it in the crumb', () => {
     const { go } = draw({ approvals: [later, ask()] });
     expect(go).toHaveBeenCalledWith('needs', 'n1/p1');
-    const card = main().querySelector('[data-density="full"]');
-    expect(card?.textContent).toContain('claude · amber wants to run a command');
-    expect(card?.textContent).toContain('cargo test -p agora-hub');
+    const page = main().querySelector('[data-needs-page]');
+    expect(page?.querySelector('h2')?.textContent).toBe('claude · amber wants to run a command');
+    expect(page?.textContent).toContain('cargo test -p agora-hub');
     expect([...main().querySelectorAll('button')].map((b) => b.textContent)).toEqual(expect.arrayContaining(['Deny', 'Allow']));
   });
 
@@ -102,7 +102,7 @@ describe('Needs you’s main area', () => {
     expect(full?.hasAttribute('open')).toBe(false);
     expect(full?.textContent).toContain('new_string');
     // Above the answers, inside the card the answers belong to.
-    const card = main().querySelector('[data-density="full"]') as HTMLElement;
+    const card = main().querySelector('[data-needs-card]') as HTMLElement;
     expect(card.contains(diff as Node)).toBe(true);
     expect(diff?.compareDocumentPosition(button('Allow') as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
@@ -117,9 +117,40 @@ describe('Needs you’s main area', () => {
     expect(host.querySelectorAll('[data-edit-diff]')).toHaveLength(1);
   });
 
+  // t-4418 (R5-1, the round 4 close audit's gap 1): the chosen request is the page, not a card in the middle of it. The ask is its title,
+  // with who and where and how long ago it asked beside it; under it one card across the width holds the change (an edit's file and
+  // lines), the input as it came one click away, and the answers at its foot. The kind and the file are said once.
+  it('is the page: the ask as its title with where and when, then one card across the width with the change and the answers', () => {
+    const now = Date.now();
+    draw({ item: 'n1/p2', approvals: [ask(), { ...later, action: 'Edit', detail: edit, requestedAtMs: now - 8 * 60_000, expiresAtMs: 0 }] });
+    const page = main().querySelector('[data-needs-page]') as HTMLElement;
+    expect(page.querySelector('h2')?.textContent).toBe('claude · amber wants to change a file');
+    expect(page.querySelector('[data-needs-facts]')?.textContent).toBe(`laptop · ${amber?.project} · asked 8 min ago`);
+    // Across the main area, not in a narrow column; no request frame (callout) inside it.
+    expect(main().querySelector('.max-w-3xl')).toBeNull();
+    expect(page.querySelector('.approval-req')).toBeNull();
+    const card = page.querySelector('[data-needs-card]') as HTMLElement;
+    // The kind is the title's and the file the diff's: no "Edit · src/auth.rs" chip, the file named once outside the closed input.
+    expect(card.querySelector('.approval-req__cmd')).toBeNull();
+    const shown = card.cloneNode(true) as HTMLElement;
+    shown.querySelectorAll('details').forEach((d) => d.remove());
+    expect(shown.textContent?.split('src/auth.rs').length).toBe(2);
+    // The answers at the card's foot, after the change and the input.
+    const answers = card.querySelector('[data-needs-answers]') as HTMLElement;
+    expect([...answers.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Deny', 'Allow']);
+    expect(card.querySelector('details')?.compareDocumentPosition(answers)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('says how long is left beside when it asked, and keeps a command whole in the card', () => {
+    const now = Date.now();
+    draw({ item: 'n1/p1', approvals: [ask({ requestedAtMs: now - 3 * 60_000, expiresAtMs: now + 2 * 60_000 }), later] });
+    expect(main().querySelector('[data-needs-facts]')?.textContent).toBe(`laptop · ${amber?.project} · asked 3 min ago · 2 min left`);
+    expect(main().querySelector('[data-needs-card] .approval-req__cmd')?.textContent).toBe('run_command · cargo test -p agora-hub');
+  });
+
   it('names the asking agent’s machine and project beside the title', () => {
     draw({ item: 'n1/p2' });
-    expect(main().querySelector('.approval-req__where')?.textContent).toBe(`laptop · ${amber?.project}`);
+    expect(main().querySelector('[data-needs-facts]')?.textContent).toBe(`laptop · ${amber?.project}`);
   });
 
   it('offers Allow always only where the request does', () => {

@@ -28,6 +28,11 @@ function useAskClock(expiresAtMs: number): number {
   return now;
 }
 
+/** The times of `x`, kept current by the same clock (t-4418: Needs you's page says them in its own words). */
+export function useAskTimes(x: Pick<ApprovalModel, 'requestedAtMs' | 'expiresAtMs'>): AskTimesText {
+  return askTimes(x, useAskClock(x.expiresAtMs));
+}
+
 /** The short line itself; nothing when neither time is known. `as` is `p` under a card's title and `span` at a row's end. */
 export function AskTimes({ approval, as: Tag = 'span', className }: {
   approval: Pick<ApprovalModel, 'requestedAtMs' | 'expiresAtMs'>;

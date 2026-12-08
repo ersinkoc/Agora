@@ -148,11 +148,11 @@ function NeedsMain(p: PlaceProps) {
   if (!one) return <DetailsMain {...p} tab="needs" />;
   const agent = p.state.fleet.find((a) => a.id === one.agentId);
   const resolve = p.actions.resolve;
-  return <div className="shell-scroll"><div className="max-w-3xl p-4">
+  return <div className="shell-scroll">
     {/* Keyed by the request: another one shown is a new card, whose dwell starts again (T44). */}
     <NeedsRequest key={one.id} approval={one} agent={agent} project={agent?.project} stale={p.state.link !== 'live'} onOpen={agent ? () => p.actions.openAgent(agent.id) : undefined}
       onResolve={resolve ? (ok, choice, always) => resolve(one, ok, choice, always) : undefined} />
-  </div></div>;
+  </div>;
 }
 
 // Agents: one list, four groupings (the same preference Home's tiles follow); its head (filter, project, tabs) is the list's own.

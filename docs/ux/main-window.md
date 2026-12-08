@@ -59,10 +59,10 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   says "Folded to give the panes room"; it opens again by itself once the window has room, unless the person closed it, and opens
   anyway when the person asks. The second area's drag then stops at the width that keeps the 480 px beside the sidebar as shown.
 - **Main area:** the place's view. Home is the fleet console with only the first request as a card and "N more in Needs you"; Needs you
-  shows the chosen request whole, else the one that expires first (t-4271, `NeedsRequest.tsx`): the ask with the agent's machine and project
-  beside it, how long it waited and is left, the agent's full request open under it (an edit whose input is one edit tool's whole
+  shows the chosen request as the page, else the one that expires first (t-4271, t-4418, `NeedsRequest.tsx`): the ask as its title, the agent's
+  machine and project with "asked N min ago" and the time left under it, then one card across the width with the agent's full request open (an edit whose input is one edit tool's whole
   shape is drawn as the lines it removes and adds instead, from that input only, with the input as it came one click away; t-4362), then Deny, Allow always where offered and Allow, a start or a switch as Review shows it, with
-  the answer rules of every request card (docs/ux/approvals.md; T44; [dark](screens/needs-whole-1440-dark.png), [light](screens/needs-whole-1440-light.png)); with none waiting, the agents that wait without one or the calm line; Agents is the panes; Board is a project's columns: the one chosen, else the one last opened there, else the first, named in
+  the answer rules of every request card (docs/ux/approvals.md; T44; [dark](screens/needs-page-1440-dark.png), [light](screens/needs-page-1440-light.png), 1280: [dark](screens/needs-page-1280-dark.png), [light](screens/needs-page-1280-light.png)); with none waiting, the agents that wait without one or the calm line; Agents is the panes; Board is a project's columns: the one chosen, else the one last opened there, else the first, named in
   the crumb (t-4270) and in its title with its task count, its bar holding only the search (t-4357), and All projects every board with the ones other people write; Team chat shows the chosen room's,
   conversation's or agent's messages under its head, oldest first, with the composer under them (t-4360); Changes is today's panel under a head ("Changes · 2 agents · 5 files", the chosen project by its name; t-4422), and Office is
   today's panel. Machines starts with a head ("Machines · 2 of 3 online", or the chosen machine with how many agents run there or

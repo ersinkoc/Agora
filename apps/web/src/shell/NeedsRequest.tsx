@@ -7,12 +7,27 @@
 //   chosen or opened first: the caller keys this by the request's id), the link comes back or the person returns;
 // - a switch keeps the switch's own guards (`useSkipAnswer`, with Review's waiting Deny);
 // - nothing takes the focus when a row is chosen, and a viewer's window (no `onResolve`) or a down link shows it with no live answers.
-import { PlainRequest, type RequestAgent } from '../components/ApprovalCard';
+// t-4418 (R5-1, the round 4 close audit's gap 1, the frame's Needs you): a plain request is the page, not a request card in a column. Its
+// ask is the main area's title, with where it runs and when it asked beside it ("laptop · shop-api · asked 8 min ago", and the time
+// left when it expires); under it one card across the width holds the change (an edit's file and lines, `editDiff` of the request's own
+// input; anything else its ask whole), the input as it came one click away (open when no lines were drawn), and the answers at its foot.
+// The kind is said by the title and the file by the change, each once. A start and a switch keep Review's forms, in a column.
+import { useId, useMemo, type ReactNode } from 'react';
+import { CutNote, FullRequest, type RequestAgent } from '../components/ApprovalCard';
+import { AlwaysNote, AlwaysOnly, alwaysNoteId } from '../components/AllowAlways';
+import { AnswerButtons, askKind, askTitle } from '../components/ApprovalRequest';
+import { useAskTimes } from '../components/AskTimes';
+import { EditDiffView } from '../components/EditDiffView';
+import { Icon } from '../components/Icon';
 import { ReviewStart } from '../components/ReviewRequest';
 import { SkipApproval, SkipUnknown } from '../components/SkipApproval';
 import { requestShown, useAnswerGuard, type AnswerResult } from '../components/useAnswerGuard';
 import type { StartChoice } from '../components/StartApproval';
-import type { ApprovalModel } from '../net/view';
+import { t } from '../i18n';
+import { approvalName } from '../net/approvalText';
+import { editDiff } from '../net/editDiff';
+import { detailText } from '../net/tool';
+import { visible, type ApprovalModel } from '../net/view';
 
 export type NeedsResolve = (approved: boolean, choice?: StartChoice, always?: boolean) => AnswerResult;
 
@@ -25,14 +40,53 @@ export function NeedsRequest({ approval: x, agent, project, stale, onResolve, on
   onResolve?: NeedsResolve;
   onOpen?: () => void;
 }) {
-  if (x.skipUnknown && !x.skip) return <SkipUnknown approval={x} density="full" />;
-  if (x.skip) return <SkipApproval approval={x} density="full" denyWaits busy={stale} onResolve={onResolve ? (ok) => onResolve(ok) : undefined} />;
-  if (x.start) return <ReviewStart approval={x} agent={agent} stale={stale} onResolve={onResolve ? (ok, choice) => onResolve(ok, choice) : undefined} />;
-  return <PlainNeeds approval={x} agent={agent} project={project} stale={stale} onResolve={onResolve} onOpen={onOpen} />;
+  const column = (form: ReactNode) => <div className="max-w-3xl p-4">{form}</div>;
+  if (x.skipUnknown && !x.skip) return column(<SkipUnknown approval={x} density="full" />);
+  if (x.skip) return column(<SkipApproval approval={x} density="full" denyWaits busy={stale} onResolve={onResolve ? (ok) => onResolve(ok) : undefined} />);
+  if (x.start) return column(<ReviewStart approval={x} agent={agent} stale={stale} onResolve={onResolve ? (ok, choice) => onResolve(ok, choice) : undefined} />);
+  return <NeedsPage approval={x} agent={agent} project={project} stale={stale} onResolve={onResolve} onOpen={onOpen} />;
 }
 
-function PlainNeeds({ approval: x, agent, project, stale, onResolve, onOpen }: Parameters<typeof NeedsRequest>[0]) {
+function NeedsPage({ approval: x, agent, project, stale, onResolve, onOpen }: Parameters<typeof NeedsRequest>[0]) {
   const guard = useAnswerGuard([x.id], (status) => JSON.stringify([requestShown(x, agent), status(x.id)]), stale);
-  return <PlainRequest approval={x} density="full" surface="main" agent={agent} project={project} guard={guard} onOpen={onOpen} openFull
-    onAnswer={onResolve ? (ok, always) => guard.answer(x.id, () => (always ? onResolve(true, undefined, true) : onResolve(ok))) : undefined} />;
+  const times = useAskTimes(x);
+  const titleId = useId();
+  const why = `approval-stale-${useId()}`;
+  const isEdit = askKind(x) === 'edit';
+  const diff = useMemo(() => (isEdit && x.detail ? editDiff(x.detail) : undefined), [isEdit, x.detail]);
+  const name = visible(agent?.name || approvalName(x));
+  const d = x.detail ? detailText(x.detail) : '';
+  const ask = visible(d ? `${x.action} · ${d}` : x.action);
+  const sent = guard.status(x.id) === 'sent';
+  const off = { disabled: guard.stale, 'aria-disabled': !guard.canAnswer(x.id) || undefined, 'aria-describedby': guard.stale ? why : undefined };
+  const answer = onResolve ? (ok: boolean, always?: boolean) => guard.answer(x.id, () => (always ? onResolve(true, undefined, true) : onResolve(ok))) : undefined;
+  const where = [x.machineName?.trim(), project?.trim()].filter((f): f is string => !!f).map(visible).join(' · ');
+  const facts = [where, times.waited && t('needs-asked-ago', { time: times.waited })].filter(Boolean).join(' · ');
+  return (
+    <section className="needs-page" aria-labelledby={titleId} data-needs-page="">
+      <header className="needs-page__head">
+        <div className="needs-page__ask">
+          <h2 id={titleId} className="needs-page__title">{askTitle(x, name)}</h2>
+          {(facts || times.left) && <p className="needs-page__facts" data-needs-facts=""><bdi>{facts}</bdi>{facts && times.left ? ' · ' : ''}{times.left &&
+            <span className={times.lastMinute ? 'text-needs-you' : undefined} data-ask-left={times.lastMinute ? 'last' : ''}>{times.left}</span>}</p>}
+        </div>
+        {onOpen && <button type="button" className="ide-iconbtn needs-page__open" onClick={onOpen} aria-label={t('approval-open-agent', { name })} title={t('approval-open-agent', { name })}>
+          <Icon name="chevron" className="rtl:rotate-180" /></button>}
+      </header>
+      <div className="needs-page__card" data-needs-card="">
+        {diff ? <EditDiffView diff={diff} /> : <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>}
+        {x.detail && <FullRequest detail={x.detail} open={!diff} />}
+        <CutNote approval={x} />
+        {/* ADR-0101: "Allow always" only when the request offers it; in the place of Allow (the primary) when it offers nothing else. */}
+        <AlwaysOnly approval={x} />
+        {answer && guard.stale && <p id={why} className="m-0 text-xs text-muted">{t('fleet-stale-no-answer')}</p>}
+        {answer && sent && <p role="status" className="m-0 text-xs text-muted">{t('approval-sent')}</p>}
+        {answer && <div className="needs-page__answers" data-needs-answers="">
+          <AnswerButtons approval={x} size="sm" off={off} alwaysNote={alwaysNoteId(x, 'main')}
+            onDeny={() => answer(false)} onAllow={() => answer(true)} onAlways={() => answer(true, true)} />
+        </div>}
+        {x.always && <AlwaysNote approval={x} surface="main" className="needs-page__note" />}
+      </div>
+    </section>
+  );
 }

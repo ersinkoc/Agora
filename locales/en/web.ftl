@@ -3492,6 +3492,8 @@ board-col-review = Review
 board-col-review-empty = No tasks awaiting review.
 board-lane-tabs = Columns
 ask-time-left = { $time } left
+# t-4418: Needs you's page, beside the ask: how long ago the agent asked ("asked 8 min ago").
+needs-asked-ago = asked { $time } ago
 board-review-read = Read report
 board-review-return = Return to Backlog
 board-review-accept = Accept

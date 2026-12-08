@@ -21,6 +21,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'components/FleetConsole.tsx': { uses: 2, why: 'the Needs you stat tile and the Needs you count (its request cards are ApprovalRequest)' },
   'components/AttentionLayer.tsx': { uses: 1, why: 'the attention toast (the dialog is ApprovalRequest)' },
   'components/AskTimes.tsx': { uses: 1, why: 'the last minute a request waiting on the person has left, under its card\'s title and at its Needs you row\'s end (t-4156)' },
+  'shell/NeedsRequest.tsx': { uses: 1, why: 'the last minute a request waiting on the person has left, beside its title on Needs you\'s page (t-4418)' },
   'components/ApprovalRequest.tsx': { uses: 1, why: 'the one approval request component (redesign PR 4): every request waiting on the person, starts and switches included (PR 5)' },
   'components/kit/Pill.tsx': { uses: 2, why: "the kit's Tone type and its one state-to-tone table (Needs you is amber), which every status pill and mark uses" },
   'components/kit/Callout.tsx': { uses: 3, why: 'the callout tone of a request that waits on the person, its kit tone, and the comment that says so' },
