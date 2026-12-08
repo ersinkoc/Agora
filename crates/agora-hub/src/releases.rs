@@ -20,8 +20,8 @@ use agora_protocol::{Error, ErrorCode};
 use crate::router::PreviewLink;
 
 /// How a kept release's file is opened: `rel` (the version's folder, then the file) beneath the releases folder `dir`. The hub's
-/// command passes `agora_platform::open_read_beneath_no_follow`, which follows no link at any component of `rel` (on Unix); this
-/// crate has no platform code of its own.
+/// command passes `agora_platform::open_read_beneath_no_follow`, which follows no link at any component of `rel` (a junction too, on
+/// Windows); this crate has no platform code of its own.
 pub type Opener = fn(&Path, &Path) -> std::io::Result<std::fs::File>;
 
 /// The folder of the releases, in the hub's folder.

@@ -352,13 +352,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   non-append `ReplicaTable` replaces the whole table). The board is kept by card from store version 27 (t-3461); the row delta of
   [the settings delta supplement](../reviews/2026-12-06-replica-settings-delta-schema-supplement.md) is what is left, and waits on the
   maintainer.
-- **Windows: the hub's kept releases are not walked without following links** (ADR-0142 Amendment B, t-948; agent-28, 2026-12-08).
-  The hub opens a kept release's files with `agora_platform::open_read_beneath_no_follow`. On Unix it walks each folder beneath the
-  releases folder with `openat(O_DIRECTORY | O_NOFOLLOW)`. On Windows it opens only the file without following a reparse point, so a
-  version folder swapped for a junction or link between the hub's look and the open is still followed. That needs write access to
-  the hub's private folder. A candidate: open each folder with `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS`, refuse a
-  reparse point, and hold the handles without `FILE_SHARE_DELETE` until the file is open, so none can be renamed meanwhile. Needs a
-  Windows machine to build and prove.
 - **Open question: can a Codex dialog appear after the empty composer, while the node types?** ([the framed composer audit](../reviews/2026-12-04-codex-framed-composer-audit.md),
   O3, 2026-12-04). ADR-0057 gates the Enter after typing (`[[typed]]` and `input_box`). The typing itself is gated by `[[ready]]` only
   when it starts. A Codex dialog that appeared between that check and the typing would take the typed letters as its keys. The worst case

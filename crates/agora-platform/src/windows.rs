@@ -1803,6 +1803,118 @@ pub(crate) fn open_read_no_follow(path: &Path) -> io::Result<std::fs::File> {
         .open(path)
 }
 
+/// See [`crate::open_read_beneath_no_follow`]: `dir` is opened as it is named and held ([`open_dir_held`]), each of `folders` is
+/// opened from the folder before it by its handle ([`open_beneath`]), never by a path, and held until the file is open, and `file` is
+/// opened from the last of them the same way. A reparse point (a junction, a symbolic link) anywhere is refused, as is a name that is
+/// not one plain name (a stream, `f:s`).
+pub(crate) fn open_read_beneath_no_follow(
+    dir: &Path,
+    folders: &[&std::ffi::OsStr],
+    file: &std::ffi::OsStr,
+) -> io::Result<std::fs::File> {
+    // Every folder on the way stays open, not shared for delete, until the file is open: none of them can be renamed or removed
+    // meanwhile (each one would also refuse it as long as the next is open beneath it, but the hold does not depend on that).
+    let mut last = open_dir_held(dir)?;
+    let mut held = Vec::with_capacity(folders.len());
+    for name in folders {
+        let next = open_beneath(&last, name, true)?;
+        held.push(std::mem::replace(&mut last, next));
+    }
+    let opened = open_beneath(&last, file, false);
+    drop((last, held));
+    opened
+}
+
+/// Opens `name` in the folder held by `at` (`NtOpenFile` relative to its handle: no path is looked up again, so a folder renamed or
+/// swapped above `at` does not matter), as itself (`FILE_OPEN_REPARSE_POINT`); a reparse point is refused (`InvalidInput`). A folder
+/// (`folder`) is opened to be walked and held, not shared for delete; a file is opened to read, shared as `std::fs::File::open` shares.
+fn open_beneath(
+    at: &std::fs::File,
+    name: &std::ffi::OsStr,
+    folder: bool,
+) -> io::Result<std::fs::File> {
+    use std::mem::size_of;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+    use windows_sys::Wdk::Storage::FileSystem::{
+        NtOpenFile, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN_REPARSE_POINT,
+        FILE_SYNCHRONOUS_IO_NONALERT,
+    };
+    use windows_sys::Win32::Foundation::{
+        RtlNtStatusToDosError, GENERIC_READ, OBJ_CASE_INSENSITIVE, STATUS_SUCCESS, UNICODE_STRING,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+        SYNCHRONIZE,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+    let refuse = || io::Error::new(io::ErrorKind::InvalidInput, "not a plain name");
+    let mut wide: Vec<u16> = name.encode_wide().collect();
+    // One plain name: no separator, no stream (`:`), not `.` or `..`, and within a UNICODE_STRING's length.
+    if wide.is_empty()
+        || name == "."
+        || name == ".."
+        || wide
+            .iter()
+            .any(|&c| matches!(char::from_u32(u32::from(c)), Some('\\' | '/' | ':' | '\0')))
+        || wide.len() * 2 > usize::from(u16::MAX)
+    {
+        return Err(refuse());
+    }
+    let bytes = (wide.len() * 2) as u16;
+    let object = UNICODE_STRING {
+        Length: bytes,
+        MaximumLength: bytes,
+        Buffer: wide.as_mut_ptr(),
+    };
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+        RootDirectory: at.as_raw_handle(),
+        ObjectName: &object,
+        // Names are looked up as everywhere else on Windows (and as `CreateFileW` looks them up): case-insensitively.
+        Attributes: OBJ_CASE_INSENSITIVE,
+        ..Default::default()
+    };
+    let (access, share, kind) = if folder {
+        (
+            FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            FILE_DIRECTORY_FILE,
+        )
+    } else {
+        (
+            GENERIC_READ | SYNCHRONIZE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            FILE_NON_DIRECTORY_FILE,
+        )
+    };
+    let mut handle = null_mut();
+    let mut status_block = IO_STATUS_BLOCK::default();
+    // SAFETY: live input and output structures; `object` points into `wide`, alive for the call, and the root is a live handle.
+    // Synchronous I/O, as a `std::fs::File` needs.
+    let status = unsafe {
+        NtOpenFile(
+            &mut handle,
+            access,
+            &attributes,
+            &mut status_block,
+            share,
+            kind | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+        )
+    };
+    if status != STATUS_SUCCESS {
+        // SAFETY: converting the open's returned NTSTATUS.
+        return Err(os_error(unsafe { RtlNtStatusToDosError(status) }));
+    }
+    // SAFETY: `handle` was just opened here and nothing else owns it.
+    let opened = std::fs::File::from(unsafe { OwnedHandle::from_raw_handle(handle) });
+    if link_facts(&opened)?.1 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a link"));
+    }
+    Ok(opened)
+}
+
 /// The folders a bare program name is looked up in, in the order the standard library looks (and `CreateProcess` would not):
 /// `child_path` (the child's own `PATH`, when it sets one), this program's folder, the system folders, then this process's `PATH`.
 /// A relative entry is dropped, so a name is never found in a current folder, which for an agent is its project folder.
@@ -4129,5 +4241,140 @@ mod desktop_app_version_tests {
     fn a_program_without_a_version_resource_says_none() {
         let me = std::env::current_exe().unwrap_or_default();
         assert_eq!(super::desktop_app_version(&me), None);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod beneath_tests {
+    use std::io::Read;
+    use std::path::{Path, PathBuf};
+
+    use crate::{link_dir, open_read_beneath_no_follow, open_read_no_follow};
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("agora-beneath-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn text(mut f: std::fs::File) -> String {
+        let mut s = String::new();
+        f.read_to_string(&mut s).unwrap();
+        s
+    }
+
+    /// The file beneath the folder is read; a junction at any folder of `rel` is refused, where [`open_read_no_follow`] on the joined
+    /// path goes through it; so is the file as a symbolic link (when this account may make one), and a name naming a stream.
+    #[test]
+    fn a_junction_at_any_folder_beneath_the_folder_is_refused() {
+        let base = temp("walk");
+        let (dir, outside) = (base.join("kept"), base.join("outside"));
+        for at in [&dir, &outside] {
+            std::fs::create_dir_all(at.join("a").join("b")).unwrap();
+        }
+        std::fs::write(dir.join(r"a\b\f"), "inside").unwrap();
+        std::fs::write(outside.join(r"a\b\f"), "outside").unwrap();
+        assert_eq!(
+            text(open_read_beneath_no_follow(&dir, Path::new("a/b/f")).unwrap()),
+            "inside"
+        );
+
+        // The first folder, then the second, swapped for a junction to the same tree outside.
+        for swapped in ["a", r"a\b"] {
+            let real = dir.join(format!("{swapped}.real"));
+            std::fs::rename(dir.join(swapped), &real).unwrap();
+            link_dir(&outside.join(swapped), &dir.join(swapped)).unwrap();
+            assert_eq!(
+                text(open_read_no_follow(&dir.join(r"a\b\f")).unwrap()),
+                "outside",
+                "a no-follow open of the joined path goes through {swapped}"
+            );
+            assert!(
+                open_read_beneath_no_follow(&dir, Path::new("a/b/f")).is_err(),
+                "{swapped} is a junction"
+            );
+            std::fs::remove_dir(dir.join(swapped)).unwrap();
+            std::fs::rename(&real, dir.join(swapped)).unwrap();
+        }
+        assert_eq!(
+            text(open_read_beneath_no_follow(&dir, Path::new("a/b/f")).unwrap()),
+            "inside"
+        );
+        // Names are matched as Windows matches them, whatever their case.
+        assert_eq!(
+            text(open_read_beneath_no_follow(&dir, Path::new("A/B/F")).unwrap()),
+            "inside"
+        );
+        // Two walks at once (a hub serving two nodes): the held folders and the file are shared for reading.
+        let (one, two) = (
+            open_read_beneath_no_follow(&dir, Path::new("a/b/f")).unwrap(),
+            open_read_beneath_no_follow(&dir, Path::new("a/b/f")).unwrap(),
+        );
+        assert_eq!((text(one), text(two)), ("inside".into(), "inside".into()));
+
+        // The folder itself is opened as it is named: a junction to it is followed.
+        let named = base.join("named");
+        link_dir(&dir, &named).unwrap();
+        assert_eq!(
+            text(open_read_beneath_no_follow(&named, Path::new("a/b/f")).unwrap()),
+            "inside"
+        );
+        std::fs::remove_dir(&named).unwrap();
+
+        // A name with a stream (`f:s`) is not a plain name.
+        std::fs::write(dir.join(r"a\b\f:s"), "stream").unwrap();
+        assert_eq!(
+            open_read_beneath_no_follow(&dir, Path::new("a/b/f:s"))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        // Only plain names.
+        for rel in [
+            "",
+            r"C:\Windows\win.ini",
+            r"..\outside\a\b\f",
+            r"a\..\a\b\f",
+            r".\a\b\f",
+        ] {
+            assert_eq!(
+                open_read_beneath_no_follow(&dir, Path::new(rel))
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::InvalidInput,
+                "{rel:?}"
+            );
+        }
+        // A folder named as the file is not a file: it is refused rather than opened.
+        assert!(open_read_beneath_no_follow(&dir, Path::new("a/b")).is_err());
+
+        // The file itself a symbolic link (needs a privilege or developer mode; skipped without it).
+        std::fs::remove_file(dir.join(r"a\b\f")).unwrap();
+        match std::os::windows::fs::symlink_file(outside.join(r"a\b\f"), dir.join(r"a\b\f")) {
+            Ok(()) => assert!(open_read_beneath_no_follow(&dir, Path::new("a/b/f")).is_err()),
+            Err(e) => {
+                eprintln!("no symbolic link made ({e}); the file-link case is not checked here")
+            }
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// The folders on the way are held while the file is opened: none can be renamed until the handle is taken. Checked through the
+    /// walk's own holding step: a held folder refuses a rename.
+    #[test]
+    fn a_held_folder_cannot_be_renamed() {
+        let base = temp("held");
+        std::fs::create_dir_all(base.join("a")).unwrap();
+        let root = super::open_dir_held(&base).unwrap();
+        let held = super::open_beneath(&root, std::ffi::OsStr::new("a"), true).unwrap();
+        // A second walk holds the same folder beside the first.
+        let again = super::open_beneath(&root, std::ffi::OsStr::new("a"), true).unwrap();
+        assert!(std::fs::rename(base.join("a"), base.join("moved")).is_err());
+        drop((held, again));
+        std::fs::rename(base.join("a"), base.join("moved")).unwrap();
+        drop(root);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

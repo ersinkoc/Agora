@@ -987,11 +987,12 @@ pub fn open_read_no_follow(path: &std::path::Path) -> io::Result<std::fs::File> 
 
 /// [`open_read_no_follow`] for the file `rel` beneath the folder `dir`, with no link followed at any of `rel`'s components: on Unix
 /// each folder of `rel` is opened from the one before it (`openat` with `O_DIRECTORY | O_NOFOLLOW`), so a folder swapped for a link
-/// while this runs is refused as the file is, and the file itself is opened from its folder as [`open_read_no_follow`] opens it. `dir`
-/// itself is opened as it is named (a link to it is followed). `rel` must be one or more plain names (no root, `.` or `..`), else
-/// `InvalidInput`. Windows walks no folder yet: there the file is opened with [`open_read_no_follow`] at `dir` joined with `rel`
-/// (docs/backlog/follow-ups.md). For files in a folder the program keeps (a hub's kept releases): check `metadata().is_file()` on the
-/// handle.
+/// while this runs is refused as the file is, and the file itself is opened from its folder as [`open_read_no_follow`] opens it. On
+/// Windows each folder and the file are opened from the folder before them by its handle (`NtOpenFile` with `FILE_OPEN_REPARSE_POINT`),
+/// a reparse point (junction, symbolic link) is refused, and the folders are held, not shared for delete, until the file is open, so
+/// none can be renamed meanwhile; a name with a stream (`f:s`) is refused. `dir` itself is opened as it is named (a link to it is
+/// followed). `rel` must be one or more plain names (no root, `.` or `..`), else `InvalidInput`. For files in a folder the program
+/// keeps (a hub's kept releases): check `metadata().is_file()` on the handle.
 pub fn open_read_beneath_no_follow(
     dir: &std::path::Path,
     rel: &std::path::Path,
@@ -1010,7 +1011,11 @@ pub fn open_read_beneath_no_follow(
     {
         unix::open_read_beneath_no_follow(dir, folders, file)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        windows::open_read_beneath_no_follow(dir, folders, file)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (folders, file);
         open_read_no_follow(&dir.join(rel))
