@@ -412,8 +412,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **The Windows `agora.exe` is over ADR-0022's 40 MB budget** (t-4458, 2026-12-08). 0.3.61's is 48.1 MB against 42.6 on Linux and 36.8 on
   macOS; storing the web app deflated (t-4458) takes about 4.1 MB off every platform, which leaves Windows near 44 MB, and fat LTO
-  (about −2.3 MB on Linux) would not close it. Next: a breakdown on WHITE (`cargo bloat` or the PE sections and symbols by crate) to
-  find the 5.5 MB Windows adds, then a fix, or the numbers for an ADR-0022 decision (a budget is never relaxed silently).
+  (about −2.3 MB on Linux) would not close it. White/agent-85's breakdown (WHITE, the same release profile; local build 48.13 MB):
+  .text 33.5 MB, .rdata 8.8 MB (5.5 of it the web app, before t-4458), and the x64 unwind tables .xdata 4.6 + .pdata 1.2 MB, which
+  are the 5.5 MB Windows adds (ELF's .eh_frame holds the same more compactly). Fat LTO gives 46.2 MB (−1.9, link time about 9 min
+  against 5); `panic = "abort"` 34.9 MB, but 17 `catch_unwind` sites in node, hub, TUI and the binary contain panics today, so it is
+  not taken. .text by crate (post thin LTO): agora-node 9.5, agora-hub 6.0, the agora binary 6.0, agora-tui 2.9, agora-adapters 1.7,
+  SQLite 1.4 MB. No cheap cut is left: after t-4458 Windows is about 44 MB, and the rest is an ADR-0022 decision for the maintainer
+  (a per-platform budget that counts the unwind tables, or a smaller code base), never relaxed silently.
 - **A process a bounded git starts in its first instant is not in its job** (agora-ac, 2026-12-07, after `child_tree`). On Windows
   `git::bounded` puts git into a kill-on-close job right after it starts (`agora_platform::child_tree`), so whatever git starts before
   that call returns stays outside the job and outlives a deadline. The full fix gives the job at creation (`PROC_THREAD_ATTRIBUTE_JOB_LIST`,
@@ -525,7 +530,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Docker visual's `pack-{export,import,keys}-desktop-{dark,light}`** (blackview, agent-113, 2026-12-08, on a clean export of
   afc7a1499): two runs of the same tree drew these dialogs over the blurred window with different pixels, so they can fail once
-  their baselines match again (the 14 stale baselines after t-4475's side card are a separate, real change). Not yet run twice
+  their baselines match again (the 14 stale baselines after t-4475's side card are a separate, real change). The numbers: against
+  the stale baselines both runs counted the same pixels (2237 dark, 2401 light; a clean export once 2231 for pack-keys dark), but
+  the actuals of two runs of one tree differed byte for byte for pack-export dark and light and pack-import light (pack-keys and
+  pack-import dark matched). The differing boxes lie in the blurred backdrop: pack-export dark x 390–412, y 359–493 (the agent
+  list's state marks under the blur), pack-keys dark x 790–1240, y 1–297 (the side card and the top bar). Not yet run twice
   in a row with the baselines current. If it shows: compare the two actuals' diff mask; a blur that differs by run would want the
   backdrop's blur turned off under the visual harness (as its animations are) instead of a wider threshold.
 - `scripts/e2e-team.mjs` failed once in three runs under the window shell on d4ded20b4 + t-3205 S11c (blackview, agent-193,
