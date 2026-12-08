@@ -336,3 +336,28 @@ area; the page's buttons minimize, maximize and restore (the middle button's nam
 frame gets the title bar back after 3 s with the same inner size, and the shell takes it again; two launches keep the same inner size. By
 hand (the person, on the measurement build with the same frame and drag area): dragging from the empty top bar, a double-click, edge and corner snapping, the system menu on a right-click, and
 Alt+Space with the keyboard in a terminal. Not measured: two displays at different scales, high contrast.
+
+## Amendment F (Accepted 2026-12-08): `agora` opens the desktop app, Linux gets a package, and the installers ship with each release
+
+Status: Accepted 2026-12-08 (the maintainer, to agent-191: "tamam onaylıyorum", answering "linux dahil agora desktop ortamını cli modunda
+acacak komut nerede"). Proposed by agent-191 the same day.
+
+**Why.** On 2026-12-08 the maintainer looked for the command that opens the desktop app from the command line, on Linux too, and found
+none: `agora --ui` takes `tui`, `web` and `none`, the app is started only by its own launcher, Linux has no packaged app at all (`desktop.yml`
+builds NSIS and DMG and only compiles on Linux), and no release carries an installer, so after the 0.3.60 update both people's desktop
+windows still ran old builds and showed the old frame until the installers were built and installed by hand.
+
+**Decision.**
+1. **`agora --ui desktop [--save]`, and `agora desktop` for short,** open the installed desktop app on this machine's hub, the way `--ui web`
+   opens the browser; `--save` keeps the choice in `machine.toml` (`ui = "desktop"`) for later runs of `agora`. The app gets the hub's address
+   on its command line (`--hub URL`), so its first run needs no address typed; a saved hub of its own is not overwritten without the person
+   choosing it. When no app is found, `agora` says where to get it and opens the browser instead; it never installs anything by itself.
+   Finding the app is platform code (`agora-platform`): the per-user install folders on Windows, `/Applications` and `~/Applications` on
+   macOS, and on Linux the AppImage in `~/.local/bin` or `~/Applications`, then a `.desktop` entry named for the app.
+2. **Linux gets a package:** `desktop.yml` builds an AppImage (and a `.deb`) beside NSIS and DMG; WebKitGTK stays a documented requirement.
+3. **The installers ship with each release:** the release workflow builds the three desktop packages on the tag and attaches them with the
+   same `.sha256` and release-key `.sig` as the `agora` binaries. `agora update` names the matching installer when the installed app is older
+   than the node, and installs nothing by itself (that stays the person's step, as the OS asks for it).
+
+**Not changed.** The app stays a thin shell around the hub's page (this ADR's decision), with no new grant to the page; signing with an
+OS code-signing identity is a separate decision.
