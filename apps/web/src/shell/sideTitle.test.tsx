@@ -53,6 +53,16 @@ describe('the second area’s head', () => {
     draw('agents');
     expect(host.querySelector('.shell-side__head')?.textContent).toContain('Start an agent');
   });
+  it('names the place in its title in a window under 640 px high, where the bar hides its labels', () => {
+    const tall = window.innerHeight;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 });
+    try {
+      draw('needs');
+      expect(host.querySelector('.shell-side__head h2')?.textContent).toBe('Needs you');
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: tall });
+    }
+  });
   it('names the place in its title when the icon bar shows icons only', () => {
     saveBarVariant('icons');
     draw('needs');
