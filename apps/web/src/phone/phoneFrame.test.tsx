@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { ApprovalModel, MachineModel } from '../net/view';
-import { DOCK_DWELL_MS, PhoneHome } from './Phone';
+import { DOCK_DWELL_MS, PhoneDetails, PhoneHome } from './Phone';
+import { demoBoards } from '../fixtures';
 import { phoneScreen } from './nav';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -123,10 +124,44 @@ describe('phone Needs you and Agents', () => {
     expect(host.querySelector('.phone-list li')).toBeNull();
   });
 
-  it('Agents lists the machines and their agents, and no request', () => {
+  it('Agents lists the agents and no request', () => {
     draw('agents');
     expect(cards()).toHaveLength(0);
-    expect(host.querySelectorAll('.phone-list li').length).toBe(4);
+    expect(host.querySelectorAll('[data-agent-row]').length).toBe(4);
     expect(host.querySelector('h1')?.textContent).toBe('Agents');
+  });
+});
+
+// t-4361 (UI round 4, R4-5; the round 3 close audit, gaps 5 and 6).
+describe("the phone's Board", () => {
+  it("opens a project's tasks under the bottom bar's word, with a choice of project, not the side panel's list", () => {
+    act(() => root.render(<PhoneDetails tab="board" agents={fleet} machines={machines} boards={demoBoards} messages={[]} onOpen={() => undefined} onBack={() => undefined}
+      bottom={<span data-bar />} />));
+    expect(host.querySelector('h1')?.textContent).toBe('Board');
+    expect(host.textContent).not.toContain('No projects yet');
+    const board = host.querySelector('[data-phone-board]') as HTMLElement;
+    expect(board.textContent).toContain('Keep the session cookie across a restart');
+    const pick = host.querySelector<HTMLSelectElement>('select[data-phone-board-project]') as HTMLSelectElement;
+    expect([...pick.options].map((o) => o.textContent)).toEqual(['login-fix', 'api-tests']);
+    act(() => { pick.value = 'demo-api-tests'; pick.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(board.textContent).toContain('Run the API suite against the new schema');
+    // A place of the bottom bar: no Back.
+    expect(host.querySelector('button[aria-label="Back to the list"]')).toBeNull();
+  });
+});
+
+describe("the phone's Agents", () => {
+  it("is the window's agent list: a filter, the four groupings, short rows", () => {
+    draw('agents');
+    expect(host.querySelector('.phone__main input[type=search]')).not.toBeNull();
+    expect([...host.querySelectorAll('[role=tablist] [role=tab]')].map((x) => x.textContent)).toEqual(['Machine', 'Project', 'Agent', 'State']);
+    expect(host.querySelectorAll('[data-agent-row]').length).toBe(4);
+  });
+
+  it('has Search in the top bar of every list screen', () => {
+    for (const view of ['home', 'needs', 'agents'] as const) {
+      draw(view);
+      expect(host.querySelector('.phone__top button[aria-label="Search"]')).not.toBeNull();
+    }
   });
 });

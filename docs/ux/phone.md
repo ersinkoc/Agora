@@ -17,7 +17,10 @@ terminals get the key bar when the screen is a touch screen.
    - Then every machine (online first) with its agents, most urgent first and closed ones last.
    - A disk running low is one quiet line under them (each machine a link to its card).
    - There are no stat tiles, and no second copy of the request in a bar at the bottom.
-   - **Needs you** (`#/needs`) lists every request as its card; **Agents** (`#/agents`) lists the machines and their agents.
+   - **Needs you** (`#/needs`) lists every request as its card.
+   - **Agents** (`#/agents`) is the window's agent list (t-4361): its filter, the four groupings (Machine, Project, Agent, State) and its
+     short rows, without the rows' hover actions (an agent's own screen has them).
+   - **Search** is in the top bar of every list screen, and in More.
    - Screens: `screens/phone-frame-{home,needs,agents,more}-{dark,light}.png` (`scripts/e2e-phone-frame.mjs`). Agents are kit rows: the agent's avatar, its name and folder, its state as a pill;
    a working agent without a claimed task says first on its second line what it is doing now ("Editing …/src/main.rs", ADR-0161).
    A request is the one request component ([approvals.md](approvals.md#one-request-three-sizes)) in its row size, stacked: the icon
@@ -57,7 +60,9 @@ terminals get the key bar when the screen is a touch screen.
    - **Home**;
    - **Needs you**, with its count;
    - **Agents**;
-   - **Board** (`#/board`, which keeps the bar);
+   - **Board** (`#/board`, which keeps the bar): a project's tasks as the window's Board draws them (t-4361). The project is a choice
+     (the last one chosen on this device, else the first), the columns are tabs with their counts, and Add task is there where the
+     board can be written;
    - **More**: **Search** (the command palette: agents, language, pages), **Start**, **Machines** (with how many are online),
      **Settings**, **Team chat** (`#/messages`), **Usage** (`#/usage`), **Preview** for owners, **3D Office**, then **Lock**.
 

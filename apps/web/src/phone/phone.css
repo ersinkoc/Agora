@@ -92,6 +92,12 @@ body {
 .phone__bottom > span { display: flex; }
 .phone__bottom > span > .phone__nav { flex: 1; min-width: 0; }
 .phone-details { padding: var(--space-3); }
+/* t-4361: Agents is the window's agent list. The phone shows its rows and group heads without their hover actions (rename, close, +, ⋯):
+   an agent's own screen has them, and they took a third of every row on a touch screen. Board is a project's tasks with its pick. */
+.phone-agents { display: flex; flex-direction: column; min-height: 0; padding: var(--space-2) var(--space-2) var(--space-3); }
+.phone-agents [data-agent-actions], .phone-agents [data-group-actions] { display: none; }
+.phone-board { display: grid; gap: var(--space-2); padding: var(--space-3); }
+.phone-board__pick select { width: 100%; }
 .phone-preview { display: flex; flex: 1; min-height: 0; }
 /* The 3D Office fills the screen under its title bar; it lays itself out as in a narrow pane (stage over its list). */
 .phone-office { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }

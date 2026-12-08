@@ -55,6 +55,10 @@ import { SAFE } from '../plugins/safe';
 import { typingPlaces } from '../terminal/typingChoice';
 import { agentDoing } from '../office/model';
 import { activityText } from '../net/activityText';
+import { Explorer } from '../components/Explorer';
+import { BoardColumns } from '../components/BoardView';
+import { projectSpread } from '../net/fleet';
+import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
 import './phone.css';
 
 const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
@@ -386,6 +390,8 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
   const publicNames = useContext(PublicNames);
   const fleet = useMemo(() => agents.filter((a) => !(a.closed && cleared.has(a.id))), [agents, cleared]);
   const doing = useMemo(() => doingOf(boards), [boards]);
+  const by = useGroupBy();
+  const spread = useMemo(() => projectSpread(fleet), [fleet]);
   const needs = needsYou(approvals, fleet);
   const pairs = pairing?.cards.length ?? 0;
   const groups = useMemo(() => byMachine(fleet, machines), [fleet, machines]);
@@ -411,6 +417,8 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
       top={<>
         {view === 'home' && <span aria-hidden className="grid size-7 flex-none place-items-center rounded-xs bg-accent text-xs font-bold text-on-accent">A</span>}
         <h1 className="phone-title">{title}</h1>
+        {/* t-4361: Search in the top bar as the frame has it (and in More). */}
+        {onCommand && <button type="button" className="phone-iconbtn" onClick={onCommand} aria-label={t('phone-search')} title={t('phone-search')}><Icon name="search" className="size-5" /></button>}
         <ThemePicker />
       </>}
       bottom={<PhoneBar current={view} needs={needs.length + pairs} machines={machines} onCommand={onCommand} onStart={onStart} onLock={onLock} onPreview={onPreview} />}>
@@ -437,8 +445,11 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
         {rest > 0 && <a className="phone-more" href={PHONE_NEEDS}>{t('shell-needs-more', { count: rest })}</a>}
       </section>}
       {view === 'needs' && needs.length === 0 && pairs === 0 && <p className="muted m-0 p-4">{t('attention-empty')}</p>}
-      {view !== 'needs' && groups.length === 0 && !empty && <p className="muted m-0 p-4">{t('ide-welcome-none')}</p>}
-      {view !== 'needs' && groups.map((g) => (
+      {/* t-4361: Agents is the window's agent list (its filter, the four groupings and its short rows); Home keeps the machines. */}
+      {view === 'agents' && !empty && <div className="phone-agents"><Explorer embedded by={by} onBy={saveGroupBy} spread={spread} fleet={fleet} machines={machines} open={[]}
+        projects={[]} project="" onProject={() => {}} onToggle={onOpen} onCollapse={() => {}} onDismiss={(ids) => dismiss(ids)} watching={watching} doingOf={doing} /></div>}
+      {view === 'home' && groups.length === 0 && !empty && <p className="muted m-0 p-4">{t('ide-welcome-none')}</p>}
+      {view === 'home' && groups.map((g) => (
         <section key={g.id} className="phone-section" aria-label={visible(g.name)}>
           <h2 className="phone-section__title">
             <span aria-hidden className={`size-2 flex-none rounded-full ${g.online ? 'bg-finished' : 'bg-unknown'}`} />
@@ -567,7 +578,9 @@ export function PhoneDetails({ tab, agents, machines, boards, messages, onOpen, 
   onBack: () => void;
   conversationAvailable?: boolean;
 }) {
-  const title = t(DETAILS_LABEL[tab]);
+  // t-4361: the bottom bar's Board is a place, named as the bar names it, with no Back.
+  const title = t(tab === 'board' ? 'shell-place-board' : DETAILS_LABEL[tab]);
+  const place = tab === 'board' && !!bottom;
   const taskNavigation: TaskContextActions = conversationAvailable ? {
     conversation: (target) => {
       if (!currentTaskTarget(boards, target, 'conversation')) return false;
@@ -580,14 +593,34 @@ export function PhoneDetails({ tab, agents, machines, boards, messages, onOpen, 
   return (
     <PhoneShell label={title} bottom={bottom}
       top={<>
-        <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back')} title={t('phone-back')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
+        {!place && <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back')} title={t('phone-back')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>}
         <h1 className="phone-title">{title}</h1>
       </>}>
       <BoardTaskNavigation.Provider value={taskNavigation}>
-      <div className="phone-details"><Details tab={tab} fleet={agents} machines={machines} attention={[]} approvals={[]} changed={[]} boards={boards} messages={messages} onOpen={onOpen} /></div>
+      {tab === 'board' && boards.length > 0 ? <PhoneBoard boards={boards} />
+        : <div className="phone-details"><Details tab={tab} fleet={agents} machines={machines} attention={[]} approvals={[]} changed={[]} boards={boards} messages={messages} onOpen={onOpen} /></div>}
       </BoardTaskNavigation.Provider>
     </PhoneShell>
   );
+}
+
+// t-4361: the phone's Board is a project's tasks as the window's Board draws them (on a phone-narrow screen its columns are tabs with
+// their counts, and Add task where the board can be written), on the project chosen last on this device, else the first.
+const PHONE_BOARD_KEY = 'agora.shell.board.last';
+function PhoneBoard({ boards }: { boards: readonly BoardModel[] }) {
+  const [chosen, setChosen] = useState<string | undefined>(() => { try { return localStorage.getItem(PHONE_BOARD_KEY) ?? undefined; } catch { return undefined; } });
+  const board = boards.find((b) => b.projectId === chosen) ?? boards[0];
+  if (!board) return null;
+  const choose = (id: string) => { setChosen(id); try { localStorage.setItem(PHONE_BOARD_KEY, id); } catch { /* holds for this visit */ } };
+  return <div className="phone-board" data-phone-board>
+    {boards.length > 1 && <label className="phone-board__pick"><span className="sr-only">{t('shell-board-project')}</span>
+      <select value={board.projectId} onChange={(e) => choose(e.target.value)} data-phone-board-project>
+        {boards.map((b) => <option key={b.projectId} value={b.projectId}>{visible(b.project)}</option>)}
+      </select>
+    </label>}
+    {boards.length === 1 && <h2 className="phone-section__title">{visible(board.project)}</h2>}
+    <BoardColumns key={board.projectId} board={board} queryKey={`phone:${board.projectId}`} />
+  </div>;
 }
 
 const Office = lazy(() => import('../office/Office'));

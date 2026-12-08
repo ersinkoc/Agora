@@ -90,7 +90,7 @@ try {
           check(n.cards >= 1 && n.current === 'needs' && !n.dock, `${tag}: Needs you lists its requests as cards (${n.cards}), marked in the bar`);
           if (shots) await needs.screenshot({ path: join(shots, `phone-frame-needs-${scheme}.png`) });
           const agents = await go('agents');
-          const g = await agents.evaluate(() => ({ cards: document.querySelectorAll('[id^="phone-ask-"]').length, rows: document.querySelectorAll('.phone-list li').length, current: document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab') }));
+          const g = await agents.evaluate(() => ({ cards: document.querySelectorAll('[id^="phone-ask-"]').length, rows: document.querySelectorAll('[data-agent-row]').length, current: document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab') }));
           check(g.cards === 0 && g.rows > 0 && g.current === 'agents', `${tag}: Agents lists ${g.rows} agents and no request, marked in the bar`);
           if (shots) await agents.screenshot({ path: join(shots, `phone-frame-agents-${scheme}.png`) });
         }

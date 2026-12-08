@@ -61,7 +61,7 @@ const TAB_ID: Record<string, { uses: number; why: string }> = {
   'layout/builtinPanels.tsx': { uses: 1, why: 'the tab id: the Needs you panel (approvals) draws that tab of the side panel' },
   'App.tsx': { uses: 2, why: "the place id: a notification's click asks the shell for the Needs you place (t-3703); the phone's Needs you screen given to PhoneHome (t-4269)" },
   'phone/nav.ts': { uses: 2, why: "the phone's Needs you screen: its kind in PhoneScreen and the address that opens it (t-4269)" },
-  'phone/Phone.tsx': { uses: 8, why: "the phone's Needs you screen and bottom-bar tab: the tab id and its entry, the view's type, its title, and what it lists (t-4269)" },
+  'phone/Phone.tsx': { uses: 6, why: "the phone's Needs you screen and bottom-bar tab: the tab id and its entry, the view's type, its title, and what it lists (t-4269, t-4361)" },
 };
 
 const SRC = 'src';
