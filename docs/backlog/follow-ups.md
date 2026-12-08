@@ -27,10 +27,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   is the skills themselves, or the variable's value with `/skills`. The terminal kind (`wrongstack`) has them through `--skills-dir`.
 - **WrongStack's `--mcp-config` merges when given twice, from the release with `--skills-dir`** (upstream's notes, t-2398; not probed).
   The combined file (`shared_in_config`, ADR-0122 Amendment C) could become `shared_flag` once a probe on a real version confirms it.
-- **The Windows desktop app panics when started right after a killed instance** (t-4246, white/agent-85's 0.3.61 check, 2026-12-08;
-  seen, not yet reproduced on purpose). Started again at once after its process was killed, the app panicked on "webview resource in
-  use" (WebView2, 0x800700AA): no window, exit 101. The previous instance's WebView2 still held its user data folder. The app should
-  say so (a native message, not a panic) and retry for a few seconds before giving up.
 - **The desktop app twice saved the hub `agora desktop` asked for with no Connect** (t-4246, white/agent-85 on WHITE, 2026-12-08; seen
   twice, unexplained). With a saved hub that did not answer, `hub.json` became the asked hub (localhost:17446) once during the 0.3.61
   check and once at 13:35:08, while a CDP script that had timed out waiting for the form touched nothing. Five watched runs since, with
@@ -414,11 +410,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
-- **Run `check_own_file`'s tests on Windows** (gmktec/agent-22, 2026-12-07; agent-191). `agora node typing ask|free` refuses a
-  policy file that is a link, has a second name or belongs to another user (`agora_platform::check_own_file`). The Windows half
-  (`symlink_metadata`, then an open with `FILE_FLAG_OPEN_REPARSE_POINT`, `link_facts`, `owned_by_this_user`) passes
-  `cargo clippy -p agora-platform --target x86_64-pc-windows-gnu --all-targets -D warnings`, but nothing has run it: WHITE was offline.
-  Run `cargo test -p agora-platform --test own_file` and `cargo test -p agora --test cli typing` on WHITE, and remove this line.
 - **A process a bounded git starts in its first instant is not in its job** (agora-ac, 2026-12-07, after `child_tree`). On Windows
   `git::bounded` puts git into a kill-on-close job right after it starts (`agora_platform::child_tree`), so whatever git starts before
   that call returns stays outside the job and outlives a deadline. The full fix gives the job at creation (`PROC_THREAD_ATTRIBUTE_JOB_LIST`,
