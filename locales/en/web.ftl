@@ -328,6 +328,7 @@ start-go = Start
 start-cancel = Cancel
 start-kind-unknown = That machine does not know this agent.
 start-program-missing = That machine cannot find this agent's program in its PATH. Install it there, or start Agora on that machine from a terminal where it runs.
+start-node-restart-needed = Agora on that machine was updated while it was running, so its confined agents cannot start. Restart Agora there (agora down, then agora), then start the agent again.
 start-limit = That machine is at its limit. Stop an agent and try again.
 start-failed = The agent did not start. Try again.
 start-needs-sign-in = This agent needs signing in on that machine before it can start. Its owner can sign it in from their window, or sign in there with the agent's own login; then start it again.

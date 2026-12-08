@@ -7009,3 +7009,100 @@ mod desktop_app_version_tests {
         let _ = std::fs::remove_dir_all(&dpkg);
     }
 }
+
+/// t-4575: what `/proc/<pid>/exe` says about the program a process runs. `link` is the link's text; `running` the device and inode the
+/// link leads to (the image the process runs, still there when its file was unlinked); `at_path` the device and inode of the path the
+/// link names now, or `None` when nothing is there. Replaced: the path holds another file than the image, or nothing while the kernel
+/// marks the link " (deleted)". Anything unknown is not a replacement.
+pub(crate) fn exe_replaced(
+    link: &str,
+    running: Option<(u64, u64)>,
+    at_path: Option<(u64, u64)>,
+) -> bool {
+    match (running, at_path) {
+        (Some(r), Some(p)) => r != p,
+        (Some(_), None) => link.ends_with(" (deleted)"),
+        (None, _) => false,
+    }
+}
+
+/// The path a `/proc/<pid>/exe` link names, without the kernel's " (deleted)" mark.
+fn exe_path(link: &str) -> &str {
+    link.strip_suffix(" (deleted)").unwrap_or(link)
+}
+
+/// t-4575: whether process `pid` runs a program whose file was replaced since it started ([`crate::program_replaced`]).
+pub(crate) fn program_replaced(pid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let exe = PathBuf::from(format!("/proc/{pid}/exe"));
+    let Ok(link) = std::fs::read_link(&exe) else {
+        return false;
+    };
+    let Some(link) = link.to_str() else {
+        return false;
+    };
+    let id = |m: std::fs::Metadata| (m.dev(), m.ino());
+    let running = std::fs::metadata(&exe).ok().map(id);
+    let at_path = std::fs::metadata(exe_path(link)).ok().map(id);
+    exe_replaced(link, running, at_path)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod program_replaced_tests {
+    use super::{exe_path, exe_replaced};
+
+    #[test]
+    fn a_program_is_replaced_when_its_path_holds_another_file_or_nothing_while_marked_deleted() {
+        let (old, new) = (Some((1, 10)), Some((1, 11)));
+        // The same file: not replaced, also when its name happens to end like the mark.
+        assert!(!exe_replaced("/usr/local/bin/agora", old, old));
+        assert!(!exe_replaced("/x/agora (deleted)", old, old));
+        // An update renamed a new file over it: another inode at the path, and the kernel marks the old one deleted.
+        assert!(exe_replaced("/usr/local/bin/agora (deleted)", old, new));
+        // The file was removed and nothing put back.
+        assert!(exe_replaced("/usr/local/bin/agora (deleted)", old, None));
+        // Missing but not marked (a path the node cannot see from its namespace): not said.
+        assert!(!exe_replaced("/usr/local/bin/agora", old, None));
+        // The process itself cannot be read: not said.
+        assert!(!exe_replaced("/usr/local/bin/agora (deleted)", None, new));
+        assert_eq!(exe_path("/a/b (deleted)"), "/a/b");
+        assert_eq!(exe_path("/a/b"), "/a/b");
+    }
+
+    /// The real case without root: a copy of a shell runs (waiting on its input; a shell keeps working under any name, where a
+    /// multi-call program such as uutils' `sleep` does not), then a new copy is renamed over its path, as an update does.
+    #[test]
+    fn a_running_copy_is_replaced_once_a_new_file_is_renamed_over_its_path() {
+        let dir = std::env::temp_dir().join(format!("agora-replaced-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let prog = dir.join("prog");
+        std::fs::copy("/bin/sh", &prog).unwrap();
+        let mut child = std::process::Command::new(&prog)
+            .args(["-c", "read x"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        // Its exe link can lag the exec for an instant.
+        let wait = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::fs::read_link(format!("/proc/{pid}/exe")).map_or(true, |l| l != prog) {
+            assert!(std::time::Instant::now() < wait, "the copy never ran");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!crate::program_replaced(pid), "before the update");
+        let next = dir.join("prog.new");
+        std::fs::copy("/bin/sh", &next).unwrap();
+        std::fs::rename(&next, &prog).unwrap();
+        assert!(
+            crate::program_replaced(pid),
+            "after a new file took its path"
+        );
+        // A pid that runs nothing is not said to be replaced.
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!crate::program_replaced(pid));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

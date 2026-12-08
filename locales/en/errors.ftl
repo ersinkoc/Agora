@@ -211,6 +211,7 @@ agent-approval_needed = This choice lets the agent act without asking, so it wai
 enroll-renew_refused = This machine's certificate could not be renewed ({ $reason }). It keeps the one it has; if that one is revoked or has ended, join the hub again.
 task-dispatch_limited = You tried to give { $limit } tasks to agents in the last minute. Wait a moment, then try again.
 agent-program_missing = { $kind } did not start: this machine cannot find { $program } in its PATH. Install it there, or start Agora on that machine from a terminal where { $program } runs.
+agent-node_restart_needed = { $kind } did not start: Agora on this machine was updated while it was running, so its confined agents cannot get their namespaces. Restart Agora (agora down, then agora, or its login service), then start the agent again.
 theme-catalog_off = The community theme catalog is off on this hub. Its owner can turn it on with agora hub themes on.
 theme-not_found = The theme catalog has no theme { $id }. It may have been removed at the last update.
 plugin-not_found = The plugin { $plugin_id } is not installed on this hub, or not in this version.

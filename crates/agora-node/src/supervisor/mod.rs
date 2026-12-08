@@ -654,6 +654,9 @@ pub enum SupervisorError {
     AdapterCall(&'static str, String),
     /// RM-19 (#903): the start failed and this machine cannot find the kind's program: `(kind, program)`. Nothing was started.
     ProgramMissing(String, String),
+    /// t-4575: a confined start with namespaces failed while this node's own program file was replaced since it started: `kind`.
+    /// Nothing was started.
+    NodeRestartNeeded(String),
     /// ADR-0058: the adapter answered with one of the stable reasons the node passes on (`adapter.agent_exited`,
     /// `adapter.agent_refused`, `adapter.option_refused`), with its parameters already checked and bounded.
     Adapter {
@@ -798,6 +801,9 @@ impl SupervisorError {
             Self::ProgramMissing(k, p) => Error::new(ErrorCode::AgentProgramMissing)
                 .with("kind", k.as_str())
                 .with("program", p.as_str()),
+            Self::NodeRestartNeeded(k) => {
+                Error::new(ErrorCode::AgentNodeRestartNeeded).with("kind", k.as_str())
+            }
             Self::Adapter { code, params } => params
                 .iter()
                 .fold(Error::new(ErrorCode::parse(code)), |e, (k, v)| {

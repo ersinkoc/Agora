@@ -202,6 +202,9 @@ impl Supervisor {
                 return started.map(|t| t.scoped(scoped).with_report_token(report_token));
             }
         }
+        // t-4575: whether this start gives the agent namespaces of its own (ADR-0151), what an update under the running node can break.
+        let namespaced = cfg.sandbox.is_some()
+            && agora_platform::agent_namespaces() == agora_platform::NamespaceSupport::Yes;
         let started = match folder {
             Some(f) => agora_platform::spawn_in(&cfg, f),
             None => spawn(&cfg),
@@ -219,7 +222,11 @@ impl Supervisor {
                 Some(why) => {
                     SupervisorError::SandboxRefused(kind.to_string(), sb.level.name(), why.token())
                 }
-                None => self.program_missing(kind, SupervisorError::Spawn(e.to_string())),
+                None => restart_needed(
+                    kind,
+                    namespaced && agora_platform::program_replaced(std::process::id()),
+                    self.program_missing(kind, SupervisorError::Spawn(e.to_string())),
+                ),
             }
         })?;
         TerminalHandle::start(pty, self.cfg.terminal)
@@ -1290,5 +1297,55 @@ mod own_scope_tests {
         );
         assert_ne!(a, b);
         assert!(a.starts_with("agora-agent-1-") && b.starts_with("agora-agent-1-"));
+    }
+}
+
+/// t-4575: a confined start with namespaces that failed with no stable reason of its own (its program is there) while this node's own
+/// program file was replaced since it started is said as `agent.node_restart_needed`: the start step is the node's own image (ADR-0160
+/// step 3), which the AppArmor profile naming that path may no longer cover, so the namespace's setup is refused until the node
+/// restarts. `replaced_under_namespaces`: the start was namespaced and the image replaced. The cause still goes to the node's log.
+fn restart_needed(
+    kind: &str,
+    replaced_under_namespaces: bool,
+    e: SupervisorError,
+) -> SupervisorError {
+    let SupervisorError::Spawn(text) = &e else {
+        return e;
+    };
+    if !replaced_under_namespaces {
+        return e;
+    }
+    crate::log_line!("agent start failed after this node's program was replaced: {text:?}");
+    SupervisorError::NodeRestartNeeded(kind.to_string())
+}
+
+#[cfg(test)]
+mod restart_needed_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_namespaced_start_under_a_replaced_program_asks_for_the_nodes_restart_and_nothing_else_does(
+    ) {
+        let spawn = || SupervisorError::Spawn("Operation not permitted (os error 1)".into());
+        assert!(matches!(
+            restart_needed("shell", true, spawn()),
+            SupervisorError::NodeRestartNeeded(k) if k == "shell"
+        ));
+        // Not namespaced, or the program not replaced: the failure stays as it was.
+        assert!(matches!(
+            restart_needed("shell", false, spawn()),
+            SupervisorError::Spawn(_)
+        ));
+        // A failure with a reason of its own keeps it (a program this machine cannot find is that, first).
+        assert!(matches!(
+            restart_needed(
+                "shell",
+                true,
+                SupervisorError::ProgramMissing("shell".into(), "sh".into())
+            ),
+            SupervisorError::ProgramMissing(..)
+        ));
+        let wire = SupervisorError::NodeRestartNeeded("shell".into()).to_protocol();
+        assert_eq!(wire.code, agora_protocol::ErrorCode::AgentNodeRestartNeeded);
     }
 }

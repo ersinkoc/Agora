@@ -264,6 +264,10 @@ pub enum ErrorCode {
     HubStandbyBehind,
     // ADR-0158: a connection on an agent's mesh socket from a process that is not the agent's own process or below it.
     MeshOutsideAgent,
+    /// t-4575 (Linux): a confined start with namespaces of its own failed while the node's own program file was replaced since it
+    /// started (an update under the running node), which the AppArmor profile that gives the namespaces may no longer cover. Restarting
+    /// the node is the way out.
+    AgentNodeRestartNeeded,
     Internal,
     /// A code this build does not know (sent by a newer peer).
     Unknown(String),
@@ -469,6 +473,7 @@ impl ErrorCode {
         ErrorCode::HubStandbySchema,
         ErrorCode::HubStandbyBehind,
         ErrorCode::MeshOutsideAgent,
+        ErrorCode::AgentNodeRestartNeeded,
         ErrorCode::Internal,
     ];
 
@@ -671,6 +676,7 @@ impl ErrorCode {
             ErrorCode::HubStandbySchema => "hub.standby_schema",
             ErrorCode::HubStandbyBehind => "hub.standby_behind",
             ErrorCode::MeshOutsideAgent => "mesh.outside_agent",
+            ErrorCode::AgentNodeRestartNeeded => "agent.node_restart_needed",
             ErrorCode::Internal => "internal",
             ErrorCode::Unknown(s) => s,
         }
@@ -886,6 +892,7 @@ impl ErrorCode {
             ErrorCode::HubStandbySchema => &["hub_version", "standby_version"],
             ErrorCode::HubStandbyBehind => &["behind_s", "max_s"],
             ErrorCode::MeshOutsideAgent => &[],
+            ErrorCode::AgentNodeRestartNeeded => &["kind"],
             ErrorCode::Internal => &["incident_id"],
             ErrorCode::Unknown(_) => &[],
         }

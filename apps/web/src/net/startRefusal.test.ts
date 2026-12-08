@@ -8,6 +8,8 @@ describe('a refused start and an adapter that ended (#902, #903)', () => {
   beforeEach(() => setLanguage('en'));
   it('says a missing program in words, and a code it does not know as the general sentence', () => {
     expect(startRefusalKey('agent.program_missing')).toBe('start-program-missing');
+    expect(startRefusalKey('agent.node_restart_needed')).toBe('start-node-restart-needed');
+    expect(t('start-node-restart-needed')).toContain('Restart Agora there');
     expect(t('start-program-missing')).toContain('cannot find this agent\'s program in its PATH');
     expect(startRefusalKey('agent.kind_unknown')).toBe('start-kind-unknown');
     // t-2937: a folder signature outside the machine's time window, in its own words in both languages.

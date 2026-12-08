@@ -10,6 +10,9 @@ const KEYS: Record<string, string> = {
   'agent.kind_unknown': 'start-kind-unknown',
   // #903: the machine cannot find the kind's program (the same check that marks it "not installed").
   'agent.program_missing': 'start-program-missing',
+  // t-4575 (Linux): an update replaced the node's program under it; its confined starts need the node restarted. A window built before
+  // this code shows it as a start that failed.
+  'agent.node_restart_needed': 'start-node-restart-needed',
   'node.resource_limit': 'start-limit',
   // t-591/t-606: an ACP agent nobody signed in, on a machine that cannot sign it in from the window (one that can opens its card).
   'agent.sign_in_required': 'start-needs-sign-in',

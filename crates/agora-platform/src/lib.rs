@@ -3472,6 +3472,22 @@ pub fn process_start_time(pid: u32) -> Option<u64> {
     }
 }
 
+/// t-4575: whether the program process `pid` runs was replaced on disk since it started (an update put a new file at its path):
+/// Linux only. A node in that state is still the old image, which an AppArmor profile naming that path may no longer cover, so its
+/// confined starts can lose their namespaces until it restarts (ADR-0151, ADR-0160 step 3). `false` on every other system, and when
+/// anything about the process or the path cannot be read.
+pub fn program_replaced(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::program_replaced(pid)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
 /// Asks process `pid` to end: `SIGTERM` on Unix. Windows: its stop event when it has one ([`catch_stop_requests`]: a supervisor, a node,
 /// the holder), `TerminateProcess` when it has none.
 pub fn terminate_process(pid: u32) -> io::Result<()> {
