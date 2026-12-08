@@ -8,11 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **An edit request outside Needs you's main area shows its input as JSON** (t-4362 (a), agent-28, 2026-12-08). Needs you's main area
-  draws an edit as its lines (`editDiff`, `EditDiffView`); the phone's request cards (Home and Needs you) show the same input as raw
-  JSON, wrapped, as every real edit request has shown there (the demo's request carries one since t-4362, so `home-phone` shows it).
-  The phone's full card could draw the lines the same way, with the same rules (the request's own input only, known shapes, the input
-  one click away).
 - **A person cannot reopen a done task, or move one to Review or Done themselves** (t-3918, 2026-12-07). The card's **Move to**
   lists only the columns an existing action reaches (give, take back, the review's Accept and Return). Reopening a done task, or a
   person moving a Backlog or Doing task to Review or Done without an agent, needs a new `BoardEdit` arm (a schema step) and a

@@ -226,6 +226,11 @@ body {
   white-space: pre-wrap;
   word-break: break-word;
 }
+/* An edit drawn as its lines (EditDiffView), then its input as it came one tap away; the summary is a full-height tap target. */
+.phone-req .approval-diff { margin-top: var(--space-1); }
+.phone-req .approval-diff__lines { max-height: 16rem; }
+.phone-card__full { margin-top: var(--space-1); color: var(--text-muted); font-size: var(--text-12); }
+.phone-card__full > summary { cursor: pointer; padding-block: var(--space-2); }
 
 /* What the agent changed and its files, one tap each (they open the review screen and the file browser full-screen). */
 .phone-tools { display: flex; flex: none; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-2) 0; }

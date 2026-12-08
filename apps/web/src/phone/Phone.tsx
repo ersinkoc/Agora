@@ -35,6 +35,8 @@ import { ThemeEditor } from '../themes/ThemeEditor';
 import { PreviewPane } from '../components/PreviewPane';
 import { kindOf } from '../components/AgentTile';
 import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from '../components/ApprovalRequest';
+import { EditDiffView } from '../components/EditDiffView';
+import { editDiff } from '../net/editDiff';
 import { AgentAvatar, Button, Callout, Pill, StatusPill, Tag } from '../components/kit';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import { requestShown, useAnswerGuard, type AnswerGuard } from '../components/useAnswerGuard';
@@ -158,6 +160,8 @@ function PhoneRequest({ ask, guard, onResolve, onOpen, onFold }: { ask: PhoneAsk
   const why = `phone-why-${x.id}`;
   const sent = guard.status(x.id) === 'sent';
   const off = { disabled: stale, 'aria-disabled': !guard.canAnswer(x.id) || undefined, 'aria-describedby': stale ? why : undefined };
+  // Pure and bounded (EDIT_LINE_LIMIT); after the early returns above, so not a hook.
+  const diff = askKind(x) === 'edit' && x.detail ? editDiff(x.detail) : undefined;
   return (
     <div id={`phone-ask-${x.id}`} tabIndex={-1} className="phone-req">
       <ApprovalRequest density="row" stacked icon={ASK_ICON[askKind(x)]}
@@ -174,7 +178,12 @@ function PhoneRequest({ ask, guard, onResolve, onOpen, onFold }: { ask: PhoneAsk
           {sent && <p role="status" className="phone-card__why m-0">{t('approval-sent')}</p>}
         </> : undefined}>
         <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{visible(x.action)}</span></p>
-        {x.detail && <pre className="phone-card__detail">{visible(x.detail)}</pre>}
+        {/* t-4362 (a)'s follow-up: an edit whose input reads whole as a known shape is drawn as its lines, as Needs you's frame does
+            (`editDiff` of the request's own input only), with the input as it came one tap away; anything else is the input as it came. */}
+        {diff ? <>
+          <EditDiffView diff={diff} />
+          <details className="phone-card__full"><summary>{t('approval-full-request')}</summary><pre className="phone-card__detail">{visible(x.detail)}</pre></details>
+        </> : x.detail && <pre className="phone-card__detail">{visible(x.detail)}</pre>}
         {/* ADR-0101: "Allow always" only when the request offers it; in the place of Allow (the primary) when it offers nothing else. */}
         {!docked && <AlwaysOnly approval={x} className="mt-1" />}
       </ApprovalRequest>

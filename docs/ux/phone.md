@@ -26,6 +26,10 @@ terminals get the key bar when the screen is a touch screen.
    A request is the one request component ([approvals.md](approvals.md#one-request-three-sizes)) in its row size, stacked: the icon
    chip, the avatar and the ask as the title ("claude · teal wants to change a file"), the machine, the action as one chip and its whole
    detail (any hidden character written out, as on a start request), then **Deny** and **Allow** under it, each as wide as it can be.
+   An edit whose input reads whole as one edit tool's known shape is drawn as Needs you's frame draws it (t-4362 (a)'s follow-up): the
+   file, how many lines it adds and removes, then the removed lines (red, "−") and the added ones (green, "+"), read from the request's
+   own input only, with the input as it came one tap away under **Full request**; any other input, a cut one included, is shown as it
+   came (screens `docs/ux/screens/phone-edit-lines-{dark,light}.png`).
    When the agent offers an answer it remembers (ADR-0101), **Allow always** sits between them, with the note and the agent's own words;
    a request that offers only that shows it in Allow's place. The arrow at the end of the title, or an agent row, opens the agent. An
    agent that waits with no request open is its row on the needs tint.
