@@ -210,9 +210,20 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     page.on('request', onRequest);
     page.on('response', onResponse);
     await page.goto(`${origin}/`);
-    await page.fill('input', remote ? remote.login : run(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1]);
-    // What the code field holds as it is submitted, and whether the form's submit event fired.
-    const typed = await page.inputValue('input').catch((x) => `(unreadable: ${x.message.split('\n')[0]})`);
+    const loginCode = remote ? remote.login : run(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1];
+    // What the code field holds as it is submitted, and whether the form's submit event fired. CI's WebKit twice read the field back
+    // empty right after the fill and then submitted nothing (POST /api/session sent 0x, t-4513): a render after the fill took the value.
+    // So the code is filled again until the field holds it a moment after the fill, and a refill is said, so a cause can still be read.
+    let typed = '';
+    let fills = 0;
+    while (fills < 20 && typed !== loginCode) {
+      if (fills > 0) await page.waitForTimeout(250);
+      await page.fill('input', loginCode);
+      fills += 1;
+      await page.waitForTimeout(100);
+      typed = await page.inputValue('input').catch((x) => `(unreadable: ${x.message.split('\n')[0]})`);
+    }
+    if (fills > 1) console.log(`signing in: the code field lost the code ${fills - 1}x after it was filled (${typed === loginCode ? 'it holds it now' : 'still empty'})`);
     await page.evaluate(() => { window.__agoraSubmits = 0; document.addEventListener('submit', () => { window.__agoraSubmits += 1; }, true); });
     await page.click('button[type=submit]');
     const signedIn = Date.now();
