@@ -6,6 +6,50 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.62
+
+- Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.61 keeps working with it.
+- The hub's database stays at store version 27, as in 0.3.61, so a hub can go back to 0.3.61 without a restore.
+- The desktop app updates separately, from the installer beside this release; `agora update` says when yours is older (now also on
+  Windows and Linux).
+- Restart in an agent pane works again: from the pane's head card, or Restart… in its ⋯ menu, it stops the agent and then opens the
+  Start window. In 0.3.61 it stopped the agent and opened nothing (t-4441).
+- When the desktop app's saved hub no longer answers because its certificate changed (after a takeover or a reinstall), the connect
+  screen offers the certificate `agora desktop` named for the same hub: "Use this certificate instead" fills it in with its
+  fingerprint, and nothing connects until Connect (ADR-0048 Amendment F).
+- The `agora` program is about 4 MB smaller: the window it serves is stored compressed inside it and served unchanged (t-4458).
+- A pane that holds one agent has no bar above it any more: its head card is the bar, dragged by the agent's name, with ⋯ and Close
+  pane at its end; tabs keep their strip (t-4420).
+- An agent pane's head card names the agent, with its machine, folder and state, and frames the agent's terminal or conversation under
+  it; the line under the head keeps the branch, the chips and the changed files (t-4420).
+- Needs you shows the chosen request as the page: the ask is its title, with the agent's machine and project and how long ago it asked
+  under it, and the request fills one card across the width. A file edit is drawn as the lines it removes and adds, read from the
+  request itself, with the agent's input as it came one click away; the list beside it shows each agent's avatar (t-4362, t-4418).
+- On a phone, More is a page of its own: Team chat, Changes, Usage, Machines, the 3D Office and Settings, each with its live fact
+  (unread, files changed, the fullest plan, machines online), then Start, Preview and Lock; Changes has a phone screen, and the
+  places opened from More go back to More (t-4421).
+- Home's request card offers Review and Deny when the request has something to read, and Allow once it is read whole; nothing sits
+  between Home's head and the request or over the agents. On a phone such a request starts short, its ask on one line with how long
+  it waited, and Review unfolds it; a file edit then shows the lines it removes and adds, with the input as it came one tap away
+  (t-4362, t-4419).
+- Changes and Machines start with a head like the other places: "Changes · 2 agents · 5 files" and "Machines · 2 of 3 online"
+  (t-4422).
+- Usage beside the right sidebar: a plan's percentage stays with its sign, a machine name stays on one line, and each reset is said
+  short ("Resets Sun 3:58 PM"), with the long form in its tooltip (t-4422).
+- The Windows desktop app opened right after a closed one no longer ends without a word: while the closing app still holds its
+  data, the new one waits up to about eight seconds for its window, and if it still cannot open one it says so in a message box
+  (t-4394).
+- In a narrow pane, the tab in front keeps enough of the agent's name to read it, not only its colour word (t-4097).
+- "You can type · 52 min" no longer sits in a pane's head. When you may type to one agent, it is a slim line at the bottom of its
+  pane, under the terminal where you type. When you may type to a whole project or machine, it shows once in the status bar, with
+  its time left, Extend and End, instead of in every pane it covers; the full-size view shows it at its bottom too (t-4403).
+- `agora update` reads the installed desktop app's version on macOS, Linux (an AppImage named `Agora_<version>_amd64.AppImage`, or the
+  `.deb`) and Windows, and gives the link to the app's installer only while the app is older than the release, not every time (t-4396).
+- A Team chat room has a head with its agents and machines, then its messages in one framed list, oldest first and split by thin
+  rules, which stays at the newest while you are there ("Jump to latest" once you scroll up), and the composer under it, writing to
+  the room's Everyone; a draft keeps whom it was written to when you choose another room. Team chat opens on the room you chose
+  last, else on the first one with unread messages, and a room on one machine no longer tags every message with it (t-4360, t-4421).
+
 ## 0.3.61
 
 - Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.60 keeps working with it.
