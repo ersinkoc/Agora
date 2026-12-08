@@ -177,7 +177,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The desktop `.deb` is a package named `agora`** (t-4247, 2026-12-08, agent-191). Tauri names it from `productName`; it installs only
   `/usr/bin/agora-desktop`, its icons and `Agora.desktop` (checked in desktop.yml run 48023002459), so nothing clashes with the `agora`
   program in `~/.local/bin` today. If the program itself ever ships as a `.deb`, or a distribution has a package named `agora`, rename the
-  app's package to `agora-desktop` first (Tauri's deb settings), and keep the `.desktop` entry's name, which `agora desktop` looks for.
+  app's package to `agora-desktop` first, and keep the `.desktop` entry's name, which `agora desktop` looks for.
+  - **No deb-only setting:** Tauri has none for this (agent-113, 2026-12-08). tauri-bundler 2.10.4, which tauri-cli 2.12.4 in
+    desktop.yml pins, takes the control file's `Package:` from `productName` (kebab case). It also names the `.desktop` file, the
+    `.deb` and the AppImage from it, and `DebConfig` has no name field.
+  - **Renaming through Tauri:** it would also rename `Agora.desktop` and the AppImage, which `agora update`'s Linux lookup
+    (511b0779b) reads.
+  - **The way out, if ever needed:** repack the `.deb` after `cargo tauri build` in desktop.yml and release.yml: `dpkg-deb -R`, then
+    `Package: agora-desktop` with `Replaces:` and `Breaks: agora (<< the version)`, then `dpkg-deb -b`.
+  - **Today:** left as is (agent-191), since the condition has not happened.
 - **`agora update` does not read the desktop app's version on Windows** (t-4247, 2026-12-08, agent-191). It names the installer
   whenever it finds the app there, worded "if it is older than X". macOS reads the bundle's `CFBundleShortVersionString` (t-4396), Linux
   a Tauri-named AppImage's name or the `.deb`'s dpkg record (agent-28); Windows' half of `agora_platform::desktop_app_version` is the
