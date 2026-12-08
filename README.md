@@ -58,7 +58,7 @@ For an SSH-only machine, the hub can maintain a reverse tunnel and install and e
 
 ## What works today
 
-<a href="docs/screenshots/0.3.61/agents-light.png"><img src="docs/screenshots/0.3.61/agents-light.png" width="74%" alt="Agents: the list of agents grouped by project on the left, a shell's live terminal in the main area, and Team chat with the agents' posts and a box to write to them on the right"></a>
+<a href="docs/screenshots/0.3.61/agents-light.png"><img src="docs/screenshots/0.3.61/agents-light.png" width="74%" alt="Agents: the list of agents grouped by project on the left, a shell's live terminal in the main area under its head of Terminal, Files, Changes, Restart and Stop, and Team chat with the agents' posts and a box to write to them on the right"></a>
 <a href="docs/screenshots/0.3.61/phone-dark.png"><img src="docs/screenshots/0.3.61/phone-dark.png" width="21%" alt="On a phone: Home starts with the request and its Deny and Allow, then the agents on each machine, above the bottom bar of Home, Needs you, Agents, Board and More"></a>
 
 - **One window for every agent.** An icon bar of places (Home, Needs you, Agents, Board, Team chat, Changes, Usage,

@@ -6,7 +6,8 @@ The same throw-away hub as 0.3.60 below (`0.3.61/`, `scripts/screenshots-readme.
 at 2×), after UI rounds 3 and 4:
 - **Home:** its head says how many agents work on how many machines and need you. The request comes first, with Review, Deny and
   Allow, then the agents as short cards with their machine and project. The right sidebar's Needs you says nothing else waits.
-- **Agents:** a shell's terminal in the main area and Team chat in the right sidebar.
+- **Agents:** a shell's terminal in the main area under the pane's head card (Terminal, Files, Changes, Restart, Stop), and Team chat in
+  the right sidebar.
 - **Phone:** Home starts with the request, above the bottom bar of Home, Needs you, Agents, Board and More.
 
 The repository README shows `home-dark.png`, `agents-light.png` and `phone-dark.png`.
