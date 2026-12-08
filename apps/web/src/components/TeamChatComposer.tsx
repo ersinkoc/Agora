@@ -40,7 +40,10 @@ export function recipients(fleet: readonly AgentTileModel[]): { project: string;
 const keyOf = (r: Recipient) => `${r.projectId}\n${r.agentId}`;
 const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`);
 
-export function TeamChatComposer({ fleet }: { fleet: readonly AgentTileModel[] }) {
+/** `room` (the Team chat place's chosen room, t-4360): its Everyone is the target until the person picks another or starts typing, which
+ *  pins the target, so a draft is never sent where it was not written (another room chosen meanwhile, an agent gone). A room no running
+ *  agent offers a target for gets no composer: it never falls back to another project. */
+export function TeamChatComposer({ fleet, room }: { fleet: readonly AgentTileModel[]; room?: { projectId: string } }) {
   const access = useTeamChatPostAccess();
   const groups = useMemo(() => recipients(fleet), [fleet]);
   const all = groups.flatMap((g) => g.options);
@@ -48,21 +51,27 @@ export function TeamChatComposer({ fleet }: { fleet: readonly AgentTileModel[] }
   const [body, setBody] = useState('');
   const [state, setState] = useState<{ busy: boolean; said?: string; error?: boolean }>({ busy: false });
   const draftKey = useRef(newKey());
+  // The target the first keystroke pinned (not the person's own pick): free again once the draft is sent.
+  const pinnedByTyping = useRef(false);
   const id = useId();
-  if (!access || all.length === 0) return null;
-  const chosen = all.find((r) => keyOf(r) === to) ?? all[0]!;
+  const everyone = room ? all.find((r) => r.agentId === '' && foldProjectId(r.projectId) === foldProjectId(room.projectId)) : undefined;
+  if (!access || all.length === 0 || (room && !everyone)) return null;
+  // A picked or pinned target that is no longer offered sends nowhere until the person picks again (never the first project's instead).
+  const picked = to === '' ? undefined : all.find((r) => keyOf(r) === to);
+  const chosen = to === '' ? everyone ?? all[0]! : picked;
   const bytes = postBytes(body);
   const tooLong = bytes > TEAM_CHAT_MAX_BYTES;
-  const canSend = !state.busy && bytes > 0 && !tooLong;
+  const canSend = !state.busy && bytes > 0 && !tooLong && chosen !== undefined;
   // A changed draft is a new post: it gets a new key.
   const edit = (f: () => void) => { f(); draftKey.current = newKey(); setState({ busy: false }); };
   const send = async () => {
-    if (!canSend) return;
+    if (!canSend || !chosen) return;
     setState({ busy: true });
     try {
       const posted = await access.post(chosen.projectId, chosen.agentId, body.trim(), draftKey.current);
       setBody('');
       draftKey.current = newKey();
+      if (pinnedByTyping.current) { pinnedByTyping.current = false; setTo(''); }
       setState({ busy: false, said: posted.delivered === 0 ? t('team-chat-post-nobody') : t('team-chat-post-sent', { count: posted.delivered }) });
     } catch (e) {
       const err = e as { code?: string; params?: Record<string, string> } | undefined;
@@ -74,21 +83,21 @@ export function TeamChatComposer({ fleet }: { fleet: readonly AgentTileModel[] }
         project's name heads its group. */}
     <div className="team-composer__to">
       <span className="team-composer__label" aria-hidden>{t('team-chat-post-to')}</span>
-      <Menu label={`${t('team-chat-post-to')}: ${chosen.label}`} align="start" disabled={state.busy} className="team-composer__pick kit-btn kit-btn--sm"
+      <Menu label={chosen ? `${t('team-chat-post-to')}: ${chosen.label}` : t('team-chat-post-to')} align="start" disabled={state.busy} className="team-composer__pick kit-btn kit-btn--sm"
         items={() => groups.flatMap((g): MenuItem[] => g.options.map((r, i) => ({
-          label: r.label, checked: keyOf(r) === keyOf(chosen), run: () => edit(() => setTo(keyOf(r))),
+          label: r.label, checked: chosen !== undefined && keyOf(r) === keyOf(chosen), run: () => edit(() => { pinnedByTyping.current = false; setTo(keyOf(r)); }),
           ...(i === 0 ? { heading: visible(g.project), divider: g !== groups[0] } : {}),
         })))}>
-        <span className="min-w-0 truncate" data-team-to>{chosen.label}</span><Icon name="chevronDown" className="size-3.5 flex-none" />
+        <span className="min-w-0 truncate" data-team-to>{chosen?.label ?? t('team-chat-post-pick')}</span><Icon name="chevronDown" className="size-3.5 flex-none" />
       </Menu>
     </div>
     <textarea id={`${id}-body`} className="team-composer__body" rows={2} dir="auto" value={body} disabled={state.busy}
       aria-label={t('team-chat-post-body')} placeholder={t('team-chat-post-placeholder')} aria-invalid={tooLong || undefined}
-      onChange={(e) => edit(() => setBody(e.target.value))}
+      onChange={(e) => { const text = e.target.value; edit(() => { if (to === '' && chosen && text.trim()) { pinnedByTyping.current = true; setTo(keyOf(chosen)); } setBody(text); }); }}
       onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} />
     <div className="team-composer__foot">
       <span className={`team-composer__said${state.error || tooLong ? ' text-danger' : ''}`} role="status" aria-live="polite">
-        {tooLong ? t('team-chat-post-too-long') : state.said ?? t('team-chat-post-hint')}
+        {tooLong ? t('team-chat-post-too-long') : !chosen ? t('team-chat-post-gone') : state.said ?? t('team-chat-post-hint')}
       </span>
       <button type="submit" className="kit-btn kit-btn--sm kit-btn--primary" disabled={!canSend}>{t('team-chat-post-send')}</button>
     </div>

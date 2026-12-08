@@ -240,3 +240,17 @@
 }
 .shell[data-link='offline'] .shell-side .shell-fill,
 .shell[data-link='offline'] main[data-place='agents'] { opacity: 0.55; filter: grayscale(0.6); }
+
+/* t-4360: Team chat's main area, as the frame: the head (what is shown and who is in it), the messages in one framed list, oldest first
+   and scrolled to its end, and the composer pinned under it. "Jump to latest" floats over the list's end once the reader scrolled up. */
+.chat-place { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.chat-place__head { flex: none; display: flex; align-items: baseline; gap: var(--space-3); min-width: 0; padding: var(--space-4) var(--space-6) var(--space-3); }
+.chat-place__head h2 { margin: 0; min-width: 0; font-size: var(--text-20); font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-place__head span { flex: none; font-size: var(--text-13); color: var(--text-muted); white-space: nowrap; }
+.chat-place__body { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.chat-place__log { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--space-6); }
+.chat-place__frame { padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); }
+.chat-place__jump { position: absolute; left: 50%; bottom: var(--space-3); transform: translateX(-50%); }
+.chat-place__compose { flex: none; padding: var(--space-3) var(--space-6) var(--space-4); }
+.chat-place__compose:empty { display: none; }
+.chat-place__compose .team-composer { margin: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); }

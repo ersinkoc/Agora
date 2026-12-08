@@ -3,7 +3,7 @@
 // other alone) with when the last one came. The main area shows the chosen one's messages. The place sees every message the window holds
 // (`host.heldMessages`, at most 50), where the right sidebar's tab shows the 5 newest. An agent chosen through its unread chip (chatFocus,
 // ADR-0147 Amendment A point 5) stays a choice of its own, the messages written to it.
-import { useContext, useEffect, useMemo } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { AgentAvatar, ListRow } from '../components/kit';
@@ -16,6 +16,7 @@ import { chatRooms, inChat, talkPair, type ChatRoom, type ChatTalk } from '../ne
 import { agentKindOf } from '../net/fleet';
 import { visible } from '../net/hidden';
 import { ago } from '../net/time';
+import { atBottom, grew, jumped, scrolled, start, type Follow } from '../net/follow';
 import type { PanelState } from '../layout/panels';
 import type { Place, PlaceProps } from './place';
 import { SideHead } from './sideHead';
@@ -74,6 +75,24 @@ function ChatSecond(p: PlaceProps) {
   </>;
 }
 
+// The framed list follows its newest message only while the reader is at its end (net/follow.ts, as an agent's conversation does); once
+// they scroll up nothing moves under them and "Jump to latest" counts what came.
+function useFollowEnd(count: number) {
+  const log = useRef<HTMLDivElement>(null);
+  const [follow, setFollow] = useState<Follow>(start);
+  const following = useRef(true);
+  const seen = useRef(count);
+  const pin = () => { const el = log.current; if (el) el.scrollTop = el.scrollHeight; };
+  useLayoutEffect(() => {
+    const added = count - seen.current;
+    seen.current = count;
+    if (following.current) pin(); else if (added > 0) setFollow((f) => grew(f, added));
+  }, [count]);
+  const onScroll = () => { const el = log.current; if (!el) return; const bottom = atBottom(el); following.current = bottom; setFollow((f) => scrolled(f, bottom)); };
+  const toLatest = () => { following.current = true; pin(); setFollow(jumped()); };
+  return { log, follow, onScroll, toLatest };
+}
+
 function ChatMain(p: PlaceProps) {
   const { state, nav } = p;
   const messages = held(p);
@@ -86,14 +105,29 @@ function ChatMain(p: PlaceProps) {
   const filter = inChat(c ? item : undefined, state.fleet);
   const shown = messages.filter(filter.message);
   const shownNotices = notices.filter((n) => filter.notice(n, c?.room?.project));
-  return <div className="shell-scroll"><div className="p-4">
-    {shown.length === 0 && shownNotices.length === 0
-      ? <EmptyState icon="chat" title={t('empty-messages-title')} hint={t('empty-messages-hint')} />
-      : <TeamChat messages={shown} notices={shownNotices} fleet={state.fleet} now={state.now} />}
-    {/* Until its To follows the room (t-4360 slice b), the composer is not under a room or a conversation: its own default, the first
-        project's Everyone, could send there to another project than the one shown. */}
-    {!c?.room && !c?.talk && <TeamChatComposer fleet={state.fleet} />}
-  </div></div>;
+  const { log, follow, onScroll, toLatest } = useFollowEnd(shown.length + shownNotices.length);
+  // The head: what is shown and who is in it (the frame's "Everyone · shop-api  5 agents …").
+  const title = c?.room ? roomLabel(c.room) : c?.talk ? talkLabel(state.fleet, c.talk) : c?.agent ? t('team-chat-for', { name: visible(c.agent.name) }) : t('team-chat-for-all');
+  const machinesOf = (ids: readonly string[]) => [...new Set(state.fleet.filter((a) => ids.includes(a.id)).map((a) => visible(a.machine)))];
+  const facts = c?.room ? t('team-chat-room-facts', { agents: c.room.agents.length, machines: machinesOf(c.room.agents).length })
+    : c?.talk ? machinesOf([c.talk.a, c.talk.b]).join(' · ') : undefined;
+  const empty = shown.length === 0 && shownNotices.length === 0;
+  return <div className="chat-place">
+    <header className="chat-place__head"><h2>{title}</h2>{facts && <span>{facts}</span>}</header>
+    <div className="chat-place__body">
+    <div className="chat-place__log" ref={log} onScroll={onScroll}>
+      {empty
+        ? <EmptyState icon="chat" title={t('empty-messages-title')} hint={t('empty-messages-hint')} />
+        : <div className="chat-place__frame"><TeamChat messages={shown} notices={shownNotices} fleet={state.fleet} now={state.now} oldestFirst /></div>}
+    </div>
+    {!follow.following && !empty && <button type="button" className="terminal-jump chat-place__jump" onClick={toLatest}>
+      <Icon name="chevronDown" className="size-3.5" />{follow.unseen > 0 ? t('chat-jump-new', { count: follow.unseen }) : t('chat-jump')}
+    </button>}
+    </div>
+    {/* Pinned under the list. A room's composer writes to its Everyone (never another project's); a conversation is two agents', so it
+        has none. */}
+    {!c?.talk && <div className="chat-place__compose"><TeamChatComposer fleet={state.fleet} {...(c?.room ? { room: { projectId: c.room.projectId } } : {})} /></div>}
+  </div>;
 }
 
 export const chatPlace: Place = { id: 'chat', icon: 'chat', labelKey: 'ide-tab-messages', count: unread, itemLabel: chatLabel, Second: ChatSecond, Main: ChatMain };

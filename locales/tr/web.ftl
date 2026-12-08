@@ -4114,6 +4114,8 @@ team-chat-for = { $name } ajanına yazılanlar
 team-chat-for-all = Tüm mesajlar
 team-chat-for-none = Bu pencerenin tuttuğu mesajlarda { $name } ajanına yazılan yok.
 team-chat-between = { $a } ve { $b }
+team-chat-post-pick = Seç
+team-chat-room-facts = { $machines } makinede { $agents } ajan
 
 # t-3703: the window shell: an icon bar of places, a second area, the main area (docs/ux/mockups/2026-12-shell).
 shell-places = Yerler

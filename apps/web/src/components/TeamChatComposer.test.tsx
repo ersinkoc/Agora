@@ -135,3 +135,44 @@ describe('the Team chat composer (t-3741)', () => {
     expect(toLabel({ ...row('u-3', '', 'tc-9'), to: 'claude · plum' })).toBe('to claude · plum');
   });
 });
+
+// t-4360: under a room the composer writes to that room's Everyone; a draft keeps the target it was typed for.
+describe('the Team chat composer in a room (t-4360)', () => {
+  it('writes to the room’s Everyone, two spellings of its project id as one', async () => {
+    const post = vi.fn<TeamChatPostAccess['post']>(async () => ({ messageId: 'tc-1', delivered: 1 }));
+    setTeamChatPostAccess({ post });
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('Everyone in blog');
+    type(host.querySelector('textarea')!, 'hi');
+    await act(async () => { send().click(); });
+    expect(post).toHaveBeenCalledWith('p2', '', 'hi', expect.any(String));
+  });
+
+  it('never retargets a typed draft when another room is chosen, and follows the room again once it is sent', async () => {
+    const post = vi.fn<TeamChatPostAccess['post']>(async () => ({ messageId: 'tc-1', delivered: 1 }));
+    setTeamChatPostAccess({ post });
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    type(host.querySelector('textarea')!, 'for the blog');
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p1' }} />));
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('Everyone in blog');
+    await act(async () => { send().click(); });
+    expect(post).toHaveBeenLastCalledWith('p2', '', 'for the blog', expect.any(String));
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('Everyone in agora');
+  });
+
+  it('is not there for a room no running agent offers, so it never falls back to another project', () => {
+    setTeamChatPostAccess({ post: vi.fn() });
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p9' }} />));
+    expect(host.querySelector('form')).toBeNull();
+  });
+
+  it('sends nowhere once the target it was typed for is gone, until another is picked', () => {
+    setTeamChatPostAccess({ post: vi.fn() });
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    type(host.querySelector('textarea')!, 'for the blog');
+    act(() => root.render(<TeamChatComposer fleet={fleet.filter((a) => a.projectId !== 'p2')} />));
+    expect(send().disabled).toBe(true);
+    expect(status()).toBe('That agent is not running in this project any more.');
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('Choose');
+  });
+});

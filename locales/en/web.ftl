@@ -4234,6 +4234,14 @@ team-chat-for = Messages to { $name }
 team-chat-for-all = All messages
 team-chat-for-none = No message to { $name } among the ones this window holds.
 team-chat-between = { $a } and { $b }
+team-chat-post-pick = Choose
+team-chat-room-facts = { $agents ->
+        [one] 1 agent
+       *[other] { $agents } agents
+    } on { $machines ->
+        [one] 1 machine
+       *[other] { $machines } machines
+    }
 
 # t-3703: the window shell: an icon bar of places, a second area, the main area (docs/ux/mockups/2026-12-shell).
 shell-places = Places

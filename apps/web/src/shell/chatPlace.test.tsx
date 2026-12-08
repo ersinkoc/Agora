@@ -86,16 +86,25 @@ describe('Team chat’s second area', () => {
     expect(bodies()).toHaveLength(2);
   });
 
-  // Until the composer's To follows the room (slice b), it is not under a room or a conversation, where its own default (the first
-  // project's Everyone) could send a post to another project than the one shown.
-  it('offers the composer under All messages and an agent’s messages, not in a room or conversation', () => {
-    setTeamChatPostAccess({ post: async () => ({ id: 'p-1', delivered: 1 }) } as unknown as Parameters<typeof setTeamChatPostAccess>[0]);
+  it('heads the main area with what it shows and who is in it, and lists the messages oldest first', () => {
+    draw(roomKey('demo-login'));
+    expect(host.querySelector('main .chat-place__head')?.textContent).toBe('Everyone in login-fix3 agents on 2 machines');
+    const times = [...host.querySelectorAll('main li')].map((li) => li.textContent ?? '');
+    expect(times[0]).toContain('I am taking src/auth.rs');
+    expect(times.at(-1)).toContain('The login form is merged');
+    draw(talkKey('a1', 'a2'));
+    expect(host.querySelector('main .chat-place__head')?.textContent).toBe('claude · amber and codex · tealLaptop · Build server');
+  });
+
+  // t-4360 slice b: a room's composer writes to its Everyone; a conversation is two agents', so it has none.
+  it('pins the composer under the list: the room’s Everyone in a room, none in a conversation', () => {
+    setTeamChatPostAccess({ post: async () => ({ messageId: 'p-1', delivered: 1 }) } as unknown as Parameters<typeof setTeamChatPostAccess>[0]);
     try {
-      const composer = () => host.querySelector('main form.team-composer');
+      const composer = () => host.querySelector('main .chat-place__compose form.team-composer');
       draw(undefined);
       expect(composer()).not.toBeNull();
       draw(roomKey('demo-api-tests'));
-      expect(composer()).toBeNull();
+      expect(composer()?.querySelector('[data-team-to]')?.textContent).toBe('Everyone in api-tests');
       draw(talkKey('a1', 'a2'));
       expect(composer()).toBeNull();
       draw('a4');

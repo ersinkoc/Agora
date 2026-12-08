@@ -25,7 +25,8 @@ import { isMine, useMineVersion } from '../net/teamChatPost';
 // alone, or a channel post that reached it; no notices), under a line that names the agent and shows all again.
 // t-3741: a person's post (from a window's composer, `TeamChatComposer`) is a row too, from the person ("You" for this window's own),
 // marked as a person's, and marked when no agent got it.
-export function TeamChat({ messages: all, notices: allNotices = [], fleet = [], now }: { messages: readonly MessageModel[]; notices?: readonly NoticeRowModel[]; fleet?: readonly AgentTileModel[]; now: number }) {
+// t-4360: `oldestFirst` (the Team chat place's framed list, which reads down to the composer under it) draws the same rows oldest first.
+export function TeamChat({ messages: all, notices: allNotices = [], fleet = [], now, oldestFirst = false }: { messages: readonly MessageModel[]; notices?: readonly NoticeRowModel[]; fleet?: readonly AgentTileModel[]; now: number; oldestFirst?: boolean }) {
   const focus = useChatFocus();
   // t-3741: a post this window just wrote says "You" once the hub answered.
   useMineVersion();
@@ -44,7 +45,7 @@ export function TeamChat({ messages: all, notices: allNotices = [], fleet = [], 
     </div>}
     {focusName !== undefined && messages.length === 0 && <p className="m-0 text-xs text-muted">{t('team-chat-for-none', { name: focusName })}</p>}
     <ul className="m-0 grid list-none gap-0.5 p-0" aria-label={focusName === undefined ? t('ide-tab-messages') : t('team-chat-for', { name: focusName })}>
-      {merged(messages, notices).map((r) => r.notice
+      {(oldestFirst ? merged(messages, notices).reverse() : merged(messages, notices)).map((r) => r.notice
         ? <li key={`notice-${r.notice.id}`}><NoticeRow n={r.notice} now={now} /></li>
         : <li key={`${r.m.atMs}-${r.at}`}><MessageRow m={r.m} agent={sender(r.m)} now={now} onOpen={(row) => { opener.current = row; setReading(r.m); }} /></li>)}
     </ul>
