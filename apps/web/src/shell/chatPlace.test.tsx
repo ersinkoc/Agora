@@ -54,7 +54,10 @@ describe('Team chat’s second area', () => {
     const text = rows().map((r) => r.textContent ?? '');
     expect(text[0]).toContain('All messages');
     expect(text[0]).toContain(String(held.length));
-    expect(text).toEqual(expect.arrayContaining([expect.stringContaining('Everyone in login-fix'), expect.stringContaining('Everyone in ui-polish2 unread')]));
+    expect(text).toEqual(expect.arrayContaining([expect.stringContaining('Everyone in login-fix'), expect.stringContaining('Everyone in ui-polish')]));
+    // t-4476: wrongstack · rose's 2 unread are claude · amber's two direct messages: its conversation's, not ui-polish's room.
+    expect(text.find((s) => s.includes('Everyone in ui-polish'))).not.toContain('unread');
+    expect(text.find((s) => s.includes('claude · amber and wrongstack · rose'))).toContain('2 unread');
     expect(text).toEqual(expect.arrayContaining([expect.stringContaining('claude · amber and wrongstack · rose'), expect.stringContaining('claude · amber and codex · teal')]));
     const lastRoom = text.map((s) => s.includes('Everyone in')).lastIndexOf(true);
     expect(text.findIndex((s) => s.includes(' and '))).toBeGreaterThan(lastRoom);

@@ -4,6 +4,7 @@ import { Menu, type MenuItem } from '../layout/Menu';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { foldProjectId } from '../terminal/typingGrant';
+import { projectNames, roomKey } from '../net/chatRooms';
 import { postBytes, postErrorKey, TEAM_CHAT_MAX_BYTES, useTeamChatPostAccess } from '../net/teamChatPost';
 import { Icon } from './Icon';
 
@@ -16,13 +17,15 @@ import { Icon } from './Icon';
 export interface Recipient { projectId: string; agentId: string; label: string }
 
 /** Every project with a running agent this window lists: "Everyone" first, then its agents by name. Two machines may spell one project
- *  differently (case, `.git`); the hub folds the id, so the window groups them as one, under the first id and name it met. */
+ *  differently (case, `.git`); the hub folds the id, so the window groups them as one, under the first id it met and the name Team chat
+ *  gives it (`projectNames`, t-4476: the same whatever order the agents came in). */
 export function recipients(fleet: readonly AgentTileModel[]): { project: string; projectId: string; options: Recipient[] }[] {
   const byProject = new Map<string, { projectId: string; project: string; agents: AgentTileModel[] }>();
+  const names = projectNames(fleet);
   for (const a of fleet) {
     if (a.closed || !a.projectId) continue;
     const key = foldProjectId(a.projectId);
-    const p = byProject.get(key) ?? { projectId: a.projectId, project: a.project || a.projectId, agents: [] };
+    const p = byProject.get(key) ?? { projectId: a.projectId, project: names.get(roomKey(a.projectId)) || a.projectId, agents: [] };
     p.agents.push(a);
     byProject.set(key, p);
   }

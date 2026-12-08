@@ -194,7 +194,10 @@ try {
     clients.push(mo);
     await page.goto(`${origin}/#/`);
     await goPlace(page, 'Team chat');
-    const room = (name) => page.locator('aside.shell-side [data-chat-room]').filter({ hasText: `Everyone in ${name}` }).first();
+    // The project is named "rev" on laptop and "desk-rev" on desk; its room takes the name most of its agents give (laptop's fake agent
+    // and Shells against desk's one fake agent), so "rev" in every browser whatever order the agents came in (t-4476). An exact match, so
+    // a room named "desk-rev" never passes for it.
+    const room = (name) => page.locator('aside.shell-side [data-chat-room]').filter({ has: page.locator('b', { hasText: new RegExp(`^Everyone in ${name}$`) }) }).first();
     await room('rev').click();
     const composer = page.locator('form.team-composer');
     const to = () => composer.locator('[data-team-to]').textContent();

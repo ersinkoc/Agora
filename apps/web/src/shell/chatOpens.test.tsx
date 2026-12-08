@@ -12,7 +12,7 @@ import type { AgentTileModel } from '../model';
 import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
 import { setChatFocus } from '../components/chatFocus';
-import { roomKey } from '../net/chatRooms';
+import { roomKey, talkKey } from '../net/chatRooms';
 import type { MachineModel } from '../net/view';
 import { PLACES } from './places';
 import { Shell } from './Shell';
@@ -48,10 +48,10 @@ const row = (text: string) => [...host.querySelectorAll<HTMLElement>('aside.shel
 const tags = () => [...host.querySelectorAll('main .team-msg__tag .kit-tag')].map((x) => x.textContent ?? '');
 
 describe('Team chat opens', () => {
-  it('on the first room with unread messages when no room was chosen before', () => {
+  it('on the conversation that holds the unread messages when no room has any and none was chosen before', () => {
     const go = draw(undefined);
-    // ui-polish's wrongstack · rose has 2 unread.
-    expect(go).toHaveBeenCalledWith('chat', roomKey('demo-ui'));
+    // t-4476: wrongstack · rose's 2 unread are claude · amber's direct messages, so their conversation, never ui-polish's empty room.
+    expect(go).toHaveBeenCalledWith('chat', talkKey('a1', 'a4'));
   });
 
   it('on the room chosen last, over one with unread', () => {

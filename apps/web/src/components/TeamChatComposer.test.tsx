@@ -47,6 +47,13 @@ describe('the Team chat composer (t-3741)', () => {
     expect(groups.map((g) => [g.projectId, g.project, g.options.map((o) => o.agentId)])).toEqual([['github.com/O/Shop.git#1', 'Shop', ['', 'n/a', 'm/b']]]);
   });
 
+  it('names a project the same whatever order its agents came in, as Team chat’s rooms do (t-4476)', () => {
+    const a = tile('n/a', 'claude · plum', 'github.com/o/rev', 'rev');
+    const b = tile('m/b', 'codex · teal', 'github.com/o/rev', 'desk-rev');
+    expect(recipients([a, b]).map((g) => g.options[0]?.label)).toEqual(['Everyone in desk-rev']);
+    expect(recipients([b, a]).map((g) => g.options[0]?.label)).toEqual(['Everyone in desk-rev']);
+  });
+
   it('is not there while the hub does not offer posting, or when no project has a running agent', () => {
     act(() => root.render(<TeamChatComposer fleet={fleet} />));
     expect(host.querySelector('form')).toBeNull();

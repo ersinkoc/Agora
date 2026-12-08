@@ -1,6 +1,6 @@
 // Team chat (t-4360, R4-4; the t-3703 frame `chat`): the second area lists All messages, then the rooms (a project's Everyone, the same
-// target the composer offers) with how many messages their agents have not read, then the conversations (what two agents wrote to each
-// other alone) with when the last one came. The main area shows the chosen one's messages. The place sees every message the window holds
+// target the composer offers) with how many of the messages written to the room are unread, then the conversations (what two agents wrote
+// to each other alone) with their unread, else when the last one came (t-4476: `chatUnread`). The main area shows the chosen one's messages. The place sees every message the window holds
 // (`host.heldMessages`, at most 50), where the right sidebar's tab shows the 5 newest. An agent chosen through its unread chip (chatFocus,
 // ADR-0147 Amendment A point 5) stays a choice of its own, the messages written to it.
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -12,7 +12,7 @@ import { ChannelNotices, TeamChat } from '../components/TeamChat';
 import { TeamChatComposer } from '../components/TeamChatComposer';
 import { setChatFocus } from '../components/chatFocus';
 import { teamUnread } from '../components/UnreadChip';
-import { chatRooms, inChat, talkPair, type ChatRoom, type ChatTalk } from '../net/chatRooms';
+import { chatRooms, chatUnread, inChat, talkPair, type ChatRoom, type ChatTalk } from '../net/chatRooms';
 import { agentKindOf } from '../net/fleet';
 import { visible } from '../net/hidden';
 import { ago } from '../net/time';
@@ -66,6 +66,7 @@ function ChatSecond(p: PlaceProps) {
   const { state, nav } = p;
   const messages = held(p);
   const { rooms, talks } = useMemo(() => chatRooms(state.fleet, messages), [state.fleet, messages]);
+  const unreadIn = useMemo(() => chatUnread(state.fleet, messages), [state.fleet, messages]);
   const c = chosen(nav.item, state.fleet, rooms, talks);
   const pick = (key?: string) => { setChatFocus(undefined); saveLast(key ?? ''); nav.go('chat', key); };
   return <>
@@ -75,12 +76,16 @@ function ChatSecond(p: PlaceProps) {
       {c?.agent && <ListRow current leading={<AgentAvatar accent={c.agent.accent} kind={agentKindOf(c.agent)} size="s" />}
         label={<span className="shell-two"><b>{t('team-chat-for', { name: visible(c.agent.name) })}</b><span>{visible(c.agent.machine)}</span></span>} />}
       {rooms.map((r) => {
-        const count = teamUnread(state.fleet.filter((a) => r.agents.includes(a.id)));
+        // t-4476: the room's own unread (its channel and person posts), never its agents' direct messages, which are a conversation's.
+        const count = unreadIn.rooms.get(r.key) ?? 0;
         return <ListRow key={r.key} current={c?.room?.key === r.key} onClick={() => pick(r.key)} leading={<Icon name="chat" className="size-4 text-muted" />}
           label={<span className="shell-two" data-chat-room><b>{roomLabel(r)}</b>{count > 0 ? <span>{t('agent-unread', { count })}</span> : r.lastMs ? <span>{ago(r.lastMs, state.now)}</span> : null}</span>} />;
       })}
-      {talks.map((x) => <ListRow key={x.key} current={c?.talk?.key === x.key} onClick={() => pick(x.key)} leading={<Icon name="chat" className="size-4 text-muted" />}
-        label={<span className="shell-two" data-chat-talk><b>{talkLabel(state.fleet, x)}</b><span>{ago(x.lastMs, state.now)}</span></span>} />)}
+      {talks.map((x) => {
+        const count = unreadIn.talks.get(x.key) ?? 0;
+        return <ListRow key={x.key} current={c?.talk?.key === x.key} onClick={() => pick(x.key)} leading={<Icon name="chat" className="size-4 text-muted" />}
+          label={<span className="shell-two" data-chat-talk><b>{talkLabel(state.fleet, x)}</b><span>{count > 0 ? t('agent-unread', { count }) : ago(x.lastMs, state.now)}</span></span>} />;
+      })}
       {/* t-4126: nothing held and nothing unread: the calm line under the rooms, which stay (the composer can still write to them). */}
       {messages.length === 0 && unread(state) === 0 && <div className="shell-calm" role="status"><p>{t('empty-messages-title')}</p><p>{t('empty-messages-hint')}</p></div>}
     </div>
@@ -115,13 +120,14 @@ function ChatMain(p: PlaceProps) {
   const { item, go } = nav;
   useEffect(() => { if (item !== undefined && !c) go('chat'); }, [item, c, go]);
   // Opened with nothing chosen: the room or conversation chosen last once this window knows it (until then, All messages), else the
-  // first room with unread messages; All messages chosen by hand stays.
+  // first room with unread messages of its own, else the first conversation with some (t-4476); All messages chosen by hand stays.
   const opensOn = useMemo(() => {
     if (item !== undefined) return undefined;
     const last = loadLast();
     if (last !== undefined) return last !== '' && (rooms.some((r) => r.key === last) || talks.some((x) => x.key === last)) ? last : undefined;
-    return rooms.find((r) => teamUnread(state.fleet.filter((a) => r.agents.includes(a.id))) > 0)?.key;
-  }, [item, rooms, talks, state.fleet]);
+    const unreadIn = chatUnread(state.fleet, messages);
+    return rooms.find((r) => (unreadIn.rooms.get(r.key) ?? 0) > 0)?.key ?? talks.find((x) => (unreadIn.talks.get(x.key) ?? 0) > 0)?.key;
+  }, [item, rooms, talks, state.fleet, messages]);
   useEffect(() => { if (opensOn !== undefined) go('chat', opensOn); }, [opensOn, go]);
   const filter = inChat(c ? item : undefined, state.fleet);
   const shown = messages.filter(filter.message);

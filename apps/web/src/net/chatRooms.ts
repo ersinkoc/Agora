@@ -6,7 +6,7 @@
 import type { AgentTileModel } from '../model';
 import { foldProjectId } from '../terminal/typingGrant';
 import type { NoticeRowModel } from './notices';
-import type { MessageModel } from './view';
+import { messageFor, type MessageModel } from './view';
 
 /** A room or conversation as the place's item. Agent and project ids may hold '/', ':' and '#', never a line break. */
 const ROOM = 'room\n';
@@ -42,24 +42,46 @@ export function messageTalk(m: MessageModel): [string, string] | undefined {
   return [m.fromId, m.toId].sort() as [string, string];
 }
 
+/** t-4476: the name each project is shown by in Team chat (its rooms, the composer's Everyone), keyed by `roomKey`. The hub keeps no name
+ *  for a project, and each machine names it after its own folder ("rev", "desk-rev"), so the name is the one most of the agents this window
+ *  lists give it (closed ones too), ties to the first in code-unit order: the same in every window whatever order its agents came in. */
+export function projectNames(fleet: readonly Pick<AgentTileModel, 'projectId' | 'project'>[]): Map<string, string> {
+  const counts = new Map<string, Map<string, number>>();
+  for (const a of fleet) {
+    if (!a.projectId || !a.project) continue;
+    const key = roomKey(a.projectId);
+    const c = counts.get(key) ?? new Map<string, number>();
+    c.set(a.project, (c.get(a.project) ?? 0) + 1);
+    counts.set(key, c);
+  }
+  const names = new Map<string, string>();
+  for (const [key, c] of counts) {
+    let best: [string, number] | undefined;
+    for (const [name, n] of c) if (!best || n > best[1] || (n === best[1] && name < best[0])) best = [name, n];
+    if (best) names.set(key, best[0]);
+  }
+  return names;
+}
+
 /** The rooms (every project an open agent of the window is in, and any project a held message belongs to), the most recent first, then
  *  by name; and the conversations, the most recent first. */
 export function chatRooms(fleet: Fleet, messages: readonly MessageModel[]): { rooms: ChatRoom[]; talks: ChatTalk[] } {
   const rooms = new Map<string, ChatRoom>();
+  const names = projectNames(fleet);
   const room = (projectId: string, project?: string) => {
     const key = roomKey(projectId);
-    const r = rooms.get(key) ?? { key, projectId, project: project || projectId, agents: [] };
-    if (r.project === r.projectId && project) r.project = project;
+    const named = names.get(key) ?? project;
+    const r = rooms.get(key) ?? { key, projectId, project: named || projectId, agents: [] };
+    if (r.project === r.projectId && named) r.project = named;
     rooms.set(key, r);
     return r;
   };
-  for (const a of fleet) if (a.projectId && !a.closed) room(a.projectId, a.project).agents.push(a.id);
+  for (const a of fleet) if (a.projectId && !a.closed) room(a.projectId).agents.push(a.id);
   const talks = new Map<string, ChatTalk>();
   for (const m of messages) {
     const at = messageRoom(m, fleet);
     if (at !== undefined) {
-      const named = m.person?.project ?? fleet.find((a) => a.projectId !== undefined && foldProjectId(a.projectId) === at)?.project;
-      const r = room(m.person?.projectId ?? at, named);
+      const r = room(m.person?.projectId ?? at, m.person?.project);
       r.lastMs = Math.max(r.lastMs ?? 0, m.atMs);
     }
     const pair = messageTalk(m);
@@ -75,6 +97,37 @@ export function chatRooms(fleet: Fleet, messages: readonly MessageModel[]): { ro
     rooms: [...rooms.values()].sort((x, y) => (y.lastMs ?? 0) - (x.lastMs ?? 0) || x.project.localeCompare(y.project)),
     talks: [...talks.values()].sort((x, y) => y.lastMs - x.lastMs),
   };
+}
+
+// A node's clock and the clock that stamped a message may differ by a little: a message this much older than an agent's oldest unread
+// item may still be one of them (the count still caps what is taken).
+const UNREAD_SKEW_MS = 5_000;
+type UnreadFleet = readonly Pick<AgentTileModel, 'id' | 'projectId' | 'project' | 'closed' | 'unreadMessages' | 'unreadSinceMs'>[];
+
+/** t-4476 (R6-2): how many held messages each room and conversation has that its agents have not read. No message says which item an
+ *  agent's count is (ADR-0147 gives a count, the time of the oldest and opaque keys), so an agent's unread are taken as the newest
+ *  `unreadMessages` of the held messages written to it since `unreadSinceMs`. A room counts the ones written to the room (a channel post or
+ *  a person's post of its project), a conversation the direct ones between its two agents; a row that reached several agents counts once.
+ *  Messages the window no longer holds are not counted. Keyed by `roomKey` and `talkKey`; a room or conversation with none is absent. */
+export function chatUnread(fleet: UnreadFleet, messages: readonly MessageModel[]): { rooms: Map<string, number>; talks: Map<string, number> } {
+  const unread = new Set<MessageModel>();
+  for (const a of fleet) {
+    const count = a.closed ? 0 : Math.floor(a.unreadMessages ?? 0);
+    if (count <= 0) continue;
+    const since = (a.unreadSinceMs ?? 0) - UNREAD_SKEW_MS;
+    const mine = messages.filter((m) => messageFor(m, a.id) && m.atMs >= since).sort((x, y) => y.atMs - x.atMs);
+    for (const m of mine.slice(0, count)) unread.add(m);
+  }
+  const rooms = new Map<string, number>();
+  const talks = new Map<string, number>();
+  const add = (map: Map<string, number>, key: string) => map.set(key, (map.get(key) ?? 0) + 1);
+  for (const m of unread) {
+    const pair = messageTalk(m);
+    if (pair) { add(talks, talkKey(...pair)); continue; }
+    const at = messageRoom(m, fleet);
+    if (at !== undefined) add(rooms, ROOM + at);
+  }
+  return { rooms, talks };
 }
 
 /** What a chosen item shows: a room's messages and notices, a conversation's messages; an agent id (the unread chip's narrowing) the
