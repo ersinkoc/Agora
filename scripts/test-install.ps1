@@ -434,3 +434,6 @@ if ($failures -gt 0) {
     exit 1
 }
 Write-Host 'test-install: all passed'
+# The script's own result: run dot-sourced (as GitHub Actions' pwsh step runs a file), the step would otherwise end with the exit code of
+# the last program it started, such as a refused install's shell.
+exit 0
