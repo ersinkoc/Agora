@@ -44,7 +44,8 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 // `quiet`: the attention dialog stays shut (its own setting, as a person can choose), so Home is captured as it is under it.
 const pages = [
   { name: 'gallery', hash: '#/gallery', ready: '.gallery' },
-  { name: 'home', hash: '#/demo', ready: '.fleet-summary', quiet: true },
+  // Home: the window shell's has no stat tiles (t-4241), the phone's has.
+  { name: 'home', hash: '#/demo', ready: '.fleet-groups, .fleet-summary', quiet: true },
   // The window with one empty pane: the welcome alone, with no pane bar (layout.md). Its background is the window's, never the line colour
   // between tiled panes (the review of #1206).
   // A phone has no panes (phone.md), so it is captured on a desktop only. The window shell (t-3703) shows the panes in its Agents place.

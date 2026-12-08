@@ -98,7 +98,7 @@ function HomeSecond({ state, nav }: PlaceProps) {
 const HomeMain = ({ state, actions, nav }: PlaceProps) => (
   <div className="min-h-0 flex-1 overflow-y-auto">
     <FleetConsole fleet={state.fleet} machines={state.machines} approvals={state.approvals} usage={state.usage} link={state.link} now={state.now} onOpen={actions.openFromHome} onStart={actions.start} onResolve={actions.resolve}
-      onReview={() => nav.go('needs')} onMore={() => nav.go('needs')} onRetry={actions.retry} pairing={actions.pairing} guest={state.guest} watching={state.watching} />
+      onReview={() => nav.go('needs')} onMore={() => nav.go('needs')} onRetry={actions.retry} pairing={actions.pairing} guest={state.guest} watching={state.watching} framed />
   </div>
 );
 

@@ -37,7 +37,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'shell/places/usage/usage.css': { uses: 2, why: 'the Usage place: a plan window or context meter and its percentage from 80 % (the quota warning, as the plan limits elsewhere; t-3703)' },
   'shell/places/settings/settings.css': { uses: 1, why: "the Settings place's mark on Devices and trust while another device of yours waits for your approval (t-3703)" },
   'components/NetworkView.tsx': { uses: 1, why: 'My machines: the Needs you count in the hub strip, when an agent waits (redesign PR 9)' },
-  'components/MachineGauges.tsx': { uses: 4, why: 'a disk running low needs you (ADR-0136): its words on the machine card and in Usage\'s glance at each machine, its line and the callout tone in Home\'s Needs you' },
+  'components/MachineGauges.tsx': { uses: 5, why: 'a disk running low needs you (ADR-0136): its words on the machine card and in Usage\'s glance at each machine, its line and the callout tone in Home\'s Needs you, and the warning sign of the window shell\'s one-line disk warning on Home (t-4241)' },
   'components/PairRequest.tsx': { uses: 1, why: 'a request to join that waits on the owner: the needs tone of its card (redesign PR 9)' },
   'components/Quota.tsx': { uses: 11, why: 'the quota warning sign (triangle and percentage)' },
   'components/UsagePanel.tsx': { uses: 1, why: 'a usage meter at 80 % or more: the quota warning sign family (the audit lists it under quota)' },

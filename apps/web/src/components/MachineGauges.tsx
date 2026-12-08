@@ -3,6 +3,7 @@ import { t } from '../i18n';
 import { bytesLabel, diskLevel, type DiskAlert, type DiskFigures, type MachineFigures, type MachineModel } from '../net/view';
 import { visible } from '../net/hidden';
 import { Callout } from './kit';
+import { Icon } from './Icon';
 import { ago } from '../net/time';
 
 // ADR-0136: a machine's CPU, memory and every disk, as its node last reported them: a row of words and a bar each. A disk that runs low
@@ -71,6 +72,25 @@ export function DiskAlertsBlock({ alerts }: { alerts: readonly DiskAlert[] }) {
         <p className="m-0 mt-1 text-xs text-muted">{t('disk-alerts-hint')}</p>
       </Callout>
     </div>
+  );
+}
+
+// t-4241: the window shell's Home says a low disk as one quiet line below the agents, not as the first card (the request is Home's first
+// thing): the warning sign in the level's colour, then each machine (a link to its card), disk and what is free; the hint is its tooltip.
+export function DiskAlertsLine({ alerts }: { alerts: readonly DiskAlert[] }) {
+  if (alerts.length === 0) return null;
+  const critical = alerts.some((a) => a.level === 'critical');
+  return (
+    <p className="m-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted" title={t('disk-alerts-hint')} data-disk-line={critical ? 'critical' : 'low'}>
+      <Icon name="warn" className={`size-3.5 flex-none ${critical ? 'text-danger' : 'text-needs-you'}`} />
+      <span>{t('disk-alerts-title', { count: alerts.length })}:</span>
+      {alerts.map((a, i) => (
+        <span key={`${a.machine}\u0000${a.mount}`}>
+          <a className="link" href={`#/machines/${encodeURIComponent(a.machine)}`}>{a.machineName}</a>
+          {' · '}<bdi className="font-mono">{a.mount}</bdi>{' · '}{t('disk-alerts-free', { free: bytesLabel(a.free) || '0 B', total: bytesLabel(a.total) })}{i < alerts.length - 1 ? ';' : ''}
+        </span>
+      ))}
+    </p>
   );
 }
 

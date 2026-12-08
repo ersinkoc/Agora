@@ -4316,6 +4316,12 @@ shell-machines-empty = No machines yet
 shell-machines-empty-hint = A machine appears here once it has joined this Agora.
 shell-agents-empty = Pick an agent
 shell-agents-empty-hint = Choose one in the list to see its terminal or conversation here.
+# t-4241: the window shell's Home, one line when agents ended with an error (it shows only them)
+home-failed-line =
+    { $count ->
+        [one] { $count } agent ended with an error
+       *[other] { $count } agents ended with an error
+    }
 shell-needs-more =
     { $count ->
         [one] { $count } more in Needs you

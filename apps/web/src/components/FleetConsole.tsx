@@ -12,7 +12,7 @@ import type { UsageSummary } from '../net/usage';
 import { approvalName } from '../net/approvalText';
 import { detailText } from '../net/tool';
 import { diskAlerts, type ApprovalModel, type MachineModel, visible } from '../net/view';
-import { DiskAlertsBlock } from './MachineGauges';
+import { DiskAlertsBlock, DiskAlertsLine } from './MachineGauges';
 import { AgentTile, kindOf } from './AgentTile';
 import { ModelPick } from './ModelPick';
 import { Skeleton } from './EmptyState';
@@ -352,7 +352,7 @@ export function FleetEmpty({ kind, machines, onStart, onRetry, pairing, guest, w
 
 // Home: the fleet as a console (docs/ux/visual-language.md, "Glance"). Everything is derived from the props (render is pure): the counts,
 // the queue of what needs you and the tiles are one memoised pass over the list; the clock only moves the times.
-export function FleetConsole({ fleet, machines, approvals, usage, link, now, onOpen, onStart, onResolve, onReview, onRetry, pairing, guest, watching, onMore }: {
+export function FleetConsole({ fleet, machines, approvals, usage, link, now, onOpen, onStart, onResolve, onReview, onRetry, pairing, guest, watching, onMore, framed }: {
   fleet: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   approvals: readonly ApprovalModel[];
@@ -371,10 +371,15 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   watching?: boolean;
   // t-3703: the shell's Home: the first request only, and a link to the Needs you place for the rest.
   onMore?: () => void;
+  // t-4241: Home as the window shell's frame draws it (docs/ux/mockups/2026-12-shell/notes-199.md, "Home"): no stat tiles (the status bar
+  // and the request card say those counts), no Group by control (the Agents list's own; Home groups by project, which reads best), and
+  // one short line, which shows only them, when agents ended with an error.
+  framed?: boolean;
 }) {
   const view = useMemo(() => fleetView(fleet, approvals, machines, pairing?.cards), [fleet, approvals, machines, pairing?.cards]);
   const [filter, setFilter] = useState<FleetFilter | undefined>();
-  const by = useGroupBy();
+  const chosen = useGroupBy();
+  const by = framed ? 'project' : chosen;
   const spread = useMemo(() => projectSpread(fleet), [fleet]);
   const numbers = useMemo(() => agentNumberLabels(fleet), [fleet]);
   // ADR-0123: one provider or one model at a time; offered once the agents run on more than one.
@@ -382,8 +387,10 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   const picks = useMemo(() => modelPicks(view.sorted), [view.sorted]);
   const picked = useMemo(() => (pick ? view.sorted.filter((a) => matchesModelPick(a, pick)) : view.sorted), [view.sorted, pick]);
   const groups = useMemo(() => groupFleet(picked, machines, by, filter), [picked, machines, by, filter]);
+  const hasPicks = !!pick || picks.providers.length > 1 || picks.models.length > 1;
+  const failedLine = !!framed && (view.counts.failed > 0 || filter === 'failed');
   const empty = emptyKind(link, fleet.length + approvals.length, machines.length);
-  // ADR-0136: disks running low on online machines lead the "Needs you" area.
+  // ADR-0136: disks running low on online machines lead the "Needs you" area (in the window shell, one line below the agents: t-4241).
   const disks = useMemo(() => diskAlerts(machines), [machines]);
   const asks = useMemo(() => {
     const m = new Map<string, string>();
@@ -400,16 +407,19 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
     </>
   ) : (
     <>
-      <DiskAlertsBlock alerts={disks} />
+      {!framed && <DiskAlertsBlock alerts={disks} />}
       <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} onMore={onMore} />
       {pairing && <PairRecentList recent={pairing.recent} />}
       {pairing?.window?.open && <PairWindowControl ui={pairing} />}
       <section className="fleet-groups" aria-label={t('fleet-panel')}>
-        <div className="fleet-tools">
-          <GroupByControl by={by} onChange={saveGroupBy} />
-          {(pick || picks.providers.length > 1 || picks.models.length > 1) && <ModelPick value={pick} picks={picks} onChange={setPick} />}
-          {filter && <p className="fleet-tools__filter m-0" role="status">{t('fleet-filter-active', { name: t(FILTER_WORD[filter]) })} <button type="button" className="link" onClick={() => setFilter(undefined)}>{t('fleet-filter-clear')}</button></p>}
-        </div>
+        {(!framed || failedLine || hasPicks) && <div className="fleet-tools">
+          {!framed && <GroupByControl by={by} onChange={saveGroupBy} />}
+          {failedLine && <button type="button" className="ide-chip gap-1.5 text-ink aria-pressed:border-accent aria-pressed:bg-surface-2" aria-pressed={filter === 'failed'} onClick={() => setFilter(filter === 'failed' ? undefined : 'failed')} data-home-failed>
+            <span className="kit-mark kit-tone-danger"><Mark state="finished" failed /></span>{t('home-failed-line', { count: view.counts.failed })}
+          </button>}
+          {hasPicks && <ModelPick value={pick} picks={picks} onChange={setPick} />}
+          {filter && !framed && <p className="fleet-tools__filter m-0" role="status">{t('fleet-filter-active', { name: t(FILTER_WORD[filter]) })} <button type="button" className="link" onClick={() => setFilter(undefined)}>{t('fleet-filter-clear')}</button></p>}
+        </div>}
         {groups.length === 0 && <p className="muted m-0">{t('fleet-filter-none')}</p>}
         {groups.map((g) => (
           <section key={g.key} className={`fleet-group${g.online ? '' : ' fleet-group--offline'}`} aria-label={groupTitle(g, by)}>
@@ -434,12 +444,14 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
           </section>
         ))}
       </section>
+      {/* t-4241: in the window shell a low disk is one quiet line below the agents; the request stays Home's first thing. */}
+      {framed && <DiskAlertsLine alerts={disks} />}
     </>
   );
 
   return (
     <div className="fleet-console">
-      {!empty && <div className="fleet-console__bar"><FleetSummary counts={view.counts} filter={filter} onFilter={setFilter} /></div>}
+      {!empty && !framed && <div className="fleet-console__bar"><FleetSummary counts={view.counts} filter={filter} onFilter={setFilter} /></div>}
       {link === 'offline' && !empty && (
         <p role="status" className="fleet-stale">
           <span>{t('fleet-offline-stale')}</span>

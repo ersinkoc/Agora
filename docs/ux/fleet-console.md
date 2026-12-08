@@ -17,6 +17,20 @@ rendered page for it.
 
 ## What is on it
 
+**In the window shell** (t-3703; t-4241, UI round 3), Home is drawn as the frame draws it (`docs/ux/mockups/2026-12-shell/notes-199.md`,
+"Home"):
+- **First request:** shown as one request card, with Allow as its one primary action, and "N more in Needs you" leading to the Needs
+  you place.
+- **Agents:** shown as cards, grouped by project.
+- **No stat tiles:** the status bar and the request card already say those counts.
+- **No Group by control:** it is the Agents list's own, and Home always groups by project, which reads best.
+- **Failure line:** only when agents ended with an error, one short line ("1 agent ended with an error") that shows only those agents
+  when pressed and everything again on a second press.
+- **Low disk:** one quiet line below the agents ("A disk is running low: Build server · / · 2.4 GB free of 80 GB", each machine a
+  link to its card, the hint as its tooltip), not a card before the request (the UI round 3 gap audit, item 6).
+
+The old frame's Home and the phone keep the five counts below. Screens: `screens/home-framed-{1440,1280,phone}-{dark,light}.png`, and the page's end with the disk line `screens/home-framed-1440-end-{dark,light}.png`.
+
 1. **Five counts**, one per question: needs you, working, finished, failed, machines online, as the kit's stat tiles (a big number and
    its name with the state's mark). They are live. Only Needs you is tinted (amber), and only above zero; a zero is muted. The first four
    are filters of the tiles below (a press shows only those agents, a second press shows everything; a count of zero cannot be pressed);
