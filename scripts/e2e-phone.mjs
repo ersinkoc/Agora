@@ -61,7 +61,9 @@ try {
     const touchCtx = await page.context().browser().newContext({ ignoreHTTPSErrors: true, viewport: page.viewportSize(), hasTouch: true, storageState: signedIn });
     page = await touchCtx.newPage();
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(`${origin}/#/device`);
+    // The trust command is in Settings › Devices and trust: the old frame's page section, or under the shell (t-3703) the Settings
+    // place's section, which a bare #/device does not choose.
+    await page.goto(`${origin}/#/device/devices`);
     await page.waitForSelector('.codebox');
     const trust = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
     stack.run(['node', 'trust', trust[3], trust[4]]);
@@ -144,9 +146,8 @@ try {
   // screen of its own with Back.
   const pickTheme = async (name) => {
     await page.goto(`${origin}/#/`);
-    // Search is in the bottom bar's More (t-4269).
-    await page.locator('.phone').getByRole('button', { name: 'More', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Search', exact: true }).click();
+    // Search is in the top bar of every list screen (t-4361; More is a page since t-4421, without a second Search).
+    await page.locator('.phone__top').getByRole('button', { name: 'Search', exact: true }).click();
     await page.keyboard.type(name);
     await page.keyboard.press('Enter');
     await page.waitForTimeout(400);
