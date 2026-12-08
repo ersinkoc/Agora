@@ -94,8 +94,13 @@ Schema means an additive protocol step that the maintainer approves before it is
     readings are possible:
     - the item now reads without a prompt;
     - WebKit could not read it and quietly made a new master key, which would leave the window's stored device key unusable.
-    Not checked yet: whether the window still signs with its old device key. Settings → Devices names this window, or answering a
-    request shows it. Check that before choosing; if the key survived, (d) costs almost nothing.
+    **The device key survived this update (t-4589).** The installed 0.3.62 bundle is timestamped 2026-12-08 18:00:35 UTC, and the
+    successful upgrade had been recorded by 19:31 UTC (`2c7ae2626`). The desktop hub has one `Desktop app · macOS` registration,
+    `web-035c1969e6aec1a1`, first registered on December 2 at 19:07 UTC and signed again on December 8 at 19:40 UTC. Its public-key
+    SHA-256 prefix `276f22b630550f76` matches the Mac node's trust record for that ID, which dates to December 5 at 21:04:51 UTC.
+    The hub writes `signed_at_ms` only after verifying the fresh signature and matching the public key already bound to the ID.
+    The available macOS logs after the update have no `WebCrypto master key` or `-60008` match. The verified registration establishes
+    that the window could still sign with the old device key. [Hub registration check](../../crates/agora-hub/src/devices.rs)
     Options:
     - (a) **A stable self-signed identity, kept as CI secrets.** No fee. Gatekeeper still asks for `xattr -d com.apple.quarantine`,
       and whoever holds the certificate's key can build an app that reads the item. Not measured: a self-signed certificate has no
@@ -116,7 +121,7 @@ Schema means an additive protocol step that the maintainer approves before it is
 
     Recommendation: (b) when the maintainer takes on the yearly fee. Until then, (d), with the prompt explained in the install guide.
     Try (a) only if the measurement above shows the item survives a rebuild. Not (c).
-    If the device-key check above shows the key survives updates, (d) is enough and this item can close.
+    Option (d) is enough for the observed upgrade, and the maintainer can close this item.
 19. **The Windows binary is over ADR-0022's 40 MB** (t-4447, t-4458, follow-ups; agent-113's and white/agent-85's numbers). The
     budget is "single binary incl. web assets ≤ 40 MB per platform" ([performance](../design/performance.md)), and ADR-0022 says a
     change that cannot meet a budget needs an ADR that changes it explicitly.
