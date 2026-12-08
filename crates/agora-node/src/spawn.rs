@@ -490,6 +490,8 @@ pub struct Spawner {
     state: Mutex<State>,
     /// Test hook (#1150, [`Self::pause_next_filing`]): where the next start says it reached, and what it waits for to go on.
     pause_filing: Mutex<Option<FilingPause>>,
+    /// Test hook ([`Self::pause_after_launch`]): where the next helper's launch says it reached, and what it waits for to go on.
+    pause_launch: Mutex<Option<FilingPause>>,
     /// ADR-0119: what the hub link answered, applied by [`Self::tick`] (its callbacks run on the link's thread).
     from_link: Arc<Mutex<Vec<remote::FromLink>>>,
     /// ADR-0119: `agent_output` calls for helpers on other machines, waiting for the answer ([`Self::remote_output_begin`]).
@@ -715,6 +717,7 @@ impl Spawner {
             names: AtomicU64::new(0),
             state: Mutex::new(State::default()),
             pause_filing: Mutex::new(None),
+            pause_launch: Mutex::new(None),
             from_link: Arc::new(Mutex::new(Vec::new())),
             outputs: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -733,6 +736,22 @@ impl Spawner {
         let (reached_tx, reached_rx) = std::sync::mpsc::channel();
         let (go_tx, go_rx) = std::sync::mpsc::channel();
         *self.pause_filing.lock().unwrap_or_else(|e| e.into_inner()) = Some((reached_tx, go_rx));
+        (reached_rx, go_tx)
+    }
+
+    /// Test hook (t-4229): the next helper that starts stops right after its launch, once the supervisor's lock is released and before
+    /// its start is recorded, sends its agent id on the first channel, and goes on when the second one is sent to (or dropped). Meanwhile
+    /// the node's tick may record the helper's first reports, as it can on its own in that window.
+    #[doc(hidden)]
+    pub fn pause_after_launch(
+        &self,
+    ) -> (
+        std::sync::mpsc::Receiver<String>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        let (reached_tx, reached_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel();
+        *self.pause_launch.lock().unwrap_or_else(|e| e.into_inner()) = Some((reached_tx, go_rx));
         (reached_rx, go_tx)
     }
 
@@ -1092,6 +1111,15 @@ impl Spawner {
         let has_terminal = sup.terminal(&id).is_some();
         let session = sup.session_of(&id);
         drop(sup);
+        let pause = self
+            .pause_launch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some((reached, go)) = pause {
+            let _ = reached.send(id.as_str().to_string());
+            let _ = go.recv();
+        }
         self.st().lineage.insert(
             id.clone(),
             Lineage {
@@ -1178,10 +1206,9 @@ impl Spawner {
                     run_id,
                 ),
             }
-            // ADR-0060: a session id the node chose at launch.
-            if let Some(session) = &session {
-                ev.session_reported(&id, session);
-            }
+            // ADR-0060: a session id the node chose at launch, or one the helper's adapter reported since, and the modes, models and
+            // config it reported: the tick may have recorded them before the start above, where the hub and the window drop them.
+            ev.say_session_after_start(&self.sup, &id, session.as_ref());
             // The helper's task, from its parent, in the log: every start's prompt, granted ones included (which nobody was shown).
             if !r.prompt.is_empty() {
                 ev.record_bodies(vec![v1::event::Body::MessagePosted(v1::MessagePosted {

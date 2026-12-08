@@ -93,6 +93,12 @@ impl Env {
             format!("kind = \"adapter\"\ndisplay_name = \"Adapter\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\", \"--relay-session\"]\n", fake()),
         )
         .unwrap();
+        // The same adapter reporting its modes and config right after its start (`--modes`), as an ACP agent does.
+        std::fs::write(
+            root.join("manifests/modal.toml"),
+            format!("kind = \"modal\"\ndisplay_name = \"Modal\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\", \"--modes\"]\n", fake()),
+        )
+        .unwrap();
         let rng = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
         let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
@@ -787,6 +793,65 @@ fn helpers_of(e: &Env, parent: &str) -> usize {
         .into_iter()
         .filter(|v| v.parent.as_ref().is_some_and(|p| p.as_str() == parent))
         .count()
+}
+
+/// t-4229 item 3 (follow-ups: "A report about an agent before its start is still dropped where it is read"): a helper started through
+/// the mesh reports its session, modes and state from its adapter at once, and the node's tick records them from its own thread. When
+/// the tick does so between the helper's launch and its recorded `AgentStarted`, the hub and the window drop those reports (they need a
+/// known agent), so the window never offered the helper's Mode and Model menus. The start says them again after its `AgentStarted`, as
+/// the control starts do (`say_session_after_start`). The test holds the launch in that window ([`Spawner::pause_after_launch`]) until
+/// the tick has recorded the modes.
+#[test]
+fn a_helpers_first_reports_are_said_again_after_its_start() {
+    if !supported() {
+        return;
+    }
+    let e = Env::new("helper-reports");
+    let parent = e.launch(&e.folder, "probe");
+    let mut m = e.mcp(&parent);
+    let (reached, go) = e.node().spawner.pause_after_launch();
+    let call = m.call("agent_start", json!({"kind": "modal"}));
+    let p = e.request_of(&parent);
+    let sig = e.sign(&start_signed_message(
+        NODE, &p.id, true, 0, false, &p.detail,
+    ));
+    let mut client = e.client();
+    let resolve = v1::ApprovalResolve {
+        approval_id: p.id.clone(),
+        approved: true,
+        signer_device_id: DEVICE.into(),
+        signature: sig,
+        ..Default::default()
+    };
+    let decider = std::thread::spawn(move || client.call(Cmd::ApprovalResolve(resolve)).unwrap());
+    let helper = reached
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the helper launched");
+    let modes = |ev: &v1::Event| matches!(&ev.body, Some(Body::AgentSessionOptions(o)) if o.agent_id == helper && !o.modes.is_empty());
+    let session = |ev: &v1::Event| matches!(&ev.body, Some(Body::AgentSessionReported(r)) if r.agent_id == helper);
+    wait_until("the tick recorded the helper's modes", || {
+        e.node().events.events_after(0).iter().any(modes)
+    });
+    go.send(()).unwrap();
+    assert!(decider.join().unwrap().is_ok(), "the decision");
+    let (v, is_error) = m.result(call);
+    assert!(!is_error, "{v}");
+    assert_eq!(v["agent_id"], helper.as_str());
+    let events = e.node().events.events_after(0);
+    let started = events
+        .iter()
+        .position(|ev| matches!(&ev.body, Some(Body::AgentStarted(s)) if s.agent_id == helper))
+        .expect("its start is recorded");
+    let modes_before = events[..started].iter().any(modes);
+    assert!(modes_before, "the tick took the modes before the start");
+    assert!(
+        events[started..].iter().any(modes),
+        "its modes are said again after its start"
+    );
+    assert!(
+        events[started..].iter().any(session),
+        "its session is said after its start"
+    );
 }
 
 /// How many `agent_start_refused` events with `code` the node recorded for `parent`.

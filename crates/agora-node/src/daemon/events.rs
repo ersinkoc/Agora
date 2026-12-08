@@ -1036,6 +1036,42 @@ impl EventSink {
         }));
     }
 
+    /// Right after a start's `AgentStarted`: the agent's session id (ADR-0060: one the node chose at launch, or one an adapter agent
+    /// reported since) and what the supervisor already holds of an adapter agent's session (modes and models, config options, commands;
+    /// `Supervisor::session_events`, as a taken-up agent's are said, #932). The tick records an agent's first reports itself and may do
+    /// so before the start records `AgentStarted` (nearly always under a policy that refuses skipping, as the start waits for the tick's
+    /// judgement first, P2-16). The hub and the window drop a report about an agent they do not know yet, so the window never offered
+    /// that agent's Mode and Model menus (2026-12-08). Each report replaces the one before, so one said twice changes nothing; one the
+    /// tick has not taken yet, it says after this. Shared by the control starts and a helper's start through the mesh
+    /// ([`crate::spawn::Spawner`]), which both release the supervisor's lock before they record the start.
+    pub fn say_session_after_start(
+        &self,
+        supervisor: &std::sync::Mutex<crate::supervisor::Supervisor>,
+        id: &AgentId,
+        launched: Option<&String>,
+    ) {
+        let (session, events, views) = {
+            let sup = supervisor.lock().unwrap_or_else(|e| e.into_inner());
+            let events = sup.session_events(id);
+            let views = if events.is_empty() {
+                Vec::new()
+            } else {
+                sup.list()
+            };
+            let session = sup
+                .session_of(id)
+                .or_else(|| sup.reported_session_of(id))
+                .or_else(|| launched.cloned());
+            (session, events, views)
+        };
+        if let Some(session) = &session {
+            self.session_reported(id, session);
+        }
+        if !events.is_empty() {
+            self.supervisor_events(&events, &views);
+        }
+    }
+
     /// The agent's own session id (ADR-0060: chosen by the node at its first launch, or read from its session file).
     pub fn session_reported(&self, agent: &AgentId, session: &str) {
         self.record(Body::AgentSessionReported(v1::AgentSessionReported {

@@ -37,10 +37,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A report about an agent before its start is still dropped where it is read** (agent-28, agent-191, 2026-12-08). The node records
   an adapter agent's first reports (modes and models, session, state) from its tick, which may come before the start records
   `AgentStarted`; the hub's projection (`AgentSessionOptions` and the rest need a known agent) and the window's `net/view.ts` drop them.
-  The AgentStart, folder and resume starts now say the session again right after `AgentStarted` (`say_session_after_start` in
-  `control/execute.rs`, tests in `crates/agora/tests/acp.rs`). Still open: a helper another agent starts through the mesh
-  (`spawn.rs`, the same shape) is not covered, and as defense in depth the hub and the window could keep such a report until the
-  agent's `AgentStarted` (also the TUI).
+  Every start now says them again right after its `AgentStarted` (`EventSink::say_session_after_start`: the AgentStart, folder and resume
+  starts, tests in `crates/agora/tests/acp.rs`, and a helper started through the mesh since t-4229, `agent_spawn.rs`). Still open, as
+  defense in depth: the hub and the window (also the TUI) could keep such a report until the agent's `AgentStarted`.
 - **The hub's published node capabilities are at their documented cap of 16** (t-3205 S8b 2d, f603fbd3d; agent-191, 2026-12-06).
   `projection::PUBLISHED_CAPABILITIES` fails a const assert at a 17th word, and `agent.activity.v1` (ADR-0161) and
   `hub.auto_takeover.v1` are coming. Only `protocol.md` (ADR-0132's `NodeSnapshot.capabilities`, "at most 16") sets the number. Nothing
