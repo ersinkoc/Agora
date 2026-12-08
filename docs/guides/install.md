@@ -102,8 +102,10 @@ right-click > Open the first time, and Windows SmartScreen asks you to choose Mo
 The app's first screen asks for the hub's address and its certificate (`ca.pem` in the hub's folder; on a machine that joined
 another's hub, in `~/.agora/link`). It shows the certificate's fingerprint: compare it with `agora hub fingerprint` before you
 press Connect. `agora desktop` opens the installed app with this filled in. The app updates separately from `agora`: when a machine
-has the app, `agora update` ends with the link to the same release's installer for it, and installs nothing itself. On macOS it reads
-the app's version and gives the link only while the app is older than the release.
+has the app, `agora update` ends with the link to the same release's installer for it, and installs nothing itself. On macOS and Linux it
+reads the app's version and gives the link only while the app is older than the release: on Linux from an AppImage named as it is
+built (`Agora_0.3.61_amd64.AppImage`) or from the installed `.deb`; the release's `agora-desktop-linux-x86_64.AppImage` name holds no
+version, so for it, and on Windows, the link comes with "if it is older than" the release.
 
 ## Every day
 

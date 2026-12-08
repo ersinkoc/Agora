@@ -391,12 +391,15 @@ pub fn find_desktop_app() -> Option<DesktopApp> {
     found.map(|path| DesktopApp { path })
 }
 
-/// The installed desktop app's version, where this system can read it (t-4396): on macOS its bundle's `CFBundleShortVersionString`;
-/// nothing elsewhere yet, and nothing when it cannot be read.
+/// The installed desktop app's version, where this system can read it (t-4396): on macOS its bundle's `CFBundleShortVersionString`; on
+/// Linux the version in a Tauri-named AppImage's name, or the one dpkg records for the `.deb` that installed the program; nothing on
+/// Windows yet, and nothing when it cannot be read.
 pub fn desktop_app_version(app: &DesktopApp) -> Option<String> {
     #[cfg(target_os = "macos")]
     let version = macos::desktop_app_version(&app.path);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    let version = linux::desktop_app_version(&app.path, std::path::Path::new("/var/lib/dpkg"));
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let version = {
         let _ = app;
         None

@@ -6694,6 +6694,88 @@ fn desktop_entry_program(text: &str) -> Option<String> {
     None
 }
 
+/// The most of a dpkg file list or of its status file read here: a status file is a few MiB on a desktop system.
+const DPKG_LIST_MAX: u64 = 4 << 20;
+const DPKG_STATUS_MAX: u64 = 64 << 20;
+
+/// A version as a release names it (`0.3.61`, `0.4.0-rc.1`): it starts with a digit and holds only letters, digits, `.`, `-` and `+`.
+fn plain_version(v: &str) -> Option<String> {
+    let plain = (1..=32).contains(&v.len())
+        && v.starts_with(|c: char| c.is_ascii_digit())
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
+    plain.then(|| v.to_string())
+}
+
+/// t-4396 on Linux: the installed desktop app's version, where it says one. An AppImage named as Tauri builds it
+/// (`Agora_0.3.61_amd64.AppImage`) has it in its name. The release's own name (`agora-desktop-linux-x86_64.AppImage`) has none, and its
+/// packed `.desktop` entry would need its squashfs opened, so it gives nothing. A program the `.deb` installed gives the version dpkg
+/// (at `dpkg`, `/var/lib/dpkg`) records for the installed package (`agora` or `agora-desktop`) whose file list holds that program.
+/// Nothing on any doubt: `agora update` then names the installer as it did before.
+pub(crate) fn desktop_app_version(app: &std::path::Path, dpkg: &std::path::Path) -> Option<String> {
+    use std::io::{BufRead, Read};
+    let name = app.file_name()?.to_str()?;
+    if let Some(stem) = name.strip_suffix(".AppImage") {
+        let rest = stem.strip_prefix("Agora_")?;
+        return plain_version(rest.split('_').next()?);
+    }
+    let program = app.to_str()?;
+    let lists = |package: &str| {
+        let info = dpkg.join("info");
+        let names = [
+            format!("{package}.list"),
+            format!("{package}:{}.list", dpkg_arch()),
+        ];
+        names.into_iter().any(|n| {
+            fs::File::open(info.join(n)).is_ok_and(|f| {
+                io::BufReader::new(f.take(DPKG_LIST_MAX))
+                    .split(b'\n')
+                    .map_while(Result::ok)
+                    .any(|l| l == program.as_bytes())
+            })
+        })
+    };
+    let package = ["agora", "agora-desktop"].into_iter().find(|p| lists(p))?;
+    let status = fs::File::open(dpkg.join("status")).ok()?;
+    // One stanza at a time: its package, whether it is installed, and its version.
+    let (mut this, mut installed, mut version) = (false, false, None::<String>);
+    // Read as bytes: a package's description may hold text that is not UTF-8, and the fields read here are ASCII.
+    for line in io::BufReader::new(status.take(DPKG_STATUS_MAX)).split(b'\n') {
+        let line = line.ok()?;
+        let line = String::from_utf8_lossy(&line);
+        if line.is_empty() {
+            if this {
+                break;
+            }
+            (installed, version) = (false, None);
+            continue;
+        }
+        if let Some(p) = line.strip_prefix("Package: ") {
+            this = p.trim() == package;
+        } else if let Some(st) = line.strip_prefix("Status: ") {
+            installed = st.trim() == "install ok installed";
+        } else if let Some(v) = line.strip_prefix("Version: ") {
+            version = Some(v.trim().to_string());
+        }
+    }
+    if !(this && installed) {
+        return None;
+    }
+    // An epoch (`1:`) is dpkg's ordering only; the release's version is what follows it.
+    let v = version?;
+    plain_version(v.split_once(':').map_or(v.as_str(), |(_, rest)| rest))
+}
+
+/// dpkg's name for this machine's architecture, as a multi-arch file list carries it (`agora:amd64.list`).
+fn dpkg_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        "x86" => "i386",
+        other => other,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod desktop_app_tests {
@@ -6814,5 +6896,116 @@ mod desktop_app_tests {
             desktop_entry_program("[Desktop Entry]\nExec=\"/opt/My App/app\" %U\n").as_deref(),
             Some("/opt/My App/app")
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod desktop_app_version_tests {
+    use super::desktop_app_version;
+    use std::path::{Path, PathBuf};
+
+    fn dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "agora-desktop-version-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("info")).unwrap();
+        d
+    }
+
+    #[test]
+    fn an_appimage_gives_the_version_in_its_name_and_only_a_plain_one() {
+        let none = Path::new("/nonexistent-dpkg");
+        let at =
+            |name: &str| desktop_app_version(&Path::new("/home/u/.local/bin").join(name), none);
+        assert_eq!(at("Agora_0.3.61_amd64.AppImage").as_deref(), Some("0.3.61"));
+        assert_eq!(
+            at("Agora_0.4.0-rc.1_amd64.AppImage").as_deref(),
+            Some("0.4.0-rc.1")
+        );
+        // The release's own name carries none, nor does a name with no version or an odd one.
+        for name in [
+            "agora-desktop-linux-x86_64.AppImage",
+            "Agora_amd64.AppImage",
+            "Agora__amd64.AppImage",
+            "Agora_0.3.61;rm_amd64.AppImage",
+            "Agora_v0.3.61_amd64.AppImage",
+        ] {
+            assert_eq!(at(name), None, "{name}");
+        }
+    }
+
+    // The .deb's program: the version dpkg records for the installed package whose file list holds the program.
+    const STATUS: &str = "Package: zlib1g\nStatus: install ok installed\nVersion: 1:1.3.dfsg-3\n\nPackage: agora\nStatus: install ok installed\nPriority: optional\nArchitecture: amd64\nVersion: 0.3.60\nDescription: Agora\n continued line\n\nPackage: other\nStatus: install ok installed\nVersion: 9.9.9\n";
+
+    #[test]
+    fn a_deb_program_gives_the_installed_version_of_the_package_that_lists_it() {
+        let dpkg = dir("deb");
+        let app = Path::new("/usr/bin/agora-desktop");
+        assert_eq!(desktop_app_version(app, &dpkg), None, "no status, no lists");
+        std::fs::write(dpkg.join("status"), STATUS).unwrap();
+        assert_eq!(
+            desktop_app_version(app, &dpkg),
+            None,
+            "no package lists the program"
+        );
+        std::fs::write(
+            dpkg.join("info/agora.list"),
+            "/.\n/usr\n/usr/bin\n/usr/bin/agora-desktop\n",
+        )
+        .unwrap();
+        assert_eq!(desktop_app_version(app, &dpkg).as_deref(), Some("0.3.60"));
+        // Another package's description in Latin-1 (not UTF-8) does not stop the read.
+        let mut latin1 =
+            b"Package: old\nStatus: install ok installed\nDescription: caf\xe9\n\n".to_vec();
+        latin1.extend_from_slice(STATUS.as_bytes());
+        std::fs::write(dpkg.join("status"), &latin1).unwrap();
+        assert_eq!(
+            desktop_app_version(app, &dpkg).as_deref(),
+            Some("0.3.60"),
+            "latin-1"
+        );
+        std::fs::write(dpkg.join("status"), STATUS).unwrap();
+        // Another program of a package by that name is not the app's.
+        assert_eq!(
+            desktop_app_version(Path::new("/usr/bin/other"), &dpkg),
+            None
+        );
+        // A package removed but for its settings is not installed.
+        std::fs::write(
+            dpkg.join("status"),
+            STATUS.replace(
+                "Package: agora\nStatus: install ok installed",
+                "Package: agora\nStatus: deinstall ok config-files",
+            ),
+        )
+        .unwrap();
+        assert_eq!(desktop_app_version(app, &dpkg), None, "removed");
+        // The multi-arch list name, the app's own package name, an epoch, and an odd version.
+        std::fs::remove_file(dpkg.join("info/agora.list")).unwrap();
+        std::fs::write(
+            dpkg.join("info/agora-desktop:amd64.list"),
+            "/usr/bin/agora-desktop\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dpkg.join("status"),
+            STATUS
+                .replace("Package: agora\n", "Package: agora-desktop\n")
+                .replace("Version: 0.3.60", "Version: 1:0.3.61"),
+        )
+        .unwrap();
+        assert_eq!(desktop_app_version(app, &dpkg).as_deref(), Some("0.3.61"));
+        std::fs::write(
+            dpkg.join("status"),
+            STATUS
+                .replace("Package: agora\n", "Package: agora-desktop\n")
+                .replace("Version: 0.3.60", "Version: 0.3.61 $(x)"),
+        )
+        .unwrap();
+        assert_eq!(desktop_app_version(app, &dpkg), None, "odd");
+        let _ = std::fs::remove_dir_all(&dpkg);
     }
 }
