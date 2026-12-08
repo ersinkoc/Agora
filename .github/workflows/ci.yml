@@ -309,7 +309,8 @@ jobs:
         timeout-minutes: 5
       # t-4513: the key checks of what a person does in the window, again in WebKit (the desktop app's engine on macOS), under both frames
       # where the script takes AGORA_E2E_FRAME: WebKit-only reds (a Team chat room name race, the phone) were found by hand before. The
-      # binaries and WebKit are the ones above; these steps add about 4 minutes to this job, which still ends well before the rust jobs.
+      # binaries and WebKit are the ones above; these steps add 2.9 minutes to this job (run 48171450921;
+      # all WebKit steps 5.2), which still ends well before the rust jobs.
       - name: A pane's head card, Board's Add task and Lock under WebKit, under both frames (t-4513)
         run: |
           AGORA_E2E_FRAME=shell node scripts/e2e-live-controls.mjs

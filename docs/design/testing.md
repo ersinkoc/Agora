@@ -25,7 +25,7 @@ Each script starts a throw-away hub and node with `agora-fake-agent` only (`scri
 "fixture", which use the web app's own Vite server and fake data. `AGORA_E2E_FRAME=shell|old` chooses the frame (`scripts/e2e-frame.mjs`);
 unset is the app's default, the shell. ci.yml's web job runs the scripts marked CI (CI runs by hand), and `scripts/local-ci.sh` reads
 that list from ci.yml, frames included; the others are run by hand when their area changes. "WebKit" in the CI column: ci.yml runs it again
-in WebKit (`E2E_ENGINE=webkit`, the desktop app's engine on macOS) under both frames where it takes one (t-4513), about 4 minutes of the job.
+in WebKit (`E2E_ENGINE=webkit`, the desktop app's engine on macOS) under both frames where it takes one (t-4513): 2.9 minutes of the job for these steps, 5.2 for all of its WebKit steps (run 48171450921).
 
 | Action | Script | Frame | CI |
 | --- | --- | --- | --- |
