@@ -10,8 +10,10 @@ says when and with which words), except [ADR-0146](../adr/0146-github-review-and
 ("Ertele", 2026-12-02). The decisions taken
 from 2026-12-03 to 2026-12-07 (K1 to K23, D1 to D14, "1-5 evet", "1 a kabul", "Amendment E evet") were listed on this page until
 fc1a06026; each is written in its ADR or item since, and the page's history keeps the list. Decided since then and built: ADR-0048
-Amendment F (0db734784) and the typing chip's move (t-4403). Decided 2026-12-08 night ("10: evet. 20: b."): the macOS power-off
-notice (below) and ADR-0100 Amendment A option (b). Closed 2026-12-09 ("18: kapat"): the macOS keychain prompt
+Amendment F (0db734784) and the typing chip's move (t-4403). On 2026-12-08 the maintainer accepted ADR-0100 Amendment A option (b)
+and the macOS shutdown decision. The [macOS measurements and shutdown ordering fix](../design/macos-shutdown-notice.md)
+(t-4623 and t-4639) confirmed that the tested checkpoint works without a GUI hook.
+Closed 2026-12-09 ("18: kapat"): the macOS keychain prompt
 after a desktop update (option (d); the window kept its device key across 0.3.61 → 0.3.62, t-4589, 912a40f4e; the full item is in
 this page's history at 3284eebb2).
 
@@ -108,9 +110,6 @@ Schema means an additive protocol step that the maintainer approves before it is
 
 ## Decided, waiting on the build
 
-- **The macOS power-off notice** (was item 10): yes, 2026-12-08 (the maintainer to agent-204: "10: evet"). Built in the
-  [design note](../design/macos-shutdown-notice.md)'s order: measure the existing signal stop path first; the GUI notice probe and a
-  best-effort checkpoint only if the measurements show a gap.
 - **ADR-0100 Amendment A, option (b)** (was item 20): accepted 2026-12-08 ("20: b"), the schema step (a client frame on the
   terminal stream) included. Built by t-4606.
 - **ADR-0086 Amendment E's `.proto` step** (automatic hub takeover, t-3558): accepted 2026-12-07 (sha256 60ad11e5…). Built only after

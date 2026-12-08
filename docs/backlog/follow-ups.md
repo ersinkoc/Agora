@@ -514,12 +514,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - The default budgets are "no limit" for the rate and the forward's total (only the chunk, the window and the connection caps hold):
   choose real defaults once previews run against real dev servers.
 
-## OS shutdown notices
-
-- The [macOS shutdown measurements](../design/macos-shutdown-notice.md#step-1-results-2026-12-09) found that the `SIGTERM` path
-  kept the ledger, usage, event log and transcript in all 60 stops. Four foreground or LaunchAgent trials lost a pending unread
-  message when the recipient exited before the inbox flush. t-4639 covers the node's stop ordering. Recheck that ordering before
-  probing an earlier GUI notice.
+## Agent discovery
 
 - **The window's "not installed" reason does not name the node's PATH** (#1262 part 2, 2026-12-03). `install_dirs` (WrongStack's
   `~/.wrongstack/bin`) and the `agora service install` warning cover the reported case, and `agora doctor` now finds programs as the

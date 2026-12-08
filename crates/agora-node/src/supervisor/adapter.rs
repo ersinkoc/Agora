@@ -20,6 +20,9 @@ impl Supervisor {
             .map(|(id, _)| id.clone())
             .collect();
         for id in due {
+            if crate::stop_or_shutdown() {
+                break;
+            }
             self.restart_adapter(&id, now, events);
         }
         let sent = Arc::clone(&self.sent);
@@ -226,6 +229,14 @@ impl Supervisor {
                         });
                     }
                     AdapterEvent::Exited => {
+                        // The node's stop and its final drain keep the inbox bound through the checkpoint.
+                        if letting_go || crate::stop_or_shutdown() {
+                            // An early shutdown notice can be cancelled. Then the next poll can process this exit.
+                            if !letting_go && !agora_platform::stop_requested() {
+                                e.replayed.push(AdapterEvent::Exited);
+                            }
+                            continue;
+                        }
                         e.running = false;
                         e.options = SessionOptions::default();
                         let dropped = e.forget_turns();

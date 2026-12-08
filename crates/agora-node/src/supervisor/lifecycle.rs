@@ -402,7 +402,9 @@ impl Supervisor {
             .get(id)
             .is_some_and(|e| e.restart_at.is_some_and(|t| now >= t));
         if due {
-            self.restart(id, now, events);
+            if !crate::stop_or_shutdown() {
+                self.restart(id, now, events);
+            }
             return;
         }
         let Some(entry) = self.agents.get_mut(id) else {
@@ -414,6 +416,9 @@ impl Supervisor {
 
         let exit = term.exit_status();
         if let Some(status) = exit {
+            if crate::stop_or_shutdown() {
+                return;
+            }
             // A start through systemd-run that ends at once and in failure may be systemd-run failing before it ran the agent (the
             // user manager went away since the node checked): the scopes are checked again, and the restart below runs as before
             // until the check says yes.

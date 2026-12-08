@@ -316,17 +316,12 @@ impl Node {
     /// batch. `who` and `why` are the words the OS shows for the hold (`systemd-inhibit --list`). An error where there is no such notice;
     /// nothing changes then.
     pub fn watch_os_shutdown(&self, who: &str, why: &str) -> io::Result<()> {
-        fn stop_or_shutdown() -> bool {
-            agora_platform::stop_requested() || agora_platform::os_shutdown_coming()
-        }
         let (ledger, events, mesh) = (
             Arc::clone(&self.ledger),
             Arc::clone(&self.events),
             Arc::clone(&self.mesh),
         );
-        self.ledger.stops_when(stop_or_shutdown);
-        // The ledger is not marked stopping here: the check above says so while the shutdown is coming, and no longer once it is
-        // called off.
+        // The ledger's check is true while the shutdown is coming, and no longer once it is called off.
         agora_platform::watch_os_shutdown(
             who,
             why,

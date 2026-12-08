@@ -73,7 +73,7 @@ impl Node {
         let ledger = Arc::new(crate::ledger::Ledger::open(&cfg.data_dir, now_ms())?);
         // Shutdown safety: an agent's end seen once a stop request reached this process (an OS shutdown signals the agents too) is not an end.
         // Only a process that catches stop requests (`agora node`) ever has one.
-        ledger.stops_when(agora_platform::stop_requested);
+        ledger.stops_when(crate::stop_or_shutdown);
         events.set_ledger(Arc::clone(&ledger));
         // ADR-0089, #1147: the store of chat transcripts, and the node's secret values it reads, which every event that carries the
         // agent's own words has replaced (from the first event recorded, the agents taken up included).
@@ -257,7 +257,10 @@ impl Node {
                 if let (Some(shared), Some(run)) = (shared_runs.get(), run) {
                     shared.bind_run(id.as_str(), run);
                 }
-                for_runs.bind_handoff_run(id, project, run)
+                // A stop can arrive after the supervisor observes an exit. Keep the inbox bound until the shutdown flush.
+                if run.is_some() || !crate::stop_or_shutdown() {
+                    for_runs.bind_handoff_run(id, project, run);
+                }
             }));
             sup.set_launch_hook(Box::new(move |l| {
                 let socket = mesh
@@ -1025,10 +1028,14 @@ impl Node {
                         // points at it); one that finished or was given up on leaves the mesh.
                         for e in &events {
                             match e {
-                                SupervisorEvent::Exited { agent, status } if status.success() => {
+                                SupervisorEvent::Exited { agent, status }
+                                    if status.success() && !crate::stop_or_shutdown() =>
+                                {
                                     mesh.unregister_because(agent, "finished");
                                 }
-                                SupervisorEvent::GaveUp { agent, .. } => {
+                                SupervisorEvent::GaveUp { agent, .. }
+                                    if !crate::stop_or_shutdown() =>
+                                {
                                     mesh.unregister_because(agent, "crashed");
                                 }
                                 _ => {}

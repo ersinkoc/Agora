@@ -2277,6 +2277,130 @@ mod adapter_option_tests {
 #[path = "../../../agora-fake-agent/support/mod.rs"]
 pub(crate) mod fake_agent_bin;
 
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod shutdown_inbox {
+    use super::*;
+    use crate::control::Client;
+    use crate::daemon::{Node, NodeConfig};
+    use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
+
+    #[test]
+    fn a_caught_stop_keeps_the_exiting_adapters_inbox_for_the_checkpoint() {
+        const CHILD: &str = "AGORA_TEST_SHUTDOWN_INBOX_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            // Catching the stop signal sets a process-wide flag. Keep it out of the other tests.
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "supervisor::tests::shutdown_inbox::a_caught_stop_keeps_the_exiting_adapters_inbox_for_the_checkpoint",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
+
+        let home = std::env::temp_dir().join(format!("agora-sd-{}", std::process::id()));
+        let project = home.join("work");
+        let manifests = home.join("manifests");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&manifests).unwrap();
+        let command =
+            serde_json::to_string(&[super::fake_agent_bin::path(), "--adapter".into()]).unwrap();
+        std::fs::write(
+            manifests.join("probe.toml"),
+            format!(
+                "kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {command}\n"
+            ),
+        )
+        .unwrap();
+        agora_platform::catch_stop_requests_once().unwrap();
+        let node = Node::start(&NodeConfig {
+            resume_all: false,
+            node_id: "shutdown-inbox".into(),
+            socket: home.join("node.sock"),
+            data_dir: home.join("data"),
+            worktree_root: home.join("worktrees"),
+            manifests_dir: manifests,
+            projects: Vec::new(),
+            limits: NodeLimits::default(),
+        })
+        .unwrap();
+        let mut client = Client::connect(node.socket().unwrap()).unwrap();
+        let Some(Ok_::DirectoryInfo(info)) = client
+            .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+                path: project.to_string_lossy().into_owned(),
+                ..Default::default()
+            }))
+            .unwrap()
+            .unwrap()
+            .result
+        else {
+            panic!("the scratch directory should be usable");
+        };
+        let Some(Ok_::AgentLaunch(started)) = client
+            .call(Cmd::AgentLaunch(v1::AgentLaunch {
+                path: info.path,
+                project_id: info.project_id,
+                kind: "probe".into(),
+                ..Default::default()
+            }))
+            .unwrap()
+            .unwrap()
+            .result
+        else {
+            panic!("the fake adapter should start");
+        };
+        drop(client);
+
+        // Hold the normal ticker back while the recipient exits and then the node catches the stop signal.
+        let id = AgentId::new(started.agent_id);
+        let mut supervisor = node.supervisor.lock().unwrap();
+        let adapter = supervisor
+            .adapters
+            .get_mut(&id)
+            .unwrap()
+            .adapter
+            .as_mut()
+            .unwrap();
+        assert!(node
+            .mesh
+            .deliver_remote("another-node", "sender", &id, "unread at shutdown", &[])
+            .is_ok());
+        agora_platform::terminate_process(adapter.pid()).unwrap();
+        assert!(adapter.reader_ended_by(Instant::now() + Duration::from_secs(5)));
+        agora_platform::terminate_process(std::process::id()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !agora_platform::stop_requested() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(agora_platform::stop_requested());
+        let events = supervisor.tick(Instant::now());
+        node.begin_stop();
+        drop(supervisor);
+        node.stop_keeping_agents();
+
+        let saved = std::fs::read_dir(home.join("data/inboxes"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter_map(|entry| std::fs::read(entry.path()).ok())
+            .any(|data| String::from_utf8_lossy(&data).contains("unread at shutdown"));
+        let restarting = events
+            .iter()
+            .any(|e| matches!(e, SupervisorEvent::Restarting { .. }));
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(saved && !restarting, "saved={saved}, events={events:?}");
+    }
+}
+
 /// M8.4 (ADR-0122 for adapter kinds): an adapter agent taken up from the holder (put back as `adopt_held_pipe` puts it, by `restore`,
 /// with nothing started) restarts with the skills folder kept for it: the restart hook runs first with the kind's layout (it prunes
 /// and writes the folder again), the variable names the kept folder, and the shared hook is never asked (a take-up's restart is not

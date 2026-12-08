@@ -1,6 +1,11 @@
 //! Node daemon: supervises terminals and agents, serves files and git, enforces leases, buffers events while the hub is unreachable.
 #![cfg_attr(not(test), deny(clippy::print_stderr))]
 
+/// A stop request or an early operating-system shutdown notice has reached the node.
+pub(crate) fn stop_or_shutdown() -> bool {
+    agora_platform::stop_requested() || agora_platform::os_shutdown_coming()
+}
+
 /// One line for the log (the supervisor points this process's error output at the role's log file). Never panics: `eprintln!` does
 /// when the write fails, and a full disk then killed the thread that wrote it (the hub link, 2026-11-27: it stopped redialling for
 /// good). A line that cannot be written is dropped.
