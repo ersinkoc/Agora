@@ -185,6 +185,54 @@ fn a_fresh_pane_holds_the_replayed_history_and_a_resize_refeed_does_not_repeat_i
     h.kill().unwrap();
 }
 
+/// The same follow-up when the program writes nothing on a resize: a size the pane had not yet read from the old stream is lost the
+/// same way. After output since its screen the pane reads one size, the node takes a second, smaller one (which moves the screen's
+/// top rows into its history), and the pane watches again with the second size still in the old stream. Its emulator never shrank
+/// to that size, so the rows the node moved into its history never reach the pane's.
+#[test]
+#[ignore = "follow-up: Terminal history can lose a row on resize re-subscription (ADR-0100); needs stream position and replay (t-4606)"]
+fn a_size_the_pane_had_not_read_before_it_watches_again_reaches_the_panes_history() {
+    if !sh_on_path() {
+        eprintln!("skipped: no `sh` on PATH (on Windows, add Git's usr\\bin to PATH)");
+        return;
+    }
+    let h = probe_running(concat!(
+        // No trap: the program writes nothing on a resize, only an echo of each line it reads.
+        "i=1; while [ $i -le 30 ]; do echo \"history line $i\"; i=$((i+1)); done; echo 'probe ready'; ",
+        "while read l; do echo \"got $l\"; done",
+    ));
+    let (frames, snap, mut sub) = h.subscribe_with_history(HISTORY_LINES as usize);
+    let mut feed = PaneFeed::new();
+    feed.screen(snap.to_ansi(), frames.concat());
+    assert!(!feed.resized(snap.size.cols, snap.size.rows));
+    // Output since the screen, read by the pane.
+    h.send_input(b"x\n".to_vec()).unwrap();
+    node_shows(&h, "got x");
+    follow(&h, &mut sub, &mut feed);
+    h.resize(Size { cols: 60, rows: 8 }).unwrap();
+    match sub.recv_timeout(Duration::from_secs(5)) {
+        Ok(Output::Resize(size)) => assert!(
+            feed.resized(size.cols, size.rows),
+            "output came since the screen"
+        ),
+        other => panic!("expected the first size, got {other:?}"),
+    }
+    // The node takes the second size (`resize` applies it under the terminal's lock before it returns); the pane has not read it.
+    h.resize(Size { cols: 60, rows: 5 }).unwrap();
+    let (frames, snap, next) = h.subscribe_with_history(feed.history_to_ask() as usize);
+    drop(std::mem::replace(&mut sub, next));
+    feed.screen(snap.to_ansi(), frames.concat());
+    assert!(!feed.resized(snap.size.cols, snap.size.rows));
+    follow(&h, &mut sub, &mut feed);
+    assert_eq!(screen(feed.screen_term()), screen_of(&snap));
+    assert_eq!(
+        history(feed.screen_term()),
+        h.inspect(history),
+        "the pane's history is the node's after it watched again"
+    );
+    h.kill().unwrap();
+}
+
 fn screen_of(snap: &agora_node::terminal::Snapshot) -> Vec<String> {
     let mut lines: Vec<String> = snap
         .lines
