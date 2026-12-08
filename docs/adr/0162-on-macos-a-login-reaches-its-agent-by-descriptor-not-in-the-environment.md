@@ -1,0 +1,81 @@
+# 0162. On macOS a login reaches its agent by descriptor, not in the environment
+Status: Proposed
+Date: 2026-12-09
+
+Proposed 2026-12-09 by mac/agent-67 for card t-4649 (agent-204: "write it as an ADR with status Proposed … The maintainer decides"),
+after the macOS confinement audit's finding F1802
+([the round's record](../reviews/2026-12-09-evidence-audit-macos-confinement.md)). It changes how a login reaches a confined agent,
+so it waits for the maintainer's decision. Nothing here may be built before then.
+
+## Context
+
+- **ADR-0084's design.**
+  - A kind's login (`credential_env`) is added to that kind's agent environment at start and scrubbed from every other kind.
+  - Its context named the leftover read ("on macOS `ps eww` shows it for the same user: a confined agent of another kind could read
+    it"), not measured.
+  - It left the descriptor variant for later: "Passing the secret by an inherited file descriptor … is possible for the variants that
+    exist (`..._FILE_DESCRIPTOR`) but needs a spawn change in `agora-platform` and per-kind support. Later, separate."
+- **Measured now (F1802, macOS 27.2).**
+  - A confined agent reads the environment and arguments of every process of its user that is not an Apple platform binary, through
+    `sysctl(KERN_PROCARGS2)`.
+  - That includes another agent's login and the node's own environment.
+  - No Seatbelt rule governs that sysctl: `(deny sysctl-read)`, `(deny process-info*)` and `(deny process*)` all leave it open.
+  - Hardened runtime does not hide a process.
+  - So on macOS the per-kind scrub of ADR-0084 holds only against an agent that does not look.
+- **Linux and Windows** are measured in t-4668. Landlock's ptrace scoping is expected to refuse `/proc/<pid>/environ` across domains;
+  if it does, this is a macOS gap.
+- **What the kinds read** (ADR-0084's survey; a variable not checked on a real version is not declared, per ADR-0059):
+  - Claude Code has descriptor variants (`CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR`).
+  - Codex reads a key from stdin only at `codex login`.
+- **What a process's memory exposes.** Reading another process's memory needs its task port. That is refused to a process of the same
+  user without the debugger entitlement, and hardened runtime refuses it outright. A login a process holds only in its memory is
+  therefore out of a confined neighbour's reach, unlike one in its environment.
+
+## Options
+
+1. **(a) Keep the environment and say so.**
+   - T29 and T8 already carry the line (t-4649).
+   - Cost: none.
+   - Left open: every confined agent on macOS can read every other kind's login.
+2. **(b) A descriptor where the kind reads one.**
+   - A manifest field (for example `credential_fd_env`, mapping the login's name to the kind's descriptor variable) tells the node to
+     write the login into a pipe.
+   - The node passes the pipe's read end to the agent as an inherited descriptor and sets the variable to its number. The number is no
+     secret.
+   - Kinds without a descriptor variant keep (a).
+   - Cost:
+     - `agora-platform`'s start must keep one named descriptor open across its close-on-exec step (today everything from 3 up is
+       closed).
+     - The manifest field and its engine version.
+     - A check per kind on a real version (ADR-0059).
+     - Tests on every system.
+   - It closes the read for the kinds that support it, on every system, whatever t-4668 finds.
+3. **(c) A file in the agent's own temp folder.**
+   - The node writes the login, mode 0600, into the agent's private temp folder. That folder is closed to every other confined agent.
+     The kind's variable names the file.
+   - Cost:
+     - A secret on disk for the run.
+     - Its removal after a crash.
+     - Only kinds with a `…_FILE` variant can use it.
+     - It goes against ADR-0084's "never a file" for the agent.
+4. **(d) A user per agent.**
+   - The kernel would then refuse the read across agents.
+   - Cost: an account per agent, files shared across users, an installer change. Far larger than the gap.
+
+## Recommendation
+
+- **(b)** for the kinds that read a descriptor, with **(a)** for the rest. Build it only after t-4668 has measured Linux and Windows,
+  so the spawn change is designed once for every system.
+- On macOS, `agora doctor` should also prefer the node's secret store over its own service environment as the login's source. A
+  login in the node's environment is readable from the node's process, and (b) does not change that.
+- This needs no protocol change. The manifest field is data (AGENTS.md: agents are data).
+
+## Consequences
+
+- Recorded now: T29 and T8 say what a confined agent on macOS can read (t-4649).
+- If (b) is accepted:
+  - an `agora-platform` start option for one inherited descriptor;
+  - a manifest field and its engine version;
+  - a per-kind check;
+  - T29's line narrowed to the kinds without a descriptor variant.
+- If (a) is chosen, the line stays as it is, and this ADR records why.

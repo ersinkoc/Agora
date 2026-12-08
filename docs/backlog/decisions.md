@@ -5,8 +5,8 @@ amendments, [follow-ups](follow-ups.md) and the [roadmap](roadmap.md). Each line
 recommendation (agent-197 and agent-191 unless it says otherwise). A decision is recorded where the item lives (the ADR's status, the
 follow-up or roadmap line) and its line here is removed in the same commit.
 
-No ADR or amendment is Proposed today. Every ADR is Accepted (its status line
-says when and with which words), except [ADR-0146](../adr/0146-github-review-and-comment-receipts.md), which the maintainer deferred
+One ADR is Proposed: [ADR-0162](../adr/0162-on-macos-a-login-reaches-its-agent-by-descriptor-not-in-the-environment.md) (item 21 below).
+Every other ADR is Accepted (its status line says when and with which words), except [ADR-0146](../adr/0146-github-review-and-comment-receipts.md), which the maintainer deferred
 ("Ertele", 2026-12-02). The decisions taken
 from 2026-12-03 to 2026-12-07 (K1 to K23, D1 to D14, "1-5 evet", "1 a kabul", "Amendment E evet") were listed on this page until
 fc1a06026; each is written in its ADR or item since, and the page's history keeps the list. Decided since then and built: ADR-0048
@@ -107,6 +107,11 @@ Schema means an additive protocol step that the maintainer approves before it is
     - (c) **Both.**
 
     Recommendation: (c). (a) records what Windows needs, and (b) keeps every platform's headroom for the code still to come.
+21. **A login reaches a confined agent by descriptor on macOS** ([ADR-0162](../adr/0162-on-macos-a-login-reaches-its-agent-by-descriptor-not-in-the-environment.md),
+    t-4649 audit F1802). On macOS a confined agent reads every other process's environment, another kind's login included; no Seatbelt
+    rule can stop it. Blocks: nothing (T29 says it). Options: (a) keep the environment; (b) a pipe descriptor for kinds that read one,
+    (a) for the rest; (c) a file in the agent's own temp folder; (d) a user per agent. Recommendation: (b), built after t-4668 measures
+    Linux and Windows (mac/agent-67, agent-204).
 
 ## Decided, waiting on the build
 
