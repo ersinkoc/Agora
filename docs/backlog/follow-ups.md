@@ -40,6 +40,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Every start now says them again right after its `AgentStarted` (`EventSink::say_session_after_start`: the AgentStart, folder and resume
   starts, tests in `crates/agora/tests/acp.rs`, and a helper started through the mesh since t-4229, `agent_spawn.rs`). Still open, as
   defense in depth: the hub and the window (also the TUI) could keep such a report until the agent's `AgentStarted`.
+- **WrongStack's structured kind has no route for shared skills** (t-2398, agent-113, 2026-12-08). `wrongstack-acp` is started through
+  an adapter, so it takes skills only through a variable of `SKILLS_ENV` (`agora-adapters`), and that variable names the node's folder
+  itself, while `WRONGSTACK_SKILLS_DIRS` would have to name its `skills/` folder below. It needs an engine step: a layout whose folder
+  is the skills themselves, or the variable's value with `/skills`. The terminal kind (`wrongstack`) has them through `--skills-dir`.
+- **WrongStack's `--mcp-config` merges when given twice, from the release with `--skills-dir`** (upstream's notes, t-2398; not probed).
+  The combined file (`shared_in_config`, ADR-0122 Amendment C) could become `shared_flag` once a probe on a real version confirms it.
 - **The hub's published node capabilities are at their documented cap of 16** (t-3205 S8b 2d, f603fbd3d; agent-191, 2026-12-06).
   `projection::PUBLISHED_CAPABILITIES` fails a const assert at a 17th word, and `agent.activity.v1` (ADR-0161) and
   `hub.auto_takeover.v1` are coming. Only `protocol.md` (ADR-0132's `NodeSnapshot.capabilities`, "at most 16") sets the number. Nothing

@@ -817,3 +817,38 @@ fn codex_loads_shared_skills_as_its_own_plugin_enabled_by_its_flag() {
         ]
     );
 }
+
+/// ADR-0122 (M8.4, t-2398): WrongStack takes the owner's shared skills through `--skills-dir`, naming the `skills/` folder the node
+/// writes (`layout = "skills_folder"`), since WrongStack reads `<folder>/<name>/SKILL.md` there (probed on 1.8.3). Its structured kind
+/// (`wrongstack-acp`, started through an adapter) has no route yet: an adapter kind takes skills only through a variable of the closed
+/// list (`SKILLS_ENV`).
+#[test]
+fn wrongstack_loads_shared_skills_from_the_skills_folder_its_flag_names() {
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root().join("wrongstack.toml")).unwrap()).unwrap();
+    let skills = manifest
+        .skills
+        .as_ref()
+        .expect("wrongstack takes shared skills");
+    assert_eq!(
+        skills.layout,
+        agora_adapters::manifest::SkillsLayout::SkillsFolder
+    );
+    assert!(skills.env.is_none());
+    assert!(
+        manifest.min_engine >= 17,
+        "the skills_folder layout needs engine 17"
+    );
+    let dir = std::path::Path::new("/data/shared-items/skills/agent-1");
+    assert_eq!(
+        agora_adapters::inject::skills_args(skills, dir).unwrap(),
+        [
+            "--skills-dir".to_string(),
+            format!("{}/skills", dir.to_string_lossy())
+        ]
+    );
+    let acp =
+        Manifest::parse(&std::fs::read_to_string(root().join("wrongstack-acp.toml")).unwrap())
+            .unwrap();
+    assert!(acp.skills.is_none());
+}

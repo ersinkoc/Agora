@@ -1,6 +1,6 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.06.1"
+version = "2026.12.08.1"
 min_engine = 23
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
@@ -38,6 +38,19 @@ path = ".agora-mcp.json"
 format = "json"
 flag = ["--mcp-config", "{config_file}"]
 shared_in_config = true
+
+[skills]
+# ADR-0122 (M8.4, t-2398): the owner's shared skills, written by the node to a folder of its own (`skills/<name>/<files>` and nothing
+# else) and named by `--skills-dir`, which WrongStack reads as `<folder>/<name>/SKILL.md`. Upstream's notes: additive and per run,
+# read-only, below the person's own, project and user skills (one of theirs with the same name wins, this one is reported as shadowed)
+# and above the bundled ones; WrongStack writes the resolved list back to WRONGSTACK_SKILLS_DIRS for the agents and ACP sessions it
+# starts, so the node sets no variable. Probed offline on 2026-12-08 with WrongStack 1.8.3 on blackview in a scratch WRONGSTACK_HOME
+# (no session, no account): `wstack --skills-dir <dir>/skills skills list --json` lists each skill written there with `"source": "extra"`,
+# while the folder above (`<dir>`) lists none; a person's own WRONGSTACK_SKILLS_DIRS stays in use beside it (both folders in
+# `launchDirs`); a missing folder is skipped with a warning on stderr. 1.8.3 ignored a flag it does not know (`--version` still ran);
+# a WrongStack from before `--skills-dir` (1.7.39 and older) was not checked here.
+layout = "skills_folder"
+flag = ["--skills-dir", "{skills_dir}/skills"]
 
 [resume]
 argv = ["wstack", "--resume", "{session_id}"]

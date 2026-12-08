@@ -1,0 +1,1 @@
+- WrongStack agents get the skills you share with agents, through WrongStack's `--skills-dir` (1.8.3 and later; t-2398). Your own WrongStack skills, including `WRONGSTACK_SKILLS_DIRS`, stay in use beside them. WrongStack's structured kind does not get them yet.

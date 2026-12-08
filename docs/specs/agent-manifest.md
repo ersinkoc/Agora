@@ -162,6 +162,9 @@ format = "json"                         # only json for now
 # every restart the folder is written again with only the skills still given, so it holds nothing else.
 # layout = "skills_folder"                   # `skills/<name>/<files>` and nothing else
 # env = "OPENCODE_CONFIG_DIR"                # opencode: read as one more configuration folder (probed with opencode-ai 1.19.6)
+# A terminal kind may take the same layout through its flag, naming the `skills/` folder in it (min_engine 17):
+# layout = "skills_folder"
+# flag = ["--skills-dir", "{skills_dir}/skills"]   # WrongStack: reads `<folder>/<name>/SKILL.md` (probed with 1.8.3, t-2398)
 # ADR-0122 Amendment B (min_engine 20): a kind whose only loader is its own plugin cache. The folder is `<plugin>/<version>/` there,
 # `<version>` a hash of the skills
 # (`.codex-plugin/plugin.json` with only the plugin's `name`, `version` and `"skills": "./skills/"`, written by the node, then
