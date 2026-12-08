@@ -50,7 +50,8 @@ Schema means an additive protocol step that the maintainer approves before it is
    in the node's git calls; (b) record the residual risk and wait for git to refuse links in its folder. Recommendation: (b), written
    into the threat model; (a) changes every git call the node makes.
 10. **A macOS power-off notice** (follow-ups "OS shutdown notices"). Linux writes the node's state before shutdown since K19 (logind
-    delay lock). Options: yes, the macOS notice in `agora-platform/src/macos.rs`; or no. Recommendation: yes; mac/agent-67 can build it.
+    delay lock). The [macOS design note](../design/macos-shutdown-notice.md) recommends measuring the existing signal path first and
+    considering a best-effort login-session checkpoint only if the measurements show a gap. The maintainer's implementation decision is open.
 11. **Replication sends only the changed rows** ([the text](../reviews/2026-12-06-replica-settings-delta-schema-supplement.md), sha256
     d629e509adf7f502a083e324f4943df3ed79185d743335a98baa41b8487aea2b, t-3448; deferred: "şimdilik beklet bakalım"). Its store step
     (t-3461, the board kept by card) is built; `settings` still goes whole (265 KB on blackview) on any change. Recommendation: keep it
