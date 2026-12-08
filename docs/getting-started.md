@@ -27,7 +27,12 @@ you should see, see the [guides](guides/README.md).
    not add the hub's certificate authority to the device's trusted certificates, which would let it vouch for every site; `agora
    remote tailscale --serve` gives a certificate browsers trust, with no warning); over SSH, on Linux without a display, in CI or with `AGORA_NO_BROWSER`
    set it prints the address to open instead. On a machine that joined a hub elsewhere, `agora web` is `agora panel`: it opens the hub's
-   window through this machine's node and runs until Ctrl+C; plain `agora` does the same there when its interface is the browser. `agora --ui web|tui|none` opens that once; add `--save` to make it what plain `agora` opens from now on.
+   window through this machine's node and runs until Ctrl+C; plain `agora` does the same there when its interface is the browser.
+   `agora desktop` opens the installed desktop app instead (ADR-0048 Amendment F), on this machine's hub or the one it joined: the app's
+   connect screen comes filled in with the hub's address and certificate, and `agora desktop` prints the fingerprint the screen must
+   show before you press Connect (it passes no sign-in code; the window signs in as the browser does). Without the app it says where
+   to get it (the installers beside each release) and opens the browser. `agora doctor` says whether the app is installed.
+   `agora --ui web|tui|desktop|none` opens that once; add `--save` to make it what plain `agora` opens from now on.
 
 ## Open it from your phone, or run it on a server
 

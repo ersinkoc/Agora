@@ -2,8 +2,9 @@
 
 cli-usage =
     Kullanım:
-      agora [--ui tui|web|none [--save]] [--resume ask|auto [--save]]
+      agora [--ui tui|web|desktop|none [--save]] [--resume ask|auto [--save]]
       agora web
+      agora desktop
       agora status
       agora down [--agents]
       agora service install|remove|status
@@ -201,6 +202,9 @@ doctor-sandbox-line = Düğümün ilkesi bazı ajanların kısıtlamasını yük
 doctor-sandbox-unsupported = Bu makinede ajanlar kısıtlanamaz (düğümün ilkesi: { $detail }). "off" dışındaki bir değer, ajanların burada başlamayacağı anlamına gelir.
 doctor-git = Git kullanılabilir ({ $detail }).
 doctor-git-missing = Git bulunamadı. Agora, her ajana ayrı bir çalışma alanı vermek için buna ihtiyaç duyar.
+doctor-desktop-app = Agora uygulaması kurulu ({ $detail }); `agora desktop` onu açar.
+doctor-desktop-app-none = Agora uygulaması kurulu değil; `agora web` Agora'yı tarayıcıda açar. Uygulamanın kurulum dosyaları { $detail } adresinde.
+doctor-desktop-app-missing = Bu makine Agora uygulamasını açıyor (ui = "desktop"), ama uygulama kurulu değil, bu yüzden tarayıcı açılıyor. { $detail } adresinden alın.
 doctor-github-key-readable = { $detail } konumundaki GitHub App anahtarının dosya izinleri, gruba veya diğer kullanıcılara okuma izni veriyor. İzinleri 0600 olarak ayarlayın.
 doctor-git-identity-missing = Buradaki ajanların git kimliği yok, bu yüzden commit yapamazlar. "git config --global" ile "user.name" ve "user.email" değerlerini ayarlayın.
 doctor-control-token-reachable = Buradaki ajanlar düğümün denetim belirtecini ({ $detail }) okuyabilir, çünkü düğümün klasörü ajanların okuyabildiği veya yazabildiği bir klasörün içinde (örneğin /tmp altında). Ajanlar başlamayacak. Düğümün klasörünü (--data) ilkedeki klasörlerin dışına taşıyın.
@@ -865,6 +869,9 @@ frontdoor-running = Agora bu makinede çalışıyor. Bu pencereyi kapatsanız da
 frontdoor-web-failed = Tarayıcıda oturum açılamadı: { $reason }. `agora web` komutunu yeniden çalıştırın; `agora status` Agora'nın çalışıp çalışmadığını gösterir.
 frontdoor-web-opened = Agora tarayıcınızda, oturum açılmış olarak açıldı.
 frontdoor-web-url = Oturum açmak için bu adresi tarayıcınızda açın (bir kez, 10 dakika geçerli; süresi dolduysa `agora web` komutunu yeniden çalıştırın): { $url }
+frontdoor-desktop-opened = Agora uygulaması ({ $app }) { $hub } adresindeki hub'da açıldı. Bağlanma ekranı hub sertifikasının parmak izini gösterir; { $fingerprint } olmalıdır. Öyleyse Bağlan'a basın.
+frontdoor-desktop-failed = Agora uygulaması ({ $app }) başlatılamadı: { $reason }. Agora bunun yerine tarayıcınızda açılıyor.
+frontdoor-desktop-missing = Agora uygulaması bu makinede kurulu değil. Sisteminize uygun olanı { $url } adresinden alın (her sürümün yanındaki kurulum dosyası). Agora bunun yerine tarayıcınızda açılıyor.
 status-machine = Bu makinenin Agora'sı ({ $path }); arayüz: { $ui }
 status-running = { $role } çalışıyor (süreç { $pid }, sürüm { $version })
 status-running-supervised = { $role } çalışıyor (süreç { $pid }, sürüm { $version }; gözeticisi süreç { $supervisor })

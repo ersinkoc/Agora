@@ -91,6 +91,59 @@ struct Notices {
     clicks: Mutex<notify::Clicks>,
 }
 
+/// ADR-0048 Amendment F: what `agora desktop` asked for on the app's command line, `--hub HOST:PORT --ca PATH`: the connect screen
+/// shows it filled in when no hub is saved, and the person presses Connect (nothing connects by itself, and a saved hub is never
+/// replaced by it). `ca_pem` is the file's text only for a regular file of at most [`ASKED_CA_MAX`] bytes holding a certificate;
+/// otherwise `problem` says why it was left out (`ca-file`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct Asked {
+    hub: String,
+    ca_pem: Option<String>,
+    problem: Option<&'static str>,
+}
+
+/// The largest CA file the app reads for [`Asked`]: a CA certificate is a few kilobytes.
+const ASKED_CA_MAX: u64 = 64 * 1024;
+
+/// [`Asked`] from the arguments the app was started with (its own name first, skipped): `None` without a `--hub`, or with one that is
+/// not a plain address (empty, too long, or with spaces).
+fn asked_from<I, S>(args: I) -> Option<Asked>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    let mut it = args.into_iter().skip(1);
+    let (mut hub, mut ca) = (None, None);
+    while let Some(a) = it.next() {
+        match a.as_ref().to_str() {
+            Some("--hub") => hub = it.next().map(|v| v.as_ref().to_owned()),
+            Some("--ca") => ca = it.next().map(|v| PathBuf::from(v.as_ref())),
+            _ => {}
+        }
+    }
+    let hub = hub?.into_string().ok()?;
+    if hub.is_empty() || hub.len() > 255 || hub.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let read = |path: &PathBuf| -> Option<String> {
+        let meta = std::fs::metadata(path).ok()?;
+        if !meta.is_file() || meta.len() > ASKED_CA_MAX {
+            return None;
+        }
+        let pem = std::fs::read_to_string(path).ok()?;
+        fingerprint(&pem).ok().map(|_| pem)
+    };
+    let ca_pem = ca.as_ref().and_then(read);
+    let problem = ca_pem.is_none().then_some("ca-file");
+    Some(Asked {
+        hub,
+        ca_pem,
+        problem,
+    })
+}
+
+struct AskedStart(Option<Asked>);
+
 /// `--safe` among the arguments the app was started with (the program's own name, first, is skipped). Anything else, such as the
 /// `-psn_…` argument an old macOS adds, is ignored.
 fn safe_flag<I, S>(args: I) -> bool
@@ -1040,6 +1093,12 @@ fn ca_fingerprint(ca_pem: String) -> Result<String, String> {
     fingerprint(&ca_pem).map_err(|_| "ca".to_string())
 }
 
+/// What `agora desktop` asked for when it started the app ([`Asked`]), for the connect screen to show filled in.
+#[tauri::command]
+fn asked(state: State<'_, AskedStart>) -> Option<Asked> {
+    state.0.clone()
+}
+
 /// The hub this shell was connected to last time, if any (it is opened again without asking).
 #[tauri::command]
 fn saved(app: tauri::AppHandle) -> Option<Saved> {
@@ -1081,9 +1140,11 @@ async fn connect(
     let local = tunnel.local;
     grant_window_frame(&app, local.port());
     let saved = Saved::for_connection(hub, ca_pem, port, local.port());
-    std::fs::write(
-        config_file(&app)?,
-        serde_json::to_vec(&saved).map_err(|e| e.to_string())?,
+    // The saved hub holds the CA this app trusts for it, so only its owner may write it: 0600, a protected ACL on Windows (it replaces
+    // a file an older version wrote with the umask's mode).
+    agora_platform::write_private(
+        &config_file(&app)?,
+        &serde_json::to_vec(&saved).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
     *tunnels.0.lock().map_err(|_| "lock".to_string())? = Some(tunnel);
@@ -1120,6 +1181,8 @@ fn main() {
         // `--safe` at start opens the hub's page in safe mode, before any plugin can run (`agora-desktop --safe`; on a Mac
         // `open -a Agora --args --safe`).
         .manage(SafeStart(AtomicBool::new(safe_flag(std::env::args_os()))))
+        // ADR-0048 Amendment F: `agora desktop`'s `--hub` and `--ca`, shown on the connect screen when no hub is saved.
+        .manage(AskedStart(asked_from(std::env::args_os())))
         .on_menu_event(|app, event| {
             if event.id() == SAFE_ITEM {
                 open_safe(app);
@@ -1280,6 +1343,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             ca_fingerprint,
             saved,
+            asked,
             connect,
             forget,
             use_locale,
@@ -1461,6 +1525,73 @@ mod tests {
         }
         // A key that only starts with `safe` is another key.
         assert_eq!(safe("http://h/?safely=1"), "http://h/?safely=1&safe");
+    }
+
+    #[test]
+    fn what_agora_desktop_asked_for_is_read_and_its_ca_file_checked() {
+        use super::{asked_from, Asked};
+        let dir = std::env::temp_dir().join(format!("agora-asked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A throw-away self-signed certificate, made for this test only (no key is kept).
+        let ca = concat!(
+            "-----BEGIN CERTIFICATE-----\n",
+            "MIIBhjCCAS2gAwIBAgIUDGoikTV3RfKvaOixbLyGmA91o/swCgYIKoZIzj0EAwIw\n",
+            "GDEWMBQGA1UEAwwNYWdvcmEgdGVzdCBDQTAgFw0yNjEyMDgwOTA0MTlaGA8yMTI2\n",
+            "MTExNDA5MDQxOVowGDEWMBQGA1UEAwwNYWdvcmEgdGVzdCBDQTBZMBMGByqGSM49\n",
+            "AgEGCCqGSM49AwEHA0IABDoYKtdgy8GtYXBM6tyhxE/hFLtQJmMHU5x5/X/CeWTu\n",
+            "ctpdyPlbhtn2Jw9ne2s2rOYN/q8zmBMvh0ges5mbyPejUzBRMB0GA1UdDgQWBBRe\n",
+            "TbDLrhBu3jMK939vBUYgLx5YnzAfBgNVHSMEGDAWgBReTbDLrhBu3jMK939vBUYg\n",
+            "Lx5YnzAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCIHTmoYgix/9R\n",
+            "mGlpmFtf9jKZjeoO78Zv/b7leF/nB3UkAiAOlzWY1JQSIXQxF2drB3JWT/33JN0A\n",
+            "Vsf7dBuFCuc6QA==\n",
+            "-----END CERTIFICATE-----\n",
+        )
+        .to_string();
+        let good = dir.join("ca.pem");
+        std::fs::write(&good, &ca).unwrap();
+        let args = |hub: &str, ca: &std::path::Path| {
+            vec![
+                "agora-desktop".into(),
+                "--hub".into(),
+                hub.into(),
+                "--ca".into(),
+                ca.as_os_str().to_owned(),
+            ]
+        };
+        let a: Vec<std::ffi::OsString> = args("localhost:7443", &good);
+        assert_eq!(
+            asked_from(a),
+            Some(Asked {
+                hub: "localhost:7443".into(),
+                ca_pem: Some(ca.clone()),
+                problem: None
+            })
+        );
+        // Not a certificate, too large, a folder, missing: the address stays, the CA is left out and the screen says why.
+        let text = dir.join("text.pem");
+        std::fs::write(&text, "hello").unwrap();
+        let big = dir.join("big.pem");
+        std::fs::write(&big, format!("{ca}{}", " ".repeat(64 * 1024))).unwrap();
+        for bad in [text, big, dir.clone(), dir.join("missing.pem")] {
+            let a: Vec<std::ffi::OsString> = args("localhost:7443", &bad);
+            assert_eq!(
+                asked_from(a),
+                Some(Asked {
+                    hub: "localhost:7443".into(),
+                    ca_pem: None,
+                    problem: Some("ca-file")
+                }),
+                "{bad:?}"
+            );
+        }
+        // No `--hub`, or one that is not a plain address: nothing asked.
+        assert_eq!(asked_from(["agora-desktop", "--safe"]), None);
+        let a: Vec<std::ffi::OsString> = args("a b:1", &good);
+        assert_eq!(asked_from(a), None);
+        let a: Vec<std::ffi::OsString> = args("", &good);
+        assert_eq!(asked_from(a), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1724,6 +1855,7 @@ mod tests {
         for cmd in [
             "ca_fingerprint",
             "saved",
+            "asked",
             "connect",
             "forget",
             "use_locale",

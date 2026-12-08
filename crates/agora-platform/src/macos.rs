@@ -3132,3 +3132,11 @@ mod end_with_parent_tests {
         child.wait().unwrap();
     }
 }
+
+/// ADR-0048 Amendment F: `Agora.app` in `/Applications`, then in `home`'s `Applications` (a bundle with its `Contents/MacOS` folder).
+pub(crate) fn find_desktop_app(home: Option<PathBuf>) -> Option<PathBuf> {
+    std::iter::once(PathBuf::from("/Applications"))
+        .chain(home.map(|h| h.join("Applications")))
+        .map(|d| d.join("Agora.app"))
+        .find(|app| app.join("Contents/MacOS").is_dir())
+}

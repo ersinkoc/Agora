@@ -53,7 +53,7 @@ pub(crate) struct Panel {
 }
 
 /// `host:port` of the hub from the address a node was enrolled with (`wss://host:port` or `wss://host/path`); 443 when none.
-fn hub_host_port(url: &str) -> Option<String> {
+pub(crate) fn hub_host_port(url: &str) -> Option<String> {
     let trimmed = url.trim();
     let rest = trimmed
         .get(..6)

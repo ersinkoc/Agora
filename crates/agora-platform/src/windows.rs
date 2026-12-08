@@ -3972,3 +3972,66 @@ fn registry_dword(subkey: &str, value: &str) -> Option<u32> {
     unsafe { RegCloseKey(key) };
     (rc == ERROR_SUCCESS && kind == REG_DWORD && len == 4).then_some(data)
 }
+
+/// ADR-0048 Amendment F: the desktop app's program, from its per-user install (`local` is `%LOCALAPPDATA%`: `Agora`, then
+/// `Programs\Agora`), then from one for every user (`program_files` is `%ProgramFiles%`: `Agora`). The installer names the program for the
+/// app (`Agora.exe`) or for its package (`agora-desktop.exe`).
+pub(crate) fn find_desktop_app(
+    local: Option<PathBuf>,
+    program_files: Option<PathBuf>,
+) -> Option<PathBuf> {
+    desktop_app_candidates(local, program_files)
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
+fn desktop_app_candidates(local: Option<PathBuf>, program_files: Option<PathBuf>) -> Vec<PathBuf> {
+    let folders = local
+        .iter()
+        .flat_map(|l| [l.join("Agora"), l.join("Programs").join("Agora")])
+        .chain(program_files.iter().map(|p| p.join("Agora")))
+        .filter(|d| d.is_absolute());
+    folders
+        .flat_map(|d| [d.join("Agora.exe"), d.join("agora-desktop.exe")])
+        .collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod desktop_app_tests {
+    use super::{desktop_app_candidates, find_desktop_app};
+    use std::path::PathBuf;
+
+    #[test]
+    fn the_per_user_install_comes_before_the_one_for_every_user() {
+        let local = PathBuf::from(r"C:\Users\u\AppData\Local");
+        let all = PathBuf::from(r"C:\Program Files");
+        assert_eq!(
+            desktop_app_candidates(Some(local.clone()), Some(all.clone())),
+            vec![
+                local.join(r"Agora\Agora.exe"),
+                local.join(r"Agora\agora-desktop.exe"),
+                local.join(r"Programs\Agora\Agora.exe"),
+                local.join(r"Programs\Agora\agora-desktop.exe"),
+                all.join(r"Agora\Agora.exe"),
+                all.join(r"Agora\agora-desktop.exe"),
+            ]
+        );
+        // A relative folder from the environment is never searched.
+        assert!(desktop_app_candidates(Some(PathBuf::from("rel")), None).is_empty());
+    }
+
+    #[test]
+    fn an_installed_program_is_found() {
+        let local = std::env::temp_dir().join(format!("agora-desktop-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&local);
+        assert_eq!(find_desktop_app(Some(local.clone()), None), None);
+        std::fs::create_dir_all(local.join("Agora")).unwrap();
+        std::fs::write(local.join(r"Agora\agora-desktop.exe"), b"MZ").unwrap();
+        assert_eq!(
+            find_desktop_app(Some(local.clone()), None),
+            Some(local.join(r"Agora\agora-desktop.exe"))
+        );
+        let _ = std::fs::remove_dir_all(&local);
+    }
+}

@@ -178,7 +178,10 @@ fn help_prints_usage_and_a_first_run_without_a_terminal_explains_itself() {
     let home = tmp("first");
     let (code, out, _) = run(&home, &["--help"]);
     assert_eq!(code, 0);
-    assert!(out.contains("agora [--ui tui|web|none [--save]]"), "{out}");
+    assert!(
+        out.contains("agora [--ui tui|web|desktop|none [--save]]"),
+        "{out}"
+    );
 
     let (code, _, err) = run(&home, &[]);
     assert_eq!(code, 2, "{err}");
@@ -188,8 +191,8 @@ fn help_prints_usage_and_a_first_run_without_a_terminal_explains_itself() {
     let (code, _, err) = run(&home, &["status"]);
     assert_eq!(code, 1);
     assert!(err.contains("Run `agora` first"), "{err}");
-    let (code, _, _) = run(&home, &["--ui", "desktop"]);
-    assert_eq!(code, 2);
+    let (code, _, err) = run(&home, &["--ui", "phone"]);
+    assert_eq!(code, 2, "{err}");
     let _ = std::fs::remove_dir_all(home);
 }
 
@@ -306,6 +309,88 @@ fn agora_brings_the_machine_up_and_killing_the_interface_leaves_agents_running()
     let (code, out, err) = run(&home, &["--ui", "none", "--save"]);
     assert_eq!(code, 0, "{out}{err}");
     assert!(saved().contains("ui = \"none\""), "{}", saved());
+
+    // ADR-0048 Amendment F: `agora desktop` with no app installed says where to get it and gives the browser's address instead (no
+    // browser is opened here). The places the app is looked for are the test's own.
+    let places = |c: &mut Command| {
+        c.env("HOME", &home)
+            .env("XDG_DATA_HOME", home.join("share"))
+            .env("XDG_DATA_DIRS", home.join("share"))
+            .env("LOCALAPPDATA", &home)
+            .env("ProgramFiles", &home)
+            .env("AGORA_NO_BROWSER", "1");
+    };
+    let desktop = |args: &[&str]| {
+        let mut c = agora(&home, args);
+        places(&mut c);
+        let out = c.output().unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    if std::env::consts::OS != "macos" {
+        let (code, out, err) = desktop(&["desktop"]);
+        assert_eq!(code, 0, "{out}{err}");
+        assert!(out.contains("not installed"), "{out}");
+        assert!(out.contains("/releases"), "{out}");
+        assert!(
+            out.contains("#code="),
+            "the browser's address instead: {out}"
+        );
+        let (code, out, err) = desktop(&["--ui", "desktop", "--save"]);
+        assert_eq!(code, 0, "{out}{err}");
+        assert!(saved().contains("ui = \"desktop\""), "{}", saved());
+        let (_, doctor, _) = desktop(&["doctor"]);
+        assert!(
+            doctor.contains("not installed, so the browser opens instead"),
+            "{doctor}"
+        );
+        let (code, out, err) = run(&home, &["--ui", "none", "--save"]);
+        assert_eq!(code, 0, "{out}{err}");
+    }
+    // Linux: an installed AppImage is started with the hub's address and the path of its CA, never a sign-in code, and the output says
+    // the CA's fingerprint the app shows.
+    if std::env::consts::OS == "linux" {
+        let args_file = home.join("app-args");
+        let app = home.join(".local/bin/Agora_0.0.0_amd64.AppImage");
+        std::fs::create_dir_all(app.parent().unwrap()).unwrap();
+        std::fs::write(
+            &app,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n",
+                args_file.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (code, out, err) = desktop(&["desktop"]);
+        assert_eq!(code, 0, "{out}{err}");
+        assert!(out.contains("Opened the Agora app"), "{out}");
+        let print = out
+            .split("it must be ")
+            .nth(1)
+            .and_then(|r| r.split(". ").next())
+            .unwrap_or_default()
+            .to_string();
+        assert_eq!(print.len(), 95, "a SHA-256 in colon-separated pairs: {out}");
+        wait_for("the app's arguments", Duration::from_secs(10), || {
+            std::fs::read_to_string(&args_file).is_ok_and(|t| t.lines().count() == 4)
+        });
+        let args = std::fs::read_to_string(&args_file).unwrap();
+        let lines: Vec<&str> = args.lines().collect();
+        assert_eq!(lines[0], "--hub", "{args}");
+        assert!(lines[1].starts_with("localhost:"), "{args}");
+        assert_eq!(lines[2], "--ca", "{args}");
+        assert!(lines[3].ends_with("ca.pem"), "{args}");
+        let ca = std::fs::read_to_string(lines[3]).unwrap();
+        assert_eq!(agora_desktop_tunnel::fingerprint(&ca).unwrap(), print);
+        assert!(!args.contains("code"), "{args}");
+        let (_, doctor, _) = desktop(&["doctor"]);
+        assert!(doctor.contains("The Agora app is installed"), "{doctor}");
+    }
 
     // `agora down` stops the node, then the hub.
     let (code, out, err) = run(&home, &["down"]);

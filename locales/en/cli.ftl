@@ -2,8 +2,9 @@
 
 cli-usage =
     Usage:
-      agora [--ui tui|web|none [--save]] [--resume ask|auto [--save]]
+      agora [--ui tui|web|desktop|none [--save]] [--resume ask|auto [--save]]
       agora web
+      agora desktop
       agora status
       agora down [--agents]
       agora service install|remove|status
@@ -205,6 +206,9 @@ doctor-sandbox-line = The node's policy raises the confinement of some agents: {
 doctor-sandbox-unsupported = Agents cannot be confined on this machine (the node's policy: { $detail }). Anything but "off" means agents will not start here.
 doctor-git = Git is available ({ $detail }).
 doctor-git-missing = Git was not found. Agora needs it to give each agent its own workspace.
+doctor-desktop-app = The Agora app is installed ({ $detail }); `agora desktop` opens it.
+doctor-desktop-app-none = The Agora app is not installed; `agora web` opens Agora in the browser. The app's installers are at { $detail }.
+doctor-desktop-app-missing = This machine opens the Agora app (ui = "desktop"), but it is not installed, so the browser opens instead. Get it from { $detail }.
 doctor-github-key-readable = The file mode for the GitHub App key at { $detail } grants read access to its group or other users. Restrict its mode to 0600.
 doctor-git-identity-missing = Agents here have no git identity, so they cannot commit. Set "user.name" and "user.email" with "git config --global".
 doctor-control-token-reachable = Agents here could read the node's control token ({ $detail }), because the node's folder lies inside a folder agents may read or write (a node folder under /tmp). Agents will not start. Move the node's folder (--data) outside the folders in the policy.
@@ -898,6 +902,9 @@ frontdoor-running = Agora is running on this machine. It keeps running when you 
 frontdoor-web-failed = Could not sign the browser in: { $reason }. Run `agora web` again; `agora status` shows whether Agora is running.
 frontdoor-web-opened = Opened Agora in your browser, signed in.
 frontdoor-web-url = Open this address in your browser to sign in (it works once, for 10 minutes; if it expired, run `agora web` again): { $url }
+frontdoor-desktop-opened = Opened the Agora app ({ $app }) on the hub at { $hub }. Its connect screen shows the hub's certificate fingerprint; it must be { $fingerprint }. Press Connect if it is.
+frontdoor-desktop-failed = Could not start the Agora app ({ $app }): { $reason }. Opening Agora in your browser instead.
+frontdoor-desktop-missing = The Agora app is not installed on this machine. Get it for your system from { $url } (the installer beside each release). Opening Agora in your browser instead.
 status-machine = This machine's Agora ({ $path }); interface: { $ui }
 status-running = The { $role } is running (process { $pid }, version { $version })
 status-running-supervised = The { $role } is running (process { $pid }, version { $version }; its supervisor is process { $supervisor })

@@ -8,6 +8,7 @@
     "core:default",
     "allow-ca-fingerprint",
     "allow-saved",
+    "allow-asked",
     "allow-connect",
     "allow-forget",
     "allow-use-locale"

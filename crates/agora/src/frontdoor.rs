@@ -38,6 +38,8 @@ pub(crate) const LOG_LIMIT: u64 = 5 * 1024 * 1024;
 pub(crate) enum Ui {
     Tui,
     Web,
+    /// ADR-0048 Amendment F: the installed desktop app, on this machine's hub (the browser when there is no app).
+    Desktop,
     None,
 }
 
@@ -63,6 +65,7 @@ impl Ui {
         match s {
             "tui" => Some(Ui::Tui),
             "web" => Some(Ui::Web),
+            "desktop" => Some(Ui::Desktop),
             "none" => Some(Ui::None),
             _ => None,
         }
@@ -72,6 +75,7 @@ impl Ui {
         match self {
             Ui::Tui => "tui",
             Ui::Web => "web",
+            Ui::Desktop => "desktop",
             Ui::None => "none",
         }
     }
@@ -650,6 +654,9 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
         }
     }
     let ui = ui.unwrap_or(m.ui);
+    if ui == Ui::Desktop {
+        return open_desktop(say, &h, &m);
+    }
     // M7.6: a machine that joined a hub elsewhere opens the hub's panel through its node, as `agora web` does there (ADR-0056
     // Amendment A); it runs while the panel does.
     if opens_hubs_panel(&m, ui) {
@@ -701,6 +708,125 @@ pub fn web(say: &Say) -> ExitCode {
         return crate::panelcmd::panel(say);
     }
     open(say, &h, &m, Ui::Web)
+}
+
+/// `agora desktop` (ADR-0048 Amendment F): `agora web` with the installed desktop app instead of the browser, on this machine's hub or,
+/// on a machine that joined a hub elsewhere, on that hub.
+pub fn desktop(say: &Say) -> ExitCode {
+    let h = home();
+    let Some(m) = load(&h) else {
+        say.err(key!("frontdoor-not-set-up"), &[]);
+        return ExitCode::from(1);
+    };
+    if let Err(code) = up(say, &h, &m, None) {
+        return code;
+    }
+    open_desktop(say, &h, &m)
+}
+
+/// Where the desktop app gets its releases from: the page beside the binaries `agora update` fetches.
+fn desktop_app_page() -> String {
+    crate::update::RELEASE_BASE
+        .trim_end_matches("/download")
+        .to_string()
+}
+
+/// The hub the desktop app opens and the file of the CA that signed its certificate: this machine's hub (`localhost:<port>`, the hub's
+/// `ca.pem`), else the hub this machine joined (its link folder's address and `ca.pem`). `None` when neither is set up.
+fn desktop_hub(home: &Path, m: &Machine) -> Option<(String, PathBuf)> {
+    if m.has("hub") {
+        let port = hub_addr(home, m)?.parse::<SocketAddr>().ok()?.port();
+        return Some((format!("localhost:{port}"), m.hub_dir.join("ca.pem")));
+    }
+    if !m.has("node") {
+        return None;
+    }
+    let link = crate::hubcli::link_dir();
+    let url = std::fs::read_to_string(link.join("url")).ok()?;
+    Some((crate::panelcmd::hub_host_port(&url)?, link.join("ca.pem")))
+}
+
+/// What `agora --ui desktop` and `agora desktop` start the app with (ADR-0048 Amendment F): the hub's address and the path of its CA,
+/// which the app's connect screen shows filled in, with the CA's fingerprint, for the person to connect. Never a sign-in code: a
+/// program's arguments are readable by every user of the machine.
+fn desktop_args(hub: &str, ca: &Path) -> Vec<std::ffi::OsString> {
+    vec![
+        "--hub".into(),
+        hub.into(),
+        "--ca".into(),
+        ca.as_os_str().to_owned(),
+    ]
+}
+
+/// Opens the installed desktop app on [`desktop_hub`], saying the CA's fingerprint the app shows, so the person can compare them. No app
+/// found, or none that started: says where to get it, and opens the browser as `agora web` does.
+fn open_desktop(say: &Say, home: &Path, m: &Machine) -> ExitCode {
+    let Some((hub, ca)) = desktop_hub(home, m) else {
+        say.out(key!("frontdoor-running"), &[]);
+        return ExitCode::SUCCESS;
+    };
+    let fingerprint = std::fs::read_to_string(&ca)
+        .ok()
+        .and_then(|pem| agora_desktop_tunnel::fingerprint(&pem).ok());
+    let Some(fingerprint) = fingerprint else {
+        return failed(say, &ca.display().to_string());
+    };
+    match agora_platform::find_desktop_app() {
+        Some(app) => match agora_platform::start_desktop_app(&app, &desktop_args(&hub, &ca)) {
+            Ok(()) => {
+                say.out(
+                    key!("frontdoor-desktop-opened"),
+                    &[
+                        ("app", app.path.display().to_string().into()),
+                        ("hub", hub.into()),
+                        ("fingerprint", fingerprint.into()),
+                    ],
+                );
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => say.err(
+                key!("frontdoor-desktop-failed"),
+                &[
+                    ("app", app.path.display().to_string().into()),
+                    ("reason", e.to_string().into()),
+                ],
+            ),
+        },
+        None => say.out(
+            key!("frontdoor-desktop-missing"),
+            &[("url", desktop_app_page().into())],
+        ),
+    }
+    if m.has("hub") {
+        open(say, home, m, Ui::Web)
+    } else {
+        crate::panelcmd::panel(say)
+    }
+}
+
+/// `agora doctor`'s line on the desktop app (ADR-0048 Amendment F): where it is, or that it is not installed, a warning only when this
+/// machine opens it by default (`ui = "desktop"`), with where to get it.
+pub(crate) fn desktop_app_checks(chosen: bool) -> Vec<agora_node::doctor::Check> {
+    use agora_node::doctor::{Check, Status};
+    let check = match agora_platform::find_desktop_app() {
+        Some(app) => Check {
+            id: "desktop-app",
+            status: Status::Ok,
+            detail: app.path.display().to_string(),
+            args: Vec::new(),
+        },
+        None => Check {
+            id: if chosen {
+                "desktop-app-missing"
+            } else {
+                "desktop-app-none"
+            },
+            status: if chosen { Status::Warn } else { Status::Ok },
+            detail: desktop_app_page(),
+            args: Vec::new(),
+        },
+    };
+    vec![check]
 }
 
 /// The variable that keeps every Agora command from opening a browser by itself (it prints the address instead).
@@ -776,6 +902,7 @@ fn open(say: &Say, home: &Path, m: &Machine, ui: Ui) -> ExitCode {
             say.out(key!("frontdoor-running"), &[]);
             ExitCode::SUCCESS
         }
+        Ui::Desktop => open_desktop(say, home, m),
         Ui::Tui => crate::tuicmd::tui(
             say,
             &Opts {
@@ -2536,7 +2663,14 @@ mod tests {
         );
         assert_eq!(Machine::parse("roles = [\"hub\"\n"), None);
         assert_eq!(Machine::parse("ui = \"tui\"\n"), None);
-        assert_eq!(Ui::parse("desktop"), None);
+        assert_eq!(Ui::parse("phone"), None);
+        // ADR-0048 Amendment F: the desktop app is a choice that is saved and read back.
+        assert_eq!(Ui::parse("desktop"), Some(Ui::Desktop));
+        let desktop = Machine {
+            ui: Ui::Desktop,
+            ..m.clone()
+        };
+        assert_eq!(Machine::parse(&desktop.to_toml()), Some(desktop));
     }
 
     #[test]

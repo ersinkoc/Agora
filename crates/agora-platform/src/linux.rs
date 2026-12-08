@@ -6564,3 +6564,255 @@ mod open_pty_tests {
         }
     }
 }
+
+/// ADR-0048 Amendment F: where [`crate::find_desktop_app`] looks on Linux, from the environment (`HOME`, `XDG_DATA_HOME`, `XDG_DATA_DIRS`,
+/// `PATH`), so the tests can give their own.
+pub(crate) struct DesktopAppPlaces {
+    pub home: Option<PathBuf>,
+    pub data_home: Option<PathBuf>,
+    pub data_dirs: Option<std::ffi::OsString>,
+    pub path: Option<std::ffi::OsString>,
+}
+
+impl DesktopAppPlaces {
+    pub(crate) fn from_env() -> Self {
+        let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
+        DesktopAppPlaces {
+            home: var("HOME").map(PathBuf::from),
+            data_home: var("XDG_DATA_HOME").map(PathBuf::from),
+            data_dirs: var("XDG_DATA_DIRS"),
+            path: var("PATH"),
+        }
+    }
+}
+
+/// The names the app's `.desktop` entry has: the `.deb`'s (named for the app), the app's identifier, and the one an AppImage
+/// integration writes (`appimagekit_<hash>-Agora.desktop`).
+fn is_app_entry_name(name: &str) -> bool {
+    matches!(
+        name,
+        "Agora.desktop" | "agora-desktop.desktop" | "dev.agora.desktop.desktop"
+    ) || (name.starts_with("appimagekit_") && name.ends_with("-Agora.desktop"))
+}
+
+/// The installed desktop app (ADR-0048 Amendment F): the newest `Agora*.AppImage` in `~/.local/bin`, then in `~/Applications`, then the
+/// program a `.desktop` entry named for the app starts (in `XDG_DATA_HOME`, then each of `XDG_DATA_DIRS`, the `.deb`'s included). Only a
+/// file this process may run counts; a bare `Exec` name is looked up on `PATH`. The `agora` command itself is never taken for the app.
+pub(crate) fn find_desktop_app(at: &DesktopAppPlaces) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let runnable = |p: &std::path::Path| {
+        fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if let Some(home) = &at.home {
+        for dir in [home.join(".local/bin"), home.join("Applications")] {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            let newest = entries
+                .flatten()
+                .filter(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    (name.starts_with("Agora") || name.starts_with("agora-desktop"))
+                        && name.ends_with(".AppImage")
+                })
+                .map(|e| e.path())
+                .filter(|p| runnable(p))
+                .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok());
+            if newest.is_some() {
+                return newest;
+            }
+        }
+    }
+    let data_home = at
+        .data_home
+        .clone()
+        .filter(|p| p.is_absolute())
+        .or_else(|| at.home.as_ref().map(|h| h.join(".local/share")));
+    let data_dirs = at
+        .data_dirs
+        .clone()
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    let dirs = data_home
+        .into_iter()
+        .chain(std::env::split_paths(&data_dirs).filter(|p| p.is_absolute()))
+        .map(|d| d.join("applications"));
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut names: Vec<_> = entries
+            .flatten()
+            .filter(|e| is_app_entry_name(&e.file_name().to_string_lossy()))
+            .map(|e| e.path())
+            .collect();
+        names.sort();
+        for entry in names {
+            let Some(program) = fs::read_to_string(&entry)
+                .ok()
+                .and_then(|text| desktop_entry_program(&text))
+            else {
+                continue;
+            };
+            let file = if program.starts_with('/') {
+                Some(PathBuf::from(&program)).filter(|p| runnable(p))
+            } else {
+                at.path
+                    .as_deref()
+                    .and_then(|path| program_on_path(&program, path))
+            };
+            if let Some(file) = file.filter(|f| f.file_name() != Some("agora".as_ref())) {
+                return Some(file);
+            }
+        }
+    }
+    None
+}
+
+/// The program of a `.desktop` file's `[Desktop Entry]` `Exec` line: its first word, unquoted. `None` for an entry without one, and for
+/// an `env VAR=… program` or a field code (`%U`) in its place, which `agora` does not try to read.
+fn desktop_entry_program(text: &str) -> Option<String> {
+    let mut in_entry = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_entry = line == "[Desktop Entry]";
+            continue;
+        }
+        let Some(exec) = line.strip_prefix("Exec=").filter(|_| in_entry) else {
+            continue;
+        };
+        let exec = exec.trim_start();
+        let program = match exec.strip_prefix('"') {
+            Some(rest) => rest.split('"').next()?,
+            None => exec.split_whitespace().next()?,
+        };
+        if program.is_empty() || program.starts_with('%') || program == "env" {
+            return None;
+        }
+        return Some(program.to_string());
+    }
+    None
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod desktop_app_tests {
+    use super::{desktop_entry_program, find_desktop_app, DesktopAppPlaces};
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    fn dir(tag: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("agora-desktop-app-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn program(path: &Path, mode: u32) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"\x7fELF and the rest").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn places(home: &Path) -> DesktopAppPlaces {
+        DesktopAppPlaces {
+            home: Some(home.to_path_buf()),
+            data_home: None,
+            data_dirs: Some(home.join("share").into_os_string()),
+            path: Some(home.join("bin").into_os_string()),
+        }
+    }
+
+    #[test]
+    fn the_appimage_in_the_home_folder_comes_first_and_the_newest_of_them() {
+        let home = dir("appimage");
+        assert_eq!(find_desktop_app(&places(&home)), None);
+        let old = home.join(".local/bin/Agora_0.3.59_amd64.AppImage");
+        program(&old, 0o755);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let new = home.join(".local/bin/Agora_0.3.60_amd64.AppImage");
+        program(&new, 0o755);
+        // One that may not be run, and a file of another name, are passed over.
+        program(&home.join(".local/bin/Agora_0.3.61_amd64.AppImage"), 0o644);
+        program(&home.join(".local/bin/Other.AppImage"), 0o755);
+        assert_eq!(find_desktop_app(&places(&home)), Some(new.clone()));
+        // ~/Applications only when ~/.local/bin has none.
+        program(&home.join("Applications/Agora.AppImage"), 0o755);
+        assert_eq!(find_desktop_app(&places(&home)), Some(new));
+        std::fs::remove_dir_all(home.join(".local/bin")).unwrap();
+        assert_eq!(
+            find_desktop_app(&places(&home)),
+            Some(home.join("Applications/Agora.AppImage"))
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_desktop_entry_named_for_the_app_names_its_program() {
+        let home = dir("entry");
+        let apps = home.join("share/applications");
+        std::fs::create_dir_all(&apps).unwrap();
+        // The .deb's entry starts a bare name, looked up on PATH.
+        std::fs::write(
+            apps.join("Agora.desktop"),
+            "[Desktop Entry]\nName=Agora\nExec=agora-desktop %U\n",
+        )
+        .unwrap();
+        assert_eq!(find_desktop_app(&places(&home)), None, "not on PATH yet");
+        program(&home.join("bin/agora-desktop"), 0o755);
+        assert_eq!(
+            find_desktop_app(&places(&home)),
+            Some(home.join("bin/agora-desktop"))
+        );
+        // The user's own entry (XDG_DATA_HOME, else ~/.local/share) comes before the system's, with a quoted absolute path.
+        let mine = home.join("opt/Agora App/agora");
+        program(&home.join("opt/Agora App/agora-desktop"), 0o755);
+        std::fs::create_dir_all(home.join(".local/share/applications")).unwrap();
+        std::fs::write(
+            home.join(".local/share/applications/agora-desktop.desktop"),
+            format!(
+                "[Desktop Entry]\nExec=\"{}\" --safe\n",
+                home.join("opt/Agora App/agora-desktop").display()
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            find_desktop_app(&places(&home)),
+            Some(home.join("opt/Agora App/agora-desktop"))
+        );
+        // An entry that starts the `agora` command itself is never the app.
+        program(&mine, 0o755);
+        std::fs::write(
+            home.join(".local/share/applications/agora-desktop.desktop"),
+            format!("[Desktop Entry]\nExec={} desktop\n", mine.display()),
+        )
+        .unwrap();
+        assert_eq!(
+            find_desktop_app(&places(&home)),
+            Some(home.join("bin/agora-desktop"))
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn only_the_desktop_entry_section_s_exec_is_read() {
+        assert_eq!(
+            desktop_entry_program("[Desktop Entry]\nExec=/opt/a b\n").as_deref(),
+            Some("/opt/a")
+        );
+        assert_eq!(
+            desktop_entry_program("[Desktop Action new]\nExec=/x\n[Desktop Entry]\nName=A\n"),
+            None
+        );
+        assert_eq!(
+            desktop_entry_program("[Desktop Entry]\nExec=env A=1 /x\n"),
+            None
+        );
+        assert_eq!(desktop_entry_program("[Desktop Entry]\nExec=%U\n"), None);
+        assert_eq!(
+            desktop_entry_program("[Desktop Entry]\nExec=\"/opt/My App/app\" %U\n").as_deref(),
+            Some("/opt/My App/app")
+        );
+    }
+}

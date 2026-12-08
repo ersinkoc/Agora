@@ -4,6 +4,7 @@
 const COMMANDS: &[&str] = &[
     "ca_fingerprint",
     "saved",
+    "asked",
     "connect",
     "forget",
     "use_locale",

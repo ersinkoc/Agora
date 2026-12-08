@@ -9,6 +9,9 @@ const T = {
     connect: 'Connect', failed: 'Could not connect. Check the address and the certificate.', badca: 'That is not a certificate.',
     unreachable: 'The hub did not answer. Check the address and that the hub is running.',
     untrusted: 'The hub at this address is not signed by this certificate. Check that you pasted the CA of this hub.',
+    asked: '“agora desktop” filled this in for the hub on this machine. Check the fingerprint against the one it printed, then connect.',
+    askedca: '“agora desktop” named a certificate file that is not a certificate (or is larger than 64 KB). Paste the hub’s ca.pem here.',
+    askedother: '“agora desktop” asked for the hub at ',
   },
   tr: {
     title: 'Bir hub’a bağlan',
@@ -18,6 +21,9 @@ const T = {
     connect: 'Bağlan', failed: 'Bağlanılamadı. Adresi ve sertifikayı kontrol edin.', badca: 'Bu bir sertifika değil.',
     unreachable: 'Hub yanıt vermedi. Adresi ve hub’ın çalıştığını kontrol edin.',
     untrusted: 'Bu adresteki hub bu sertifikayla imzalanmamış. Bu hub’ın CA sertifikasını yapıştırdığınızı kontrol edin.',
+    asked: '“agora desktop” bunu bu makinedeki hub için doldurdu. Parmak izini onun yazdırdığıyla karşılaştırın, sonra bağlanın.',
+    askedca: '“agora desktop” sertifika olmayan (ya da 64 KB’tan büyük) bir sertifika dosyası verdi. Hub’ın ca.pem dosyasını buraya yapıştırın.',
+    askedother: '“agora desktop” şu adresteki hub’ı istedi: ',
   },
 };
 const t = T[(navigator.language || 'en').toLowerCase().startsWith('tr') ? 'tr' : 'en'];
@@ -54,12 +60,23 @@ $('form').addEventListener('submit', async (e) => {
   try { await open($('hub').value.trim(), $('ca').value, null); } catch (err) { fail(reason(err)); }
 });
 
-// A hub chosen before opens again without asking. If it cannot be reached now, the form is filled in with it (fingerprint shown, so
-// Connect works) and says why.
-invoke('saved').then((s) => {
-  if (s) open(s.hub, s.ca_pem, s.port).catch(async (err) => {
+// What `agora desktop` asked for (ADR-0048 Amendment F): `--hub` and `--ca` on the app's command line, or nothing.
+const askedFor = invoke('asked').catch(() => null);
+const note = (text) => { $('note').textContent = text; $('note').hidden = false; };
+
+// A hub chosen before opens again without asking (what `agora desktop` asked for never replaces it). If it cannot be reached now, the
+// form is filled in with it (fingerprint shown, so Connect works) and says why, and names the other hub `agora desktop` asked for.
+// With no hub chosen, the form is filled in with what `agora desktop` asked for: the person checks the fingerprint and connects.
+invoke('saved').then(async (s) => {
+  const a = await askedFor;
+  if (s) return open(s.hub, s.ca_pem, s.port).catch(async (err) => {
     $('hub').value = s.hub; $('ca').value = s.ca_pem;
     await showPrint();
     fail(reason(err));
+    if (a && a.hub !== s.hub) note(t.askedother + a.hub);
   });
+  if (!a) return;
+  $('hub').value = a.hub;
+  if (a.ca_pem) { $('ca').value = a.ca_pem; await showPrint(); note(t.asked); }
+  else note(t.askedca);
 });

@@ -676,6 +676,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         // ADR-0062: plain `agora` brings this machine's Agora up and opens it.
         [] => Box::new(frontdoor::front_door),
         ["web"] => Box::new(|say, _| frontdoor::web(say)),
+        ["desktop"] => Box::new(|say, _| frontdoor::desktop(say)),
         ["status"] => Box::new(|say, o| frontdoor::status(say, &o.data)),
         ["down"] => Box::new(|say, o| frontdoor::down(say, o.agents)),
         ["service", op @ ("install" | "remove" | "status")] => {
@@ -1054,6 +1055,9 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("manifest-parse", _) => key!("doctor-manifest-parse"),
         ("manifest-field", _) => key!("doctor-manifest-field"),
         ("manifest-engine", _) => key!("doctor-manifest-engine"),
+        ("desktop-app", Status::Ok) => key!("doctor-desktop-app"),
+        ("desktop-app-none", _) => key!("doctor-desktop-app-none"),
+        ("desktop-app-missing", _) => key!("doctor-desktop-app-missing"),
         _ => return None,
     })
 }
@@ -1080,6 +1084,10 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
     if let Some(m) = frontdoor::load(&h) {
         checks.extend(agora_node::doctor::project_checks(&m.node_projects));
     }
+    // ADR-0048 Amendment F: the desktop app `agora --ui desktop` opens, found or not.
+    checks.extend(frontdoor::desktop_app_checks(
+        frontdoor::load(&h).is_some_and(|m| m.ui == frontdoor::Ui::Desktop),
+    ));
     // ADR-0086 step 4: a standby copy kept after the hub said this machine was removed, refused for another schema, or not writable.
     if frontdoor::load(&h).is_some_and(|m| m.has("standby")) {
         checks.extend(standbyrun::doctor_checks(&standbyrun::standby_dir()));

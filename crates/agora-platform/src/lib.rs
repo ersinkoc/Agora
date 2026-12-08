@@ -366,6 +366,57 @@ pub fn namespaces_profile_program(name: &str) -> Option<std::path::PathBuf> {
     }
 }
 
+/// ADR-0048 Amendment F: the Agora desktop app installed on this machine, as `agora --ui desktop` finds it ([`find_desktop_app`]):
+/// the program to start (on macOS, the `.app` bundle).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopApp {
+    pub path: PathBuf,
+}
+
+/// The installed desktop app, if there is one. Windows: the per-user install (`%LOCALAPPDATA%\Agora`, `%LOCALAPPDATA%\Programs\Agora`),
+/// then one for every user (`%ProgramFiles%\Agora`). macOS: `Agora.app` in `/Applications`, then in `~/Applications`. Linux: the AppImage
+/// in `~/.local/bin` or `~/Applications`, then the program of a `.desktop` entry named for the app. Nothing is installed or downloaded.
+pub fn find_desktop_app() -> Option<DesktopApp> {
+    #[cfg(target_os = "linux")]
+    let found = linux::find_desktop_app(&linux::DesktopAppPlaces::from_env());
+    #[cfg(target_os = "macos")]
+    let found = macos::find_desktop_app(std::env::var_os("HOME").map(PathBuf::from));
+    #[cfg(windows)]
+    let found = windows::find_desktop_app(
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
+        std::env::var_os("ProgramFiles").map(PathBuf::from),
+    );
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    let found: Option<PathBuf> = None;
+    found.map(|path| DesktopApp { path })
+}
+
+/// Starts `app` with `args` on its command line and does not wait for it: the app runs on after `agora` ends. On macOS through
+/// `open -a <bundle> --args …` (an app already running is brought forward and keeps its hub; the arguments reach a new one only),
+/// elsewhere the program itself, its output going nowhere.
+pub fn start_desktop_app(app: &DesktopApp, args: &[std::ffi::OsString]) -> io::Result<()> {
+    use std::process::{Command, Stdio};
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("/usr/bin/open");
+        c.arg("-a").arg(&app.path).arg("--args");
+        c
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut cmd = Command::new(&app.path);
+    let mut child = cmd
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    // Reaped from a thread, so no ended child is left behind while `agora` still runs.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 static AGENT_NAMESPACES: std::sync::OnceLock<NamespaceSupport> = std::sync::OnceLock::new();
 
 /// Probes [`NamespaceSupport`] once for this process and keeps the answer: the node calls it at start, before any agent starts, and
