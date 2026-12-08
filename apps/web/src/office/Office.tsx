@@ -365,7 +365,8 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     requests: [...asking.values()].flat().map((approval) => [requestShown(approval, requestAgent(approval.agentId)), status(approval.id)]),
   }), link !== 'live');
   const askCard = (approval: ApprovalModel) =>
-    <OfficeAsk key={approval.id} approval={approval} agent={requestAgent(approval.agentId)} guard={guard} onResolve={onResolve} />;
+    // t-4475: Review on a request the card cannot show whole opens the agent that asks.
+    <OfficeAsk key={approval.id} approval={approval} agent={requestAgent(approval.agentId)} guard={guard} onResolve={onResolve} onOpen={() => onOpen(approval.agentId)} />;
   // A refused answer says why where it was given: the window's notice is under the side panel, which the whole-window Office covers.
   const askNotice = notice && (agentAsks || (pane === 'campus' && answering)) ? <p role="alert" className="office-ask-notice">{notice}</p> : null;
   // An offline machine's agents keep the state they were last reported in, said as such: it may have changed since.

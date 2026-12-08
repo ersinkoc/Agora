@@ -79,10 +79,18 @@ describe('the approval card', () => {
     expect(onResolve).toHaveBeenCalledTimes(3);
   });
 
+  // t-4475: the side panel's card follows Home's rule (`decidableInline`): a request that offers only "always" has Review there, which
+  // leads to Needs you's page (or the agent's pane), where the card below is drawn. Deny stays on the side card.
+  it('sends a request that offers only "always" to Review on the side card, keeping Deny', () => {
+    act(() => root.render(<ApprovalCard approval={only} onResolve={() => {}} onOpen={() => {}} />));
+    expect(names().filter(Boolean)).toEqual(['Review', 'Deny']); // the chevron that opens the agent has no text
+    expect(document.body.textContent).not.toContain('This agent offers no single answer for this request');
+  });
+
   it('puts "Allow always" in the place of Allow, as the primary, when the agent offers nothing else', () => {
     vi.useFakeTimers();
     const onResolve = vi.fn();
-    act(() => root.render(<ApprovalCard approval={only} onResolve={onResolve} />));
+    act(() => root.render(<ApprovalBanner approval={only} onResolve={(_x, ok, _c, always) => onResolve(ok, undefined, always)} />));
     expect(names()).toEqual(['Deny', 'Allow always']);
     expect([...document.querySelectorAll('button')][1]!.className).toContain('kit-btn--primary');
     expect(document.body.textContent).toContain('This agent offers no single answer for this request');

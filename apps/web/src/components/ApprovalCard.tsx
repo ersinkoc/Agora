@@ -44,7 +44,7 @@ export type RequestAgent = Pick<AgentTileModel, 'accent' | 'kind' | 'name'>;
 // during the dwell, while an answer goes and once it went, and while the link is down (with the reason under the ask). Above a chat's
 // composer in a short pane it is one row (#1082, `usePinnedRow`): the ask whole with Deny and Allow where `decidableInline` allows and the
 // pane is wide enough for them beside it, else the title and Review, which opens the whole card in place.
-export function PlainRequest({ approval: x, density, surface, agent, alert, busy, narrowable, guard, onAnswer, onOpen }: {
+export function PlainRequest({ approval: x, density, surface, agent, alert, busy, narrowable, guard, onAnswer, onOpen, readFirst, onReview }: {
   approval: ApprovalModel;
   density: ApprovalDensity;
   surface: AlwaysSurface;
@@ -55,6 +55,10 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
   guard: AnswerGuard;
   onAnswer?: (approved: boolean, always?: boolean) => void;
   onOpen?: () => void;
+  // t-4475 (Home's rule, t-4419): the request cannot be read whole here, so the card answers no Allow: Review leads where it is drawn
+  // (`onReview`; none: no Review) and Deny, which needs no reading, keeps the guard.
+  readFirst?: boolean;
+  onReview?: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const narrow = useNarrowPane(host, narrowable, guard.restart);
@@ -97,16 +101,21 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
         title={askTitle(x, name)}
         where={where}
         titleEnd={onOpen && <button type="button" className="ide-iconbtn approval-req__open" onClick={onOpen} aria-label={t('approval-open-agent', { name })} title={t('approval-open-agent', { name })}><Icon name="chevron" className="rtl:rotate-180" /></button>}
-        actions={onAnswer && <AnswerButtons approval={x} size="sm" off={off} alwaysNote={alwaysNoteId(x, surface)}
-          onDeny={() => onAnswer(false)} onAllow={() => onAnswer(true)} onAlways={() => onAnswer(true, true)} />}
-        foot={x.always ? <AlwaysNote approval={x} surface={surface} /> : undefined}>
+        actions={onAnswer && (readFirst
+          ? <>
+            {onReview && <Button size="sm" variant="primary" aria-label={t('approval-review-for', { name })} onClick={onReview}>{t('attention-review')}</Button>}
+            {!sent && <Button size="sm" {...off} onClick={() => onAnswer(false)}>{t('approval-deny')}</Button>}
+          </>
+          : <AnswerButtons approval={x} size="sm" off={off} alwaysNote={alwaysNoteId(x, surface)}
+            onDeny={() => onAnswer(false)} onAllow={() => onAnswer(true)} onAlways={() => onAnswer(true, true)} />)}
+        foot={x.always && !readFirst ? <AlwaysNote approval={x} surface={surface} /> : undefined}>
         {/* t-4156: how long it waited and how long is left, under the title. */}
         <AskTimes approval={x} as="p" className="approval-req__times" />
         <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>
         {x.detail && <FullRequest detail={x.detail} />}
         <CutNote approval={x} />
         {/* ADR-0101: "Allow always" only when the request offers it; in the place of Allow (the primary) when it offers nothing else. */}
-        <AlwaysOnly approval={x} className="mt-1" />
+        {!readFirst && <AlwaysOnly approval={x} className="mt-1" />}
         {onAnswer && guard.stale && <p id={why} className="m-0 text-xs text-muted">{t('fleet-stale-no-answer')}</p>}
         {onAnswer && sent && <p role="status" className="m-0 text-xs text-muted">{t('approval-sent')}</p>}
       </ApprovalRequest>
@@ -122,13 +131,15 @@ export function useOwnGuard(x: ApprovalModel, agent?: RequestAgent): AnswerGuard
 // The side panel's card for one request. `onOpen` opens the agent that asks (the panel lists no separate row for it). `guard` is the side
 // panel's (one dwell for its whole list); a card drawn alone has its own. Every answer but a switch's goes through it. Without `onResolve`
 // (a viewer's window, ADR-0106: the hub would refuse the answer) the card is read-only: the whole ask, and no answers.
-export function ApprovalCard({ approval, busy, agent, guard, onResolve, onOpen }: {
+export function ApprovalCard({ approval, busy, agent, guard, onResolve, onOpen, onReview }: {
   approval: ApprovalModel;
   busy?: boolean;
   agent?: RequestAgent;
   guard?: AnswerGuard;
   onResolve?: (approved: boolean, choice?: StartChoice, always?: boolean) => AnswerResult;
   onOpen?: () => void;
+  // t-4475: where Review leads for a request this card cannot show whole: the request on Needs you's page (the shell), else the agent.
+  onReview?: () => void;
 }) {
   const own = useOwnGuard(approval, agent);
   const g = guard ?? own;
@@ -136,6 +147,9 @@ export function ApprovalCard({ approval, busy, agent, guard, onResolve, onOpen }
   // Review, which shows everything it asks for before Allow. A start's answers go through this list's guard; a switch keeps its own
   // guards (its Allow dwell and one-click lock, and Deny always available: main-window.md), not this list's.
   if (approval.start || approval.skip || approval.skipUnknown) return <ReviewableRequest approval={approval} agent={agent} guard={g} busy={busy} onOpen={onOpen} onResolve={onResolve} />;
+  // t-4475 (R6-1, agent-191): Home's rule on this card too. Allow only beside a request read whole here (`decidableInline`); anything
+  // else (an edit, whose change is drawn on Needs you's page; a long or structured ask; one that offers only "always") has Review and Deny.
   return <PlainRequest approval={approval} density="card" surface="card" agent={agent} busy={busy} guard={g} onOpen={onOpen}
+    readFirst={!decidableInline(approval)} onReview={onReview ?? onOpen}
     onAnswer={onResolve ? (ok, always) => g.answer(approval.id, () => (always ? onResolve(true, undefined, true) : onResolve(ok))) : undefined} />;
 }

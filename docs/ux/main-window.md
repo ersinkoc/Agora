@@ -55,6 +55,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   - **Phone:** has none.
   - **Needs you tab:** never repeats what the main area shows (t-4267, UI round 3). On Home it leaves out Home's first request; in
     Needs you, the request chosen there, or every request when none is chosen. It lists the others, or says "Nothing else waits".
+    Its cards follow Home's rule (t-4475): Allow only beside a request read whole there, else **Review**, which opens that request on
+    Needs you's page, and **Deny** ([approvals.md](approvals.md)).
   The panes keep at least 480 px (t-4132): while they would not, the sidebar folds to its rail by itself, and the rail's open button
   says "Folded to give the panes room"; it opens again by itself once the window has room, unless the person closed it, and opens
   anyway when the person asks. The second area's drag then stops at the width that keeps the 480 px beside the sidebar as shown.

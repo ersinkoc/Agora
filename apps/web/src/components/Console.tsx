@@ -573,7 +573,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const sideNeeds = withoutMain(shownInMain, { approvals, attention, pairing });
   const inspector = (tabs = false) => <Inspector tabs={tabs} fleet={fleet} machines={machines} now={now} pairing={tabs ? sideNeeds.pairing : pairing} attention={tabs ? sideNeeds.attention : attention} approvals={tabs ? sideNeeds.approvals : approvals}
           calm={tabs && shownInMain ? t('shell-sidebar-nothing-else') : undefined} notice={notice} changed={changed} boards={boards} messages={messages} usage={usage} projects={projects} onOpen={onOpen}
-          onResolve={onResolve} stale={link !== 'live'} onReview={loadDiff ? setReviewing : undefined} onPane={loadDiff ? (id) => openTool('changes', id) : undefined} open={detailsShown} onOpenChange={setDetailsOpen} tab={railTab} onTab={setRailTab} foldedNote={foldedForRoom ? t('shell-sidebar-folded-for-room') : undefined} />
+          onResolve={onResolve} stale={link !== 'live'} onReview={loadDiff ? setReviewing : undefined}
+          onRequest={shellOn ? (id) => goPlace('needs', id) : undefined} onPane={loadDiff ? (id) => openTool('changes', id) : undefined} open={detailsShown} onOpenChange={setDetailsOpen} tab={railTab} onTab={setRailTab} foldedNote={foldedForRoom ? t('shell-sidebar-folded-for-room') : undefined} />
   if (shellOn) {
     // A tool, a preset or the preview opens in the panes, and the panes are the Agents place: go there first.
     const inAgents = (items: MenuItem[]): MenuItem[] => items.map((item) => ({

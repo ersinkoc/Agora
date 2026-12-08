@@ -89,10 +89,11 @@ describe('row: the Home queue', () => {
 describe('card: the side panel, above a terminal, above a composer', () => {
   // K13: the machine cut the agent's words (it ends the cut with "…") and offers a single answer only; the card says so plainly.
   it('says plainly when the agent\'s request was cut, and only then', () => {
-    act(() => root.render(<ApprovalCard approval={ask({ detail: `${'x'.repeat(4096)}\u2026` })} agent={agent} onResolve={() => {}} />));
+    act(() => root.render(<ApprovalCard approval={ask({ detail: `${'x'.repeat(4096)}\u2026` })} agent={agent} onResolve={() => {}} onOpen={() => {}} />));
     const card = host.querySelector('[data-density="card"]')!;
     expect(card.querySelector('[data-request-cut]')?.textContent).toBe("Part of the agent's request was shortened. You can allow this request only once.");
-    expect(buttons(card).map((b) => b.textContent)).toEqual(['Deny', 'Allow']);
+    // t-4475: too long to be read whole on the side card (Home's rule): Review, where it is drawn whole, and Deny.
+    expect(buttons(card).map((b) => b.textContent).filter(Boolean)).toEqual(['Review', 'Deny']); // the chevron that opens the agent has no text
     // The node puts the same marker on the detail when only the always label was cut.
     act(() => root.render(<ApprovalCard approval={ask({ detail: 'git status\u2026' })} agent={agent} onResolve={() => {}} />));
     expect(host.querySelector('[data-request-cut]')).not.toBeNull();
@@ -101,15 +102,17 @@ describe('card: the side panel, above a terminal, above a composer', () => {
     expect(host.querySelector('[data-request-cut]')).toBeNull();
   });
 
-  it('shows the ask whole (never cut) and the agent\'s full text before Allow', () => {
+  // t-4475: the side card follows Home's rule: a structured request is not answered beside its short form; Review leads where it is
+  // drawn whole (Needs you's page). The card still shows the ask whole and the agent's full text one click away.
+  it('shows the ask whole (never cut) and the agent\'s full text, with Review and Deny for a structured request', () => {
     const long = JSON.stringify({ command: 'cargo test -p agora-hub session::expiry', description: 'x'.repeat(400) });
-    act(() => root.render(<ApprovalCard approval={ask({ detail: long })} agent={agent} onResolve={() => {}} />));
+    act(() => root.render(<ApprovalCard approval={ask({ detail: long })} agent={agent} onResolve={() => {}} onOpen={() => {}} />));
     const card = host.querySelector('[data-density="card"]')!;
     const chip = card.querySelector('.approval-req__cmd')!;
     expect(chip.textContent).toBe('run_command · cargo test -p agora-hub session::expiry');
     expect(chip.className).not.toMatch(/truncate|line-clamp/);
     expect(card.querySelector('details pre')!.textContent).toBe(long); // read first: the whole request is one click away
-    expect(buttons(card).map((b) => b.textContent)).toEqual(['Deny', 'Allow']);
+    expect(buttons(card).map((b) => b.textContent).filter(Boolean)).toEqual(['Review', 'Deny']); // the chevron that opens the agent has no text
   });
 
   it('makes full approval request text visible', () => {

@@ -30,7 +30,7 @@ type Tab = RailTab;
 // time (at most two panels are ever visible, visual-language.md). On a wide window the subject sits in the layout; from 700 px up to
 // that it takes its own room and pushes the content aside, so it never covers a terminal (t-1149); below 700 px it is a drawer over the
 // content, so the rail never clips (app.css).
-export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, open, onOpenChange, tab, onTab, pairing, tabs = false, foldedNote, calm }: {
+export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, open, onOpenChange, tab, onTab, pairing, tabs = false, foldedNote, calm }: {
   // t-4267: what the Needs you tab says when it lists nothing because the main area shows what needs you ("Nothing else waits.").
   calm?: string;
   fleet?: readonly AgentTileModel[];
@@ -51,6 +51,8 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   // The link is not live: no request can be answered here (T44: the dwell starts again when it is back).
   stale?: boolean;
   onReview?: (id: string) => void;
+  // t-4475: Review on a request the side card cannot show whole: that request on Needs you's page (the shell). Without it, the agent.
+  onRequest?: (approvalId: string) => void;
   // Open an agent's changes as a pane of the window, beside what is there.
   onPane?: (id: string) => void;
   // Whether the subject is shown beside the rail (remembered per device by the window), and which one.
@@ -129,7 +131,7 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
         {items.map(tabButton)}
       </nav>}
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        <Details tab={active} fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={messages} usage={usage} projects={projects} onOpen={onOpen} onResolve={onResolve} stale={stale} onReview={onReview} onPane={onPane} calm={calm} />
+        <Details tab={active} fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={messages} usage={usage} projects={projects} onOpen={onOpen} onResolve={onResolve} stale={stale} onReview={onReview} onRequest={onRequest} onPane={onPane} calm={calm} />
       </div>
     </section>}
     {!across && <nav ref={rail} className="rail" role="tablist" aria-orientation="vertical" aria-label={t('ide-details')} onKeyDown={railKey}>
@@ -146,7 +148,7 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
 
 // One subject of the details, on its own: the Inspector's tabs and the layout's panels (ADR-0068) draw the same thing.
 export type DetailsTab = Tab;
-export function Details({ tab, fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, pairing, calm }: {
+export function Details({ tab, fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, pairing, calm }: {
   calm?: string;
   tab: Tab;
   fleet?: readonly AgentTileModel[];
@@ -166,6 +168,8 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
   // The link is not live: no request can be answered here (T44: the dwell starts again when it is back).
   stale?: boolean;
   onReview?: (id: string) => void;
+  // t-4475: Review on a request the side card cannot show whole: that request on Needs you's page (the shell). Without it, the agent.
+  onRequest?: (approvalId: string) => void;
   onPane?: (id: string) => void;
   pairing?: PairingUi;
 }) {
@@ -189,7 +193,8 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
         {attention.filter((a) => !carded(a.id)).map(a => <button key={a.id} type="button" className="ide-row justify-between border border-needs-you/60 px-3 py-2" onClick={() => onOpen(a.id)}><span className="truncate font-medium">{visible(a.name)}</span><StateBadge state={a.state} /></button>)}
         {notice && <p role="alert" className="text-danger">{notice}</p>}
         {pairing && <PairCards ui={pairing} />}
-        {approvals.map(a => { const agent = agentOf(a.agentId); return <ApprovalCard key={a.id} approval={a} agent={agent} guard={guard} onOpen={agent ? () => onOpen(agent.id) : undefined} onResolve={onResolve ? (ok, choice, always) => onResolve(a, ok, choice, always) : undefined} />; })}
+        {approvals.map(a => { const agent = agentOf(a.agentId); return <ApprovalCard key={a.id} approval={a} agent={agent} guard={guard} onOpen={agent ? () => onOpen(agent.id) : undefined}
+          onReview={onRequest ? () => onRequest(a.id) : undefined} onResolve={onResolve ? (ok, choice, always) => onResolve(a, ok, choice, always) : undefined} />; })}
       </div>}
     {tab === 'changes' && (changed.length === 0 ? <EmptyState icon="check" title={t('empty-changes-title')} hint={t('empty-changes-hint')} /> : <ul className="m-0 grid grid-cols-1 list-none gap-1 p-0">
         {changed.map(a => <li key={a.id} className="flex items-center gap-1">
