@@ -157,12 +157,18 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
 - **Tools**, at the right: **⋯** with the rest (the views, Restart and Stop are the head card's, below): History; Split right, Split down, Maximize, Take out of the tabs; Copy agent name, Mute this agent's
   sounds; Reopen closed tab (`Ctrl Shift T`), Close pane (`Ctrl W`; not in the danger colour, since its agent keeps running). Every
   icon button has its name as a tooltip.
-- **The head card** (t-4359, R4-3, the round 3 close audit's gap 3; agent-85): under the strip, a pane that shows an agent has one head,
-  36 px, in each of its views. It holds the views as one segmented control of named buttons (Terminal or Conversation, Files,
+- **The head card** (t-4359, R4-3, the round 3 close audit's gap 3; agent-85): under the strip, a pane that shows an agent has one head
+  card, framed with a 1 px border and the medium radius, in each of its views. It first names the agent (t-4420, R5-3, the round 4
+  close audit's gap 4): its avatar, its name (with its number) over "machine · folder", and its state as a pill. A head narrower than
+  20rem leaves the pill out (the strip beside it still marks the state), and one narrower than 28rem the machine, so the folder is read
+  whole. It then holds the views as one segmented control of named buttons (Terminal or Conversation, Files,
   Changes), then **Restart** and **Stop** as quiet buttons at its end (Stop in the danger colour). They have the same guards as ⋯'s
   Restart… and Close agent… rows, which stay, and open the same confirm. The head belongs to the pane, not to the agent view, so it
-  stays while the pane shows the agent's files or changes, and Stop asks there too. On the agent's own view the info row follows on
-  the same surface, so the two read as one card; on its files or changes the head ends with a line. Someone who may not close the
+  stays while the pane shows the agent's files or changes, and Stop asks there too. On the agent's own view the info row closes the
+  same card under a line, and the agent's screen (its terminal or conversation) is framed under it the same way (t-4420; screens
+  `docs/ux/screens/pane-head-card/`). A pane shorter than 30rem gives that height back to the screen: the card and the frame meet
+  the pane's edges, and the card says the name on one line (`scripts/e2e-pane-composer.mjs` keeps two lines of a chat's log in six
+  small panes). Someone who may not close the
   agent gets the views only. A head narrower than 28rem keeps the icons: the words are squeezed out of sight but stay the buttons'
   names, and each has its tooltip.
 - **Restart…** is also in the ⋯, just above Close agent (agent-191, t-4126; agent-85). It asks first, in Close agent's confirm: "Restart
@@ -180,11 +186,11 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
 - **The views switch what this pane shows**: the head's view buttons are one segmented control (`aria-pressed` on the one shown). Seeing a
   view beside the pane is Split right or Split down, which open the same agent in a new pane.
 - **What today's agent row holds goes here** (it is the second toolbar the strip replaces):
-  - the machine › folder › branch crumbs and the chips (model, runs inside, no-ask…) stay visible in one slim info row under the strip:
-    24 px, muted, one line, cut from the end ("which machine, which branch" is the question asked most);
-  - the state badge becomes the tab's state dot, with the state's word in the tab's tooltip; the info row also starts with it (a dot and
-    the word), and says each fact once: no row for the agent's address (**Copy agent address** is in ⋯) and no second state row
-    (t-4239, agent-85);
+  - the branch and the chips (model, runs inside, no-ask…) stay visible in one slim info row under the head card's names: 24 px, muted,
+    one line, cut from the end; the machine, the folder and the state are the head card's since t-4420 (before, the row started with
+    the state and the machine › folder crumbs);
+  - the state badge becomes the tab's state dot, with the state's word in the tab's tooltip, and the head card's pill; each fact is said
+    once: no row for the agent's address (**Copy agent address** is in ⋯) and no second state row (t-4239, agent-85);
   - a tab never cuts the agent's name to a stub: its colour word stays whole and the name never shows less than 3rem (48 px; the whole
     name when it is shorter, t-4097's follow-up), and the number beside it gives way first, its machine
     shrinking before "#N" (t-4239);

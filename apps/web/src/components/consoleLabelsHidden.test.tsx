@@ -35,7 +35,9 @@ afterEach(() => { act(() => root.unmount()); document.body.replaceChildren(); wi
 function draw(a: AgentTileModel) {
   act(() => root.render(<Console agents={[a]} machines={[]} approvals={[]} messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link="live" />));
 }
-const crumbHeader = () => host.querySelector('[data-crumb=machine]')?.parentElement as HTMLElement;
+// t-4420 (R5-3): the machine and the folder are the pane's head card's ("machine · folder"); the info row keeps the branch and the tooltip.
+const crumbHeader = () => host.querySelector('[data-agent-info] [data-crumb=branch]')?.parentElement as HTMLElement;
+const where = () => host.querySelector('[data-pane-head] [data-pane-who-where]') as HTMLElement;
 
 it('keeps the explicit project selected through an empty fleet and lets the person clear it', () => {
   const select = vi.fn();
@@ -63,12 +65,12 @@ describe('Console labels make hidden characters visible', () => {
 
   it('writes hidden characters in the machine crumb as escapes', () => {
     draw(agent({ machine: 'lap\u3164top' }));
-    expect(host.querySelector('[data-crumb=machine]')?.textContent).toContain('lap\\u{3164}top');
+    expect(where().textContent).toContain('lap\\u{3164}top');
   });
 
   it('writes hidden characters in the workspace crumb as escapes', () => {
     draw(agent({ workspace: '/wo\u200brk' }));
-    expect(crumbHeader().textContent).toContain('/wo\\u{200b}rk');
+    expect(where().textContent).toContain('/wo\\u{200b}rk');
   });
 
   it('writes hidden characters in the branch crumb as escapes', () => {
@@ -90,13 +92,13 @@ describe('Console label controls', () => {
 
   it('keeps an ordinary machine crumb and raw agent binding', () => {
     draw(agent());
-    expect(host.querySelector('[data-crumb=machine]')?.textContent).toContain('laptop');
+    expect(where().textContent).toContain('laptop');
     expect(host.querySelector('[data-pane=p1]')?.getAttribute('data-agent')).toBe('n1/a1');
   });
 
   it('keeps an ordinary workspace crumb', () => {
     draw(agent());
-    expect(crumbHeader().textContent).toContain('/work/login');
+    expect(where().textContent).toContain('/work/login');
   });
 
   it('keeps an ordinary branch crumb', () => {
@@ -122,7 +124,7 @@ describe('Console label multi-edge verifier', () => {
   it('covers machine crumbs without changing pane identity', () => {
     for (const [char, escaped] of edges) {
       draw(agent({ machine: `ma${char}chine` }));
-      expect(host.querySelector('[data-crumb=machine]')?.textContent).toContain(`ma${escaped}chine`);
+      expect(where().textContent).toContain(`ma${escaped}chine`);
       expect(host.querySelector('[data-pane=p1]')?.getAttribute('data-agent')).toBe('n1/a1');
     }
   });
@@ -130,7 +132,7 @@ describe('Console label multi-edge verifier', () => {
   it('covers workspace crumbs without changing pane identity', () => {
     for (const [char, escaped] of edges) {
       draw(agent({ workspace: `/wo${char}rk` }));
-      expect(crumbHeader().textContent).toContain(`/wo${escaped}rk`);
+      expect(where().textContent).toContain(`/wo${escaped}rk`);
       expect(host.querySelector('[data-pane=p1]')?.getAttribute('data-agent')).toBe('n1/a1');
     }
   });

@@ -71,3 +71,37 @@ describe('an agent pane\'s head card (t-4359)', () => {
     expect(head()?.querySelector('[data-pane-restart], [data-pane-stop]')).toBeNull();
   });
 });
+
+// t-4420 (R5-3, the round 4 close audit's gap 4): the head card names the agent (its avatar, its name, "machine · project" and its state),
+// so the info row under it no longer says those, and the agent's screen is framed under it.
+describe("an agent pane's head card names the agent (t-4420)", () => {
+  it('shows the avatar, the name, the machine and project, and the state', () => {
+    draw('agent');
+    const who = head()?.querySelector<HTMLElement>('[data-pane-who]');
+    expect(who?.querySelector('.kit-avatar')).not.toBeNull();
+    expect(who?.querySelector('[data-pane-who-name]')?.textContent).toBe('claude · sky');
+    expect(who?.querySelector('[data-pane-who-machine]')?.textContent).toBe('Laptop');
+    expect(who?.querySelector('[data-pane-who-folder]')?.textContent).toBe('webshop');
+    expect(who?.querySelector('[data-pane-who-state]')?.textContent).toContain(t('state-working'));
+  });
+
+  it('names it on its files too, and for someone who may not close it', () => {
+    draw('files', false);
+    expect(head()?.querySelector('[data-pane-who-name]')?.textContent).toBe('claude · sky');
+  });
+
+  it('leaves the state, the machine and the project out of the info row under it', () => {
+    draw('agent');
+    const info = host.querySelector<HTMLElement>('[data-pane="p1"] [data-agent-info]');
+    expect(info).not.toBeNull();
+    expect(info?.querySelector('[data-agent-state]')).toBeNull();
+    expect(info?.querySelector('[data-crumb="machine"]')).toBeNull();
+    expect(info?.textContent).not.toContain('webshop');
+  });
+
+  it("frames the agent's screen under the card", () => {
+    draw('agent');
+    expect(host.querySelector('[data-pane="p1"] [data-agent-screen]')).not.toBeNull();
+  });
+});
+

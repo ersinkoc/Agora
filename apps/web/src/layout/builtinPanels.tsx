@@ -4,9 +4,8 @@ import { Fragment, Suspense, lazy, useEffect, useState, type ReactNode } from 'r
 import { visible } from '../net/hidden';
 import { heldFiles } from '../net/fileview';
 import { t } from '../i18n';
-import { type AgentTileModel, endedWithError, machineKey } from '../model';
+import { type AgentTileModel, machineKey } from '../model';
 import { asksUnderHeader } from '../net/chatView';
-import { StateBadge, shownState } from '../components/StateBadge';
 import { duration } from '../net/time';
 import { shortCount } from '../components/sessionChoice';
 import { AsksLessChip } from '../components/AllowAlways';
@@ -26,9 +25,7 @@ import { ClosedSummary } from '../components/ClosedSummary';
 import { FleetConsole } from '../components/FleetConsole';
 import { HelperGrants } from '../components/HelperGrants';
 import { Icon } from '../components/Icon';
-import { ProjectFolder } from '../components/ProjectMark';
 import { subscribeOfficeRequests, takeOfficeRequest } from './requests';
-import { useProjectColourOf } from '../net/projectColour';
 import { Details, type DetailsTab } from '../components/Inspector';
 import { NoAskBadge } from '../components/NoAskBadge';
 import { PromptBox } from '../components/PromptBox';
@@ -70,11 +67,6 @@ const details = (tab: DetailsTab): PanelRender => ({ state, sources, actions }) 
 
 // One agent as a pane draws it: where it runs and its tools, a request waiting for you, then its terminal, chat or summary (the `agent`
 // panel, and `terminal` or `conversation` once the agent has ended). Moved here from the console unchanged (ADR-0068 rung 3).
-// The header's folder in its project's colour (t-571), from the same function as the Agents list's.
-function CrumbFolder({ fleet, projectId }: { fleet: readonly AgentTileModel[]; projectId?: string }) {
-  return <ProjectFolder colour={useProjectColourOf(fleet)(projectId)} />;
-}
-
 function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
   const { fleet, approvals, now, forgetError, resumeError, resuming } = ctx.state;
   const { loadDiff, loadHistory, filesOf, chatOf, helperGrants } = ctx.sources;
@@ -93,13 +85,12 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
           machine, the folder, the branch) and its chips. Who may type into it is in the strip, and its tools (the terminal's size and
           settings, Close agent, Copy agent address) are in the pane's ⋯. In a narrow pane the machine and the branch leave first
           (app.css `.agent-body`), so the folder is read whole. t-4239 (R3-2): the head is this one line. It starts with the agent's state
-          (a dot and a word), and says each fact once: no row for the address, no second row for the state, its files changed or its time. */}
+          (a dot and a word), and says each fact once: no row for the address, no second row for the state, its files changed or its time.
+          t-4420 (R5-3): the pane's head card above names the agent, its machine and project and its state, so this row keeps the rest:
+          the branch, the chips and the files changed. */}
       <div className="agent-info flex h-6 flex-none items-center gap-3 overflow-hidden border-b border-line bg-surface-1 px-3" data-agent-info="">
-        <span className="flex flex-none items-center text-xs" data-agent-state><StateBadge state={shownState(a).state} word={shownState(a).word} failed={endedWithError(a)} /></span>
         <AgentMenuArea agent={a} where="pane" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs text-muted" title={`${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}`}>
-          <span className="flex min-w-0 items-center gap-1.5" data-crumb="machine"><Icon name="machine" className="size-3.5 flex-none" /><span className="truncate">{visible(a.machine)}</span>
-          <Icon name="chevron" className="size-3 flex-none rtl:rotate-180" /></span><CrumbFolder fleet={fleet} projectId={a.projectId} /><span className="min-w-[4ch] truncate">{visible(a.project || a.workspace)}</span>
-          {a.branch && <span className="flex min-w-0 items-center gap-1.5" data-crumb="branch"><Icon name="branch" className="ms-1 size-3.5 flex-none" /><span className="truncate font-mono">{visible(a.branch)}</span></span>}
+          {a.branch && <span className="flex min-w-0 items-center gap-1.5" data-crumb="branch"><Icon name="branch" className="size-3.5 flex-none" /><span className="truncate font-mono">{visible(a.branch)}</span></span>}
           {a.shared && <span role="img" className="ms-1 inline-flex flex-none text-muted" title={t('workspace-shared')} aria-label={t('workspace-shared')} data-shared-mark><Icon name="shared" className="size-3.5" /></span>}
           {/* t-2935: the chips take the room the row leaves; those that do not fit leave it, least needed first, into one "+N" menu, so
               they never run over the agent's state. What it may do without asking, and messages waiting for it, leave last. */}
@@ -134,7 +125,8 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
         onRemoveWorkspace={removeWorkspaceOf?.(a)}
         onResume={resume && a.interrupted ? (action) => resume(a, action) : undefined} resuming={resuming === a.id}
         resumeError={resumeError?.id === a.id ? resumeError.code : undefined} /> : <>
-        <div className="pane min-h-0 flex-1 p-1.5">
+        {/* t-4420: the agent's screen is framed under the head card (app.css `.agent-screen`). */}
+        <div className="pane agent-screen min-h-0 flex-1 p-1.5" data-agent-screen="">
         {a.terminal === false ? <PromptBox key={a.id} agent={a} send={sendPrompt} source={chatOf?.(a)} choose={chooseOption} onReview={loadDiff ? () => review(a.id) : undefined} approvals={pinnedAsks(a.id)} /> : (
           terminal && <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
             <TerminalView source={terminal()} label={`${t('focus-terminal')} · ${visible(a.name)}`} dropMachine={machineKey(a)} agent={visible(a.name)} places={typingPlaces(a)} />

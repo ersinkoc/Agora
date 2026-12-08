@@ -694,9 +694,37 @@
    control of named buttons, then Restart and Stop as quiet buttons at its end. On the agent's own view the info line follows on the same
    surface, so the two read as one card; on its files or changes the head closes with a line. A narrow pane keeps the icons: the words
    are squeezed, not removed, so they stay the buttons' names (each also has its tooltip). */
-.pane-head { container: pane-head / inline-size; display: flex; flex: none; align-items: center; gap: var(--space-2); min-width: 0; height: 2.25rem;
-  padding: 0 var(--space-2); background: var(--surface-1); }
-.pane-head:not([data-view='agent']) { border-bottom: var(--line-width, 1px) solid var(--border); }
+.pane-head { container: pane-head / inline-size; display: flex; flex: none; align-items: center; gap: var(--space-2); min-width: 0; min-height: 3rem;
+  margin: var(--space-2) var(--space-2) 0; padding: var(--space-1) var(--space-2); border: var(--line-width, 1px) solid var(--border);
+  border-radius: var(--radius-m); background: var(--surface-1); }
+/* t-4420 (R5-3): the card first names the agent: its avatar, its name over "machine · project", and its state pill. On the agent's own
+   view the info row (branch, chips, files changed) closes the same card, and the agent's screen is framed under it. */
+.pane-head[data-view='agent'] { border-bottom-width: 0; border-end-start-radius: 0; border-end-end-radius: 0; }
+.pane-head[data-view='agent'] + .agent-body > .agent-info { margin-inline: var(--space-2); border: var(--line-width, 1px) solid var(--border);
+  border-end-start-radius: var(--radius-m); border-end-end-radius: var(--radius-m); }
+.pane-head:not([data-view='agent']) + * { margin-top: var(--space-2); }
+.pane-head__who { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-2); min-width: 0; }
+.pane-head__names { display: grid; min-width: 0; line-height: 1.25; }
+.pane-head__name { display: flex; min-width: 0; align-items: baseline; gap: var(--space-1); font-size: var(--text-body); font-weight: 600; color: var(--text); }
+.pane-head__where { display: flex; min-width: 0; font-size: var(--text-caption); color: var(--text-muted); white-space: nowrap; }
+.pane-head__machine { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pane-head__machine + .pane-head__folder::before { content: '·'; margin-inline: var(--space-1); }
+/* The folder gives way last (as the info row's did, t-4239): the machine shrinks first, and a narrow pane drops it. */
+.pane-head__folder { flex: 0 1 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; }
+.pane-head__state { flex: none; font-size: var(--text-caption); }
+.agent-screen { margin: var(--space-2); border: var(--line-width, 1px) solid var(--border); border-radius: var(--radius-m);
+  background: var(--terminal-background, var(--surface-0)); }
+/* A pane's body is a size container (its box is set by the layout, never by what is inside), so a short pane can give its height to the
+   agent's screen: below 30rem the card and the frame go back to the pane's edges, and the card says the name on one line. */
+.pane-body { container: pane-body / size; }
+@container pane-body (max-height: 30rem) {
+  .pane-head { min-height: 2.25rem; margin: 0; padding-block: 0; border-width: 0 0 var(--line-width, 1px); border-radius: 0; }
+  .pane-head[data-view='agent'] { border-bottom-width: 0; }
+  .pane-head__where { display: none; }
+  .pane-head:not([data-view='agent']) + * { margin-top: 0; }
+  .pane-head[data-view='agent'] + .agent-body > .agent-info { margin-inline: 0; border-width: var(--line-width, 1px) 0; border-radius: 0; }
+  .agent-screen { margin: 0; border: 0; border-radius: 0; }
+}
 .pane-views { display: inline-flex; min-width: 0; gap: 2px; padding: 2px; border-radius: var(--radius-s); background: var(--surface-0); border: var(--line-width, 1px) solid var(--border); }
 .pane-head__btn { display: inline-flex; flex: none; align-items: center; gap: var(--space-1); height: 1.5rem; padding: 0 var(--space-2); border-radius: var(--radius-xs);
   font-size: var(--text-caption); color: var(--text-muted); white-space: nowrap; transition: color 150ms, background-color 150ms; }
@@ -704,8 +732,13 @@
 .pane-head__btn[aria-pressed='true'] { background: var(--tint-accent); color: var(--accent); font-weight: 600; }
 .pane-head__btn--stop, .pane-head__btn--stop:hover { color: var(--danger); }
 .pane-head__btn--stop:hover { background: var(--tint-danger); }
+/* t-4420: below 20rem the state pill leaves the card (the pane's bar or tab beside it still marks the state), so the name and the buttons
+   keep their room. */
+@container pane-head (max-width: 20rem) { .pane-head__state { display: none; } }
 @container pane-head (max-width: 28rem) {
   .pane-head__word { max-width: 0; overflow: hidden; }
+  .pane-head__machine { display: none; }
+  .pane-head__machine + .pane-head__folder::before { content: none; }
   .pane-head__btn { gap: 0; padding: 0 var(--space-1); }
 }
 @container pane-bar (max-width: 13rem) { .pane-bar [data-pane-name] { @apply sr-only; } }

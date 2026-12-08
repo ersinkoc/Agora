@@ -3,7 +3,7 @@ import { assignMachineColours, knownMachineIds, machineColourVar, useMachineColo
 import { t } from '../i18n';
 import { agentKind, endedWithError, type AgentTileModel } from '../model';
 import { Icon, type IconName } from '../components/Icon';
-import { AgentAvatar, StatusMark } from '../components/kit';
+import { AgentAvatar, StatusMark, StatusPill } from '../components/kit';
 import { shownState, StateMark } from '../components/StateBadge';
 import { NoAskBadge } from '../components/NoAskBadge';
 import { FinishedMark } from '../components/FinishedMark';
@@ -251,21 +251,32 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   // views as named buttons, then Restart and Stop, with the same guards and the same confirm as ⋯'s rows (which stay). It is the pane's,
   // not the agent view's, so it stays while the pane shows the agent's files or changes, and Stop asks there too (the confirm is drawn
   // once, by whichever pane asks first). A narrow pane keeps the icons; the words stay their names (app.css `.pane-head`).
+  // t-4420 (R5-3, the round 4 close audit's gap 4): the card first names the agent, its avatar, its name, "machine · project" and its
+  // state, in every pane that shows one (its views, Restart and Stop only where the pane is bound to it), so the agent view's info row no
+  // longer says those.
   const paneHead = (p: Pane) => {
     const a = agentFor(p);
+    if (!a || panels.get(p.panel)?.binds !== 'agent') return null;
     const bound = bindOf(p);
-    const views = viewsOf(p);
-    if (!a || !bound || !views.length) return null;
-    const canRestart = !!(closeAgent && restart && restartPlan(a));
-    const canStop = !!closeAgent && !a.closed;
-    if (views.length < 2 && !canRestart && !canStop) return null;
+    const views = bound ? viewsOf(p) : []; // views only with a binding, so `bound` is set wherever a view button is drawn
+    const canRestart = !!(bound && closeAgent && restart && restartPlan(a));
+    const canStop = !!bound && !!closeAgent && !a.closed;
+    const shown = shownState(a);
     return (
       <div className="pane-head" data-pane-head="" data-view={p.panel}>
+        <span className="pane-head__who" data-pane-who="">
+          <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" />
+          <span className="pane-head__names">
+            <span className="pane-head__name"><bdi className="truncate" data-pane-who-name="">{visibleText(a.name)}</bdi><AgentNumber label={numbers.get(a.id)} fit /></span>
+            <span className="pane-head__where" data-pane-who-where="">{a.machine && <span className="pane-head__machine" data-pane-who-machine="">{visibleText(a.machine)}</span>}<span className="pane-head__folder" data-pane-who-folder="">{visibleText(a.project || a.workspace)}</span></span>
+          </span>
+          <span className="pane-head__state" data-pane-who-state=""><StatusPill state={shown.state} label={shown.short} failed={endedWithError(a)} /></span>
+        </span>
+        <span className="flex-1" />
         {views.length > 1 && <span role="group" aria-label={t('pane-views')} className="pane-views" data-pane-views="">
           {views.map((v) => <button key={v.panel} type="button" className="pane-head__btn" data-pane-view={v.panel} aria-pressed={p.panel === v.panel} title={v.label}
-            onClick={() => dispatch({ type: 'bind', pane: p.id, panel: v.panel, bind: { agent: bound } })}><Icon name={v.icon} className="size-3.5 flex-none" /><span className="pane-head__word">{v.label}</span></button>)}
+            onClick={() => dispatch({ type: 'bind', pane: p.id, panel: v.panel, bind: { agent: bound as string } })}><Icon name={v.icon} className="size-3.5 flex-none" /><span className="pane-head__word">{v.label}</span></button>)}
         </span>}
-        <span className="flex-1" />
         {canRestart && <button type="button" className="pane-head__btn" data-pane-restart="" title={t('agent-restart')} onClick={() => closeAsk.ask(a.id, 'pane', true)}>
           <Icon name="play" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-restart')}</span></button>}
         {canStop && <button type="button" className="pane-head__btn pane-head__btn--stop" data-pane-stop="" title={t('close-agent')} onClick={() => closeAsk.ask(a.id, 'pane')}>
@@ -544,7 +555,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const a = agentFor(p);
     const name = label(p);
     return (
-      <div key={p.id} id={`pane-${p.id}`} tabIndex={-1} style={bodyBox(f.rect)} className="flex min-h-0 min-w-0 flex-col bg-surface-0 outline-none"
+      <div key={p.id} id={`pane-${p.id}`} tabIndex={-1} style={bodyBox(f.rect)} className="pane-body flex min-h-0 min-w-0 flex-col bg-surface-0 outline-none"
         {...(f.tabs ? { role: 'tabpanel', 'aria-labelledby': `tab-${p.id}` } : { role: 'region', 'aria-label': t('layout-pane', { name }) })}
         data-pane={p.id} data-agent={a?.id} onPointerDownCapture={() => dispatch({ type: 'focus', pane: p.id })} onFocusCapture={() => dispatch({ type: 'focus', pane: p.id })}>
         {paneHead(p)}

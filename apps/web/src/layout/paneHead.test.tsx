@@ -47,11 +47,13 @@ const draw = () => {
 const count = (text: string) => { const shown = host.cloneNode(true) as HTMLElement; shown.querySelectorAll('.sr-only').forEach((e) => e.remove()); return (shown.textContent ?? '').split(text).length - 1; };
 
 describe('an agent pane\'s head (t-4239)', () => {
-  it('is one info line: the state first, then where it works, and each fact once', () => {
+  // t-4420 (R5-3): the state, the machine and the project moved up into the pane's head card; the info line keeps the rest.
+  it('is one info line under the head card, which says the state, and each fact once', () => {
     draw();
     const info = host.querySelector<HTMLElement>('[data-agent-info]');
     expect(info).not.toBeNull();
-    expect(info?.firstElementChild?.textContent?.trim()).toBe(t('state-idle'));
+    expect(info?.querySelector('[data-agent-state]')).toBeNull();
+    expect(host.querySelector('[data-pane-head] [data-pane-who-state]')?.textContent?.trim()).toBe(t('state-idle'));
     expect(count(t('changes-files', { count: 1 }))).toBe(1);
     expect(count(t('state-idle'))).toBe(1);
     expect(host.querySelector('[data-agent-address]')).toBeNull();

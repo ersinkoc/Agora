@@ -1,0 +1,1 @@
+- An agent pane's head card now names the agent, with its machine, folder and state, and the agent's terminal or conversation is framed under it; the info line keeps the branch, the chips and the changed files. (t-4420)

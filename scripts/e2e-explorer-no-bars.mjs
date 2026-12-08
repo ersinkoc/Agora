@@ -6,8 +6,8 @@
 //      file row with keyboard focus (:focus-visible, reached with the arrow keys). A tab keeps its 2 px top rule (an ordinary tab affordance).
 //   2. Who an agent is, in a narrow pane. With two panes about 220 px wide, the tab in front and the bar of a pane without tabs each show the
 //      agent's avatar whole and inside the bar, and either at least 48 px of the name or (below the threshold) no name at all, kept as
-//      the accessible name and the tooltip: never a sliver of letters. Split and maximize have folded into the ⋯ menu. The agent's header
-//      keeps the folder readable (the machine and the branch leave it).
+//      the accessible name and the tooltip: never a sliver of letters. Split and maximize have folded into the ⋯ menu. The pane's head
+//      card keeps the folder readable (the machine leaves it, and the branch leaves the info row under it; t-4420).
 //      The pane widths are swept across both thresholds, with the bolt in the tab in front and then in the lone pane.
 //   3. Keyboard selection still works: Enter on an Agents-list row puts it in front, the arrow keys move between tabs, and the file manager's
 //      arrows move the focus from row to row.
@@ -91,9 +91,14 @@ function identity() {
       folded: !bar.querySelector('[data-pane-views]'),
     });
   }
+  // t-4420: the machine and the folder are the head card's; the info row under it keeps the branch.
   const heads = [...document.querySelectorAll('.agent-body')].map((b) => {
-    const folder = b.querySelector('[data-crumb="machine"] ~ span.truncate, [data-crumb="machine"] + svg + span');
-    return { width: Math.round(b.getBoundingClientRect().width), crumbs: [...b.querySelectorAll('[data-crumb]')].filter((c) => getComputedStyle(c).display !== 'none').length, folder: Math.round(folder?.getBoundingClientRect().width ?? 0) };
+    const head = b.closest('[data-pane]')?.querySelector('[data-pane-head]');
+    const folder = head?.querySelector('[data-pane-who-folder]');
+    const shown = (c) => !!c && getComputedStyle(c).display !== 'none';
+    return { width: Math.round(b.getBoundingClientRect().width),
+      crumbs: [...b.querySelectorAll('[data-crumb]'), head?.querySelector('[data-pane-who-machine]')].filter(shown).length,
+      folder: shown(folder) ? Math.round(folder.getBoundingClientRect().width) : 0 };
   });
   // t-4359: a narrow pane's head card keeps its buttons whole (the words squeezed out of sight, still their names), never cut or over.
   const cards = [...document.querySelectorAll('[data-pane-head]')].map((h) => ({ width: Math.round(h.getBoundingClientRect().width),
