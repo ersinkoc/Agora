@@ -2094,6 +2094,7 @@ phone-search = Ara
 phone-start = Başlat
 phone-machines = Makineler
 phone-back = Listeye dön
+phone-back-more = Diğer sayfasına dön
 phone-offline = çevrim dışı
 phone-no-agents = Bu makinede ajan yok.
 phone-needs = Sizi bekleyenler · { $count }

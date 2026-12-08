@@ -263,22 +263,12 @@ describe('the phone bar for what needs you', () => {
 });
 
 // A phone has no side panel, so More in its bottom bar reaches Team chat and Usage (the board has its own place in the bar, t-4269), each a
-// screen of its own with Back.
+// screen of its own with Back. More is a page (t-4421, phoneMore.test.tsx).
 describe('the board, Team chat and Usage on a phone', () => {
   it('are reached from the bottom bar: Board itself, the others from More', () => {
     home([]);
     expect(host.querySelector('nav a[data-phone-tab="board"]')?.getAttribute('href')).toBe('#/board');
-    const more = [...host.querySelectorAll('nav button')].find((b) => b.textContent === 'More') as HTMLButtonElement;
-    expect(more.getAttribute('aria-haspopup')).toBe('menu');
-    act(() => { more.click(); });
-    const items = () => [...document.querySelectorAll('[role=menu] [role=menuitem]')] as HTMLElement[];
-    act(() => { items().find((x) => x.textContent === 'Team chat')!.click(); });
-    expect(window.location.hash).toBe('#/messages');
-    // The 3D Office (option (b)): a screen of its own.
-    act(() => { more.click(); });
-    act(() => { items().find((x) => x.textContent === '3D Office')!.click(); });
-    expect(window.location.hash).toBe('#/office');
-    window.location.hash = '';
+    expect(host.querySelector('nav a[data-phone-tab="more"]')?.getAttribute('href')).toBe('#/more');
   });
 
   it('draw what the side panel draws, under a title and Back', () => {
@@ -286,7 +276,7 @@ describe('the board, Team chat and Usage on a phone', () => {
     act(() => root.render(<PhoneDetails tab="messages" agents={[agent]} boards={[]} messages={[]} onOpen={() => undefined} onBack={onBack} />));
     expect(host.querySelector('h1')?.textContent).toBe('Team chat');
     expect(host.textContent).toContain('No messages yet');
-    act(() => { (host.querySelector('button[aria-label="Back to the list"]') as HTMLButtonElement).click(); });
+    act(() => { (host.querySelector('button[aria-label="Back to More"]') as HTMLButtonElement).click(); });
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 });

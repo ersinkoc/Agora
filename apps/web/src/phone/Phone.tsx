@@ -40,11 +40,13 @@ import { editDiff } from '../net/editDiff';
 import { AgentAvatar, Button, Callout, Pill, StatusPill, Tag } from '../components/kit';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import { requestShown, useAnswerGuard, type AnswerGuard } from '../components/useAnswerGuard';
-import { PHONE_AGENTS, PHONE_DETAILS, PHONE_NEEDS, PHONE_OFFICE, PHONE_QUERY, agentHash, byMachine, dockOf, needsYou, type Dock, type NeedsItem, type PhoneDetailsTab } from './nav';
+import { PHONE_AGENTS, PHONE_DETAILS, PHONE_MORE, PHONE_NEEDS, PHONE_OFFICE, PHONE_QUERY, agentHash, byMachine, dockOf, needsYou, type Dock, type NeedsItem, type PhoneDetailsTab } from './nav';
 import type { OfficeState } from '../office/Office';
 import type { PanelSources } from '../layout/panels';
 import { Details } from '../components/Inspector';
-import { Menu, type MenuItem } from '../layout/Menu';
+import { teamUnread } from '../components/UnreadChip';
+import { changedFolders } from '../net/paneTools';
+import { usePlanFact } from '../shell/places/usage';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { BoardModel, MessageModel } from '../net/view';
 import { heldFiles } from '../net/fileview';
@@ -365,19 +367,9 @@ export interface PhoneCommon {
 const machineName = (machines: readonly MachineModel[], id: string) => machines.find((m) => m.id === id)?.name || id;
 
 // t-4269 (UI round 3, R3-8; notes-199.md, the gap audit's item 3): the phone's bottom bar is the frame's: Home, Needs you with its
-// count, Agents, Board and More. More holds Search, Start, Machines (with how many are online), Settings, the deep subjects the side
-// panel holds on a larger screen, then Lock. The screen shown is marked (aria-current).
-export type PhoneTab = 'home' | 'needs' | 'agents' | 'board';
-export function PhoneBar({ current, needs, machines, onCommand, onStart, onLock, onPreview }: {
-  current?: PhoneTab;
-  needs: number;
-  machines: readonly MachineModel[];
-  onCommand?: () => void;
-  onStart?: () => void;
-  onLock?: () => void;
-  onPreview?: () => void;
-}) {
-  const online = machines.filter((m) => m.online).length;
+// count, Agents, Board and More. More is a page of its own (t-4421, PhoneMore). The screen shown is marked (aria-current).
+export type PhoneTab = 'home' | 'needs' | 'agents' | 'board' | 'more';
+export function PhoneBar({ current, needs }: { current?: PhoneTab; needs: number }) {
   const tab = (id: PhoneTab, href: string, icon: IconName, label: string, count?: number) => (
     <a key={id} className="phone__nav" href={href} data-phone-tab={id} aria-current={current === id ? 'page' : undefined}
       aria-label={count ? t('phone-needs', { count }) : undefined}>
@@ -390,24 +382,57 @@ export function PhoneBar({ current, needs, machines, onCommand, onStart, onLock,
     {tab('needs', PHONE_NEEDS, 'bell', t('attention-title'), needs)}
     {tab('agents', PHONE_AGENTS, 'agents', t('console-agents'))}
     {tab('board', PHONE_DETAILS.board, 'board', t('shell-place-board'))}
-    <Menu label={t('layout-more')} items={() => [
-      { label: t('phone-search'), lead: <Icon name="search" className="size-4 text-muted" />, run: onCommand, disabled: !onCommand },
-      { label: t('phone-start'), lead: <Icon name="plus" className="size-4 text-muted" />, run: onStart, disabled: !onStart },
-      { label: t('phone-machines'), hint: machines.length ? t('fleet-machines', { online, total: machines.length }) : undefined, lead: <Icon name="machine" className="size-4 text-muted" />, run: () => { window.location.hash = '#/machines'; } },
-      { label: t('device-link'), lead: <Icon name="settings" className="size-4 text-muted" />, run: () => { window.location.hash = '#/device'; } },
-      ...moreItems().filter((x) => x.label !== t(DETAILS_LABEL.board)),
-      ...(onPreview ? [{ label: t('preview-panel'), lead: <Icon name="monitor" className="size-4 text-muted" />, run: onPreview }] : []),
-      { label: t('office-view'), lead: <Icon name="map" className="size-4 text-muted" />, run: () => { window.location.hash = PHONE_OFFICE; } },
-      ...(onLock ? [{ label: t('lock-now'), lead: <Icon name="lock" className="size-4 text-muted" />, run: onLock, divider: true }] : []),
-    ]} className="phone__nav" align="end"><Icon name="more" className="size-5" /><span className="truncate">{t('layout-more')}</span></Menu>
+    {tab('more', PHONE_MORE, 'more', t('layout-more'))}
   </>;
+}
+
+// t-4421 (UI round 5, R5-4; the round 4 close audit's gap 5, frame `phoneMore`): More is a page, not a sheet over the bar. It lists the
+// places that do not fit the bar in the icon bar's order, each with its live fact while there is one to say: Team chat (how many
+// unread, counted as the badge counts), Changes (the files of every folder with changes, a shared folder once), Usage (the fullest
+// plan), Machines (how many online); then the 3D Office and Settings. Start and Preview follow where this window offers them, and Lock
+// is last. Search is not here: the top bar has it (t-4361).
+function PhoneMore({ agents, machines, onStart, onLock, onPreview }: {
+  agents: readonly AgentTileModel[];
+  machines: readonly MachineModel[];
+  onStart?: () => void;
+  onLock?: () => void;
+  onPreview?: () => void;
+}) {
+  const unread = teamUnread(agents);
+  const files = changedFolders(agents).reduce((n, a) => n + (a.filesChanged ?? 0), 0);
+  const plan = usePlanFact({ fleet: agents, machines });
+  const online = machines.filter((m) => m.online).length;
+  const row = (icon: IconName, label: string, fact: string | undefined, to: string | (() => void)) => {
+    const body = <>
+      <Icon name={icon} className="size-5 flex-none text-muted" />
+      <span className="min-w-0 flex-1"><b className="block truncate font-medium text-ink">{label}</b>{fact && <span className="block truncate text-caption text-muted" data-more-fact>{fact}</span>}</span>
+      <Icon name="chevron" className="size-4 flex-none text-muted rtl:rotate-180" />
+    </>;
+    return <li key={label}>{typeof to === 'string'
+      ? <a className="phone-row" href={to} data-more-row>{body}</a>
+      : <button type="button" className="phone-row" onClick={to} data-more-row>{body}</button>}</li>;
+  };
+  return <section className="phone-section" aria-label={t('layout-more')}>
+    <ul className="phone-list" data-phone-more>
+      {row('chat', t('ide-tab-messages'), unread > 0 ? t('agent-unread', { count: unread }) : undefined, PHONE_DETAILS.messages)}
+      {row('diff', t('ide-tab-changes'), files > 0 ? t('changes-files', { count: files }) : undefined, PHONE_DETAILS.changes)}
+      {row('gauge', t('ide-tab-usage'), plan, PHONE_DETAILS.usage)}
+      {row('machine', t('phone-machines'), machines.length ? t('fleet-machines', { online, total: machines.length }) : undefined, '#/machines')}
+      {row('map', t('office-view'), undefined, PHONE_OFFICE)}
+      {row('settings', t('device-link'), undefined, '#/device')}
+      {onStart && row('plus', t('phone-start'), undefined, onStart)}
+      {onPreview && row('monitor', t('preview-panel'), undefined, onPreview)}
+      {onLock && row('lock', t('lock-now'), undefined, onLock)}
+    </ul>
+  </section>;
 }
 
 // The list screens (t-4269): Home is the first request once, as a card with its wide Allow, then "N more in Needs you" and every machine
 // with its agents, and a low disk as one quiet line under them; Needs you lists every request as a card; Agents lists the machines and
 // their agents. No list repeats a request in a bar at the bottom (that bar stays on an agent's own screen). Tapping an agent opens it.
 export function PhoneHome({ view = 'home', agents, machines, approvals, onResolve, untrusted, notice, boards, link, onRetry, onOpen, onStart, onCommand, onLock, onPreview, start, pairing, guest, watching }: PhoneCommon & {
-  view?: 'home' | 'needs' | 'agents';
+  // t-4421: More is a list screen too, with the bar and no requests.
+  view?: 'home' | 'needs' | 'agents' | 'more';
   agents: readonly AgentTileModel[];
   link: 'connecting' | 'live' | 'offline';
   onRetry?: () => void;
@@ -438,8 +463,8 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
   const disks = useMemo(() => diskAlerts(machines), [machines]);
   const stale = link !== 'live';
   const whereOf = (x: ApprovalModel, agent?: AgentTileModel) => agent?.machine || x.machineName || machineName(machines, x.node);
-  // What this screen lists of what needs you: Home the first item only, Needs you all of it, Agents none.
-  const listed = view === 'agents' ? [] : view === 'home' ? needs.slice(0, 1) : needs;
+  // What this screen lists of what needs you: Home the first item only, Needs you all of it, Agents and More none.
+  const listed = view === 'agents' || view === 'more' ? [] : view === 'home' ? needs.slice(0, 1) : needs;
   // t-4419: the requests unfolded by Review on this screen; any other request with something to read is short (a start or a switch has
   // its own card, read whole).
   const [reading, setReading] = useState<ReadonlySet<string>>(() => new Set());
@@ -447,12 +472,13 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
   const asks = listed.flatMap((n): PhoneAsk[] => (n.kind === 'approval' ? [{ approval: n.approval, agent: n.agent, machine: whereOf(n.approval, n.agent), docked: false, short: shortAsk(n.approval) }] : []));
   const byId = new Map(asks.map((a) => [a.approval.id, a]));
   const distrusted = [...new Set(asks.filter((a) => untrusted?.(a.approval.node)).map((a) => a.machine))];
-  const pairsHere = view !== 'agents' && pairing && pairs > 0;
+  const asksHere = view === 'home' || view === 'needs';
+  const pairsHere = asksHere && pairing && pairs > 0;
   // Everything above the cards that can move them: the notice, the link row, requests to join, the trust callout, and the items listed
   // among the cards (on Home the one shown: a swap restarts the dwell).
   const guard = useAskGuard(asks, stale, [view, notice ?? '', link, pairsHere ? pairs : 0, pairing?.recent.length ?? 0, !!pairing?.window?.open, !!(pairing?.window?.open && pairing?.loopbackOnly === true), empty, distrusted,
     listed.map((n) => (n.kind === 'agent' ? n.agent.id : n.approval.id)), publicNames.join('\n')]);
-  const title = t(view === 'needs' ? 'attention-title' : view === 'agents' ? 'console-agents' : 'home-title');
+  const title = t(view === 'needs' ? 'attention-title' : view === 'agents' ? 'console-agents' : view === 'more' ? 'layout-more' : 'home-title');
   const rest = needs.length - listed.length;
   return (
     <PhoneShell label={title}
@@ -463,7 +489,7 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
         {onCommand && <button type="button" className="phone-iconbtn" onClick={onCommand} aria-label={t('phone-search')} title={t('phone-search')}><Icon name="search" className="size-5" /></button>}
         <ThemePicker />
       </>}
-      bottom={<PhoneBar current={view} needs={needs.length + pairs} machines={machines} onCommand={onCommand} onStart={onStart} onLock={onLock} onPreview={onPreview} />}>
+      bottom={<PhoneBar current={view} needs={needs.length + pairs} />}>
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
       {/* The state of the link has a row of its own (in the title bar it pushed the buttons off a 390 px screen): one notice, what it means and Retry. */}
       {link !== 'live' && <div role="status" className="phone-link"><span className="min-w-0 flex-1">{t(link === 'offline' ? (empty ? 'link-offline' : 'fleet-offline-stale') : 'link-connecting')}</span>{link === 'offline' && onRetry && <Button size="sm" onClick={onRetry}>{t('link-retry')}</Button>}</div>}
@@ -471,9 +497,9 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
         <h2 className="phone-section__title">{t('pair-section', { count: pairs })}</h2>
         <div className="grid gap-2"><PairCards ui={pairing} /></div>
       </section>}
-      {empty && view !== 'needs' && <FleetEmpty kind={empty} machines={machines} onStart={onStart ? () => onStart() : undefined} onRetry={onRetry} pairing={pairing && (empty === 'empty' || empty === 'first-run') && link === 'live' ? pairing : undefined} guest={guest} watching={watching} />}
-      {pairing && view !== 'agents' && <div className="px-3"><PairRecentList recent={pairing.recent} /></div>}
-      {pairing?.window?.open && !empty && view !== 'agents' && <div className="px-3"><PairWindowControl ui={pairing} /></div>}
+      {empty && (view === 'home' || view === 'agents') && <FleetEmpty kind={empty} machines={machines} onStart={onStart ? () => onStart() : undefined} onRetry={onRetry} pairing={pairing && (empty === 'empty' || empty === 'first-run') && link === 'live' ? pairing : undefined} guest={guest} watching={watching} />}
+      {pairing && asksHere && <div className="px-3"><PairRecentList recent={pairing.recent} /></div>}
+      {pairing?.window?.open && !empty && asksHere && <div className="px-3"><PairWindowControl ui={pairing} /></div>}
       {listed.length > 0 && <section className="phone-section" aria-label={t('attention-title')}>
         {/* t-4419: on its own screen the top bar already says Needs you (and the bottom bar the count). */}
         {view === 'home' && <h2 className="phone-section__title">{t('attention-title')}<Pill tone="needs"><span className="sr-only">· </span>{needs.length}</Pill></h2>}
@@ -492,6 +518,7 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
       {/* t-4361: Agents is the window's agent list (its filter, the four groupings and its short rows); Home keeps the machines. */}
       {view === 'agents' && !empty && <div className="phone-agents"><Explorer embedded by={by} onBy={saveGroupBy} spread={spread} fleet={fleet} machines={machines} open={[]}
         projects={[]} project="" onProject={() => {}} onToggle={onOpen} onCollapse={() => {}} onDismiss={(ids) => dismiss(ids)} watching={watching} doingOf={doing} /></div>}
+      {view === 'more' && <PhoneMore agents={fleet} machines={machines} onStart={onStart} onLock={onLock} onPreview={onPreview} />}
       {view === 'home' && groups.length === 0 && !empty && <p className="muted m-0 p-4">{t('ide-welcome-none')}</p>}
       {view === 'home' && groups.map((g) => (
         <section key={g.id} className="phone-section" aria-label={visible(g.name)}>
@@ -601,12 +628,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   );
 }
 
-// The side panel's deep subjects, reached from Tools in the bottom bar: the board, Team chat and Usage.
-const DETAILS_LABEL: Record<PhoneDetailsTab, string> = { board: 'board-title', messages: 'ide-tab-messages', usage: 'ide-tab-usage' };
-const DETAILS_ICON: Record<PhoneDetailsTab, IconName> = { board: 'folder', messages: 'chat', usage: 'gauge' };
-const moreItems = (): MenuItem[] => (Object.keys(PHONE_DETAILS) as PhoneDetailsTab[]).map((tab) => ({
-  label: t(DETAILS_LABEL[tab]), lead: <Icon name={DETAILS_ICON[tab]} className="size-4 text-muted" />, run: () => { window.location.hash = PHONE_DETAILS[tab]; },
-}));
+// The side panel's deep subjects as screens: the board from the bottom bar; Team chat, Changes and Usage from More.
+const DETAILS_LABEL: Record<PhoneDetailsTab, string> = { board: 'board-title', messages: 'ide-tab-messages', changes: 'ide-tab-changes', usage: 'ide-tab-usage' };
 
 // One of them on a phone: a screen with Back, as the theme editor. It draws what the side panel draws for that subject.
 export function PhoneDetails({ tab, agents, machines, boards, messages, onOpen, onBack, conversationAvailable, bottom }: {
@@ -637,12 +660,12 @@ export function PhoneDetails({ tab, agents, machines, boards, messages, onOpen, 
   return (
     <PhoneShell label={title} bottom={bottom}
       top={<>
-        {!place && <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back')} title={t('phone-back')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>}
+        {!place && <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back-more')} title={t('phone-back-more')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>}
         <h1 className="phone-title">{title}</h1>
       </>}>
       <BoardTaskNavigation.Provider value={taskNavigation}>
       {tab === 'board' && boards.length > 0 ? <PhoneBoard boards={boards} />
-        : <div className="phone-details"><Details tab={tab} fleet={agents} machines={machines} attention={[]} approvals={[]} changed={[]} boards={boards} messages={messages} onOpen={onOpen} /></div>}
+        : <div className="phone-details"><Details tab={tab} fleet={agents} machines={machines} attention={[]} approvals={[]} changed={tab === 'changes' ? changedFolders(agents) : []} boards={boards} messages={messages} onOpen={onOpen} /></div>}
       </BoardTaskNavigation.Provider>
     </PhoneShell>
   );
@@ -677,7 +700,7 @@ export function PhoneOffice({ state, onBack, loadHistory }: { state: OfficeState
   return (
     <PhoneShell label={title}
       top={<>
-        <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back')} title={t('phone-back')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
+        <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back-more')} title={t('phone-back-more')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
         <h1 className="phone-title">{title}</h1>
       </>}>
       <div className="phone-office">

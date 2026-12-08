@@ -110,7 +110,7 @@ import { usableId } from './components/launchChoice';
 import { launchSettingsField } from './components/launchSettingsModel';
 import { rememberStarted } from './components/launchMemory';
 import { PhoneAgent, PhoneBar, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview, PhoneTheme, usePhone } from './phone/Phone';
-import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, needsYou, phoneScreen } from './phone/nav';
+import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, backOf, needsYou, phoneScreen } from './phone/nav';
 import { AttentionLayer } from './components/AttentionLayer';
 import { useShellOn } from './shell/nav';
 import { AgentAlerts } from './components/AgentAlerts';
@@ -1412,12 +1412,10 @@ export function App() {
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
       {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : settingsDemo ? <SettingsDemo section={hash.split('/')[3] || undefined} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoMachines} agents={agents} onBack={() => go('#/')} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} revokeHeld={hub && changes ? revokeHeld : undefined}
         pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : settingsPage ? <DevicePage section={settingsSectionOf(hash)} {...deviceProps} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
-        : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demoMessages} onOpen={open} onBack={() => go('#/')}
-          // t-4269: the board is a place of the phone's bottom bar; Start from its More opens the Start window, which Home draws.
-          bottom={phoneDetails === 'board' ? <PhoneBar current="board" needs={needsYou(approvalsNow, agents).length + (pairing.ui?.cards.length ?? 0)} machines={live ? machines(live) : hub ? [] : demoMachines}
-            onCommand={() => setPalette(true)} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined}
-            onStart={hub && api && live && changes ? () => { go('#/'); openStart(); } : (!hub && import.meta.env.DEV ? () => { go('#/'); openStart(); } : undefined)} /> : undefined} />
-        : phoneOffice ? <PhoneOffice onBack={() => go('#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
+        : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demoMessages} onOpen={open} onBack={() => go(backOf(screenNow) ?? '#/')}
+          // t-4269: the board is a place of the phone's bottom bar; More is a page of its own (t-4421).
+          bottom={phoneDetails === 'board' ? <PhoneBar current="board" needs={needsYou(approvalsNow, agents).length + (pairing.ui?.cards.length ?? 0)} /> : undefined} />
+        : phoneOffice ? <PhoneOffice onBack={() => go(backOf(screenNow) ?? '#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
           fleet: agents, machines: live ? machines(live) : hub ? [] : demoMachines, approvals: approvalsNow, boards: boardList,
           messages: live ? recentMessages(live) : hub ? [] : demoMessages, link: hub ? link : 'live', locations, notice: notice ? t(notice) : undefined,
         }} />
@@ -1428,7 +1426,7 @@ export function App() {
         : current !== undefined
         ? <Focus agent={selectedAgent} approvals={live ? approvalList(live) : hub ? [] : demoApprovals} onResolve={answerRequest} notice={notice ? t(notice) : undefined} stale={hub ? link !== 'live' : false} chatSource={selectedAgent?.terminal === false ? chatOf(selectedAgent) : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal} onBack={() => go('#/')} />
         : phone
-        ? <PhoneHome view={screenNow.kind === 'needs' || screenNow.kind === 'agents' ? screenNow.kind : 'home'} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} approvals={approvalsNow} boards={boardList} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
+        ? <PhoneHome view={screenNow.kind === 'needs' || screenNow.kind === 'agents' || screenNow.kind === 'more' ? screenNow.kind : 'home'} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} approvals={approvalsNow} boards={boardList} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
           link={hub ? link : 'live'} onRetry={api ? api.retry : undefined} onOpen={open} onCommand={() => setPalette(true)} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
           onStart={hub && api && live && changes ? () => openStart() : (!hub && import.meta.env.DEV ? () => openStart() : undefined)} />
         : <Console shell={shellOn} agents={agents} machines={live ? machines(live) : hub || !shellOn ? [] : demoMachines} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}

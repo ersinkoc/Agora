@@ -42,7 +42,7 @@ function useGroupWords(): readonly GroupWord[] {
   return words;
 }
 
-function usePlans(state: PlaceProps['state']) {
+function usePlans(state: Pick<PlaceProps['state'], 'fleet' | 'machines'>) {
   const { obs, machines: names, now } = useQuota();
   const words = useGroupWords();
   const plans = useMemo(() => plansOf(quotaView(obs, state.fleet, names, now), words, state.fleet, state.machines), [obs, names, now, words, state.fleet, state.machines]);
@@ -63,6 +63,19 @@ export function statusPlan(plans: readonly Plan[]): { plan: Plan; bar?: QuotaBar
   if (!plan) return undefined;
   const bar = plan.windows.find((w) => w.state === 'fresh' && w.percent === plan.tightest);
   return { plan, ...(bar ? { bar } : {}), more: warn.length - 1 };
+}
+
+/** The phone's More (t-4421, the frame `phoneMore`): the fullest plan at any percentage, leaving out one whose machines are all offline
+ *  (as the status bar does); undefined while no plan has a fresh reading. */
+export function fullestPlan(plans: readonly Plan[]): Plan | undefined {
+  return plans.filter((p) => p.tightest !== undefined && !planOffline(p)).sort((a, b) => (b.tightest ?? 0) - (a.tightest ?? 0))[0];
+}
+
+/** That plan as More's fact: named as the status bar names it, with its percentage. */
+export function usePlanFact(state: Pick<PlaceProps['state'], 'fleet' | 'machines'>): string | undefined {
+  const { plans } = usePlans(state);
+  const plan = fullestPlan(plans);
+  return plan ? t('shell-status-plan-bare', { name: visible(planName(plan)), percent: plan.tightest ?? 0 }) : undefined;
 }
 
 function UsageStatus({ state, nav }: PlaceProps) {

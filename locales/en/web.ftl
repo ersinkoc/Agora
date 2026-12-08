@@ -2156,6 +2156,7 @@ phone-search = Search
 phone-start = Start
 phone-machines = Machines
 phone-back = Back to the list
+phone-back-more = Back to More
 phone-offline = offline
 phone-no-agents = No agents on this machine.
 phone-needs = Needs you · { $count }

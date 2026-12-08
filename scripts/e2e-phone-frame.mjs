@@ -6,7 +6,9 @@
 //   2. Home starts with the first request once, as its card with its first answer (Allow, or Review on a card with something to read,
 //      which starts short: t-4419), on the first screen and above the bars at the bottom; there is no bar repeating it and there are no
 //      stat tiles. A low disk is one line under the agents, its machine link 44 px.
-//   3. Needs you lists every request as a card; Agents lists the agents and no request; More opens with Search first and Lock last.
+//   3. Needs you lists every request as a card; Agents lists the agents and no request; More (t-4421) is a page of the frame's places in
+//      the icon bar's order (Team chat, Changes, Usage, Machines, 3D Office, Settings), each row a finger tall and none cut, with no
+//      Search; Team chat opens from it and its Back returns to More.
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-phone-frame.mjs
@@ -56,7 +58,7 @@ try {
             const el = c.matches('a, button') ? c : c.querySelector('a, button');
             const r = el.getBoundingClientRect();
             const label = el.querySelector('.truncate');
-            return { tab: c.getAttribute('data-phone-tab') ?? 'more', w: r.width, h: r.height, inside: r.left >= box.left - 0.5 && r.right <= box.right + 0.5, cut: !!label && label.scrollWidth > label.clientWidth + 1, text: label?.textContent };
+            return { tab: c.getAttribute('data-phone-tab'), w: r.width, h: r.height, inside: r.left >= box.left - 0.5 && r.right <= box.right + 0.5, cut: !!label && label.scrollWidth > label.clientWidth + 1, text: label?.textContent };
           });
           return { cells, wide: nav.scrollWidth > nav.clientWidth + 1, right: box.right, screen: document.documentElement.clientWidth };
         });
@@ -79,14 +81,25 @@ try {
         if (home.disk) check(home.disk.w >= 43.5 && home.disk.h >= 43.5, `${tag}: the disk line's machine link takes a finger (${Math.round(home.disk.w)}×${Math.round(home.disk.h)})`);
         if (w === 390 && lang === 'en' && !choice) {
           if (shots) await page.screenshot({ path: join(shots, `phone-frame-home-${scheme}.png`) });
-          await page.locator('.phone__bottom button[aria-haspopup="menu"]').click();
-          await page.waitForTimeout(300);
-          const items = await page.$$eval('[role=menu] [role=menuitem]', (els) => els.map((e) => e.textContent));
-          check(items[0] === 'Search' && items.at(-1) === 'Lock' || items[0] === 'Search' && !items.includes('Lock'), `${tag}: More opens with Search first (${items.join(' | ')})`);
-          if (shots) await page.screenshot({ path: join(shots, `phone-frame-more-${scheme}.png`) });
-          await page.keyboard.press('Escape');
           // The other places are reached through the bar, as a person does.
           const go = async (tab) => { await page.locator(`.phone__bottom [data-phone-tab="${tab}"]`).click(); await page.waitForTimeout(500); return page; };
+          const more = await go('more');
+          const m = await more.evaluate(() => {
+            const rows = [...document.querySelectorAll('[data-phone-more] [data-more-row]')];
+            return { names: rows.map((r) => r.querySelector('b')?.textContent), facts: rows.map((r) => r.querySelector('[data-more-fact]')?.textContent ?? ''),
+              short: rows.filter((r) => r.getBoundingClientRect().height < 43.5).length, cut: rows.flatMap((r) => [...r.querySelectorAll('b, [data-more-fact]')]).filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => x.textContent),
+              search: (document.querySelector('[data-phone-more]')?.textContent ?? '').includes('Search'), current: document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab') };
+          });
+          check(m.names.slice(0, 6).join(',') === 'Team chat,Changes,Usage,Machines,3D Office,Settings' && !m.search && m.current === 'more', `${tag}: More is a page of the frame's places, marked in the bar (${m.names.join(' | ')})`);
+          check(!!m.facts[0] && !!m.facts[1] && !!m.facts[3], `${tag}: Team chat, Changes and Machines say their live facts (${m.facts.join(' | ')})`);
+          check(m.short === 0 && m.cut.length === 0, `${tag}: every row takes a finger and none is cut${m.cut.length ? ` (${m.cut.join(', ')})` : ''}`);
+          if (shots) await more.screenshot({ path: join(shots, `phone-frame-more-${scheme}.png`) });
+          await more.locator('[data-phone-more] [data-more-row]').first().click();
+          await more.waitForTimeout(400);
+          const chat = await more.evaluate(() => location.hash);
+          await more.locator('.phone__top button.phone-iconbtn').first().click();
+          await more.waitForTimeout(400);
+          check(chat === '#/messages' && await more.evaluate(() => location.hash) === '#/more', `${tag}: Team chat opens from More and its Back returns to More (${chat})`);
           const needs = await go('needs');
           const n = await needs.evaluate(() => ({ cards: document.querySelectorAll('[id^="phone-ask-"]').length, current: document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab'), dock: !!document.querySelector('.phone-dock') }));
           check(n.cards >= 1 && n.current === 'needs' && !n.dock, `${tag}: Needs you lists its requests as cards (${n.cards}), marked in the bar`);

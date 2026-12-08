@@ -9,11 +9,12 @@ export const PHONE_QUERY = '(max-width: 699px), (max-height: 500px) and (pointer
 
 // The phone's screens: the list (what needs you, then the machines and their agents) and one agent. Anything else in the address is
 // a page the window already has (machines, this device, audit, the gallery).
-export type PhoneScreen = { kind: 'home' } | { kind: 'needs' } | { kind: 'agents' } | { kind: 'agent'; id: string } | { kind: 'approval'; id: string } | { kind: 'theme' } | { kind: 'preview' } | { kind: 'office' } | { kind: 'details'; tab: PhoneDetailsTab } | { kind: 'page' };
+export type PhoneScreen = { kind: 'home' } | { kind: 'needs' } | { kind: 'agents' } | { kind: 'agent'; id: string } | { kind: 'approval'; id: string } | { kind: 'theme' } | { kind: 'preview' } | { kind: 'office' } | { kind: 'more' } | { kind: 'details'; tab: PhoneDetailsTab } | { kind: 'page' };
 
-// The side panel's deep subjects (the board, Team chat, Usage) as screens of their own: a phone has no side panel (visual pass 2026-11).
-export type PhoneDetailsTab = 'board' | 'messages' | 'usage';
-export const PHONE_DETAILS: Readonly<Record<PhoneDetailsTab, string>> = { board: '#/board', messages: '#/messages', usage: '#/usage' };
+// The side panel's deep subjects (the board, Team chat, Changes, Usage) as screens of their own: a phone has no side panel (visual pass
+// 2026-11; Changes from t-4421, More's second row).
+export type PhoneDetailsTab = 'board' | 'messages' | 'changes' | 'usage';
+export const PHONE_DETAILS: Readonly<Record<PhoneDetailsTab, string>> = { board: '#/board', messages: '#/messages', changes: '#/changes', usage: '#/usage' };
 export const PHONE_PREVIEW = '#/preview';
 // t-4269 (the frame's bottom bar): Needs you and Agents, screens of their own beside Home and the board.
 export const PHONE_NEEDS = '#/needs';
@@ -21,6 +22,8 @@ export const PHONE_AGENTS = '#/agents';
 // The 3D Office as a screen of its own (the maintainer's option (b), 2026-12-06): it shows where agents work and who needs you, and its
 // Answer opens the agent's own screen, whose cards and bar answer. It is no second place to answer.
 export const PHONE_OFFICE = '#/office';
+// t-4421 (the frame `phoneMore`): More is a page of its own, the last tab of the bottom bar.
+export const PHONE_MORE = '#/more';
 
 function decode(s: string): string | undefined {
   try { return decodeURIComponent(s); } catch { return undefined; }
@@ -37,15 +40,18 @@ export function phoneScreen(hash: string): PhoneScreen {
   if (hash === PHONE_NEEDS) return { kind: 'needs' };
   if (hash === PHONE_AGENTS) return { kind: 'agents' };
   if (hash === PHONE_OFFICE) return { kind: 'office' };
+  if (hash === PHONE_MORE) return { kind: 'more' };
   const details = (Object.keys(PHONE_DETAILS) as PhoneDetailsTab[]).find((tab) => PHONE_DETAILS[tab] === hash);
   if (details) return { kind: 'details', tab: details };
   if (/^#\/(machines|device|audit|gallery|demo)$/.test(hash)) return { kind: 'page' };
   return { kind: 'home' };
 }
 
-// Where Back goes: an agent, the theme editor, the board, Team chat, Usage and every page go back to the list.
+// Where Back goes: a place opened from More (Team chat, Changes, Usage, the 3D Office) back to More (t-4421); an agent, the theme
+// editor, the board, More itself and every page back to the list.
 export function backOf(screen: PhoneScreen): string | undefined {
-  return screen.kind === 'home' ? undefined : '#/';
+  if (screen.kind === 'home') return undefined;
+  return screen.kind === 'office' || (screen.kind === 'details' && screen.tab !== 'board') ? PHONE_MORE : '#/';
 }
 
 export const agentHash = (id: string) => `#/agent/${encodeURIComponent(id)}`;

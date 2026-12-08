@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // t-4269 (UI round 3, R3-8; the t-4232 gap audit item 3, notes-199.md): the phone as the frame draws it. The bottom bar is Home, Needs
-// you (with its count), Agents, Board and More (Search, Start, Machines, Settings and the deep subjects, then Lock). Home starts with the
+// you (with its count), Agents, Board and More (a page of its own since t-4421). Home starts with the
 // first request once, as a card with its wide Allow, then "N more in Needs you" and the agents, with a low disk as one quiet line under
 // them; no stat tiles and no second copy of the request in a bar at the bottom. Needs you lists every request as a card; Agents lists
 // the machines and their agents. The bar at the bottom for a request stays on an agent's own screen.
@@ -53,9 +53,9 @@ describe("the phone's bottom bar", () => {
   it('is Home, Needs you with its count, Agents, Board and More, the screen shown marked', () => {
     draw('agents');
     const items = [...bar().children] as HTMLElement[];
-    // More is the window's menu button (its own wrapper), the last of the five.
-    expect(items.map((el) => el.getAttribute('data-phone-tab') ?? (el.querySelector('button[aria-haspopup="menu"]') ? 'more' : null))).toEqual(['home', 'needs', 'agents', 'board', 'more']);
-    expect(items.slice(0, 4).map((el) => el.getAttribute('href'))).toEqual(['#/', '#/needs', '#/agents', '#/board']);
+    // More is a page of its own (t-4421, phoneMore.test.tsx), the last of the five.
+    expect(items.map((el) => el.getAttribute('data-phone-tab'))).toEqual(['home', 'needs', 'agents', 'board', 'more']);
+    expect(items.map((el) => el.getAttribute('href'))).toEqual(['#/', '#/needs', '#/agents', '#/board', '#/more']);
     expect(items[1]?.textContent).toContain('3');
     expect(items[1]?.getAttribute('aria-label')).toBe('Needs you · 3');
     expect(items[2]?.getAttribute('aria-current')).toBe('page');
@@ -63,15 +63,6 @@ describe("the phone's bottom bar", () => {
     // Search, Start, Machines and Settings are inside More, no longer in the bar.
     expect(bar().textContent).not.toContain('Search');
     expect(bar().textContent).not.toContain('Machines');
-  });
-
-  it("holds Search, Start, Machines (with how many are online), Settings, the deep subjects and Lock in More", () => {
-    draw('home');
-    const more = bar().querySelector('button[aria-haspopup="menu"]') as HTMLButtonElement;
-    expect(more.textContent).toBe('More');
-    act(() => { more.click(); });
-    const items = [...document.querySelectorAll('[role=menu] [role=menuitem]')].map((x) => x.textContent);
-    expect(items).toEqual(['Search', 'Start', 'Machines1 of 1 machine online', 'Settings', 'Team chat', 'Usage', '3D Office', 'Lock']);
   });
 });
 

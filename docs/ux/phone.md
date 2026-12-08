@@ -20,7 +20,7 @@ terminals get the key bar when the screen is a touch screen.
    - **Needs you** (`#/needs`) lists every request as its card.
    - **Agents** (`#/agents`) is the window's agent list (t-4361): its filter, the four groupings (Machine, Project, Agent, State) and its
      short rows, without the rows' hover actions (an agent's own screen has them).
-   - **Search** is in the top bar of every list screen, and in More.
+   - **Search** is in the top bar of every list screen.
    - Screens: `screens/phone-frame-{home,needs,agents,more}-{dark,light}.png` (`scripts/e2e-phone-frame.mjs`). Agents are kit rows: the agent's avatar, its name and folder, its state as a pill;
    a working agent without a claimed task says first on its second line what it is doing now ("Editing …/src/main.rs", ADR-0161).
    A request is the one request component ([approvals.md](approvals.md#one-request-three-sizes)) in its row size, stacked: the icon
@@ -72,10 +72,14 @@ terminals get the key bar when the screen is a touch screen.
    - **Board** (`#/board`, which keeps the bar): a project's tasks as the window's Board draws them (t-4361). The project is a choice
      (the last one chosen on this device, else the first), the columns are tabs with their counts, and Add task is there where the
      board can be written;
-   - **More**: **Search** (the command palette: agents, language, pages), **Start**, **Machines** (with how many are online),
-     **Settings**, **Team chat** (`#/messages`), **Usage** (`#/usage`), **Preview** for owners, **3D Office**, then **Lock**.
+   - **More** (`#/more`, t-4421, the frame `phoneMore`): a page, not a sheet over the bar. It lists the places that do not fit the
+     bar in the icon bar's order, each with its live fact while there is one: **Team chat** (`#/messages`, how many unread, as the
+     badge counts them), **Changes** (`#/changes`, the files changed in every folder, a shared folder once), **Usage** (`#/usage`, the
+     fullest plan with its percentage, leaving out a plan whose machines are all offline), **Machines** (how many online), then
+     **3D Office** and **Settings**; **Start** and **Preview** follow where the window offers them, and **Lock** is last. Search is not
+     there a second time. Team chat, Changes, Usage and the 3D Office go **Back to More**.
 
-   The board, Team chat and Usage draw the same content as the side panel. A project's board shows one column at a time behind tabs that say each
+   The board, Team chat, Changes and Usage draw the same content as the side panel. A project's board shows one column at a time behind tabs that say each
    column's count (Backlog 2, Doing 1, …; t-4141): it opens on the first column that holds a task, a tab stays chosen while a filter
    empties it, and grouping by agent or machine keeps its lanes one under another. **Preview** (`#/preview`) lets an owner choose an app
    or enter a port. Each opens full-screen with Back. The other pages (machines, this device, activity) keep their own frame with Back. **Edit theme** (palette or This

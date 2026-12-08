@@ -35,7 +35,13 @@ describe('phone navigation (ADR-0067 rung 2)', () => {
     expect(backOf({ kind: 'agent', id: 'x' })).toBe('#/');
     expect(backOf({ kind: 'page' })).toBe('#/');
     expect(backOf({ kind: 'theme' })).toBe('#/');
-    expect(backOf({ kind: 'office' })).toBe('#/');
+    // t-4421: the places opened from More go back to More; the board is a tab of the bar, More itself goes back to the list.
+    expect(backOf({ kind: 'office' })).toBe('#/more');
+    expect(backOf({ kind: 'details', tab: 'messages' })).toBe('#/more');
+    expect(backOf({ kind: 'details', tab: 'changes' })).toBe('#/more');
+    expect(backOf({ kind: 'details', tab: 'usage' })).toBe('#/more');
+    expect(backOf({ kind: 'details', tab: 'board' })).toBe('#/');
+    expect(backOf({ kind: 'more' })).toBe('#/');
     expect(backOf({ kind: 'home' })).toBeUndefined();
   });
 
