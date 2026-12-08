@@ -8,7 +8,7 @@ import type { AgentTileModel } from '../model';
 
 // ADR-0101: what goes with "Allow always" on every card that offers it. The id ties the note to the button(s) it explains; one request
 // can be on several surfaces of one page at once (its card, its banner, the attention dialog), so each surface has its own.
-export type AlwaysSurface = 'card' | 'banner' | 'attention' | 'phone';
+export type AlwaysSurface = 'card' | 'banner' | 'attention' | 'phone' | 'main';
 export const alwaysNoteId = (a: Pick<ApprovalModel, 'id'>, surface: AlwaysSurface): string => `always-note-${surface}-${a.id}`;
 
 /** The button's own words: "Allow always" (with the words that say the agent keeps the answer: see `alwaysText`). */

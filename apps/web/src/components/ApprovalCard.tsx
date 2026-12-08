@@ -16,10 +16,10 @@ import type { StartChoice } from './StartApproval';
 import { requestShown, useAnswerGuard, type AnswerGuard, type AnswerResult } from './useAnswerGuard';
 
 // The short form names the command or file; what the agent asked for, in full, stays one click (or key) away before Allow.
-export function FullRequest({ detail }: { detail: string }) {
+export function FullRequest({ detail, open }: { detail: string; open?: boolean }) {
   if (detailText(detail) === detail) return null;
   return (
-    <details className="text-xs text-muted">
+    <details className="text-xs text-muted" open={open}>
       <summary className="cursor-pointer">{t('approval-full-request')}</summary>
       <pre dir="ltr" className="m-0 mt-1 max-h-48 overflow-auto font-mono break-all whitespace-pre-wrap">{visible(detail)}</pre>
     </details>
@@ -44,8 +44,10 @@ export type RequestAgent = Pick<AgentTileModel, 'accent' | 'kind' | 'name'>;
 // during the dwell, while an answer goes and once it went, and while the link is down (with the reason under the ask). Above a chat's
 // composer in a short pane it is one row (#1082, `usePinnedRow`): the ask whole with Deny and Allow where `decidableInline` allows and the
 // pane is wide enough for them beside it, else the title and Review, which opens the whole card in place.
-export function PlainRequest({ approval: x, density, surface, agent, alert, busy, narrowable, guard, onAnswer, onOpen }: {
+export function PlainRequest({ approval: x, density, surface, agent, alert, busy, narrowable, guard, onAnswer, onOpen, openFull }: {
   approval: ApprovalModel;
+  // Needs you's main area (t-4271): the agent's full text shown open, not one click away.
+  openFull?: boolean;
   density: ApprovalDensity;
   surface: AlwaysSurface;
   agent?: RequestAgent;
@@ -103,7 +105,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
         {/* t-4156: how long it waited and how long is left, under the title. */}
         <AskTimes approval={x} as="p" className="approval-req__times" />
         <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>
-        {x.detail && <FullRequest detail={x.detail} />}
+        {x.detail && <FullRequest detail={x.detail} open={openFull} />}
         <CutNote approval={x} />
         {/* ADR-0101: "Allow always" only when the request offers it; in the place of Allow (the primary) when it offers nothing else. */}
         <AlwaysOnly approval={x} className="mt-1" />

@@ -41,7 +41,7 @@ const draw = (place: PlaceProps['nav']['place']) => act(() => root.render(<Shell
 
 describe('the second area’s head', () => {
   it('has no title beside the labelled icon bar, keeps its name and its fold button', () => {
-    for (const place of ['home', 'needs', 'agents', 'board', 'chat', 'changes', 'usage', 'settings'] as const) {
+    for (const place of ['home', 'needs', 'agents', 'board', 'chat', 'changes', 'usage', 'machines', 'settings'] as const) {
       draw(place);
       const side = host.querySelector('aside.shell-side');
       expect(side, place).not.toBeNull();

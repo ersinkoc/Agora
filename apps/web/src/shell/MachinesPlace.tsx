@@ -7,11 +7,12 @@ import { MachineGauges } from '../components/MachineGauges';
 import { MachineTypingLine } from '../components/MachineTyping';
 import { MachineFacts, MachineName, OsTile } from '../components/machineFacts';
 import { StateMark } from '../components/StateBadge';
-import { EmptyState, Pill } from '../components/kit';
+import { EmptyState, ListRow, Pill } from '../components/kit';
 import { visible } from '../net/hidden';
 import type { MachineModel } from '../net/view';
 import type { AgentTileModel } from '../model';
 import type { Place, PlaceProps } from './place';
+import { SideHead } from './sideHead';
 
 export type MachineRole = 'hub' | 'standby' | 'machine';
 export const machineRole = (m: Pick<MachineModel, 'hubLocal' | 'following'>): MachineRole => (m.hubLocal ? 'hub' : m.following ? 'standby' : 'machine');
@@ -56,14 +57,36 @@ function MachineRow({ m, agents, now, open, current }: { m: MachineModel; agents
   );
 }
 
-function MachinesMain({ state, actions, nav }: PlaceProps) {
+const agentsOn = (m: MachineModel, fleet: readonly AgentTileModel[]) => fleet.filter((a) => !a.closed && (a.machineId ? a.machineId === m.id : a.machine === m.name));
+
+// t-4271 (the t-4232 gap audit, item 12): the second area, as every other place has one: All machines (how many are online), then each
+// machine in the main area's order with its state; a row shows that machine alone, and the crumb names it.
+function MachinesSecond({ state, nav }: PlaceProps) {
   const list = machineOrder(state.machines);
+  const chosen = list.some((m) => m.id === nav.item);
+  const online = list.filter((m) => m.online).length;
+  return <>
+    <SideHead labelKey="shell-place-machines" />
+    <div className="shell-list">
+      <ListRow current={!chosen} onClick={() => nav.go('machines')} leading={<Icon name="machine" className="size-4 text-muted" />} label={t('shell-all-machines')}
+        meta={<span className="shell-meta">{`${online}/${list.length}`}</span>} />
+      {list.map((m) => <ListRow key={m.id} current={nav.item === m.id} onClick={() => nav.go('machines', m.id)} leading={<span aria-hidden className={`shell-dot ${m.online ? 'shell-dot--on' : ''}`} />}
+        label={<span className="shell-two"><b>{visible(m.name)}</b><span>{m.online ? t('ide-status-agents', { count: agentsOn(m, state.fleet).length }) : t('shell-machine-offline')}</span></span>} />)}
+    </div>
+  </>;
+}
+
+function MachinesMain({ state, actions, nav }: PlaceProps) {
+  const all = machineOrder(state.machines);
+  // A chosen machine alone; All machines, or one that is gone, every one.
+  const one = all.filter((m) => m.id === nav.item);
+  const list = one.length ? one : all;
   if (list.length === 0) return <div className="shell-scroll"><EmptyState icon="machine" title={t('shell-machines-empty')} line={t('shell-machines-empty-hint')} /></div>;
   return (
     <div className="shell-scroll">
       <div className="shell-machines">
         {list.map((m) => <MachineRow key={m.id} m={m} now={state.now} current={nav.item === m.id} open={actions.openAgent}
-          agents={state.fleet.filter((a) => !a.closed && (a.machineId ? a.machineId === m.id : a.machine === m.name))} />)}
+          agents={agentsOn(m, state.fleet)} />)}
       </div>
     </div>
   );
@@ -75,5 +98,6 @@ export const machinesPlace: Place = {
   labelKey: 'shell-place-machines',
   // t-3845: the breadcrumb names the machine a link chose (`#/machines/<id>`, the status bar, Home's list).
   itemLabel: (state, item) => state.machines.find((m) => m.id === item)?.name,
+  Second: MachinesSecond,
   Main: MachinesMain,
 };

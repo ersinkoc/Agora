@@ -124,15 +124,16 @@ export function ReviewDialog({ approval: x, agent, busy, stale, onResolve, onClo
 }
 
 // A start in Review: its own dwell from the moment it opens (and after every change of the request, the person coming back, the link
-// coming back, an answer settling anywhere), in the window's holds.
-function ReviewStart({ approval: x, agent, busy, stale, onResolve, titleWrap, lead }: {
+// coming back, an answer settling anywhere), in the window's holds. Also drawn in place by Needs you's main area (t-4271, no dialog: no
+// `titleWrap`, no Close).
+export function ReviewStart({ approval: x, agent, busy, stale, onResolve, titleWrap, lead }: {
   approval: ApprovalModel;
   agent?: RequestAgent;
   busy?: boolean;
   stale: boolean;
   onResolve?: ReviewResolve;
-  titleWrap: (head: ReactElement) => ReactNode;
-  lead: ReactNode;
+  titleWrap?: (head: ReactElement) => ReactNode;
+  lead?: ReactNode;
 }) {
   const g = useAnswerGuard([x.id], (status) => JSON.stringify([requestShown(x, agent), x.start ?? null, status(x.id)]), stale);
   const start = x.start;

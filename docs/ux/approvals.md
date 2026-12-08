@@ -15,7 +15,7 @@ for the kind of ask, the agent's avatar and the same order of buttons everywhere
 |---|---|---|
 | **row** | Home's queue; the phone's list and its bar (stacked: the buttons under the text, each as wide as it can be) | who, where and how long on one line, the ask under it, the buttons at the end |
 | **card** | the side panel, above a terminal, above a chat's composer | the ask whole under the title, the buttons under it (at the end of the first line when the card is wide); a start or a switch in short, with Review ([below](#start-and-switch-requests)); above the composer of a chat pane shorter than 400 px, the row (below) |
-| **full** | the attention dialog; Review's dialog | larger; the title is the ask, the machine a tag; Later (or Close) before the answers |
+| **full** | the attention dialog; Review's dialog; Needs you's main area under the window shell (t-4271) | larger; the title is the ask, the machine a tag; Later (or Close) before the answers in a dialog. In Needs you's main area the chosen request (else the one that expires first) is drawn in place, the agent's whole request open under the ask, a start or a switch as Review draws it; it answers through the window's guard and holds like every card (T44), and another request shown there is a new card with a fresh dwell |
 
 - **Buttons:** **Deny** (secondary), then **Allow always** where ADR-0101 offers it beside a single answer (secondary), then **Allow**
   (primary, last). A request that offers only "always" has it in the place of Allow.

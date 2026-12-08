@@ -25,7 +25,7 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   place lists. A button in its head, a click on the current place's icon or Ctrl+B folds it away; the icon bar stays, and a click
   on the place brings it back. Its head has no title beside the labelled icon bar, which names the place under its icon (as does the
   crumb); with icons only, the title names the place (t-4268, from the t-4232 gap audit; notes-199.md). Home: projects and machines. Needs you: each request, oldest deadline
-  first, then
+  first, saying how long it waited, then
   agents that wait without one. Agents: Start; the filter and the project on one row (the project a button, **All projects ▾**, whose
   menu checks the chosen one and counts each project's agents, then Add a project); **Machine · Project · Agent · State** as tabs with
   an accent underline that never cut a word; then the list in flat 40 px rows (the one in front tinted, no framed cards), which scrolls
@@ -36,7 +36,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   board's agent, machine, role, label and priority filters, which its columns read (t-4304); then a Project group with the shown project's
   Team (its leader and how many hold a role, where the project dialog offered the Team tab) and Workspaces (copies on machines), each
   opening its page in the main area until the project's own row is chosen again (t-4304). Team chat: all messages, then each agent. Changes:
-  the projects with changes. Usage: a filter, All plans (how many, and how many at 80 % or more), each plan, then each project.
+  the projects with changes. Machines (t-4271): All machines (how many are online), then each machine in the main area's order with its
+  state and how many agents run there; a row shows that machine alone. Usage: a filter, All plans (how many, and how many at 80 % or more), each plan, then each project.
   Settings: eleven short sections in four groups (`docs/reviews/2026-12-07-settings-regroup.md`): This window (Appearance,
   Notifications, Terminal, Keyboard), Agents (Agents, Helpers, Shared with agents, Plugins), Security (Sign-in and lock, Devices
   and trust, which says how many of your devices wait for your approval) and Advanced; a window without a hub lists only the
@@ -56,9 +57,11 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   says "Folded to give the panes room"; it opens again by itself once the window has room, unless the person closed it, and opens
   anyway when the person asks. The second area's drag then stops at the width that keeps the 480 px beside the sidebar as shown.
 - **Main area:** the place's view. Home is the fleet console with only the first request as a card and "N more in Needs you"; Needs you
-  shows the chosen request whole; Agents is the panes; Board is a project's columns: the one chosen, else the one last opened there, else the first, named in
+  shows the chosen request whole, else the one that expires first (t-4271, `NeedsRequest.tsx`): the ask, how long it waited and is left,
+  the agent's full request open under it, then Deny, Allow always where offered and Allow, a start or a switch as Review shows it, with
+  the answer rules of every request card (docs/ux/approvals.md; T44); with none waiting, the agents that wait without one or the calm line; Agents is the panes; Board is a project's columns: the one chosen, else the one last opened there, else the first, named in
   the crumb (t-4270), and All projects every board with the ones other people write; Team chat, Changes and Office are today's
-  panels. Machines lists one machine per row (the hub's first, then a standby, then online before offline), its facts and gauges at
+  panels. Machines lists one machine per row (the one chosen in its second area alone) (the hub's first, then a standby, then online before offline), its facts and gauges at
   the start and its open projects, agents and terminals at the end, with Manage opening its page. Usage's All plans is a table of each
   plan's windows as the tools last reported them (ADR-0091), the agents on it and where it is signed in, then tokens by project (since
   each agent started; no money) and the fullest contexts. A project shows its plans' reports, its agents, and **Plans it may use**: one

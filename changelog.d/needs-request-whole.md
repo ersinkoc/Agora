@@ -1,0 +1,1 @@
+- The window: Needs you opens on the request that expires first and draws the chosen one whole in its main area (the agent's full request open, how long it waited, Deny, Allow always where offered, Allow; a start or a switch as Review shows it), with the same answer rules as every request card (t-4271).

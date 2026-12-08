@@ -4128,6 +4128,7 @@ shell-machines = Makineler
 shell-project-line = { $count } ajan · { $machines }
 shell-machine-offline = çevrimdışı
 shell-all-projects = Tüm projeler
+shell-all-machines = Tüm makineler
 shell-board-counts = { $total } bitmemiş, { $count } üzerinde çalışılıyor
 shell-board-project = Proje
 shell-board-team-line = Lider { $agent } · { $count } rol

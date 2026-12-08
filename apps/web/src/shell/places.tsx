@@ -11,6 +11,7 @@ import { Icon } from '../components/Icon';
 import { ListRow } from '../components/kit';
 import { needsAttention } from '../model';
 import { askKind, askTitle } from '../components/ApprovalRequest';
+import { NeedsRequest } from './NeedsRequest';
 import { useGroupBy } from '../net/fleetPrefs';
 import { agentKindOf } from '../net/fleet';
 import { FleetConsole } from '../components/FleetConsole';
@@ -112,9 +113,12 @@ function DetailsMain({ tab, state, sources, actions }: PlaceProps & { tab: 'need
   </div>;
 }
 
-// Needs you: the requests, the one that expires first on top.
+// Needs you: the requests, the one that expires first on top (the second area's order, and the one the main area opens on).
+// A request with no deadline (expiresAtMs 0) waits after the ones that expire (agent-191's review of t-4271).
+const deadline = (x: { expiresAtMs: number }) => x.expiresAtMs || Infinity;
+export const needsOrder = (s: Pick<PanelState, 'approvals'>) => [...s.approvals].sort((a, b) => deadline(a) - deadline(b));
 function NeedsSecond({ state, nav, actions }: PlaceProps) {
-  const list = [...state.approvals].sort((a, b) => a.expiresAtMs - b.expiresAtMs);
+  const list = needsOrder(state);
   const waiting = state.attention.filter((a) => !state.approvals.some((x) => x.agentId === a.id));
   return <>
     <SideTitle labelKey="attention-title" />
@@ -129,11 +133,21 @@ function NeedsSecond({ state, nav, actions }: PlaceProps) {
   </>;
 }
 
-// The chosen request alone (its card answers it, as in the list); with none chosen, every request and every agent that waits.
+// The chosen request whole (t-4271, NeedsRequest.tsx): the chosen one, else the one that expires first, as Board opens on a project; the
+// crumb and the row follow it. With no request, every agent that waits, or the calm line.
 function NeedsMain(p: PlaceProps) {
-  const one = p.nav.item !== undefined ? p.state.approvals.find((x) => x.id === p.nav.item) : undefined;
+  const { item, go } = p.nav;
+  const list = needsOrder(p.state);
+  const one = list.find((x) => x.id === item) ?? list[0];
+  useEffect(() => { if (one && item !== one.id) go('needs', one.id); }, [one, item, go]);
   if (!one) return <DetailsMain {...p} tab="needs" />;
-  return <DetailsMain {...p} state={{ ...p.state, approvals: [one], attention: [] }} actions={{ ...p.actions, pairing: undefined }} tab="needs" />;
+  const agent = p.state.fleet.find((a) => a.id === one.agentId);
+  const resolve = p.actions.resolve;
+  return <div className="shell-scroll"><div className="max-w-3xl p-4">
+    {/* Keyed by the request: another one shown is a new card, whose dwell starts again (T44). */}
+    <NeedsRequest key={one.id} approval={one} agent={agent} stale={p.state.link !== 'live'} onOpen={agent ? () => p.actions.openAgent(agent.id) : undefined}
+      onResolve={resolve ? (ok, choice, always) => resolve(one, ok, choice, always) : undefined} />
+  </div></div>;
 }
 
 // Team chat: everything, or the messages written to one agent (the same narrowing as an agent's unread chip, chatFocus.ts).

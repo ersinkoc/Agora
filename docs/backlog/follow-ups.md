@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Needs you shows an edit's input, not a drawn diff** (t-4271, agent-197, 2026-12-08; the t-3703 frame `needs`, agent-191's call). The
+  main area draws the chosen request whole, an edit's input open as the agent sent it (its file, old and new text as JSON), not the
+  frame's red and green lines. A drawn diff must come from the request's own input only (never the agent's workspace diff, which is what
+  it already changed, not what it asks), cover every edit tool's shape (one replacement, several, a whole file, `replace_all`) and fall back
+  to the raw input for any shape it does not know, so nothing beside Allow says less than the request.
 - **The pane strip's leftovers** (t-3977, agent-193, 2026-12-07; docs/ux/shell-chrome.md "Pane strip"). (1) The spec's **Restart**
   button beside the views is not built: no action restarts an agent today (a closed one resumes; a running one is closed and started
   again by hand), so it needs that action first. (2) The tool panes (`components/ToolPanes.tsx`: the terminal, Changes and Files

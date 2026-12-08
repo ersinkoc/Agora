@@ -103,7 +103,8 @@ export const demoSkipApproval = { id: 'demo/9', node: 'demo', localId: '9', agen
   skip: { node: 'demo', agent: 'rich', agentKind: 'claude-acp', folder: '/home/dev/code/login-fix', optionType: 'config' as const, option: 'mode', optionName: 'Mode', value: 'yolo', valueName: 'Bypass Permissions' } };
 
 // The demo window's one waiting approval, for the first demo agent.
-export const demoApprovals = [{ id: 'demo/1', node: 'demo', localId: '1', agentId: 'a1', agentName: 'claude · amber', action: 'Edit src/auth.rs', detail: '+12 −3', expiresAtMs: 0 }];
+// t-4271: asked 8 minutes before the demo opened, so Needs you's rows and cards say how long it waited (the same words on every run).
+export const demoApprovals = [{ id: 'demo/1', node: 'demo', localId: '1', agentId: 'a1', agentName: 'claude · amber', action: 'Edit src/auth.rs', detail: '+12 −3', expiresAtMs: 0, requestedAtMs: Date.now() - 8 * 60_000 }];
 // ADR-0101: a request whose agent offers an answer it remembers as well as a single one, one that offers only that, and an agent that
 // holds two such answers ("Asks less").
 export const demoAlwaysApproval = { id: 'demo/7', node: 'demo', localId: '7', agentId: 'demo/a9', agentName: 'wstack · teal', action: 'run_command', detail: 'git status', expiresAtMs: 0, always: { label: 'Always allow git status', optionId: 'allow-always-1', only: false } };
@@ -283,7 +284,7 @@ const amber = { id: 'a1', name: 'claude · amber', kind: 'claude', accent: 'var(
 const tealBuild = { id: 'a2', name: 'codex · teal', kind: 'codex', accent: 'var(--agent-teal)', machine: { id: 'build', name: 'Build server' } };
 const sky = { id: 'a9', name: 'claude-code · sky', kind: 'claude-code', accent: 'var(--agent-sky)', machine: { id: 'laptop', name: 'Laptop' } };
 export const demoBoards: BoardModel[] = [
-  { projectId: 'demo-login', project: 'login-fix', folders: [{ nodeId: 'laptop', machine: 'Laptop', path: '~/src/login-fix' }, { nodeId: 'winpc', machine: 'Windows PC', path: 'C:\\src\\login-fix' }], leases: [],
+  { projectId: 'demo-login', project: 'login-fix', folders: [{ nodeId: 'laptop', machine: 'Laptop', path: '~/src/login-fix' }, { nodeId: 'winpc', machine: 'Windows PC', path: 'C:\\src\\login-fix' }], leases: [{ path: 'src/session.rs', holder: 'claude · teal', holderId: 'a8', expiresAtMs: Date.now() + 25 * 60_000 }],
     tasks: [
       demoTask('demo-login', 1, 'Keep the session cookie across a restart', 'claimed', amber),
       demoTask('demo-login', 2, 'Read the auth flow and list the edge cases', 'claimed', sky),
