@@ -45,14 +45,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   window still offers by it, so no entry should go. The first step that needs a 17th word does it.
 
 - **The checkpoint fetch's check-then-fetch window, what t-3596 left** (t-3590 audit, 2026-12-06; the G019 entry below names the same
-  window for the node's other git). Since t-3596 no program an agent writes into its checkout's config after the node's check runs:
-  `core.sshCommand` (the fetch sets `GIT_SSH_COMMAND` to the person's own), `credential.helper` plain or URL-specific (the fetch empties
-  the helper list and adds back the system and global ones), `core.alternateRefsCommand` (blanked) and `remote.<url>.uploadpack` (the
-  fetch's own `--upload-pack`; `remote.<url>.fetch` is beaten by `--refmap=`). Still open in that window are keys that send the
-  fetch, and with it the person's credentials, elsewhere rather than run a program: `remote.<url>.url` and `.proxy` (git reads
-  `remote.<url>.*` for a fetch by that URL; such a key set before the check refuses the fetch), `url.<base>.insteadOf`, which rewrites
-  the fetch's URL to another `https`/`ssh` host, and `http.*` (`sslVerify`, `proxy`, `extraHeader`). `http.*` needs overrides keyed by
-  the fetch's exact URL, since a more specific URL wins.
+  window for the node's other git). Since t-3596 and its follow-up, no program an agent writes into its checkout's config after the
+  node's check runs, and no `remote.<url>.*` key (`url`, `proxy`, ...) or `url.<base>.insteadOf` rule written then sends the fetch
+  elsewhere: the fetch goes through a remote of its own with a random name. Still open in that window is `http.*`: `sslVerify`,
+  `sslCAInfo`, `sslCAPath`, `curloptResolve`, `proxy`, `delegation`, `cookieFile` with `saveCookies`, `extraHeader`. Per-key overrides
+  cannot close it (`proxy` and the CA paths have no "unset" value); [the design](../design/checkpoint-fetch-config-snapshot.md) runs
+  the fetch on a checked copy of the checkout's config instead.
 - **A machine refuses a shared team's statements after the hub lost versions** (t-2128 S7b, 2026-12-06): a node keeps the highest
   team version of a shared project in `hub-teams.json` and refuses a lower statement (`team.grant_refused` `reason` `version`), so a
   hub restored from an older store, or a takeover that lost the last changes, gets refusals until a change moves its version past the

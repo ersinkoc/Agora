@@ -6,11 +6,13 @@
 //!   ([`CheckpointFetch`]), and a failed or refused fetch leaves the look's answer: not reachable, with no retry;
 //! - it is refused when the checkout's own config (the repository's or the worktree's, which an agent may write) sets a key that runs a
 //!   program or changes where or how git connects ([`RUNS_PROGRAMS`]); the person's own global and system settings are kept;
-//! - the remote is one remote of the checkout (the branch's configured remote, else the only remote), fetched by its URL rather than its
-//!   name. git still reads `remote.<url>.*` for a remote named by that very URL (measured on git 2.53), so such a key refuses the fetch,
-//!   and the fetch names its own upload program (`--upload-pack`) and maps no refs beyond its refspecs (`--refmap=`), which win over
-//!   one written after the check (t-3596 F2). The URL holds a `/`, so no legacy `.git/remotes/<url>` or `.git/branches/<url>` file
-//!   applies either (git reads those only for a name without one);
+//! - the remote is one remote of the checkout (the branch's configured remote, else the only remote), whose URL the fetch reaches
+//!   through a remote of its own, defined only on its command line with a random name ([`remote_env`]): no `remote.<name>.*` or
+//!   `remote.<url>.*` key and no `url.<base>.insteadOf` rule of the checkout applies, even one written after the check; the person's own
+//!   rewrite rules the node applies itself ([`rewritten`]). A `remote.<url>.*` key set before the check still refuses the fetch, and the
+//!   fetch names its own upload program (`--upload-pack`) and maps no refs beyond its refspecs (`--refmap=`) (t-3596 F2). The URL holds
+//!   a `/`, so no legacy `.git/remotes/<url>` or `.git/branches/<url>` file applies either (git reads those only for a name without
+//!   one);
 //! - ssh runs as the person set it outside the checkout (`GIT_SSH_COMMAND`, which wins over any config), so a `core.sshCommand` an agent
 //!   writes after the check is never run (t-3596);
 //! - credential helpers are the person's alone: the fetch empties git's helper list and adds back only the helpers set outside the
@@ -152,13 +154,20 @@ fn fetch_checkpoint(
         } else {
             vec![format!("+refs/heads/{branch}:{private}/branch")]
         };
+        // The person's own `url.<base>.insteadOf` rules, applied here: git will not rewrite the URL again (see `remote_env`).
+        let url = rewritten(&url, &person_config(checkout, INSTEAD_OF, deadline)?);
+        if !url_ok(&url) {
+            return Err(refused("url"));
+        }
         let ssh = trusted_ssh_command(checkout, deadline)?;
         // The helper list is reset and refilled through `GIT_CONFIG_COUNT` (git 2.31 and later); a git that ignores it would keep a
         // helper written in the window, so it does not fetch.
         if !super::config_env_supported() {
             return Err(refused("git"));
         }
-        let helpers = credential_env(&trusted_credential_helpers(checkout, deadline)?);
+        let remote = fetch_remote_name().ok_or_else(|| refused("random"))?;
+        let mut config = credential_env(&trusted_credential_helpers(checkout, deadline)?);
+        config.extend(remote_env(&remote, &url));
         // A test writes the checkout's config here, between the check above and the fetch, as an agent that times it could.
         #[cfg(test)]
         BEFORE_FETCH.with(|hook| {
@@ -181,17 +190,18 @@ fn fetch_checkpoint(
             command.command.env("GIT_SSH_COMMAND", ssh);
         }
         // t-3596 F1: git reads `GIT_CONFIG_COUNT` after every config file (and before `-c`), so the empty `credential.helper` drops
-        // every helper the files listed, the checkout's included (URL-specific ones too), and only the person's come back.
+        // every helper the files listed, the checkout's included (URL-specific ones too), and only the person's come back. The fetch's
+        // own remote is defined there too ([`remote_env`]).
         command
             .command
-            .env("GIT_CONFIG_COUNT", helpers.len().to_string());
-        for (i, (key, value)) in helpers.iter().enumerate() {
+            .env("GIT_CONFIG_COUNT", config.len().to_string());
+        for (i, (key, value)) in config.iter().enumerate() {
             command
                 .command
                 .env(format!("GIT_CONFIG_KEY_{i}"), key)
                 .env(format!("GIT_CONFIG_VALUE_{i}"), value);
         }
-        let args = fetch_args(&url, &refspecs);
+        let args = fetch_args(&remote, &refspecs);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let (status, _) = super::bounded(command, &args, deadline, 0)?;
         if !status.success() {
@@ -205,9 +215,9 @@ fn fetch_checkpoint(
 }
 
 /// The fetch's arguments after the node's hardened `git -C <checkout>`: no automatic maintenance or garbage collection, no submodules,
-/// no prompt, then `fetch` of `refspecs` from `url` with no tags, no `FETCH_HEAD`, nothing pruned, and the URL after
-/// `--end-of-options`.
-fn fetch_args(url: &str, refspecs: &[String]) -> Vec<String> {
+/// no prompt, then `fetch` of `refspecs` from `remote` (the fetch's own, [`remote_env`]) with no tags, no `FETCH_HEAD`, nothing
+/// pruned, and the remote after `--end-of-options`.
+fn fetch_args(remote: &str, refspecs: &[String]) -> Vec<String> {
     let mut args: Vec<String> = [
         "-c",
         "gc.auto=0",
@@ -240,7 +250,7 @@ fn fetch_args(url: &str, refspecs: &[String]) -> Vec<String> {
         "--no-auto-maintenance",
         "--no-prune",
         "--end-of-options",
-        url,
+        remote,
     ]
     .into_iter()
     .map(str::to_owned)
@@ -360,6 +370,56 @@ fn credential_env(helpers: &[(String, String)]) -> Vec<(String, String)> {
     std::iter::once(("credential.helper".to_owned(), String::new()))
         .chain(helpers.iter().cloned())
         .collect()
+}
+
+/// `url.<base>.insteadOf` keys, as `git config` prints them.
+const INSTEAD_OF: &str = r"^url\..*\.insteadof$";
+
+/// `url` rewritten by the person's `url.<base>.insteadOf` `rules` as git rewrites it: the longest matching prefix, the first of equal
+/// length, replaced by its base; `url` itself when none matches.
+fn rewritten(url: &str, rules: &[ConfigEntry]) -> String {
+    let mut best: Option<(&str, &str)> = None;
+    for rule in rules {
+        let Some(base) = rule
+            .key
+            .strip_prefix("url.")
+            .and_then(|key| key.strip_suffix(".insteadof"))
+        else {
+            continue;
+        };
+        if url.starts_with(rule.value.as_str())
+            && best.is_none_or(|(_, prefix)| prefix.len() < rule.value.len())
+        {
+            best = Some((base, rule.value.as_str()));
+        }
+    }
+    best.map_or_else(
+        || url.to_owned(),
+        |(base, prefix)| format!("{base}{}", &url[prefix.len()..]),
+    )
+}
+
+/// The name of the fetch's own remote: `agora-cpf-` and 128 random bits, so the checkout's config can hold no key for it. `None` when
+/// the system has no randomness to give.
+fn fetch_remote_name() -> Option<String> {
+    let mut raw = [0u8; 16];
+    getrandom::getrandom(&mut raw).ok()?;
+    Some(raw.iter().fold("agora-cpf-".to_owned(), |mut name, b| {
+        use std::fmt::Write;
+        let _ = write!(name, "{b:02x}");
+        name
+    }))
+}
+
+/// The fetch's own remote, `remote`, defined only for this fetch (the follow-up of t-3596): its URL is its own name, which git rewrites
+/// to `url` by the fetch's `url.<url>.insteadOf`. A fetch by that name reads no `remote.<url>.*` key (`url`, `proxy`, `uploadpack`, ...)
+/// of the checkout's config, and git rewrites a URL once, by the longest matching prefix: the whole name, which the checkout's config
+/// cannot know, so none of its `url.<base>.insteadOf` rules reaches `url`, even one written between the node's check and the fetch.
+fn remote_env(remote: &str, url: &str) -> [(String, String); 2] {
+    [
+        (format!("remote.{remote}.url"), remote.to_owned()),
+        (format!("url.{url}.insteadOf"), remote.to_owned()),
+    ]
 }
 
 /// One entry of `git config --show-scope -z --get-regexp` output.
@@ -1317,5 +1377,152 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         let others: Vec<&str> = after.lines().filter(|l| !l.ends_with(&private)).collect();
         assert_eq!(others.join("\n"), before, "only the private ref moved");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A repository `root/<name>` whose branch `feat` holds one commit of its own, for a fetch sent there instead. Its URL and tip.
+    fn other_repository(root: &Path, name: &str) -> (String, String) {
+        let other = root.join(name);
+        std::fs::create_dir_all(&other).unwrap();
+        git(&other, &["init", "-q", "-b", "feat"]);
+        git(&other, &["commit", "-q", "--allow-empty", "-m", "other"]);
+        (
+            format!("file://{}", slash(&other)),
+            git(&other, &["rev-parse", "HEAD"]),
+        )
+    }
+
+    /// The follow-up of t-3596: a `remote.<url>.url` or a `url.<base>.insteadOf` written into the checkout's config in the window, for the
+    /// fetch's exact URL or a prefix of the fetch's own remote name, never sends the fetch to another repository: the private ref holds
+    /// the checkpoint's own tip. The same keys do send a plain fetch by that URL there (the control).
+    #[test]
+    fn a_remote_url_or_rewrite_written_after_the_config_check_never_redirects() {
+        let (root, tip) = remote_and_clone("redirect-window");
+        let down = root.join("down");
+        // As a URL: git ignores a `remote.<name>` section whose name starts with `/`.
+        let url = format!("file://{}", slash(&root.join("up")));
+        git(&down, &["remote", "set-url", "origin", &url]);
+        let (other, other_tip) = other_repository(&root, "other");
+        let fetch = CheckpointFetch::with_transports("file");
+        let private = format!("refs/agora/checkpoint/{}/branch", hex("t-1"));
+        for (what, config) in [
+            ("remote.<url>.url", format!("[remote \"{url}\"]\n\turl = {other}\n")),
+            ("url.<base>.insteadOf", format!("[url \"{other}\"]\n\tinsteadOf = {url}\n")),
+            (
+                "insteadOf for the fetch's own remote name and URL",
+                format!("[url \"{other}\"]\n\tinsteadOf = agora-cpf-\n\tinsteadOf = agora\n\tinsteadOf = a\n"),
+            ),
+            (
+                "all of them, with legacy remote files",
+                format!(
+                    "[remote \"{url}\"]\n\turl = {other}\n[url \"{other}\"]\n\tinsteadOf = {url}\n\tinsteadOf = agora-cpf-\n"
+                ),
+            ),
+        ] {
+            let before = std::fs::read_to_string(down.join(".git/config")).unwrap();
+            if what == "all of them, with legacy remote files" {
+                // Read by git only for a remote name with no `/`, and only when the config does not define that remote.
+                for dir in ["remotes", "branches"] {
+                    std::fs::create_dir_all(down.join(".git").join(dir)).unwrap();
+                    for name in ["origin", "agora-cpf-", "agora"] {
+                        std::fs::write(down.join(".git").join(dir).join(name), format!("URL: {other}\n{other}\n")).unwrap();
+                    }
+                }
+            }
+            let reach = look_writing_in_the_window(&down, &fetch, &tip, config);
+            assert_eq!(reach, CheckpointReach::Fetched(private.clone()), "{what}");
+            assert_eq!(git(&down, &["rev-parse", &private]), tip, "{what}: fetched from elsewhere");
+            // Control: the key sends a plain fetch by that URL to the other repository.
+            if what != "insteadOf for the fetch's own remote name and URL" && what != "all of them, with legacy remote files" {
+                git(&down, &["-c", "protocol.file.allow=always", "fetch", "-q", "--refmap=", &url, "+refs/heads/feat:refs/control"]);
+                assert_eq!(git(&down, &["rev-parse", "refs/control"]), other_tip, "{what}: the control");
+                git(&down, &["update-ref", "-d", "refs/control"]);
+            }
+            std::fs::write(down.join(".git/config"), before).unwrap();
+            git(&down, &["update-ref", "-d", &private]);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A listener on 127.0.0.1 that counts the connections it is offered and closes each. Its port and the count.
+    fn counting_listener() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(stream);
+            }
+        });
+        (port, seen)
+    }
+
+    /// The follow-up of t-3596: a `remote.<url>.proxy` written into the checkout's config in the window is never connected to; the
+    /// fetch goes to the server itself. The same key does send a plain fetch by that URL through the proxy (the control).
+    #[test]
+    fn a_remote_proxy_written_after_the_config_check_is_never_used() {
+        let (root, tip) = remote_and_clone("proxy-window");
+        let down = root.join("down");
+        let url = format!("http://127.0.0.1:{}/r.git", unauthorized_server());
+        git(&down, &["remote", "set-url", "origin", &url]);
+        let (proxy, offered) = counting_listener();
+        let fetch = CheckpointFetch::with_transports("http");
+        let config = format!("[remote \"{url}\"]\n\tproxy = http://127.0.0.1:{proxy}\n");
+        let before = std::fs::read_to_string(down.join(".git/config")).unwrap();
+        let reach = look_writing_in_the_window(&down, &fetch, &tip, config);
+        assert_eq!(reach, CheckpointReach::Missing(tip.clone()));
+        assert_eq!(
+            offered.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "the planted proxy was used"
+        );
+        // Control: a plain fetch by that URL goes through it.
+        let mut control = Command::new("git");
+        control.arg("-C").arg(&down).args(["ls-remote", &url]);
+        let _ = away_from_the_person(&mut control).output().unwrap();
+        assert!(
+            offered.load(std::sync::atomic::Ordering::SeqCst) > 0,
+            "the control's proxy"
+        );
+        std::fs::write(down.join(".git/config"), before).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The person's own `url.<base>.insteadOf` rules still apply, as git applies them: the longest prefix wins, the first of equal
+    /// length, and a URL no rule matches is kept.
+    #[test]
+    fn the_persons_url_rewrites_are_applied_by_the_node() {
+        let rule = |base: &str, prefix: &str| ConfigEntry {
+            scope: "global".into(),
+            key: format!("url.{base}.insteadof"),
+            value: prefix.into(),
+        };
+        let rules = [
+            rule("git@github.com:", "https://github.com/"),
+            rule("ssh://mirror/", "https://github.com/org/"),
+            rule("ssh://second/", "https://github.com/org/"),
+            rule("ssh://dotted.example.insteadof/", "https://x/"),
+        ];
+        assert_eq!(
+            rewritten("https://github.com/org/r.git", &rules),
+            "ssh://mirror/r.git"
+        );
+        assert_eq!(
+            rewritten("https://github.com/me/r.git", &rules),
+            "git@github.com:me/r.git"
+        );
+        assert_eq!(
+            rewritten("https://x/r.git", &rules),
+            "ssh://dotted.example.insteadof/r.git"
+        );
+        assert_eq!(
+            rewritten("https://gitlab.com/r.git", &rules),
+            "https://gitlab.com/r.git"
+        );
+        assert_eq!(
+            rewritten("https://gitlab.com/r.git", &[]),
+            "https://gitlab.com/r.git"
+        );
     }
 }

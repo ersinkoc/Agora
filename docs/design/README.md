@@ -10,3 +10,4 @@ Topics that span several crates. Each note is a design proposal until an ADR acc
 - [Resource limits and cleanup](resource-limits.md)
 - [Testing strategy](testing.md)
 - [A file dropped on a terminal or a chat](file-drop.md)
+- [The checkpoint fetch in a node-owned git directory](checkpoint-fetch-config-snapshot.md)

@@ -3630,9 +3630,13 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   empties the credential helper list and adds back the system and global helpers (`GIT_CONFIG_COUNT`; a git without it does not
   fetch), and passes `--upload-pack=git-upload-pack` and an empty `--refmap`. It
   fetches from the branch's configured remote (`branch.<branch>.remote`), else the checkout's only remote (none, several, `.`, or a
-  name that is not a plain remote name: no fetch), by that remote's URL, which must hold a `/` (git reads a legacy
-  `.git/remotes/<name>` or `.git/branches/<name>` file only for a name without one). git still applies `remote.<URL>.*` keys to a
-  fetch by that URL, so any such key, in any scope, refuses it; no remote-tracking branch moves; over `https` and `ssh` only (`GIT_ALLOW_PROTOCOL`, which overrides every `protocol.*` setting); with
+  name that is not a plain remote name: no fetch), whose URL must hold a `/` (git reads a legacy `.git/remotes/<name>` or
+  `.git/branches/<name>` file only for a name without one). git applies `remote.<URL>.*` keys to a fetch by that URL, so any such key,
+  in any scope, refuses it. The fetch itself goes through a remote of its own, defined only in its environment with a random name
+  (`agora-cpf-` and 128 bits) whose URL is that name, rewritten to the remote's URL by the fetch's own `url.<URL>.insteadOf`: no
+  `remote.<URL>.*` key and no `url.<base>.insteadOf` rule of the checkout's config applies, even one written after the check, while
+  the person's own rewrite rules (system, global and command-line scope) the node applies to the URL first, as git would; no
+  remote-tracking branch moves; over `https` and `ssh` only (`GIT_ALLOW_PROTOCOL`, which overrides every `protocol.*` setting); with
   no tags, submodules, hooks, automatic maintenance, `FETCH_HEAD`, pruning or prompt; within 3 s, after which its whole process tree
   is stopped. The branch goes only into `refs/agora/checkpoint/<task id in hex>/branch` (a checkpoint with no branch fetches its
   commits into `…/commit-<n>`), which counts as the branch for that look only, so the person's own refs never move; the private refs
