@@ -5,8 +5,9 @@ amendments, [follow-ups](follow-ups.md) and the [roadmap](roadmap.md). Each line
 recommendation (agent-197 and agent-191 unless it says otherwise). A decision is recorded where the item lives (the ADR's status, the
 follow-up or roadmap line) and its line here is removed in the same commit.
 
-No ADR or amendment is Proposed today: every one is Accepted (its status line says when and with which words), except
-[ADR-0146](../adr/0146-github-review-and-comment-receipts.md), which the maintainer deferred ("Ertele", 2026-12-02). The decisions taken
+No ADR is Proposed today, and one amendment is: ADR-0100 Amendment A (item 20). Every other ADR is Accepted (its status line
+says when and with which words), except [ADR-0146](../adr/0146-github-review-and-comment-receipts.md), which the maintainer deferred
+("Ertele", 2026-12-02). The decisions taken
 from 2026-12-03 to 2026-12-07 (K1 to K23, D1 to D14, "1-5 evet", "1 a kabul", "Amendment E evet") were listed on this page until
 fc1a06026; each is written in its ADR or item since, and the page's history keeps the list. Decided since then and built: ADR-0048
 Amendment F (0db734784) and the typing chip's move (t-4403).
@@ -145,6 +146,15 @@ Schema means an additive protocol step that the maintainer approves before it is
     - (c) **Both.**
 
     Recommendation: (c). (a) records what Windows needs, and (b) keeps every platform's headroom for the code still to come.
+
+20. **A terminal client that watches again after a resize loses history rows** ([ADR-0100 Amendment A](../adr/0100-the-terminal-repaint-carries-the-programs-modes-and-its-history.md#amendment-a-proposed-2026-12-08-a-client-that-watches-again-takes-what-its-old-stream-held-before-the-new-screen),
+    t-4606, agent-205; follow-ups "Terminal history can lose a row on resize re-subscription"). When `agora tui` watches again after a
+    size, it drops what its old stream still held. A clear or a smaller size there moved rows into the node's history that never reach
+    the pane's. Two ignored tests on main are red 20/20 (059661db8, f47121931). Blocks: those tests and the follow-up; the web window
+    is not affected. Options: (a) accept the gap; (b) an in-band repaint: the client asks on its open stream, and the node queues the
+    screen behind what the stream holds (a new client frame on the terminal stream, the hub copies it; no hot-path change);
+    (c) a stream position counted on the PTY read path, with two subscriptions at once. Recommendation: (b). Soft wraps at the
+    history/screen boundary, and between emulators, stay a named limit in every option.
 
 ## Decided, waiting on the build
 

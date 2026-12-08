@@ -1,5 +1,5 @@
 # 0100. The terminal repaint carries the program's modes and its history
-Status: Accepted
+Status: Accepted; Amendment A Proposed 2026-12-08 (an in-band repaint for a client that watches again, t-4606)
 Date: 2026-11-22
 Accepted: 2026-11-22 (the maintainer, in the merger chat: "Kabul, şema dahil" to the question that described decision 1, the modes in the
 repaint with no schema change, and decision 2, the history before the repaint with the new optional `TerminalSubscribe.history_lines`
@@ -266,3 +266,101 @@ step 2 is built.
 2. The main screen under the alternate screen: accept the gap, or ask `alacritty_terminal` upstream for a read accessor (or carry a
    small patch, which is a dependency decision)? Proposed: accept now, ask upstream.
 3. Should a window send its focus state once after a repaint that switches 1004 on? Proposed: no; real terminals report only changes.
+
+## Amendment A (Proposed 2026-12-08): a client that watches again takes what its old stream held before the new screen
+
+Status: **Proposed** by agent-205 (t-4606), for the follow-up "Terminal history can lose a row on resize re-subscription" (t-682,
+t-689). It adds a message to the terminal stream (a protocol change), so it waits for the maintainer's decision. Nothing is built.
+
+**What happens.** The terminal client watches again after a size when output came since its screen (`Preview::pump` in
+`crates/agora-tui/src/preview.rs`, `REPAINT_AFTER` 300 ms). It closes its stream and opens another with no history, because it
+keeps its own (decision 2). Whatever the old stream still held is dropped. The node feeds its emulator and puts each chunk and each
+size on every subscription under one lock (`bump` and `TerminalHandle::resize` in `crates/agora-node/src/terminal.rs`). A new
+subscription captures its screen and registers under the same lock. So the dropped tail is exactly what the node applied before
+the new screen. When that tail moves lines into the node's history, the pane never moves them into its own, and its history comes
+up short of the node's. Two things do that:
+- the program clears the screen (ED 2) after a resize, which moves the old screen into history;
+- a smaller size moves the screen's top rows into history.
+
+Two tests on main drive that order instead of timing it. Both are red 20 of 20 and `#[ignore]`d under the follow-up's name, in
+`crates/agora-tui/tests/history_replay.rs`:
+- `a_clear_the_node_applied_before_the_pane_watches_again_reaches_the_panes_history` (059661db8): the node's history ends in
+  `probe redrawn 1`, the pane's in `probe ready`;
+- `a_size_the_pane_had_not_read_before_it_watches_again_reaches_the_panes_history` (f47121931): the pane is three rows short.
+
+In an experiment (export only), the pane fed the old stream's rest before it painted the new screen. Its history and screen then
+equalled the node's in both cases, and across a width change 60→40→70 with lines that wrap at 40. Dropping the rest, as today, left
+all three different. Sizes therefore count as much as output: a fix must give the client every item the node put on its stream
+before the screen, in order.
+
+The web window does not watch again on a size (xterm.js reflows its own screen). When it watches again (a reconnect, a relay the
+hub let go, falling behind), its old stream is already gone, and that gap is the dropped output decision 2 names. A resync after
+falling behind (`resync_in`) also empties the subscription's queue before taking its screen.
+
+**What the client cannot do alone** (measured for the follow-up on macOS and Linux):
+- **Keep its stream and only resize** (as the web window does). This fixes the missed clear. But the pane's screen came from a
+  repaint, which draws each row at its own position and so loses soft wraps. A real shell's three-row logical line, drawn at 60
+  columns, disagreed with the node at 90 and 45 columns.
+- **Drain the old stream until it is quiet, then subscribe.** In 40 of 40 gated trials on Linux, an ED 2 written after the quiet
+  drain was queued on the old stream and missed by the pane. The node saw the clear 97–138 µs after the drain, and the snapshot came
+  at 204–279 µs.
+
+**Options.**
+- **(a) Accept the gap.** The tests stay ignored, and the follow-up records the limit. After a resize race, a pane's history can be
+  short by a screen's worth of rows (5 of 36 runs of a timed probe on macOS).
+- **(b) An in-band repaint (recommended).** The client asks for a fresh screen on the subscription it already has. Under the
+  terminal's lock, the node queues kind 1 and then kind 2 behind what that subscription already holds, and never empties the queue
+  for it. The client reads one stream in order. It takes every byte and size the node applied before the screen, then the screen at
+  the node's current size, then live output. That is the order the experiment showed to be right.
+  - **What it needs:** one message from the client on an open terminal stream. The candidate is a new client-to-node frame kind on
+    the dynamic stream itself, which the hub copies to the node's stream like kind 255. Today the hub drops any other frame a client
+    sends there (`crates/agora-hub/src/server/client.rs`); preview streams already carry client frames. A `terminal.repaint` command
+    on stream 1 would have to name the stream, and the hub would have to map stream ids, which ADR-0029 keeps it from doing to
+    subscriptions.
+  - **Limits:** at most one request is pending per subscription. A subscription whose queue is full is behind, and is resynced as
+    today.
+  - **Older nodes or hubs:** one that does not know the frame sends no screen. The client then falls back to today's watch-again
+    once a bound passes (about 1 s).
+  - **No other change:** nothing changes on the PTY read path, and the node keeps no new state.
+- **(c) A stream position.** The node counts every item it puts on subscriptions (bytes and sizes) in `bump` and `resize`: one
+  add per chunk on the PTY read path, measured with `perf-panes` and `vt-flood` before it ships. A subscription's first frame says
+  the position of its screen (a new frame kind before kind 1). The client opens the new subscription before closing the old one,
+  reads the old one until its count reaches that position, then paints.
+  - **What it needs:** one connection holding two subscriptions to one terminal at once (the hub's size book and relay credits
+    count both), a position on every resync screen, and a bound on the wait.
+  - **Result:** the same as (b) for this race, with more moving parts and a counter on the hot path. A resume after a reconnect
+    would also need the node to keep the raw bytes, which is not proposed.
+
+**Recommendation: (b).** The order is right by construction: the client never switches streams, nothing is counted, and the cost of
+one repaint is a resync's, already within ADR-0022's "terminal snapshot after switching". Every client that does not send the
+message is unchanged.
+
+**Wraps, which neither (b) nor (c) fixes.** Their limits are named here so the amendment does not claim them:
+- **Wraps within the screen.** The repaint draws every row at an absolute position, so a row the node holds as soft-wrapped reaches
+  a window as two lines. A later width change rejoins them at the node but not in the window (the shell case above). This can be
+  fixed within the screen with no schema: the repaint writes a wrapped row and its continuation in one run, with autowrap on and no
+  cursor move between, so the receiving emulator records the wrap. Proposed as its own step, tested node emulator to node emulator.
+  The experiment's width case kept its wraps because its lines came as bytes, not through a repaint.
+- **Wraps at the kind 4/live boundary.** The newest history line can continue onto the screen, and kind 4 ends with that line
+  scrolled off. At 10×5, `hard line\r\n0123456789abcdefghijABCDEFGHIJklmnopqrstKLMNOPQRSTend` leaves `0123456789` in history,
+  continued on the screen. Replayed, even a contiguous autowrap repaint of every live row and the cursor leaves `0123456789` on its
+  own line when widened to 20, where the node joins it to `abcdefghij`. Accepted: after a width change a window can show that one
+  line split.
+- **Emulators that disagree.** At scroll margins, emulators mark continuation differently. With margins 1–3 on a five-row screen,
+  `0123456789X` written from column 1 of row 5 gives Alacritty a wrap on row 5 with no following row. xterm.js (Chromium) marks row 5
+  as a continuation of row 4 for the same bytes. A web window and the node can therefore reflow such rows differently, whatever the
+  stream carries. Accepted: each window reflows what it holds, and the node's emulator stays the reference for its own history.
+
+**Build, if (b) is accepted.** Each step is pushed on its own.
+1. `protocol.md` (the frame, the order rule, the fallback) and the node: the request queues kind 1 and kind 2 behind the
+   subscription's items. Node tests for the order, and for a full queue (a resync, as today).
+2. The hub copies the client's frame on terminal relays, and drops it on other streams.
+3. `agora-tui`: `Preview::pump` asks for the repaint on its stream instead of closing it. The two tests above lose `#[ignore]` and
+   are rewritten to make the request. The web window is unchanged.
+4. Then the wrapped rows within the screen, written in one run, with its own test.
+
+**Threat model.** The request carries nothing. The screen it brings is what the subscriber may already watch (the same
+`TerminalSubscribe` grants), and one is pending at a time per subscription, so a client cannot queue more than resyncs already allow.
+
+**Performance.** (b) adds no work per byte. A repaint costs what a resync costs today. (c) would add a counter to the PTY read path
+and needs a benchmark first.
