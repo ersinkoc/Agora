@@ -80,6 +80,19 @@ const RECORD: &str = "printf '%s\\n' \"${OPENCODE_CONFIG_DIR-unset}\" >> seen; \
      (touch \"$OPENCODE_CONFIG_DIR/opencode.json\" 2>/dev/null && echo writable || echo read-only) >> seen; \
      exec \"$0\" --adapter";
 
+/// t-4539: the same for WrongStack's variable, which names the `skills/` folder below the node's folder (`<value>/<name>/SKILL.md`).
+const RECORD_WS: &str = "printf '%s\\n' \"${WRONGSTACK_SKILLS_DIRS-unset}\" >> seen; \
+     (cat \"$WRONGSTACK_SKILLS_DIRS/review/SKILL.md\" 2>/dev/null || echo unreadable) >> seen; \
+     (touch \"$WRONGSTACK_SKILLS_DIRS/x\" 2>/dev/null && echo writable || echo read-only) >> seen; \
+     exec \"$0\" --adapter";
+
+/// The kind a rig's supervisor registers: opencode's variable (the node's folder itself) or WrongStack's (its `skills/` folder).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Var {
+    Opencode,
+    WrongStack,
+}
+
 /// The calls the node made to the shared hooks.
 #[derive(Default)]
 struct Calls {
@@ -91,6 +104,7 @@ struct Rig {
     dir: PathBuf,
     repo: PathBuf,
     confined: bool,
+    var: Var,
 }
 
 impl Rig {
@@ -114,7 +128,13 @@ impl Rig {
             dir,
             repo,
             confined,
+            var: Var::Opencode,
         }
+    }
+
+    fn with(mut self, var: Var) -> Self {
+        self.var = var;
+        self
     }
 
     fn data(&self) -> PathBuf {
@@ -130,10 +150,14 @@ impl Rig {
     /// whose shared hook gives the skill `review` when `give` says so.
     fn supervisor(&self, give: bool, calls: &Arc<Calls>) -> Supervisor {
         let fake = fake_agent_bin::path_buf();
+        let (record, var, engine) = match self.var {
+            Var::Opencode => (RECORD, "OPENCODE_CONFIG_DIR", 17),
+            Var::WrongStack => (RECORD_WS, "WRONGSTACK_SKILLS_DIRS", 24),
+        };
         let manifest = Manifest::parse(&format!(
-            "kind = \"oc\"\ndisplay_name = \"OC\"\nversion = \"1\"\nmin_engine = 17\n\
-             [adapter]\ncommand = [\"/bin/sh\", \"-c\", {RECORD:?}, {:?}]\n\
-             [skills]\nlayout = \"skills_folder\"\nenv = \"OPENCODE_CONFIG_DIR\"\n",
+            "kind = \"oc\"\ndisplay_name = \"OC\"\nversion = \"1\"\nmin_engine = {engine}\n\
+             [adapter]\ncommand = [\"/bin/sh\", \"-c\", {record:?}, {:?}]\n\
+             [skills]\nlayout = \"skills_folder\"\nenv = \"{var}\"\n",
             fake.to_str().unwrap()
         ))
         .unwrap();
@@ -229,10 +253,15 @@ impl Rig {
         }
     }
 
-    /// One launch's three lines as expected for a launch given the skill as `given N`.
+    /// One launch's three lines as expected for a launch given the skill as `given N`: the variable names the folder, or for WrongStack
+    /// its `skills/` folder.
     fn launch(&self, dir: &Path, n: usize) -> Vec<String> {
+        let named = match self.var {
+            Var::Opencode => dir.to_path_buf(),
+            Var::WrongStack => dir.join("skills"),
+        };
         vec![
-            dir.to_str().unwrap().to_string(),
+            named.to_str().unwrap().to_string(),
             format!("given {n}"),
             if self.confined {
                 "read-only"
@@ -314,5 +343,25 @@ fn an_adapter_agent_given_no_skill_gets_no_variable_at_a_start_or_a_restart() {
             .any(|e| matches!(e, SupervisorEvent::AdapterCrashed { .. }))
     });
     assert_eq!(rig.seen(&mut sup, "one", 6)[3..], unset[..]);
+    sup.stop(&id).unwrap();
+}
+
+/// t-4539 (M8.4): WrongStack's structured kind takes its skills through `WRONGSTACK_SKILLS_DIRS`, which names the `skills/` folder below
+/// the node's folder; a restart keeps it, and a confined agent reads it and cannot write it.
+#[test]
+fn a_wrongstack_adapter_agent_gets_its_skills_folder_below_the_nodes_folder() {
+    let _serial = serial();
+    let rig = Rig::new("ws").with(Var::WrongStack);
+    let calls = Arc::new(Calls::default());
+    let mut sup = rig.supervisor(true, &calls);
+    let id = sup.start(&rig.request("one"), Instant::now()).unwrap();
+    let dir = Rig::skills_dir(&rig.data(), &id);
+    assert_eq!(rig.seen(&mut sup, "one", 3), rig.launch(&dir, 1));
+    let _ = sup.adapter_prompt(&id, "crash", false);
+    tick_until(&mut sup, |e| {
+        e.iter()
+            .any(|e| matches!(e, SupervisorEvent::AdapterCrashed { .. }))
+    });
+    assert_eq!(rig.seen(&mut sup, "one", 6)[3..], rig.launch(&dir, 1)[..]);
     sup.stop(&id).unwrap();
 }

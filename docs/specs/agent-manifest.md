@@ -63,7 +63,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
 
 [process]
@@ -162,6 +162,8 @@ format = "json"                         # only json for now
 # every restart the folder is written again with only the skills still given, so it holds nothing else.
 # layout = "skills_folder"                   # `skills/<name>/<files>` and nothing else
 # env = "OPENCODE_CONFIG_DIR"                # opencode: read as one more configuration folder (probed with opencode-ai 1.19.6)
+# env = "WRONGSTACK_SKILLS_DIRS"             # WrongStack (structured): the node names the folder's `skills/` in it, which WrongStack
+#                                            # reads as `<value>/<name>/SKILL.md` (probed with 1.8.3, min_engine 24, t-4539)
 # A terminal kind may take the same layout through its flag, naming the `skills/` folder in it (min_engine 17):
 # layout = "skills_folder"
 # flag = ["--skills-dir", "{skills_dir}/skills"]   # WrongStack: reads `<folder>/<name>/SKILL.md` (probed with 1.8.3, t-2398)

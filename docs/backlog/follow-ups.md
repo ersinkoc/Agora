@@ -12,10 +12,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   lists only the columns an existing action reaches (give, take back, the review's Accept and Return). Reopening a done task, or a
   person moving a Backlog or Doing task to Review or Done without an agent, needs a new `BoardEdit` arm (a schema step) and a
   **decision**: ADR-0148 keeps moves to their meaning, only an agent claims and only a person accepts. Wait for the maintainer to ask.
-- **WrongStack's structured kind has no route for shared skills** (t-2398, agent-113, 2026-12-08). `wrongstack-acp` is started through
-  an adapter, so it takes skills only through a variable of `SKILLS_ENV` (`agora-adapters`), and that variable names the node's folder
-  itself, while `WRONGSTACK_SKILLS_DIRS` would have to name its `skills/` folder below. It needs an engine step: a layout whose folder
-  is the skills themselves, or the variable's value with `/skills`. The terminal kind (`wrongstack`) has them through `--skills-dir`.
 - **WrongStack's `--mcp-config` merges when given twice, from the release with `--skills-dir`** (upstream's notes, t-2398; not probed).
   The combined file (`shared_in_config`, ADR-0122 Amendment C) could become `shared_flag` once a probe on a real version confirms it.
 - **The desktop app twice saved the hub `agora desktop` asked for with no Connect** (t-4246, white/agent-85 on WHITE, 2026-12-08; seen

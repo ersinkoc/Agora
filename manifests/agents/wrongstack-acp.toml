@@ -1,7 +1,7 @@
 kind = "wrongstack-acp"
 display_name = "WrongStack (structured)"
-version = "2026.12.03.1"
-min_engine = 13
+version = "2026.12.08.1"
+min_engine = 24
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
 install_dirs = ["~/.wrongstack/bin"]
@@ -12,3 +12,12 @@ install_dirs = ["~/.wrongstack/bin"]
 # version of the same agent is the `wrongstack` kind.
 [structured]
 acp = { argv = ["wstack", "acp", "serve"] }
+
+[skills]
+# ADR-0122 (M8.4, t-4539): the owner's shared skills, written by the node to a folder of its own (`skills/<name>/<files>` and nothing
+# else). An adapter kind has no command line of its own, so the node names the folder's `skills/` in `WRONGSTACK_SKILLS_DIRS`, which
+# WrongStack reads as `<value>/<name>/SKILL.md`: extra skills below the person's own and the project's (probed offline on 2026-12-08 with
+# WrongStack 1.8.3 in a scratch WRONGSTACK_HOME, no session and no account: `skills list --json` lists a skill there as
+# `"source": "extra"`, and the folder above lists none). The terminal kind (`wrongstack`) takes the same folder through `--skills-dir`.
+layout = "skills_folder"
+env = "WRONGSTACK_SKILLS_DIRS"

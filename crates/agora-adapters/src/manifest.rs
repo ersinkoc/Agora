@@ -19,7 +19,8 @@ use serde::Deserialize;
 /// 20: `[skills] layout = "codex_plugin_cache"` with `{plugin_id}` in its flag (ADR-0122 Amendment B, t-2316).
 /// 21: `[hooks] windows_shell = "powershell"`, hooks given as arguments on Windows (ADR-0118 step 5, t-2569).
 /// 22: `[mcp] shared_in_config`, the mesh server and the shared servers in one file outside the worktree (ADR-0122 Amendment C, t-2318).
-pub const ENGINE_VERSION: u32 = 23;
+/// 24: `[skills] env = "WRONGSTACK_SKILLS_DIRS"`, a variable that names the `skills/` folder below the node's folder (M8.4, t-4539).
+pub const ENGINE_VERSION: u32 = 24;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -921,13 +922,40 @@ pub struct SkillsSpec {
     pub env: Option<String>,
 }
 
-/// The variables a manifest may name in `[skills] env`, each with the one layout the tool reads from the folder it names. A closed list:
-/// a variable that also brings in more than skills is added only once what it reads from the folder was checked. `OPENCODE_CONFIG_DIR`:
-/// opencode-ai 1.19.6 adds `<dir>/skills/<name>/SKILL.md` to the skills from its other sources (probed on 2026-12-04); other folders
-/// it reads there (its own `opencode.json`, agents, commands, plugins) the node never writes, and makes sure before every launch that
-/// the folder holds nothing but the skills it gave.
-pub const SKILLS_ENV: &[(&str, SkillsLayout)] =
-    &[("OPENCODE_CONFIG_DIR", SkillsLayout::SkillsFolder)];
+/// One variable a manifest may name in `[skills] env`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkillsEnv {
+    pub var: &'static str,
+    /// The one layout the tool reads from the folder.
+    pub layout: SkillsLayout,
+    /// What the variable names below the node's folder: "" the folder itself, else a folder in it.
+    pub below: &'static str,
+    /// The engine that knows the variable.
+    pub min_engine: u32,
+}
+
+/// The variables a manifest may name in `[skills] env`. A closed list: a variable that also brings in more than skills is added only once
+/// what it reads from the folder was checked.
+/// - `OPENCODE_CONFIG_DIR`, the folder itself: opencode-ai 1.19.6 adds `<dir>/skills/<name>/SKILL.md` to the skills from its other sources
+///   (probed on 2026-12-04); other folders it reads there (its own `opencode.json`, agents, commands, plugins) the node never writes, and
+///   makes sure before every launch that the folder holds nothing but the skills it gave.
+/// - `WRONGSTACK_SKILLS_DIRS`, the folder's `skills/` (t-4539): WrongStack 1.8.3 reads `<value>/<name>/SKILL.md` as extra skills, below
+///   the person's own and the project's (probed offline on 2026-12-08: `skills list --json` lists the skill as `"source": "extra"`, and
+///   the folder above lists none); it reads nothing else there.
+pub const SKILLS_ENV: &[SkillsEnv] = &[
+    SkillsEnv {
+        var: "OPENCODE_CONFIG_DIR",
+        layout: SkillsLayout::SkillsFolder,
+        below: "",
+        min_engine: 17,
+    },
+    SkillsEnv {
+        var: "WRONGSTACK_SKILLS_DIRS",
+        layout: SkillsLayout::SkillsFolder,
+        below: "skills",
+        min_engine: 24,
+    },
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1369,9 +1397,12 @@ impl Manifest {
                     }
                 }
                 Some(var) => {
+                    let listed = SKILLS_ENV
+                        .iter()
+                        .find(|e| e.var == var.as_str() && e.layout == sk.layout);
                     if !adapter
                         || !sk.flag.is_empty()
-                        || !SKILLS_ENV.contains(&(var.as_str(), sk.layout))
+                        || listed.is_none_or(|e| self.min_engine < e.min_engine)
                         || self.skills_env_taken(var)
                     {
                         return Err(invalid("skills.env"));
@@ -2451,8 +2482,8 @@ mod launch_tests {
         }
         // Every variable on the list is free of what the node passes or sets for an adapter, and each such source would be refused.
         let m = Manifest::parse(&acp(17, route)).unwrap();
-        for (var, _) in SKILLS_ENV {
-            assert!(!m.skills_env_taken(var), "{var}");
+        for e in SKILLS_ENV {
+            assert!(!m.skills_env_taken(e.var), "{}", e.var);
         }
         for taken in [
             "PATH",
@@ -2467,6 +2498,18 @@ mod launch_tests {
         ] {
             assert!(m.skills_env_taken(taken), "{taken}");
         }
+        // t-4539: WrongStack's variable names the `skills/` folder below the node's folder (WrongStack 1.8.3 reads
+        // `<value>/<name>/SKILL.md`; the folder above lists none), and only from engine 24, which knows it.
+        let ws = "[skills]\nlayout = \"skills_folder\"\nenv = \"WRONGSTACK_SKILLS_DIRS\"\n";
+        let sk = Manifest::parse(&acp(24, ws)).unwrap().skills.unwrap();
+        assert_eq!(
+            crate::inject::skills_env(&sk, std::path::Path::new("/d/skills/agent-1")),
+            Some((
+                "WRONGSTACK_SKILLS_DIRS".to_string(),
+                "/d/skills/agent-1/skills".to_string()
+            ))
+        );
+        assert!(Manifest::parse(&acp(23, ws)).is_err());
         // An `[adapter]` kind takes the same route.
         let adapter = route.replace("[skills]", "[adapter]\ncommand = [\"x\"]\n[skills]");
         assert!(

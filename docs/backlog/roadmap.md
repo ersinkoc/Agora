@@ -110,9 +110,9 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   [ADR-0133](../adr/0133-shared-mcp-servers-can-restart-within-an-agent-run.md)'s restarts and URL bridge (its server stream and session end
   too, 2026-11-29), a held run's bindings taken back after a node restart (2026-11-29), and skills for opencode through
   `OPENCODE_CONFIG_DIR` (2026-12-04), Codex through its own plugin cache (ADR-0122 Amendment B, t-2316, 92228969f), and WrongStack's
-  terminal kind through `--skills-dir` (t-2398, 8e608bcfc, 2026-12-08; probed on 1.8.3).
+  terminal kind through `--skills-dir` (t-2398, 8e608bcfc, 2026-12-08; probed on 1.8.3), and its structured kind (`wrongstack-acp`)
+  through `WRONGSTACK_SKILLS_DIRS`, which names the folder's `skills/` (engine 24, t-4539).
   Left:
-  - WrongStack's structured kind (`wrongstack-acp`, an engine step: follow-ups);
   - agy 1.5.20 has no per-launch skills route: `--settings` refuses every skill or plugin key, and plugins install into `~/.gemini`
     only.
   Checked 2026-12-03 (t-829, gmktec/agent-17, no account used): Claude Code 2.1.334 validates the shared plugin folder (`claude plugin
