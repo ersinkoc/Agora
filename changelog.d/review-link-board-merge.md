@@ -1,0 +1,1 @@
+- Merging stored task boards keeps review links and their history when the reviewed card has already been purged (ADR-0155).

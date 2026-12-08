@@ -1140,7 +1140,7 @@ mod board_tests {
 
     /// ADR-0155 (t-2931 slice 3d-1): a stored board brings back who held each task and which task a review task reviews, so a hub
     /// restart keeps former holders from reviewing; a value the hub does not write refuses the board; a merge renames a link with its
-    /// task and drops one to another board's task (its authors stay).
+    /// task.
     #[test]
     fn a_stored_board_keeps_its_review_provenance() {
         let held = json!({"agents": ["n1/a", "n2/b"], "overflow": false});
@@ -1203,6 +1203,42 @@ mod board_tests {
         let moved_work = rows.iter().find(|t| t["holders"] == held).unwrap();
         assert_eq!(moved_review["reviews"], moved_work["id"]);
         assert_ne!(moved_work["id"], json!("t-1"));
+    }
+
+    #[test]
+    fn a_merged_review_keeps_the_reference_to_its_purged_task() {
+        let authors = json!({"agents": ["n1/a"], "overflow": false});
+        let review = json!({"id": "t-2", "title": "Review", "detail": "", "depends_on": [], "done": false, "reviews": "t-1", "authors": authors});
+        let own = json!({"next": 3, "tasks": [review], "leases": [], "provenance": 1})
+            .to_string()
+            .into_bytes();
+        let boards = Boards::new();
+        boards.load("p", &own, 0);
+        let single: Value = serde_json::from_slice(&boards.snapshot("p", 0).unwrap()).unwrap();
+        assert_eq!(saved_task(&single, "t-2")["reviews"], "t-1");
+
+        for id in ["t-1", "t-3"] {
+            let other_task =
+                json!({"id": id, "title": "Other", "detail": "", "depends_on": [], "done": false});
+            let other = json!({"next": 4, "tasks": [other_task], "leases": [], "provenance": 1})
+                .to_string()
+                .into_bytes();
+            let merged = boards.merge_snapshots(&[own.clone(), other], 0, |_| false);
+            let merged: Value = serde_json::from_slice(&merged.bytes).unwrap();
+            let review = saved_task(&merged, "t-2");
+            assert!(
+                review["reviews"].is_string(),
+                "merged review lost its archived reference"
+            );
+            let expected = if id == "t-1" { "t-4" } else { "t-1" };
+            assert_eq!(review["reviews"], expected);
+            assert_eq!(review["authors"], authors);
+            assert!(merged["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|task| task["id"] != expected));
+        }
     }
 
     /// ADR-0155 (t-3069): the shared board writes its project's team, so it answers `team_status` and `team_role`, the caller as its own

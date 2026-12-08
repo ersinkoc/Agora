@@ -262,13 +262,14 @@ export function GuideSection({ source, projectId, agents }: { source: SharedSour
   </section>;
 }
 
-/** Re-renders when `atMs` passes, so a permission's end shows without another change to the team. */
+/** Re-renders at a deadline even when the team receives no changes. */
 function useRenderAt(atMs: number | undefined): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (atMs === undefined || atMs <= now) return undefined;
     // setTimeout holds at most 2^31 - 1 ms; a later end re-arms when that one fires.
-    const id = setTimeout(() => setNow(Date.now()), Math.min(atMs - now + 50, 2_147_483_647));
+    const delay = Math.max(0, atMs - Date.now());
+    const id = setTimeout(() => setNow(Date.now()), Math.min(delay + 50, 2_147_483_647));
     return () => clearTimeout(id);
   }, [atMs, now]);
   return now;
@@ -399,6 +400,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const startChoices = starter ? teamStartChoices(starter.projects, starter.machines, target) : undefined;
   const canStart = !!act && !!startChoices && startChoices.projects.length > 0 && !!rolePreset('developer');
   const started = act ? roleStartRows(target, source?.agents ?? [], source?.online ?? new Set(), held) : [];
+  useRenderAt(started.length ? Math.min(...started.map(({ start }) => start.untilMs)) : undefined);
   const startPreset = starting && starting !== 'choose' ? rolePreset(starting) : undefined;
   const candidates = act ? teamCandidates(source?.agents ?? [], target, source?.online ?? new Set())
     .filter((c) => ask === 'leader' ? c.agent.id !== leader?.agent?.id || JSON.stringify(c.identity) !== JSON.stringify(leader.member.identity) : !held.has(JSON.stringify(c.identity))) : [];

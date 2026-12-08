@@ -934,7 +934,7 @@ impl Boards {
             |b: &Value| -> Vec<Value> { b["tasks"].as_array().cloned().unwrap_or_default() };
         let id_of = |t: &Value| t["id"].as_str().unwrap_or("").to_string();
         let task_number = |id: &str| id.strip_prefix("t-").and_then(|n| n.parse::<u64>().ok());
-        // Above every id any of them names, a dependency's included: a new id never meets one.
+        // Above every id any of them names, including dependencies and review links to missing cards.
         let mut next = boards
             .iter()
             .map(|b| b["next"].as_u64().unwrap_or(1))
@@ -943,7 +943,9 @@ impl Boards {
                     .into_iter()
                     .flat_map(|t| {
                         let deps = t["depends_on"].as_array().cloned().unwrap_or_default();
-                        std::iter::once(t["id"].clone()).chain(deps)
+                        std::iter::once(t["id"].clone())
+                            .chain(deps)
+                            .chain(t.get("reviews").cloned())
                     })
                     .filter_map(|id| id.as_str().and_then(task_number))
                     .map(|n| n.saturating_add(1))
@@ -1009,27 +1011,28 @@ impl Boards {
             for mut t in mine {
                 let rename = |id: &str| renamed.get(id).cloned().unwrap_or_else(|| id.to_string());
                 t["id"] = Value::String(rename(&id_of(&t)));
+                let mut reference = |id: &str| {
+                    if own.contains(id) {
+                        rename(id)
+                    } else if taken.contains(id) {
+                        // Keep a missing reference distinct from another board's task with that id.
+                        unmet
+                            .entry(id.to_string())
+                            .or_insert_with(|| {
+                                let id = format!("t-{next}");
+                                next = next.saturating_add(1);
+                                id
+                            })
+                            .clone()
+                    } else {
+                        id.to_string()
+                    }
+                };
                 if let Some(deps) = t["depends_on"].as_array_mut() {
                     for d in deps.iter_mut() {
-                        let Some(x) = d.as_str() else {
-                            continue;
-                        };
-                        let to = if own.contains(x) {
-                            rename(x)
-                        } else if taken.contains(x) {
-                            // Another board's task has this id: an id no task has keeps it unmet, as it was on its own board.
-                            unmet
-                                .entry(x.to_string())
-                                .or_insert_with(|| {
-                                    let id = format!("t-{next}");
-                                    next = next.saturating_add(1);
-                                    id
-                                })
-                                .clone()
-                        } else {
-                            x.to_string()
-                        };
-                        *d = Value::String(to);
+                        if let Some(id) = d.as_str() {
+                            *d = Value::String(reference(id));
+                        }
                     }
                 }
                 if let Some(parent) = t["parent_task_id"].as_str().filter(|id| own.contains(*id)) {
@@ -1038,14 +1041,9 @@ impl Boards {
                     linked.insert(parent.clone());
                     t["parent_task_id"] = json!(parent);
                 }
-                // ADR-0155 (t-2931 slice 3d-1): a review link follows its task's new id; one to a task of another board is dropped
-                // (its `authors` stay, so they stay refused).
-                if let Some(reviewed) = t["reviews"].as_str().map(str::to_string) {
-                    if own.contains(&reviewed) {
-                        t["reviews"] = json!(rename(&reviewed));
-                    } else if let Some(row) = t.as_object_mut() {
-                        row.remove("reviews");
-                    }
+                // ADR-0155: a review link stays with its recorded authors after the reviewed task has been purged.
+                if let Some(reviewed) = t["reviews"].as_str() {
+                    t["reviews"] = Value::String(reference(reviewed));
                 }
                 tasks.push(t);
             }

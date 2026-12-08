@@ -1,0 +1,1 @@
+- The Team tab now clears expired starts from role presets after ten minutes, even when the tab stays open (ADR-0155).

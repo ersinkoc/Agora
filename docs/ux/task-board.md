@@ -204,8 +204,8 @@ the ordinary start window opens with that role's preset: the Helper's agent kind
 language, that names the role and tells the agent to read it with `team_role`. A folder of another project is refused there. The start
 gives no role: the new agent is listed under **Roles** with its role as **Starting**, then **Waiting to connect** while it is not
 running with a known run on a connected machine, and then **Give it the role** (**Make leader** for the leader), which sends the same
-change as **Give a role**, tied to its current run. **×** forgets the start. The window keeps these starts in memory for ten minutes;
-an agent that was closed, or that has a role by then, is no longer listed there.
+change as **Give a role**, tied to its current run. **×** forgets the start. A pending start disappears after ten minutes, when its
+agent closes, or as soon as the agent has a role.
 
 **Agora guide** (ADR-0155 point 11), for the owner with a device key: whether this project's agents get the guide
 (`docs/skills/agora-mesh/SKILL.md`, shared with agents as `agora-mesh`) at their next start. When it is not shared, shared for another

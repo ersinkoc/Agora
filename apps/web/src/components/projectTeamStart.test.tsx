@@ -2,13 +2,13 @@
 // t-2126 (ADR-0155 decision 10): Start from preset in the Team tab, and the started agent waiting for the owner to give its role.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { CommandBody } from '../net/live';
 import { runHex, teamKey, type TeamV } from '../net/team';
-import { forgetRoleStarts, noteRoleStart } from '../net/teamStart';
+import { forgetRoleStarts, noteRoleStart, ROLE_START_WAIT_MS } from '../net/teamStart';
 import type { BoardModel } from '../net/view';
 import { GiveContext, type GiveApi, type StartForTask } from './GiveTask';
 import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
@@ -41,6 +41,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   host.remove();
   forgetRoleStarts();
 });
@@ -109,5 +110,19 @@ describe('Start from preset in Team', () => {
     expect(document.querySelector('[role=alert]')?.textContent).toContain('Someone changed the team first. Look at it again, then choose again.');
     await click(row()?.querySelector('[data-team-action="forget-start"]'));
     expect(row()).toBeNull();
+  });
+
+  it('removes expired starts from an unchanged Team tab, one deadline at a time', () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    noteRoleStart('m1/agent-7', board, 'reviewer', now - ROLE_START_WAIT_MS + 1000);
+    noteRoleStart('m1/agent-8', board, 'developer', now - ROLE_START_WAIT_MS + 2000);
+    show([]);
+    const rows = () => [...host.querySelectorAll('[data-team-start]')].map((row) => row.getAttribute('data-team-start'));
+    expect(rows()).toEqual(['m1/agent-7', 'm1/agent-8']);
+    act(() => { vi.advanceTimersByTime(1100); });
+    expect(rows()).toEqual(['m1/agent-8']);
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(rows()).toEqual([]);
   });
 });
