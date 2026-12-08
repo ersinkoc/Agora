@@ -75,8 +75,8 @@ try {
     const tag = `${w}x${h}`;
     await page.goto(`${origin}/#/`);
     if (w === 768) {
-      // A tablet keeps the full window; its terminals get the key bar.
-      await page.waitForSelector('.ide', { timeout: 10000 });
+      // A tablet keeps the full window (either frame: the shell, t-3703, or the old one); its terminals get the key bar.
+      await page.waitForSelector('.ide, .shell', { timeout: 10000 });
       check(!(await page.locator('.phone').count()), `${tag}: a tablet keeps the full window`);
       await page.goto(`${origin}/#/agent/${encodeURIComponent(shell)}`);
       await page.waitForSelector('.key-bar', { timeout: 10000 });

@@ -29,7 +29,12 @@ try {
   assert.match(text, /<img src=x/);
   // The only buttons are the machine choice (radios): nothing installs, starts or saves.
   assert.equal(await section.locator('button:not([role="radio"])').count(), 0, 'no install or save action');
-  assert.ok(await page.locator('nav a[href="#/device/agents"]').count() > 0);
+  // Linked: the page's menu links the section; under the window shell (t-3703) the Settings place lists it, chosen.
+  // (The old frame's Settings is a page of its own, without the window's frame, so the shell's bar is looked for, not waited for.)
+  if ((await page.locator('nav.shell-bar').count()) > 0) {
+    const row = page.locator('nav[aria-label="Settings sections"] button', { hasText: /^Agents$/ });
+    assert.equal(await row.getAttribute('aria-current'), 'true', 'the Settings place lists Agents, chosen');
+  } else assert.ok(await page.locator('nav a[href="#/device/agents"]').count() > 0);
   const wide = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
   assert.equal(wide, false, 'no horizontal page scroll');
   const shots = process.env.AGORA_SCREENSHOTS;

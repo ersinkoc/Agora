@@ -38,7 +38,8 @@ try {
   page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(origin).origin && !['data:', 'blob:'].includes(u.protocol)) elsewhere.push(r.url()); });
   const openEditor = async () => {
     await page.goto(`${origin}/#/`);
-    await page.waitForSelector('.ide');
+    // The window, in either frame (the shell, t-3703, or the old one).
+    await page.waitForSelector('.ide, .shell');
     await page.keyboard.press('Control+k');
     await page.keyboard.type('Edit theme');
     await page.keyboard.press('Enter');

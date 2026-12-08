@@ -94,8 +94,10 @@ try {
   check(keyed === after - 4 && (await page.evaluate(() => document.activeElement?.getAttribute('role'))) === 'separator', `a focused divider moves with the arrow keys and keeps focus (${after}% → ${keyed}%)`);
 
   // Maximize the first pane: one terminal on screen (the others closed their streams); restore brings the four back.
+  // Maximize is in the pane's ⋯ (t-3977 pane strip B); Restore stays in the maximized pane's bar.
   await panes.first().click();
-  await page.getByRole('button', { name: 'Maximize', exact: true }).first().click();
+  await page.locator('[data-layout-root]').getByRole('button', { name: /^Pane options: / }).first().click();
+  await page.getByRole('menuitem', { name: 'Maximize', exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll('[data-pane] .xterm').length === 1);
   check((await separators.count()) === 0, 'maximize shows one pane, without dividers; the hidden terminals are unmounted');
   await page.getByRole('button', { name: 'Restore', exact: true }).first().click();

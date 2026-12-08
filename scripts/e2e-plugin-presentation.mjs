@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hubBody, hubHeaders } from './hub-headers.mjs';
+import { chooseFrame } from './e2e-frame.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dist = process.env.AGORA_PLUGIN_WEB ?? join(root, 'apps/web/dist');
@@ -68,6 +69,8 @@ try {
     if (window !== window.top) return;
     for (const [key, value] of Object.entries(values)) localStorage.setItem(key, value);
   }, storage);
+  // The frame AGORA_E2E_FRAME asks for (scripts/e2e-frame.mjs); the shell starts on Agents, where the stored layout's panes are.
+  await chooseFrame(context);
   page = await context.newPage();
   const messages = new Map();
   const errors = [];
@@ -136,7 +139,8 @@ try {
   await page.locator(`[data-plugin-status="${ids[0]}"]`).click();
   await firstFrame.waitFor();
   const statusLine = page.locator('[data-region="status-line"]');
-  const ownStatus = statusLine.getByRole('link', { name: /machines online/i });
+  // The window's own status: a link in the old frame, a button in the shell's status bar (t-3703).
+  const ownStatus = statusLine.getByRole('link', { name: /machines online/i }).or(statusLine.getByRole('button', { name: /machines online/i }));
   assert.ok(await ownStatus.isVisible());
   await page.setViewportSize({ width: 760, height: 800 });
   await segment.first().waitFor({ state: 'hidden' });
