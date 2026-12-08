@@ -259,6 +259,13 @@ file, or none, stops the release); the Sign step signs it under `agora-desktop-m
 `scripts/check-release-manifest.sh` checks its exact bytes, the refusals, that the program's manifest still names only the programs, and
 that no signature under `file` or `agora-release-manifest` passes for it, nor its for them. The first release built from this ships it.
 
+Built (2026-12-08, t-4541 step 2): `install.sh --desktop` and `install.ps1 -Desktop` check it for every release from 0.3.63 (the first
+built after step 1) whose signature they check: its signature under `agora-desktop-manifest`, its `version` equal to the release asked
+for, and this system's installer entry (`system`, `file`, size and SHA-256) exactly; a release from 0.3.63 without it is refused, before
+anything changes. Releases before 0.3.63 keep the checks they had. `scripts/test-install.sh` covers an older signed AppImage served under
+the tag, a missing manifest, one of another version, one changed after signing and one signed under `file` or `agora-release-manifest`
+(red first); `scripts/check-release-install.{sh,ps1}` expect the line that says the manifest was verified from 0.3.63.
+
 **Threat model (rows to add when accepted).** A release host can no longer serve an older signed installer under a newer release, on any
 system, once that release ships the desktop manifest. Residual, as for the program: it can withhold a release; the release key stays
 the root of trust.

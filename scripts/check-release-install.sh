@@ -94,8 +94,12 @@ case "$os" in
         ok "install.sh installed $version into a scratch folder and '$bin --version' says '$said'"
         cmp -s "$scratch/home/.$bin/release-key" "$key" || fail "the pinned release key is not docs/security/release-key.pub"
         if [ -n "$with_app" ]; then
-            grep -q "^Desktop app: checksum and release signature verified" "$scratch/install.log" \
-                || fail "install.sh --desktop did not say it verified the desktop app's signature"
+            # From 0.3.63 the release's signed desktop manifest is checked too (ADR-0019 Amendment B), and the line says so.
+            app_line="Desktop app: checksum and release signature verified"
+            if awk -v v="$version" 'BEGIN { split(v, x, "."); exit !(x[1] > 0 || x[2] > 3 || (x[2] == 3 && x[3] + 0 >= 63)) }'; then
+                app_line="Desktop app: checksum, release signature and desktop manifest verified"
+            fi
+            grep -qx "$app_line" "$scratch/install.log" || fail "install.sh --desktop did not say '$app_line'"
             case "$os" in
                 Linux)
                     [ -x "$scratch/bin/$bin-desktop-linux-x86_64.AppImage" ] || fail "install.sh --desktop put no runnable AppImage beside the program"

@@ -79,17 +79,21 @@ publish() {
 }
 
 # Publishes under tag v$1 the desktop app for this system: on Linux an AppImage that is the text "app $2", on macOS a "disk image" (a tar
-# file, opened by the fake hdiutil) holding Agora.app whose Info.plist says version $2; with its checksum and signature.
+# file, opened by the fake hdiutil) holding Agora.app whose Info.plist says version $2; with its checksum and signature; and (from 0.3.63,
+# or when $3 is given) a desktop manifest signed under agora-desktop-manifest naming version ${3:-$1} with the installer's size and
+# SHA-256 (ADR-0019 Amendment B).
 publish_desktop() {
     d="$T/host/v$1"
     mkdir -p "$d"
     case "$target" in
         *-linux-gnu)
             app=agora-desktop-linux-x86_64.AppImage
+            system=linux-x86_64
             printf 'app %s\n' "$2" > "$d/$app"
             ;;
         aarch64-apple-darwin)
             app=agora-desktop-macos-arm64.dmg
+            system=macos-arm64
             rm -rf "$T/dmg"
             mkdir -p "$T/dmg/Agora.app/Contents/MacOS"
             printf '#!/bin/sh\nsleep 30\n' > "$T/dmg/Agora.app/Contents/MacOS/Agora"
@@ -100,8 +104,18 @@ publish_desktop() {
             ;;
     esac
     sha "$d/$app" > "$d/$app.sha256"
-    rm -f "$d/$app.sig"
+    rm -f "$d/$app.sig" "$d/agora-desktop-manifest.json" "$d/agora-desktop-manifest.json.sig"
     ssh-keygen -q -Y sign -f "$T/keys/release" -n file "$d/$app" 2> /dev/null
+    if [ -z "${3:-}" ] && command -v node > /dev/null 2>&1 \
+        && awk -v v="$1" 'BEGIN { split(v, x, "."); exit !(x[1] > 0 || x[2] > 3 || (x[2] == 3 && x[3] >= 63)) }'; then
+        # The honest manifest is the release workflow's own writer's (scripts/desktop-manifest.mjs), so the reader is tested on its bytes.
+        node "$root/scripts/desktop-manifest.mjs" "$d" "v$1" 5 > /dev/null
+        ssh-keygen -q -Y sign -f "$T/keys/release" -n agora-desktop-manifest "$d/agora-desktop-manifest.json" 2> /dev/null
+    elif [ -n "${3:-}" ] || awk -v v="$1" 'BEGIN { split(v, x, "."); exit !(x[1] > 0 || x[2] > 3 || (x[2] == 3 && x[3] >= 63)) }'; then
+        printf '{"format":1,"version":"%s","channel":"stable","published_ms":5,"installers":[{"system":"%s","file":"%s","size":%s,"sha256":"%s"}]}\n' \
+            "${3:-$1}" "$system" "$app" "$(wc -c < "$d/$app" | tr -d ' ')" "$(sha "$d/$app")" > "$d/agora-desktop-manifest.json"
+        ssh-keygen -q -Y sign -f "$T/keys/release" -n agora-desktop-manifest "$d/agora-desktop-manifest.json" 2> /dev/null
+    fi
 }
 
 failures=0
@@ -250,6 +264,43 @@ if [ "$target" = x86_64-unknown-linux-gnu ]; then
     publish 0.3.60 0.3.60
     expect_app "--desktop with a release before 0.3.61 (no desktop installers) is refused before anything changes" refused none none \
         "$(install "" --version 0.3.60 --desktop)"
+
+    # ADR-0019 Amendment B: from 0.3.63 the signed desktop manifest names the installer, so an older signed one under a newer tag is
+    # refused, and so is a release without the manifest, one of another version, one changed after it was signed, or one signed under
+    # another namespace.
+    publish 0.3.63 0.3.63
+    publish_desktop 0.3.63 0.3.63
+    expect_app "from 0.3.63, an AppImage its signed desktop manifest names installs" ok "Agora 0.3.63" "app 0.3.63" \
+        "$(install "" --version 0.3.63 --desktop)"
+    if grep -q 'Desktop app: checksum, release signature and desktop manifest verified' "$T/out"; then
+        echo "ok   from 0.3.63, the script says the desktop manifest was verified"
+    else
+        echo "FAIL from 0.3.63, the script does not say the desktop manifest was verified"; sed 's/^/     /' "$T/out"; failures=$((failures + 1))
+    fi
+    publish_desktop 0.3.62 0.3.62
+    cp "$T/host/v0.3.62/agora-desktop-linux-x86_64.AppImage" "$T/host/v0.3.62/agora-desktop-linux-x86_64.AppImage.sha256" \
+        "$T/host/v0.3.62/agora-desktop-linux-x86_64.AppImage.sig" "$T/host/v0.3.63/"
+    expect_app "from 0.3.63, an older signed AppImage served under the tag is refused: nothing is installed" refused none none \
+        "$(install "" --version 0.3.63 --desktop)"
+    publish_desktop 0.3.63 0.3.63
+    rm "$T/host/v0.3.63/agora-desktop-manifest.json"
+    expect_app "from 0.3.63, a release without its desktop manifest is refused" refused none none "$(install "" --version 0.3.63 --desktop)"
+    publish_desktop 0.3.63 0.3.63 0.3.64
+    expect_app "from 0.3.63, a desktop manifest of another version is refused" refused none none "$(install "" --version 0.3.63 --desktop)"
+    publish_desktop 0.3.63 0.3.63
+    printf ' ' >> "$T/host/v0.3.63/agora-desktop-manifest.json"
+    expect_app "from 0.3.63, a desktop manifest changed after it was signed is refused" refused none none \
+        "$(install "" --version 0.3.63 --desktop)"
+    for ns in file agora-release-manifest; do
+        publish_desktop 0.3.63 0.3.63
+        rm "$T/host/v0.3.63/agora-desktop-manifest.json.sig"
+        ssh-keygen -q -Y sign -f "$T/keys/release" -n "$ns" "$T/host/v0.3.63/agora-desktop-manifest.json" 2> /dev/null
+        expect_app "from 0.3.63, a desktop manifest signed under $ns is refused" refused none none \
+            "$(install "" --version 0.3.63 --desktop)"
+    done
+    publish_desktop 0.3.63 0.3.63
+    expect_app "from 0.3.63, without --desktop the desktop manifest is not needed" ok "Agora 0.3.63" none \
+        "$(rm "$T/host/v0.3.63/agora-desktop-manifest.json"; install "" --version 0.3.63)"
 fi
 
 # macOS, played here: uname says arm64 macOS, hdiutil opens the "disk image" (a tar file) at its mount point, ditto copies.
@@ -287,6 +338,13 @@ HDI
     publish_desktop 0.3.61 0.3.40
     expect_app "macOS: an app in the image that says another version: nothing is installed" refused none none \
         "$(install "" --version 0.3.61 --desktop)"
+    publish 0.3.63 0.3.63
+    publish_desktop 0.3.63 0.3.63
+    expect_app "macOS: from 0.3.63, the image its signed desktop manifest names installs" ok "Agora 0.3.63" "app 0.3.63" \
+        "$(install "" --version 0.3.63 --desktop)"
+    publish_desktop 0.3.63 0.3.63 0.3.64
+    expect_app "macOS: from 0.3.63, a desktop manifest of another version is refused" refused none none \
+        "$(install "" --version 0.3.63 --desktop)"
     # A running app is left as it is: the program still installs, the app is not replaced.
     publish_desktop 0.3.61 0.3.61
     rm -rf "${T:?}/home" "${T:?}/dir"

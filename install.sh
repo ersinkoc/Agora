@@ -13,8 +13,8 @@
 #   later releases.
 # - On a machine already set up, offers to start Agora at login (`agora service install`); on a new one, `agora` asks that itself.
 #   Nothing running is stopped or restarted.
-# - With --desktop, also the release's desktop app for this system, checked the same way (its `.sha256` and `.sig`) before anything
-#   changes (ADR-0048 Amendment G): on Linux x86_64 the AppImage, runnable, beside the program; on macOS (Apple silicon) Agora.app from
+# - With --desktop, also the release's desktop app for this system, checked the same way (its `.sha256` and `.sig`, and from 0.3.63 the
+#   release's signed desktop manifest, ADR-0019 Amendment B) before anything changes (ADR-0048 Amendment G): on Linux x86_64 the AppImage, runnable, beside the program; on macOS (Apple silicon) Agora.app from
 #   the disk image, whose version must be the release's, in /Applications when you may write there, else ~/Applications. A running app
 #   is not replaced. Other systems get the program alone.
 #
@@ -140,16 +140,17 @@ install_main() {
     fi
 
     # ADR-0048 Amendment G: with --desktop, the release's desktop app for this system, checked as the program was, before anything
-    # changes. The signed manifest names the programs only, so the app's signature binds its bytes, not its version: on macOS the app
-    # in the image must also say it is the version; on Linux the AppImage keeps the release's name, which claims no version.
+    # changes. Its signature binds its bytes, not its version: from 0.3.63 the release's signed desktop manifest (ADR-0019 Amendment
+    # B) names this installer's size and SHA-256 for this version; on macOS the app in the image must also say it is the version.
+    # Before 0.3.63 nothing binds a Linux AppImage to its release but its name.
     app=""
     if [ "$desktop" = 1 ]; then
         if older_than "$version" 0.3.61; then
             die "$version has no desktop app installers (releases carry them from 0.3.61; nothing was installed)"
         fi
         case "$target" in
-            x86_64-unknown-linux-gnu) app="$BIN-desktop-linux-x86_64.AppImage" ;;
-            aarch64-apple-darwin) app="$BIN-desktop-macos-arm64.dmg" ;;
+            x86_64-unknown-linux-gnu) app="$BIN-desktop-linux-x86_64.AppImage"; app_system=linux-x86_64 ;;
+            aarch64-apple-darwin) app="$BIN-desktop-macos-arm64.dmg"; app_system=macos-arm64 ;;
             *) say "note: the release has no desktop app for $target; installing the program alone" ;;
         esac
     fi
@@ -168,7 +169,25 @@ install_main() {
                 < "$tmp/$app" > /dev/null 2>&1; then
                 die "the desktop app's release signature does not verify against the release key (nothing was installed)"
             fi
-            say "Desktop app: checksum and release signature verified"
+            if older_than "$version" 0.3.63; then
+                say "Desktop app: checksum and release signature verified"
+            else
+                desktop_manifest="$base/download/v$version/$BIN-desktop-manifest.json"
+                fetch "$desktop_manifest" "$tmp/desktop-manifest" || die "download failed: $desktop_manifest (nothing was installed)"
+                fetch "$desktop_manifest.sig" "$tmp/desktop-manifest.sig" \
+                    || die "download failed: $desktop_manifest.sig (nothing was installed)"
+                if ! ssh-keygen -Y verify -f "$tmp/allowed_signers" -I agora-release -n agora-desktop-manifest \
+                    -s "$tmp/desktop-manifest.sig" < "$tmp/desktop-manifest" > /dev/null 2>&1; then
+                    die "the desktop manifest's signature does not verify against the release key (nothing was installed)"
+                fi
+                app_size=$(wc -c < "$tmp/$app" | tr -d ' ')
+                if ! grep -qF -- "\"version\":\"$version\"" "$tmp/desktop-manifest" \
+                    || ! grep -qF -- "{\"system\":\"$app_system\",\"file\":\"$app\",\"size\":$app_size,\"sha256\":\"$app_want\"}" \
+                        "$tmp/desktop-manifest"; then
+                    die "the desktop app is not the one the signed desktop manifest of $version names (nothing was installed)"
+                fi
+                say "Desktop app: checksum, release signature and desktop manifest verified"
+            fi
         else
             say "warning: desktop app: only the checksum was checked (--unsigned)"
         fi

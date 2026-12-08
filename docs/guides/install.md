@@ -92,8 +92,8 @@ program, on the [releases page](https://github.com/ersinkoc/Agora/releases):
 | Windows | `agora-desktop-windows-x64.setup.exe` | Run it; it installs for you only, no administrator rights |
 
 **With the install script.** Add `--desktop` (Windows: `-Desktop`) and the script installs the app for this system beside the program,
-checked the same way before anything changes (its `.sha256`, its release signature, and on macOS and Windows that it is the release's
-version):
+checked the same way before anything changes (its `.sha256`, its release signature, from 0.3.63 the release's signed desktop manifest,
+which names each installer's size and SHA-256 for that version, and on macOS and Windows that it is the release's version):
 ```
 curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh -s -- --desktop
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1))) -Desktop

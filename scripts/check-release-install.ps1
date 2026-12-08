@@ -86,9 +86,12 @@ foreach ($shell in $shells) {
         if ($said -ne "Agora $version") { Fail "the program install.ps1 put in place under $shell says '$said', not 'Agora $version'" }
         Ok "install.ps1 under $shell installed $version into a scratch folder and '$bin --version' says '$said'"
         if ($Desktop) {
-            if (-not ($lines -contains 'Desktop app: checksum and release signature verified')) {
-                Fail "install.ps1 -Desktop under $shell did not say it verified the desktop app's signature"
+            # From 0.3.63 the release's signed desktop manifest is checked too (ADR-0019 Amendment B), and the line says so.
+            $appLine = 'Desktop app: checksum and release signature verified'
+            if ([version](($version -split '-')[0]) -ge [version]'0.3.63') {
+                $appLine = 'Desktop app: checksum, release signature and desktop manifest verified'
             }
+            if (-not ($lines -contains $appLine)) { Fail "install.ps1 -Desktop under $shell did not say '$appLine'" }
             $appExe = @('Agora.exe', "$bin-desktop.exe") | ForEach-Object { Join-Path $env:LOCALAPPDATA "Agora\$_" } |
                 Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
             if (-not $appExe) { Fail "install.ps1 -Desktop under $shell installed no desktop app in $env:LOCALAPPDATA\Agora" }

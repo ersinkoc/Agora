@@ -191,8 +191,9 @@ function Install-AgoraRelease {
         }
 
         # ADR-0048 Amendment G: with -Desktop, the release's desktop app (its setup), checked as the program was, before anything changes.
-        # The signed manifest names the programs only, so the setup's signature binds its bytes, not its version: the setup must also say
-        # it is the version (its ProductVersion, inside those signed bytes).
+        # The setup's signature binds its bytes, not its version: from 0.3.63 the release's signed desktop manifest (ADR-0019 Amendment B)
+        # names its size and SHA-256 for this version, and the setup must also say it is the version (its ProductVersion, inside those
+        # signed bytes).
         $appSetup = ''
         if ($Desktop) {
             if (Test-Older $Version '0.3.61') {
@@ -220,7 +221,31 @@ function Install-AgoraRelease {
                 if ($p.ExitCode -ne 0) {
                     Fail "the desktop app's release signature does not verify against the release key (nothing was installed)"
                 }
-                Write-Host "Desktop app: checksum and release signature verified"
+                if (Test-Older $Version '0.3.63') {
+                    Write-Host "Desktop app: checksum and release signature verified"
+                }
+                else {
+                    $dmUrl = "$base/download/v$Version/$Bin-desktop-manifest.json"
+                    $dm = Join-Path $tmp "$Bin-desktop-manifest.json"
+                    foreach ($pair in @(@($dmUrl, $dm), @("$dmUrl.sig", "$dm.sig"))) {
+                        try { Invoke-WebRequest -UseBasicParsing -Uri $pair[0] -OutFile $pair[1] }
+                        catch { Fail "download failed: $($pair[0]) ($($_.Exception.Message)); nothing was installed" }
+                    }
+                    $p = Start-Process -FilePath $keygen.Source -NoNewWindow -Wait -PassThru `
+                        -ArgumentList @('-Y', 'verify', '-f', "`"$signers`"", '-I', 'agora-release', '-n', 'agora-desktop-manifest', '-s', "`"$dm.sig`"") `
+                        -RedirectStandardInput $dm -RedirectStandardOutput (Join-Path $tmp 'dout.txt') -RedirectStandardError (Join-Path $tmp 'derr.txt')
+                    if ($p.ExitCode -ne 0) {
+                        Fail "the desktop manifest's signature does not verify against the release key (nothing was installed)"
+                    }
+                    # The verified bytes, read once and searched for the exact strings, as the program's manifest is.
+                    $dmText = [IO.File]::ReadAllText($dm, (New-Object Text.UTF8Encoding($false)))
+                    $appSize = (Get-Item -LiteralPath $appSetup).Length
+                    $appEntry = '{"system":"windows-x64","file":"' + $appFileName + '","size":' + $appSize + ',"sha256":"' + $appGot + '"}'
+                    if (-not $dmText.Contains('"version":"' + $Version + '"') -or -not $dmText.Contains($appEntry)) {
+                        Fail "the desktop app is not the one the signed desktop manifest of $Version names (nothing was installed)"
+                    }
+                    Write-Host "Desktop app: checksum, release signature and desktop manifest verified"
+                }
             }
             else {
                 Write-Warning "desktop app: only the checksum was checked (-Unsigned)"
