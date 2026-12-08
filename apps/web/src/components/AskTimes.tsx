@@ -33,16 +33,18 @@ export function useAskTimes(x: Pick<ApprovalModel, 'requestedAtMs' | 'expiresAtM
   return askTimes(x, useAskClock(x.expiresAtMs));
 }
 
-/** The short line itself; nothing when neither time is known. `as` is `p` under a card's title and `span` at a row's end. */
-export function AskTimes({ approval, as: Tag = 'span', className }: {
+/** The short line itself; nothing when neither time is known. `as` is `p` under a card's title and `span` at a row's end. `lead` goes
+ *  before it only when it is drawn (the phone's " · " after a machine, t-4419), so a missing time leaves no separator. */
+export function AskTimes({ approval, as: Tag = 'span', className, lead }: {
   approval: Pick<ApprovalModel, 'requestedAtMs' | 'expiresAtMs'>;
+  lead?: string;
   as?: 'span' | 'p';
   className?: string;
 }) {
   const now = useAskClock(approval.expiresAtMs);
   const { waited, left, lastMinute } = askTimes(approval, now);
   if (!waited && !left) return null;
-  return <Tag className={className} data-ask-times="">
+  return <>{lead}<Tag className={className} data-ask-times="">
     {waited}{waited && left ? ' · ' : ''}{left && <span className={lastMinute ? 'text-needs-you' : undefined} data-ask-left={lastMinute ? 'last' : ''}>{left}</span>}
-  </Tag>;
+  </Tag></>;
 }

@@ -169,7 +169,10 @@ function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: { ask: 
   const off = { disabled: stale, 'aria-disabled': !guard.canAnswer(x.id) || undefined, 'aria-describedby': stale ? why : undefined };
   // Pure and bounded (EDIT_LINE_LIMIT); after the early returns above, so not a hook.
   const diff = askKind(x) === 'edit' && x.detail ? editDiff(x.detail) : undefined;
-  const where = <><bdi>{visible(machine)}</bdi><AskTimes approval={x} className="phone-req__times" /></>;
+  // One inline line, "laptop · 8 min": the separator is text, drawn only when both parts are (t-4419's line had the title's flex gap
+  // and a CSS dot after the machine, and a dot after an empty machine).
+  const m = machine.trim();
+  const where = <span className="phone-req__where">{m && <bdi>{visible(m)}</bdi>}<AskTimes approval={x} className="phone-req__times" lead={m ? ' · ' : undefined} /></span>;
   if (ask.short && onRead) {
     const counts = diff && t('approval-diff-lines', { added: diff.added, removed: diff.removed });
     return (
