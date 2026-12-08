@@ -623,7 +623,7 @@ sign: everything it says is on screen too.
   - Syntax colours (highlight.js, loaded on demand) for files up to 128 KiB in about 25 languages, chosen by file name.
   - A file or folder another agent of the project holds (a mesh lease) carries a lock at the end of its row; its tooltip and name say
     "<agent> holds it until HH:MM". A lease on a folder marks what is below it too; the agent's own leases are not marked. Built in the
-    Files window (from the Agents list) and on the phone (t-4158); the Files pane follows.
+    Files window (from the Agents list), the Files pane and on the phone (t-4158).
   - Not built yet: editing.
 - **Changes**: workspace diff summary (+/−); shared folders appear once and have a shared-folder label. No per-agent attribution is implied. Opens the review screen (`review.md`).
 - **Mesh**: project channels with unread counts; task board progress (`task-board.md`).

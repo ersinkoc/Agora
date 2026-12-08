@@ -2,6 +2,7 @@
 // the window gives its pane and acts only through that context's actions; the window draws the pane bar around it.
 import { Fragment, Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import { visible } from '../net/hidden';
+import { heldFiles } from '../net/fileview';
 import { t } from '../i18n';
 import { type AgentTileModel, endedWithError, machineKey } from '../model';
 import { asksUnderHeader } from '../net/chatView';
@@ -158,7 +159,7 @@ function tool(panel: ToolPanel): PanelRender {
     }
     let view: ReactNode;
     if (panel === 'changes') view = <ChangesPane agent={a} fleet={state.fleet} loadDiff={sources.loadDiff} filesOf={sources.filesOf} onPick={actions.rebind} />;
-    else if (panel === 'files') view = <FilesPane agent={a} fleet={state.fleet} loadDiff={sources.loadDiff} filesOf={sources.filesOf} onPick={actions.rebind} />;
+    else if (panel === 'files') view = <FilesPane agent={a} fleet={state.fleet} loadDiff={sources.loadDiff} filesOf={sources.filesOf} onPick={actions.rebind} held={heldFiles(state.boards, a)} />;
     else view = <ManagerPane agent={a} fleet={state.fleet} filesOf={sources.filesOf} onPick={actions.rebind} onTerminal={(x) => actions.openTool('terminal', x.id)} />;
     return <Fragment key={`${a.id}:${panel}`}>{view}</Fragment>;
   };
