@@ -5,11 +5,13 @@
 //   1. In every building tag the project chips lie inside the tag's text column: none reaches into the tally, none past the tag.
 //   2. In every "Just now" route (sender → receiver) the names and the arrow do not overlap, and none passes the row's text column.
 //   3. (t-4340) No two tags of the floor (buildings, desks, the "+N", the needs-you chip) lie over each other or touch (4 px clear).
+//   4. (t-4362, round 3 close audit gap 8) In every "Just now" route each name's colour word ("· amber") is shown whole: the kind
+//      before it is what gives way (at 1280 px with both sidebars it read "c… · a… → wr… · ro…").
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-office-fit.mjs
 //   E2E_ENGINE=webkit PW_DIR=… node scripts/e2e-office-fit.mjs                      # the desktop app's engine
-//   AGORA_SCREENSHOTS=docs/ux/screens PW_DIR=… node scripts/e2e-office-fit.mjs      # also writes office-fit-{1200,1440}-{dark,light}.png
+//   AGORA_SCREENSHOTS=docs/ux/screens PW_DIR=… node scripts/e2e-office-fit.mjs      # also writes office-fit-{1200,1280,1440}-{dark,light}.png
 //
 // Runs the web app's own Vite dev server on a free port (no files are added to apps/web).
 import { createRequire } from 'node:module';
@@ -65,6 +67,9 @@ const MEASURE = () => {
     }
     const column = names.parentElement?.parentElement;
     if (column) for (const p of parts) if (r(p).right > r(column).right + 0.5) out.problems.push(`route "${text}": "${p.textContent}" passes its row`);
+    for (const tail of names.querySelectorAll('.office-route-tail')) {
+      if (tail.scrollWidth > tail.clientWidth + 0.5) out.problems.push(`route "${text}": its colour word "${tail.textContent}" is cut (${tail.clientWidth}/${tail.scrollWidth} px)`);
+    }
   }
   // 3. (t-4340) No two tags of the floor lie over each other or touch: at least 4 px clear between any two (stacked 2 px apart, an
   //    offline tag, which has no border, read as lying under the one above it).
@@ -97,7 +102,7 @@ try {
       console.log(`${scheme} ${width}: ${m.tags} building tags (${m.all} in all), ${m.chips} chips, ${m.routes} routes, ${m.problems.length} problems`);
       if (!m.tags || !m.chips || !m.routes) fail(`${scheme} ${width}: nothing to measure (${JSON.stringify(m)})`);
       for (const p of m.problems) fail(`${scheme} ${width}: ${p}`);
-      if (shots && (width === 1200 || width === 1440)) await page.screenshot({ path: join(shots, `office-fit-${width}-${scheme}.png`) });
+      if (shots && (width === 1200 || width === 1280 || width === 1440)) await page.screenshot({ path: join(shots, `office-fit-${width}-${scheme}.png`) });
       await ctx.close();
     }
   }

@@ -24,12 +24,14 @@ describe('the Office keeps its text in its boxes (R3-5)', () => {
     expect(chip).toMatch(/max-width:\s*min\(7\.5rem,\s*100%\)/);
   });
 
-  it('clips a "Just now" name to its own box, the head giving way first and then the tail, never the arrow', () => {
+  // t-4362 (round 3 close audit, gap 8): the colour word is never cut; where both names do not fit, "→ receiver" takes a second line.
+  it('clips a "Just now" name to its own box, only the head giving way, never the colour word or the arrow', () => {
     expect(rule('.office-route-name')).toMatch(/overflow:\s*hidden/);
     expect(rule('.office-route-head')).toMatch(/flex:\s*0 100 auto/);
     const tail = rule('.office-route-tail');
-    expect(tail).toMatch(/flex:\s*0 1 auto/);
-    expect(tail).toMatch(/text-overflow:\s*ellipsis/);
+    expect(tail).toMatch(/flex:\s*none/);
+    expect(tail).not.toMatch(/text-overflow/);
     expect(rule('.office-route-arrow')).toMatch(/flex:\s*none/);
+    expect(rule('.office-route-names:has(.office-route-to)')).toMatch(/flex-wrap:\s*wrap/);
   });
 });

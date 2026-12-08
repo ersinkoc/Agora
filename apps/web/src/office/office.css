@@ -648,12 +648,16 @@
 /* Audit round 3: a message row's route stays on one line; the close-up's wait under its request card; the way back is a button. */
 .office-change-route { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* Round 5: each name shortens its kind and keeps its colour word (the part that tells two agents of one kind apart). */
-.office-route-names { display: flex; align-items: baseline; gap: 0.3em; min-width: 0; }
-/* t-4242 (R3-5): a name is clipped to its own box, so it never draws over the arrow. The head ("claude") gives way first, down to
-   1.5em with an ellipsis; then the tail ("· amber") ends in one too. The arrow keeps its room. */
+.office-route-names { display: flex; align-items: baseline; gap: 0 0.3em; min-width: 0; }
+/* t-4362: where the two names do not fit beside each other with their colour words whole, "→ receiver" goes to a second line. */
+.office-route-names:has(.office-route-to) { flex-wrap: wrap; }
+.office-route-to { display: inline-flex; align-items: baseline; gap: 0.3em; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+/* t-4242 (R3-5): a name is clipped to its own box, so it never draws over the arrow. t-4362 (round 3 close audit, gap 8): only the
+   head ("claude") gives way, down to an ellipsis; the tail ("· amber") is never cut, the name's own floor (RouteName) holding its
+   room. The arrow keeps its room. */
 .office-route-name { display: inline-flex; flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
-.office-route-head { flex: 0 100 auto; min-width: 1.5em; overflow: hidden; text-overflow: ellipsis; }
-.office-route-tail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-inline-start: 0.25em; }
+.office-route-head { flex: 0 100 auto; min-width: 1.2em; overflow: hidden; text-overflow: ellipsis; }
+.office-route-tail { flex: none; padding-inline-start: 0.25em; }
 .office-route-arrow { flex: none; }
 .office-agent-waiting { margin: 0; color: var(--state-needs-you); font-size: var(--text-12); font-weight: 600; }
 /* Audit round 4 Gap 16: what the work changed, with the way to the window's Changes. */

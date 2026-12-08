@@ -61,12 +61,13 @@ export function ChangeList({ changes, names, locations, now, onVisit, doing, lim
 
 /** A message row's route on one line (audit round 3). Round 5: when it is too long, each name gives up its kind before the part that
  *  tells two agents of one kind apart (`acp-chat · mint` keeps `· mint`), so `acp-chat · mint → acp-chat · amber` reads
- *  `acp-ch… · mint → acp-ch… · amber`, not `… → acp-chat · am…`. A reader hears the whole route. */
+ *  `acp-ch… · mint → acp-ch… · amber`, not `… → acp-chat · am…`. t-4362: that part is never cut; where the two names do not fit beside
+ *  each other with it, `→ receiver` takes a second line. A reader hears the whole route. */
 export function MessageRoute({ from, to }: { from: string; to: string }) {
   return <span dir="auto" className="office-change-route" title={t('office-message-route', { from, to })}>
     <span className="sr-only">{t('office-message-route', { from, to })}</span>
     <span className="office-route-names" aria-hidden="true">
-      <RouteName name={from} /><span className="office-route-arrow">{t('office-route-arrow')}</span><RouteName name={to} />
+      <RouteName name={from} /><span className="office-route-to"><span className="office-route-arrow">{t('office-route-arrow')}</span><RouteName name={to} /></span>
     </span>
   </span>;
 }
@@ -80,5 +81,7 @@ export function routeNameParts(name: string): [head: string, tail: string] {
 
 function RouteName({ name }: { name: string }) {
   const [head, tail] = routeNameParts(name);
-  return <span className="office-route-name"><span className="office-route-head">{head}</span>{tail && <span className="office-route-tail">{tail}</span>}</span>;
+  // t-4362: the name never gets narrower than its colour word, whole, and the head's ellipsis (as an agent number keeps "#N", t-4239).
+  const floor = tail ? { minWidth: `calc(${[...tail].length + 1}ch + 1.45em)` } : undefined;
+  return <span className="office-route-name" style={floor}><span className="office-route-head">{head}</span>{tail && <span className="office-route-tail">{tail}</span>}</span>;
 }
