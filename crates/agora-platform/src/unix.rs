@@ -556,6 +556,18 @@ pub(crate) fn cloexec_from(first: libc::c_int) {
             return;
         }
     }
+    // t-4600: macOS has no `close_range`, and the loop below calls `fcntl` on every number up to the soft limit (65,533 calls for a
+    // node started from a shell, about 5 ms while the child holds the node's descriptors); only the open ones are marked instead.
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: an all-zero `proc_fdinfo` is a valid value of the plain C struct the call fills.
+        let mut listed: [libc::proc_fdinfo; crate::macos::LISTED_FDS] =
+            unsafe { std::mem::zeroed() };
+        // SAFETY: the caller's contract: a process about to `exec`; `cloexec_listed` makes system calls only.
+        if unsafe { crate::macos::cloexec_listed(first, &mut listed) } {
+            return;
+        }
+    }
     for fd in first..descriptor_limit() {
         // SAFETY: plain fcntl; a descriptor that is not open is `EBADF`, which is ignored.
         unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
@@ -564,7 +576,8 @@ pub(crate) fn cloexec_from(first: libc::c_int) {
 
 /// See [`crate::keep_only_standard_streams`].
 pub(crate) fn keep_only_standard_streams(cmd: &mut Command) {
-    // SAFETY: runs between fork and exec and only makes system calls (getrlimit, fcntl, close_range), which are async-signal-safe.
+    // SAFETY: runs between fork and exec and only makes system calls (getrlimit, fcntl, close_range; on macOS proc_info), which are
+    // async-signal-safe.
     unsafe {
         cmd.pre_exec(|| {
             cloexec_from(3);
@@ -2107,6 +2120,37 @@ mod exclusive_bind_tests {
 #[cfg(test)]
 #[allow(clippy::expect_used)] // expect is allowed in tests
 mod tests {
+    /// A descriptor this process left without close-on-exec (as a `pipe` or `socket` on macOS is, until its flag is set) reaches a
+    /// program started with no step, and never one started with [`super::keep_only_standard_streams`] (t-4600: on macOS through the
+    /// listed open descriptors, elsewhere through `close_range` or the loop).
+    #[test]
+    fn a_descriptor_without_close_on_exec_never_reaches_a_child_with_the_step() {
+        let null = std::fs::File::open("/dev/null").expect("open /dev/null");
+        // SAFETY: `F_DUPFD` makes a new descriptor at 300 or above, without close-on-exec; this test closes it below.
+        let leaked =
+            unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&null), libc::F_DUPFD, 300) };
+        assert!(leaked >= 300, "{}", std::io::Error::last_os_error());
+        let seen = |step: bool| {
+            let mut cmd = std::process::Command::new("/bin/sh");
+            cmd.args(["-c", &format!("[ -e /dev/fd/{leaked} ]")]);
+            if step {
+                super::keep_only_standard_streams(&mut cmd);
+            }
+            cmd.status().expect("run sh").success()
+        };
+        let (without, with) = (seen(false), seen(true));
+        // SAFETY: closes the descriptor this test made.
+        unsafe { libc::close(leaked) };
+        assert!(
+            without,
+            "the test's own premise: with no step the descriptor reaches the child"
+        );
+        assert!(
+            !with,
+            "the step must keep descriptor {leaked} out of the child"
+        );
+    }
+
     #[test]
     fn a_log_opened_owner_created_is_the_users_only_and_appends() {
         use std::io::Write;

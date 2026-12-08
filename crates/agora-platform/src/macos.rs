@@ -1082,6 +1082,48 @@ pub(crate) fn end_with(supervisor: u32) {
         });
 }
 
+/// How many descriptors [`cloexec_listed`] can list: 8 KiB of `proc_fdinfo` on the stack of the thread that starts a program (the
+/// node starts from threads with 2 MiB stacks or more). The live node holds about 45 descriptors (0.3.62, 2026-12-08), so this
+/// leaves twenty times that; a process with more is marked by the slower loop over every number, which is still correct.
+pub(crate) const LISTED_FDS: usize = 1024;
+
+/// t-4600: marks close-on-exec every open descriptor from `first` up, as the kernel lists them for this process
+/// (`proc_pidinfo(PROC_PIDLISTFDS)`), and only those: one system call and one `fcntl` per open descriptor, where the loop over every
+/// number up to the soft limit makes 65,533 calls on a node started from a shell. False when the list could not be read whole (the
+/// call failed, or it filled `buf`, which may mean more were left out): the caller then marks every number.
+///
+/// # Safety
+/// Runs between fork and exec, so it must stay async-signal-safe: `proc_pidinfo` is libproc's wrapper of the `__proc_info` system
+/// call and nothing else (xnu `libsyscall/wrappers/libproc/libproc.c`: it calls `__proc_info(PROC_INFO_CALL_PIDINFO, ...)` and maps
+/// its -1 to 0; no allocation, no lock), `getpid` and `fcntl` are system calls, and `buf` is the caller's.
+pub(crate) unsafe fn cloexec_listed(first: libc::c_int, buf: &mut [libc::proc_fdinfo]) -> bool {
+    let entry = std::mem::size_of::<libc::proc_fdinfo>();
+    let Ok(size) = libc::c_int::try_from(std::mem::size_of_val(buf)) else {
+        return false;
+    };
+    // SAFETY: a system call wrapper (see above) writing at most `size` bytes into `buf`, which holds exactly that many.
+    let got = unsafe {
+        libc::proc_pidinfo(
+            libc::getpid(),
+            libc::PROC_PIDLISTFDS,
+            0,
+            buf.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if got <= 0 || got >= size {
+        return false;
+    }
+    // `got` is positive and below `size`, so it fits a `usize`.
+    for e in &buf[..got as usize / entry] {
+        if e.proc_fd >= first {
+            // SAFETY: plain fcntl on a descriptor number; one closed meanwhile is `EBADF`, which is ignored.
+            unsafe { libc::fcntl(e.proc_fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
+    }
+    true
+}
+
 /// See [`crate::end_with_parent`]: macOS has no parent-death signal and the child is not this project's program, so nothing of ours
 /// runs in it after `exec`. Instead, in the child just before `exec`, a watcher process is forked off (twice, so launchd adopts it and
 /// no zombie waits on the child). The watcher keeps none of the child's descriptors (a pipe it held would keep a reader of the child's
@@ -1461,6 +1503,49 @@ pub(crate) fn disks(marks: &[&std::path::Path]) -> io::Result<Vec<crate::DiskSpa
 #[allow(clippy::unwrap_used)]
 mod machine_tests {
     use super::*;
+
+    /// t-4600: in a child about to `exec`, [`cloexec_listed`] marks the open descriptors from 3 up (one left without close-on-exec
+    /// then never reaches the program) and says so; with a list that fills its buffer it says it could not, and marks nothing, so the
+    /// caller falls back to the loop.
+    #[test]
+    fn the_listed_descriptors_are_marked_and_a_full_list_falls_back() {
+        use std::os::unix::process::CommandExt;
+        let null = std::fs::File::open("/dev/null").unwrap();
+        // SAFETY: `F_DUPFD` makes a new descriptor at 300 or above, without close-on-exec; this test closes it below.
+        let leaked =
+            unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&null), libc::F_DUPFD, 300) };
+        assert!(leaked >= 300);
+        // The child exits 0 when the descriptor is closed in it, 1 when it reached it.
+        let run = |slots: usize| {
+            let mut cmd = std::process::Command::new("/bin/sh");
+            cmd.args([
+                "-c",
+                &format!("[ -e /dev/fd/{leaked} ] && exit 1 || exit 0"),
+            ]);
+            // SAFETY: runs between fork and exec: `cloexec_listed` makes system calls only, on a buffer on this closure's stack.
+            unsafe {
+                cmd.pre_exec(move || {
+                    let mut buf: [libc::proc_fdinfo; LISTED_FDS] = std::mem::zeroed();
+                    if cloexec_listed(3, &mut buf[..slots]) {
+                        Ok(())
+                    } else {
+                        Err(io::Error::from_raw_os_error(libc::E2BIG))
+                    }
+                })
+            };
+            cmd.status()
+        };
+        let listed = run(LISTED_FDS);
+        let full = run(1);
+        // SAFETY: closes the descriptor this test made.
+        unsafe { libc::close(leaked) };
+        assert!(
+            listed.unwrap().success(),
+            "a listed descriptor reached the child"
+        );
+        // A test process has 0, 1, 2 and more open: one slot is full, so the call says it could not list them all.
+        assert_eq!(full.unwrap_err().raw_os_error(), Some(libc::E2BIG));
+    }
 
     #[test]
     fn cpu_counters_go_on_past_a_32_bit_wrap_and_memory_counts_what_can_be_given() {

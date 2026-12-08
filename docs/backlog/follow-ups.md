@@ -84,7 +84,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   starts itself (confined ones always, unconfined ones when it has no holder) through `agora start-step` from its own image
   ([ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) option (c), steps 1 to 3, t-3343), which copies no
   memory, and its adapters, confined or not, the same way (step 4). What still forks: the holder's own starts and its own start, a
-  terminal or adapter start on macOS, and update/doctor's tests. A narrower `SPAWN_LOCK` would not
+  terminal or adapter start on macOS, and update/doctor's tests. On macOS (t-4600, measured on the Mac 2026-12-08, the live node's
+  shape: 40 MB touched, 47 threads; p50 / p99 ms) the fork itself is cheap and does not grow with memory: 0.73 / 0.93 at 40 MB and at
+  120 MB. The window was the close-on-exec step: with no `close_range` it called `fcntl` on every number up to the soft
+  `RLIMIT_NOFILE` (65,533 calls on a node started from a shell), so an adapter start took 6.0 / 6.5 and a terminal start 6.6 / 7.0.
+  Since t-4600 the child marks only the descriptors the kernel lists as open (`proc_pidinfo(PROC_PIDLISTFDS)`, the loop kept as the
+  fallback): 0.70 / 0.87 and 1.17 / 1.42, at any limit. ADR-0160's start step is not ported to macOS: it would save at most the
+  fork's 0.7 ms. The step cannot simply go either: a descriptor left without close-on-exec reaches a program std starts with no
+  step, and macOS has no `pipe2` or `SOCK_CLOEXEC`. A raw `posix_spawn` with `POSIX_SPAWN_SETSID`, `POSIX_SPAWN_CLOEXEC_DEFAULT`,
+  `addfchdir_np` and the terminal opened by path does every terminal step but `RLIMIT_CPU` in 0.22 ms, checked by a probe, but std
+  cannot pass those flags: a child type of its own, only if a sub-millisecond window ever matters
+  (comms `log/2026-12-08-2350-macos-t4600-start-window.md`). A narrower `SPAWN_LOCK` would not
   shorten a start's window, and the node starts agents one at a time under its supervisor's lock anyway; on Linux the lock is no
   longer taken for a terminal start, whose pair is now close-on-exec from its creation (t-3337: a program started meanwhile with
   `posix_spawn` no longer inherits it). `end_with_parent` would double the window in the node (about 15 ms median), so it stays out of
