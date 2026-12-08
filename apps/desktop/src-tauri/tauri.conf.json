@@ -11,6 +11,9 @@
   },
   "bundle": {
     "active": false,
+    "category": "DeveloperTool",
+    "shortDescription": "One window for your coding agents on every machine",
+    "longDescription": "The Agora desktop app opens your Agora hub in its own window: every machine, agent, request and change in one place.",
     "macOS": { "signingIdentity": "-" },
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.ico"]
   }
