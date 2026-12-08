@@ -4232,6 +4232,7 @@ agent-unread-open = Show them in Team chat
 team-chat-for = Messages to { $name }
 team-chat-for-all = All messages
 team-chat-for-none = No message to { $name } among the ones this window holds.
+team-chat-between = { $a } and { $b }
 
 # t-3703: the window shell: an icon bar of places, a second area, the main area (docs/ux/mockups/2026-12-shell).
 shell-places = Places

@@ -37,9 +37,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   the shown board's order and grouping, then its agent, machine, role, label and priority filters, which its columns read (t-4304,
   t-4357); then a Project group with the shown project's
   Team (its leader and how many hold a role, where the project dialog offered the Team tab) and Workspaces (copies on machines), each
-  opening its page in the main area until the project's own row is chosen again (t-4304). Team chat: all messages, then each agent. Changes:
+  opening its page in the main area until the project's own row is chosen again (t-4304). Team chat (t-4360): All messages (every message the window holds, at most 50; the right sidebar's tab shows the 5 newest), then the rooms, one per project ("Everyone in shop-api", the composer's own target, with how many messages its agents have not read, else when the last came), then the conversations two agents had alone ("claude · amber and codex · teal", with when the last came; never a channel post); a row shows its messages in the main area, and an agent's unread chip still opens the messages written to that agent under a row of its own. The composer is under All messages and an agent's messages, not yet under a room or a conversation, until its To follows the room ([rooms, dark](screens/team-chat-rooms-1440-dark.png), [light](screens/team-chat-rooms-1440-light.png); [a room at 1280, dark](screens/team-chat-room-1280-dark.png), [light](screens/team-chat-room-1280-light.png)). Changes:
   the projects with changes. Machines (t-4271): All machines (how many are online), then each machine in the main area's order with its
-  state and how many agents run there; a row shows that machine alone. Usage: a filter, All plans (how many, and how many at 80 % or more), each plan, then each project.
+  state and how many agents run there; a row shows that machine alone ([dark](screens/machines-side-1280-dark.png), [light](screens/machines-side-1280-light.png)). Usage: a filter, All plans (how many, and how many at 80 % or more), each plan, then each project.
   Settings: eleven short sections in four groups (`docs/reviews/2026-12-07-settings-regroup.md`): This window (Appearance,
   Notifications, Terminal, Keyboard), Agents (Agents, Helpers, Shared with agents, Plugins), Security (Sign-in and lock, Devices
   and trust, which says how many of your devices wait for your approval) and Advanced; a window without a hub lists only the
@@ -61,9 +61,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
 - **Main area:** the place's view. Home is the fleet console with only the first request as a card and "N more in Needs you"; Needs you
   shows the chosen request whole, else the one that expires first (t-4271, `NeedsRequest.tsx`): the ask, how long it waited and is left,
   the agent's full request open under it, then Deny, Allow always where offered and Allow, a start or a switch as Review shows it, with
-  the answer rules of every request card (docs/ux/approvals.md; T44); with none waiting, the agents that wait without one or the calm line; Agents is the panes; Board is a project's columns: the one chosen, else the one last opened there, else the first, named in
-  the crumb (t-4270) and in its title with its task count, its bar holding only the search (t-4357), and All projects every board with the ones other people write; Team chat, Changes and Office are today's
-  panels. Machines lists one machine per row (the one chosen in its second area alone) (the hub's first, then a standby, then online before offline), its facts and gauges at
+  the answer rules of every request card (docs/ux/approvals.md; T44; [dark](screens/needs-whole-1440-dark.png), [light](screens/needs-whole-1440-light.png)); with none waiting, the agents that wait without one or the calm line; Agents is the panes; Board is a project's columns: the one chosen, else the one last opened there, else the first, named in
+  the crumb (t-4270) and in its title with its task count, its bar holding only the search (t-4357), and All projects every board with the ones other people write; Team chat shows the chosen room's,
+  conversation's or agent's messages (t-4360); Changes and Office are today's panels. Machines lists one machine per row (the one chosen in its second area alone) (the hub's first, then a standby, then online before offline), its facts and gauges at
   the start and its open projects, agents and terminals at the end, with Manage opening its page. Usage's All plans is a table of each
   plan's windows as the tools last reported them (ADR-0091), the agents on it and where it is signed in, then tokens by project (since
   each agent started; no money) and the fullest contexts. A project shows its plans' reports, its agents, and **Plans it may use**: one
@@ -81,7 +81,7 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   Where you are reads place › the second area's choice › item, each part but the last a link (t-3845): Agents › the project › the
   agent (the project is the chosen agent's own, else the project the list is narrowed to; it narrows the list again, and Agents alone
   shows every project), Needs you › the chosen request as its card names it ("claude · amber wants to change a file"), Machines › the
-  machine, Usage › the plan or the project, Board › the project, Team chat › the agent, Changes › the project, Settings › the section
+  machine, Usage › the plan or the project, Board › the project, Team chat › the room, the conversation or the agent, Changes › the project, Settings › the section
   the main area shows, also the first one when none was chosen (t-4268). It takes the room beside the search before it cuts anything (the search narrows first, down to 15rem, and stays
   centred); then the item is cut first, down to a few letters, then the middle parts, which keep a few letters too; the place's word is
   never cut, and a short name holds no empty room after it.

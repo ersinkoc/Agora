@@ -447,7 +447,9 @@ export interface QuotaV { nodeId: string; tool: string; window: string; usedPerc
 const MAX_QUOTA = 64; // per machine, as the hub
 const QUOTA_SKEW_MS = 120_000;
 
-const MAX_MESSAGES = 50;
+/** How many Team chat messages a window holds (the Team chat place shows them all, t-4360). */
+export const HELD_MESSAGES = 50;
+const MAX_MESSAGES = HELD_MESSAGES;
 /** ADR-0142: how many finished installs a window keeps. */
 const MAX_INSTALLS_FINISHED = 20;
 const MAX_SUGGESTIONS = 20;

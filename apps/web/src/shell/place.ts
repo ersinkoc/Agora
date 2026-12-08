@@ -6,6 +6,7 @@ import type { IconName } from '../components/Icon';
 import type { HostActions } from '../layout/builtinPanels';
 import type { PanelSources, PanelState } from '../layout/panels';
 import type { GroupBy } from '../net/fleet';
+import type { MessageModel } from '../net/view';
 
 /** The places, in the bar's order (Settings sits at the bar's foot). */
 export type PlaceId = 'home' | 'needs' | 'agents' | 'board' | 'chat' | 'changes' | 'usage' | 'machines' | 'office' | 'settings';
@@ -32,6 +33,8 @@ export interface ShellHost {
   readonly project?: { readonly id: string; readonly choose: (id: string) => void };
   /** While the link is not live: since when (epoch ms), so the offline card can say how old the view is (t-4151). */
   readonly offlineSince?: number;
+  /** Every Team chat message the window holds (at most 50), newest first, for the Team chat place; `state.messages` is the 5 newest (t-4360). */
+  readonly heldMessages?: readonly MessageModel[];
 }
 
 /** One part of the header's breadcrumb after the place's name (t-3845): its words and, for every part but the last, where it leads. */

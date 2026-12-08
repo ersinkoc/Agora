@@ -1,0 +1,112 @@
+// @vitest-environment jsdom
+// t-4360 (R4-4, the round 3 close audit's gap 4): Team chat's second area lists All messages, then the rooms (a project's Everyone, with
+// how many messages its agents have not read), then the conversations between two agents (with when the last came). A row chooses what
+// the main area shows, and the crumb names it. The place sees every message the window holds, not only the sidebar's 5 newest.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { demoAgents, demoMachines, demoMessages } from '../fixtures';
+import { setLanguage } from '../i18n';
+import type { PanelState } from '../layout/panels';
+import type { HostActions } from '../layout/builtinPanels';
+import { setChatFocus } from '../components/chatFocus';
+import { setTeamChatPostAccess } from '../net/teamChatPost';
+import { roomKey, talkKey } from '../net/chatRooms';
+import type { MachineModel, MessageModel } from '../net/view';
+import { PLACES } from './places';
+import { Shell } from './Shell';
+import type { PlaceProps } from './place';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => {
+  setLanguage('en');
+  setChatFocus(undefined);
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  setChatFocus(undefined);
+});
+
+// An older message the sidebar's 5 newest no longer hold: codex · teal (a2) to claude · amber (a1), in api-tests.
+const older: MessageModel = { from: 'codex · teal', fromId: 'a2', to: 'claude · amber', toId: 'a1', atMs: Date.now() - 60 * 60_000, crossMachine: true, body: 'The old fixture is gone.' };
+const held = [...demoMessages, older];
+const draw = (item: string | undefined, go = vi.fn(), heldMessages: readonly MessageModel[] | undefined = held) => {
+  const state: PanelState = { fleet: demoAgents, machines: demoMachines as MachineModel[], approvals: [], attention: [], changed: [], messages: demoMessages, boards: [], projects: [], now: Date.now(), link: 'live' };
+  const props: PlaceProps = { state, sources: {}, actions: { openAgent: () => {} } as unknown as HostActions, nav: { place: 'chat', item, go },
+    host: { workspace: () => null, panel: () => null, agentList: () => null, ...(heldMessages ? { heldMessages } : {}) } };
+  act(() => root.render(<Shell places={PLACES} props={props} start={null} end={null} onSide={() => {}} />));
+  return go;
+};
+const rows = () => [...host.querySelectorAll<HTMLElement>('aside.shell-side .shell-list > *')];
+const bodies = () => [...host.querySelectorAll('main li')].map((li) => li.textContent ?? '');
+const crumb = () => host.querySelector('.shell-crumb')?.textContent ?? '';
+
+describe('Team chat’s second area', () => {
+  it('lists All messages, the rooms with their unread, then the conversations between two agents', () => {
+    draw(undefined);
+    const text = rows().map((r) => r.textContent ?? '');
+    expect(text[0]).toContain('All messages');
+    expect(text[0]).toContain(String(held.length));
+    expect(text).toEqual(expect.arrayContaining([expect.stringContaining('Everyone in login-fix'), expect.stringContaining('Everyone in ui-polish2 unread')]));
+    expect(text).toEqual(expect.arrayContaining([expect.stringContaining('claude · amber and wrongstack · rose'), expect.stringContaining('claude · amber and codex · teal')]));
+    const lastRoom = text.map((s) => s.includes('Everyone in')).lastIndexOf(true);
+    expect(text.findIndex((s) => s.includes(' and '))).toBeGreaterThan(lastRoom);
+    expect(rows()[0]?.getAttribute('aria-current')).toBeTruthy();
+  });
+
+  it('chooses a room for the main area, which shows only its project’s messages, and the crumb names it', () => {
+    const go = draw(undefined);
+    act(() => rows().find((r) => r.textContent?.includes('Everyone in api-tests'))?.click());
+    expect(go).toHaveBeenCalledWith('chat', roomKey('demo-api-tests'));
+    draw(roomKey('demo-api-tests'), go);
+    expect(bodies().join('\n')).toContain('The API tests pass');
+    expect(bodies().join('\n')).not.toContain('focus ring');
+    expect(crumb()).toContain('Everyone in api-tests');
+  });
+
+  it('shows a conversation’s messages, older ones the sidebar no longer holds included', () => {
+    const go = draw(talkKey('a1', 'a2'));
+    expect(bodies()).toHaveLength(2);
+    expect(bodies().join('\n')).toContain('The old fixture is gone.');
+    expect(crumb()).toContain('claude · amber and codex · teal');
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('keeps the unread chip’s choice: the messages written to that agent, under a row that says so', () => {
+    setChatFocus('a4');
+    draw('a4');
+    expect(rows().find((r) => r.getAttribute('aria-current'))?.textContent).toContain('Messages to wrongstack · rose');
+    expect(bodies()).toHaveLength(2);
+  });
+
+  // Until the composer's To follows the room (slice b), it is not under a room or a conversation, where its own default (the first
+  // project's Everyone) could send a post to another project than the one shown.
+  it('offers the composer under All messages and an agent’s messages, not in a room or conversation', () => {
+    setTeamChatPostAccess({ post: async () => ({ id: 'p-1', delivered: 1 }) } as unknown as Parameters<typeof setTeamChatPostAccess>[0]);
+    try {
+      const composer = () => host.querySelector('main form.team-composer');
+      draw(undefined);
+      expect(composer()).not.toBeNull();
+      draw(roomKey('demo-api-tests'));
+      expect(composer()).toBeNull();
+      draw(talkKey('a1', 'a2'));
+      expect(composer()).toBeNull();
+      draw('a4');
+      expect(composer()).not.toBeNull();
+    } finally {
+      setTeamChatPostAccess(undefined);
+    }
+  });
+
+  it('goes back to All messages when the chosen room or conversation is gone', () => {
+    const go = draw(talkKey('a1', 'gone'));
+    expect(go).toHaveBeenCalledWith('chat');
+  });
+});

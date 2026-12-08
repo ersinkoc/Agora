@@ -13,18 +13,15 @@ import { needsAttention } from '../model';
 import { askKind, askTitle } from '../components/ApprovalRequest';
 import { NeedsRequest } from './NeedsRequest';
 import { useGroupBy } from '../net/fleetPrefs';
-import { agentKindOf } from '../net/fleet';
 import { FleetConsole } from '../components/FleetConsole';
 import type { PanelState } from '../layout/panels';
 import { settingsPlace } from './places/settings';
 import { usagePlace } from './places/usage';
 import { machinesPlace } from './MachinesPlace';
+import { chatPlace } from './ChatPlace';
 import { LoadingList, LoadingPane, waitingForFleet } from './LoadingShape';
 import type { Crumb, Place, PlaceProps } from './place';
 import { visible } from '../net/hidden';
-import { setChatFocus, useChatFocus } from '../components/chatFocus';
-import { AgentAvatar } from '../components/kit';
-import { teamUnread } from '../components/UnreadChip';
 import { BoardAddTask, BoardProjectPage, BoardProjectRows, BoardShowRows, Two, openBoardPage, useBoardPage } from './boardProject';
 import { boardKey } from '../net/view';
 
@@ -148,27 +145,6 @@ function NeedsMain(p: PlaceProps) {
     <NeedsRequest key={one.id} approval={one} agent={agent} stale={p.state.link !== 'live'} onOpen={agent ? () => p.actions.openAgent(agent.id) : undefined}
       onResolve={resolve ? (ok, choice, always) => resolve(one, ok, choice, always) : undefined} />
   </div></div>;
-}
-
-// Team chat: everything, or the messages written to one agent (the same narrowing as an agent's unread chip, chatFocus.ts).
-// ADR-0147 Amendment B: one post that reached several agents counts once (the badge and the status bar).
-const unread = (s: PanelState) => teamUnread(s.fleet);
-function ChatSecond({ state, nav }: PlaceProps) {
-  const focus = useChatFocus();
-  const ids = new Set<string>();
-  for (const m of state.messages) { if (m.toId) ids.add(m.toId); for (const id of m.toIds ?? []) ids.add(id); }
-  const agents = state.fleet.filter((a) => ids.has(a.id) || (a.unreadMessages ?? 0) > 0);
-  const pick = (id?: string) => { setChatFocus(id); nav.go('chat', id); };
-  return <>
-    <SideTitle labelKey="ide-tab-messages" />
-    <div className="shell-list">
-      <ListRow current={!focus} onClick={() => pick(undefined)} leading={<Icon name="chat" className="size-4 text-muted" />} label={t('team-chat-for-all')} meta={<span className="shell-meta">{state.messages.length}</span>} />
-      {agents.map((a) => <ListRow key={a.id} current={focus === a.id} onClick={() => pick(a.id)} leading={<AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" />}
-        label={<span className="shell-two"><b>{a.name}</b><span>{a.machine}{a.project ? ` · ${a.project}` : ''}</span></span>}
-        meta={(a.unreadMessages ?? 0) > 0 ? <span className="shell-count shell-count--plain">{a.unreadMessages}</span> : undefined} />)}
-      {state.messages.length === 0 && agents.length === 0 && <SideCalm line={t('empty-messages-title')} hint={t('empty-messages-hint')} />}
-    </div>
-  </>;
 }
 
 // Agents: one list, four groupings (the same preference Home's tiles follow); its head (filter, project, tabs) is the list's own.
@@ -312,7 +288,7 @@ export const PLACES: readonly Place[] = [
   { id: 'needs', icon: 'bell', labelKey: 'attention-title', count: needsCount, tone: 'needs', itemLabel: (s, id) => { const x = s.approvals.find((y) => y.id === id); return x ? askTitle(x) : undefined; }, Second: NeedsSecond, Main: NeedsMain },
   { id: 'agents', icon: 'agents', labelKey: 'shell-place-agents', count: running, trail: agentsTrail, leave: ({ host }) => host.project?.choose(''), Second: AgentsSecond, Main: AgentsMain },
   { id: 'board', icon: 'board', labelKey: 'shell-place-board', count: doing, itemLabel: (s, id) => id === ALL_BOARDS ? t('shell-all-projects') : namedBoards(s).find((b) => b.projectId === id)?.project, Second: BoardSecond, Main: BoardMain },
-  { id: 'chat', icon: 'chat', labelKey: 'ide-tab-messages', count: unread, itemLabel: (s, id) => s.fleet.find((a) => a.id === id)?.name, Second: ChatSecond, Main: (p) => <DetailsMain {...p} tab="messages" /> },
+  chatPlace,
   { id: 'changes', icon: 'diff', labelKey: 'ide-tab-changes', count: (s) => s.changed.length, itemLabel: changesLabel, Second: ChangesSecond, Main: ChangesMain },
   usagePlace,
   machinesPlace,

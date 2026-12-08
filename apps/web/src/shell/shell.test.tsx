@@ -146,11 +146,14 @@ describe('the Team chat place', () => {
     if (!Second) throw new Error('no Team chat place');
     const fleet = demoAgents.map((a) => (a.id === 'a1' || a.id === 'a4' ? { ...a, unreadMessages: 1 } : a));
     expect(fleet.find((a) => a.id === 'a1')?.kind).toBeUndefined();
-    const html = renderToStaticMarkup(<Second state={state({ fleet, messages: [] })} sources={{}} actions={{} as HostActions} nav={{ place: 'chat', go: () => {} }}
-      host={{ workspace: () => null, panel: () => null, agentList: () => null }} />);
-    expect(html).toContain('claude · amber');
-    expect(html).toContain('wrongstack · rose');
-    expect(html).not.toMatch(/kit-avatar[^>]*>\?</);
+    // t-4360: an agent's row is the one its unread chip chose (the rooms and conversations have no avatar).
+    for (const [item, name] of [['a1', 'claude · amber'], ['a4', 'wrongstack · rose']] as const) {
+      const html = renderToStaticMarkup(<Second state={state({ fleet, messages: [] })} sources={{}} actions={{} as HostActions} nav={{ place: 'chat', item, go: () => {} }}
+        host={{ workspace: () => null, panel: () => null, agentList: () => null }} />);
+      expect(html).toContain(name);
+      expect(html).toContain('kit-avatar');
+      expect(html).not.toMatch(/kit-avatar[^>]*>\?</);
+    }
   });
 });
 

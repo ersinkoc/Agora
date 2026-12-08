@@ -103,13 +103,15 @@ function TopMore({ items }: { items: (fold: FoldLevel) => MenuItem[] }) {
 
 // The one window, laid out like an editor: the agents on the left as a tree, the terminals you are watching as tabs in the
 // middle (or side by side), details on the right, and a status bar. Everything is derived from props.
-export function Console({ agents, machines, usage, projects = [], approvals, messages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces, settings, shell = false }: {
+export function Console({ agents, machines, usage, projects = [], approvals, messages, heldMessages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces, settings, shell = false }: {
   agents: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   usage?: UsageSummary;
   projects?: readonly ProjectCost[];
   approvals: readonly ApprovalModel[];
   messages: readonly MessageModel[];
+  /** Every message the window holds (at most 50), for the Team chat place; `messages` is the 5 newest (t-4360). */
+  heldMessages?: readonly MessageModel[];
   boards?: readonly BoardModel[];
   locations?: readonly ProjectLocation[];
   terminalFor: (agentId: string) => TerminalSource;
@@ -606,6 +608,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
         ...(settings ? { settings } : {}),
         project: { id: projectFilter, choose: chooseProject },
         ...(offlineSince !== undefined ? { offlineSince } : {}),
+        ...(heldMessages ? { heldMessages } : {}),
         agentList: (by) => <Explorer embedded doingOf={doingOf} watching={watching} by={by} onBy={saveGroupBy} spread={spread} fleet={projectFilter ? fleet.filter((a) => a.projectId === projectFilter) : fleet} machines={machines} projects={projectOptions} project={projectFilter} onProject={chooseProject} open={shownAgents} current={current?.id} onToggle={select} onStart={onStart} onCollapse={() => {}} onDismiss={removeClosed} everyone={!!onForget} forgetError={forgetError} onResume={resume} resuming={resuming} resumeError={resumeError} />,
       },
     };
