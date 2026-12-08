@@ -8,7 +8,8 @@ follow-up or roadmap line) and its line here is removed in the same commit.
 No ADR or amendment is Proposed today: every one is Accepted (its status line says when and with which words), except
 [ADR-0146](../adr/0146-github-review-and-comment-receipts.md), which the maintainer deferred ("Ertele", 2026-12-02). The decisions taken
 from 2026-12-03 to 2026-12-07 (K1 to K23, D1 to D14, "1-5 evet", "1 a kabul", "Amendment E evet") were listed on this page until
-fc1a06026; each is written in its ADR or item since, and the page's history keeps the list.
+fc1a06026; each is written in its ADR or item since, and the page's history keeps the list. Decided since then and built: ADR-0048
+Amendment F (0db734784) and the typing chip's move (t-4403).
 
 ## Waiting for an answer
 
@@ -84,13 +85,15 @@ Schema means an additive protocol step that the maintainer approves before it is
 
 - **ADR-0086 Amendment E's `.proto` step** (automatic hub takeover, t-3558): accepted 2026-12-07 (sha256 60ad11e5…). Built only after
   one real manual takeover and back on the real machines (below).
-- **K22** the maintainer's Firefox on macOS (`web-860de08800494221`) trusted on WHITE and mac, after comparing its fingerprint.
-- **K23** a Codex run with the maintainer's login, to see hooks, the review dialog and `notify` (ADR-0118 decision 9).
+- **K22** the maintainer's Firefox on macOS (`web-860de08800494221`) trusted on WHITE and mac, after comparing its fingerprint: not
+  done, waits for the maintainer at the machines.
+- **K23** a Codex run with the maintainer's login, to see hooks, the review dialog and `notify` (ADR-0118 decision 9): not done, waits
+  for the maintainer at the machines.
 
 ## Needs a person, a real account or a real device (human)
 
 - **The real manual takeover and back** (M3.9, [the checklist](../reviews/2026-12-07-live-takeover-checklist.md)): the owner's key, an
-  answer at the terminal and the machines' firewalls. Unblocks: ADR-0086 Amendment E's `.proto` step and automatic takeover.
+  answer at the terminal and the machines' firewalls; not run yet (agent-191 asked the maintainer for a time, 2026-12-08). Unblocks: ADR-0086 Amendment E's `.proto` step and automatic takeover.
 - **Two clicks on a macOS notification** (t-395 F6, fixed in 1569472e4): in the desktop app rebuilt at main, with the app hidden, let
   an agent finish a turn, then click its notification once on the banner while it shows and once later in Notification Center. Both
   should bring the window forward on that agent. An ad hoc rebuild asks for the keychain once; allow it. Unblocks: the follow-up
