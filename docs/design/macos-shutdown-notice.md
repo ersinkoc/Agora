@@ -88,8 +88,24 @@ kept running, `bootout` reached the handler in 3.06 ms and the job exited 5.011 
 interval for this build and login domain. The test used simulated shutdown signals and checked local data after process exit.
 Actual system power-off, restart and sudden power loss remain unmeasured.
 
-**Verdict.** The current signal path saved the ledger, pending usage, event log and conversation in every tested stop. The
-unread inbox gap occurred when a recipient exited before its pending message reached disk. Proceed with card 2 and measure
-whether the GUI session notice consistently precedes both recipient exit and `SIGTERM`, using the direct foreground and GUI
-LaunchAgent cases that showed the gap. Test a cancelled logout as well. If preserving an unread message through a **new** agent
-run becomes a requirement, decide how to carry it across runs separately from the macOS notification hook.
+### Why the inbox can disappear before the checkpoint
+
+Each of the four missing inbox records had an `adapter.restarting` notice in the recipient's transcript before `agent.resumed`.
+None of the 56 other stops or the six controls recorded a restart before resuming. The node records that it has caught a stop
+signal immediately, but the thread that starts its shutdown polls that flag every 100 ms. The ledger already consults the flag
+before it marks an agent ended. The supervisor can still process the adapter's exit during that interval. `Supervisor::tick`
+publishes the stopped run on `Restarting` or `Exited`. `publish_run` sends `None` when the adapter is no longer running, and
+the node's run hook passes it to `MeshServer::bind_handoff_run`. `InboxStore::unbind` removes the binding and both files. The
+shutdown's later `flush_inboxes` has no bound run to write. [Stop watcher](../../crates/agora/src/main.rs) ·
+[Supervisor tick](../../crates/agora-node/src/supervisor/lifecycle.rs) ·
+[Run publication](../../crates/agora-node/src/supervisor/config.rs) ·
+[Node run hook](../../crates/agora-node/src/daemon/node.rs) ·
+[Mesh binding](../../crates/agora-node/src/mesh_server/server.rs) ·
+[Inbox storage](../../crates/agora-node/src/inbox_store.rs)
+
+**Verdict.** The signal path saved the ledger, pending usage, event log and conversation in every tested stop. To address the
+inbox gap, first test the node's stop ordering directly. Put an unread message in the recipient's inbox, deliver the node's
+stop signal and the recipient's exit before the stop watcher runs, then reopen the stopped node's data and verify the message.
+Keep the inbox available for the checkpoint once the stop has been requested, before unbinding the run. Re-run the foreground
+and LaunchAgent cases after that change. Defer the GUI notification probe until the ordering test and reruns show whether an
+earlier notice is needed. Carrying inboxes across a **new** agent run remains a separate behavior decision.
