@@ -9,7 +9,7 @@ workspace changes, and write to your agents. Nodes keep agents running and buffe
 Pre-alpha. See the [changelog](CHANGELOG.md) for released changes and the [capability matrix](docs/capabilities.md)
 for what's implemented and where it has been tested.
 
-[![Home in the window: its head says 4 agents on 2 machines and 1 needs you; the request to run a command comes first with Review, Deny and Allow, then the agents as short cards with their machine and project; the right sidebar says nothing else waits](docs/screenshots/0.3.61/home-dark.png)](docs/screenshots/README.md#the-window-in-0361)
+[![Home in the window: its head says 4 agents on 2 machines and 1 needs you; the request to run a command comes first with Review, Deny and Allow, then the agents as short cards with their machine and project; the right sidebar says nothing else waits](docs/screenshots/0.3.62/home-dark.png)](docs/screenshots/README.md#the-window-in-0362)
 
 ## Get started
 
@@ -58,8 +58,8 @@ For an SSH-only machine, the hub can maintain a reverse tunnel and install and e
 
 ## What works today
 
-<a href="docs/screenshots/0.3.61/agents-light.png"><img src="docs/screenshots/0.3.61/agents-light.png" width="74%" alt="Agents: the list of agents grouped by project on the left, a shell's live terminal in the main area under its head of Terminal, Files, Changes, Restart and Stop, and Team chat with the agents' posts and a box to write to them on the right"></a>
-<a href="docs/screenshots/0.3.61/phone-dark.png"><img src="docs/screenshots/0.3.61/phone-dark.png" width="21%" alt="On a phone: Home starts with the request and its Deny and Allow, then the agents on each machine, above the bottom bar of Home, Needs you, Agents, Board and More"></a>
+<a href="docs/screenshots/0.3.62/agents-light.png"><img src="docs/screenshots/0.3.62/agents-light.png" width="74%" alt="Agents: the list of agents grouped by project on the left, a shell's live terminal in the main area under its head card, which names the agent, its machine, folder and state, with Terminal, Files, Changes, Restart and Stop, and Team chat with the agents' posts and a box to write to them on the right"></a>
+<a href="docs/screenshots/0.3.62/phone-dark.png"><img src="docs/screenshots/0.3.62/phone-dark.png" width="21%" alt="On a phone: Home starts with the request and its Deny and Allow, then the agents on each machine, above the bottom bar of Home, Needs you, Agents, Board and More"></a>
 
 - **One window for every agent.** An icon bar of places (Home, Needs you, Agents, Board, Team chat, Changes, Usage,
   Machines, Office), a list beside the main area, and a right sidebar with Needs you, Changes, Projects, Team chat and Usage.

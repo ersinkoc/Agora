@@ -1,8 +1,28 @@
 # Screenshots
 
+## The window in 0.3.62
+
+The window shell on a throw-away hub with two machines, "Laptop" and "Build server", and one project, "webshop" (`0.3.62/`,
+`scripts/screenshots-readme.mjs`; 1440 × 900 and a phone at 390 × 844, both at 2×), after UI round 5. The agents shown as Claude
+Code and Codex are the test agent (`agora-fake-agent`), and every name in them is made up.
+- **Home:** its head says how many agents work on how many machines and need you. The request comes first, with Review, Deny and
+  Allow (it is read whole there), then the agents as short cards with their machine and project. The right sidebar's Needs you says
+  nothing else waits.
+- **Agents:** a shell's terminal in the main area under the pane's head card, which names the agent with its machine, folder and
+  state, then Terminal, Files, Changes, Restart and Stop; the branch, unread and changed files on the line under it; Team chat in the
+  right sidebar.
+- **Phone:** Home starts with the request and its Deny and Allow, then the agents on each machine, above the bottom bar of Home, Needs
+  you, Agents, Board and More.
+
+The repository README shows `home-dark.png`, `agents-light.png` and `phone-dark.png`.
+
+![](0.3.62/home-dark.png) ![](0.3.62/home-light.png)
+![](0.3.62/agents-dark.png) ![](0.3.62/agents-light.png)
+![](0.3.62/phone-dark.png) ![](0.3.62/phone-light.png)
+
 ## The window in 0.3.61
 
-The same throw-away hub as 0.3.60 below (`0.3.61/`, `scripts/screenshots-readme.mjs`; 1440 × 900 and a phone at 390 × 844, both
+The same throw-away hub as 0.3.62 above (`0.3.61/`, `scripts/screenshots-readme.mjs`; 1440 × 900 and a phone at 390 × 844, both
 at 2×), after UI rounds 3 and 4:
 - **Home:** its head says how many agents work on how many machines and need you. The request comes first, with Review, Deny and
   Allow, then the agents as short cards with their machine and project. The right sidebar's Needs you says nothing else waits.
@@ -10,23 +30,11 @@ at 2×), after UI rounds 3 and 4:
   the right sidebar.
 - **Phone:** Home starts with the request, above the bottom bar of Home, Needs you, Agents, Board and More.
 
-The repository README shows `home-dark.png`, `agents-light.png` and `phone-dark.png`.
+The repository README showed `home-dark.png`, `agents-light.png` and `phone-dark.png` in 0.3.61.
 
 ![](0.3.61/home-dark.png) ![](0.3.61/home-light.png)
 ![](0.3.61/agents-dark.png) ![](0.3.61/agents-light.png)
 ![](0.3.61/phone-dark.png) ![](0.3.61/phone-light.png)
-
-## The window in 0.3.60
-
-The window shell on a throw-away hub with two machines, "Laptop" and "Build server", and one project, "webshop" (`0.3.60/`,
-`scripts/screenshots-readme.mjs`; 1440 × 900 and a phone at 390 × 844, both at 2×). Home with a request waiting and the right
-sidebar on Needs you; Agents with a shell's terminal in the main area and Team chat in the right sidebar; the phone's Home. The
-agents shown as Claude Code and Codex are the test agent (`agora-fake-agent`), and every name in them is made up. The repository
-README showed `home-dark.png`, `agents-light.png` and `phone-dark.png` in 0.3.60.
-
-![](0.3.60/home-dark.png) ![](0.3.60/home-light.png)
-![](0.3.60/agents-dark.png) ![](0.3.60/agents-light.png)
-![](0.3.60/phone-dark.png) ![](0.3.60/phone-light.png)
 
 ## The component gallery
 
