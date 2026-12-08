@@ -403,10 +403,24 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   not taken. .text by crate (post thin LTO): agora-node 9.5, agora-hub 6.0, the agora binary 6.0, agora-tui 2.9, agora-adapters 1.7,
   SQLite 1.4 MB. No cheap cut is left: after t-4458 Windows is about 44 MB, and the rest is an ADR-0022 decision for the maintainer,
   never relaxed silently: [decisions](decisions.md) item 19 (a per-platform budget, fat LTO for releases only, or both).
-- **A process a bounded git starts in its first instant is not in its job** (agora-ac, 2026-12-07, after `child_tree`). On Windows
-  `git::bounded` puts git into a kill-on-close job right after it starts (`agora_platform::child_tree`), so whatever git starts before
-  that call returns stays outside the job and outlives a deadline. The full fix gives the job at creation (`PROC_THREAD_ATTRIBUTE_JOB_LIST`,
-  or `CREATE_SUSPENDED`, assign, resume), which std's `Command` cannot do on stable today.
+- **The node Git suite exceeds three-second deadlines on WHITE at default parallelism** (t-4569). In
+  `cargo test -p agora-node --lib git::`, unchanged `e216f420a` failed 16 of 91 tests. Three runs with t-4569 failed 16, 15, and 13.
+  Measure where the time goes under parallel load, including the Git calls and anything the fixtures share, then make the suite
+  pass at default parallelism.
+  - Baseline failures in `git::checkpoint_fetch::tests` were `a_bundle_uri_in_the_checkouts_config_is_never_followed`,
+    `a_checkout_whose_config_runs_a_program_is_not_fetched_from`, `a_checkpoint_without_a_branch_fetches_its_commits`,
+    `a_credential_helper_written_after_the_config_check_is_never_run`,
+    `a_fetch_refspec_written_after_the_config_check_moves_no_other_ref`,
+    `a_folder_or_command_remote_is_refused_with_the_nodes_transports`,
+    `a_missing_branch_is_fetched_into_a_private_ref_only_while_the_policy_is_on`,
+    `a_remote_keyed_by_the_fetchs_url_never_redirects_or_changes_the_upload_program`,
+    `a_remote_proxy_written_after_the_config_check_is_never_used`,
+    `a_remote_url_or_rewrite_written_after_the_config_check_never_redirects`,
+    `an_alternate_refs_command_written_after_the_config_check_is_never_run`,
+    `an_ssh_command_written_after_the_config_check_is_never_run`, `the_deadline_ends_what_the_fetch_started`,
+    `the_remote_is_the_branchs_own_or_the_only_one`, and `what_the_fetch_starts_is_told_never_to_ask`.
+  - `git::tests::a_checkpoint_is_reachable_only_with_every_commit_and_its_branch` also failed on the baseline.
+    `git::checkpoint_fetch::tests::fetches_are_bounded_per_project` failed in one patched run only.
 - **`scripts/e2e-hub-restart.mjs` is still just over its 3 s limit on WHITE (t-3387).** After t-3387 a node on the hub's machine is
   back in a median of about 2 s (it was 20-25 s), but the worst round of 8 is 3.1-3.5 s (two Chrome runs, debug build). What is
   left is the redial cycle on Windows, where a refused connection is given up only at `LOOPBACK_ATTEMPT`: `localhost` 0.5 s, the

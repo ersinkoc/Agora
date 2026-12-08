@@ -35,9 +35,13 @@ windows-sys = { version = "0.61", features = [
   "Win32_Networking_WinSock",
   "Win32_Storage_FileSystem",
   "Win32_System_Console",
+  # A suspended Git child's initial thread (PSS_THREAD_ENTRY also needs Debug and Kernel).
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_Diagnostics_ProcessSnapshotting",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_IO",
   "Win32_System_JobObjects",
+  "Win32_System_Kernel",
   # `GetModuleHandleW` for the session-end window's class.
   "Win32_System_LibraryLoader",
   "Win32_System_Pipes",

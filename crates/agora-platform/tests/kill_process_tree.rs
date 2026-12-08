@@ -1,7 +1,7 @@
-//! A child's tree ends with it (follow-ups: "A git the node bounds stops only `git.exe` on Windows"). The node bounds every git it runs
+//! A child's tree ends with it (t-4569). The node bounds every git it runs
 //! (`git::bounded`): at the deadline, git's own children (`git-remote-https`, a credential helper, `sh`, `ssh`) must end too, or they keep
 //! running, and keep the pipes the node reads open, after the node gave up. Unix ends the child's process group (`own_process_group`);
-//! Windows, where a process has no group, ends the job `child_tree` put the child in (`kill_process_tree` alone ends only the child).
+//! Windows ends the job assigned by `spawn_bounded_child` before the child can run.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -16,11 +16,7 @@ fn killing_a_child_ends_the_process_it_started() {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    agora_platform::no_console_window(&mut cmd);
-    agora_platform::own_process_group(&mut cmd);
-    let mut child = cmd.spawn().unwrap();
-    let tree = agora_platform::child_tree(&child);
-    assert!(tree.held(), "the child is in a job of its own");
+    let (mut child, tree) = agora_platform::spawn_bounded_child(&mut cmd).unwrap();
     let began = Instant::now();
     let started = loop {
         // Not the console host a console-less `cmd` gets, which ends with it anyway: the `ping` it runs.
@@ -41,6 +37,7 @@ fn killing_a_child_ends_the_process_it_started() {
         std::thread::sleep(Duration::from_millis(20));
     };
     let born = agora_platform::process_start_time(started).expect("ping runs");
+    // The deadline has expired. Use the same cleanup as the node's bounded Git call.
     agora_platform::kill_process_tree(&mut child);
     tree.end();
     // Ended means gone, or its id now held by a younger process.

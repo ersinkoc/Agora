@@ -44,6 +44,115 @@ use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED
 
 pub(crate) const NULL_DEVICE: &str = "NUL";
 
+/// Keep std's command-line, environment and pipe handling while placing the helper in its job before it can create children.
+pub(crate) fn spawn_bounded_child(
+    cmd: &mut std::process::Command,
+) -> io::Result<(std::process::Child, crate::winhold::JobHandle)> {
+    use std::os::windows::{io::AsRawHandle, process::CommandExt};
+    use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+
+    let mut child = cmd
+        .creation_flags(crate::winproc::NO_WINDOW_FLAGS | CREATE_SUSPENDED)
+        .spawn()?;
+    let process = child.as_raw_handle().cast();
+    let started = crate::winhold::kill_on_close_job(process)
+        .and_then(|job| resume_suspended_child(process, child.id()).map(|()| job));
+    match started {
+        Ok(job) => Ok((child, job)),
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(error)
+        }
+    }
+}
+
+fn resume_suspended_child(process: HANDLE, pid: u32) -> io::Result<()> {
+    use windows_sys::Win32::System::Threading::{
+        GetProcessIdOfThread, OpenThread, ResumeThread, THREAD_QUERY_LIMITED_INFORMATION,
+        THREAD_SUSPEND_RESUME,
+    };
+
+    let tid = initial_thread_id(process)?;
+    // SAFETY: opens the numeric thread ID with only the rights needed below.
+    let thread = unsafe {
+        OpenThread(
+            THREAD_QUERY_LIMITED_INFORMATION | THREAD_SUSPEND_RESUME,
+            0,
+            tid,
+        )
+    };
+    if thread.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let thread = Handle(thread);
+    // SAFETY: a live thread handle. Check its owner before resuming in case the thread ID was reused.
+    if unsafe { GetProcessIdOfThread(thread.0) } != pid {
+        return Err(io::Error::from(io::ErrorKind::NotFound));
+    }
+    // SAFETY: a live handle with suspend/resume access, belonging to the child already assigned to the job.
+    match unsafe { ResumeThread(thread.0) } {
+        1 => Ok(()),
+        u32::MAX => Err(io::Error::last_os_error()),
+        _ => Err(io::Error::from(io::ErrorKind::InvalidData)),
+    }
+}
+
+fn initial_thread_id(process: HANDLE) -> io::Result<u32> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Diagnostics::ProcessSnapshotting::{
+        PssCaptureSnapshot, PssFreeSnapshot, PssWalkMarkerCreate, PssWalkMarkerFree,
+        PssWalkSnapshot, HPSS, HPSSWALK, PSS_CAPTURE_THREADS, PSS_THREAD_ENTRY, PSS_WALK_THREADS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    struct Snapshot(HPSS);
+    impl Drop for Snapshot {
+        fn drop(&mut self) {
+            // SAFETY: this snapshot was allocated locally and is freed exactly once.
+            unsafe { PssFreeSnapshot(GetCurrentProcess(), self.0) };
+        }
+    }
+    struct WalkMarker(HPSSWALK);
+    impl Drop for WalkMarker {
+        fn drop(&mut self) {
+            // SAFETY: this marker was created successfully and is freed exactly once.
+            unsafe { PssWalkMarkerFree(self.0) };
+        }
+    }
+
+    // Rust 1.99's Child does not expose the creation thread. Capture only this suspended child's thread IDs.
+    let mut snapshot = null_mut();
+    // SAFETY: the child supplies a live process handle and snapshot points to writable storage.
+    let status = unsafe { PssCaptureSnapshot(process, PSS_CAPTURE_THREADS, 0, &mut snapshot) };
+    if status != ERROR_SUCCESS {
+        return Err(os_error(status));
+    }
+    let snapshot = Snapshot(snapshot);
+    let mut marker = null_mut();
+    // SAFETY: use the default allocator and a writable output slot.
+    let status = unsafe { PssWalkMarkerCreate(null(), &mut marker) };
+    if status != ERROR_SUCCESS {
+        return Err(os_error(status));
+    }
+    let marker = WalkMarker(marker);
+    let mut entry = PSS_THREAD_ENTRY::default();
+    // SAFETY: both handles are live and entry is writable storage of the size PSS_WALK_THREADS requires.
+    let status = unsafe {
+        PssWalkSnapshot(
+            snapshot.0,
+            PSS_WALK_THREADS,
+            marker.0,
+            (&mut entry as *mut PSS_THREAD_ENTRY).cast(),
+            std::mem::size_of::<PSS_THREAD_ENTRY>() as u32,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return Err(os_error(status));
+    }
+    Ok(entry.ThreadId)
+}
+
 /// Only the owner of the pipe and the system may open it; nobody else on the machine, and nobody over the network.
 const OWNER_ONLY: &str = "D:P(A;;GA;;;OW)(A;;GA;;;SY)";
 

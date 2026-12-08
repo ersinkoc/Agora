@@ -3339,52 +3339,34 @@ pub fn kill_process_tree(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-/// What a child started, ended with it: on Windows, where a process has no group, the child is put into a job of its own
-/// (kill-on-close) right after it starts, so [`ChildTree::end`], or dropping the tree, ends every process still in that job: the
-/// child's own children included, such as a helper git started that holds git's output open. A process the child started before it
-/// was put in the job (the moment between its start and the next call) is not covered, and where this process may not make or nest a
-/// job ([`ChildTree::held`] says), nothing is, as before. Unix: nothing; a child started with [`own_process_group`] is ended with its
-/// group by [`kill_process_tree`] and [`try_wait_group`].
+/// A Windows job that covers the child and its descendants from launch. On Unix, [`kill_process_tree`] and [`try_wait_group`]
+/// end the child's process group.
 pub struct ChildTree {
     #[cfg(windows)]
-    job: Option<winhold::JobHandle>,
+    job: winhold::JobHandle,
 }
 
-/// The [`ChildTree`] of a child that was just started.
-pub fn child_tree(child: &std::process::Child) -> ChildTree {
+/// Starts a helper in its own process tree. On Windows it starts without a console window and can only run once its job is
+/// assigned. If the job cannot be created or assigned, spawning returns an error. On Unix the helper leads a new process group.
+pub fn spawn_bounded_child(
+    cmd: &mut std::process::Command,
+) -> io::Result<(std::process::Child, ChildTree)> {
     #[cfg(windows)]
     {
-        use std::os::windows::io::AsRawHandle;
-        ChildTree {
-            job: winhold::kill_on_close_job(child.as_raw_handle().cast()).ok(),
-        }
+        let (child, job) = windows::spawn_bounded_child(cmd)?;
+        Ok((child, ChildTree { job }))
     }
     #[cfg(not(windows))]
     {
-        let _ = child;
-        ChildTree {}
+        Ok((own_process_group(cmd).spawn()?, ChildTree {}))
     }
 }
 
 impl ChildTree {
-    /// Ends every process still in the tree (Windows); nothing elsewhere.
+    /// Ends every process still in the job on Windows. Dropping the job has the same effect.
     pub fn end(&self) {
         #[cfg(windows)]
-        if let Some(job) = &self.job {
-            job.terminate();
-        }
-    }
-
-    /// Whether the tree is held: on Windows, whether the child is in a job of its own; elsewhere, whether its process group does it.
-    pub fn held(&self) -> bool {
-        #[cfg(windows)]
-        {
-            self.job.is_some()
-        }
-        #[cfg(not(windows))]
-        {
-            cfg!(unix)
-        }
+        self.job.terminate();
     }
 }
 

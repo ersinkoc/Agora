@@ -1503,11 +1503,16 @@ fn bounded(
     if Instant::now() >= deadline {
         return Err(expired());
     }
-    agora_platform::own_process_group(&mut command.command);
-    command.command.stdin(std::process::Stdio::null());
-    let mut child = command.args(args).spawn_piped()?;
+    command.verify()?;
+    command
+        .args(args)
+        .command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
     // Windows: git's own children (a remote helper, a credential helper, `sh`, `ssh`) are in the tree too; a process group does it on Unix.
-    let tree = agora_platform::child_tree(&child);
+    let (mut child, tree) =
+        agora_platform::spawn_bounded_child(&mut command.command).map_err(io)?;
     let status = loop {
         match agora_platform::try_wait_group(&mut child) {
             Ok(Some(status)) => break status,
