@@ -1,0 +1,97 @@
+# Installs the newest published release with install.ps1 into scratch folders, under PowerShell 7 and Windows PowerShell 5.1 (what
+# `irm | iex` runs on a stock Windows), and checks that it runs (t-4509). ci.yml's release-install job runs it on Windows;
+# scripts/check-release-install.sh does the same with install.sh on Linux and macOS and verifies the desktop installers.
+#
+#   pwsh -NoProfile -File scripts/check-release-install.ps1            # needs the network: it downloads the release
+#   pwsh -NoProfile -File scripts/check-release-install.ps1 -Offline   # skips (the same: AGORA_OFFLINE=1)
+#
+# install.ps1 runs from this checkout with a scratch HOME and AGORA_HOME, -Dir, -NoModifyPath and -NoService, never -Unsigned: it must
+# verify the checksum and the release signature itself. Then `<dir>\agora.exe --version` must say the newest release's version, found
+# here from where `releases/latest` redirects, apart from the installer; the scratch home must hold only the pinned release key, equal
+# to docs/security/release-key.pub; and the user PATH in the registry must be as it was. A download that fails is a failure, never a
+# skip: only -Offline skips. Prints one line per check and exits non-zero on a failure.
+
+param([switch]$Offline)
+
+$ErrorActionPreference = 'Stop'
+if ($Offline -or ($env:AGORA_OFFLINE -and $env:AGORA_OFFLINE -ne '0')) {
+    Write-Host 'check-release-install: skipped (offline)'
+    exit 0
+}
+function Fail([string]$why) { Write-Host "FAIL  $why"; exit 1 }
+function Ok([string]$what) { Write-Host "ok    $what" }
+
+$root = Split-Path -Parent $PSScriptRoot
+$installer = Join-Path $root 'install.ps1'
+$releaseKey = (Get-Content -Raw -LiteralPath (Join-Path $root 'docs/security/release-key.pub')).Trim()
+
+# The program's name and where it is published, as install.ps1 says them (the one place they are written).
+$source = Get-Content -Raw -LiteralPath $installer
+if ($source -notmatch "\`$Bin = '([^']+)'") { Fail 'install.ps1 names no $Bin' }
+$bin = $Matches[1]
+if ($source -notmatch "\`$Repo = '([^']+)'") { Fail 'install.ps1 names no $Repo' }
+$repo = $Matches[1]
+$base = "https://github.com/$repo/releases"
+
+# The newest release, apart from the installer: where `releases/latest` redirects (Windows' own curl.exe).
+$where = & curl.exe --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 --max-time 60 -o NUL -w '%{url_effective}' "$base/latest"
+if ($LASTEXITCODE -ne 0) { Fail "could not reach $base/latest" }
+$tag = ([string]$where).TrimEnd('/').Split('/')[-1]
+if ($tag -notmatch '^v[0-9][0-9.]*$') { Fail "$base/latest leads to $where, not a release tag" }
+$version = $tag.Substring(1)
+Ok "the newest release is $version"
+
+function Get-UserPath {
+    $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+    try { [string]$k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $k.Close() }
+}
+
+$shells = @('pwsh', 'powershell') | Where-Object { Get-Command "$_.exe" -CommandType Application -ErrorAction SilentlyContinue }
+if (-not ($shells -contains 'pwsh')) { Fail 'pwsh.exe is not on PATH' }
+if (-not ($shells -contains 'powershell')) { Write-Host 'skip  Windows PowerShell 5.1 (powershell.exe) is not on this machine' }
+
+foreach ($shell in $shells) {
+    $scratch = Join-Path ([IO.Path]::GetTempPath()) ("$bin-check-" + [Guid]::NewGuid().ToString('N'))
+    $home_ = Join-Path $scratch 'home'
+    $dir = Join-Path $scratch 'bin'
+    New-Item -ItemType Directory -Force -Path $home_ | Out-Null
+    $pathBefore = Get-UserPath
+    $saved = @{}
+    foreach ($n in @('HOME', 'AGORA_HOME', 'AGORA_VERSION', 'AGORA_INSTALL_DIR')) { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
+    try {
+        # Nothing of the runner's home: only what the installer writes is in the scratch home.
+        $env:HOME = $home_
+        $env:AGORA_HOME = Join-Path $home_ ".$bin"
+        $env:AGORA_VERSION = $null
+        $env:AGORA_INSTALL_DIR = $null
+        # The child's error output is its text here, not an error of this script.
+        $ErrorActionPreference = 'Continue'
+        $out = & "$shell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $installer -Dir $dir -NoModifyPath -NoService 2>&1
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        $lines = @($out | ForEach-Object { "$_" })
+        $lines | ForEach-Object { Write-Host $_ }
+        if ($code -ne 0) { Fail "install.ps1 under $shell failed (exit $code)" }
+        if (-not ($lines -contains 'Checksum and release signature verified')) {
+            Fail "install.ps1 under $shell did not say it verified the release signature"
+        }
+
+        $exe = Join-Path $dir "$bin.exe"
+        $said = [string](& $exe --version 2>&1 | Select-Object -First 1)
+        if ($said -ne "Agora $version") { Fail "the program install.ps1 put in place under $shell says '$said', not 'Agora $version'" }
+        Ok "install.ps1 under $shell installed $version into a scratch folder and '$bin --version' says '$said'"
+
+        $keyFile = Join-Path $env:AGORA_HOME 'release-key'
+        if (-not (Test-Path -LiteralPath $keyFile) -or (Get-Content -Raw -LiteralPath $keyFile).Trim() -ne $releaseKey) {
+            Fail "the release key install.ps1 pinned under $shell is not docs/security/release-key.pub"
+        }
+        $left = @(Get-ChildItem -LiteralPath $home_ -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($home_.Length + 1) })
+        if ($left.Count -ne 1 -or $left[0] -ne ".$bin\release-key") { Fail "install.ps1 under $shell left other files in the scratch home: $($left -join ', ')" }
+        if ((Get-UserPath) -ne $pathBefore) { Fail "install.ps1 under $shell changed the user PATH despite -NoModifyPath" }
+        Ok "under $shell the scratch home holds only the pinned release key and the user PATH is unchanged"
+    }
+    finally {
+        foreach ($n in $saved.Keys) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) }
+        Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}

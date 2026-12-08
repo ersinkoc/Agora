@@ -47,3 +47,15 @@ that list from ci.yml, frames included; the others are run by hand when their ar
 | Allow on a phone, in reach, at phone and tablet sizes | `e2e-phone` | phone | no |
 | A phone's Home: the first request with Allow on the first screen, at three sizes | `e2e-phone-frame` (fixture) | phone | no |
 | A structured agent's permission record, Stop turn, a queued prompt | `e2e-chat-rich` | default | no |
+
+## The installers, against the newest published release
+
+ci.yml's `release-install` job installs what a person installs, on each system, from the newest published release (t-4509). It needs the
+network; `gh workflow run ci.yml --ref main -f offline=true` skips it, and `AGORA_OFFLINE=1` (or `--offline`, `-Offline`) skips the
+scripts by hand. A download that fails is red, never a skip. `scripts/local-ci.sh` runs the Linux row.
+
+| What | Script | Systems | CI |
+| --- | --- | --- | --- |
+| `install.sh` into a scratch `--dir` with a scratch home (no PATH change, no service): the release's checksum and signature verified, `agora --version` says the newest release, the home holds only the pinned release key | `check-release-install.sh` | Linux, macOS | yes |
+| `install.ps1` the same way, under PowerShell 7 and Windows PowerShell 5.1, and the user PATH in the registry unchanged | `check-release-install.ps1` | Windows | yes |
+| The desktop installers (AppImage and .deb, the arm64 DMG, the setup program): `.sha256` and the release key's `.sig` (`ssh-keygen -Y verify`, namespace `file`), not installed | `check-release-install.sh` | Linux, macOS, Windows (Git Bash) | yes |

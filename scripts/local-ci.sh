@@ -81,7 +81,7 @@ step check-docs sh scripts/check-docs.sh
 step check-case sh scripts/check-case.sh
 step check-release-manifest sh scripts/check-release-manifest.sh
 if command -v shellcheck >/dev/null 2>&1; then
-  step shellcheck shellcheck -s sh install.sh scripts/test-install.sh
+  step shellcheck shellcheck -s sh install.sh scripts/test-install.sh scripts/check-release-install.sh
 else
   skip shellcheck "not installed"
 fi
@@ -89,10 +89,13 @@ fi
 step test-install sh scripts/test-install.sh
 if command -v pwsh >/dev/null 2>&1; then
   # shellcheck disable=SC2016 # PowerShell's own variables, not the shell's
-  step install-ps1 pwsh -NoProfile -Command '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/install.ps1", [ref]$null, [ref]$e); if ($e) { $e; exit 1 }'
+  step install-ps1 pwsh -NoProfile -Command 'foreach ($f in "install.ps1", "scripts/check-release-install.ps1") { $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/$f", [ref]$null, [ref]$e); if ($e) { $e; exit 1 } }'
 else
   skip install-ps1 "pwsh not installed (the by-hand CI parses it)"
 fi
+# t-4509: ci.yml's release-install job on this system: install.sh installs the newest published release into a scratch folder and it
+# runs, and the desktop installers verify (AGORA_OFFLINE=1 skips it; a failed download is red).
+step release-install sh scripts/check-release-install.sh
 
 # 3. The Rust job, one cargo at a time; deny; the schema against the latest release.
 step fmt cargo fmt --all -- --check

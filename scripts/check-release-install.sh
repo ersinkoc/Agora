@@ -1,0 +1,118 @@
+#!/bin/sh
+# Installs the newest published release with install.sh into scratch folders and checks that it runs, then verifies this system's
+# desktop installers from the same release without installing them (t-4509). ci.yml's release-install job runs it on Linux, macOS and
+# (desktop installer only, in Git Bash) Windows; scripts/check-release-install.ps1 runs install.ps1 there.
+#
+#   sh scripts/check-release-install.sh            # needs the network: it downloads the release
+#   sh scripts/check-release-install.sh --offline  # skips (the same: AGORA_OFFLINE=1)
+#
+# - install.sh runs from this checkout with a scratch HOME and AGORA_HOME, --dir, --no-modify-path and --no-service, never --unsigned:
+#   it must verify the checksum and the release signature itself. Then `<dir>/agora --version` must say the newest release's version,
+#   found here from where `releases/latest` redirects, apart from the installer; the scratch home must hold only the pinned release key,
+#   equal to docs/security/release-key.pub.
+# - Each desktop installer this system has (Linux: the AppImage and the .deb; macOS: the DMG of this architecture; Windows: the setup
+#   program) must match its `.sha256` and its `.sig` must verify against docs/security/release-key.pub (`ssh-keygen -Y verify`, the
+#   namespace `file`, as release.yml signs it).
+#
+# A download that fails is a failure, never a skip: only --offline skips. Prints one line per check and exits non-zero on a failure.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+offline="${AGORA_OFFLINE:-}"
+for a in "$@"; do
+    case "$a" in
+        --offline) offline=1 ;;
+        *) echo "check-release-install: unknown option: $a" >&2; exit 2 ;;
+    esac
+done
+if [ -n "$offline" ] && [ "$offline" != 0 ]; then
+    echo "check-release-install: skipped (offline)"
+    exit 0
+fi
+
+fail() { echo "FAIL  $*" >&2; exit 1; }
+ok() { echo "ok    $*"; }
+
+# The program's name and where it is published, as install.sh says them (the one place they are written).
+bin=$(sed -n "s/^BIN=//p" "$root/install.sh")
+repo=$(sed -n "s/^REPO=//p" "$root/install.sh")
+if [ -z "$bin" ] || [ -z "$repo" ]; then fail "install.sh names no BIN or REPO"; fi
+key="$root/docs/security/release-key.pub"
+base="https://github.com/$repo/releases"
+
+command -v curl > /dev/null 2>&1 || fail "curl is needed"
+command -v ssh-keygen > /dev/null 2>&1 || fail "ssh-keygen is needed"
+if ssh-keygen -Y verify < /dev/null 2>&1 | grep -q 'option -- Y'; then
+    fail "this ssh-keygen cannot verify signatures (OpenSSH 8.1 or newer is needed)"
+fi
+sha256_of() {
+    if command -v sha256sum > /dev/null 2>&1; then sha256sum "$1" | awk '{print tolower($1)}'
+    else shasum -a 256 "$1" | awk '{print tolower($1)}'; fi
+}
+fetch() {
+    curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 --max-time 600 -o "$2" "$1"
+}
+
+# The newest release, apart from the installer: where `releases/latest` redirects.
+where=$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 --max-time 60 \
+    -o /dev/null -w '%{url_effective}' "$base/latest") || fail "could not reach $base/latest"
+tag=${where%/}
+tag=${tag##*/}
+version=${tag#v}
+case "$tag" in v[0-9]*) ;; *) fail "$base/latest leads to $where, not a release tag" ;; esac
+case "$version" in *[!0-9.]*) fail "not a release version: $version" ;; esac
+ok "the newest release is $version"
+
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+os=$(uname -s)
+arch=$(uname -m)
+
+# 1. install.sh (Linux and macOS; Windows has install.ps1, checked by check-release-install.ps1).
+case "$os" in
+    Linux | Darwin)
+        mkdir -p "$scratch/home" "$scratch/bin"
+        # Nothing of the runner's home: only what the installer writes is in the scratch home.
+        if ! env HOME="$scratch/home" AGORA_HOME="$scratch/home/.$bin" SHELL=/bin/sh AGORA_VERSION= AGORA_INSTALL_DIR= \
+            sh "$root/install.sh" --dir "$scratch/bin" --no-modify-path --no-service > "$scratch/install.log" 2>&1; then
+            cat "$scratch/install.log" >&2
+            fail "install.sh failed"
+        fi
+        cat "$scratch/install.log"
+        grep -qx "Checksum and release signature verified" "$scratch/install.log" \
+            || fail "install.sh did not say it verified the release signature"
+        said=$("$scratch/bin/$bin" --version 2>&1 | sed -n 1p)
+        [ "$said" = "Agora $version" ] || fail "the installed program says '$said', not 'Agora $version'"
+        ok "install.sh installed $version into a scratch folder and '$bin --version' says '$said'"
+        cmp -s "$scratch/home/.$bin/release-key" "$key" || fail "the pinned release key is not docs/security/release-key.pub"
+        left=$(cd "$scratch/home" && find . -type f | sort)
+        [ "$left" = "./.$bin/release-key" ] || fail "install.sh left other files in the scratch home: $left"
+        ok "the scratch home holds only the pinned release key (no PATH edits, no service)"
+        ;;
+    MINGW* | MSYS* | CYGWIN*) ;;
+    *) fail "no release for $os" ;;
+esac
+
+# 2. This system's desktop installers, verified, not installed.
+case "$os/$arch" in
+    Linux/x86_64 | Linux/amd64) desktop="$bin-desktop-linux-x86_64.AppImage $bin-desktop-linux-amd64.deb" ;;
+    Darwin/arm64 | Darwin/aarch64) desktop="$bin-desktop-macos-arm64.dmg" ;;
+    MINGW*/x86_64 | MSYS*/x86_64 | CYGWIN*/x86_64) desktop="$bin-desktop-windows-x64.setup.exe" ;;
+    *) desktop="" ;;
+esac
+if [ -z "$desktop" ]; then
+    echo "skip  no desktop installer is published for $os on $arch"
+fi
+for f in $desktop; do
+    url="$base/download/v$version/$f"
+    fetch "$url" "$scratch/$f" || fail "download failed: $url"
+    fetch "$url.sha256" "$scratch/$f.sha256" || fail "download failed: $url.sha256"
+    fetch "$url.sig" "$scratch/$f.sig" || fail "download failed: $url.sig"
+    want=$(awk '{print tolower($1); exit}' "$scratch/$f.sha256")
+    got=$(sha256_of "$scratch/$f")
+    if [ "${#want}" -ne 64 ] || [ "$want" != "$got" ]; then fail "$f does not match its .sha256"; fi
+    ssh-keygen -Y verify -f "$key" -I agora-release -n file -s "$scratch/$f.sig" < "$scratch/$f" > /dev/null 2>&1 \
+        || fail "$f's signature does not verify against the release key"
+    ok "$f: checksum and release signature verified ($(wc -c < "$scratch/$f" | tr -d ' ') bytes, not installed)"
+    rm -f "$scratch/$f"
+done

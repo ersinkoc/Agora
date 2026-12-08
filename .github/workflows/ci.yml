@@ -5,6 +5,11 @@ on:
   # that cover its change before it pushes (AGENTS.md); start this with `gh workflow run ci.yml --ref main` before a release, or
   # after a change whose other systems no machine ran.
   workflow_dispatch:
+    inputs:
+      offline:
+        description: Skip the release-install job, which downloads the newest published release
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -156,10 +161,33 @@ jobs:
       # ADR-0019 Amendment A: the release manifest and its signature namespace (a throw-away key).
       - run: sh scripts/check-release-manifest.sh
       # The install scripts (shellcheck and pwsh are on the runner image).
-      - run: shellcheck -s sh install.sh scripts/test-install.sh
+      - run: shellcheck -s sh install.sh scripts/test-install.sh scripts/check-release-install.sh
       # t-832 F2260: install.sh's version, manifest and downgrade checks against a fake release host.
       - run: sh scripts/test-install.sh
-      - run: pwsh -NoProfile -Command '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/install.ps1", [ref]$null, [ref]$e); if ($e) { $e; exit 1 }'
+      - run: pwsh -NoProfile -Command 'foreach ($f in "install.ps1", "scripts/check-release-install.ps1") { $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/$f", [ref]$null, [ref]$e); if ($e) { $e; exit 1 } }'
+
+  # t-4509: the installers a person runs, against the newest published release: install.sh (Linux, macOS) and install.ps1 (Windows,
+  # under PowerShell 7 and 5.1) into scratch folders, with no PATH change and no service, then `agora --version` must say that release;
+  # and this system's desktop installers checked by their `.sha256` and the release key's `.sig`, not installed. No toolchain: it takes
+  # minutes. Started with `-f offline=true`, it skips.
+  release-install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      AGORA_OFFLINE: ${{ inputs.offline && '1' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.sh into a scratch folder, and the desktop installers verified (Windows, in Git Bash, the desktop installer only)
+        shell: bash
+        run: sh scripts/check-release-install.sh
+      - name: install.ps1 into scratch folders under PowerShell 7 and Windows PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/check-release-install.ps1
 
   schema:
     runs-on: ubuntu-latest
