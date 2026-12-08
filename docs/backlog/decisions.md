@@ -88,6 +88,13 @@ Schema means an additive protocol step that the maintainer approves before it is
     ([the app's notes](../../apps/desktop/README.md)). Also open: after "Always Allow" the app still logged
     `Cannot store WebCrypto master key, error -60008` (follow-ups, t-634), so even one build may ask again. ADR-0048 decision 4 keeps
     keys out of the operating system's keychain, and OS code signing is the maintainer's separate decision (ADR-0048, ADR-0099).
+    **Seen on the Mac, 2026-12-08:** the update from the 0.3.61 to the 0.3.62 dmg (both ad hoc) started without any prompt. It opened
+    the saved hub and connected, and its log had no keychain lines. So "every update asks" does not hold on today's macOS. Two
+    readings are possible:
+    - the item now reads without a prompt;
+    - WebKit could not read it and quietly made a new master key, which would leave the window's stored device key unusable.
+    Not checked yet: whether the window still signs with its old device key. Settings → Devices names this window, or answering a
+    request shows it. Check that before choosing; if the key survived, (d) costs almost nothing.
     Options:
     - (a) **A stable self-signed identity, kept as CI secrets.** No fee. Gatekeeper still asks for `xattr -d com.apple.quarantine`,
       and whoever holds the certificate's key can build an app that reads the item. Not measured: a self-signed certificate has no
@@ -108,6 +115,7 @@ Schema means an additive protocol step that the maintainer approves before it is
 
     Recommendation: (b) when the maintainer takes on the yearly fee. Until then, (d), with the prompt explained in the install guide.
     Try (a) only if the measurement above shows the item survives a rebuild. Not (c).
+    If the device-key check above shows the key survives updates, (d) is enough and this item can close.
 19. **The Windows binary is over ADR-0022's 40 MB** (t-4447, t-4458, follow-ups; agent-113's and white/agent-85's numbers). The
     budget is "single binary incl. web assets ≤ 40 MB per platform" ([performance](../design/performance.md)), and ADR-0022 says a
     change that cannot meet a budget needs an ADR that changes it explicitly.
