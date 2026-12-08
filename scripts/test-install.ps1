@@ -1,0 +1,383 @@
+# Tests install.ps1's checks against a release host played by functions that shadow Invoke-WebRequest and Invoke-RestMethod, with real
+# ssh-keygen signatures under a throw-away key (the PowerShell twin of scripts/test-install.sh): the program must be the version asked
+# for (from 0.3.50 by the signed manifest, before by what the program says), the newest release older than the copy it replaces is
+# installed only when its version was named, and where it goes is a full path (F2462) inside this user's profile (F2463).
+#
+#   pwsh -NoProfile -File scripts/test-install.ps1
+#   pwsh -NoProfile -File scripts/test-install.ps1 -Installer <path>   # another copy of install.ps1 (a change under review)
+#
+# Each case runs install.ps1 under Windows PowerShell 5.1 and under PowerShell 7 (whichever are here), in scratch folders only: HOME,
+# AGORA_HOME, USERPROFILE and LOCALAPPDATA point into a temporary folder, -NoModifyPath and -NoService are always passed, and the user
+# PATH in the registry is only read. Nothing is downloaded. Needs ssh-keygen with -Y (OpenSSH 8.1 or newer) and Windows PowerShell
+# 5.1 (its C# compiler builds the stand-in programs). Prints one line per case and shell, and exits non-zero on a failure.
+
+param([string]$Installer = (Join-Path (Split-Path -Parent $PSScriptRoot) 'install.ps1'))
+
+$ErrorActionPreference = 'Stop'
+$T = Join-Path ([IO.Path]::GetTempPath()) ('agora-test-install-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $T | Out-Null
+# Every program started here starts in the scratch folder (PowerShell starts one in its own location), so nothing it writes beside
+# itself lands in the checkout.
+Push-Location -LiteralPath $T
+
+function Skip([string]$why) {
+    Write-Host "test-install: skipped ($why)"
+    Pop-Location
+    Remove-Item -LiteralPath $T -Recurse -Force
+    exit 0
+}
+$keygen = (Get-Command ssh-keygen.exe -ErrorAction SilentlyContinue).Source
+if (-not $keygen) { Skip 'no ssh-keygen' }
+$probe = & $keygen -Y verify 2>&1 | Out-String
+if ($probe -match 'option -- Y') { Skip 'no ssh-keygen with -Y' }
+$legacy = (Get-Command powershell.exe -ErrorAction SilentlyContinue).Source
+if (-not $legacy) { Skip 'no Windows PowerShell 5.1 to build the stand-in programs' }
+$shells = @('powershell.exe')
+$core = (Get-Command pwsh.exe -ErrorAction SilentlyContinue).Source
+if ($core) { $shells += 'pwsh.exe' }
+
+$utf8 = New-Object Text.UTF8Encoding($false)
+$target = 'x86_64-pc-windows-msvc'
+$name = "agora-$target.exe"
+
+# Two keys: the one the installer under test trusts, and another whose signatures it must refuse.
+foreach ($k in 'release', 'other') {
+    $p = Start-Process -FilePath $keygen -NoNewWindow -Wait -PassThru -ArgumentList @('-q', '-t', 'ed25519', '-N', '""', '-f', "`"$T\$k`"", '-C', 'test')
+    if ($p.ExitCode -ne 0) { throw "ssh-keygen could not make a test key" }
+}
+$pub = ((Get-Content -Raw -LiteralPath "$T\release.pub").Trim() -split ' ')[0..1] -join ' '
+
+# The installer with the test key in place of the release key, and a release host that no network reaches (`latest` then falls back to
+# the API, which the shadow answers).
+$underTest = Join-Path $T 'install.ps1'
+$text = [IO.File]::ReadAllText($Installer, $utf8)
+$keyLine = [regex]::Match($text, "(?m)^\s*\`$ReleaseKey = '[^']*'")
+$baseLine = [regex]::Match($text, '(?m)^\s*\$base = "[^"]*"')
+if (-not $keyLine.Success -or -not $baseLine.Success) { throw "install.ps1 no longer sets `$ReleaseKey and `$base where this test expects" }
+$text = $text.Replace($keyLine.Value, "    `$ReleaseKey = 'agora-release $pub'").Replace($baseLine.Value, '    $base = "https://agora-test.invalid/releases"')
+[IO.File]::WriteAllText($underTest, $text, $utf8)
+
+# The host: a download is the file of that name under host\<tag>\; the API's `latest` answers the tag in $T\latest.
+$hostDir = Join-Path $T 'host'
+$prelude = Join-Path $T 'prelude.ps1'
+[IO.File]::WriteAllText($prelude, @"
+function Invoke-WebRequest {
+    param([string]`$Uri, [string]`$OutFile, [switch]`$UseBasicParsing)
+    `$parts = `$Uri.Split('/')
+    `$f = Join-Path '$hostDir' (Join-Path `$parts[-2] `$parts[-1])
+    if (-not (Test-Path -LiteralPath `$f)) { throw "404 Not Found: `$Uri" }
+    Copy-Item -LiteralPath `$f -Destination `$OutFile -Force
+}
+function Invoke-RestMethod {
+    param([string]`$Uri, [switch]`$UseBasicParsing)
+    [pscustomobject]@{ tag_name = 'v' + ([IO.File]::ReadAllText('$T\latest').Trim()) }
+}
+# The processes the installer sees when it looks for a running desktop app: none, or a running app (AGORA_TEST_APP_RUNNING), never
+# this machine's own.
+function Get-Process {
+    [CmdletBinding()]
+    param()
+    if (`$env:AGORA_TEST_APP_RUNNING) {
+        [pscustomobject]@{ ProcessName = 'agora-desktop'; Path = (Join-Path `$env:LOCALAPPDATA 'Agora\agora-desktop.exe') }
+    }
+}
+# A machine whose ssh-keygen cannot check signatures (AGORA_TEST_NO_KEYGEN): the installer must not find one.
+if (`$env:AGORA_TEST_NO_KEYGEN) {
+    function Get-Command {
+        [CmdletBinding()]
+        param([Parameter(Position = 0)][string[]]`$Name, [System.Management.Automation.CommandTypes]`$CommandType)
+        if (`$Name -contains 'ssh-keygen.exe') { return }
+        Microsoft.PowerShell.Core\Get-Command @PSBoundParameters
+    }
+}
+"@, $utf8)
+
+# Stand-in programs, built once each by Windows PowerShell's C# compiler (its module cache kept in the scratch folder).
+$built = @{}
+function Build-Exe([string]$key, [string]$source) {
+    if (-not $built.ContainsKey($key)) {
+        $exe = Join-Path $T "$key.exe"
+        $cs = Join-Path $T "$key.cs"
+        [IO.File]::WriteAllText($cs, $source, $utf8)
+        $saved = $env:LOCALAPPDATA
+        try {
+            $env:LOCALAPPDATA = Join-Path $T 'build'
+            & $legacy -NoProfile -NonInteractive -Command "Add-Type -Path '$cs' -OutputAssembly '$exe' -OutputType ConsoleApplication"
+        }
+        finally { $env:LOCALAPPDATA = $saved }
+        if (-not (Test-Path -LiteralPath $exe)) { throw "could not build a stand-in program" }
+        $built[$key] = $exe
+    }
+    $built[$key]
+}
+# A program that prints "Agora <version>".
+function Get-Program([string]$says) {
+    Build-Exe "says-$says" "class P { static void Main() { System.Console.WriteLine(`"Agora $says`"); } }"
+}
+# A desktop app setup whose version resource says $says; run with /S it puts itself in %LOCALAPPDATA%\Agora as the app.
+function Get-Setup([string]$says) {
+    Build-Exe "setup-$says" @"
+using System.IO;
+[assembly: System.Reflection.AssemblyInformationalVersion("$says")]
+[assembly: System.Reflection.AssemblyFileVersion("$says.0")]
+class P {
+    static int Main(string[] a) {
+        if (a.Length != 1 || a[0] != "/S") { return 2; }
+        string d = Path.Combine(System.Environment.GetEnvironmentVariable("LOCALAPPDATA"), "Agora");
+        Directory.CreateDirectory(d);
+        File.Copy(System.Reflection.Assembly.GetExecutingAssembly().Location, Path.Combine(d, "agora-desktop.exe"), true);
+        return 0;
+    }
+}
+"@
+}
+function Get-Sha([string]$path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant() }
+function Sign([string]$file, [string]$namespace, [string]$key = 'release') {
+    # ssh-keygen asks before it replaces a signature; a file published again is signed afresh.
+    Remove-Item -LiteralPath "$file.sig" -Force -ErrorAction SilentlyContinue
+    $p = Start-Process -FilePath $keygen -NoNewWindow -Wait -PassThru -RedirectStandardError "$T\sign-err.txt" `
+        -ArgumentList @('-q', '-Y', 'sign', '-f', "`"$T\$key`"", '-n', $namespace, "`"$file`"")
+    if ($p.ExitCode -ne 0) { throw "ssh-keygen could not sign $file" }
+}
+function Test-Older([string]$a, [string]$b) { [version]$a -lt [version]$b }
+
+# Publishes under tag v$version a program that says $says, its checksum and signature, and (from 0.3.50, or when $manifestVersion is
+# given) a signed manifest naming $manifestVersion (default $version) with that program's size and SHA-256 ($manifestSha instead).
+function Publish([string]$version, [string]$says, [string]$manifestVersion = '', [string]$manifestSha = '', [string]$key = 'release') {
+    $d = Join-Path $hostDir "v$version"
+    Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Path $d | Out-Null
+    $f = Join-Path $d $name
+    Copy-Item -LiteralPath (Get-Program $says) -Destination $f
+    [IO.File]::WriteAllText("$f.sha256", "$(Get-Sha $f)  $name`n", $utf8)
+    Sign $f 'file' $key
+    if ($manifestVersion -or -not (Test-Older $version '0.3.50')) {
+        $mv = if ($manifestVersion) { $manifestVersion } else { $version }
+        $ms = if ($manifestSha) { $manifestSha } else { Get-Sha $f }
+        $size = (Get-Item -LiteralPath $f).Length
+        $m = Join-Path $d 'agora-manifest.json'
+        [IO.File]::WriteAllText($m, ('{"format":1,"version":"' + $mv + '","channel":"stable","published_ms":5,"targets":[{"target":"' +
+                $target + '","file":"' + $name + '","size":' + $size + ',"sha256":"' + $ms + '"}]}' + "`n"), $utf8)
+        Sign $m 'agora-release-manifest' $key
+    }
+}
+
+# Publishes under tag v$version the desktop app's setup, whose version resource says $says, its checksum (or $sha) and its signature.
+function Publish-Desktop([string]$version, [string]$says, [string]$sha = '', [string]$key = 'release') {
+    $f = Join-Path $hostDir "v$version\agora-desktop-windows-x64.setup.exe"
+    Copy-Item -LiteralPath (Get-Setup $says) -Destination $f -Force
+    $s = if ($sha) { $sha } else { Get-Sha $f }
+    [IO.File]::WriteAllText("$f.sha256", "$s  agora-desktop-windows-x64.setup.exe`n", $utf8)
+    Sign $f 'file' $key
+}
+
+$failures = 0
+# Runs the installer under $shell in a fresh scratch tree with an installed copy that says $old (none when empty) in $T\run\dir, and
+# the arguments in $extra (-Dir $T\run\dir unless $noDir). $setup runs first, in this process, with the tree's root as its argument.
+function Install-Case([string]$shell, [string]$old, [string[]]$extra, [switch]$noDir, [scriptblock]$setup) {
+    $r = Join-Path $T 'run'
+    Remove-Item -LiteralPath $r -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($sub in 'dir', 'home', 'agora', 'profile', 'local', 'cwd') { New-Item -ItemType Directory -Force -Path (Join-Path $r $sub) | Out-Null }
+    if ($old) { Copy-Item -LiteralPath (Get-Program $old) -Destination (Join-Path $r 'dir\agora.exe') }
+    $saved = @{}
+    foreach ($v in 'HOME', 'AGORA_HOME', 'USERPROFILE', 'LOCALAPPDATA', 'AGORA_INSTALL_DIR', 'AGORA_VERSION', 'AGORA_DESKTOP', 'AGORA_TEST_NO_KEYGEN',
+        'AGORA_TEST_APP_RUNNING', 'Path') {
+        $saved[$v] = [Environment]::GetEnvironmentVariable($v, 'Process')
+    }
+    try {
+        $env:HOME = "$r\home"; $env:AGORA_HOME = "$r\agora"; $env:USERPROFILE = "$r\profile"; $env:LOCALAPPDATA = "$r\local"
+        $env:AGORA_INSTALL_DIR = $null
+        if ($setup) { & $setup $r }
+        $args_ = @('-NoModifyPath', '-NoService') + $extra
+        if (-not $noDir) { $args_ = @('-Dir', "$r\dir") + $args_ }
+        # Parameter names as they are, values quoted.
+        $quoted = ($args_ | ForEach-Object { if ($_ -match '^-[A-Za-z]+$') { $_ } else { "'" + ($_ -replace "'", "''") + "'" } }) -join ' '
+        # After the install, in the same session: the first PATH entry and where `agora` resolves from another folder.
+        $after = "`"PATH0=`$((`$env:Path -split ';')[0])`"; Set-Location '$T'; `"WHERE=`$((cmd /c 'where agora' 2>`$null | Select-Object -First 1))`""
+        $out = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command `
+            "Set-Location '$r\cwd'; . '$prelude'; & '$underTest' $quoted; `$code = if (`$?) { 0 } else { 1 }; $after; exit `$code" 2>&1
+        $script:code = $LASTEXITCODE
+        $script:out = @($out | ForEach-Object { "$_" })
+    }
+    finally {
+        foreach ($v in $saved.Keys) { [Environment]::SetEnvironmentVariable($v, $saved[$v], 'Process') }
+    }
+}
+function Get-Says([string]$exe) { if (Test-Path -LiteralPath $exe) { [string](& $exe --version | Select-Object -First 1) } else { 'none' } }
+function Expect([string]$case, [string]$want, [string]$installedWant, [string]$exe = (Join-Path $T 'run\dir\agora.exe')) {
+    $got = Get-Says $exe
+    $ok = (($want -eq 'ok' -and $script:code -eq 0) -or ($want -eq 'refused' -and $script:code -ne 0)) -and $got -eq $installedWant
+    if ($ok) { Write-Host "ok   [$shell] $case" }
+    else {
+        Write-Host "FAIL [$shell] $case`: exit $($script:code), installed '$got' (wanted $want, '$installedWant')"
+        $script:out | ForEach-Object { Write-Host "     $_" }
+        $script:failures++
+    }
+}
+function Expect-App([string]$case, [string]$exe, [string]$wanted) {
+    $got = if (Test-Path -LiteralPath $exe) { ([string](Get-Item -LiteralPath $exe).VersionInfo.ProductVersion).Trim() } else { 'none' }
+    if ($got -eq $wanted) { Write-Host "ok   [$shell] $case" }
+    else {
+        Write-Host "FAIL [$shell] $case`: the app says '$got', wanted '$wanted'"
+        $script:out | ForEach-Object { Write-Host "     $_" }
+        $script:failures++
+    }
+}
+# Whether the output holds $wanted, whatever the console wrapped it at (lines joined, spacing and colour codes dropped).
+function Expect-Text([string]$case, [string]$wanted) {
+    $flat = { param($s) ($s -replace "\x1b\[[0-9;]*m", '') -replace '\s+', '' }
+    if ((& $flat ($script:out -join ' ')).Contains((& $flat $wanted))) { Write-Host "ok   [$shell] $case" }
+    else {
+        Write-Host "FAIL [$shell] $case`: not in the output: $wanted"
+        $script:out | ForEach-Object { Write-Host "     $_" }
+        $script:failures++
+    }
+}
+function Expect-Line([string]$case, [string]$prefix, [string]$wanted) {
+    $line = @($script:out | Where-Object { $_.StartsWith($prefix) } | Select-Object -Last 1)
+    $got = if ($line) { $line[0].Substring($prefix.Length) } else { '' }
+    if ($got -ieq $wanted) { Write-Host "ok   [$shell] $case" }
+    else { Write-Host "FAIL [$shell] $case`: '$got', wanted '$wanted'"; $script:failures++ }
+}
+
+try {
+    foreach ($shell in $shells) {
+        Publish 0.3.51 0.3.51
+        Install-Case $shell '' @('-Version', '0.3.51')
+        Expect 'a signed release with its manifest installs' ok 'Agora 0.3.51'
+
+        $genuine = Get-Sha (Join-Path $hostDir "v0.3.51\$name")
+        Publish 0.3.51 0.3.40 0.3.51 $genuine
+        Install-Case $shell '' @('-Version', '0.3.51')
+        Expect "from 0.3.50, a signed program that is not the manifest's is refused" refused none
+
+        Publish 0.3.52 0.3.52 0.3.40
+        Install-Case $shell '' @('-Version', '0.3.52')
+        Expect 'a signed manifest of another version is refused' refused none
+
+        Publish 0.3.53 0.3.53
+        [IO.File]::AppendAllText((Join-Path $hostDir 'v0.3.53\agora-manifest.json'), ' ')
+        Install-Case $shell '' @('-Version', '0.3.53')
+        Expect 'a manifest changed after it was signed is refused' refused none
+
+        Publish 0.3.54 0.3.54 '' ('0' * 64)
+        Install-Case $shell '' @('-Version', '0.3.54')
+        Expect "a manifest whose SHA-256 is another program's is refused" refused none
+
+        Publish 0.3.55 0.3.55
+        [IO.File]::WriteAllText((Join-Path $hostDir "v0.3.55\$name.sha256"), ('1' * 64) + "  $name`n", $utf8)
+        Install-Case $shell '' @('-Version', '0.3.55')
+        Expect 'a program whose checksum does not match is refused' refused none
+
+        Publish 0.3.56 0.3.56 '' '' 'other'
+        Install-Case $shell '' @('-Version', '0.3.56')
+        Expect 'a program signed with another key is refused' refused none
+
+        Publish 0.3.49 0.3.40
+        Install-Case $shell '' @('-Version', '0.3.49')
+        Expect 'before 0.3.50, a signed program that says another version is refused' refused none
+
+        Publish 0.3.49 0.3.49
+        Install-Case $shell '' @('-Version', '0.3.49')
+        Expect 'before 0.3.50, a signed program that says its version installs' ok 'Agora 0.3.49'
+
+        Publish 0.3.9 0.3.9
+        [IO.File]::WriteAllText("$T\latest", '0.3.9', $utf8)
+        Install-Case $shell 0.3.10 @()
+        Expect 'the newest, older than the copy it replaces (0.3.9 < 0.3.10), is refused' refused 'Agora 0.3.10'
+        Install-Case $shell 0.3.10 @('-Version', '0.3.9')
+        Expect 'the same version named with -Version installs' ok 'Agora 0.3.9'
+        Install-Case $shell 0.3.10 @() -setup { $env:AGORA_VERSION = '0.3.9' }
+        Expect 'named through AGORA_VERSION installs' ok 'Agora 0.3.9'
+
+        Publish 0.3.10 0.3.10
+        [IO.File]::WriteAllText("$T\latest", '0.3.10', $utf8)
+        Install-Case $shell 0.3.9 @()
+        Expect 'the newest, newer than the copy it replaces (0.3.10 > 0.3.9), installs' ok 'Agora 0.3.10'
+
+        # No ssh-keygen that checks signatures: refused unless -Unsigned, and then the program must still say the version asked for.
+        Publish 0.3.51 0.3.51
+        Install-Case $shell '' @('-Version', '0.3.51') -setup { $env:AGORA_TEST_NO_KEYGEN = '1' }
+        Expect 'without ssh-keygen, and without -Unsigned, nothing is installed' refused none
+        Install-Case $shell '' @('-Version', '0.3.51', '-Unsigned') -setup { $env:AGORA_TEST_NO_KEYGEN = '1' }
+        Expect '-Unsigned, a program that says its version installs' ok 'Agora 0.3.51'
+        Publish 0.3.51 0.3.40
+        Install-Case $shell '' @('-Version', '0.3.51', '-Unsigned') -setup { $env:AGORA_TEST_NO_KEYGEN = '1' }
+        Expect '-Unsigned, a program that says another version is refused' refused none
+
+        # F2462: a relative -Dir is the folder under the location the installer runs in, and goes on PATH as a full path, so `agora`
+        # from another folder is that program, not one in a `bin` of the other folder.
+        Publish 0.3.51 0.3.51
+        foreach ($rel in 'bin', '.\bin') {
+            Install-Case $shell '' @('-Version', '0.3.51', '-Dir', $rel) -noDir -setup {
+                param($r)
+                New-Item -ItemType Directory -Force -Path "$T\bin" | Out-Null
+                Copy-Item -LiteralPath (Get-Program 'planted') -Destination "$T\bin\agora.exe" -Force
+            }
+            Expect "a relative -Dir $rel installs under the folder it runs in" ok 'Agora 0.3.51' (Join-Path $T 'run\cwd\bin\agora.exe')
+            Expect-Line "a relative -Dir $rel goes on PATH as a full path" 'PATH0=' (Join-Path $T 'run\cwd\bin')
+            Expect-Line "a relative -Dir $rel is what runs from another folder" 'WHERE=' (Join-Path $T 'run\cwd\bin\agora.exe')
+        }
+        Install-Case $shell '' @('-Version', '0.3.51') -noDir -setup { $env:AGORA_INSTALL_DIR = 'bin' }
+        Expect 'AGORA_INSTALL_DIR=bin installs under the folder it runs in' ok 'Agora 0.3.51' (Join-Path $T 'run\cwd\bin\agora.exe')
+        Expect-Line 'AGORA_INSTALL_DIR=bin goes on PATH as a full path' 'PATH0=' (Join-Path $T 'run\cwd\bin')
+
+        # F2463: a copy on PATH counts as this user's only inside the profile folder, not in one whose name only starts the same.
+        Install-Case $shell '' @('-Version', '0.3.51') -noDir -setup {
+            param($r)
+            New-Item -ItemType Directory -Force -Path "$r\profile2\bin" | Out-Null
+            Copy-Item -LiteralPath (Get-Program '0.3.40') -Destination "$r\profile2\bin\agora.exe"
+            $env:Path = "$r\profile2\bin;$env:Path"
+        }
+        Expect "a copy in a folder named like the profile's is left alone" ok 'Agora 0.3.40' (Join-Path $T 'run\profile2\bin\agora.exe')
+        Expect 'the program goes to %LOCALAPPDATA%\Programs\agora instead' ok 'Agora 0.3.51' (Join-Path $T 'run\local\Programs\agora\agora.exe')
+        Install-Case $shell '' @('-Version', '0.3.51') -noDir -setup {
+            param($r)
+            New-Item -ItemType Directory -Force -Path "$r\profile\bin" | Out-Null
+            Copy-Item -LiteralPath (Get-Program '0.3.40') -Destination "$r\profile\bin\agora.exe"
+            $env:Path = "$r\profile\bin;$env:Path"
+        }
+        Expect 'a copy on PATH inside the profile is replaced where it is' ok 'Agora 0.3.51' (Join-Path $T 'run\profile\bin\agora.exe')
+
+        # ADR-0048 Amendment G: -Desktop installs the release's desktop app for this user once its setup is checked (checksum,
+        # signature, and that it says it is the version), and leaves a running app alone.
+        $app = Join-Path $T 'run\local\Agora\agora-desktop.exe'
+        Publish 0.3.62 0.3.62
+        Publish-Desktop 0.3.62 0.3.62
+        Install-Case $shell '' @('-Version', '0.3.62', '-Desktop')
+        Expect '-Desktop installs the program' ok 'Agora 0.3.62'
+        Expect-App '-Desktop installs the desktop app, which says the version' $app '0.3.62'
+        Install-Case $shell '' @('-Version', '0.3.62') -setup { $env:AGORA_DESKTOP = '1' }
+        Expect-App 'AGORA_DESKTOP=1 is -Desktop' $app '0.3.62'
+        Install-Case $shell '' @('-Version', '0.3.62')
+        Expect-App 'without -Desktop, no desktop app is installed' $app 'none'
+        Install-Case $shell '' @('-Version', '0.3.62', '-Desktop') -setup { $env:AGORA_TEST_APP_RUNNING = '1' }
+        Expect 'with the app running, the program is still installed' ok 'Agora 0.3.62'
+        Expect-App 'with the app running, it is left as it is' $app 'none'
+        Expect-Text 'with the app running, the rerun line names the version' `
+            '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1))) -Version 0.3.62 -Desktop'
+        Publish-Desktop 0.3.62 0.3.60
+        Install-Case $shell '' @('-Version', '0.3.62', '-Desktop')
+        Expect 'a setup that says another version is refused, before anything changes' refused none
+        Expect-App 'a setup that says another version is not run' $app 'none'
+        Publish-Desktop 0.3.62 0.3.62 ('2' * 64)
+        Install-Case $shell '' @('-Version', '0.3.62', '-Desktop')
+        Expect 'a setup whose checksum does not match is refused' refused none
+        Publish-Desktop 0.3.62 0.3.62 '' 'other'
+        Install-Case $shell '' @('-Version', '0.3.62', '-Desktop')
+        Expect 'a setup signed with another key is refused' refused none
+        Expect-App 'a setup signed with another key is not run' $app 'none'
+        Install-Case $shell '' @('-Version', '0.3.51', '-Desktop')
+        Expect '-Desktop for a release before 0.3.61 is refused' refused none
+    }
+}
+finally {
+    Pop-Location
+    Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+if ($failures -gt 0) {
+    Write-Host "test-install: $failures failed"
+    exit 1
+}
+Write-Host 'test-install: all passed'

@@ -164,7 +164,7 @@ jobs:
       - run: shellcheck -s sh install.sh scripts/test-install.sh scripts/check-release-install.sh
       # t-832 F2260: install.sh's version, manifest and downgrade checks against a fake release host.
       - run: sh scripts/test-install.sh
-      - run: pwsh -NoProfile -Command 'foreach ($f in "install.ps1", "scripts/check-release-install.ps1") { $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/$f", [ref]$null, [ref]$e); if ($e) { $e; exit 1 } }'
+      - run: pwsh -NoProfile -Command 'foreach ($f in "install.ps1", "scripts/check-release-install.ps1", "scripts/test-install.ps1") { $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/$f", [ref]$null, [ref]$e); if ($e) { $e; exit 1 } }'
 
   # t-4509: the installers a person runs, against the newest published release: install.sh (Linux, macOS) and install.ps1 (Windows,
   # under PowerShell 7 and 5.1) into scratch folders, with no PATH change and no service, then `agora --version` must say that release;
@@ -182,6 +182,11 @@ jobs:
       AGORA_OFFLINE: ${{ inputs.offline && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
+      # install.ps1's checks against a fake release host and a throw-away key (no network), before it installs the real release.
+      - name: install.ps1 against a fake release host, under PowerShell 7 and Windows PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-install.ps1
       - name: install.sh into a scratch folder, and the desktop installers verified (Windows, in Git Bash, the desktop installer only)
         shell: bash
         run: sh scripts/check-release-install.sh --desktop
