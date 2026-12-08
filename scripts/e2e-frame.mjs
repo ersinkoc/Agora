@@ -13,9 +13,10 @@ export async function chooseFrame(context, frame = E2E_FRAME) {
   }, frame ?? null);
 }
 
-/** Whether the window draws the shell (its icon bar of places), once either frame is on the page. */
+/** Whether the window draws the shell (its icon bar of places), once either frame is on the page. A window under 700 px is the phone's
+ *  (`.phone`), which draws neither frame: it is no shell, so `goPlace` there returns at once instead of waiting 30 s for a marker. */
 export async function shellShown(page) {
-  await page.locator('.ide, nav.shell-bar').first().waitFor({ timeout: 30000 });
+  await page.locator('.ide, nav.shell-bar, .phone').first().waitFor({ timeout: 30000 });
   return (await page.locator('nav.shell-bar').count()) > 0;
 }
 

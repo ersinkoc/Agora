@@ -274,6 +274,10 @@ jobs:
       - name: A pane's ⋯ Restart… asks, stops the agent and opens the Start window with its place chosen (t-4126)
         run: AGORA_E2E_FRAME=shell node scripts/e2e-restart-agent.mjs
         timeout-minutes: 5
+      # Every other script starts the shell on Agents (chooseFrame); this one opens the window a new person gets.
+      - name: A new person's first window opens the shell on Home, with nothing stored but the sign-in (t-4097's leftovers)
+        run: node scripts/e2e-first-load.mjs
+        timeout-minutes: 5
       - name: The owner hands a task on at its holder's checkpoint on a machine's own board (ADR-0156 slice 3, t-3205 S10a)
         run: node scripts/e2e-task-handon.mjs
         timeout-minutes: 5

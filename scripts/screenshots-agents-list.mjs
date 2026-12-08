@@ -1,6 +1,7 @@
 // The Agents list (the window's left sidebar) with agents in every state, on two machines, one in a worktree, a helper, and a closed
-// one, in both themes and in each grouping: the two-line agent cards of 2026-12-03 and the "Needs you" section on top. Machines and
-// agents are throw-away; every tool kind runs the fake adapter.
+// one, in both themes, grouped by machine and by project: the two-line agent cards (2026-12-03; line two one fact since t-4238). Under
+// the window shell an agent that needs you is listed once, first in its group (the old frame keeps a "Needs you" section on top).
+// Machines and agents are throw-away; every tool kind runs the fake adapter.
 //   PW_DIR=<dir with node_modules/playwright-core> AGORA_PERF_BIN=<agora> [AGORA_PERF_WEB=<web dist>] node scripts/screenshots-agents-list.mjs [outdir] [prefix]
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,12 +49,14 @@ try {
     const box = await sidebar.boundingBox();
     const clip = box ? { x: box.x, y: box.y, width: box.width, height: Math.min(box.height, 760) } : undefined;
     await page.screenshot({ path: join(out, `${prefix}-machine-${scheme}.png`), clip });
-    const project = page.getByRole('radio', { name: 'Project', exact: true });
+    // The grouping: the shell's tabs (t-4238), else the old frame's segmented control.
+    const by = (name) => page.getByRole('tab', { name, exact: true }).or(page.getByRole('radio', { name, exact: true })).first();
+    const project = by('Project');
     if (await project.count()) {
       await project.first().click();
       await page.waitForTimeout(800);
       await page.screenshot({ path: join(out, `${prefix}-project-${scheme}.png`), clip });
-      await page.getByRole('radio', { name: 'Machine', exact: true }).first().click();
+      await by('Machine').click();
     }
   }
   if (errors.length) throw new Error(errors.join('\n'));

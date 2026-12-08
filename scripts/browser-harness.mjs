@@ -79,7 +79,7 @@ const stopChild = (c) => new Promise((resolve) => {
   c.kill();
 });
 
-export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine', meshRelay = false } = {}) {
+export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false } = {}) {
   const bin = binary ?? process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
   const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
@@ -181,11 +181,14 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport, deviceScaleFactor: scale });
     // The left list opens grouped by project (t-2306). These scripts look for machines, so their window starts grouped by machine
     // unless a script asks for another grouping (`groupBy: 'project'`); a choice the page saves later is kept.
-    await context.addInitScript((by) => {
-      try { if (localStorage.getItem('agora.fleet.group') === null) localStorage.setItem('agora.fleet.group', by); } catch { /* the default then */ }
-    }, groupBy);
-    // t-3703: the shell or the old frame (AGORA_E2E_FRAME), scripts/e2e-frame.mjs.
-    await chooseFrame(context);
+    // `fresh` (e2e-first-load): a new person's window, with nothing stored but the sign-in: no grouping, no frame, no place.
+    if (!fresh) {
+      await context.addInitScript((by) => {
+        try { if (localStorage.getItem('agora.fleet.group') === null) localStorage.setItem('agora.fleet.group', by); } catch { /* the default then */ }
+      }, groupBy);
+      // t-3703: the shell or the old frame (AGORA_E2E_FRAME), scripts/e2e-frame.mjs.
+      await chooseFrame(context);
+    }
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -227,12 +230,17 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     page.off('response', onResponse);
     // This device's trust code is in its "Devices and trust" section: the old frame's page, or the shell's Settings place, which an
     // old address opens on that section (and then the window goes back to Agents, where the shell starts a test).
-    await page.goto(`${origin}/#/device/device`);
-    await page.waitForSelector('.codebox');
-    const trust = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
-    run(['node', 'trust', trust[3], trust[4]]);
-    await page.goto(`${origin}/#/`);
-    if (await shellShown(page)) await goPlace(page, 'Agents');
+    // A `fresh` window skips it (it answers nothing, and the visit would leave a place stored): it stays where the sign-in left it.
+    // `trust` is kept for `addNode` (a second machine trusts this browser too).
+    let trust = [];
+    if (!fresh) {
+      await page.goto(`${origin}/#/device/device`);
+      await page.waitForSelector('.codebox');
+      trust = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
+      run(['node', 'trust', trust[3], trust[4]]);
+      await page.goto(`${origin}/#/`);
+      if (await shellShown(page)) await goPlace(page, 'Agents');
+    }
     // ADR-0086 step 2: the owner's window asks to confirm the hub's address (a card with the dialog role, floating over the window)
     // once the hub has a draft. Confirm it as an owner would, so the card never comes back (a reload included); if it cannot be
     // confirmed here, put it off for the session.

@@ -166,7 +166,9 @@ const open = async (theme, touch = false) => {
   page.on('pageerror', (error) => errors.push(`${theme}: ${error.message}`));
   await page.goto(`${server.resolvedUrls.local[0]}${fixtureName}`);
   await page.bringToFront();
-  await page.waitForFunction(() => !!window.__terminalPaste && !!document.querySelector('.terminal-host[data-cols] .xterm-helper-textarea'));
+  // The first load after a build may wait for vite's cold dependency bundle (follow-ups, t-4097's leftovers): it gets a minute, the rest
+  // keep the page's 15 s. Two runs on an empty cache dir took 26 s each on blackview, so this is headroom, not a measured need.
+  await page.waitForFunction(() => !!window.__terminalPaste && !!document.querySelector('.terminal-host[data-cols] .xterm-helper-textarea'), undefined, { timeout: 60000 });
   await page.waitForFunction((wanted) => document.documentElement.dataset.theme === wanted, theme);
   await page.locator(targets.textarea).focus();
   await emit(page, '\x1b[?2004l');
