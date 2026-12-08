@@ -238,8 +238,9 @@ each per OS: a first, cold run with 50 terminals, then a warm run with 10.
 The two Windows misses (node cold start, keystroke echo) are not accepted as the new budget (ADR-0022: never relaxed silently); they
 are tracked on #1150.
 
-Not measured yet: binary size with web assets and process start (exec) in the cold-start figure. Real-browser frame times with
-many panes (M1.3) are in "Many panes in a real browser" below.
+Not measured yet: process start (exec) in the cold-start figure. Binary size with web assets, measured 2026-12-08 (t-4447, Linux x86_64,
+the release profile's thin LTO and strip): 42.5 MB for 0.3.60 and 42.6 MB for 0.3.61's main (`ec45b94c7`), over the 40 MB budget in
+both; tracked as its own card. Real-browser frame times with many panes (M1.3) are in "Many panes in a real browser" below.
 
 ### The desktop app on macOS (M2.5 performance gates, 2026-12-04)
 
@@ -789,6 +790,37 @@ region: 30 ms of round trip gives about 61 ms).
 meets every budget, so the direct path (ADR-0023) would add a second, encrypted data path and its path switch for no gain. It is the
 answer once a hub is used across a WAN with window and node together: measure that hairpin first (`browser-harness.mjs`'s remote mode)
 and build the direct path if the echo passes 16 ms (follow-ups).
+
+### The web client after UI rounds 3–5, against 0.3.60 (t-4447, 2026-12-08)
+
+Rounds 3–5 changed Home, the pane head card, the status bar, Team chat and the shell's chrome. Measured on blackview (Linux 7.0,
+headless Chromium with software frames, 1440×900), alone on the machine: release builds of `v0.3.60` (`48e61fecc`) and main
+(`ec45b94c7`), each with its own built window and its own copy of the three scripts (their measuring code is the same; only the way to
+Layout and the Office differs since t-4268). `perf-panes.mjs 4`, `perf-office.mjs 6 10` and `perf-relay.mjs 20` (`PERF_KEYS=500`) ran
+under both frames (`AGORA_E2E_FRAME=shell|old`), three rounds with the versions alternating. The figures are the median of the three
+runs, 0.3.60 → main, shell frame / old frame.
+
+| Measure | 0.3.60 → main (shell) | 0.3.60 → main (old) | Budget |
+| --- | --- | --- | --- |
+| six panes flooding: frame p95 / max, long tasks | 16.8 → 16.7 / 16.8 → 16.8 ms, none | 16.8 → 16.7 / 33.3 → 33.3 ms, none | 60 fps, no task > 50 ms |
+| four panes flooding: frame p95 / max, frames over 33 ms | 16.8 → 16.8 / 33.4 → 33.4 ms, 1 → 1 of ~72 | 16.7 → 16.7 / 33.4 → 33.4 ms, 1 → 1 | no task > 50 ms |
+| one pane flooding: drained at the page | 5.6 → 5.6 MB/s | 5.6 → 5.6 MB/s | — |
+| key → echo drawn, five quiet: p50 / p95 | 3.9 → 3.9 / 34.8 → 34.7 ms | 3.7 → 4.1 / 34.7 → 34.6 ms | ≤ 16 ms + headless pacing |
+| key → echo drawn, five flooding: p50 / p95 | 4.0 → 4.8 / 34.4 → 34.8 ms | 4.4 → 4.3 / 34.5 → 34.6 ms | ≤ 16 ms + headless pacing |
+| page JS heap, six panes after 244 MB | 61 → 51 MB | 59 → 63 MB | — |
+| Office, 6 flipping agents: callback p50 / p95 / max | 0.6 → 0.6 / **0.8 → 1.7** / 2.3 → 2.4 ms, none over 8 ms | 0.6 → 0.6 / 1.0 → 1.0 / 4.0 → 5.3 ms, none over 8 ms | well under a frame |
+| relay, key → echo frame back: p50 / p95 / p99 | 0.8 → 0.8 / 1.2 → 1.2 / 1.5 → 1.4 ms | 0.8 → 0.8 / 1.2 → 1.2 / 1.5 → 1.4 ms | ≤ 16 ms (same machine) |
+| relay, key → screen text grows: p95 | 18.5 → 18.5 ms | 18.5 → 18.4 ms | ≤ 16 ms + headless pacing |
+| relay, one / four panes flooding at the page | 29.3 → 29.4 / 35.4 → 35.1 MB/s | 29.4 → 29.0 / 36.3 → 35.7 MB/s | — |
+| relay, hub CPU per MB sent (four panes) / RSS | 25.1 → 24.0 ms / 39 → 39 MB | 23.9 → 23.9 ms / 39 → 39 MB | hub ≤ 300 MB |
+
+No measure moved past a budget, and none moved outside the spread of its three runs but one: the Office's callback p95 under the shell
+frame, 0.8–1.0 ms on 0.3.60 and 1.7–1.8 ms on main in every run (the same canvas, 762×795; the old frame's whole-window Office did not
+move). It is under 2 ms against an 8 ms mark, so it is recorded, not a card. The echo p95 of about 35 ms in both versions is the
+headless frame pacing that "Many panes in a real browser" above describes (two software frames), not the window; the relay's screen-text
+p95 of 18.5 ms is that pacing too (it read 15.6 ms on `5029403fd` with the same scripts). The Office's long tasks (105–160 a run,
+65–115 ms) are swiftshader drawing WebGL in software, as before. At 4 MB per pane the five floods end before the echo step's keys, so
+that step measures the echo, not input against output: `perf-panes.mjs 16` does that ("Many panes" above).
 
 ### The 3D Office while agents change state (t-635, 2026-12-01)
 
