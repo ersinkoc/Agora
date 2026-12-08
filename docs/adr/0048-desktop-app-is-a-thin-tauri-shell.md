@@ -190,7 +190,11 @@ and is recorded in `docs/backlog/decisions.md` (5e4663ed5).
      page) is zoom the window in or out within 50–300 %, at most 20 steps a second. The person resets it with the menu or ⌘0.
    - An app built before this one has no such command. Its page's zoom keys do nothing there, as before.
    - The keys and the command are checked by unit tests (`apps/web/src/net/desktopZoom.test.ts`, the shell's `main.rs` and `zoom.rs`).
-     Whether ⌘+Shift+= reaches the page next to the native ⌘= item in the built app is a follow-up for a person at a Mac.
+     In the built app on macOS 27 (t-4396, 2026-12-08), key events sent the way AppKit routes a key press (`NSApplication.sendEvent`,
+     the kit's in-app driver) showed that ⌘+Shift+= reaches the page next to the native ⌘= item. The page takes it (`preventDefault`)
+     and zooms one step a press, to 110 % and then 120 %, with no second step from the menu. This holds outside a terminal and with a
+     terminal focused, where the focus stays and the shell gets nothing. ⌘= never reaches the page (the menu zooms), and ⌘- and ⌘0
+     still work.
 
 ## Amendment D (Accepted 2026-12-07, t-3844): on macOS the title bar is drawn over the page, and the page may drag its window
 
