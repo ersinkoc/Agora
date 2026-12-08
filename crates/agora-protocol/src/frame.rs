@@ -209,6 +209,9 @@ pub mod kinds {
     pub const RELEASE_DATA: u8 = 23;
     pub const RELEASE_CREDIT: u8 = 24;
     pub const RELEASE_END: u8 = 25;
+    // ADR-0100 Amendment A (t-4606): a dynamic terminal stream, client to node: an encoded `TerminalRepaint`. The node's own frames on
+    // that stream are kinds 0 to 4 (protocol.md, "Terminal relay"); 5 is not one of them.
+    pub const TERMINAL_REPAINT: u8 = 5;
     // ADR-0086 step 4 (t-947): stream 2 of a standby's replication connection only (`Hello` with `ROLE_STANDBY`), each an encoded message
     // of `replica.proto` (docs/specs/protocol.md "Replication"). Above stream 2's other kinds, so a frame is never read as both; any other
     // connection that receives one ends (`protocol.invalid_message`).

@@ -115,6 +115,11 @@ pub const QUOTA_VIEW_V1: &str = "usage.quota_view.v1";
 /// it (`task_give`). Named in the schema step; no side offers it until the build steps.
 pub const TEAM_LEADER_GIVE_V1: &str = "team.leader_give.v1";
 
+/// ADR-0100 Amendment A (t-4606): a terminal stream takes `TerminalRepaint` (frame kind [`crate::frame::kinds::TERMINAL_REPAINT`]) from
+/// the client, and the node answers with a screen queued behind what the stream holds. A node offers it on its hub link, the hub to a
+/// window. Named in the schema step; no side offers it until the build steps.
+pub const TERMINAL_REPAINT_V1: &str = "terminal.repaint.v1";
+
 /// ADR-0156 slice 3 (t-3205): a task handed on at its holder's checkpoint (`TaskTransfer`, `TaskCheckpointProbe`, a node board's
 /// `TaskTakeBack`). Offered by the hub and by a node that writes a board of its own: built so far, the owner's transfer (S5) and
 /// Take back (S6) on a node's own board. A node of 0.3.57 offers it and still refuses a Take back.
@@ -202,6 +207,7 @@ pub const NAMED: &[&str] = &[
     QUOTA_ROUTES_V1,
     QUOTA_VIEW_V1,
     TEAM_LEADER_GIVE_V1,
+    TERMINAL_REPAINT_V1,
     TASK_TRANSFER_V1,
     TEAM_MOVE_ON_QUOTA_V1,
     TASK_CHECKPOINT_SHARED_V1,

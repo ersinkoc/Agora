@@ -480,6 +480,12 @@ message TerminalSubscribe {
   uint32 history_lines = 3;
 }
 
+// ADR-0100 Amendment A (t-4606): a client asks for a fresh screen on the terminal stream it subscribed: frame kind 5 on that stream,
+// client to node, this message as its payload. The node queues kind 1 (the screen) and kind 2 (its size) behind whatever the
+// subscription already holds, never in place of it, so the client takes every byte and size the node applied before that screen.
+// No field today. Only a peer that agreed `terminal.repaint.v1` sends or relays it; a node that does not know the kind ignores it.
+message TerminalRepaint {}
+
 message FilesList {
   string worktree_id = 1;
   string path = 2;
