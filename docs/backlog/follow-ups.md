@@ -377,9 +377,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   refusing (option (a), 2026-12-06). The owner clears that machine's roles (a joined team with no members joins such a board as no team), lets the board
   join, and sets them again on the shared board.
 - **The typing OK bar (t-3728; slices 1–5 on main, the last the restore card, t-3818).** Leftovers:
-  - **No keyboard path to Allow.** The bar's choices and Allow keep the keyboard in the terminal (a press is a mouse press), so a
-    keyboard-only user cannot reach them from the terminal. Add a key (or a focusable bar on a chord) that does not take keys meant
-    for the program.
   - **Extend and the restore card re-sign what the hub lists** (agora-ac, t-3818 review, N1). Every row's scope, commands and signer
     come from the hub's GrantList answers. In a client whose code the hub does not serve (the desktop app, T55's distinction), a
     compromised hub could list a fake typing-only grant under one of the person's device ids (a `node` scope, say), then "lose" it
