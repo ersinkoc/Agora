@@ -74,6 +74,16 @@ describe('the desktop connect screen with a hub asked for by agora desktop', () 
     expect(connects(calls)).toEqual([]);
   });
 
+  // F2041 (the desktop trust path audit, 2026-12-08): the hub is put into the words as it is, never read as a replacement pattern
+  // (`$'`, `$\``, `$&`), which made the note and the button show pieces of their own template instead of the hub.
+  it('names the asked hub exactly as it was given, `$` patterns included', async () => {
+    const hub = "new$'hub$`x$&:7444";
+    start(SAVED, { ...ASKED, hub });
+    await flush();
+    expect($('other').textContent).toBe(`“agora desktop” asked for another hub: ${hub}. The address and certificate above are the hub this app connected to before.`);
+    expect($('use-other').textContent).toBe(`Use ${hub} instead`);
+  });
+
   it('says nothing more when the asked hub is the saved one, or nothing was asked', async () => {
     for (const asked of [{ ...ASKED, hub: SAVED.hub }, null]) {
       start(SAVED, asked);

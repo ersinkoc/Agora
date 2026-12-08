@@ -86,8 +86,9 @@ invoke('saved').then(async (s) => {
     await showPrint();
     fail(reason(err));
     if (!a || a.hub === s.hub) return;
-    $('other').textContent = t.askedother.replace('{hub}', a.hub);
-    $('use-other').textContent = t.useother.replace('{hub}', a.hub);
+    // The hub as given: a function's result is never read as a replacement pattern (`$'`, `$&`), a string's is (F2041).
+    $('other').textContent = t.askedother.replace('{hub}', () => a.hub);
+    $('use-other').textContent = t.useother.replace('{hub}', () => a.hub);
     $('other').hidden = $('use-other').hidden = false;
     $('use-other').addEventListener('click', async () => {
       $('other').hidden = $('use-other').hidden = $('error').hidden = true;
