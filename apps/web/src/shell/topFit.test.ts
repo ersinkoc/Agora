@@ -44,3 +44,24 @@ describe('the top bar folds by fit', () => {
     expect(foldLevel(2, offline, 12, none, 0)).toBe(2);
   });
 });
+
+// white/agent-85's WebView2 check at 150 % (t-4268): at 1280 px offline even step 2 left the chip ("Offline", "Connecting…") over the
+// search by 40-53 px. Step 3 makes the chip a dot and Lock its icon, their words kept as tooltip and accessible name.
+describe('the third step', () => {
+  // The Windows app at 150 %, offline: the chip (its word 41 px wide, a dot of 8 instead), More, the sidebar switch, Lock (its word
+  // 34 px) and the window buttons, in a 281 px column.
+  const tight: TopItem[] = [{ kind: 'other', width: 60, cut: 33 }, { kind: 'drop', width: 50 }, { kind: 'more', width: 28 }, { kind: 'other', width: 28 }, { kind: 'other', width: 62, cut: 34 }, { kind: 'other', width: 138 }];
+
+  it('takes off what each item says it can lose, and hides Retry as step 2 does', () => {
+    expect(needAt(3, tight, 12, none)).toBe(60 - 33 + 28 + 28 + 62 - 34 + 138 + 4 * 12);
+    expect(needAt(2, tight, 12, none)).toBe(60 + 28 + 28 + 62 + 138 + 4 * 12);
+  });
+
+  it('is taken only when step 2 does not fit, and given back with room to spare', () => {
+    const room2 = needAt(2, tight, 12, none);
+    expect(foldLevel(0, tight, 12, none, room2)).toBe(2);
+    expect(foldLevel(0, tight, 12, none, room2 - 1)).toBe(3);
+    expect(foldLevel(3, tight, 12, none, room2)).toBe(3);
+    expect(foldLevel(3, tight, 12, none, room2 + TOP_FIT_SLACK)).toBe(2);
+  });
+});

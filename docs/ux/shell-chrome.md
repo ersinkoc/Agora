@@ -54,7 +54,9 @@ The map (Office), Settings and Machines are places in the icon bar, so the top b
 audit). When the right side does not fit, item 4 folds into More, after its own rows (Tools as a submenu, then Choose theme); the
 connection, the sidebar switch and Lock stay. If that still does not fit, the connection's Retry goes into More too
 (first in its menu, only then: never in both places; the Agents list's offline card keeps its own). While the link is down that row stays,
-also in the moment of each retry, and the fold keeps Retry's room, so the menu's rows and focus do not move with the retries. The fold is
+also in the moment of each retry, and the fold keeps Retry's room, so the menu's rows and focus do not move with the retries. If even that
+does not fit (the Windows app at 150 % zoom and 1280 px, offline: white/agent-85's WebView2 check of t-4268), the connection becomes a
+dot and Lock its icon, their words kept as the tooltip and the name a screen reader says, and the bar's gaps narrow. The fold is
 measured, not a window width, since what the bar holds changes: the connection chip, its Retry, the Windows app's window buttons
 (white/agent-85's 0.3.60 freeze finding: at 1571 px they lay on each other). It opens again only with 24 px to spare, so it does not
 flicker. Nothing wraps or overlaps at any width; the crumbs shorten first (`apps/web/src/shell/topFit.ts`).

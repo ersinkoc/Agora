@@ -116,4 +116,19 @@ describe('More while the link is down (0.3.60 freeze)', () => {
     open();
     expect(rows().map((r) => r.textContent)).not.toContain(t('link-retry'));
   });
+
+  // white/agent-85's WebView2 check at 150 % (t-4268): when step 2 does not fit either, the chip becomes a dot. Its word stays in the
+  // page (squeezed by shell.css, so topFit.ts can read its width), and More still offers Retry.
+  it('makes the chip a dot when even step 2 does not fit, and keeps Retry in More', () => {
+    room = 100;
+    draw('offline');
+    draw('offline');
+    expect(fold()).toBe('3');
+    const chip = host.querySelector('[data-link-state=offline]') as HTMLElement;
+    expect(chip.querySelector('.shell-top__dot')).not.toBeNull();
+    expect(chip.querySelector('.shell-top__label')?.textContent).toBe(t('shell-link-offline'));
+    expect(chip.title).toBe(t('link-offline'));
+    open();
+    expect(rows()[0]?.textContent).toBe(t('link-retry'));
+  });
 });

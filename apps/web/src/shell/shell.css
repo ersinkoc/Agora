@@ -45,7 +45,15 @@
 .shell-top__more { display: flex; }
 .shell-top[data-fold] .shell-top__wide { display: none; }
 /* The second step: the top bar's Retry goes into More too (the Agents list's offline card keeps its own). */
-.shell-top[data-fold='2'] .shell-top__drop { display: none; }
+.shell-top:is([data-fold='2'], [data-fold='3']) .shell-top__drop { display: none; }
+/* The third step: the link chip is a dot, Lock its icon, and the gaps narrow. The words are squeezed, not removed, so topFit.ts can
+   still read their width, and they stay the accessible name; the chip's and Lock's tooltips say them. The dot is the status line's link
+   dot, 8 px (TOP_DOT in topFit.ts). */
+.shell-top__dot { display: none; width: 8px; height: 8px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--state-idle); }
+.shell-top[data-fold='3'] .shell-top__dot { display: block; }
+.shell-top[data-fold='3'] .shell-top__end { column-gap: var(--space-1); }
+.shell-top[data-fold='3'] .shell-top__label { max-width: 0; overflow: hidden; white-space: nowrap; }
+.shell-top[data-fold='3'] :is(.ide-chip, button):has(> .shell-top__label) { gap: 0; }
 
 .shell-bar {
   grid-area: bar; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: var(--space-2) 0; min-height: 0; overflow-y: auto;

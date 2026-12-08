@@ -578,11 +578,11 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     }));
     const showPreview = () => { goPlace('agents'); showPanel('preview'); };
     const moreItems = (fold: FoldLevel): MenuItem[] => {
-      // The top bar's Retry, once the bar folded it away (topFit.ts level 2); it is the same action. The row stays while the link is down,
+      // The top bar's Retry, once the bar folded it away (topFit.ts level 2 and on); it is the same action. The row stays while the link is down,
       // also in the moment of each retry (connecting), so the rows below never move under the person (the 0.3.60 freeze). It is never
       // disabled: WebKit takes the focus off a row that turns disabled, and then Escape and the arrows stop. Retry while one is under way
       // does nothing (live.ts).
-      const retry = fold === 2 && link !== 'live' && !!onRetry;
+      const retry = fold >= 2 && link !== 'live' && !!onRetry;
       // t-4268 (the t-4232 gap audit): More is always there with Preview and Layout; Tools and the theme join it once the bar folds them.
       // The map, Settings and Machines are places of the icon bar, so neither the bar nor More repeats them.
       return [
@@ -625,7 +625,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           end={<>
             {/* t-4151 (shell-chrome.md, top bar item 3): one short word, its sentence as the tooltip, so the bar never wraps. */}
             {link !== 'live' && <span role="status" className="ide-chip whitespace-nowrap" data-link-state={link} title={t(link === 'offline' ? 'link-offline' : 'link-connecting')}>
-              <span aria-hidden>{t(link === 'offline' ? 'shell-link-offline' : 'shell-link-connecting')}</span><span className="sr-only">{t(link === 'offline' ? 'link-offline' : 'link-connecting')}</span></span>}
+              <span aria-hidden className="shell-top__dot" /><span aria-hidden className="shell-top__label">{t(link === 'offline' ? 'shell-link-offline' : 'shell-link-connecting')}</span><span className="sr-only">{t(link === 'offline' ? 'link-offline' : 'link-connecting')}</span></span>}
             {link === 'offline' && onRetry && <button type="button" className="ide-chip shell-top__drop whitespace-nowrap hover:border-accent hover:text-ink" onClick={onRetry}>{t('link-retry')}</button>}
             {/* t-3974 (2), the maintainer: Tools ▾ and the theme stay in the bar; below a width they fold into More. t-4268: Preview and
                 Layout are More's own rows, and the icon bar's places (the map, Settings, Machines) are not repeated here. */}
@@ -643,7 +643,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
             {/* The right sidebar's switch (docs/ux/shell-chrome.md, top bar item 7): pressed while it is open. */}
             <button type="button" className="ide-iconbtn" data-sidebar-switch aria-pressed={detailsShown} onClick={() => setDetailsOpen(!detailsShown)}
               aria-label={t(detailsShown ? 'ide-hide-panel' : 'ide-show-details')} title={t(detailsShown ? 'ide-hide-panel' : 'ide-show-details')}><Icon name="panelRight" /></button>
-            {onLock && <button type="button" className="ide-chip whitespace-nowrap hover:text-ink" onClick={onLock} title={t('lock-now-hint')}><Icon name="lock" className="size-3.5" />{t('lock-now')}</button>}
+            {onLock && <button type="button" className="ide-chip whitespace-nowrap hover:text-ink" onClick={onLock} title={t('lock-now-hint')}><Icon name="lock" className="size-3.5" /><span className="shell-top__label">{t('lock-now')}</span></button>}
           </>}
           status={<>
             {forgetError && <span role="alert" className="truncate text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</span>}

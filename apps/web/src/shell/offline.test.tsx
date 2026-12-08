@@ -55,7 +55,7 @@ describe('the shell while the link is down (t-4151)', () => {
     expect(card()?.textContent).toBe(`Your agents keep running on their machines. This view is from ${time}.`);
     // The top bar says it in one word that never wraps, its sentence kept as the tooltip and for a screen reader.
     const chip = host.querySelector<HTMLElement>('.shell-top [data-link-state="offline"]');
-    expect(chip?.querySelector('[aria-hidden]')?.textContent).toBe('Offline');
+    expect(chip?.querySelector('.shell-top__label')?.textContent).toBe('Offline');
     expect(chip?.getAttribute('title')).toBe('Cannot reach your Agora. Retrying…');
     expect(chip?.querySelector('.sr-only')?.textContent).toBe('Cannot reach your Agora. Retrying…');
     // Later renders keep the time the link went down, not the time of the render.
