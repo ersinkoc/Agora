@@ -38,6 +38,7 @@ that list from ci.yml, frames included; the others are run by hand when their ar
 | Typing into a terminal under signed input (the terminal's own replies never ask) | `e2e-terminal-typing-grant` | default | yes |
 | Handing a task on at its holder's checkpoint, on a machine's board and on the shared board | `e2e-task-handon`, `e2e-task-handon-shared` | default | yes |
 | Writing in Team chat (each agent gets it as a person's message) | `e2e-team-chat-post` | either | no |
+| Team chat's composer in a room: a typed draft keeps its room when another is chosen, and only that room's agents get it | `e2e-live-controls` | shell | yes |
 | Team chat after a reload | `e2e-team-chat-reload` | default | yes |
 | Allow on a request, signed by the browser | `e2e-browser` | default | yes |
 | Allow once, Allow always and Deny, and the Activity page that records them | `e2e-audit-approval-decisions` | default | no |

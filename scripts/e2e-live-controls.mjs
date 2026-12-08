@@ -5,8 +5,10 @@
 //   opened nothing: the confirm that held the plan was the head card's, which is gone once the agent is closed.
 // - Board's Add task on the shared board (a project on two machines): the shell's second-area head, or the old frame's board window.
 //   The task reaches the hub's board (an agent's task_list sees it) and its card shows.
+// - Team chat's composer in a room (the shell's): a draft is never retargeted by choosing another room, and goes to its own room's agents.
 // - Lock: the window signs out and the sign-in screen shows; the agents keep running; a reload stays signed out.
-// Team chat's composer is e2e-team-chat-post.mjs (and its reload checks); the pane ⋯ Restart… is e2e-restart-agent.mjs.
+// Team chat's post to everyone, under both frames, is e2e-team-chat-post.mjs (and its reload checks); the pane ⋯ Restart… is
+// e2e-restart-agent.mjs.
 // Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 //
 //   PW_DIR=<dir with node_modules/playwright-core> AGORA_E2E_FRAME=shell node scripts/e2e-live-controls.mjs
@@ -80,7 +82,7 @@ let stack;
 const clients = [];
 try {
   stack = await startStack({ meshRelay: true, projects: [rev], binary: process.env.AGORA_TEST_BINARY });
-  const { page, run, bin, env, home, origin, errors, addNode } = stack;
+  const { page, run, bin, env, home, proj, origin, errors, addNode } = stack;
   const desk = await addNode({ id: 'desk', project: deskCopy });
   page.setDefaultTimeout(30000);
   const shell = await shellShown(page);
@@ -183,8 +185,36 @@ try {
   check(!!(await until(async () => (await page.getByRole('button', { name: `Details for ${title}` }).count()) > 0)), 'its card shows on the board');
   await page.keyboard.press('Escape');
 
+  // ---- Team chat's composer in a room (t-4360), the shell's (the old frame has no rooms; its composer is e2e-team-chat-post's): a draft
+  // typed in one room is never retargeted by choosing another; it goes to the room it was typed in, and the To follows the room after.
+  if (shell) {
+    const other = id(run(['agent', 'start', 'shell', '--cwd', proj]));
+    await until(() => runningShells().includes(other));
+    const mo = await mesh(bin, env, await relaySocket(home, other));
+    clients.push(mo);
+    await page.goto(`${origin}/#/`);
+    await goPlace(page, 'Team chat');
+    const room = (name) => page.locator('aside.shell-side [data-chat-room]').filter({ hasText: `Everyone in ${name}` }).first();
+    await room('rev').click();
+    const composer = page.locator('form.team-composer');
+    const to = () => composer.locator('[data-team-to]').textContent();
+    check(!!(await until(async () => (await to()) === 'Everyone in rev')), `in rev's room the composer writes to Everyone in rev (${await to()})`);
+    const words = 'a draft typed in the rev room';
+    await composer.locator('textarea').fill(words);
+    await room('proj').click();
+    await sleep(500);
+    check((await to()) === 'Everyone in rev', `choosing proj's room keeps the draft's To (${await to()})`);
+    await composer.locator('button[type="submit"]').click();
+    check(await composer.locator('[role="status"]', { hasText: /^Sent to / }).waitFor({ timeout: 15000 }).then(() => true, () => false),
+      `the composer says it was sent (${await composer.locator('[role="status"]').textContent().catch(() => '')})`);
+    const got = async (c) => JSON.stringify(await c.tool('inbox', {})).includes(words);
+    check(!!(await until(() => got(ma))), 'rev\'s agent got the draft');
+    check(!(await got(mo)), 'proj\'s agent did not');
+    check(!!(await until(async () => (await to()) === 'Everyone in proj')), `once sent, the To follows the room shown (${await to()})`);
+  }
+
   // ---- Lock: last, it signs the window out.
-  // Both machines' running agents: laptop's fake agent and restarted Shell, desk's fake agent.
+  // Both machines' running agents: laptop's fake agent and restarted Shell (and Team chat's proj Shell), desk's fake agent.
   const running = () => [...listed().map((r) => ['laptop', ...r]), ...desk.run(['agent', 'list']).trim().split('\n').filter(Boolean).map((l) => ['desk', ...l.split('\t')])]
     .filter(([, , , , st]) => st === 'running').map(([m, i]) => `${m}/${i}`).sort();
   const runningBefore = running();
@@ -196,7 +226,7 @@ try {
   check((await page.locator('nav.shell-bar, .ide').count()) === 0, 'the window is gone after Lock');
   await sleep(2000);
   const runningAfter = running();
-  check(runningBefore.length === 3 && JSON.stringify(runningAfter) === JSON.stringify(runningBefore), `the agents keep running (${runningAfter.join(' ')})`);
+  check(runningBefore.length >= 3 && JSON.stringify(runningAfter) === JSON.stringify(runningBefore), `the agents keep running (${runningAfter.join(' ')})`);
   await page.reload();
   await sleep(3000);
   check((await page.locator('nav.shell-bar, .ide').count()) === 0 && (await signIn.count()) > 0, 'a reload stays signed out');
