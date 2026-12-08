@@ -87,6 +87,9 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   task count. **Clear the filter** restores the whole board from the no-matches state. Sort by **Added**, **Newest** or **A–Z**.
   Group by **Column**, **Agent**, or **Machine** on a project with more than one machine. Cards in agent and machine lanes also
   show their status. These choices apply to the current project in this window. **Newest** uses the order the window learnt of the tasks.
+  In the window shell (t-4304) the agent, machine, role, label and priority filters are the Board's second area's **Show** group
+  (folded at first, its head counting the filters in force; open or folded is kept in this browser), and the main bar keeps the
+  search, the order and the grouping. They hold for the shown board while it stays shown, also across its Team and Workspaces pages.
 - **The terminal client** (`agora tui`, ADR-0095 step 2): `b` (also in Ctrl-K) opens the selected agent's project board. Its
   one-line cards show the title, owner, live state while claimed, machine, branch, and last folder segment. Recorded assignments
   supply their original machine, branch, and folder. A parent card shows accepted/total subtasks. Held files show a count and

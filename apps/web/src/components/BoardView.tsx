@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { COLUMN_PAGE, OWNER_MAX, STATUS_COLUMN, plain, type ColumnId } from './boardColumns';
 import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, boardLabels, choreTasks, filterChoices, filtering, lanesOf, roleChoices, unfiltered, withRoles, type BoardCard, type BoardGroup, type BoardIdentity, type BoardQuery, type Lane } from './boardChores';
+import { useSharedBoardQuery } from './boardQuery';
 import { belowAnotherDialog } from './dialogStack';
 import { GiveButton, useCanGive } from './GiveTask';
 import { giveAsk, giveTaskOf, offersLocalGive } from '../net/give';
@@ -244,7 +245,7 @@ function LaneTabs({ lanes, chosen, idOf, panel, onChoose }: {
   </div>;
 }
 
-function BoardTools({ query, onChange, shown, tasks, groups, colours, add }: {
+function BoardTools({ query, onChange, shown, tasks, groups, colours, add, facets: withFacets = true }: {
   query: BoardQuery;
   onChange: (q: BoardQuery) => void;
   shown: number;
@@ -252,6 +253,8 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours, add }: {
   groups: readonly BoardGroup[];
   colours: ReadonlyMap<string, MachineColour>;
   add?: ReactNode;
+  /** Whether this bar holds the agent, machine, role, label and priority filters (not when the window's second area does). */
+  facets?: boolean;
 }) {
   const facets = (by: 'agent' | 'machine', items: BoardIdentity[]) => items.length > 0 &&
     <div role="group" aria-label={t(`board-filter-${by}`)} className="flex min-w-0 flex-wrap items-center gap-1">
@@ -286,7 +289,7 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours, add }: {
         <SegmentedControl label={t('board-group-label')} value={query.group} onChange={(group) => onChange({ ...query, group })}
           items={groups.map((v) => ({ value: v, label: t(`board-group-${v}`), title: t(`board-group-${v}`) }))} />
       </div>
-      {(hasPriority || labels.length > 0 || query.label) && <div className="flex min-w-0 flex-wrap gap-2">
+      {withFacets && (hasPriority || labels.length > 0 || query.label) && <div className="flex min-w-0 flex-wrap gap-2">
         {hasPriority && <select aria-label={t('board-task-filter-priority')} value={query.priority ?? ''} className="min-h-11 rounded-s border border-line bg-surface-1 px-2 text-sm"
           onChange={event => onChange({ ...query, priority: event.target.value === '' ? undefined : Number(event.target.value) })}>
           <option value="">{t('board-task-filter-priority')}</option>
@@ -298,7 +301,7 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours, add }: {
           {labels.map(label => <option key={label.id} value={label.id}>{visible(label.name)}</option>)}
         </select>}
       </div>}
-      {(agents.length > 0 || machines.length > 0 || roles.length > 0) && <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+      {withFacets && (agents.length > 0 || machines.length > 0 || roles.length > 0) && <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
         {facets('agent', agents)}
         {facets('machine', machines)}
         {roles.length > 0 && <div role="group" aria-label={t('board-filter-role')} className="flex min-w-0 flex-wrap items-center gap-1">
@@ -313,9 +316,22 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours, add }: {
   );
 }
 
-export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavigate?: () => void }) {
+/** The board's cards with each holder's team role (ADR-0155 point 10), as its columns and the window's Show rows (t-4304) filter them. */
+export function useBoardCards(board: BoardModel): readonly BoardCard[] {
+  const team = useContext(TeamContext);
+  const teamWriter = teamBoard(board)?.writer?.id;
+  const shownTeam = teamBoard(board) && team?.teams?.get(teamKey(board.projectId, teamWriter));
+  return useMemo(() => withRoles(board.tasks, rolesByAgent(shownTeam, team?.agents ?? [])), [board.tasks, shownTeam, team?.agents]);
+}
+
+/** A board's columns. With `queryKey` the filter is the one the window's second area also shows (t-4304, `boardQuery.ts`): the agent,
+ *  machine, role, label and priority filters are then there, and this bar keeps the search, the order and the grouping. */
+export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardModel; onNavigate?: () => void; queryKey?: string }) {
   const [shown, setShown] = useState<Record<string, number>>({});
-  const [query, setQuery] = useState<BoardQuery>(ALL_TASKS);
+  const [ownQuery, setOwnQuery] = useState<BoardQuery>(ALL_TASKS);
+  const shared = useSharedBoardQuery(queryKey);
+  const query = shared ? shared.query : ownQuery;
+  const setQuery = shared ? shared.set : setOwnQuery;
   const [selected, setSelected] = useState<string>();
   const [reveal, setReveal] = useState<{ id: string }>();
   // t-4141: the column a phone-narrow window shows; none chosen yet is the first that holds a task.
@@ -326,10 +342,7 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const editing = useContext(BoardEditContext);
   const api = board.writer ? undefined : editing;
   // ADR-0155 point 10: each card says its holder's team role, and the Board filters by it.
-  const team = useContext(TeamContext);
-  const teamWriter = teamBoard(board)?.writer?.id;
-  const shownTeam = teamBoard(board) && team?.teams?.get(teamKey(board.projectId, teamWriter));
-  const tasks = useMemo(() => withRoles(board.tasks, rolesByAgent(shownTeam, team?.agents ?? [])), [board.tasks, shownTeam, team?.agents]);
+  const tasks = useBoardCards(board);
   const [dialog, setDialog] = useState<{ task?: string; lookup?: boolean; intent?: TaskIntent; trigger: HTMLElement }>();
   const [now, setNow] = useState(hubNow);
   const anyClaims = board.tasks.some(task => task.status === 'claimed');
@@ -355,7 +368,8 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const activeQuery = groups.includes(query.group) ? query : { ...query, group: 'column' } as const;
   const changeQuery = (next: BoardQuery) => { setQuery(next); setShown({}); setReveal(undefined); };
   // Each project starts with its full board.
-  useEffect(() => { setShown({}); setQuery(ALL_TASKS); setSelected(undefined); setReveal(undefined); setDialog(undefined); setLaneTab(undefined); }, [board.projectId, board.writer?.id]);
+  // A shared query is already the board's own (`boardQuery.ts`), and the second area may have set it before the columns open.
+  useEffect(() => { setShown({}); setOwnQuery(ALL_TASKS); setSelected(undefined); setReveal(undefined); setDialog(undefined); setLaneTab(undefined); }, [board.projectId, board.writer?.id]);
   useLayoutEffect(() => {
     if (!reveal) return;
     const buttons = root.current?.querySelectorAll<HTMLButtonElement>('[data-task-select]');
@@ -388,7 +402,7 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const panelId = `${headingPrefix}-panel`;
   return (
     <div ref={root} tabIndex={-1} className="@container flex min-h-0 flex-1 flex-col">
-      <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} />
+      <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} facets={!shared} />
       {tabLane && matching > 0 && <LaneTabs lanes={lanes} chosen={tabLane.id} idOf={tabId} panel={panelId} onChoose={setLaneTab} />}
       {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
         <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')}

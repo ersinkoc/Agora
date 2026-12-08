@@ -4270,6 +4270,14 @@ shell-board-workspaces-line = { $count ->
     [one] 1 machine
    *[other] { $machines } machines
 }
+shell-board-show = Show
+shell-board-show-active = { $count ->
+    [one] 1 filter in force
+   *[other] { $count } filters in force
+}
+shell-board-every-agent = Every agent
+shell-board-every-machine = Every machine
+shell-board-every-role = Every role
 shell-crumb = Where you are
 shell-top-more = More
 shell-calm-needs-hint = Questions and approvals from your agents appear here.

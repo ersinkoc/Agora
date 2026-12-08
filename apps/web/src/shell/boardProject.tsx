@@ -1,14 +1,19 @@
 // The Board place's project rows (t-4304, UI round 3, the frame's notes-199 "Board"): under the projects, the shown project's Team and
 // Workspaces, which the old frame kept as tabs of the project dialog. A row opens its page in the main area in place of the columns; a
 // click on the project's own row goes back to the columns. Which page is open is kept for this visit only, per project.
-import { useContext, useSyncExternalStore } from 'react';
+import { useContext, useId, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { ListRow } from '../components/kit';
 import { ProjectTeam, TeamContext, useTeamTab } from '../components/ProjectTeam';
 import { ProjectWorkspaces } from '../components/ProjectBoard';
 import { leaderOf, teamBoard, teamKey, teamRows } from '../net/team';
-import type { BoardModel } from '../net/view';
+import { boardKey, type BoardModel } from '../net/view';
+import { useBoardCards } from '../components/BoardView';
+import { boardLabels, filterChoices, roleChoices, type BoardQuery } from '../components/boardChores';
+import { useSharedBoardQuery } from '../components/boardQuery';
+import { PRIORITIES, priorityKey } from '../net/boardEdit';
+import type { IconName } from '../components/Icon';
 import { visible } from '../net/hidden';
 
 export type BoardPage = 'columns' | 'team' | 'workspaces';
@@ -63,4 +68,62 @@ export function BoardProjectRows({ board, group }: { board: BoardModel; group: (
 /** The main area's Team or Workspaces page for the shown board, under its name. */
 export function BoardProjectPage({ board, page, machines }: { board: BoardModel; page: 'team' | 'workspaces'; machines: readonly { id: string; name: string }[] }) {
   return page === 'team' ? <ProjectTeam board={board} machines={machines} /> : <ProjectWorkspaces board={board} machines={machines} />;
+}
+
+const SHOW_KEY = 'agora.shell.board.show';
+const keptOpen = (): boolean => { try { return localStorage.getItem(SHOW_KEY) === 'open'; } catch { return false; } };
+const keepOpen = (open: boolean): void => { try { localStorage.setItem(SHOW_KEY, open ? 'open' : 'folded'); } catch { /* holds for this visit */ } };
+
+function Choice({ icon, label, value, every, items, onChange }: {
+  icon: IconName; label: string; value: string; every: string; items: readonly { id: string; name: string }[]; onChange: (id: string) => void;
+}) {
+  return <label className="kit-row cursor-pointer pointer-coarse:min-h-11">
+    <Icon name={icon} className="size-4 shrink-0 text-muted" />
+    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}
+      className={`min-w-0 flex-1 cursor-pointer appearance-none truncate rounded-xs border-0 bg-transparent p-0 text-start outline-offset-2 pointer-coarse:min-h-11 ${value ? 'font-semibold text-ink' : 'text-ink'}`}>
+      <option value="">{every}</option>
+      {items.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+    </select>
+    <Icon name="chevronDown" className="pointer-events-none size-3.5 shrink-0 text-muted" />
+  </label>;
+}
+
+/** The second area's Show group (t-4304, the frame's notes-199 "Board"): the shown board's agent, machine, role, label and priority
+ *  filters, folded at first (the choice is kept in this browser); folded, its head counts the filters in force. The columns read the
+ *  same query (`boardQuery.ts`). */
+export function BoardShowRows({ board }: { board: BoardModel }) {
+  const shared = useSharedBoardQuery(boardKey(board));
+  const tasks = useBoardCards(board);
+  const [open, setOpen] = useState(keptOpen);
+  const id = useId();
+  if (!shared) return null;
+  const q = shared.query;
+  const set = (next: Partial<BoardQuery>) => shared.set({ ...q, ...next });
+  const agents = filterChoices(tasks, q, 'agent').map((x) => ({ id: x.id, name: visible(x.name) }));
+  const machines = filterChoices(tasks, q, 'machine').map((x) => ({ id: x.id, name: visible(x.name) }));
+  const roles = roleChoices(tasks, q).map((r) => ({ id: r, name: t(`team-role-${r}`) }));
+  const labels = boardLabels(tasks).map((x) => ({ id: x.id, name: visible(x.name) }));
+  const hasPriority = tasks.some((x) => x.fields?.priority) || q.priority !== undefined;
+  const active = [q.agent, q.machine, q.role, q.label, q.priority].filter((v) => v !== undefined).length;
+  if (!agents.length && !machines.length && !roles.length && !labels.length && !hasPriority && !active) return null;
+  return <>
+    <button type="button" className="shell-group w-full cursor-pointer text-start hover:text-ink" aria-expanded={open} aria-controls={id} data-board-show-toggle=""
+      onClick={() => { setOpen(!open); keepOpen(!open); }}>
+      <Icon name="chevron" className={`size-3.5 transition-transform duration-150 ${open ? 'rotate-90' : 'rtl:rotate-180'}`} />
+      <span>{t('shell-board-show')}</span>
+      {active > 0 && <span className="shell-group__count" aria-label={t('shell-board-show-active', { count: active })}>{active}</span>}
+    </button>
+    {open && <div id={id} className="shell-list" data-board-show="">
+      {(agents.length > 0 || q.agent) && <Choice icon="agents" label={t('board-filter-agent')} value={q.agent ?? ''} every={t('shell-board-every-agent')} items={agents}
+        onChange={(v) => set({ agent: v || undefined })} />}
+      {(machines.length > 0 || q.machine) && <Choice icon="machine" label={t('board-filter-machine')} value={q.machine ?? ''} every={t('shell-board-every-machine')} items={machines}
+        onChange={(v) => set({ machine: v || undefined })} />}
+      {(roles.length > 0 || q.role) && <Choice icon="shared" label={t('board-filter-role')} value={q.role ?? ''} every={t('shell-board-every-role')} items={roles}
+        onChange={(v) => set({ role: (roles.find((r) => r.id === v)?.id) })} />}
+      {(labels.length > 0 || q.label) && <Choice icon="stack" label={t('board-task-filter-label')} value={q.label ?? ''} every={t('board-task-filter-label')} items={labels}
+        onChange={(v) => set({ label: v || undefined })} />}
+      {hasPriority && <Choice icon="arrowUp" label={t('board-task-filter-priority')} value={q.priority === undefined ? '' : String(q.priority)} every={t('board-task-filter-priority')}
+        items={PRIORITIES.map((p) => ({ id: String(p), name: t(priorityKey(p)) }))} onChange={(v) => set({ priority: v === '' ? undefined : Number(v) })} />}
+    </div>}
+  </>;
 }

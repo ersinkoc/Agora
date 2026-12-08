@@ -1,0 +1,20 @@
+// The Board's filter when the window's second area holds it (t-4304, the frame's notes-199 "Board": Show, in the second area): the side's
+// Show rows and the main area's columns read and change one query. It is for the board shown now: another board starts with every task
+// (as `BoardColumns` does with a query of its own), and it lasts for this visit only.
+import { useSyncExternalStore } from 'react';
+import { ALL_TASKS, type BoardQuery } from './boardChores';
+
+let held: { key: string; query: BoardQuery } | undefined;
+const listeners = new Set<() => void>();
+const subscribe = (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb); };
+
+export function setSharedBoardQuery(key: string, query: BoardQuery): void {
+  held = { key, query };
+  for (const l of listeners) l();
+}
+
+/** The shared query for the board `key`, and how to change it; `undefined` without a key (the board keeps a query of its own). */
+export function useSharedBoardQuery(key: string | undefined): { query: BoardQuery; set: (q: BoardQuery) => void } | undefined {
+  const query = useSyncExternalStore(subscribe, () => (key !== undefined && held?.key === key ? held.query : ALL_TASKS), () => ALL_TASKS);
+  return key === undefined ? undefined : { query, set: (q) => setSharedBoardQuery(key, q) };
+}

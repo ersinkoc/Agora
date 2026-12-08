@@ -24,7 +24,8 @@ import { visible } from '../net/hidden';
 import { setChatFocus, useChatFocus } from '../components/chatFocus';
 import { AgentAvatar } from '../components/kit';
 import { teamUnread } from '../components/UnreadChip';
-import { BoardProjectPage, BoardProjectRows, openBoardPage, useBoardPage } from './boardProject';
+import { BoardProjectPage, BoardProjectRows, BoardShowRows, openBoardPage, useBoardPage } from './boardProject';
+import { boardKey } from '../net/view';
 
 // What needs you: every request, and every agent that waits without one (the same count as the window's status line).
 export function needsCount(s: Pick<PanelState, 'approvals' | 'fleet'>): number {
@@ -208,7 +209,8 @@ function BoardSecond({ state, nav }: PlaceProps) {
         label={t('shell-all-projects')} meta={<BoardCounts tasks={boards.flatMap((b) => b.tasks)} />} />}
       {boards.length === 0 && <SideCalm line={t('board-view-empty-title')} hint={t('board-view-empty-hint')} />}
     </div>
-    {/* t-4304: the shown project's Team and Workspaces (the frame's "Project" group), which open in the main area. */}
+    {/* t-4304: the shown board's filters (Show, folded at first), then the project's Team and Workspaces, which open in the main area. */}
+    {shownOne && <BoardShowRows board={shownOne} />}
     {shownOne && <BoardProjectRows board={shownOne} group={(label) => <Group label={label} />} />}
   </>;
 }
@@ -258,7 +260,7 @@ function BoardMain(p: PlaceProps) {
   if (!board) return <DetailsMain {...p} state={{ ...p.state, boards }} tab="board" />;
   return <div className="shell-scroll">
     <h2 className="shell-main__title">{board.project}</h2>
-    {page === 'columns' ? <BoardColumns board={board} onNavigate={() => p.nav.go('agents')} />
+    {page === 'columns' ? <BoardColumns board={board} queryKey={boardKey(board)} onNavigate={() => p.nav.go('agents')} />
       : <BoardProjectPage board={board} page={page} machines={p.state.machines} />}
   </div>;
 }

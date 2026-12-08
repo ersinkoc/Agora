@@ -32,7 +32,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   only up and down; a hovered row's Rename and Close cover its end on the row's colour (t-3977, `docs/ux/shell-chrome.md`). Board: the shared
   boards, then All projects last, each with how many tasks are not done and, after a blue dot, how many are being worked on (the words in
   its tooltip); a project is named as Home names it (its first open agent's name for it), also in its title, the crumb and All
-  projects, though its folder may be named differently on each machine (t-3963); under them, a Project group with the shown project's
+  projects, though its folder may be named differently on each machine (t-3963); under them, **Show** (folded at first): the shown
+  board's agent, machine, role, label and priority filters, which its columns read (t-4304); then a Project group with the shown project's
   Team (its leader and how many hold a role, where the project dialog offered the Team tab) and Workspaces (copies on machines), each
   opening its page in the main area until the project's own row is chosen again (t-4304). Team chat: all messages, then each agent. Changes:
   the projects with changes. Usage: a filter, All plans (how many, and how many at 80 % or more), each plan, then each project.
