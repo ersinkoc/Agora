@@ -4275,6 +4275,12 @@ shell-project-line =
 shell-machine-offline = offline
 shell-all-projects = All projects
 shell-all-machines = All machines
+# t-4422: the main-area heads of Machines ("Machines · 2 of 3 online") and Changes ("Changes · 2 agents · 5 files").
+shell-machines-online = { $online } of { $count } online
+shell-changes-files = { $count ->
+    [one] 1 file
+   *[other] { $count } files
+}
 shell-board-project = Project
 shell-board-project-line = { $count ->
     [one] 1 task

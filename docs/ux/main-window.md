@@ -64,7 +64,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   shape is drawn as the lines it removes and adds instead, from that input only, with the input as it came one click away; t-4362), then Deny, Allow always where offered and Allow, a start or a switch as Review shows it, with
   the answer rules of every request card (docs/ux/approvals.md; T44; [dark](screens/needs-whole-1440-dark.png), [light](screens/needs-whole-1440-light.png)); with none waiting, the agents that wait without one or the calm line; Agents is the panes; Board is a project's columns: the one chosen, else the one last opened there, else the first, named in
   the crumb (t-4270) and in its title with its task count, its bar holding only the search (t-4357), and All projects every board with the ones other people write; Team chat shows the chosen room's,
-  conversation's or agent's messages under its head, oldest first, with the composer under them (t-4360); Changes and Office are today's panels. Machines lists one machine per row (the one chosen in its second area alone) (the hub's first, then a standby, then online before offline), its facts and gauges at
+  conversation's or agent's messages under its head, oldest first, with the composer under them (t-4360); Changes is today's panel under a head ("Changes · 2 agents · 5 files", the chosen project by its name; t-4422), and Office is
+  today's panel. Machines starts with a head ("Machines · 2 of 3 online", or the chosen machine with how many agents run there or
+  "offline"), then lists one machine per row (the one chosen in its second area alone) (the hub's first, then a standby, then online before offline), its facts and gauges at
   the start and its open projects, agents and terminals at the end, with Manage opening its page. Usage's All plans is a table of each
   plan's windows as the tools last reported them (ADR-0091; a cell keeps its percentage with its sign and says its reset short, "Resets
   Sun 3:58 PM", with the long form in its tooltip, t-4422), the agents on it and where it is signed in, then tokens by project (since

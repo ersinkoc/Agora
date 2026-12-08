@@ -2,7 +2,8 @@
 // subject: Home is the fleet console, Needs you / Board / Team chat / Changes the side panel's views, Agents the window's panes, Office
 // the map's 3D Office. Usage and Settings are agent-199's (places/usage, places/settings).
 import { SideHead } from './sideHead';
-import { useEffect, useMemo, useState } from 'react';
+import { MainHead } from './mainHead';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
 import { Details } from '../components/Inspector';
 import { AskTimes } from '../components/AskTimes';
@@ -104,8 +105,9 @@ const HomeMain = ({ state, actions, nav }: PlaceProps) => (
 );
 
 // The side panel's views as main areas, as their panes draw them.
-function DetailsMain({ tab, state, sources, actions }: PlaceProps & { tab: 'needs' | 'board' | 'messages' | 'changes' }) {
+function DetailsMain({ tab, state, sources, actions, head }: PlaceProps & { tab: 'needs' | 'board' | 'messages' | 'changes'; head?: ReactNode }) {
   return <div className="shell-scroll">
+    {head}
     <Details tab={tab} fleet={state.fleet} machines={state.machines} now={state.now} pairing={actions.pairing} attention={state.attention} approvals={state.approvals} notice={state.notice} changed={state.changed} boards={state.boards} messages={state.messages} usage={state.usage} projects={state.projects} onOpen={actions.openAgent}
       onResolve={actions.resolve} stale={state.link !== 'live'} onReview={sources.loadDiff ? actions.review : undefined} onPane={sources.loadDiff ? (id) => actions.openTool('changes', id) : undefined} />
   </div>;
@@ -279,7 +281,12 @@ export function changesLabel(s: PanelState, id: string): string | undefined {
 }
 function ChangesMain(p: PlaceProps) {
   const changed = p.nav.item !== undefined ? p.state.changed.filter((a) => (a.projectId ?? '') === p.nav.item) : p.state.changed;
-  return <DetailsMain {...p} state={{ ...p.state, changed }} tab="changes" />;
+  // t-4422: "Changes · 2 agents · 5 files" (the chosen project by its name), as the other places start.
+  const files = changed.reduce((n, a) => n + (a.filesChanged ?? 0), 0);
+  const facts = changed.length === 0 ? undefined
+    : [t('ide-status-agents', { count: changed.length }), ...(files > 0 ? [t('shell-changes-files', { count: files })] : [])].join(' · ');
+  const title = (p.nav.item !== undefined && changesLabel(p.state, p.nav.item)) || t('ide-tab-changes');
+  return <DetailsMain {...p} state={{ ...p.state, changed }} tab="changes" head={<MainHead title={title} facts={facts} />} />;
 }
 
 // Office: the map's 3D Office in the main area (the map's own switch still offers the flat map).

@@ -13,6 +13,7 @@ import type { MachineModel } from '../net/view';
 import type { AgentTileModel } from '../model';
 import type { Place, PlaceProps } from './place';
 import { SideHead } from './sideHead';
+import { MainHead } from './mainHead';
 
 export type MachineRole = 'hub' | 'standby' | 'machine';
 export const machineRole = (m: Pick<MachineModel, 'hubLocal' | 'following'>): MachineRole => (m.hubLocal ? 'hub' : m.following ? 'standby' : 'machine');
@@ -82,8 +83,14 @@ function MachinesMain({ state, actions, nav }: PlaceProps) {
   const one = all.filter((m) => m.id === nav.item);
   const list = one.length ? one : all;
   if (list.length === 0) return <div className="shell-scroll"><EmptyState icon="machine" title={t('shell-machines-empty')} line={t('shell-machines-empty-hint')} /></div>;
+  // t-4422: "Machines · 2 of 3 online", or the chosen machine with its state (how many agents run there, or offline).
+  const chosen = one[0];
+  const head = chosen
+    ? <MainHead title={visible(chosen.name)} facts={chosen.online ? t('ide-status-agents', { count: agentsOn(chosen, state.fleet).length }) : t('shell-machine-offline')} />
+    : <MainHead title={t('shell-place-machines')} facts={t('shell-machines-online', { online: all.filter((m) => m.online).length, count: all.length })} />;
   return (
     <div className="shell-scroll">
+      {head}
       <div className="shell-machines">
         {list.map((m) => <MachineRow key={m.id} m={m} now={state.now} current={nav.item === m.id} open={actions.openAgent}
           agents={agentsOn(m, state.fleet)} />)}
