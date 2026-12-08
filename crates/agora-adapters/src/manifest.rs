@@ -2502,11 +2502,13 @@ mod launch_tests {
         // `<value>/<name>/SKILL.md`; the folder above lists none), and only from engine 24, which knows it.
         let ws = "[skills]\nlayout = \"skills_folder\"\nenv = \"WRONGSTACK_SKILLS_DIRS\"\n";
         let sk = Manifest::parse(&acp(24, ws)).unwrap().skills.unwrap();
+        // The folder is joined the platform's way (`\` on Windows), as the agent reads it there.
+        let dir = std::path::Path::new("/d/skills/agent-1");
         assert_eq!(
-            crate::inject::skills_env(&sk, std::path::Path::new("/d/skills/agent-1")),
+            crate::inject::skills_env(&sk, dir),
             Some((
                 "WRONGSTACK_SKILLS_DIRS".to_string(),
-                "/d/skills/agent-1/skills".to_string()
+                dir.join("skills").display().to_string()
             ))
         );
         assert!(Manifest::parse(&acp(23, ws)).is_err());

@@ -866,7 +866,7 @@ fn wrongstack_loads_shared_skills_from_the_skills_folder_its_flag_names() {
         agora_adapters::inject::skills_env(acp_skills, dir),
         Some((
             "WRONGSTACK_SKILLS_DIRS".to_string(),
-            format!("{}/skills", dir.to_string_lossy())
+            dir.join("skills").to_string_lossy().into_owned()
         ))
     );
 }
