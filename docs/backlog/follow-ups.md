@@ -516,15 +516,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
-- **Docker visual's `pack-{export,import,keys}-desktop-{dark,light}`** (blackview, agent-113, 2026-12-08, on a clean export of
-  afc7a1499): two runs of the same tree drew these dialogs over the blurred window with different pixels, so they can fail once
-  their baselines match again (the 14 stale baselines after t-4475's side card are a separate, real change). The numbers: against
-  the stale baselines both runs counted the same pixels (2237 dark, 2401 light; a clean export once 2231 for pack-keys dark), but
-  the actuals of two runs of one tree differed byte for byte for pack-export dark and light and pack-import light (pack-keys and
-  pack-import dark matched). The differing boxes lie in the blurred backdrop: pack-export dark x 390–412, y 359–493 (the agent
-  list's state marks under the blur), pack-keys dark x 790–1240, y 1–297 (the side card and the top bar). Not yet run twice
-  in a row with the baselines current. If it shows: compare the two actuals' diff mask; a blur that differs by run would want the
-  backdrop's blur turned off under the visual harness (as its animations are) instead of a wider threshold.
+- **Docker visual's `pack-{export,import,keys}-desktop-{dark,light}` are not byte-stable, but never fail** (blackview, agent-205,
+  2026-12-08, t-4543, on 7bf84fc75 with current baselines). In three back-to-back `--update` runs, these six shots differed byte
+  for byte between runs, and the other 20 never did. Each pair differed by 3–31 pixels, max channel Δ 1–4, and pixelmatch at the
+  harness's 0.1 threshold counted 0 for every pair, so the compare stays green. The earlier 2231 vs 2237 counts were taken against
+  stale baselines. The blur is ruled out: with `backdrop-filter: none` the runs still differed (3–6 pixels, Δ 1). The pixels are
+  anti-aliased rounded-corner edges while a dialog is open: the top bar's search box and its Ctrl O chip under the overlay, and the
+  theme cards' corners and checked box inside the opaque dialog. Watch for two things. An `--update` run rewrites these six PNGs
+  even when nothing changed, so commit only the baselines a change really moved. If a compare ever counts pixels here with no change
+  behind them, probe one variable at a time (viewport-only capture, an opaque overlay, Chromium raster flags) before any wider
+  threshold.
 - `scripts/e2e-team.mjs` failed once in three runs under the window shell on d4ded20b4 + t-3205 S11c (blackview, agent-193,
   2026-12-07): after "Leader not running", **Make leader** answered "Someone changed the team first" and the leader dialog stayed open
   (line 347's wait for it to close). The old frame passed the same tree, and the shell passed it 2/2 right after. The window may have
