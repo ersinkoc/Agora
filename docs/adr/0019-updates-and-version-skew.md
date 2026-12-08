@@ -204,3 +204,54 @@ decides what is updated. It never comes from a node's address: `agora hub ssh` f
 any TCP forward does. And never from the id alone: a join code can enroll any node id, and the newer certificate then supersedes the
 old one, so the id in this home could belong to another machine by then. Every unclear case (no files, another home, a garbled id or
 certificate, a renewal in flight) reads false, and the window then says what an update does on the hub's machine for any of them.
+
+## Amendment B: the desktop installers in a signed manifest of their own (Proposed 2026-12-08, t-4541)
+
+Status: Proposed 2026-12-08 by agent-202, for the maintainer's decision (taken to the maintainer by agent-204). Nothing is built.
+
+**Why.** Since ADR-0048 Amendment F each release ships the desktop app's installers (`agora-desktop-linux-x86_64.AppImage`,
+`agora-desktop-linux-amd64.deb`, `agora-desktop-macos-arm64.dmg`, `agora-desktop-windows-x64.setup.exe`), each with its `.sha256` and a
+release-key `.sig` under the namespace `file`; since Amendment G `install.sh --desktop` and `install.ps1 -Desktop` install them. A file
+signature binds bytes, not a version: a release host could serve an older signed installer under a newer tag (the rollback that decision
+1 closed for the program, t-832 F2260). The install scripts close it on macOS and Windows by reading the version inside the signed bytes
+(the image's `Agora.app` Info.plist, the setup's ProductVersion); the Linux AppImage has no version a script can read without opening
+its squashfs, so on Linux the hole stays open.
+
+**The constraint.** `agora-manifest.json` cannot simply list the installers. Decision 1 says a reader refuses an unknown key, and every
+`agora` since 0.3.50 does (`agora_node::release`, which `agora update`, `agora hub releases add` and a node's update from the hub use: `deny_unknown_fields` on
+the manifest and its targets, and the bytes must be exactly the canonical form rebuilt from them). A new key would make every installed
+`agora` refuse every later release.
+
+**Options.**
+- **(a) A second manifest for the installers, signed under its own namespace (recommended).** Each release from the first one that
+  ships it also publishes `agora-desktop-manifest.json`, exactly
+  `{"format": 1, "version": "X.Y.Z[-preview.N]", "channel": "stable" | "preview", "published_ms": N,
+  "installers": [{"system": "<linux-x86_64 | linux-x86_64-deb | macos-arm64 | windows-x64>", "file": "agora-desktop-…", "size": N,
+  "sha256": "<64 hex>"}]}`, keys in this order, installers sorted by `system`, no other key, one line and a line end; signed with the
+  release key under the namespace `agora-desktop-manifest` (never `file` or `agora-release-manifest`, so no signature passes for
+  another's). Old readers never fetch it, so nothing changes for them. The install scripts with `--desktop` / `-Desktop` verify it
+  (signature, `version` equal to the release asked for, the installer's size and SHA-256 equal to its entry) before anything changes;
+  from the first release that ships it on, a release without it is refused (as 0.3.50 did for the program's manifest), before it they
+  keep today's checks. The version checks inside the image and the setup stay as a second check.
+- **(b) The installers as more rows of `targets`.** The rows would have the same four keys, so a strict reader might accept them, but
+  each reader would have to be proven to ignore a `target` that is no build triple; and decision 3's `agora hub releases add` downloads
+  every listed file, so every hub would start storing the installers (an 83 MB AppImage each) as releases for nodes. It mixes what a node
+  runs with what a person installs. Not recommended.
+- **(c) Format 2 of `agora-manifest.json` with an `installers` key.** Every installed `agora` refuses format 2: `agora update` stops
+  working for everyone until each machine is reinstalled by hand. Rejected.
+
+**Recommendation: (a).** It closes the Linux hole, adds a second check on macOS and Windows, and changes nothing a released program
+reads.
+
+**Build order (each step its own review, after acceptance).**
+1. The release workflow: `scripts/release-manifest.mjs` (or a sibling) writes `agora-desktop-manifest.json` from the installers in the
+   publish job; the Sign step signs it under `agora-desktop-manifest` and leaves it out of the `file` loop, as it does the program's
+   manifest; `scripts/check-release-manifest.sh` checks it with a throw-away key, including a signature under another namespace refused.
+2. `install.sh --desktop` and `install.ps1 -Desktop` check it (the first release that ships it named in each script, as 0.3.50 is);
+   `scripts/test-install.sh` gets the refusals (an older installer under a newer tag, a manifest of another version, a changed manifest,
+   a signature under `file`) red first.
+3. CI's release-install job (t-4509) checks the published desktop manifest against the installers.
+
+**Threat model (rows to add when accepted).** A release host can no longer serve an older signed installer under a newer release, on any
+system, once that release ships the desktop manifest. Residual, as for the program: it can withhold a release; the release key stays
+the root of trust.
