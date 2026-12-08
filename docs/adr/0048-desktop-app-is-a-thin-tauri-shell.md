@@ -365,3 +365,25 @@ windows still ran old builds and showed the old frame until the installers were 
 
 **Not changed.** The app stays a thin shell around the hub's page (this ADR's decision), with no new grant to the page; signing with an
 OS code-signing identity is a separate decision.
+
+## Amendment G (Accepted 2026-12-08): the install scripts can install the desktop app too (`--desktop`)
+
+Status: Accepted 2026-12-08 (the maintainer, to agent-191: "evet --desktop seçeneğini de ekleyin", answering whether install.sh and
+install.ps1 should also install the desktop app). Proposed by agent-191 the same day.
+
+**Why.** After Amendment F the installers ship with each release, but the install scripts set up only the `agora` program; the desktop
+app is a second, manual download on every machine and every update.
+
+**Decision.** `install.sh --desktop` (or `AGORA_DESKTOP=1`) and `install.ps1 -Desktop` also install the release's desktop app for this
+system, with the same checks as the program: the installer's `.sha256` and its release-key `.sig` (`ssh-keygen -Y verify`, `--unsigned`
+only as for the program), and nothing changes before both pass. Never as root or administrator:
+- Linux x86_64: the AppImage, made runnable, in `~/.local/bin` beside `agora` (or the folder `--dir` names), where `agora desktop` finds
+  it. The `.deb` needs root and stays the person's own step; the script says so.
+- macOS arm64: the `.dmg` mounted read-only (`hdiutil attach -nobrowse`), `Agora.app` copied to `/Applications` when the person may write
+  there, else `~/Applications`, then detached; a running app is not replaced (the script says to quit it and run again).
+- Windows x64: the setup run silently for this user (`/S`), as Amendment F's per-user install; a running app is left alone the same way.
+- A system with no desktop installer in the release (Linux arm64, macOS on Intel) says so and installs the program alone.
+Without the option nothing changes. `agora update` stays as Amendment F says: it names the installer and installs nothing.
+
+**Proof.** CI's release-install job (t-4509) runs the scripts with `--desktop` / `-Desktop` into scratch folders on Linux, macOS and
+Windows and checks the app's version where the system lets it be read.
