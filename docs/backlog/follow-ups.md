@@ -13,11 +13,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   frame's red and green lines. A drawn diff must come from the request's own input only (never the agent's workspace diff, which is what
   it already changed, not what it asks), cover every edit tool's shape (one replacement, several, a whole file, `replace_all`) and fall back
   to the raw input for any shape it does not know, so nothing beside Allow says less than the request.
-- **The pane strip's leftovers** (t-3977, agent-193, 2026-12-07; docs/ux/shell-chrome.md "Pane strip"). (1) The spec's **Restart**
-  button beside the views is not built: no action restarts an agent today (a closed one resumes; a running one is closed and started
-  again by hand), so it needs that action first. (2) The tool panes (`components/ToolPanes.tsx`: the terminal, Changes and Files
-  views of an agent) still draw their own header row under the strip, with A−/A+ and the terminal settings in the terminal's: move
-  them into the pane's ⋯ as the agent's own row did (slice C).
 - **A person cannot reopen a done task, or move one to Review or Done themselves** (t-3918, 2026-12-07). The card's **Move to**
   lists only the columns an existing action reaches (give, take back, the review's Accept and Return). Reopening a done task, or a
   person moving a Backlog or Doing task to Review or Done without an agent, needs a new `BoardEdit` arm (a schema step) and a
@@ -30,8 +25,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a new person's first load (Home, nothing stored): one script should open a fresh window without it and check that Home draws.
 - **Under the old frame, a narrow pane bar cuts the agent's name below the floor** (t-4097, agent-197, 2026-12-08).
   `AGORA_E2E_FRAME=old node scripts/e2e-explorer-no-bars.mjs`: a 223 px pane bar shows 38 px of "codex · teal", under its 48 px floor.
-  It already fails on the v0.3.59 tag (437c97f7e), so it is not new; under the window shell the same check passes. Give the old frame's
-  pane bar the name's room first (its chips give way), or retire the check's old-frame run when the old frame goes.
+  It already fails on the v0.3.59 tag (437c97f7e), so it is not new; under the window shell the same check passes. Still failing after
+  t-4359 (437b02d0d, agent-113's sweep 8: 33–46 px at 209–248 px bars). Giving the bar's name t-4239's `keep` does not help: it keeps
+  the colour word ("teal", about 33 px), under the 48 px floor; the bar's own buttons take the room. Give the old frame's pane bar the
+  name's room first (its buttons fold into ⋯), or retire the check's old-frame run when the old frame goes.
 - **The Agents list's documented screens predate t-4238** (agent-113, 2026-12-08). `docs/ux/screens/agents-list-*.png`
   (`scripts/screenshots-agents-list.mjs`, a real hub and node with the fake adapter) still show the Needs you section above the shell's
   projects and the old line two (branch, machine, `±N`). Retake them with a build that has t-4238; `agents-list-fit-*.png` show the new list.

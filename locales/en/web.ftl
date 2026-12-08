@@ -2826,8 +2826,6 @@ empty-usage-title = No usage yet
 empty-usage-hint = Tokens, context, time and plan limits appear here once an agent has worked.
 loading-label = Loading
 chat-code = Code
-live-summary = Live summary
-live-open-changes = Open the changes
 usage-total-tokens = { $count ->
     [one] { $short } token used
    *[other] { $short } tokens used
