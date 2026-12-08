@@ -242,6 +242,26 @@ const MAX_CONFIG_OPTIONS: usize = 64;
 const MAX_CONFIG_CHOICES: usize = 64;
 const MAX_COMMANDS: usize = 100;
 
+/// Follow-ups ("A report about an agent before its start", t-4229): a node's tick may record an agent's first modes, config, commands,
+/// session and state before its start records `AgentStarted`. The view holds such a report for that start: for at most this long by
+/// the node's own clock (the events' `at_ms`, never this machine's, so a view rebuilt from the log holds the same), for at most this
+/// many agents and this many encoded bytes per node, the oldest agent out first.
+pub(crate) const EARLY_HELD_MS: u64 = 60_000;
+pub(crate) const EARLY_AGENTS_PER_NODE: usize = 64;
+pub(crate) const EARLY_BYTES_PER_NODE: usize = 256 * 1024;
+
+/// The reports held for one agent its node has not started yet ([`View::early`]): the last of each kind, in arrival order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Early {
+    /// The first held report's sequence number: the node's oldest held agent goes first.
+    first_seq: u64,
+    /// The newest held report's own time (the node's clock).
+    last_at_ms: u64,
+    /// The held reports' encoded size, counted once per hold.
+    bytes: usize,
+    events: Vec<Event>,
+}
+
 /// ADR-0122 (open question 4): at most this many shared items are given to one agent, so at most this many are kept for it.
 pub const MAX_SHARED_ITEMS: usize = 32;
 
@@ -470,6 +490,10 @@ pub struct View {
     pub checkouts: BTreeMap<String, (String, String, String)>,
     pub worktrees: BTreeMap<String, WorktreeView>,
     pub agents: BTreeMap<String, AgentView>,
+    /// Reports about an agent its node made before that agent's `AgentStarted`, by the agent's hub-wide key, applied right after that
+    /// start ([`EARLY_HELD_MS`], [`EARLY_AGENTS_PER_NODE`], [`EARLY_BYTES_PER_NODE`]). Shared, so a clone of the view under the hub lock
+    /// copies one pointer; empty nearly always. Never sent to a window as it is: a window is shown them on the agent once it started.
+    pub(crate) early: Arc<BTreeMap<String, Early>>,
     /// ADR-0161: raised at each change of an agent's activity line (its line set, replaced or dropped); never stored. The hub copies it
     /// to the bell the windows' loops read ([`crate::activity::Feed`]).
     pub(crate) activity_version: u64,
@@ -1286,6 +1310,87 @@ impl View {
         self.apply_positioned(0, ev);
     }
 
+    /// A report about `agent`, which its node has not started yet: held for that start ([`View::early`]), unless the hub made it or
+    /// the id is one no start can have.
+    fn hold_early_if(&mut self, agent: &str, ev: &Event) {
+        if ev.producer_id != RESERVED_HUB_ID && plain_agent_id(agent) {
+            self.hold_early(qualified(&ev.producer_id, agent), ev);
+        }
+    }
+
+    /// Holds `ev`, a report about the agent `key` its node has not started yet ([`View::early`]), in place of the one of its kind
+    /// held before. Its node's agents held past [`EARLY_HELD_MS`] by this report's time go first; then the node's oldest, until it
+    /// holds at most [`EARLY_AGENTS_PER_NODE`] agents and [`EARLY_BYTES_PER_NODE`] bytes (this one too, should it alone be over).
+    fn hold_early(&mut self, key: String, ev: &Event) {
+        let Some(kind) = ev.body.as_ref().map(std::mem::discriminant) else {
+            return;
+        };
+        let early = Arc::make_mut(&mut self.early);
+        let held = early.entry(key).or_insert_with(|| Early {
+            first_seq: ev.seq,
+            ..Early::default()
+        });
+        held.events
+            .retain(|e| e.body.as_ref().map(std::mem::discriminant) != Some(kind));
+        held.events.push(ev.clone());
+        held.bytes = held.events.iter().map(Message::encoded_len).sum();
+        held.last_at_ms = ev.at_ms;
+        // A node's keys are one run of the map: `<node>/` sorts before any longer node id that starts the same way.
+        let prefix = qualified(&ev.producer_id, "");
+        let stale = |e: &Early| e.last_at_ms.saturating_add(EARLY_HELD_MS) < ev.at_ms;
+        let mine = || {
+            early
+                .range(prefix.clone()..)
+                .take_while(|(k, _)| k.starts_with(&prefix))
+        };
+        let (agents, bytes, any_stale) = mine().fold((0, 0, false), |(n, b, s), (_, e)| {
+            (n + 1, b + e.bytes, s || stale(e))
+        });
+        if !any_stale && agents <= EARLY_AGENTS_PER_NODE && bytes <= EARLY_BYTES_PER_NODE {
+            return;
+        }
+        // Past the bounds: the stale ones go, then the oldest, until the node is within them again.
+        let mut kept: Vec<(u64, String, usize)> = Vec::new();
+        let mut gone: Vec<String> = Vec::new();
+        for (k, e) in mine() {
+            if stale(e) {
+                gone.push(k.clone());
+            } else {
+                kept.push((e.first_seq, k.clone(), e.bytes));
+            }
+        }
+        kept.sort_unstable();
+        let (mut agents, mut bytes) = (kept.len(), kept.iter().map(|k| k.2).sum::<usize>());
+        for (_, k, b) in kept {
+            if agents <= EARLY_AGENTS_PER_NODE && bytes <= EARLY_BYTES_PER_NODE {
+                break;
+            }
+            agents -= 1;
+            bytes -= b;
+            gone.push(k);
+        }
+        for k in gone {
+            early.remove(&k);
+        }
+    }
+
+    /// Right after the start of the agent `key` (at its node's time `started_at_ms`): the reports its node made before it, in their
+    /// order, as if they came now, unless they are older than [`EARLY_HELD_MS`].
+    fn apply_early(&mut self, pos: u64, key: &str, started_at_ms: u64) {
+        if !self.early.contains_key(key) {
+            return;
+        }
+        let Some(held) = Arc::make_mut(&mut self.early).remove(key) else {
+            return;
+        };
+        if held.last_at_ms.saturating_add(EARLY_HELD_MS) < started_at_ms {
+            return;
+        }
+        for ev in &held.events {
+            self.apply_positioned(pos, ev);
+        }
+    }
+
     fn apply_positioned(&mut self, pos: u64, ev: &Event) {
         if self.is_retired_legacy_event(ev) {
             // A reconnect from before this suppressed event needs a snapshot even after the source run ends.
@@ -1508,6 +1613,11 @@ impl View {
                 if self.resolved_approvals.contains_key(&e.node_id) {
                     Arc::make_mut(&mut self.resolved_approvals).remove(&e.node_id);
                 }
+                // Nor are the reports it made before its agents' starts.
+                let prefix = qualified(&e.node_id, "");
+                if self.early.keys().any(|k| k.starts_with(&prefix)) {
+                    Arc::make_mut(&mut self.early).retain(|k, _| !k.starts_with(&prefix));
+                }
             }
             Body::NodeForgotten(_) => {}
             Body::NodeResources(e) => {
@@ -1690,6 +1800,8 @@ impl View {
                         activity_version,
                     },
                 );
+                // Its reports its node made before this start, as if they came now.
+                self.apply_early(pos, &q(&e.agent_id), ev.at_ms);
             }
             // ADR-0060: kept with the closed agents ("finished"), with what Resume or Start again needs. An agent the hub never saw
             // (its store was reset) is listed from the event alone.
@@ -1764,6 +1876,9 @@ impl View {
             Body::AgentSessionOptions(e) => {
                 if let Some(a) = self.agents.get_mut(&q(&e.agent_id)) {
                     a.session.options = Some(e.clone());
+                } else {
+                    // An agent its node has not started yet: held for that start.
+                    self.hold_early_if(&e.agent_id, ev);
                 }
             }
             Body::AgentStateChanged(e) => {
@@ -1778,6 +1893,9 @@ impl View {
                         _ => a.set_state(state, ev.at_ms),
                     }
                     a.reported = e.reported;
+                } else {
+                    // An agent its node has not started yet: held for that start.
+                    self.hold_early_if(&e.agent_id, ev);
                 }
             }
             // ADR-0147 Amendment A: a running agent's unread count from its own node (the key is qualified by the producer). An
@@ -1797,6 +1915,9 @@ impl View {
             Body::AgentSessionReported(e) => {
                 if let Some(a) = self.agents.get_mut(&q(&e.agent_id)) {
                     a.session_id = Some(e.session_id.clone());
+                } else {
+                    // An agent its node has not started yet: held for that start.
+                    self.hold_early_if(&e.agent_id, ev);
                 }
             }
             Body::AgentUsageReported(e) => {
@@ -1827,6 +1948,9 @@ impl View {
                     a.forgotten = true;
                     a.session.config = None;
                     a.session.commands = None;
+                }
+                if self.early.contains_key(&e.agent_id) {
+                    Arc::make_mut(&mut self.early).remove(&e.agent_id);
                 }
             }
             Body::AgentForgotten(_) => {}
@@ -1880,6 +2004,9 @@ impl View {
                         && e.options.iter().all(|o| o.choices.len() <= MAX_CONFIG_CHOICES)
                         && e.encoded_len() <= MAX_CONFIG_BYTES;
                     a.session.config = fits.then(|| e.clone());
+                } else {
+                    // An agent its node has not started yet: held for that start.
+                    self.hold_early_if(&e.agent_id, ev);
                 }
             }
             Body::AgentCommands(e) => {
@@ -1896,6 +2023,9 @@ impl View {
                         });
                         kept
                     });
+                } else {
+                    // An agent its node has not started yet: held for that start.
+                    self.hold_early_if(&e.agent_id, ev);
                 }
             }
             Body::AgentExited(e) => {
@@ -3010,6 +3140,196 @@ mod tests {
             }),
         ));
         assert_eq!(shown(&v, "n1/b").0, "gpt-6");
+    }
+
+    fn options_of(id: &str, mode: &str) -> Body {
+        Body::AgentSessionOptions(AgentSessionOptions {
+            agent_id: id.into(),
+            modes: vec![SessionOption {
+                id: mode.into(),
+                ..SessionOption::default()
+            }],
+            current_mode: mode.into(),
+            ..AgentSessionOptions::default()
+        })
+    }
+
+    fn mode_of(v: &View, key: &str) -> Option<String> {
+        v.agents[key]
+            .session
+            .options
+            .as_ref()
+            .map(|o| o.current_mode.clone())
+    }
+
+    /// Follow-ups ("A report about an agent before its start", t-4229): a node's tick may record an agent's first modes, config,
+    /// commands, session and state before its start. The view holds them for that start and applies them right after it, in their
+    /// order; another machine's report under the same local id is that machine's own, and a report after the start replaces them.
+    #[test]
+    fn reports_before_an_agents_start_are_held_for_it_and_applied_at_it() {
+        let mut v = View::default();
+        let commands = Body::AgentCommands(AgentCommands {
+            agent_id: "a".into(),
+            commands: vec![AgentCommand {
+                name: "/plan".into(),
+                ..AgentCommand::default()
+            }],
+        });
+        let config = Body::AgentSessionConfig(AgentSessionConfig {
+            agent_id: "a".into(),
+            options: vec![SessionConfigOption {
+                id: "effort".into(),
+                ..SessionConfigOption::default()
+            }],
+        });
+        v.apply(&ev("n1", 1, options_of("a", "ask")));
+        v.apply(&ev("n1", 2, options_of("a", "plan")));
+        v.apply(&ev("n1", 3, commands));
+        v.apply(&ev("n1", 4, config));
+        v.apply(&ev("n1", 5, state("a", AgentState::Working, true)));
+        v.apply(&ev(
+            "n1",
+            6,
+            Body::AgentSessionReported(AgentSessionReported {
+                agent_id: "a".into(),
+                session_id: "s-1".into(),
+            }),
+        ));
+        v.apply(&ev("n2", 1, options_of("a", "other")));
+        assert!(v.agents.is_empty(), "nothing is listed before a start");
+        assert_eq!(v.early.len(), 2);
+        v.apply(&ev("n1", 7, started("a")));
+        let a = &v.agents["n1/a"];
+        assert_eq!(
+            mode_of(&v, "n1/a").as_deref(),
+            Some("plan"),
+            "the last of a kind"
+        );
+        assert_eq!(a.state, AgentState::Working);
+        assert!(a.reported);
+        assert_eq!(a.state_since_ms, 50, "the state's own time");
+        assert_eq!(a.session_id.as_deref(), Some("s-1"));
+        assert_eq!(
+            a.session.commands.as_ref().map(|c| c.commands.len()),
+            Some(1)
+        );
+        assert_eq!(a.session.config.as_ref().map(|c| c.options.len()), Some(1));
+        assert_eq!(
+            v.early.keys().collect::<Vec<_>>(),
+            ["n2/a"],
+            "applied once, then gone"
+        );
+        v.apply(&ev("n1", 8, options_of("a", "code")));
+        assert_eq!(mode_of(&v, "n1/a").as_deref(), Some("code"));
+        // A report about a known agent is applied as before, never held; nor is the hub's own, or one about a blank id.
+        v.apply(&ev(RESERVED_HUB_ID, 1, options_of("b", "x")));
+        v.apply(&ev("n1", 9, options_of("", "x")));
+        assert_eq!(v.early.len(), 1);
+        // Forgetting the machine drops what it held.
+        v.apply(&ev(
+            RESERVED_HUB_ID,
+            2,
+            Body::NodeForgotten(NodeForgotten {
+                node_id: "n2".into(),
+                ..NodeForgotten::default()
+            }),
+        ));
+        assert!(v.early.is_empty());
+    }
+
+    /// The hold's bounds, per node: at most [`EARLY_AGENTS_PER_NODE`] agents and [`EARLY_BYTES_PER_NODE`] bytes, the oldest agent out
+    /// first, and nothing held past [`EARLY_HELD_MS`] by the node's own clock; one node's reports never push out another's.
+    #[test]
+    fn held_reports_are_bounded_per_node_and_aged_by_its_own_clock() {
+        let at = |producer: &str, seq: u64, at_ms: u64, body: Body| Event {
+            producer_id: producer.into(),
+            seq,
+            at_ms,
+            body: Some(body),
+        };
+        let mut v = View::default();
+        v.apply(&ev("n2", 1, options_of("kept", "plan")));
+        for i in 0..=EARLY_AGENTS_PER_NODE as u64 {
+            v.apply(&ev("n1", i + 1, options_of(&format!("a{i}"), "plan")));
+        }
+        assert_eq!(
+            v.early.len(),
+            EARLY_AGENTS_PER_NODE + 1,
+            "n1's 64 and n2's one"
+        );
+        assert!(!v.early.contains_key("n1/a0"), "the oldest went");
+        assert!(v.early.contains_key("n1/a64") && v.early.contains_key("n2/kept"));
+        // Bytes: commands near the hub's own bound, five agents' worth is over a node's budget.
+        let big = |id: &str| {
+            Body::AgentCommands(AgentCommands {
+                agent_id: id.into(),
+                commands: vec![AgentCommand {
+                    name: "/x".into(),
+                    description: "d".repeat(60 * 1024),
+                    ..AgentCommand::default()
+                }],
+            })
+        };
+        let mut w = View::default();
+        for (i, id) in ["b0", "b1", "b2", "b3", "b4"].iter().enumerate() {
+            w.apply(&ev("n1", i as u64 + 1, big(id)));
+        }
+        assert_eq!(
+            w.early.keys().collect::<Vec<_>>(),
+            ["n1/b1", "n1/b2", "n1/b3", "n1/b4"]
+        );
+        // Time: a report held past 60 s by the node's clock is dropped at the start, and a later report drops it too.
+        let mut t = View::default();
+        t.apply(&at("n1", 1, 1_000, options_of("late", "plan")));
+        t.apply(&at("n1", 2, 1_000 + EARLY_HELD_MS + 1, started("late")));
+        assert_eq!(mode_of(&t, "n1/late"), None);
+        t.apply(&at("n1", 3, 100_000, options_of("old", "plan")));
+        t.apply(&at(
+            "n2",
+            1,
+            100_000 + EARLY_HELD_MS + 1,
+            options_of("x", "plan"),
+        ));
+        assert!(
+            t.early.contains_key("n1/old"),
+            "another machine's clock ages nothing of n1's"
+        );
+        t.apply(&at(
+            "n1",
+            4,
+            100_000 + EARLY_HELD_MS + 1,
+            options_of("new", "plan"),
+        ));
+        assert!(!t.early.contains_key("n1/old") && t.early.contains_key("n1/new"));
+        t.apply(&at("n1", 5, 100_000 + EARLY_HELD_MS, started("new")));
+        assert_eq!(
+            mode_of(&t, "n1/new").as_deref(),
+            Some("plan"),
+            "within 60 s"
+        );
+    }
+
+    /// A view rebuilt from the log holds and applies the same early reports as one fed live.
+    #[test]
+    fn a_rebuilt_view_holds_the_same_early_reports() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let mut live = View::default();
+        let events = [
+            ev("n1", 1, options_of("a", "plan")),
+            ev("n1", 2, state("a", AgentState::Blocked, true)),
+            ev("n1", 3, started("a")),
+            ev("n1", 4, options_of("b", "ask")),
+        ];
+        for (index, e) in events.iter().enumerate() {
+            store
+                .append(&e.producer_id, e.seq, e.at_ms, &e.encode_to_vec())
+                .unwrap();
+            live.apply_at(index as u64 + 1, e);
+        }
+        let (rebuilt, _) = View::rebuild(&store).unwrap();
+        assert_eq!(rebuilt, live);
+        assert_eq!(rebuilt.agents["n1/a"].state, AgentState::Blocked);
+        assert!(rebuilt.early.contains_key("n1/b"));
     }
 
     fn ev(producer: &str, seq: u64, body: Body) -> Event {
@@ -4890,6 +5210,9 @@ mod tests {
             }),
         ));
         v.apply(&Event::default());
+        // The ghost's state is held for a start that may follow (`View::early`), shown nowhere until then.
+        assert_eq!(v.early.keys().collect::<Vec<_>>(), ["n1/ghost"]);
+        v.early = Arc::default();
         assert_eq!(v, View::default());
     }
 

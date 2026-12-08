@@ -30,12 +30,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The Agents list's documented screens predate t-4238** (agent-113, 2026-12-08). `docs/ux/screens/agents-list-*.png`
   (`scripts/screenshots-agents-list.mjs`, a real hub and node with the fake adapter) still show the Needs you section above the shell's
   projects and the old line two (branch, machine, `±N`). Retake them with a build that has t-4238; `agents-list-fit-*.png` show the new list.
-- **A report about an agent before its start is still dropped where it is read** (agent-28, agent-191, 2026-12-08). The node records
+- **A report about an agent before its start is still dropped by the window** (agent-28, agent-191, 2026-12-08). The node records
   an adapter agent's first reports (modes and models, session, state) from its tick, which may come before the start records
-  `AgentStarted`; the hub's projection (`AgentSessionOptions` and the rest need a known agent) and the window's `net/view.ts` drop them.
-  Every start now says them again right after its `AgentStarted` (`EventSink::say_session_after_start`: the AgentStart, folder and resume
-  starts, tests in `crates/agora/tests/acp.rs`, and a helper started through the mesh since t-4229, `agent_spawn.rs`). Still open, as
-  defense in depth: the hub and the window (also the TUI) could keep such a report until the agent's `AgentStarted`.
+  `AgentStarted`. Every start now says them again right after its `AgentStarted` (`EventSink::say_session_after_start`: the AgentStart,
+  folder and resume starts, tests in `crates/agora/tests/acp.rs`, and a helper started through the mesh since t-4229, `agent_spawn.rs`),
+  and the hub's projection holds such a report for the start (`View::early`, bounded per node). Still open, as defense in depth: the
+  window's `net/view.ts` drops it (the TUI keeps live modes and config by agent id already).
 - **WrongStack's structured kind has no route for shared skills** (t-2398, agent-113, 2026-12-08). `wrongstack-acp` is started through
   an adapter, so it takes skills only through a variable of `SKILLS_ENV` (`agora-adapters`), and that variable names the node's folder
   itself, while `WRONGSTACK_SKILLS_DIRS` would have to name its `skills/` folder below. It needs an engine step: a layout whose folder
