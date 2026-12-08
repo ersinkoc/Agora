@@ -1,0 +1,1 @@
+- On a phone, the machine named in Home's low-disk warning is a full-size touch target, as every other control there (t-4097).

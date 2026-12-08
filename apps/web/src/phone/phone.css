@@ -283,6 +283,8 @@ body {
 .phone .fleet-empty { padding: var(--space-6) var(--space-3); }
 .phone .fleet-empty .button, .phone .fleet-empty .link { min-height: var(--tap); display: inline-flex; align-items: center; }
 .phone .fleet-stale { margin: var(--space-3) var(--space-3) 0; }
+/* The disk warning names each low machine as a link to its page (ADR-0136): a full touch target here, not a line of text. */
+.phone [data-disk-alerts] a.link { display: inline-flex; align-items: center; min-height: var(--tap); min-width: var(--tap); }
 
 /* The bar for what needs you, above the bottom bar (or alone at the bottom of an agent): in reach of a thumb, inside the safe area. */
 .phone__foot { display: grid; }

@@ -21,8 +21,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   runs pass under both frames (`AGORA_E2E_FRAME=shell` or `old`, read by `scripts/e2e-frame.mjs`), and so does `e2e-team` (t-3205,
   agent-193). The other 51 were not run under the shell, which they get since S5: run each, port what fails with `goPlace`, and until
   then run it with `AGORA_E2E_FRAME=old`. agent-28 checked agent-192's half (t-4097, 2026-12-08): 21 pass under both frames (the ports
-  are in its commit); node-update still needs its second build (the workspace version raised two patches, `AGORA_NEW_BINARY`), and phone
-  and session-options run under both frames but fail on the two product items below. `e2e-terminal-paste` can time out once on the first
+  are in its commit); node-update still needs its second build (the workspace version raised two patches, `AGORA_NEW_BINARY`), phone
+  passes under both frames since its disk-warning link got the 44 px target, and session-options runs under both frames but fails on the
+  product item below. `e2e-terminal-paste` can time out once on the first
   run after a build (vite's cold dependency bundle; the next run passes). Still to run under the shell (`scripts/e2e-<name>.mjs`):
   activity-line, agent-rename, audit-approval-decisions, board-give, board-identity, board-start, board-view, changes-large,
   changes-shared-folder, changes, chat-history, chat-rich, chat-touch, desktop-drop, directories, directory-filters, dynamic-projects,
@@ -30,10 +31,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   node-update. A window under 700 px draws neither frame's marker, so `goPlace` there fails after 30 s instead of skipping (agora-ac,
   n2). `chooseFrame` starts every test's shell on Agents, so no CI run sees a new person's first load (Home, nothing stored): one script
   should open a fresh window without it and check that Home draws.
-- **On a phone, the machine link in Home's disk warning is smaller than a finger** (t-4097, agent-28, 2026-12-08). `DiskAlertsBlock`
-  (ADR-0136) in `Phone.tsx` names the machine as a plain link: 42 × 19 px, 53 × 24 with Large text, under the 44 px every phone control
-  keeps. `e2e-phone` fails on it under both frames on any machine whose disk is under the warning's threshold (gmktec, 27 GB free of
-  278 GB); the link needs the phone's 44 px target.
 - **A chat agent's mode and model menus sometimes never appear** (t-4097, agent-28, 2026-12-08). In `e2e-session-options` the second
   ACP agent (fake-acp-b) showed no Mode or Model menu within 30 s in 3 of about 20 runs on gmktec, under both frames, while `agora agent
   list` had it idle and running and the first and third agents' menus came: the window never got that agent's `session`. No frame code
