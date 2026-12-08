@@ -37,7 +37,8 @@ describe('an agent stopped with its machine', () => {
   });
 
   // The maintainer, 2026-12-07: a sideways scrollbar under the window shell's agent list. The list scrolls only up and down, its rows
-  // give way (min-width 0), and Resume and an offline machine's time take at most part of a row.
+  // give way (min-width 0), and Resume and an offline machine's time take at most part of a row. It keeps no scrollbar room while it
+  // does not scroll: a stable gutter took 15 px from every row and cut a helper's name below its floor (e2e-helper-rows, t-4097).
   it('never makes the list scroll sideways', () => {
     const away = [{ ...machines[0]!, online: false, lastSeenMs: Date.now() - 3 * 3600_000 }] as MachineModel[];
     act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()} fleet={[stopped]} machines={away} open={[]} current=""
@@ -45,7 +46,7 @@ describe('an agent stopped with its machine', () => {
     const nav = host.querySelector('nav[data-agent-count]') as HTMLElement;
     expect(nav.className).toContain('overflow-y-auto');
     expect(nav.className).toContain('overflow-x-hidden');
-    expect(nav.className).toContain('[scrollbar-gutter:stable]');
+    expect(nav.className).not.toContain('scrollbar-gutter');
     const rows = [...host.querySelectorAll<HTMLElement>('button.ide-row')];
     expect(rows.length).toBeGreaterThan(1);
     for (const row of rows) expect(row.className, row.textContent ?? '').toContain('min-w-0');

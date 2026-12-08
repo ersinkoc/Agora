@@ -340,9 +340,10 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     </label>}
     {!embedded && <div className="@container flex-none px-2 pb-2"><GroupByControl by={by} onChange={onBy} /></div>}
     {/* The list scrolls only up and down (the maintainer, 2026-12-07: a sideways scrollbar under it in the window shell). Its rows cut
-        their text (min-width 0 on every row, the offline time and Resume at most part of a row); the room a classic scrollbar takes is
-        kept whether it shows or not, so the rows do not change width when it comes; and nothing wider can still scroll sideways. */}
-    <nav ref={setViewport} data-agent-count={fleet.length} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] px-1 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
+        their text (min-width 0 on every row, the offline time and Resume at most part of a row), and nothing wider can still scroll
+        sideways. A classic scrollbar takes its room only while the list scrolls: a room kept always cut every row by its width
+        (a helper's name below its floor, t-4097). */}
+    <nav ref={setViewport} data-agent-count={fleet.length} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
       {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t('machines-empty')}</p>}
       {removed && <p role="status" data-project-removed className="m-0 mx-1 mb-1.5 flex items-center gap-2 rounded-s border border-line bg-surface-1 px-2 py-1 text-xs">
         <span className="min-w-0 flex-1 truncate">{t('project-removed', { name: visible(removed.name) })}</span>

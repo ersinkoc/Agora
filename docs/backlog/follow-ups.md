@@ -28,12 +28,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   agent-rename, chat-history, chat-rich, chat-touch, dynamic-projects, fleet-rows, helper, home-no-stripes and integration pass under
   both frames (chat-rich, dynamic-projects and integration took the fake agent from the repository's own `target/debug`, now from beside
   `AGORA_PERF_BIN` as `browser-harness.mjs` does), explorer-no-bars passes under the shell and fails under the old frame on the item
-  below, and helper-rows fails under both on a narrowing of the side list (5e24c6a8e), fixed next. Still to run under the shell
-  (`scripts/e2e-<name>.mjs`): audit-approval-decisions, board-give, board-identity, board-start, board-view, changes-large,
-  changes-shared-folder, changes, desktop-drop, directories, directory-filters, engine, files, helper-rows, language-choice,
-  multiple-machines, node-update. A window under 700 px draws neither frame's marker, so `goPlace` there fails after 30 s instead of
-  skipping (agora-ac, n2). `chooseFrame` starts every test's shell on Agents, so no CI run sees a new person's first load (Home,
-  nothing stored): one script should open a fresh window without it and check that Home draws.
+  below, and helper-rows passes under both since the side list keeps no scrollbar room while it does not scroll (5e24c6a8e's stable
+  gutter took 15 px from every row). Still to run under the shell (`scripts/e2e-<name>.mjs`): audit-approval-decisions, board-give,
+  board-identity, board-start, board-view, changes-large, changes-shared-folder, changes, desktop-drop, directories, directory-filters,
+  engine, files, language-choice, multiple-machines, node-update. A window under 700 px draws neither frame's marker, so `goPlace`
+  there fails after 30 s instead of skipping (agora-ac, n2). `chooseFrame` starts every test's shell on Agents, so no CI run sees a new
+  person's first load (Home, nothing stored): one script should open a fresh window without it and check that Home draws.
 - **Under the old frame, a narrow pane bar cuts the agent's name below the floor** (t-4097, agent-197, 2026-12-08).
   `AGORA_E2E_FRAME=old node scripts/e2e-explorer-no-bars.mjs`: a 223 px pane bar shows 38 px of "codex · teal", under its 48 px floor.
   It already fails on the v0.3.59 tag (437c97f7e), so it is not new; under the window shell the same check passes. Give the old frame's
