@@ -1,6 +1,7 @@
 // Shared by the real-browser scripts: a throw-away hub and node on this machine, and a signed-in Chromium page.
 // Needs `cargo build -p agora -p agora-fake-agent`, a built `apps/web/dist`, playwright-core (PW_DIR) and a Chromium (CHROME).
-// AGORA_PERF_BIN names another `agora` (a release build; the fake agent is taken from beside it).
+// AGORA_TEST_BINARY, else AGORA_PERF_BIN, names another `agora` (a release build; the fake agent is taken from beside it). A script that
+// passes no binary of its own reads them too (t-4305: e2e-team ran a stale target/debug/agora while AGORA_TEST_BINARY named a newer one).
 // PERF_HEADED=1 opens Chromium as a window on the screen (GPU drawing at the display's own frame rate, not headless software frames),
 // with no throttling of a window that is covered or in the background; the screen must be on and unlocked.
 // E2E_ENGINE=webkit runs the page in Playwright's WebKit instead (the engine of the desktop app on macOS; WEBKIT names its executable,
@@ -79,7 +80,7 @@ const stopChild = (c) => new Promise((resolve) => {
 });
 
 export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine', meshRelay = false } = {}) {
-  const bin = binary ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
+  const bin = binary ?? process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
   const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
   const remote = process.env.AGORA_REMOTE_ORIGIN
