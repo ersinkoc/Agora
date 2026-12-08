@@ -108,6 +108,29 @@ Schema means an additive protocol step that the maintainer approves before it is
 
     Recommendation: (b) when the maintainer takes on the yearly fee. Until then, (d), with the prompt explained in the install guide.
     Try (a) only if the measurement above shows the item survives a rebuild. Not (c).
+19. **The Windows binary is over ADR-0022's 40 MB** (t-4447, t-4458, follow-ups; agent-113's and white/agent-85's numbers). The
+    budget is "single binary incl. web assets ≤ 40 MB per platform" ([performance](../design/performance.md)), and ADR-0022 says a
+    change that cannot meet a budget needs an ADR that changes it explicitly.
+    - **Where it stands:** 0.3.61 as installed was Linux 42.6 MB, macOS 36.8 and Windows 48.1. Since t-4458 (9e681b985, in 0.3.62)
+      stores the web app deflated, Linux is 38.5 MB, macOS about 32.7 and Windows about 44. Only Windows is still over, by about 4 MB.
+    - **What Windows adds:** its x64 unwind tables, `.xdata` 4.6 MB and `.pdata` 1.2 MB, which ELF's `.eh_frame` holds more
+      compactly (the [breakdown](follow-ups.md) on WHITE).
+    - **Already tried and rejected:**
+      - `panic = "abort"` would drop the tables (34.9 MB on Windows), but 17 `catch_unwind` sites in the node, the hub, the TUI
+        and the binary contain panics today: a failing job does not end the node.
+      - `opt-level = "s"` (34.0 MB on Linux) costs the hot paths speed.
+    - **Fat LTO** saves about 2 MB: Linux 42.6 → 40.3, Windows 48.1 → 46.2, with the Windows link at about 9 minutes instead
+      of 5. On its own it would leave Windows near 42, still over.
+
+    Blocks: nothing, but until it is decided the budget row is broken on Windows. Options:
+    - (a) **A per-platform budget:** Windows ≤ 48 MB, Linux and macOS keep 40. It is an ADR-0022 amendment and changes the row in
+      performance.md, with the unwind tables as the reason. It costs nothing, and Windows keeps about 4 MB of headroom.
+    - (b) **Fat LTO for releases only:** a release-only Cargo profile (`lto = "fat"`, inheriting `release`) that `release.yml`
+      builds with. Local `--release` builds, benchmarks and CI keep thin LTO and their build time. Every platform gets about 2 MB of
+      headroom, and each release job takes about 4 more minutes. On its own it does not bring Windows under 40.
+    - (c) **Both.**
+
+    Recommendation: (c). (a) records what Windows needs, and (b) keeps every platform's headroom for the code still to come.
 
 ## Decided, waiting on the build
 

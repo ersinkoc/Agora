@@ -417,8 +417,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   are the 5.5 MB Windows adds (ELF's .eh_frame holds the same more compactly). Fat LTO gives 46.2 MB (−1.9, link time about 9 min
   against 5); `panic = "abort"` 34.9 MB, but 17 `catch_unwind` sites in node, hub, TUI and the binary contain panics today, so it is
   not taken. .text by crate (post thin LTO): agora-node 9.5, agora-hub 6.0, the agora binary 6.0, agora-tui 2.9, agora-adapters 1.7,
-  SQLite 1.4 MB. No cheap cut is left: after t-4458 Windows is about 44 MB, and the rest is an ADR-0022 decision for the maintainer
-  (a per-platform budget that counts the unwind tables, or a smaller code base), never relaxed silently.
+  SQLite 1.4 MB. No cheap cut is left: after t-4458 Windows is about 44 MB, and the rest is an ADR-0022 decision for the maintainer,
+  never relaxed silently: [decisions](decisions.md) item 19 (a per-platform budget, fat LTO for releases only, or both).
 - **A process a bounded git starts in its first instant is not in its job** (agora-ac, 2026-12-07, after `child_tree`). On Windows
   `git::bounded` puts git into a kill-on-close job right after it starts (`agora_platform::child_tree`), so whatever git starts before
   that call returns stays outside the job and outlives a deadline. The full fix gives the job at creation (`PROC_THREAD_ATTRIBUTE_JOB_LIST`,
