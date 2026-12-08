@@ -171,6 +171,9 @@ fn fetch_checkpoint(
             .command
             .env("GIT_ALLOW_PROTOCOL", allowed)
             .env("SSH_ASKPASS_REQUIRE", "never")
+            // Git Credential Manager's own setting beats `credential.interactive=never`: a person's `GCM_INTERACTIVE=always` would
+            // open its window on a 401 of this background fetch. The person's helpers stay (stored credentials), only asking goes.
+            .env("GCM_INTERACTIVE", "never")
             .env_remove("GIT_ASKPASS")
             .env_remove("SSH_ASKPASS");
         // t-3596: git prefers GIT_SSH_COMMAND to every config, so a `core.sshCommand` an agent writes after the check is never run.
@@ -450,12 +453,13 @@ fn names_remote(out: &[u8], url: &str) -> Option<bool> {
 }
 
 /// The node's [`refs_only`] git in `checkout`, for every command of the fetch. Under test it also reads neither the system nor the global
-/// config and never lets Git Credential Manager ask anything, so a test reaches none of the person's settings or credential helpers.
+/// config, so a test reaches none of the person's settings or credential helpers (Git Credential Manager is kept from asking by the
+/// fetch itself, as for the person).
 fn git_in(checkout: &Path) -> super::GitCommand {
     #[allow(unused_mut)]
     let mut command = refs_only(checkout);
     #[cfg(test)]
-    tests::away_from_the_person(&mut command.command);
+    tests::away_from_the_persons_config(&mut command.command);
     command
 }
 
@@ -502,13 +506,18 @@ mod tests {
     /// Keeps a test's git away from the person's own settings: no system config (Git for Windows' sets `credential.helper=manager`), no
     /// global config, and Git Credential Manager never asks, so no test starts the person's credential helpers or reads their config.
     pub(super) fn away_from_the_person(command: &mut Command) -> &mut Command {
+        away_from_the_persons_config(command).env("GCM_INTERACTIVE", "never")
+    }
+
+    /// [`away_from_the_person`] without `GCM_INTERACTIVE`, for the node's own commands ([`git_in`](super::git_in)): the fetch says
+    /// that itself, so a test sees what the node sets, not what the test would.
+    pub(super) fn away_from_the_persons_config(command: &mut Command) -> &mut Command {
         command
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env(
                 "GIT_CONFIG_GLOBAL",
                 std::env::temp_dir().join("agora-cpf-no-global-config"),
             )
-            .env("GCM_INTERACTIVE", "never")
             .env("GIT_TERMINAL_PROMPT", "0")
     }
 
@@ -1183,6 +1192,41 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
             let _ = agora_platform::terminate_process(pid);
         }
         assert!(!left, "the ssh git started outlived the fetch's deadline");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Git Credential Manager's own `GCM_INTERACTIVE` beats `credential.interactive=never`, so a person who set it to `always` could get
+    /// a GCM window on a 401 during this background fetch (follow-ups, agora-ac and white/agent-85, 2026-12-07). The fetch sets it to
+    /// `never` for everything it starts: what git starts (here its ssh, as a credential helper would be) sees `never`.
+    #[test]
+    fn what_the_fetch_starts_is_told_never_to_ask() {
+        let (root, tip) = remote_and_clone("gcm-never");
+        let down = root.join("down");
+        git(
+            &down,
+            &["remote", "set-url", "origin", "ssh://127.0.0.1/r.git"],
+        );
+        let seen = root.join("gcm.txt");
+        let stub = root.join("ssh-env.sh");
+        std::fs::write(
+            &stub,
+            format!(
+                "#!/bin/sh\necho \"${{GCM_INTERACTIVE-unset}}\" > '{}'\nexit 1\n",
+                slash(&seen)
+            ),
+        )
+        .unwrap();
+        let _ = Command::new("chmod").arg("755").arg(&stub).status();
+        TEST_SSH.with(|ssh| *ssh.borrow_mut() = Some(slash(&stub)));
+        let reach = look(&down, Some(&CheckpointFetch::new()), &tip, 0);
+        TEST_SSH.with(|ssh| *ssh.borrow_mut() = None);
+        assert_eq!(reach, CheckpointReach::Missing(tip.clone()));
+        assert_eq!(
+            std::fs::read_to_string(&seen)
+                .expect("the ssh stub ran")
+                .trim(),
+            "never"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -180,6 +180,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The release workflow's desktop job has not run on a tag yet** (t-4247, 2026-12-08, agent-191). `desktop.yml` built all three on
   2026-12-08 (run 48023002459); `release.yml`'s `desktop` job and its renames are first proved at the 0.3.61 tag: check that the four
   `agora-desktop-*` files, their `.sha256` and `.sig` are attached and that `agora-manifest.json` does not list them as targets.
+- **`agora update` does not read the desktop app's version** (t-4247, 2026-12-08, agent-191). It names the installer whenever it finds
+  the app, worded "if it is older than X"; reading the app's version is agora-platform work per OS.
 - **Audit retention: routine rows are kept forever** (t-815 measurements, 2026-12-03, **decision**). On blackview's hub, 21.5 days
   held 288,754 audit rows (25 MB) against 126,275 events (17 MB); of the last day's 27,110 audit rows, 75 % were `TerminalInput`. Such
   a row holds no typed content (checked by agent-113 and agent-86: only `at_ms`, who, session handle, the action name, node, outcome,
@@ -429,11 +431,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `git::bounded` puts git into a kill-on-close job right after it starts (`agora_platform::child_tree`), so whatever git starts before
   that call returns stays outside the job and outlives a deadline. The full fix gives the job at creation (`PROC_THREAD_ATTRIBUTE_JOB_LIST`,
   or `CREATE_SUSPENDED`, assign, resume), which std's `Command` cannot do on stable today.
-- **The checkpoint fetch should set `GCM_INTERACTIVE=never`** (after the 0.3.58 tag; agora-ac, white/agent-85, 2026-12-07). The fetch
-  keeps the person's system and global credential helpers on purpose (stored credentials for a private https remote), and already
-  passes `credential.interactive=never` and `GIT_TERMINAL_PROMPT=0`. But Git Credential Manager's own `GCM_INTERACTIVE` beats the git
-  setting, so a person who set it to `always` could see a GCM window on a 401 during a background fetch (until the deadline). Add
-  `.env("GCM_INTERACTIVE", "never")` to the fetch command, with a test under the seam.
 - **`scripts/e2e-hub-restart.mjs` is still just over its 3 s limit on WHITE (t-3387).** After t-3387 a node on the hub's machine is
   back in a median of about 2 s (it was 20-25 s), but the worst round of 8 is 3.1-3.5 s (two Chrome runs, debug build). What is
   left is the redial cycle on Windows, where a refused connection is given up only at `LOOPBACK_ATTEMPT`: `localhost` 0.5 s, the
