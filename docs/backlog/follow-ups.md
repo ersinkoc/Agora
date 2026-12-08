@@ -180,11 +180,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - **The way out, if ever needed:** repack the `.deb` after `cargo tauri build` in desktop.yml and release.yml: `dpkg-deb -R`, then
     `Package: agora-desktop` with `Replaces:` and `Breaks: agora (<< the version)`, then `dpkg-deb -b`.
   - **Today:** left as is (agent-191), since the condition has not happened.
-- **`agora update` does not read the desktop app's version on Windows** (t-4247, 2026-12-08, agent-191). It names the installer
-  whenever it finds the app there, worded "if it is older than X". macOS reads the bundle's `CFBundleShortVersionString` (t-4396), Linux
-  a Tauri-named AppImage's name or the `.deb`'s dpkg record (agent-28); Windows' half of `agora_platform::desktop_app_version` is the
-  program's file version, in `windows.rs`. On Linux an AppImage under the release's own name (`agora-desktop-linux-x86_64.AppImage`)
-  still gives nothing: its version is only inside the image (its packed `.desktop` entry).
+- **`agora update` does not read the version of an AppImage under the release's own name** (t-4247, t-4396, 2026-12-08). macOS reads the
+  bundle's `CFBundleShortVersionString`, Windows the program's product version (agent-113), Linux a Tauri-named AppImage's name or the
+  `.deb`'s dpkg record (agent-28). An AppImage under the release's own name (`agora-desktop-linux-x86_64.AppImage`) still gives nothing:
+  its version is only inside the image (its packed `.desktop` entry), so the link there is worded "if it is older than X".
 - **Audit retention: routine rows are kept forever** (t-815 measurements, 2026-12-03, **decision**). On blackview's hub, 21.5 days
   held 288,754 audit rows (25 MB) against 126,275 events (17 MB); of the last day's 27,110 audit rows, 75 % were `TerminalInput`. Such
   a row holds no typed content (checked by agent-113 and agent-86: only `at_ms`, who, session handle, the action name, node, outcome,
