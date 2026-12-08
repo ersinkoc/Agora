@@ -29,7 +29,7 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   menu checks the chosen one and counts each project's agents, then Add a project); **Machine · Project · Agent · State** as tabs with
   an accent underline that never cut a word; then the list in flat 40 px rows (the one in front tinted, no framed cards), which scrolls
   only up and down; a hovered row's Rename and Close cover its end on the row's colour (t-3977, `docs/ux/shell-chrome.md`). Board: the shared
-  boards, each (and All projects) with how many tasks are not done and, after a blue dot, how many are being worked on (the words in
+  boards, then All projects last, each with how many tasks are not done and, after a blue dot, how many are being worked on (the words in
   its tooltip); a project is named as Home names it (its first open agent's name for it), also in its title, the crumb and All
   projects, though its folder may be named differently on each machine (t-3963). Team chat: all messages, then each agent. Changes:
   the projects with changes. Usage: a filter, All plans (how many, and how many at 80 % or more), each plan, then each project.
@@ -47,7 +47,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   says "Folded to give the panes room"; it opens again by itself once the window has room, unless the person closed it, and opens
   anyway when the person asks. The second area's drag then stops at the width that keeps the 480 px beside the sidebar as shown.
 - **Main area:** the place's view. Home is the fleet console with only the first request as a card and "N more in Needs you"; Needs you
-  shows the chosen request whole; Agents is the panes; Board is the chosen board's columns; Team chat, Changes and Office are today's
+  shows the chosen request whole; Agents is the panes; Board is a project's columns: the one chosen, else the one last opened there, else the first, named in
+  the crumb (t-4270), and All projects every board with the ones other people write; Team chat, Changes and Office are today's
   panels. Machines lists one machine per row (the hub's first, then a standby, then online before offline), its facts and gauges at
   the start and its open projects, agents and terminals at the end, with Manage opening its page. Usage's All plans is a table of each
   plan's windows as the tools last reported them (ADR-0091), the agents on it and where it is signed in, then tokens by project (since

@@ -2,7 +2,7 @@
 // subject: Home is the fleet console, Needs you / Board / Team chat / Changes the side panel's views, Agents the window's panes, Office
 // the map's 3D Office. Usage and Settings are agent-199's (places/usage, places/settings).
 import { SideHead } from './sideHead';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { getLanguage, t } from '../i18n';
 import { Details } from '../components/Inspector';
 import { AskTimes } from '../components/AskTimes';
@@ -193,19 +193,38 @@ export function agentsTrail({ state, nav, host }: PlaceProps): Crumb[] {
   return out;
 }
 
-// Board: the projects with a board, how many tasks each has and how many are being done.
+// Board: the projects with a board, how many tasks each has and how many are being done; then All projects, every board at once (t-4270).
 function BoardSecond({ state, nav }: PlaceProps) {
   const boards = namedBoards(state).filter((b) => !b.writer);
+  const shown = shownBoard(boards, nav.item);
   return <>
     <SideTitle labelKey="shell-place-board" />
     <div className="shell-list">
-      <ListRow current={!nav.item} onClick={() => nav.go('board')} leading={<Icon name="board" className="size-4 text-muted" />} label={t('shell-all-projects')}
-        meta={<BoardCounts tasks={boards.flatMap((b) => b.tasks)} />} />
-      {boards.map((b) => <ListRow key={b.projectId} current={nav.item === b.projectId} onClick={() => nav.go('board', b.projectId)} leading={<Icon name="folder" className="size-4 text-muted" />}
+      {boards.map((b) => <ListRow key={b.projectId} current={shown === b.projectId} onClick={() => nav.go('board', b.projectId)} leading={<Icon name="folder" className="size-4 text-muted" />}
         label={<b>{b.project}</b>} meta={<BoardCounts tasks={b.tasks} />} />)}
+      {boards.length > 0 && <ListRow current={nav.item === ALL_BOARDS} onClick={() => nav.go('board', ALL_BOARDS)} leading={<Icon name="board" className="size-4 text-muted" />}
+        label={t('shell-all-projects')} meta={<BoardCounts tasks={boards.flatMap((b) => b.tasks)} />} />}
       {boards.length === 0 && <SideCalm line={t('board-view-empty-title')} hint={t('board-view-empty-hint')} />}
     </div>
   </>;
+}
+/** Board's item for All projects: every board, the boards other people write included, as the side panel lists them. */
+export const ALL_BOARDS = '*';
+const BOARD_LAST = 'agora.shell.board.last';
+function lastBoard(): string | undefined {
+  try { return localStorage.getItem(BOARD_LAST) ?? undefined; } catch { return undefined; }
+}
+function keepBoard(id: string): void {
+  try { localStorage.setItem(BOARD_LAST, id); } catch { /* holds for this visit */ }
+}
+/** The project whose columns Board shows (t-4270, R3-9): the one chosen, else the one last opened there if it still has a board, else
+ *  the first; none for All projects or when no project has a board. */
+export function shownBoard(boards: readonly { projectId: string }[], item: string | undefined): string | undefined {
+  if (item === ALL_BOARDS) return undefined;
+  const ids = boards.map((b) => b.projectId);
+  if (item && ids.includes(item)) return item;
+  const last = lastBoard();
+  return last && ids.includes(last) ? last : ids[0];
 }
 /** A board's counts in its row (t-3845): the tasks not done, then those being worked on after the working dot; the words in the tooltip
  *  and for a screen reader. */
@@ -218,11 +237,19 @@ export function BoardCounts({ tasks }: { tasks: readonly { status: string }[] })
     {count > 0 && <span className="shell-board-counts__doing"><span aria-hidden className="shell-dot shell-dot--working" />{count}</span>}
   </span>;
 }
-// A chosen project shows its columns in the main area (a card's terminal opens in Agents); with none chosen, every project's board as the
-// side panel listed them.
+// Board opens on a project's columns (a card's terminal opens in Agents): the chosen one, else the last opened, else the first (t-4270);
+// All projects, or no board at all, shows every project's board as the side panel listed them.
 function BoardMain(p: PlaceProps) {
   const boards = namedBoards(p.state);
-  const board = p.nav.item ? boards.find((b) => b.projectId === p.nav.item && !b.writer) : undefined;
+  const own = boards.filter((b) => !b.writer);
+  const id = shownBoard(own, p.nav.item);
+  const { item, go } = p.nav;
+  useEffect(() => {
+    if (!id) return;
+    keepBoard(id);
+    if (item !== id) go('board', id);
+  }, [id, item, go]);
+  const board = id ? own.find((b) => b.projectId === id) : undefined;
   if (!board) return <DetailsMain {...p} state={{ ...p.state, boards }} tab="board" />;
   return <div className="shell-scroll">
     <h2 className="shell-main__title">{board.project}</h2>
@@ -259,7 +286,7 @@ export const PLACES: readonly Place[] = [
   { id: 'home', icon: 'home', labelKey: 'home-title', Second: HomeSecond, Main: HomeMain },
   { id: 'needs', icon: 'bell', labelKey: 'attention-title', count: needsCount, tone: 'needs', itemLabel: (s, id) => s.approvals.find((x) => x.id === id)?.agentName || undefined, Second: NeedsSecond, Main: NeedsMain },
   { id: 'agents', icon: 'agents', labelKey: 'shell-place-agents', count: running, trail: agentsTrail, leave: ({ host }) => host.project?.choose(''), Second: AgentsSecond, Main: AgentsMain },
-  { id: 'board', icon: 'board', labelKey: 'shell-place-board', count: doing, itemLabel: (s, id) => namedBoards(s).find((b) => b.projectId === id)?.project, Second: BoardSecond, Main: BoardMain },
+  { id: 'board', icon: 'board', labelKey: 'shell-place-board', count: doing, itemLabel: (s, id) => id === ALL_BOARDS ? t('shell-all-projects') : namedBoards(s).find((b) => b.projectId === id)?.project, Second: BoardSecond, Main: BoardMain },
   { id: 'chat', icon: 'chat', labelKey: 'ide-tab-messages', count: unread, itemLabel: (s, id) => s.fleet.find((a) => a.id === id)?.name, Second: ChatSecond, Main: (p) => <DetailsMain {...p} tab="messages" /> },
   { id: 'changes', icon: 'diff', labelKey: 'ide-tab-changes', count: (s) => s.changed.length, Second: ChangesSecond, Main: ChangesMain },
   usagePlace,
