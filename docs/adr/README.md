@@ -177,4 +177,4 @@ Date: YYYY-MM-DD
 | 0159 | A terminal a person types in may hold back the node's other terminals | Rejected |
 | 0160 | A confined agent starts without forking the node | Accepted |
 | 0161 | An agent says in one line what it is doing | Accepted |
-| 0162 | On macOS a login reaches its agent by descriptor, not in the environment | Proposed |
+| 0162 | On macOS a login reaches its agent by descriptor, not in the environment | Accepted |

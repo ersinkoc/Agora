@@ -1,11 +1,12 @@
 # 0162. On macOS a login reaches its agent by descriptor, not in the environment
-Status: Proposed
+Status: Accepted, option (b) (the maintainer, 2026-12-09: "madde 21 ADR-0162 için ben de b diyorum")
 Date: 2026-12-09
 
 Proposed 2026-12-09 by mac/agent-67 for card t-4649 (agent-204: "write it as an ADR with status Proposed … The maintainer decides"),
 after the macOS confinement audit's finding F1802
 ([the round's record](../reviews/2026-12-09-evidence-audit-macos-confinement.md)). It changes how a login reaches a confined agent,
-so it waits for the maintainer's decision. Nothing here may be built before then.
+so it waited for the maintainer's decision: option (b), accepted 2026-12-09. It is built after t-4668 has measured Linux and
+Windows, so the start change is designed once for every system.
 
 ## Context
 

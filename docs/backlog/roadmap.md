@@ -232,7 +232,7 @@ checkpoint and retention decision.
     night's leader grant, renewal after a takeover and the old holder's prompt drop, one fix:
     [its record](../reviews/2026-12-06-evidence-audit-t3657.md), t-3657; typing grants and the confirmation buffer, one fix:
     [the round's record](../reviews/2026-12-09-evidence-audit-typing-grants.md), t-4597; macOS confinement, one finding the profile
-    cannot close (a confined agent reads other processes' environment: T29's line, ADR-0162 Proposed):
+    cannot close (a confined agent reads other processes' environment: T29's line, ADR-0162 Accepted, option (b)):
     [the round's record](../reviews/2026-12-09-evidence-audit-macos-confinement.md), t-4649)
 
 ## M2. Finish what is half built (all ADRs Accepted)
