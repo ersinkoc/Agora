@@ -197,6 +197,24 @@ fn open_private_held(held: &std::fs::File, path: &Path, append: bool) -> io::Res
 
 /// See [`crate::check_own_file`]: the name is opened as itself (`FILE_FLAG_OPEN_REPARSE_POINT`) for its attributes and owner only, and
 /// checked through that handle.
+/// [`crate::show_error_message`] on Windows: `MessageBoxW` with no owner window, an error icon and OK, brought to the foreground.
+pub(crate) fn error_message(title: &str, text: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND,
+    };
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (title, text) = (wide(title), wide(text));
+    // SAFETY: both strings end in a NUL and live until the call returns; a null owner is allowed (the box has no parent window).
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+        ) != 0
+    }
+}
+
 pub(crate) fn check_own_file(path: &Path) -> io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{

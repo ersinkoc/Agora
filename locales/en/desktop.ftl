@@ -32,6 +32,11 @@ desktop-menu-minimize = Minimize
 desktop-menu-maximize = Zoom
 desktop-menu-bring-all-to-front = Bring All to Front
 
+# t-4394: the app could not start, in the system's message box; $app is the app's name. desktop-start-busy: its window was refused
+# because an instance just closed still held its data for longer than the app waited.
+desktop-start-busy = { $app } could not open its window: an { $app } window that was just closed still holds its data. Wait a few seconds, then open { $app } again.
+desktop-start-failed = { $app } could not start. Try opening it again.
+
 # The app's own notifications (ADR-0048 Amendment A): fixed words with at most an agent's name, checked by the app. The title is
 # notify-title (notify.ftl).
 desktop-notify-finished-named = { $name } finished.

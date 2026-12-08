@@ -7,6 +7,7 @@
 //! page may also drag and zoom its own window from its drag area, under the title bar drawn over it (ADR-0048 Amendment D, `titlebar.rs`).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod busy;
 mod drop;
 mod menu;
 mod nav;
@@ -179,6 +180,20 @@ fn menu_word(tag: &str, id: &str, app: &str) -> String {
     words(tag)
         .render(id, &args)
         .unwrap_or_else(|| id.to_string())
+}
+
+/// t-4394: the app could not start, most often because its window's web view was refused (`busy`). The person is told in the system's
+/// own message box where there is one, rather than by a panic no one sees; the error itself goes to standard error.
+fn cannot_start(app: &str, error: &str) -> ! {
+    eprintln!("{error}");
+    let id = if busy::in_use(error) {
+        "desktop-start-busy"
+    } else {
+        "desktop-start-failed"
+    };
+    let text = menu_word(&agora_i18n::catalog::locale_from_env(), id, app);
+    agora_platform::show_error_message(app, &text);
+    std::process::exit(1)
 }
 
 /// The arguments to start the app again with: these, with `--safe` added unless it is there.
@@ -1168,6 +1183,8 @@ fn forget(app: tauri::AppHandle, tunnels: State<'_, Tunnels>) -> Result<(), Stri
 }
 
 fn main() {
+    let context = tauri::generate_context!();
+    let name = context.package_info().name.clone();
     tauri::Builder::default()
         .manage(Tunnels::default())
         .manage(Notices::default())
@@ -1240,59 +1257,67 @@ fn main() {
             // t-832: the window goes only to the hub's page through the tunnel and to the shell's own screen; a link opened in a new
             // window goes to the person's browser when it is a web address, and no window is ever made (`nav`). Nothing here logs an
             // address.
-            let navigating = app.handle().clone();
-            let opening = app.handle().clone();
-            let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
-                .initialization_script(nav::NEW_WINDOW_LINKS);
-            if mac {
-                builder = builder
-                    .initialization_script(titlebar::init())
-                    .on_page_load(|window, payload| {
-                        if payload.event() == tauri::webview::PageLoadEvent::Finished {
-                            title_bar_values(&window);
+            // t-4394: right after a killed instance, WebView2 may still hold the app's data folder for a few seconds; the window is
+            // tried again meanwhile (`busy`), and the person is told if it never comes (`cannot_start`).
+            let window = match busy::retry(busy::TRIES, busy::STEP, std::thread::sleep, || {
+                let navigating = app.handle().clone();
+                let opening = app.handle().clone();
+                let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                    .initialization_script(nav::NEW_WINDOW_LINKS);
+                if mac {
+                    builder = builder
+                        .initialization_script(titlebar::init())
+                        .on_page_load(|window, payload| {
+                            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                                title_bar_values(&window);
+                            }
+                        });
+                } else if winframe::here() {
+                    // ADR-0048 Amendment E: the system's title bar stays until the page claims the frame, and comes back when a page loads
+                    // and does not claim it in time (`winframe`).
+                    builder = builder.on_page_load(|window, payload| {
+                        let claim = window.app_handle().state::<winframe::Claim>();
+                        match payload.event() {
+                            // A load that never finishes (it hangs, or its renderer is gone) gets it back too, after a longer wait.
+                            tauri::webview::PageLoadEvent::Started => {
+                                let load = claim.loading();
+                                frame_back_unless_claimed(window, load, winframe::LOAD_WAIT);
+                            }
+                            tauri::webview::PageLoadEvent::Finished => {
+                                let load = claim.load_now();
+                                frame_back_unless_claimed(window, load, winframe::CLAIM_WAIT);
+                            }
                         }
                     });
-            } else if winframe::here() {
-                // ADR-0048 Amendment E: the system's title bar stays until the page claims the frame, and comes back when a page loads
-                // and does not claim it in time (`winframe`).
-                builder = builder.on_page_load(|window, payload| {
-                    let claim = window.app_handle().state::<winframe::Claim>();
-                    match payload.event() {
-                        // A load that never finishes (it hangs, or its renderer is gone) gets it back too, after a longer wait.
-                        tauri::webview::PageLoadEvent::Started => {
-                            let load = claim.loading();
-                            frame_back_unless_claimed(window, load, winframe::LOAD_WAIT);
+                }
+                builder
+                    .on_navigation(move |url| place(&navigating, url) == nav::Nav::Allow)
+                    .on_new_window(move |url, _features| {
+                        if place(&opening, &url) == nav::Nav::Open {
+                            // The opener may take a few seconds to answer; the window never waits for it.
+                            std::thread::spawn(move || {
+                                let _ = agora_platform::open_url(url.as_str());
+                            });
                         }
-                        tauri::webview::PageLoadEvent::Finished => {
-                            let load = claim.load_now();
-                            frame_back_unless_claimed(window, load, winframe::CLAIM_WAIT);
+                        tauri::webview::NewWindowResponse::Deny
+                    })
+                    .on_document_title_changed({
+                        let last = Arc::new(AtomicU32::new(0));
+                        move |window, title| {
+                            let _ = window.set_title(&title);
+                            let now = waiting(&title);
+                            let before = last.swap(now, Ordering::Relaxed);
+                            if now > before && away(&window) {
+                                offer(window.app_handle(), notify::Event::Approvals(now));
+                            }
                         }
-                    }
-                });
-            }
-            let window = builder
-                .on_navigation(move |url| place(&navigating, url) == nav::Nav::Allow)
-                .on_new_window(move |url, _features| {
-                    if place(&opening, &url) == nav::Nav::Open {
-                        // The opener may take a few seconds to answer; the window never waits for it.
-                        std::thread::spawn(move || {
-                            let _ = agora_platform::open_url(url.as_str());
-                        });
-                    }
-                    tauri::webview::NewWindowResponse::Deny
-                })
-                .on_document_title_changed({
-                    let last = Arc::new(AtomicU32::new(0));
-                    move |window, title| {
-                        let _ = window.set_title(&title);
-                        let now = waiting(&title);
-                        let before = last.swap(now, Ordering::Relaxed);
-                        if now > before && away(&window) {
-                            offer(window.app_handle(), notify::Event::Approvals(now));
-                        }
-                    }
-                })
-                .build()?;
+                    })
+                    .build()
+            }) {
+                Ok(window) => window,
+                // Tauri runs this hook inside `run` and panics on its error, so the person is told from here.
+                Err(e) => cannot_start(&app.package_info().name, &e.to_string()),
+            };
             // The shell's own screen is the first page the window loads, so its address now is the app's origin where the window
             // reports it already; WebView2 reports `about:blank` here, and then `place` takes the origin from the first load.
             if let (Ok(url), Ok(mut origin)) = (window.url(), app.state::<AppOrigin>().0.lock()) {
@@ -1352,8 +1377,8 @@ fn main() {
             page_zoom,
             window_frame
         ])
-        .build(tauri::generate_context!())
-        .expect("the desktop shell could not start")
+        .build(context)
+        .unwrap_or_else(|e| cannot_start(&name, &e.to_string()))
         .run(|app, event| {
             if reopened(&event) {
                 show_window(app);

@@ -4539,6 +4539,21 @@ pub fn add_system_menu_item(
     }
 }
 
+/// A message the person must read before the app ends, in the system's own box (t-4394: the desktop app that could not open its
+/// window). Windows: a modal box with an error icon, brought forward, shown until it is closed. Other systems: nothing (the caller writes
+/// to standard error). Whether it was shown.
+pub fn show_error_message(title: &str, text: &str) -> bool {
+    #[cfg(windows)]
+    {
+        windows::error_message(title, text)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (title, text);
+        false
+    }
+}
+
 /// The words of an item [`add_system_menu_item`] added, after the language changed. Other systems: nothing.
 pub fn rename_system_menu_item(window: *mut std::ffi::c_void, command: usize, label: &str) {
     #[cfg(windows)]

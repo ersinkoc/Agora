@@ -31,6 +31,9 @@ desktop-menu-minimize = Küçült
 desktop-menu-maximize = Pencereyi büyüt
 desktop-menu-bring-all-to-front = Tümünü öne getir
 
+desktop-start-busy = { $app } penceresini açamadı: az önce kapatılan bir { $app } penceresi verilerini hâlâ tutuyor. Birkaç saniye bekleyip uygulamayı yeniden açın.
+desktop-start-failed = { $app } başlatılamadı. Uygulamayı yeniden açmayı deneyin.
+
 desktop-notify-finished-named = { $name } işini bitirdi.
 desktop-notify-needs-you-named = { $name } sizi bekliyor.
 desktop-notify-finished =
