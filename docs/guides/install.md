@@ -91,8 +91,21 @@ program, on the [releases page](https://github.com/ersinkoc/Agora/releases):
 | macOS | `agora-desktop-macos-arm64.dmg` | Open it and drag Agora to Applications |
 | Windows | `agora-desktop-windows-x64.setup.exe` | Run it; it installs for you only, no administrator rights |
 
-Each file has a `.sha256` and a release signature (`.sig`) beside it. Check them before you install, as `agora update` does for the
-program: `sha256sum -c agora-desktop-….sha256`, then, with the release key from
+**With the install script.** Add `--desktop` (Windows: `-Desktop`) and the script installs the app for this system beside the program,
+checked the same way before anything changes (its `.sha256`, its release signature, and on macOS and Windows that it is the release's
+version):
+```
+curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh -s -- --desktop
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1))) -Desktop
+```
+On Linux (x86_64) it puts the AppImage in `~/.local/bin`, runnable; the `.deb` needs root and stays your own step. On a Mac with Apple
+silicon it copies `Agora.app` from the disk image to `/Applications` when you may write there, else to `~/Applications`. On Windows it
+runs the setup silently for you only (`%LOCALAPPDATA%\Agora`, a desktop shortcut too). An app that is running is left as it is: the
+script says so, installs the program, and you run it again once the app is closed. A system with no installer in the release (Linux on
+Arm, a Mac with Intel) gets the program alone. As root the script refuses to install the app.
+
+**By hand.** Each file has a `.sha256` and a release signature (`.sig`) beside it. Check them before you install, as `agora update` does
+for the program: `sha256sum -c agora-desktop-….sha256`, then, with the release key from
 [docs/security/release-key.pub](../security/release-key.pub) in a file `allowed_signers` as `agora-release <key>`:
 `ssh-keygen -Y verify -f allowed_signers -I agora-release -n file -s FILE.sig < FILE`.
 

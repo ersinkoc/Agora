@@ -5,6 +5,7 @@
 #
 #   sh scripts/check-release-install.sh            # needs the network: it downloads the release
 #   sh scripts/check-release-install.sh --offline  # skips (the same: AGORA_OFFLINE=1)
+#   sh scripts/check-release-install.sh --desktop  # also install.sh --desktop (ci.yml's runners): on macOS it writes /Applications
 #
 # - install.sh runs from this checkout with a scratch HOME and AGORA_HOME, --dir, --no-modify-path and --no-service, never --unsigned:
 #   it must verify the checksum and the release signature itself. Then `<dir>/agora --version` must say the newest release's version,
@@ -14,14 +15,21 @@
 #   program) must match its `.sha256` and its `.sig` must verify against docs/security/release-key.pub (`ssh-keygen -Y verify`, the
 #   namespace `file`, as release.yml signs it).
 #
+# - With --desktop, install.sh installs the desktop app too (ADR-0048 Amendment G), and it must be there: on Linux the AppImage beside
+#   the program, runnable and byte for byte the release's; on macOS Agora.app (in /Applications when it may be written, else the
+#   scratch home's Applications) saying the release's version. Only ci.yml passes it, on throwaway runners: by hand on a Mac it would
+#   replace the real app.
+#
 # A download that fails is a failure, never a skip: only --offline skips. Prints one line per check and exits non-zero on a failure.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 offline="${AGORA_OFFLINE:-}"
+with_app=""
 for a in "$@"; do
     case "$a" in
         --offline) offline=1 ;;
+        --desktop) with_app=--desktop ;;
         *) echo "check-release-install: unknown option: $a" >&2; exit 2 ;;
     esac
 done
@@ -74,7 +82,7 @@ case "$os" in
         mkdir -p "$scratch/home" "$scratch/bin"
         # Nothing of the runner's home: only what the installer writes is in the scratch home.
         if ! env HOME="$scratch/home" AGORA_HOME="$scratch/home/.$bin" SHELL=/bin/sh AGORA_VERSION= AGORA_INSTALL_DIR= \
-            sh "$root/install.sh" --dir "$scratch/bin" --no-modify-path --no-service > "$scratch/install.log" 2>&1; then
+            sh "$root/install.sh" --dir "$scratch/bin" --no-modify-path --no-service $with_app > "$scratch/install.log" 2>&1; then
             cat "$scratch/install.log" >&2
             fail "install.sh failed"
         fi
@@ -85,7 +93,23 @@ case "$os" in
         [ "$said" = "Agora $version" ] || fail "the installed program says '$said', not 'Agora $version'"
         ok "install.sh installed $version into a scratch folder and '$bin --version' says '$said'"
         cmp -s "$scratch/home/.$bin/release-key" "$key" || fail "the pinned release key is not docs/security/release-key.pub"
-        left=$(cd "$scratch/home" && find . -type f | sort)
+        if [ -n "$with_app" ]; then
+            grep -q "^Desktop app: checksum and release signature verified" "$scratch/install.log" \
+                || fail "install.sh --desktop did not say it verified the desktop app's signature"
+            case "$os" in
+                Linux)
+                    [ -x "$scratch/bin/$bin-desktop-linux-x86_64.AppImage" ] || fail "install.sh --desktop put no runnable AppImage beside the program"
+                    ;;
+                Darwin)
+                    if [ -w /Applications ]; then apps=/Applications; else apps="$scratch/home/Applications"; fi
+                    app_said=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$apps/Agora.app/Contents/Info.plist" 2>&1) \
+                        || fail "install.sh --desktop put no Agora.app in $apps"
+                    [ "$app_said" = "$version" ] || fail "the Agora.app install.sh put in $apps says $app_said, not $version"
+                    ok "install.sh --desktop installed Agora.app $app_said in $apps"
+                    ;;
+            esac
+        fi
+        left=$(cd "$scratch/home" && find . -type f ! -path './Applications/*' | sort)
         [ "$left" = "./.$bin/release-key" ] || fail "install.sh left other files in the scratch home: $left"
         ok "the scratch home holds only the pinned release key (no PATH edits, no service)"
         ;;
@@ -114,5 +138,9 @@ for f in $desktop; do
     ssh-keygen -Y verify -f "$key" -I agora-release -n file -s "$scratch/$f.sig" < "$scratch/$f" > /dev/null 2>&1 \
         || fail "$f's signature does not verify against the release key"
     ok "$f: checksum and release signature verified ($(wc -c < "$scratch/$f" | tr -d ' ') bytes, not installed)"
+    if [ -n "$with_app" ] && [ -f "$scratch/bin/$f" ]; then
+        [ "$(sha256_of "$scratch/bin/$f")" = "$want" ] || fail "the $f install.sh --desktop put in place is not the release's"
+        ok "install.sh --desktop installed $f, runnable and byte for byte the release's"
+    fi
     rm -f "$scratch/$f"
 done

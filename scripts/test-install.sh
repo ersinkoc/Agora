@@ -1,7 +1,9 @@
 #!/bin/sh
 # Tests install.sh's checks against a release host played by a fake curl, with real ssh-keygen signatures under a test key (t-832
 # F2260): the program must be the version asked for (from 0.3.50 by the signed manifest, before by what the program says), and the
-# newest release older than the copy it replaces is installed only when its version was named.
+# newest release older than the copy it replaces is installed only when its version was named. With --desktop (ADR-0048 Amendment G) the
+# release's desktop app is checked like the program before anything changes, and installed beside it; without it nothing of the app is
+# fetched. macOS's path runs here too, with uname, hdiutil and ditto played by fakes (skipped on a real Mac: it would write /Applications).
 #
 #   sh scripts/test-install.sh
 #
@@ -49,6 +51,7 @@ while [ \$# -gt 0 ]; do
         *) url="\$1"; shift ;;
     esac
 done
+echo "\$url" >> "$T/urls"
 if [ "\$effective" = 1 ]; then echo "https://github.com/ersinkoc/Agora/releases/tag/v\$(cat "$T/latest")"; exit 0; fi
 tag=\$(basename "\$(dirname "\$url")")
 f="$T/host/\$tag/\$(basename "\$url")"
@@ -75,6 +78,32 @@ publish() {
     fi
 }
 
+# Publishes under tag v$1 the desktop app for this system: on Linux an AppImage that is the text "app $2", on macOS a "disk image" (a tar
+# file, opened by the fake hdiutil) holding Agora.app whose Info.plist says version $2; with its checksum and signature.
+publish_desktop() {
+    d="$T/host/v$1"
+    mkdir -p "$d"
+    case "$target" in
+        *-linux-gnu)
+            app=agora-desktop-linux-x86_64.AppImage
+            printf 'app %s\n' "$2" > "$d/$app"
+            ;;
+        aarch64-apple-darwin)
+            app=agora-desktop-macos-arm64.dmg
+            rm -rf "$T/dmg"
+            mkdir -p "$T/dmg/Agora.app/Contents/MacOS"
+            printf '#!/bin/sh\nsleep 30\n' > "$T/dmg/Agora.app/Contents/MacOS/Agora"
+            chmod 755 "$T/dmg/Agora.app/Contents/MacOS/Agora"
+            printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n\t<key>CFBundleName</key>\n\t<string>Agora</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>%s</string>\n</dict>\n</plist>\n' "$2" \
+                > "$T/dmg/Agora.app/Contents/Info.plist"
+            (cd "$T/dmg" && tar -cf "$d/$app" Agora.app)
+            ;;
+    esac
+    sha "$d/$app" > "$d/$app.sha256"
+    rm -f "$d/$app.sig"
+    ssh-keygen -q -Y sign -f "$T/keys/release" -n file "$d/$app" 2> /dev/null
+}
+
 failures=0
 # Runs the installer into a fresh home with an installed copy that says $1 (none when empty) and the arguments after it; prints the
 # exit code and leaves what was installed in $T/dir/agora.
@@ -92,6 +121,26 @@ install() {
     echo $?
 }
 installed() { "$T/dir/agora" --version 2> /dev/null || echo none; }
+# The desktop app installed: on Linux the AppImage's text when it may run, on macOS the version in ~/Applications/Agora.app's Info.plist.
+installed_app() {
+    if [ -x "$T/dir/agora-desktop-linux-x86_64.AppImage" ]; then
+        cat "$T/dir/agora-desktop-linux-x86_64.AppImage"
+    elif [ -f "$T/home/Applications/Agora.app/Contents/Info.plist" ]; then
+        tr -d '\n\t' < "$T/home/Applications/Agora.app/Contents/Info.plist" \
+            | sed -n 's|.*<key>CFBundleShortVersionString</key> *<string>\([^<]*\)</string>.*|app \1|p'
+    else
+        echo none
+    fi
+}
+expect_app() { # case, wanted exit, wanted program version line, wanted app ("app X" or none), actual exit
+    if [ "$(installed_app)" != "$4" ]; then
+        echo "FAIL $1: the desktop app installed is $(installed_app), wanted $4"
+        sed 's/^/     /' "$T/out"
+        failures=$((failures + 1))
+        return
+    fi
+    expect "$1" "$2" "$3" "$5"
+}
 expect() { # case, wanted exit (0 or non-zero), wanted installed version line, actual exit
     case_name="$1"
     want_ok="$2"
@@ -154,6 +203,91 @@ publish 0.3.51 0.3.40
 expect "--unsigned, a program that says another version is refused" refused none "$(install "" --version 0.3.51 --unsigned)"
 publish 0.3.51 0.3.51
 expect "--unsigned, a program that says its version installs" ok "Agora 0.3.51" "$(install "" --version 0.3.51 --unsigned)"
+
+# ADR-0048 Amendment G: --desktop. The release names no desktop version in its signed manifest, so on Linux the AppImage keeps the
+# release's own name, and nothing at all changes before the program and the app have both passed their checks.
+if [ "$target" = x86_64-unknown-linux-gnu ]; then
+    rm -f "$T/fake/ssh-keygen"
+    publish 0.3.61 0.3.61
+    publish_desktop 0.3.61 0.3.61
+    rm -f "$T/urls"
+    expect_app "without --desktop nothing of the app is installed" ok "Agora 0.3.61" none "$(install "" --version 0.3.61)"
+    if grep -q agora-desktop "$T/urls"; then
+        echo "FAIL without --desktop nothing of the app is fetched: $(grep agora-desktop "$T/urls" | head -1)"
+        failures=$((failures + 1))
+    else
+        echo "ok   without --desktop nothing of the app is fetched"
+    fi
+    expect_app "--desktop installs the AppImage, runnable, beside the program" ok "Agora 0.3.61" "app 0.3.61" "$(install "" --version 0.3.61 --desktop)"
+    expect_app "AGORA_DESKTOP=1 is --desktop" ok "Agora 0.3.61" "app 0.3.61" "$(export AGORA_DESKTOP=1; install "" --version 0.3.61)"
+    printf 'x' >> "$T/host/v0.3.61/agora-desktop-linux-x86_64.AppImage"
+    expect_app "an AppImage that does not match its checksum: nothing is installed, the program neither" refused none none \
+        "$(install "" --version 0.3.61 --desktop)"
+    publish_desktop 0.3.61 0.3.61
+    printf 'x' >> "$T/host/v0.3.61/agora-desktop-linux-x86_64.AppImage"
+    sha "$T/host/v0.3.61/agora-desktop-linux-x86_64.AppImage" > "$T/host/v0.3.61/agora-desktop-linux-x86_64.AppImage.sha256"
+    expect_app "an AppImage whose signature does not verify: nothing is installed, the program neither" refused none none \
+        "$(install "" --version 0.3.61 --desktop)"
+    publish 0.3.60 0.3.60
+    expect_app "--desktop with a release before 0.3.61 (no desktop installers) is refused before anything changes" refused none none \
+        "$(install "" --version 0.3.60 --desktop)"
+fi
+
+# macOS, played here: uname says arm64 macOS, hdiutil opens the "disk image" (a tar file) at its mount point, ditto copies.
+if [ "$(uname -s)" != Darwin ] && [ ! -e /Applications ]; then
+    rm -f "$T/fake/ssh-keygen"
+    real_uname=$(command -v uname)
+    cat > "$T/fake/uname" << UNAME
+#!/bin/sh
+case "\$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) exec "$real_uname" "\$@" ;; esac
+UNAME
+    cat > "$T/fake/hdiutil" << 'HDI'
+#!/bin/sh
+verb="$1"; shift
+case "$verb" in
+    attach)
+        mnt=""; img=""
+        while [ $# -gt 0 ]; do case "$1" in -mountpoint) mnt="$2"; shift 2 ;; -*) shift ;; *) img="$1"; shift ;; esac; done
+        mkdir -p "$mnt" && tar -xf "$img" -C "$mnt" ;;
+    detach)
+        for a in "$@"; do case "$a" in -*) ;; *) rm -rf "$a"; echo "$a" >> "$(dirname "$0")/../detached" ;; esac; done ;;
+esac
+HDI
+    # shellcheck disable=SC2016 # the fake's own arguments
+    printf '#!/bin/sh\ncp -R "$1" "$2"\n' > "$T/fake/ditto"
+    chmod 755 "$T/fake/uname" "$T/fake/hdiutil" "$T/fake/ditto"
+    target=aarch64-apple-darwin
+    name="agora-$target"
+    publish 0.3.61 0.3.61
+    publish_desktop 0.3.61 0.3.61
+    rm -f "$T/detached"
+    expect_app "macOS: --desktop puts Agora.app in ~/Applications (no /Applications to write)" ok "Agora 0.3.61" "app 0.3.61" \
+        "$(install "" --version 0.3.61 --desktop)"
+    if [ -s "$T/detached" ]; then echo "ok   macOS: the disk image is detached"; else
+        echo "FAIL macOS: the disk image was never detached"; failures=$((failures + 1)); fi
+    publish_desktop 0.3.61 0.3.40
+    expect_app "macOS: an app in the image that says another version: nothing is installed" refused none none \
+        "$(install "" --version 0.3.61 --desktop)"
+    # A running app is left as it is: the program still installs, the app is not replaced.
+    publish_desktop 0.3.61 0.3.61
+    rm -rf "${T:?}/home" "${T:?}/dir"
+    mkdir -p "$T/home/Applications/Agora.app/Contents/MacOS" "$T/dir"
+    cp "$T/dmg/Agora.app/Contents/MacOS/Agora" "$T/home/Applications/Agora.app/Contents/MacOS/Agora"
+    sed 's|<string>0.3.61</string>|<string>0.3.59</string>|' "$T/dmg/Agora.app/Contents/Info.plist" > "$T/home/Applications/Agora.app/Contents/Info.plist"
+    "$T/home/Applications/Agora.app/Contents/MacOS/Agora" &
+    running=$!
+    PATH="$T/fake:$PATH" HOME="$T/home" AGORA_HOME="$T/home/.agora" AGORA_INSTALL_DIR="$T/dir" \
+        sh "$T/install.sh" --no-modify-path --no-service --version 0.3.61 --desktop > "$T/out" 2>&1
+    code=$?
+    kill "$running" 2> /dev/null
+    if [ "$code" = 0 ] && [ "$(installed)" = "Agora 0.3.61" ] && [ "$(installed_app)" = "app 0.3.59" ] && grep -q "quit it" "$T/out"; then
+        echo "ok   macOS: a running app is not replaced; the program installs and the script says to quit the app and run again"
+    else
+        echo "FAIL macOS: a running app: exit $code, program $(installed), app $(installed_app)"
+        sed 's/^/     /' "$T/out"
+        failures=$((failures + 1))
+    fi
+fi
 
 if [ "$failures" -gt 0 ]; then
     echo "test-install: $failures failed"

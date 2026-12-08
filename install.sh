@@ -13,15 +13,21 @@
 #   later releases.
 # - On a machine already set up, offers to start Agora at login (`agora service install`); on a new one, `agora` asks that itself.
 #   Nothing running is stopped or restarted.
+# - With --desktop, also the release's desktop app for this system, checked the same way (its `.sha256` and `.sig`) before anything
+#   changes (ADR-0048 Amendment G): on Linux x86_64 the AppImage, runnable, beside the program; on macOS (Apple silicon) Agora.app from
+#   the disk image, whose version must be the release's, in /Applications when you may write there, else ~/Applications. A running app
+#   is not replaced. Other systems get the program alone.
 #
-# Options: --version X.Y.Z, --dir DIR, --no-modify-path, --service, --no-service, --unsigned (only when ssh-keygen is missing), --help.
-# The same through the environment: AGORA_VERSION, AGORA_INSTALL_DIR.
+# Options: --version X.Y.Z, --dir DIR, --no-modify-path, --service, --no-service, --desktop, --unsigned (only when ssh-keygen is
+# missing), --help. The same through the environment: AGORA_VERSION, AGORA_INSTALL_DIR, AGORA_DESKTOP=1.
 #
 # The whole script is one function called on its last line, so a download cut short runs nothing.
 
 # The product's name and where it is published: the one place they appear in this script.
 BIN=agora
 REPO=ersinkoc/Agora
+# The desktop app's name (its macOS bundle is $APP_NAME.app).
+APP_NAME=Agora
 # docs/security/release-key.pub (scripts/check-docs.sh keeps the two the same).
 RELEASE_KEY='agora-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAuO/WmQDYmsECh5NeOs8iIwdY56M9/CcV94HGYmfiAK'
 
@@ -33,6 +39,7 @@ install_main() {
     modify_path=1
     service=ask
     unsigned=0
+    case "${AGORA_DESKTOP:-}" in 1 | yes | true) desktop=1 ;; *) desktop=0 ;; esac
     # A version named on purpose (--version, AGORA_VERSION) may be older than the copy it replaces; the newest by itself may not.
     named=0
     [ -z "$version" ] || named=1
@@ -45,6 +52,7 @@ install_main() {
             --no-modify-path) modify_path=0; shift ;;
             --service) service=yes; shift ;;
             --no-service) service=no; shift ;;
+            --desktop) desktop=1; shift ;;
             --unsigned) unsigned=1; shift ;;
             -h|--help) usage; return 0 ;;
             *) die "unknown option: $1 (see --help)" ;;
@@ -54,6 +62,9 @@ install_main() {
 
     if [ "$(id -u)" = 0 ] && [ -z "$dir" ]; then
         die "run this as the user who will use $BIN, not as root ($BIN runs per user; to install for root anyway, pass --dir)"
+    fi
+    if [ "$(id -u)" = 0 ] && [ "$desktop" = 1 ]; then
+        die "the desktop app is installed for the user who runs it, never as root: run this as that user"
     fi
     [ -n "${HOME:-}" ] || die "HOME is not set"
 
@@ -70,8 +81,9 @@ install_main() {
     name="$BIN-$target"
     url="$base/download/v$version/$name"
     tmp=$(mktemp -d 2>/dev/null || mktemp -d -t "$BIN-install")
-    trap 'rm -rf "$tmp"' EXIT
-    trap 'rm -rf "$tmp"; exit 130' INT TERM
+    mounted=""
+    trap 'detach_image; rm -rf "$tmp"' EXIT
+    trap 'detach_image; rm -rf "$tmp"; exit 130' INT TERM
 
     say "Downloading $BIN $version for $target"
     fetch "$url" "$tmp/$name" || die "download failed: $url"
@@ -121,6 +133,53 @@ install_main() {
         [ "$said" = "$version" ] || die "the program says it is ${said:-no version}, not $version (nothing was installed)"
     fi
 
+    # ADR-0048 Amendment G: with --desktop, the release's desktop app for this system, checked as the program was, before anything
+    # changes. The signed manifest names the programs only, so the app's signature binds its bytes, not its version: on macOS the app
+    # in the image must also say it is the version; on Linux the AppImage keeps the release's name, which claims no version.
+    app=""
+    if [ "$desktop" = 1 ]; then
+        if older_than "$version" 0.3.61; then
+            die "$version has no desktop app installers (releases carry them from 0.3.61; nothing was installed)"
+        fi
+        case "$target" in
+            x86_64-unknown-linux-gnu) app="$BIN-desktop-linux-x86_64.AppImage" ;;
+            aarch64-apple-darwin) app="$BIN-desktop-macos-arm64.dmg" ;;
+            *) say "note: the release has no desktop app for $target; installing the program alone" ;;
+        esac
+    fi
+    if [ -n "$app" ]; then
+        app_url="$base/download/v$version/$app"
+        say "Downloading the desktop app ($app)"
+        fetch "$app_url" "$tmp/$app" || die "download failed: $app_url (nothing was installed)"
+        fetch "$app_url.sha256" "$tmp/$app.sha256" || die "download failed: $app_url.sha256 (nothing was installed)"
+        app_want=$(awk '{print tolower($1); exit}' "$tmp/$app.sha256")
+        if [ "${#app_want}" -ne 64 ] || [ "$app_want" != "$(sha256_of "$tmp/$app")" ]; then
+            die "the desktop app's checksum does not match: the download is damaged or not the release (nothing was installed)"
+        fi
+        if [ "$signed" = 1 ]; then
+            fetch "$app_url.sig" "$tmp/$app.sig" || die "download failed: $app_url.sig (nothing was installed)"
+            if ! ssh-keygen -Y verify -f "$tmp/allowed_signers" -I agora-release -n file -s "$tmp/$app.sig" \
+                < "$tmp/$app" > /dev/null 2>&1; then
+                die "the desktop app's release signature does not verify against the release key (nothing was installed)"
+            fi
+            say "Desktop app: checksum and release signature verified"
+        else
+            say "warning: desktop app: only the checksum was checked (--unsigned)"
+        fi
+        case "$app" in
+            *.dmg)
+                mkdir "$tmp/image"
+                hdiutil attach -nobrowse -readonly -noautoopen -quiet -mountpoint "$tmp/image" "$tmp/$app" > /dev/null \
+                    || die "could not open the desktop app's disk image (nothing was installed)"
+                mounted="$tmp/image"
+                app_said=$(plist_version "$tmp/image/$APP_NAME.app/Contents/Info.plist")
+                if [ "$app_said" != "$version" ]; then
+                    die "the desktop app in the image says it is ${app_said:-no version}, not $version (nothing was installed)"
+                fi
+                ;;
+        esac
+    fi
+
     # Where it goes: --dir; else over the copy already on PATH when it is this user's (a login service runs that path); else ~/.local/bin.
     previous=$(command -v "$BIN" 2>/dev/null || true)
     case "$previous" in /*) ;; *) previous= ;; esac
@@ -151,6 +210,7 @@ install_main() {
     if [ -n "$previous" ] && [ "$previous" != "$dir/$BIN" ]; then
         say "note: another $BIN is at $previous; whichever folder comes first in PATH wins"
     fi
+    [ -z "$app" ] || install_desktop_app
 
     path_note=""
     case ":$PATH:" in
@@ -211,8 +271,67 @@ Installs the newest $BIN release for this user, after checking its checksum and 
   --no-modify-path   do not add DIR to PATH in your shell's startup file
   --service          start $BIN at login on a machine already set up, without asking
   --no-service       do not ask about starting $BIN at login
+  --desktop          also install the release's desktop app for this system, checked the same way (AGORA_DESKTOP=1)
   --unsigned         without ssh-keygen, rely on the checksum alone
 EOF
+}
+
+# The desktop app, checked already, put in place (ADR-0048 Amendment G). A new copy goes in beside the old one, then a rename.
+install_desktop_app() {
+    case "$app" in
+        *.AppImage)
+            # A running AppImage keeps its own file until it is closed: the rename does not touch it.
+            cp "$tmp/$app" "$dir/.$app.new.$$"
+            chmod 755 "$dir/.$app.new.$$"
+            mv -f "$dir/.$app.new.$$" "$dir/$app"
+            say "Installed the desktop app $dir/$app (it needs WebKitGTK 4.1, libwebkit2gtk-4.1-0)"
+            case "$dir" in
+                "$HOME/.local/bin" | "$HOME/Applications") say "'$BIN desktop' opens it" ;;
+                *) say "note: '$BIN desktop' finds the app in ~/.local/bin or ~/Applications, not in $dir" ;;
+            esac
+            say "note: the .deb, which adds a menu entry, needs root and stays your own step (see the install guide)"
+            ;;
+        *.dmg)
+            if [ -w /Applications ]; then apps=/Applications; else apps="$HOME/Applications"; mkdir -p "$apps"; fi
+            bundle="$apps/$APP_NAME.app"
+            staged="$apps/.$APP_NAME.app.new.$$"
+            rm -rf "$staged"
+            ditto "$tmp/image/$APP_NAME.app" "$staged"
+            if app_running "$bundle"; then
+                rm -rf "$staged"
+                say "warning: the desktop app is running from $bundle, so it was left as it is: quit it, then run"
+                say "  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sh -s -- --version $version --desktop"
+                return 0
+            fi
+            if [ -e "$bundle" ]; then
+                mv "$bundle" "$apps/.$APP_NAME.app.old.$$"
+            fi
+            mv "$staged" "$bundle"
+            rm -rf "$apps/.$APP_NAME.app.old.$$"
+            say "Installed the desktop app $bundle ($version); '$BIN desktop' opens it"
+            ;;
+    esac
+}
+
+# Whether a program inside the app bundle `$1` runs. ps's list is read first: a grep given the path would find itself in it.
+app_running() {
+    procs=$(ps -A -o args= 2>/dev/null || true)
+    case "$procs" in *"$1/Contents/MacOS/"*) return 0 ;; esac
+    return 1
+}
+
+# The version (`CFBundleShortVersionString`) of the XML Info.plist `$1`, as the app is built with; nothing when it has none.
+plist_version() {
+    tr -d '\n\r\t' < "$1" 2>/dev/null \
+        | sed -n 's|.*<key>CFBundleShortVersionString</key> *<string>\([0-9][0-9A-Za-z.+-]*\)</string>.*|\1|p'
+}
+
+# Detaches the desktop app's disk image when one is open (on every exit, before the temporary folder goes).
+detach_image() {
+    if [ -n "${mounted:-}" ]; then
+        hdiutil detach -quiet "$mounted" > /dev/null 2>&1 || hdiutil detach -quiet -force "$mounted" > /dev/null 2>&1 || true
+        mounted=""
+    fi
 }
 
 say() { printf '%s\n' "$*"; }

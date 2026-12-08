@@ -168,8 +168,9 @@ jobs:
 
   # t-4509: the installers a person runs, against the newest published release: install.sh (Linux, macOS) and install.ps1 (Windows,
   # under PowerShell 7 and 5.1) into scratch folders, with no PATH change and no service, then `agora --version` must say that release;
-  # and this system's desktop installers checked by their `.sha256` and the release key's `.sig`, not installed. No toolchain: it takes
-  # minutes. Started with `-f offline=true`, it skips.
+  # and this system's desktop installers checked by their `.sha256` and the release key's `.sig`; with --desktop / -Desktop (ADR-0048
+  # Amendment G) the scripts install the desktop app too, into this throwaway runner's own places (macOS /Applications, Windows
+  # %LOCALAPPDATA%\Agora; Linux beside the program in scratch). No toolchain: it takes minutes. Started with `-f offline=true`, it skips.
   release-install:
     strategy:
       fail-fast: false
@@ -183,11 +184,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: install.sh into a scratch folder, and the desktop installers verified (Windows, in Git Bash, the desktop installer only)
         shell: bash
-        run: sh scripts/check-release-install.sh
+        run: sh scripts/check-release-install.sh --desktop
       - name: install.ps1 into scratch folders under PowerShell 7 and Windows PowerShell 5.1
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/check-release-install.ps1
+        run: ./scripts/check-release-install.ps1 -Desktop
 
   schema:
     runs-on: ubuntu-latest

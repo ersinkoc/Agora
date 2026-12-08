@@ -13,9 +13,12 @@
 #   so `agora update` can check later releases.
 # - On a machine already set up, offers to start Agora at login (`agora service install`); on a new one, `agora` asks that itself.
 #   Nothing running is stopped or restarted: a running agora.exe is renamed aside, and keeps running until it restarts.
+# - With -Desktop, also the release's desktop app, checked the same way (its `.sha256` and `.sig`, and that its setup says it is the
+#   version) before anything changes (ADR-0048 Amendment G): its setup runs silently for this user (%LOCALAPPDATA%\Agora), without
+#   administrator rights. A running app is left alone.
 #
-# Written for Windows PowerShell 5.1 and PowerShell 7. Parameters: -Version, -Dir, -NoModifyPath, -Service, -NoService, -Unsigned.
-# The same through the environment: AGORA_VERSION, AGORA_INSTALL_DIR.
+# Written for Windows PowerShell 5.1 and PowerShell 7. Parameters: -Version, -Dir, -NoModifyPath, -Service, -NoService, -Desktop,
+# -Unsigned. The same through the environment: AGORA_VERSION, AGORA_INSTALL_DIR, AGORA_DESKTOP=1.
 
 param(
     [string]$Version = $env:AGORA_VERSION,
@@ -23,12 +26,13 @@ param(
     [switch]$NoModifyPath,
     [switch]$Service,
     [switch]$NoService,
+    [switch]$Desktop = ($env:AGORA_DESKTOP -in @('1', 'yes', 'true')),
     [switch]$Unsigned
 )
 
 # The whole install is one function called on the last line, so a download cut short runs nothing.
 function Install-AgoraRelease {
-    param([string]$Version, [string]$Dir, [bool]$NoModifyPath, [bool]$Service, [bool]$NoService, [bool]$Unsigned)
+    param([string]$Version, [string]$Dir, [bool]$NoModifyPath, [bool]$Service, [bool]$NoService, [bool]$Desktop, [bool]$Unsigned)
 
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest's progress bar makes 5.1 downloads many times slower.
@@ -36,6 +40,8 @@ function Install-AgoraRelease {
     # The product's name and where it is published: the one place they appear in this script.
     $Bin = 'agora'
     $Repo = 'ersinkoc/Agora'
+    # The desktop app's name: the folder its setup installs into under %LOCALAPPDATA%.
+    $AppProduct = 'Agora'
     # docs/security/release-key.pub (scripts/check-docs.sh keeps the two the same).
     $ReleaseKey = 'agora-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAuO/WmQDYmsECh5NeOs8iIwdY56M9/CcV94HGYmfiAK'
 
@@ -181,6 +187,47 @@ function Install-AgoraRelease {
             }
         }
 
+        # ADR-0048 Amendment G: with -Desktop, the release's desktop app (its setup), checked as the program was, before anything changes.
+        # The signed manifest names the programs only, so the setup's signature binds its bytes, not its version: the setup must also say
+        # it is the version (its ProductVersion, inside those signed bytes).
+        $appSetup = ''
+        if ($Desktop) {
+            if (Test-Older $Version '0.3.61') {
+                Fail "$Version has no desktop app installers (releases carry them from 0.3.61; nothing was installed)"
+            }
+            $appFileName = "$Bin-desktop-windows-x64.setup.exe"
+            $appUrl = "$base/download/v$Version/$appFileName"
+            $appSetup = Join-Path $tmp $appFileName
+            Write-Host "Downloading the desktop app ($appFileName)"
+            foreach ($pair in @(@($appUrl, $appSetup), @("$appUrl.sha256", "$appSetup.sha256"))) {
+                try { Invoke-WebRequest -UseBasicParsing -Uri $pair[0] -OutFile $pair[1] }
+                catch { Fail "download failed: $($pair[0]) ($($_.Exception.Message)); nothing was installed" }
+            }
+            $appWant = ((Get-Content -Raw -LiteralPath "$appSetup.sha256").Trim() -split '\s+')[0].ToLowerInvariant()
+            $appGot = (Get-FileHash -Algorithm SHA256 -LiteralPath $appSetup).Hash.ToLowerInvariant()
+            if ($appWant.Length -ne 64 -or $appWant -ne $appGot) {
+                Fail "the desktop app's checksum does not match: the download is damaged or not the release (nothing was installed)"
+            }
+            if ($signed) {
+                try { Invoke-WebRequest -UseBasicParsing -Uri "$appUrl.sig" -OutFile "$appSetup.sig" }
+                catch { Fail "download failed: $appUrl.sig ($($_.Exception.Message)); nothing was installed" }
+                $p = Start-Process -FilePath $keygen.Source -NoNewWindow -Wait -PassThru `
+                    -ArgumentList @('-Y', 'verify', '-f', "`"$signers`"", '-I', 'agora-release', '-n', 'file', '-s', "`"$appSetup.sig`"") `
+                    -RedirectStandardInput $appSetup -RedirectStandardOutput (Join-Path $tmp 'aout.txt') -RedirectStandardError (Join-Path $tmp 'aerr.txt')
+                if ($p.ExitCode -ne 0) {
+                    Fail "the desktop app's release signature does not verify against the release key (nothing was installed)"
+                }
+                Write-Host "Desktop app: checksum and release signature verified"
+            }
+            else {
+                Write-Warning "desktop app: only the checksum was checked (-Unsigned)"
+            }
+            $appSaid = ([string](Get-Item -LiteralPath $appSetup).VersionInfo.ProductVersion).Trim()
+            if ($appSaid -ne $Version) {
+                Fail "the desktop app's setup says it is $(if ($appSaid) { $appSaid } else { 'no version' }), not $Version (nothing was installed)"
+            }
+        }
+
         # Where it goes: -Dir; else over the copy already on PATH when it is in this user's profile (a login task runs that path);
         # else %LOCALAPPDATA%\Programs\agora.
         $previous = (Get-Command "$Bin.exe" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
@@ -281,6 +328,31 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
             [IO.File]::WriteAllText($keyFile, "$ReleaseKey`n", (New-Object Text.UTF8Encoding($false)))
         }
 
+        if ($appSetup) {
+            # The setup installs for this user, into %LOCALAPPDATA%\Agora, without asking for administrator rights. Run silently it would
+            # close a running app itself, so a running one is left alone here. No /R: it does not start the app.
+            $appDir = Join-Path $env:LOCALAPPDATA $AppProduct
+            $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+                    $path = $null
+                    try { $path = $_.Path } catch {}
+                    ($path -and [string]::Equals((Split-Path -Parent $path), $appDir, [StringComparison]::OrdinalIgnoreCase)) -or
+                    $_.ProcessName -eq "$Bin-desktop"
+                })
+            if ($running.Count -gt 0) {
+                Write-Warning ("the desktop app is running ($($running[0].ProcessName)), so it was left as it is: quit it, then run`n" +
+                    "  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/$Repo/main/install.ps1))) -Version $Version -Desktop")
+            }
+            else {
+                $p = Start-Process -FilePath $appSetup -ArgumentList '/S' -Wait -PassThru
+                if ($p.ExitCode -ne 0) {
+                    Fail "the desktop app's setup stopped (exit $($p.ExitCode)); $Bin is installed, the desktop app is not"
+                }
+                $appExe = @("$AppProduct.exe", "$Bin-desktop.exe") | ForEach-Object { Join-Path $appDir $_ } |
+                    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+                Write-Host "Installed the desktop app $(if ($appExe) { $appExe } else { $appDir }) ($Version); '$Bin desktop' opens it"
+            }
+        }
+
         if (Test-Path -LiteralPath (Join-Path $home_ 'machine.toml')) {
             $doService = $Service
             if (-not $Service -and -not $NoService -and [Environment]::UserInteractive) {
@@ -310,4 +382,4 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
     }
 }
 
-Install-AgoraRelease -Version $Version -Dir $Dir -NoModifyPath:$NoModifyPath -Service:$Service -NoService:$NoService -Unsigned:$Unsigned
+Install-AgoraRelease -Version $Version -Dir $Dir -NoModifyPath:$NoModifyPath -Service:$Service -NoService:$NoService -Desktop:$Desktop -Unsigned:$Unsigned

@@ -4,14 +4,17 @@
 #
 #   pwsh -NoProfile -File scripts/check-release-install.ps1            # needs the network: it downloads the release
 #   pwsh -NoProfile -File scripts/check-release-install.ps1 -Offline   # skips (the same: AGORA_OFFLINE=1)
+#   pwsh -NoProfile -File scripts/check-release-install.ps1 -Desktop   # also install.ps1 -Desktop: writes %LOCALAPPDATA%\Agora
 #
 # install.ps1 runs from this checkout with a scratch HOME and AGORA_HOME, -Dir, -NoModifyPath and -NoService, never -Unsigned: it must
 # verify the checksum and the release signature itself. Then `<dir>\agora.exe --version` must say the newest release's version, found
 # here from where `releases/latest` redirects, apart from the installer; the scratch home must hold only the pinned release key, equal
 # to docs/security/release-key.pub; and the user PATH in the registry must be as it was. A download that fails is a failure, never a
-# skip: only -Offline skips. Prints one line per check and exits non-zero on a failure.
+# skip: only -Offline skips. With -Desktop, install.ps1 installs the desktop app too (ADR-0048 Amendment G), for this user into
+# %LOCALAPPDATA%\Agora, and its program must say the release's version; only ci.yml passes it, on a throwaway runner (by hand it would
+# replace the real app). Prints one line per check and exits non-zero on a failure.
 
-param([switch]$Offline)
+param([switch]$Offline, [switch]$Desktop)
 
 $ErrorActionPreference = 'Stop'
 if ($Offline -or ($env:AGORA_OFFLINE -and $env:AGORA_OFFLINE -ne '0')) {
@@ -66,7 +69,9 @@ foreach ($shell in $shells) {
         $env:AGORA_INSTALL_DIR = $null
         # The child's error output is its text here, not an error of this script.
         $ErrorActionPreference = 'Continue'
-        $out = & "$shell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $installer -Dir $dir -NoModifyPath -NoService 2>&1
+        $installArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $installer, '-Dir', $dir, '-NoModifyPath', '-NoService')
+        if ($Desktop) { $installArgs += '-Desktop' }
+        $out = & "$shell.exe" @installArgs 2>&1
         $code = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
         $lines = @($out | ForEach-Object { "$_" })
@@ -80,6 +85,17 @@ foreach ($shell in $shells) {
         $said = [string](& $exe --version 2>&1 | Select-Object -First 1)
         if ($said -ne "Agora $version") { Fail "the program install.ps1 put in place under $shell says '$said', not 'Agora $version'" }
         Ok "install.ps1 under $shell installed $version into a scratch folder and '$bin --version' says '$said'"
+        if ($Desktop) {
+            if (-not ($lines -contains 'Desktop app: checksum and release signature verified')) {
+                Fail "install.ps1 -Desktop under $shell did not say it verified the desktop app's signature"
+            }
+            $appExe = @('Agora.exe', "$bin-desktop.exe") | ForEach-Object { Join-Path $env:LOCALAPPDATA "Agora\$_" } |
+                Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+            if (-not $appExe) { Fail "install.ps1 -Desktop under $shell installed no desktop app in $env:LOCALAPPDATA\Agora" }
+            $appSaid = ([string](Get-Item -LiteralPath $appExe).VersionInfo.ProductVersion).Trim()
+            if ($appSaid -ne $version) { Fail "the desktop app install.ps1 -Desktop installed under $shell says $appSaid, not $version" }
+            Ok "install.ps1 -Desktop under $shell installed the desktop app $appExe $appSaid"
+        }
 
         $keyFile = Join-Path $env:AGORA_HOME 'release-key'
         if (-not (Test-Path -LiteralPath $keyFile) -or (Get-Content -Raw -LiteralPath $keyFile).Trim() -ne $releaseKey) {
