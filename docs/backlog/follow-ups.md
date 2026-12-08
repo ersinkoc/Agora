@@ -12,8 +12,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   lists only the columns an existing action reaches (give, take back, the review's Accept and Return). Reopening a done task, or a
   person moving a Backlog or Doing task to Review or Done without an agent, needs a new `BoardEdit` arm (a schema step) and a
   **decision**: ADR-0148 keeps moves to their meaning, only an agent claims and only a person accepts. Wait for the maintainer to ask.
-- **WrongStack's `--mcp-config` merges when given twice, from the release with `--skills-dir`** (upstream's notes, t-2398; not probed).
-  The combined file (`shared_in_config`, ADR-0122 Amendment C) could become `shared_flag` once a probe on a real version confirms it.
 - **The desktop app twice saved the hub `agora desktop` asked for with no Connect** (t-4246, white/agent-85 on WHITE, 2026-12-08; seen
   twice, unexplained). With a saved hub that did not answer, `hub.json` became the asked hub (localhost:17446) once during the 0.3.61
   check and once at 13:35:08, while a CDP script that had timed out waiting for the form touched nothing. Five watched runs since, with
@@ -89,12 +87,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   it.
 - **A confined start between a root update and the node's restart may fail** (agent-188, 2026-12-06, t-3343; unverified). Since
   ADR-0160 step 3 the start step is the node's own image (`/proc/self/exe`) and gets the AppArmor profile of ADR-0151 decision 4 by
-  its own `exec`, which CI's namespace job proves for the program the profile names. Once root has replaced that program and before
-  the node restarts, the image has no path the profile names, so the profile may not attach: the namespace's `setgroups`/`uid_map`
-  write is then refused and the confined start fails with that error (never a start without namespaces). Check it as root on a machine
-  with the profile (replace the program, start a confined agent); if so, the update's notice and `agora doctor` should ask for the
-  node's restart. agent-113's idea: when `readlink /proc/self/exe` ends in " (deleted)" and the probe said namespaces are given,
-  `agora doctor` (or the failed start's notice) can say to restart the node without waiting for that check.
+  its own `exec`. Once root has replaced that program and before the node restarts, the image has no path the profile names, so the
+  namespace's `setgroups`/`uid_map` write may be refused and the confined start fails (never a start without namespaces). Since t-4575
+  `agora doctor` asks for the node's restart then (`confined-namespaces-node-replaced`) and such a failed start answers
+  `agent.node_restart_needed`, both from `agora_platform::program_replaced`. Still owed: the real case, as root on a machine with the
+  profile (replace the program, start a confined agent), to show the start fails and says so; never on a machine's live install.
 - **A terminal agent's background jobs can outlive it** (agent-86, 2026-12-04, found while fixing F2453; **decision**). A held terminal
   (`HeldTerminal`, a PTY agent or a person's Shell) is ended by its process group only: `kill_and_reap` and `try_wait` have no session
   walk, unlike a pipe agent's (F2453). When a PTY session's leader ends, the kernel sends `SIGHUP` only to the terminal's foreground
