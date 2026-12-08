@@ -194,6 +194,14 @@ pub fn mark_done(dir: &std::path::Path, epoch: u64) {
     let _ = agora_platform::write_private(&dir.join(format!("{DONE_FILE}-{epoch}")), b"");
 }
 
+/// Whether two PEM texts hold the same certificate: the same characters once spaces and line ends are dropped (PEM's base64 ignores
+/// them). An empty text is never the same as anything.
+fn same_pem(a: &str, b: &str) -> bool {
+    let bare = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let (a, b) = (bare(a), bare(b));
+    !a.is_empty() && a == b
+}
+
 /// One pass of the notify (on the uplink's runtime, at most once per [`EVERY`] per address): while this node follows a takeover's
 /// epoch, has the CA before and is not done, each address due is tried once. The CA before is deleted [`KEEP_FOR`] after it was set
 /// aside (logged). `last` keeps when each address was last tried. Returns each address tried in this pass with how it ended (for a
@@ -220,7 +228,16 @@ pub async fn pass(
             _ => return tried,
         }
     };
-    if since.elapsed().is_ok_and(|e| e >= KEEP_FOR) {
+    // t-2260's leftover: a "CA before" that is this epoch's own CA was written over the real one by a second pin before that fix. It
+    // never verifies the old hub, so it goes now, as at the end of its 90 days, instead of failing every hour until then.
+    let own = same_pem(&before_ca, &record.ca_cert_pem);
+    if own {
+        crate::log_line!(
+            "hub record: the certificate authority kept from before epoch {} is that epoch's own, so the old hub cannot be told; no longer kept",
+            record.epoch
+        );
+    }
+    if own || since.elapsed().is_ok_and(|e| e >= KEEP_FOR) {
         let c = Arc::clone(certs);
         let epoch = record.epoch;
         let _ = tokio::task::spawn_blocking(move || c.drop_previous_ca(epoch)).await;
@@ -586,6 +603,50 @@ pub(crate) mod tests {
         assert_eq!(tried.len(), 1);
         pass(&link, &mut last).await;
         assert_eq!(last, tried);
+        assert!(!done(&dir, 2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-2260's leftover: before its fix a node that pinned a takeover's record twice wrote the new CA over the CA before. That "CA
+    /// before" is the epoch's own CA, which never verifies the old hub: it is dropped at once (logged), and nothing is dialled with it,
+    /// instead of failing every hour for 90 days.
+    #[tokio::test]
+    async fn a_ca_before_that_is_the_records_own_is_dropped_and_never_dialled() {
+        let dir = std::env::temp_dir().join(format!("agora-notify-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let new = test_ca("new");
+        let mut r = record(2);
+        r.ca_cert_pem = new.pem.clone();
+        agora_platform::write_private_durable(
+            &dir.join(crate::hub_record::FILE),
+            &r.encode_to_vec(),
+        )
+        .unwrap();
+        let (cert, key) = leaf(&new, false);
+        let overwritten = Arc::new(Before {
+            // The same certificate with other line ends and a trailing newline is still the record's own.
+            pem: format!("{}\r\n", new.pem.replace('\n', "\r\n")),
+            at: std::time::SystemTime::now(),
+            dropped: std::sync::Mutex::new(false),
+        });
+        let dead = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let link = link_for(
+            &dir,
+            &format!("wss://localhost:{dead}"),
+            Arc::clone(&overwritten),
+            &cert,
+            &key,
+        );
+        let mut last = std::collections::HashMap::new();
+        let tried = pass(&link, &mut last).await;
+        assert!(tried.is_empty(), "{tried:?}");
+        assert!(last.is_empty(), "nothing dialled");
+        assert!(*overwritten.dropped.lock().unwrap(), "dropped");
         assert!(!done(&dir, 2));
         let _ = std::fs::remove_dir_all(&dir);
     }

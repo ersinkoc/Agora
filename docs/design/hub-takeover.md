@@ -288,7 +288,8 @@ A machine that follows epoch E pins only the new CA, so its serving dial can nev
   refusal is what an old hub does once the machine renewed at the new hub.
 - **When the CA before goes.** `ca.pem.before-E` is deleted 90 days after it was set aside (logged), the same span the new hub takes
   the old certificates for, and `url.before-E` with it (removed first: the notify runs only while the CA before is kept, so a stop
-  between the two is finished at its next pass).
+  between the two is finished at its next pass). One that holds the epoch's own CA goes at once, logged: a node pinned the record twice
+  before t-2260 and wrote the new CA over it, so it could never verify the old hub (t-4229).
 
 The old hub learns in one of three ways:
 - **NB's notify.** The new hub's own machine follows E with `agora node follow` right after the takeover, then tells the old hub.

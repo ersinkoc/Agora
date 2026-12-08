@@ -439,11 +439,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `TOGETHER_AT_MOST` to 16, or dial the record's addresses together with the link URL when all of them are this machine's.
   The desktop tunnel's own copy of the dial (`crates/agora-desktop-tunnel/src/lib.rs` `dial`, kept so the desktop shell does not
   link `agora-protocol`) is unchanged: a loopback name one address after the other, IPv4 first, with no bound and no race.
-- **A CA before a takeover already overwritten is not repaired (t-2260).** Before the fix, a node that pinned the same takeover
-  record more than once (it pins at every offer, and `reconcile` may pin from a CA read before an offer) wrote the new CA over
-  `ca.pem.before-<epoch>`. The fix stops new overwrites; a link folder that already holds the new CA there keeps failing the
-  proof-only notify of the old hub until the file is deleted 90 days on. `offer` still compares against the CA the process started
-  with, so it pins again at every offer (now harmless): a follow-up can compare against the folder's current CA instead.
+- **A node pins a takeover's CA again at every offer (t-2260).** `offer` compares the record's CA against the CA the process started
+  with, so after a takeover it pins again at every offer until the node restarts (harmless since t-2260: a repeat keeps the CA before).
+  A follow-up can compare against the folder's current CA instead. (A CA before already overwritten by such a repeat before the fix is
+  dropped at the notify's next pass since t-4229.)
 - **CI HKCU read by the confined token: a test fixture fault, hosted proof pending (t-1110).** On Windows runs `47406773627` and
   `47507288547`, the confined CMD printed only `HKCU-SOFTWARE-READ`. The test's script was `reg.cmd`, and a bare `reg` in it, run in
   its own folder, found the script itself before `reg.exe` wherever `NoDefaultCurrentDirectoryInExePath` is unset (as on the hosted
