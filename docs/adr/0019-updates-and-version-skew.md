@@ -253,6 +253,12 @@ reads.
    a signature under `file`) red first.
 3. CI's release-install job (t-4509) checks the published desktop manifest against the installers.
 
+Built (2026-12-08, t-4541 step 1): `scripts/desktop-manifest.mjs` writes `agora-desktop-manifest.json` in the publish job's Manifest step
+from the installers it knows (systems `linux-x86_64`, `linux-x86_64-deb`, `macos-arm64`, `windows-x64`; an unknown `agora-desktop-*`
+file, or none, stops the release); the Sign step signs it under `agora-desktop-manifest` and leaves it out of the `file` loop;
+`scripts/check-release-manifest.sh` checks its exact bytes, the refusals, that the program's manifest still names only the programs, and
+that no signature under `file` or `agora-release-manifest` passes for it, nor its for them. The first release built from this ships it.
+
 **Threat model (rows to add when accepted).** A release host can no longer serve an older signed installer under a newer release, on any
 system, once that release ships the desktop manifest. Residual, as for the program: it can withhold a release; the release key stays
 the root of trust.

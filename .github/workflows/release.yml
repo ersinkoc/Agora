@@ -245,10 +245,15 @@ jobs:
       - name: Detection rules
         run: |
           scripts/build-rules-list.sh "$PUBLISHED_MS" "$(( PUBLISHED_MS + 180 * 24 * 60 * 60 * 1000 ))" dist/agora-detection-rules.json
+      # ADR-0019 Amendment B: agora-desktop-manifest.json names the desktop installers (each one's system, file, size and SHA-256) for the
+      # install scripts' --desktop, in a file of its own that no released `agora` reads (scripts/desktop-manifest.mjs; an installer it
+      # does not know, or none, stops the release here).
       - name: Manifest
         env:
           TAG: ${{ github.ref_name }}
-        run: node scripts/release-manifest.mjs dist "$TAG" "$PUBLISHED_MS"
+        run: |
+          node scripts/release-manifest.mjs dist "$TAG" "$PUBLISHED_MS"
+          node scripts/desktop-manifest.mjs dist "$TAG" "$PUBLISHED_MS"
       - name: Sign
         env:
           KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
@@ -262,12 +267,13 @@ jobs:
           fi
           umask 077; printf '%s\n' "$KEY" > key
           for f in dist/agora-*; do
-            case "$f" in *.sha256|*.sig|*/agora-manifest.json|*/agora-agent-list.json|*/agora-detection-rules.json) continue;; esac
+            case "$f" in *.sha256|*.sig|*/agora-manifest.json|*/agora-desktop-manifest.json|*/agora-agent-list.json|*/agora-detection-rules.json) continue;; esac
             ssh-keygen -Y sign -f key -n file "$f"
           done
           # The manifest and each list under its own namespace, so no signature passes for another's. The step runs under `bash -e`:
           # a signature that is not made fails the release, never publishing a manifest or a list without one.
           ssh-keygen -Y sign -f key -n agora-release-manifest dist/agora-manifest.json
+          ssh-keygen -Y sign -f key -n agora-desktop-manifest dist/agora-desktop-manifest.json
           ssh-keygen -Y sign -f key -n agora-agent-list dist/agora-agent-list.json
           ssh-keygen -Y sign -f key -n agora-detection-rules dist/agora-detection-rules.json
           rm -f key

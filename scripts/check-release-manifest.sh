@@ -2,7 +2,9 @@
 # ADR-0019 Amendment A (t-601): checks scripts/release-manifest.mjs and the manifest's signature namespace, as the release workflow uses
 # them, with a throw-away key (never the release key): the manifest names exactly the binaries with their size and SHA-256; a tag that
 # is not vX.Y.Z or vX.Y.Z-preview.N is refused; a manifest signed under `agora-release-manifest` verifies only under that namespace, and a
-# signature made for a file (namespace `file`) never passes for the manifest. Needs node and ssh-keygen.
+# signature made for a file (namespace `file`) never passes for the manifest. ADR-0019 Amendment B (t-4541): scripts/desktop-manifest.mjs
+# names exactly the desktop installers, refuses an installer it does not know and a release without any, and its manifest's namespace
+# `agora-desktop-manifest` is no other's. Needs node and ssh-keygen.
 set -eu
 root=$(git rev-parse --show-toplevel)
 work=$(mktemp -d "${TMPDIR:-/tmp}/release-manifest.XXXXXX")
@@ -35,4 +37,45 @@ if verify file "$m.sig"; then echo "check-release-manifest: a manifest signature
 cp "$m.sig" "$work/manifest.sig"; rm "$m.sig"
 ssh-keygen -q -Y sign -f "$work/key" -n file "$m"
 if verify agora-release-manifest "$m.sig"; then echo "check-release-manifest: a file signature passed as the manifest's"; exit 1; fi
+
+# ADR-0019 Amendment B: the desktop installers' manifest, beside the program's in the same folder (each script reads only its own files).
+for f in agora-desktop-linux-x86_64.AppImage agora-desktop-linux-amd64.deb agora-desktop-macos-arm64.dmg agora-desktop-windows-x64.setup.exe; do
+  printf '%s bytes' "$f" > "$dist/$f"
+  printf 'x  %s\n' "$f" > "$dist/$f.sha256"
+done
+node "$root/scripts/desktop-manifest.mjs" "$dist" v0.3.63 1700000000000 >/dev/null
+entry() { printf '{"system":"%s","file":"%s","size":%s,"sha256":"%s"}' "$1" "$2" "$(wc -c < "$dist/$2" | tr -d ' ')" "$(sha "$dist/$2")"; }
+want="{\"format\":1,\"version\":\"0.3.63\",\"channel\":\"stable\",\"published_ms\":1700000000000,\"installers\":[$(entry linux-x86_64 agora-desktop-linux-x86_64.AppImage),$(entry linux-x86_64-deb agora-desktop-linux-amd64.deb),$(entry macos-arm64 agora-desktop-macos-arm64.dmg),$(entry windows-x64 agora-desktop-windows-x64.setup.exe)]}"
+d="$dist/agora-desktop-manifest.json"
+got=$(cat "$d")
+[ "$got" = "$want" ] || { echo "check-release-manifest: unexpected desktop manifest:"; echo "$got"; echo "want:"; echo "$want"; exit 1; }
+# The program's manifest, made with the installers in the folder, still names the three programs only.
+node "$root/scripts/release-manifest.mjs" "$dist" v0.3.63 1 >/dev/null
+if grep -q desktop "$m" || [ "$(grep -o '"target":' "$m" | wc -l | tr -d ' ')" != 3 ]; then
+  echo "check-release-manifest: the program's manifest took a desktop installer"; exit 1
+fi
+node "$root/scripts/desktop-manifest.mjs" "$dist" v0.3.63-preview.1 1 >/dev/null
+grep -q '"version":"0.3.63-preview.1","channel":"preview"' "$d" || { echo "check-release-manifest: desktop preview tag"; exit 1; }
+if node "$root/scripts/desktop-manifest.mjs" "$dist" v0.3 1 >/dev/null 2>&1; then echo "check-release-manifest: desktop tag v0.3 was taken"; exit 1; fi
+printf 'new' > "$dist/agora-desktop-linux-arm64.AppImage"
+if node "$root/scripts/desktop-manifest.mjs" "$dist" v0.3.63 1 >/dev/null 2>&1; then
+  echo "check-release-manifest: an installer the script does not know was taken"; exit 1
+fi
+rm "$dist"/agora-desktop-*
+if node "$root/scripts/desktop-manifest.mjs" "$dist" v0.3.63 1 >/dev/null 2>&1; then
+  echo "check-release-manifest: a release without desktop installers got a desktop manifest"; exit 1
+fi
+# Its signature: namespace agora-desktop-manifest only; neither a file's nor the program manifest's passes for it, nor it for them.
+printf '%s\n' "$want" > "$d"
+dverify() { ssh-keygen -Y verify -f "$work/allowed" -I agora-release -n "$1" -s "$2" < "$d" >/dev/null 2>&1; }
+ssh-keygen -q -Y sign -f "$work/key" -n agora-desktop-manifest "$d"
+dverify agora-desktop-manifest "$d.sig" || { echo "check-release-manifest: the desktop manifest's signature does not verify"; exit 1; }
+for ns in file agora-release-manifest; do
+  if dverify "$ns" "$d.sig"; then echo "check-release-manifest: a desktop manifest signature passed under $ns"; exit 1; fi
+done
+for ns in file agora-release-manifest; do
+  rm -f "$d.sig"
+  ssh-keygen -q -Y sign -f "$work/key" -n "$ns" "$d"
+  if dverify agora-desktop-manifest "$d.sig"; then echo "check-release-manifest: a $ns signature passed as the desktop manifest's"; exit 1; fi
+done
 echo "check-release-manifest: ok"
