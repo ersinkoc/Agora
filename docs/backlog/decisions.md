@@ -80,6 +80,34 @@ Schema means an additive protocol step that the maintainer approves before it is
 17. **A schema comment that is stale** (t-2128 S8 plan, agora-ac): `BoardCall.from_run_id` says it is read for `task_take_next` only,
     but `task_claim`, `task_checkpoint` and `task_give` read it too. A comment-only change still needs the schema OK.
     Recommendation: yes, folded into the next schema step.
+18. **The macOS keychain asks again after every desktop app update** (agent-191, mac/agent-67, 2026-12-08). The item is not the saved
+    hub: the shell keeps the hub's address and pinned CA in `hub.json`, a file in its config folder. The item is WebKit's
+    "Agora WebCrypto Master Key", which protects the window's stored keys (the device key it signs approvals with, ADR-0028). macOS
+    lets only the build that stored it read it, and an ad hoc signature (`signingIdentity: "-"`, desktop.yml, release.yml) is new in
+    every build. So each update asks for the login password, and a start behind a locked screen waits on the prompt
+    ([the app's notes](../../apps/desktop/README.md)). Also open: after "Always Allow" the app still logged
+    `Cannot store WebCrypto master key, error -60008` (follow-ups, t-634), so even one build may ask again. ADR-0048 decision 4 keeps
+    keys out of the operating system's keychain, and OS code signing is the maintainer's separate decision (ADR-0048, ADR-0099).
+    Options:
+    - (a) **A stable self-signed identity, kept as CI secrets.** No fee. Gatekeeper still asks for `xattr -d com.apple.quarantine`,
+      and whoever holds the certificate's key can build an app that reads the item. Not measured: a self-signed certificate has no
+      Apple Team ID, and macOS may then tie the item to each build's own hash as it does for ad hoc ones. In that case (a) changes
+      nothing. Measuring it uses a person's login keychain, so it needs someone at the Mac: two builds signed with one identity, the
+      second started after "Always Allow" on the first.
+    - (b) **An Apple Developer ID.** Needs an Apple Developer Program membership in the maintainer's name, about 99 USD a year
+      (an organisation also needs a D-U-N-S number). The release job signs with the hardened runtime and notarises (`notarytool`,
+      an App Store Connect API key as CI secrets; Tauri takes them as environment variables), which adds minutes to the job. It is
+      the only option that removes both the prompt on update (the item is tied to the team, not to the build) and the
+      quarantine step. It is also what Secure Enclave keys would need later (ADR-0099 decision 4).
+    - (c) **The device key leaves WebKit's storage**: the shell holds it in an owner-only file, as the terminal client does, and
+      signs for the page. That is a native bridge for the hub's page (against ADR-0048 decisions 2 and 4), so it needs an ADR. The
+      shell would have to show the fields it signs and sign only messages it built from them (as ADR-0099 decision 4 wrote), and the
+      key would lose the keychain's protection from the person's other programs. Weeks of work for a prompt.
+    - (d) **Live with the prompt.** No cost. Each update asks once per Mac. It teaches people to type their login password into a
+      prompt after every update, and a start behind a locked screen stays stuck.
+
+    Recommendation: (b) when the maintainer takes on the yearly fee. Until then, (d), with the prompt explained in the install guide.
+    Try (a) only if the measurement above shows the item survives a rebuild. Not (c).
 
 ## Decided, waiting on the build
 
