@@ -373,8 +373,8 @@ pub struct DesktopApp {
     pub path: PathBuf,
 }
 
-/// The installed desktop app, if there is one. Windows: the per-user install (`%LOCALAPPDATA%\Agora`, `%LOCALAPPDATA%\Programs\Agora`),
-/// then one for every user (`%ProgramFiles%\Agora`). macOS: `Agora.app` in `/Applications`, then in `~/Applications`. Linux: the AppImage
+/// The installed desktop app, if there is one. Windows: the per-user install (`%LOCALAPPDATA%\Agora`), then one for every user
+/// (`%ProgramFiles%\Agora`), a program with a version resource only (the command-line program has none). macOS: `Agora.app` in `/Applications`, then in `~/Applications`. Linux: the AppImage
 /// in `~/.local/bin` or `~/Applications`, then the program of a `.desktop` entry named for the app. Nothing is installed or downloaded.
 pub fn find_desktop_app() -> Option<DesktopApp> {
     #[cfg(target_os = "linux")]

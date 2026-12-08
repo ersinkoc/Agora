@@ -4103,22 +4103,30 @@ fn registry_dword(subkey: &str, value: &str) -> Option<u32> {
     (rc == ERROR_SUCCESS && kind == REG_DWORD && len == 4).then_some(data)
 }
 
-/// ADR-0048 Amendment F: the desktop app's program, from its per-user install (`local` is `%LOCALAPPDATA%`: `Agora`, then
-/// `Programs\Agora`), then from one for every user (`program_files` is `%ProgramFiles%`: `Agora`). The installer names the program for the
-/// app (`Agora.exe`) or for its package (`agora-desktop.exe`).
+/// ADR-0048 Amendment F: the desktop app's program, from its per-user install (`local` is `%LOCALAPPDATA%`: `Agora`), then from one for
+/// every user (`program_files` is `%ProgramFiles%`: `Agora`). The installer names the program for the app (`Agora.exe`) or for its package
+/// (`agora-desktop.exe`). Not `%LOCALAPPDATA%\Programs\Agora`: that is where install.ps1 puts the command-line program, whose `agora.exe`
+/// is `Agora.exe` on a disk that ignores case. A program is the app only when it has a version resource, as the app's installer writes
+/// and the command-line program does not, so the command-line program is never started as the app.
 pub(crate) fn find_desktop_app(
     local: Option<PathBuf>,
     program_files: Option<PathBuf>,
 ) -> Option<PathBuf> {
     desktop_app_candidates(local, program_files)
         .into_iter()
-        .find(|p| p.is_file())
+        .find(|p| p.is_file() && has_version_resource(p))
+}
+
+/// Whether a program has a version resource (a `VS_FIXEDFILEINFO` with the structure's own signature), as the desktop app's installer
+/// writes one and the command-line program has none.
+fn has_version_resource(app: &Path) -> bool {
+    fixed_file_info(app).is_some_and(|info| info.dwSignature == 0xFEEF_04BD)
 }
 
 fn desktop_app_candidates(local: Option<PathBuf>, program_files: Option<PathBuf>) -> Vec<PathBuf> {
     let folders = local
         .iter()
-        .flat_map(|l| [l.join("Agora"), l.join("Programs").join("Agora")])
+        .map(|l| l.join("Agora"))
         .chain(program_files.iter().map(|p| p.join("Agora")))
         .filter(|d| d.is_absolute());
     folders
@@ -4141,8 +4149,6 @@ mod desktop_app_tests {
             vec![
                 local.join(r"Agora\Agora.exe"),
                 local.join(r"Agora\agora-desktop.exe"),
-                local.join(r"Programs\Agora\Agora.exe"),
-                local.join(r"Programs\Agora\agora-desktop.exe"),
                 all.join(r"Agora\Agora.exe"),
                 all.join(r"Agora\agora-desktop.exe"),
             ]
@@ -4157,12 +4163,42 @@ mod desktop_app_tests {
         let _ = std::fs::remove_dir_all(&local);
         assert_eq!(find_desktop_app(Some(local.clone()), None), None);
         std::fs::create_dir_all(local.join("Agora")).unwrap();
-        std::fs::write(local.join(r"Agora\agora-desktop.exe"), b"MZ").unwrap();
+        // A program with a version resource, as the app's installer writes (any system program has one).
+        let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap();
+        std::fs::copy(
+            system.join(r"System32\whoami.exe"),
+            local.join(r"Agora\agora-desktop.exe"),
+        )
+        .unwrap();
         assert_eq!(
             find_desktop_app(Some(local.clone()), None),
             Some(local.join(r"Agora\agora-desktop.exe"))
         );
         let _ = std::fs::remove_dir_all(&local);
+    }
+
+    /// The command-line program that install.ps1 puts in `%LOCALAPPDATA%\Programs\agora` is `Programs\Agora\Agora.exe` on a disk that
+    /// ignores case, and a program with no version resource (as that one has none) is never taken for the app, wherever it is.
+    #[test]
+    fn the_command_line_program_is_not_taken_for_the_app() {
+        let base = std::env::temp_dir().join(format!("agora-desktop-cli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (local, all) = (base.join("local"), base.join("all"));
+        let me = std::env::current_exe().unwrap();
+        assert!(
+            !super::has_version_resource(&me),
+            "this test program has no version resource"
+        );
+        std::fs::create_dir_all(local.join(r"Programs\agora")).unwrap();
+        std::fs::copy(&me, local.join(r"Programs\agora\agora.exe")).unwrap();
+        assert_eq!(find_desktop_app(Some(local.clone()), None), None);
+        std::fs::create_dir_all(all.join("Agora")).unwrap();
+        std::fs::copy(&me, all.join(r"Agora\Agora.exe")).unwrap();
+        assert_eq!(
+            find_desktop_app(Some(local.clone()), Some(all.clone())),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
 
@@ -4170,6 +4206,19 @@ mod desktop_app_tests {
 /// `VS_FIXEDFILEINFO` ([`crate::fixed_file_version`] says which ones count) is what Tauri writes from the release's `X.Y.Z`. Nothing on
 /// any doubt (no resource, a resource over 1 MiB, a short or misplaced block), and `agora update` then words its link as before.
 pub(crate) fn desktop_app_version(app: &Path) -> Option<String> {
+    let info = fixed_file_info(app)?;
+    crate::fixed_file_version(
+        info.dwSignature,
+        info.dwProductVersionMS,
+        info.dwProductVersionLS,
+    )
+}
+
+/// A program's `VS_FIXEDFILEINFO`, from its version resource; `None` when it has none, or on any doubt (a resource over 1 MiB, a short
+/// or misplaced block).
+fn fixed_file_info(
+    app: &Path,
+) -> Option<windows_sys::Win32::Storage::FileSystem::VS_FIXEDFILEINFO> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
@@ -4206,17 +4255,13 @@ pub(crate) fn desktop_app_version(app: &Path) -> Option<String> {
     // SAFETY: `wanted` bytes at `start` lie inside `block` (checked just above); read unaligned, as the block gives no alignment.
     let info: VS_FIXEDFILEINFO =
         unsafe { std::ptr::read_unaligned(block.as_ptr().add(start).cast()) };
-    crate::fixed_file_version(
-        info.dwSignature,
-        info.dwProductVersionMS,
-        info.dwProductVersionLS,
-    )
+    Some(info)
 }
 
 #[cfg(test)]
 mod desktop_app_version_tests {
     /// On a machine with the desktop app installed (WHITE, by hand): `AGORA_DESKTOP_EXE` names its program, else the NSIS
-    /// installer's place for this user; `AGORA_DESKTOP_VERSION` is the version it must read (`cargo test -p agora-platform
+    /// installer's place for this user; `AGORA_DESKTOP_VERSION` is the version it must read, else this crate's (`cargo test -p agora-platform
     /// desktop_app_version -- --ignored`).
     #[test]
     #[ignore = "needs the installed desktop app"]
@@ -4227,7 +4272,9 @@ mod desktop_app_version_tests {
                 std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
                     .join(r"Agora\agora-desktop.exe")
             });
-        let want = std::env::var("AGORA_DESKTOP_VERSION").unwrap_or_else(|_| "0.3.61".to_string());
+        // By default the version of this checkout, which a machine on the release it was built from has installed.
+        let want = std::env::var("AGORA_DESKTOP_VERSION")
+            .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string());
         assert_eq!(
             super::desktop_app_version(&exe).as_deref(),
             Some(want.as_str()),
