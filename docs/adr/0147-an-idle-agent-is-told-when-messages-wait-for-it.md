@@ -266,3 +266,26 @@ from `AgentUnreadChanged.keys` as exact decimal strings (never rounded through a
 `teamUnread` (`components/UnreadChip.tsx`) is the Team chat badge and the status bar's unread count: each key once over the running
 agents, plus each agent's count past its keys. The per-agent chip and Team chat's per-agent counts are unchanged
 (`net/unreadKeys.test.ts`).
+
+## Amendment C (Proposed 2026-12-08): no notice is typed into an agent a person works in
+
+Status: **Proposed** by agent-191, 2026-12-08, after the maintainer reported: "ekranımda açık terminal veya chat ekranına … inbox a bak
+mesajı gelince post yazıp enterlamak dışında çözüm gerek; tam iş yapacağım yeni chat ekranı açmışım, şak bir inbox kontrol mesajı ve
+enter oluyor boş ekranda". As immediate relief `mesh.tell_idle = false` is set in the node policy of the maintainer's machines
+(blackview 2026-12-08; the others as their agents restart their nodes). Waits for the maintainer's decision.
+
+**Why.** Point 2 types the notice into any idle agent with unread messages. An agent a person has just started for their own work is
+idle and unread (a `#project` post counts), so the notice and its Enter land in the person's fresh session, often before their first
+prompt. The guarded Enter (point 3) protects against typing over the person's text, not against using their session at all.
+
+**Proposed decision (option a, recommended).**
+1. `mesh.tell_idle` defaults to `false`. The window's unread count (Amendment A) is the signal for agents people work in: the person
+   sees it on the agent's row and pane and decides.
+2. With `mesh.tell_idle = true` (or a list of kinds), the node still never types into an agent **a person started** (a window's
+   AgentStart, the terminal client, `agora agent start`): only into agents another agent started (`agent_start` helpers, whose parent
+   is an agent) and agents running a dispatched task, where no person sits at the prompt.
+3. Never before an agent's first finished turn, whoever started it.
+4. Agents that must stay reachable keep looping on `inbox_wait`, which a person's prompt ends (unchanged).
+No schema change: the node already knows each agent's parent and dispatched task.
+
+**Other options.** (b) Off entirely, the code removed with its tests and spec section. (c) Keep it on, with points 2 and 3 only.
