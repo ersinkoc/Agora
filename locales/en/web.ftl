@@ -1218,6 +1218,7 @@ ide-hide-panel = Hide this panel
 ide-show-agents = Show the agent list
 ide-show-details = Show details
 shell-sidebar-folded-for-room = Folded to give the panes room
+shell-sidebar-nothing-else = Nothing else waits.
 ide-layout-single = One terminal at a time
 ide-layout-grid = Terminals side by side
 ide-details = Details
@@ -4252,6 +4253,23 @@ shell-project-line =
 shell-machine-offline = offline
 shell-all-projects = All projects
 shell-board-counts = { $total } not done, { $count } being worked on
+shell-board-project = Project
+shell-board-team-line = Leader { $agent } · { $count ->
+    [one] 1 role
+   *[other] { $count } roles
+}
+shell-board-team-roles = { $count ->
+    [one] 1 role
+   *[other] { $count } roles
+}
+shell-board-team-none = No roles yet
+shell-board-workspaces-line = { $count ->
+    [one] 1 copy
+   *[other] { $count } copies
+} on { $machines ->
+    [one] 1 machine
+   *[other] { $machines } machines
+}
 shell-crumb = Where you are
 shell-top-more = More
 shell-calm-needs-hint = Questions and approvals from your agents appear here.
