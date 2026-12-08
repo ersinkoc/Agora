@@ -266,6 +266,13 @@ anything changes. Releases before 0.3.63 keep the checks they had. `scripts/test
 the tag, a missing manifest, one of another version, one changed after signing and one signed under `file` or `agora-release-manifest`
 (red first); `scripts/check-release-install.{sh,ps1}` expect the line that says the manifest was verified from 0.3.63.
 
+Built (2026-12-08, t-4541 step 3): `scripts/check-release-install.sh`, which CI's release-install job runs on Linux, macOS and Windows
+(Git Bash), checks the published desktop manifest from 0.3.63: its signature under `agora-desktop-manifest` against
+`docs/security/release-key.pub`, its `version`, and each installer of that system exactly (system, file, size and SHA-256). Its first
+real run is the first by-hand run after 0.3.63 is published; until then it was proven against a fake release host (a good manifest, one of
+another version, one signed under `file`, a signed installer it does not name, none). With `--desktop` / `-Desktop` the check also
+fails, saying to quit the app, when the install script left a running app as it is, so it never passes on a copy it did not install.
+
 **Threat model (rows to add when accepted).** A release host can no longer serve an older signed installer under a newer release, on any
 system, once that release ships the desktop manifest. Residual, as for the program: it can withhold a release; the release key stays
 the root of trust.

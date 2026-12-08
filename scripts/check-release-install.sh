@@ -13,12 +13,14 @@
 #   equal to docs/security/release-key.pub.
 # - Each desktop installer this system has (Linux: the AppImage and the .deb; macOS: the DMG of this architecture; Windows: the setup
 #   program) must match its `.sha256` and its `.sig` must verify against docs/security/release-key.pub (`ssh-keygen -Y verify`, the
-#   namespace `file`, as release.yml signs it).
+#   namespace `file`, as release.yml signs it). From 0.3.63 the release's `agora-desktop-manifest.json` must verify under its own
+#   namespace `agora-desktop-manifest`, name the release's version, and name each of those installers exactly (system, file, size and
+#   SHA-256), as the install scripts check it (ADR-0019 Amendment B, step 3).
 #
 # - With --desktop, install.sh installs the desktop app too (ADR-0048 Amendment G), and it must be there: on Linux the AppImage beside
 #   the program, runnable and byte for byte the release's; on macOS Agora.app (in /Applications when it may be written, else the
 #   scratch home's Applications) saying the release's version. Only ci.yml passes it, on throwaway runners: by hand on a Mac it would
-#   replace the real app.
+#   replace the real app. A running app is left as it is by install.sh, so then the check fails and says to quit it.
 #
 # A download that fails is a failure, never a skip: only --offline skips. Prints one line per check and exits non-zero on a failure.
 set -eu
@@ -73,6 +75,8 @@ ok "the newest release is $version"
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
+# Whether this release is 0.3.63 or newer: from it each release publishes a signed desktop manifest (ADR-0019 Amendment B).
+from_0363() { awk -v v="$version" 'BEGIN { split(v, x, "."); exit !(x[1] > 0 || x[2] > 3 || (x[2] == 3 && x[3] + 0 >= 63)) }'; }
 os=$(uname -s)
 arch=$(uname -m)
 
@@ -96,10 +100,12 @@ case "$os" in
         if [ -n "$with_app" ]; then
             # From 0.3.63 the release's signed desktop manifest is checked too (ADR-0019 Amendment B), and the line says so.
             app_line="Desktop app: checksum and release signature verified"
-            if awk -v v="$version" 'BEGIN { split(v, x, "."); exit !(x[1] > 0 || x[2] > 3 || (x[2] == 3 && x[3] + 0 >= 63)) }'; then
-                app_line="Desktop app: checksum, release signature and desktop manifest verified"
-            fi
+            if from_0363; then app_line="Desktop app: checksum, release signature and desktop manifest verified"; fi
             grep -qx "$app_line" "$scratch/install.log" || fail "install.sh --desktop did not say '$app_line'"
+            # A running app is left as it is, so the copy in place is not this run's: nothing was checked (by hand on a Mac).
+            if grep -q "the desktop app is running" "$scratch/install.log"; then
+                fail "the desktop app is running, so install.sh left it as it is and nothing of it was checked: quit it, then run the check again"
+            fi
             case "$os" in
                 Linux)
                     [ -x "$scratch/bin/$bin-desktop-linux-x86_64.AppImage" ] || fail "install.sh --desktop put no runnable AppImage beside the program"
@@ -131,6 +137,20 @@ esac
 if [ -z "$desktop" ]; then
     echo "skip  no desktop installer is published for $os on $arch"
 fi
+# ADR-0019 Amendment B (step 3): from 0.3.63 the release's signed desktop manifest names each installer, checked here as the install
+# scripts check it: its signature under its own namespace, its version, and each installer's exact entry below.
+with_manifest=""
+if [ -n "$desktop" ] && from_0363; then
+    murl="$base/download/v$version/$bin-desktop-manifest.json"
+    fetch "$murl" "$scratch/desktop-manifest.json" || fail "download failed: $murl"
+    fetch "$murl.sig" "$scratch/desktop-manifest.json.sig" || fail "download failed: $murl.sig"
+    ssh-keygen -Y verify -f "$key" -I agora-release -n agora-desktop-manifest -s "$scratch/desktop-manifest.json.sig" \
+        < "$scratch/desktop-manifest.json" > /dev/null 2>&1 \
+        || fail "the desktop manifest's signature does not verify against the release key (namespace agora-desktop-manifest)"
+    grep -qF "\"version\":\"$version\"" "$scratch/desktop-manifest.json" || fail "the signed desktop manifest does not name $version"
+    ok "the desktop manifest of $version: release signature verified (namespace agora-desktop-manifest)"
+    with_manifest=1
+fi
 for f in $desktop; do
     url="$base/download/v$version/$f"
     fetch "$url" "$scratch/$f" || fail "download failed: $url"
@@ -142,6 +162,18 @@ for f in $desktop; do
     ssh-keygen -Y verify -f "$key" -I agora-release -n file -s "$scratch/$f.sig" < "$scratch/$f" > /dev/null 2>&1 \
         || fail "$f's signature does not verify against the release key"
     ok "$f: checksum and release signature verified ($(wc -c < "$scratch/$f" | tr -d ' ') bytes, not installed)"
+    if [ -n "$with_manifest" ]; then
+        case "$f" in
+            *.AppImage) system=linux-x86_64 ;;
+            *.deb) system=linux-x86_64-deb ;;
+            *.dmg) system=macos-arm64 ;;
+            *.exe) system=windows-x64 ;;
+            *) fail "$f has no system in the desktop manifest" ;;
+        esac
+        grep -qF "{\"system\":\"$system\",\"file\":\"$f\",\"size\":$(wc -c < "$scratch/$f" | tr -d ' '),\"sha256\":\"$got\"}" \
+            "$scratch/desktop-manifest.json" || fail "$f is not the installer the signed desktop manifest of $version names"
+        ok "$f: the signed desktop manifest names it ($system)"
+    fi
     if [ -n "$with_app" ] && [ -f "$scratch/bin/$f" ]; then
         [ "$(sha256_of "$scratch/bin/$f")" = "$want" ] || fail "the $f install.sh --desktop put in place is not the release's"
         ok "install.sh --desktop installed $f, runnable and byte for byte the release's"

@@ -92,6 +92,10 @@ foreach ($shell in $shells) {
                 $appLine = 'Desktop app: checksum, release signature and desktop manifest verified'
             }
             if (-not ($lines -contains $appLine)) { Fail "install.ps1 -Desktop under $shell did not say '$appLine'" }
+            # A running app is left as it is, so the copy in place is not this run's: nothing of it was checked (by hand on a desktop).
+            if (@($lines | Where-Object { $_ -like '*the desktop app is running*' }).Count -gt 0) {
+                Fail "the desktop app is running, so install.ps1 under $shell left it as it is and nothing of it was checked: quit it, then run the check again"
+            }
             $appExe = @('Agora.exe', "$bin-desktop.exe") | ForEach-Object { Join-Path $env:LOCALAPPDATA "Agora\$_" } |
                 Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
             if (-not $appExe) { Fail "install.ps1 -Desktop under $shell installed no desktop app in $env:LOCALAPPDATA\Agora" }
