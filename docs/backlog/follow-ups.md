@@ -13,13 +13,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   again by hand), so it needs that action first. (2) The tool panes (`components/ToolPanes.tsx`: the terminal, Changes and Files
   views of an agent) still draw their own header row under the strip, with A−/A+ and the terminal settings in the terminal's: move
   them into the pane's ⋯ as the agent's own row did (slice C).
-- **A kept lease was not renewed across the 0.3.57 → 0.3.58 node restart** (agent-191's item for t-3895, agent-22, 2026-12-07). On
-  gmktec the hub's log has no renewal for agent-25's leases granted 08:45:19 UTC (ttl 2400 s, due 09:05:19) before their release at
-  09:12:50. A renewal re-sends `lease_acquire` with the paths, so the one-time renumbering (ADR-0124 Amendment B) does not explain it;
-  the cause is unknown. Across 0.3.58 → 0.3.59 (`systemctl --user restart agora-node.service agora-standby.service`) the renewal
-  worked: `l-3957`, taken 3 s before the restart, was renewed at half its TTL and released by id. Repeat the probe at each
-  version-changing restart (a lease taken just before it: a new `LeaseGranted` for its paths at half the TTL, then release by id;
-  `scripts/e2e-lease-restart.mjs` checks one build); close this after two clean ones.
 - **A person cannot reopen a done task, or move one to Review or Done themselves** (t-3918, 2026-12-07). The card's **Move to**
   lists only the columns an existing action reaches (give, take back, the review's Accept and Return). Reopening a done task, or a
   person moving a Backlog or Doing task to Review or Done without an agent, needs a new `BoardEdit` arm (a schema step) and a
