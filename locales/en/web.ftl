@@ -1390,6 +1390,10 @@ setting-model = Model
 setting-effort = Effort
 option-ask = Ask before acting
 start-how-it-acts = How it acts
+# t-4533: a column of the wide start window before a folder is chosen, and the how-it-acts column when the agent offers no settings
+# or options ($kind: the agent's name).
+start-choose-folder-first = Choose a folder first.
+start-nothing-to-set = { $kind } has nothing to set here.
 start-confirm-skip-body = With "{ $name }" chosen, the agent runs commands and changes files without asking you first, for as long as it runs.
 start-confirm-skip-yes = Start without asking
 start-does-not-ask-note = This agent will act without asking you.

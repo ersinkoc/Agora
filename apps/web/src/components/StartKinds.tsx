@@ -58,10 +58,11 @@ export function KindCards({ kinds, value, onChange, disabled, label }: {
     return (
       <button key={k.kind} ref={(el) => { refs.current[i] = el; }} type="button" role="radio" aria-checked={on} tabIndex={i === stop ? 0 : -1}
         aria-label={shown} aria-describedby={`${id}-${i}`} disabled={disabled} data-kind={k.kind} data-selected={on ? '' : undefined}
-        className={`kit-card kit-card--dense flex min-w-0 items-center gap-2.5 disabled:opacity-50 ${k.installed ? '' : 'border-dashed'}`}
+        className={`kit-card kit-card--dense flex min-w-0 items-center gap-2.5 py-2 disabled:opacity-50 ${k.installed ? '' : 'border-dashed'}`}
         onClick={() => onChange(k.kind)}>
         <AgentAvatar accent={NO_COLOUR} kind={shown || visible(k.kind)} icon={kindIcon(k.kind)} />
-        <span className="grid min-w-0 gap-0.5">
+        {/* t-4533: the name and its tags share a line when they fit, so the start window's agent column stays short. */}
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className={`truncate font-medium ${k.installed ? 'text-ink' : 'text-muted'}`}>{shown}</span>
           <span id={`${id}-${i}`} className="flex flex-wrap gap-1"><Tag>{t(how)}</Tag>{isRegistryKind(k.kind) && <Tag>{t('agents-untested')}</Tag>}{!k.installed && <span className="sr-only">{t('start-not-installed')}</span>}</span>
         </span>

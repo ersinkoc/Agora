@@ -72,6 +72,10 @@ function AskApproval({ ask }: { ask: () => Promise<boolean> }) {
 
 // A section title: sentence case at the strong size (visual-language.md §2), not the uppercase micro-heading of a bare h2.
 const H = 'm-0 text-strong font-semibold normal-case tracking-normal text-ink';
+// t-4533: the columns from 56rem (about 900 px) up; below, one column as before. Each column scrolls by itself, so a long folder or
+// conversation list never pushes "How it acts" out of view.
+const COLUMNS = 'grid gap-5 min-[56rem]:min-h-0 min-[56rem]:flex-1 min-[56rem]:grid-cols-3 min-[56rem]:grid-rows-[minmax(0,1fr)] min-[56rem]:gap-6';
+const COLUMN = 'grid content-start gap-5 min-[56rem]:min-h-0 min-[56rem]:overflow-y-auto min-[56rem]:pe-1';
 // The machine's system beside its name (the same outlines as My machines); a system this build has no outline for gets the plain machine.
 const OS_ICON: Record<string, IconName> = { linux: 'osLinux', macos: 'osMac', windows: 'osWindows' };
 
@@ -384,20 +388,30 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   const first = startable ? firstMessageFor(startable.kind, startable.level, online.find((m) => m.id === node)?.capabilities) : undefined;
   const noFirstMessage = !!ready && !!ready.instruction && !!startable && !first;
   const title = ready ? t('ready-start-title', { name: readyName(ready) }) : t('start-title');
+  // t-4533: the confirmation opens in its column; in a short or narrow window it is scrolled into view, both answers whole.
+  const confirmRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (pendingOption) confirmRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [pendingOption?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // t-4533: an empty column on a wide window says what it waits for (a narrow window shows nothing, as before).
+  const wait = (heading: string) => <div className="hidden gap-2 min-[56rem]:grid"><h2 className={H}>{t(heading)}</h2>
+    <p data-start-wait="" className="m-0 text-caption text-muted">{t('start-choose-folder-first')}</p></div>;
 
   return <Dialog.Root open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
       <Dialog.Content aria-describedby={undefined} aria-label={title} data-start-ready={ready ? ready.id : undefined}
-        className="fixed left-1/2 top-[8dvh] z-50 flex max-h-[84dvh] w-[min(36rem,calc(100vw-1.5rem))] -translate-x-1/2 flex-col overflow-hidden rounded-l border border-line bg-surface-raised shadow-pop">
+        className="fixed left-1/2 top-[8dvh] z-50 flex max-h-[84dvh] w-[min(36rem,calc(100vw-1.5rem))] -translate-x-1/2 min-[56rem]:top-[5dvh] min-[56rem]:h-[min(90dvh,48rem)] min-[56rem]:max-h-[90dvh] min-[56rem]:w-[min(76rem,calc(100vw-3rem))] flex-col overflow-hidden rounded-l border border-line bg-surface-raised shadow-pop">
         <div className="flex items-center gap-2.5 px-5 pb-1 pt-4">
           <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="terminal" /></span>
           <Dialog.Title className="m-0 flex-1 text-title font-semibold tracking-normal text-ink normal-case">{title}</Dialog.Title>
           <Dialog.Close className="ide-iconbtn" aria-label={t('start-cancel')} disabled={busy}><Icon name="close" /></Dialog.Close>
         </div>
-        {!online.length ? <div className="px-5 py-4"><p className="m-0">{t('start-no-machines')}</p></div> : <div className="grid min-h-0 gap-5 overflow-y-auto px-5 py-4">
+        {!online.length ? <div className="px-5 py-4"><p className="m-0">{t('start-no-machines')}</p></div> : <div className="flex min-h-0 flex-col gap-5 overflow-y-auto px-5 py-4 min-[56rem]:flex-1">
           {ready && <p data-start-ready-intro="" className="m-0 text-body text-muted">{t(ready.role ? 'team-start-intro' : 'ready-start-intro', { name: readyName(ready) })}</p>}
           {forTask && <p data-start-for-task="" dir="auto" className="m-0 break-words rounded-m border border-line-accent bg-tint-accent px-3 py-2.5 text-body text-ink">{t('start-for-task', { title: visible(forTask.title), project: visible(forTask.project) })}</p>}
+          {/* t-4533: on a wide window three columns side by side, so nothing is scrolled out of view: where, which agent, how it acts.
+              Each column scrolls by itself when its lists are long; a narrow window shows them one under the other, in the same order. */}
+          <div data-start-columns="" className={COLUMNS}>
+          <div data-start-column="where" className={COLUMN}>
           <div className="grid gap-2">
             <h2 className={H}>{t('start-machine')}</h2>
             {/* Many machines shrink their segments (each shows its whole name as its tooltip) rather than scroll. */}
@@ -415,9 +429,10 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
           </div>}
           <div className="grid gap-2">
             <h2 className={H}>{t('ide-folder-chosen')}</h2>
-            {info ? <div className="kit-card kit-card--dense flex items-start gap-3">
+            {info ? <div className="kit-card kit-card--dense flex flex-wrap items-start gap-3">
               <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="folder" /></span>
-              <div className="min-w-0 flex-1">
+              {/* t-4533: in a narrow column "Change folder" goes under the path rather than squeezing it. */}
+              <div className="min-w-0 flex-1 basis-48">
                 <p className="m-0 break-all font-mono text-body text-ink">{visible(info.path)}</p>
                 <p className="m-0 mt-0.5 text-caption text-muted">{info.branch ? <><Icon name="branch" className="me-1 inline size-3" />{visible(info.branch)} · </> : null}{t(separate ? 'start-in-worktree' : 'start-in-directory')}</p>
                 {info.portable && <p className="m-0 mt-0.5 break-all text-caption text-muted">{t('start-project-id', { id: visible(info.projectId) })}</p>}
@@ -447,7 +462,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
               </div>}
               {known.length > 0 && !browse && <div className="grid gap-1">
                 <span className="text-caption text-muted">{t('ide-folder-known')}</span>
-                <ul className="m-0 grid max-h-44 list-none gap-0.5 overflow-y-auto p-0">
+                <ul className="m-0 grid max-h-44 list-none gap-0.5 overflow-y-auto p-0 min-[56rem]:max-h-80">
                   {known.map(p => <li key={p.path}><button type="button" className="kit-row py-1.5" disabled={busy} aria-current={p.path === path ? 'true' : undefined} onClick={() => { changePath(p.path); void choose(p.path); }}>
                     <Icon name="folder" className="size-4 text-muted" /><span className="min-w-0 flex-1"><span className="block truncate">{visible(p.label)}</span><span className="block truncate font-mono text-caption text-muted">{visible(p.path)}</span></span>
                   </button></li>)}
@@ -458,7 +473,15 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
           </div>
 
           {otherProject && forTask && <p role="alert" className="m-0 text-body text-danger">{t('start-for-task-other-project', { project: visible(forTask.project) })}</p>}
-          {info && <>
+          {info && !missing && (info.gitRoot || info.previousProjectId) && <div className="grid gap-2">
+              <h2 className={H}>{t('ide-options')}</h2>
+              {info.gitRoot && <label className="flex items-center gap-2 text-body"><input type="checkbox" checked={separate && !resuming} disabled={busy || resuming} onChange={e => setSeparate(e.target.checked)} />{t('start-separate-worktree')}</label>}
+              {info.gitRoot && resuming && <p className="m-0 text-caption text-muted" data-start-session-folder="">{t('start-session-own-folder')}</p>}
+              {info.previousProjectId && <label className="flex items-center gap-2 text-body"><input type="checkbox" checked={acceptIdentityChange} disabled={busy} onChange={e => setAcceptIdentityChange(e.target.checked)} />{t('start-identity-change')}</label>}
+            </div>}
+          </div>
+          <div data-start-column="agent" className={`${COLUMN} min-[56rem]:flex min-[56rem]:flex-col ${info ? '' : 'max-[56rem]:hidden'}`}>
+          {!info ? wait('ide-agent-pick') : <>
             <div className="grid gap-2">
               <h2 className={H}>{t('ide-agent-pick')}</h2>
               {kinds === 'loading' ? <p className="muted m-0">{t('start-loading')}</p> : kinds === 'failed' ? <p role="alert" className="m-0 text-danger">{t('start-kinds-failed')}</p> : kinds.length === 0 ? <p className="muted m-0">{t('start-no-kinds')}</p> :
@@ -471,16 +494,14 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
                   older machine that does not name it. */}
               {missing && <p role="note" data-start-missing="" className="m-0 rounded-m bg-surface-2 px-3 py-2 text-caption text-muted">{t(...missing)}</p>}
             </div>
-            {!missing && (info.gitRoot || info.previousProjectId) && <div className="grid gap-2">
-              <h2 className={H}>{t('ide-options')}</h2>
-              {info.gitRoot && <label className="flex items-center gap-2 text-body"><input type="checkbox" checked={separate && !resuming} disabled={busy || resuming} onChange={e => setSeparate(e.target.checked)} />{t('start-separate-worktree')}</label>}
-              {info.gitRoot && resuming && <p className="m-0 text-caption text-muted" data-start-session-folder="">{t('start-session-own-folder')}</p>}
-              {info.previousProjectId && <label className="flex items-center gap-2 text-body"><input type="checkbox" checked={acceptIdentityChange} disabled={busy} onChange={e => setAcceptIdentityChange(e.target.checked)} />{t('start-identity-change')}</label>}
-            </div>}
-            {takes.length > 0 && <LaunchSettings settings={takes} chosen={chosen} onChange={setChosen} disabled={busy} />}
-            {startable && kindTakesAccounts && loadAccounts && <AccountPick rows={accounts} value={account} onChange={setAccount} onRefresh={loadAccountRows} disabled={busy} />}
             {startable && kindTakesSessions && loadSessions && <SessionPick rows={sessions} value={session} onChange={pickSession} onRefresh={loadSessionRows} now={listedAt}
-              onOpen={onOpenAgent ? (agentId) => onOpenAgent(node, agentId) : undefined} disabled={busy} />}
+              onOpen={onOpenAgent ? (agentId) => onOpenAgent(node, agentId) : undefined} disabled={busy} fill />}
+          </>}
+          </div>
+          <div data-start-column="how" className={`${COLUMN} ${info || sending.length > 0 ? '' : 'max-[56rem]:hidden'}`}>
+          {!info ? wait('start-how-it-acts') : <>
+            {startable && kindTakesAccounts && loadAccounts && <AccountPick rows={accounts} value={account} onChange={setAccount} onRefresh={loadAccountRows} disabled={busy} />}
+            {takes.length > 0 && <LaunchSettings settings={takes} chosen={chosen} onChange={setChosen} disabled={busy} />}
             {offered.length > 0 && <div className="grid gap-2">
               <h2 className={H}>{t('start-how-it-acts')}</h2>
               {/* ADR-0059: "Ask before acting" is the default; picking an option that skips permissions only opens the confirmation below,
@@ -489,7 +510,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
                 onChange={(id) => setLaunch((s) => pickPermission(s, id))}
                 items={[{ value: ASK, label: t('option-ask') }, ...skips.map((o) => ({ value: o.id, label: labelOf(o, t), icon: <Icon name="bolt" className="size-3.5" /> }))]} /></div>}
               {/* A container, so the callout puts its answers under the text in a narrow window (its own container query). */}
-              {pendingOption && <div role="alertdialog" aria-label={t('session-confirm-title')} className="@container">
+              {pendingOption && <div ref={confirmRef} role="alertdialog" aria-label={t('session-confirm-title')} className="@container">
                 <Callout tone="danger" icon="bolt" title={t('session-confirm-title')}
                   actions={<>
                     <Button variant="danger" size="sm" onClick={() => setLaunch(confirmSkip)}>{t('start-confirm-skip-yes')}</Button>
@@ -501,8 +522,11 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
               {risky && !pendingOption && <p data-start-risk="" className="m-0 flex items-center gap-1.5 text-caption font-medium text-danger"><Icon name="bolt" className="size-3.5" />{t('start-does-not-ask-note')}</p>}
               {plain.map((o) => <label key={o.id} className="flex items-center gap-2 text-body"><input type="checkbox" checked={launch.harmless.includes(o.id)} disabled={busy} onChange={e => { const on = e.target.checked; setLaunch((s) => toggleHarmless(s, o.id, on)); }} />{labelOf(o, t)}</label>)}
             </div>}
+            {startable && !missing && takes.length === 0 && offered.length === 0 && !(kindTakesAccounts && loadAccounts) && <p data-start-nothing="" className="m-0 hidden text-caption text-muted min-[56rem]:block">{t('start-nothing-to-set', { kind: kindName(kind) })}</p>}
           </>}
           {sending.length > 0 && !error && <p role="status" className="m-0 text-caption text-muted">{t('start-settings-summary', { kind: kindName(kind), settings: sending.map(([id, value]) => `${settingName(takes.find((x) => x.id === id) as LaunchSettingChoice, t)}: ${value}`).join(', ') })}</p>}
+          </div>
+          </div>
           {error && <p role="alert" className="m-0 text-danger">{error === 'approval-not-trusted' && trust ? (binary
             // A member gets the file name only (#598): no folder to name, so the sentence asks for the folder where that file is.
             ? isBareName(binary)
@@ -511,7 +535,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
             : t('trust-hint', { machine: machineLabel })) : t(...refusalWords(error, chosenKind?.program))}</p>}
           {error === 'approval-not-trusted' && trust && binary && shortBinary(binary, machineOs) !== binary && (wholePath
             ? <code className="break-all font-mono text-caption text-muted">{binary}</code>
-            : <button type="button" className="justify-self-start text-caption text-muted underline" onClick={() => setWholePath(true)}>{t('trust-show-path')}</button>)}
+            : <button type="button" className="self-start text-caption text-muted underline" onClick={() => setWholePath(true)}>{t('trust-show-path')}</button>)}
           {error === 'approval-not-trusted' && askApproval?.can(node) && <AskApproval ask={askApproval.ask} />}
           {error === 'approval-not-trusted' && trust && <TrustCommand command={trustCommand(binary, machineOs)} />}
         </div>}

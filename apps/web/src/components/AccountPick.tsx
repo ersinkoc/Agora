@@ -26,8 +26,9 @@ export function AccountPick({ rows, value, onChange, onRefresh, disabled }: {
   const using = value === NONE ? undefined : value ? rows.find((r) => r.id === value) : chosen;
   return <div className="grid gap-1.5" data-start-account="">
     {heading}
-    <div className="flex min-w-0 items-center gap-2">
-      <select className="min-w-0 flex-1" value={value} disabled={disabled} aria-label={t('start-account')} onChange={(e) => onChange(e.target.value)}>
+    {/* t-4533: in a narrow column "Look again" goes under the list rather than cutting its words. */}
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <select className="min-w-0 flex-1 basis-48" value={value} disabled={disabled} aria-label={t('start-account')} onChange={(e) => onChange(e.target.value)}>
         <option value="">{chosen ? t('start-account-machine', { label: chosen.label }) : t('start-account-own')}</option>
         {rows.map((r) => <option key={r.id} value={r.id}>{t('start-account-item', { label: r.label, state: t(statusKey(r.status)) })}</option>)}
         {chosen && <option value={NONE}>{t('start-account-own')}</option>}

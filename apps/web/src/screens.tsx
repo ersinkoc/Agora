@@ -21,6 +21,8 @@ import { FinishedMark } from './components/FinishedMark';
 import { finishedMarks } from './net/finished';
 import { FleetEmpty } from './components/FleetConsole';
 import { ApprovalCard } from './components/ApprovalCard';
+import type { AccountRow } from './net/accounts';
+import type { SessionRow } from './net/sessions';
 import { StartAgent, type KindChoice } from './components/StartAgent';
 import { AttentionStrip } from './components/AttentionStrip';
 import { when } from './net/time';
@@ -120,7 +122,8 @@ const demoRich: ChatSource = {
 // ADR-0069: and one whose program the machine cannot find, named in the explanation.
 const demoKinds: KindChoice[] = [
   // ADR-0066: Codex takes a model (any name the tool knows) and an effort (a list, with the tool's own default shown).
-  { kind: 'codex', name: 'Codex', installed: true, level: 2, options: [{ id: 'skip-permissions', label: 'option-skip-permissions', skipsPermissions: true }],
+  // t-4533: with its accounts and earlier conversations, so the start window shows all three columns full.
+  { kind: 'codex', name: 'Codex', installed: true, level: 2, accounts: true, sessions: true, options: [{ id: 'skip-permissions', label: 'option-skip-permissions', skipsPermissions: true }],
     settings: [{ id: 'model', label: 'setting-model', values: [], defaultValue: '' }, { id: 'effort', label: 'setting-effort', values: ['low', 'medium', 'high', 'xhigh', 'max'], defaultValue: 'medium' }] },
   // A chat agent (ACP) and a plain terminal beside it, so the cards show both tags.
   { kind: 'claude', name: 'Claude Code', installed: true, level: 3 },
@@ -130,10 +133,22 @@ const demoKinds: KindChoice[] = [
   { kind: 'registry-qwen-code', name: 'Qwen Code', installed: true, level: 3, program: 'npx' },
   { kind: 'registry-goose', name: 'goose', installed: false, level: 3, program: 'goose' },
 ];
+const demoAccounts: AccountRow[] = [
+  { id: 'acct-0011223344556677', label: 'work', status: 'ready', chosen: true },
+  { id: 'acct-8899aabbccddeeff', label: 'personal', status: 'needs-login', chosen: false },
+];
+const demoSessions: SessionRow[] = [
+  { id: 's-login-flow', title: 'Fix the login redirect loop', startedAtMs: Date.now() - 3 * 3_600_000, updatedAtMs: Date.now() - 40 * 60_000, state: 'recent', agentId: '' },
+  { id: 's-cookie', title: 'Move the session token to a cookie', startedAtMs: Date.now() - 26 * 3_600_000, updatedAtMs: Date.now() - 20 * 3_600_000, state: 'interrupted', agentId: '' },
+  { id: 's-tests', title: 'Add tests for token expiry', startedAtMs: Date.now() - 50 * 3_600_000, updatedAtMs: Date.now() - 48 * 3_600_000, state: 'none', agentId: '' },
+];
 function DemoStart({ onClose }: { onClose: () => void }) {
-  return <StartAgent projects={[{ node: 'laptop', projectId: 'p', label: 'login-fix', path: '/home/dev/code/login-fix' }]}
+  return <StartAgent projects={[{ node: 'laptop', projectId: 'p', label: 'login-fix', path: '/home/dev/code/login-fix' },
+    { node: 'laptop', projectId: 'q', label: 'billing', path: '/home/dev/code/billing' }, { node: 'laptop', projectId: 'r', label: 'docs-site', path: '/home/dev/code/docs-site' },
+    { node: 'laptop', projectId: 's', label: 'mobile-app', path: '/home/dev/code/mobile-app' }]}
     machines={[{ id: 'laptop', name: 'laptop', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: 0 }, { id: 'mac', name: 'mac', os: 'macos', online: true, agentsRunning: 0, lastSeenMs: 0 }, { id: 'win', name: 'win', os: 'windows', online: true, agentsRunning: 0, lastSeenMs: 0 }]}
     loadKinds={async () => demoKinds}
+    loadAccounts={async () => demoAccounts} loadSessions={async () => demoSessions}
     inspect={async (_node, path) => ({ path, projectId: 'p', gitRoot: path, branch: 'main', portable: false })}
     onStart={async () => { onClose(); return undefined; }} onClose={onClose} />;
 }

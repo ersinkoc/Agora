@@ -668,6 +668,16 @@ See `experience.md`. Command palette, attention flow, and fleet view are part of
 
 One window: **Machine**, then **Working folder** (a known folder in one click, or a typed path), then **Agent** and options. Choosing the folder shows the resolved folder, branch and the rule that nothing is changed before anything starts.
 
+On a window 900 px wide or more (t-4533) the start window is wide and in three columns side by side, so nothing falls out of view at
+1280×800. **Where** has the machine, the folder (or the known folders) and its options. **Agent** has the agent cards, then
+**Conversation**: that list takes the rest of the column and scrolls inside itself. **How it acts** has the account, the kind's
+settings and the permission choice, with its confirmation in place (scrolled into view whole when it opens in a short column). Before a folder is chosen, the other two columns say "Choose a
+folder first", and the window keeps its size. A notice or refusal goes under the columns, and the footer with **Start** spans the
+width. A narrower window shows the same parts in one column, in the same order.
+
+![Three columns at 1280×800, dark](screens/start-columns-1280-dark.png)
+![The confirmation in place, light](screens/start-columns-confirm-1280-light.png)
+
 ![Agent cards, dark](screens/start-redesign-agent-dark.png)
 ![Agent cards, light](screens/start-redesign-agent-light.png)
 ![Acting without asking, dark](screens/start-redesign-noask-dark.png)
