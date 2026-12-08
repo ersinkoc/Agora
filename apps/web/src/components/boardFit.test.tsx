@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // t-4304 (UI round 3, R3-11, mac/agent-67's finding on t-4270): the Board chose its four columns from the window's width (xl:grid-cols-4),
 // so at 1280 px with the right sidebar open each column was 134 px and a card's Working chip ran past its card, the Backlog count cut.
-// The columns are chosen from the board's own width (a container query on the board): four at 44rem (704 px) and more, two at 26rem and
-// more, one below; three columns (no Review) at 36rem. jsdom does not lay out, so this reads the rules; scripts/e2e-board-fit.mjs measures.
+// The columns are chosen from the board's own width (a container query on the board): four at 54rem (864 px) and more, two at 28rem and
+// more, one below; three columns (no Review) at 41rem. t-4499 (R7-1) raised them from 44, 26 and 36rem: a column is at least ~200 px,
+// so a holder is named whole. jsdom does not lay out, so this reads the rules; scripts/e2e-board-fit.mjs measures.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -40,8 +41,8 @@ describe('the Board\'s columns fit the board, not the window (R3-11)', () => {
     expect(lanes?.querySelectorAll('section')).toHaveLength(4);
     expect(classes(lanes?.parentElement)).toContain('@container');
     const c = classes(lanes);
-    expect(c).toContain('@min-[26rem]:grid-cols-2');
-    expect(c).toContain('@min-[44rem]:grid-cols-4');
+    expect(c).toContain('@min-[28rem]:grid-cols-2');
+    expect(c).toContain('@min-[54rem]:grid-cols-4');
     expect(c.filter((x) => /^(sm|md|lg|xl|2xl):/.test(x))).toEqual([]);
   });
 
@@ -50,7 +51,7 @@ describe('the Board\'s columns fit the board, not the window (R3-11)', () => {
     const lanes = host.querySelector('[data-board-lanes]');
     expect(lanes?.querySelectorAll('section')).toHaveLength(3);
     const c = classes(lanes);
-    expect(c).toContain('@min-[36rem]:grid-cols-3');
+    expect(c).toContain('@min-[41rem]:grid-cols-3');
     expect(c.filter((x) => /^(sm|md|lg|xl|2xl):/.test(x))).toEqual([]);
   });
 });

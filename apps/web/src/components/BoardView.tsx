@@ -49,6 +49,15 @@ function OwnerActions({ task, projectId, onNavigate }: { task: BoardTaskModel; p
     }} />);
 }
 
+// t-4304, t-4499 (R7-1): the columns follow the board's own width, and a column is at least ~200 px (12.5rem) side by side: below
+// that a holder's name ("claude-code · sky", with its avatar and state mark) is cut, and two holders read "claude · …" alike
+// (e2e-board-fit check 3). Four lanes: two by two from 28rem, all four from 54rem; three: side by side from 41rem.
+const COLUMN_STEPS: Record<number, string> = {
+  0: '@min-[34rem]:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]',
+  3: '@min-[41rem]:grid-cols-3',
+  4: '@min-[28rem]:grid-cols-2 @min-[54rem]:grid-cols-4',
+};
+
 function MachineDot({ id, colours }: { id: string; colours: ReadonlyMap<string, MachineColour> }) {
   return <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: machineColourVar(colours.get(id) ?? defaultMachineColour(id)) }} />;
 }
@@ -429,7 +438,7 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
       {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
         <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')}
           action={<Button onClick={() => changeQuery(unfiltered(activeQuery))}>{t('board-filter-clear')}</Button>} />
-      </div> : <div data-board-lanes="" className={`grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-auto bg-surface-0 p-3 ${columns === 4 ? '@min-[26rem]:grid-cols-2 @min-[44rem]:grid-cols-4' : columns ? '@min-[36rem]:grid-cols-3' : '@min-[34rem]:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]'}`}>
+      </div> : <div data-board-lanes="" className={`grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-auto bg-surface-0 p-3 ${COLUMN_STEPS[columns] ?? COLUMN_STEPS[0]}`}>
         {(tabLane ? [tabLane] : lanes).map((lane, i) => {
           const headId = `${headingPrefix}-${i}`;
           return (

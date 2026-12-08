@@ -3,9 +3,10 @@
 // The columns now follow the board's own width. The window's own demo page (#/demo) is drawn on the Board place at 1000, 1280, 1440 and
 // 1920 px, the right sidebar open and closed, dark and light. Checks:
 //   1. Every column head, card and chip lies inside its column, and every part of a card inside the card.
-//   2. No two columns overlap, and the board shows four columns when it is at least 44rem wide.
-//   3. A holder chip names its agent: the name whole or at least 48 px of it (t-4477: at 1440 px beside the sidebar it showed the avatar
-//      and the state alone).
+//   2. No two columns overlap, and the board shows four columns when it is at least 54rem wide (t-4499; 44rem
+//      before).
+//   3. A holder chip names its agent whole (t-4477: at 1440 px beside the sidebar it showed the avatar and the state alone; t-4499:
+//      then "claude · …" and "claude-c…", two holders that could not be told apart).
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-board-fit.mjs
@@ -60,12 +61,10 @@ const MEASURE = () => {
     for (const card of section.querySelectorAll('li.kit-card')) {
       if (!shown(card)) continue;
       out.cards += 1;
-      // 3. t-4477 (R6-3): a holder chip names its agent: the name whole, or at least 48 px of it, never the avatar and the state alone.
-      for (const avatar of card.querySelectorAll('.kit-avatar')) {
-        const label = avatar.parentElement?.querySelector(':scope > span[title]');
-        if (!label) continue;
-        const w = r(label).width;
-        if (label.scrollWidth > label.clientWidth + 1 && w < 48) out.problems.push(`${column}: the holder chip shows ${Math.round(w)} px of "${label.title}"`);
+      // 3. t-4477 (R6-3), t-4499 (R7-1): a holder chip names its agent whole: two holders cut to "claude · …" and "claude-c…" can
+      //    not be told apart. The columns wrap two by two before a chip would cut its name.
+      for (const label of card.querySelectorAll('[data-board-holder] > span[title]')) {
+        if (label.scrollWidth > label.clientWidth + 1) out.problems.push(`${column}: the holder chip shows ${Math.round(r(label).width)} of ${label.scrollWidth} px of "${label.title}"`);
       }
       for (const e of card.querySelectorAll('*')) {
         if (!shown(e)) continue;
@@ -100,7 +99,7 @@ try {
         const where = `${scheme} ${width} sidebar ${sidebar ? 'open' : 'closed'}`;
         console.log(`${where}: board ${m.board} px, ${m.columns} columns, ${m.cards} cards, ${m.parts} parts, ${m.problems.length} problems`);
         if (!m.cards || !m.parts) fail(`${where}: nothing to measure (${JSON.stringify(m)})`);
-        if (m.board >= 704 && m.columns !== 4) fail(`${where}: a ${m.board} px board shows ${m.columns} columns, not 4`);
+        if (m.board >= 864 && m.columns !== 4) fail(`${where}: a ${m.board} px board shows ${m.columns} columns, not 4`);
         for (const p of m.problems) fail(`${where}: ${p}`);
         if (shots && (width === 1280 || width === 1440)) await page.screenshot({ path: join(shots, `board-fit-${width}-${sidebar ? 'open' : 'closed'}-${scheme}.png`) });
         await ctx.close();
