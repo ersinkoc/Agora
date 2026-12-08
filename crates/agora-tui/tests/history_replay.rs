@@ -39,17 +39,17 @@ fn screen(t: &dyn Terminal) -> Vec<String> {
 
 /// A probe that prints 300 numbered lines, then waits, redrawing its screen on every resize.
 fn probe() -> TerminalHandle {
-    let mut cfg = PtyConfig::new(vec![
-        "sh".into(),
-        "-c".into(),
-        concat!(
-            // On a resize it clears and redraws its screen, as the console host (ConPTY) does on Windows.
-            "trap 'printf \"\\033[H\\033[2Jprobe redrawn\"' WINCH; ",
-            "i=1; while [ $i -le 300 ]; do echo \"history line $i\"; i=$((i+1)); done; printf 'probe ready'; ",
-            "while :; do sleep 0.1; done",
-        )
-        .into(),
-    ]);
+    probe_running(concat!(
+        // On a resize it clears and redraws its screen, as the console host (ConPTY) does on Windows.
+        "trap 'printf \"\\033[H\\033[2Jprobe redrawn\"' WINCH; ",
+        "i=1; while [ $i -le 300 ]; do echo \"history line $i\"; i=$((i+1)); done; printf 'probe ready'; ",
+        "while :; do sleep 0.1; done",
+    ))
+}
+
+/// `script` run by `sh` on a pseudo-terminal of [`SIZE`], once it has written `probe ready`.
+fn probe_running(script: &str) -> TerminalHandle {
+    let mut cfg = PtyConfig::new(vec!["sh".into(), "-c".into(), script.into()]);
     cfg.cols = SIZE.cols;
     cfg.rows = SIZE.rows;
     let opts = TerminalOptions {
@@ -193,4 +193,89 @@ fn screen_of(snap: &agora_node::terminal::Snapshot) -> Vec<String> {
         .collect();
     lines.resize(usize::from(snap.size.rows), String::new());
     lines
+}
+
+/// Waits until the node's own screen shows `text`: what the node has applied, whatever any subscription has read of it.
+fn node_shows(h: &TerminalHandle, text: &str) {
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut seq = 0;
+    loop {
+        let s = h.wait_change(seq, Duration::from_millis(100));
+        if s.lines.iter().any(|l| l.contains(text)) {
+            return;
+        }
+        assert!(
+            Instant::now() < end,
+            "the node never showed {text:?}: {:?}",
+            s.lines
+        );
+        seq = s.seq;
+    }
+}
+
+/// Follow-up "Terminal history can lose a row on resize re-subscription" (ADR-0100), with the order driven rather than timed. After
+/// output since its screen, a size makes the pane watch again with no history (`Preview::pump` closes the stream and opens another).
+/// When the program's clear after that resize (ED 2, which moves the old screen into the node's history) has reached the node before
+/// the new subscription's screen, and the pane had not yet read it from the old stream, the pane never sees that clear: its
+/// history lacks the rows the node moved there. This is the order the timed repro hit (macOS 5 of 36, Linux twice).
+#[test]
+#[ignore = "follow-up: Terminal history can lose a row on resize re-subscription (ADR-0100); needs stream position and replay (t-4606)"]
+fn a_clear_the_node_applied_before_the_pane_watches_again_reaches_the_panes_history() {
+    if !sh_on_path() {
+        eprintln!("skipped: no `sh` on PATH (on Windows, add Git's usr\\bin to PATH)");
+        return;
+    }
+    let h = probe_running(concat!(
+        // Numbered redraws, so the test can tell at the node which resize's clear it has applied.
+        "n=0; trap 'n=$((n+1)); printf \"\\033[H\\033[2Jprobe redrawn %d\" $n' WINCH; ",
+        "i=1; while [ $i -le 30 ]; do echo \"history line $i\"; i=$((i+1)); done; printf 'probe ready'; ",
+        "while :; do sleep 0.1; done",
+    ));
+    let (frames, snap, mut sub) = h.subscribe_with_history(HISTORY_LINES as usize);
+    let mut feed = PaneFeed::new();
+    feed.screen(snap.to_ansi(), frames.concat());
+    assert!(!feed.resized(snap.size.cols, snap.size.rows));
+    assert_eq!(history(feed.screen_term()), h.inspect(history));
+
+    // The first resize: the pane reads its size and the redraw after it, so output has come since its screen.
+    h.resize(Size { cols: 60, rows: 12 }).unwrap();
+    node_shows(&h, "probe redrawn 1");
+    follow(&h, &mut sub, &mut feed);
+    assert_eq!(
+        history(feed.screen_term()),
+        h.inspect(history),
+        "after the first resize the pane holds the node's history"
+    );
+
+    // The second resize: the node applies the clear and redraw that follow it before the pane reads anything more.
+    h.resize(Size { cols: 60, rows: 8 }).unwrap();
+    node_shows(&h, "probe redrawn 2");
+    // The pane now reads the old stream up to the size, and watches again as `Preview::pump` does: the old stream is closed with
+    // the clear still in it, and the new one starts at a screen drawn after the clear, with no history (the pane has its own).
+    loop {
+        match sub.recv_timeout(Duration::from_secs(5)) {
+            Ok(Output::Data(b)) => feed.data(&b),
+            Ok(Output::Resize(size)) => {
+                assert!(
+                    feed.resized(size.cols, size.rows),
+                    "output came since the screen"
+                );
+                break;
+            }
+            Ok(other) => panic!("unexpected {other:?}"),
+            Err(e) => panic!("the size never came: {e:?}"),
+        }
+    }
+    let (frames, snap, next) = h.subscribe_with_history(feed.history_to_ask() as usize);
+    drop(std::mem::replace(&mut sub, next));
+    feed.screen(snap.to_ansi(), frames.concat());
+    assert!(!feed.resized(snap.size.cols, snap.size.rows));
+    follow(&h, &mut sub, &mut feed);
+    assert_eq!(screen(feed.screen_term()), screen_of(&snap));
+    assert_eq!(
+        history(feed.screen_term()),
+        h.inspect(history),
+        "the pane's history is the node's after it watched again"
+    );
+    h.kill().unwrap();
 }
