@@ -375,11 +375,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   A merge rule (the union of members at a version past both, refused on two leaders) was not taken: the maintainer chose to keep
   refusing (option (a), 2026-12-06). The owner clears that machine's roles (a joined team with no members joins such a board as no team), lets the board
   join, and sets them again on the shared board.
-- **`agora team`: the end-to-end test against the real writer** (t-2158, d29032ff8, 2026-12-05). The CLI sends TeamRoleSet and
-  TeamUnbind with an empty target node (`writer_target()` in `crates/agora/src/teamcmd.rs`), so the hub has to route them to the
-  writer itself (agent-188's hub slice of t-2125). Its tests stop at the `team.v1` fence. When that hub slice is on main: update the
-  `writer_target()` comment, and add a test in `crates/agora/tests/team_cli.rs` that runs `lead`, `role`, `unbind` and `show` against
-  a disposable hub and node with the writer on.
 - **The typing OK bar (t-3728; slices 1–5 on main, the last the restore card, t-3818).** Leftovers:
   - **No keyboard path to Allow.** The bar's choices and Allow keep the keyboard in the terminal (a press is a mouse press), so a
     keyboard-only user cannot reach them from the terminal. Add a key (or a focusable bar on a chord) that does not take keys meant
