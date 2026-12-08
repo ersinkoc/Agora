@@ -43,8 +43,9 @@ const fail = (msg) => { $('error').textContent = msg; $('error').hidden = false;
 // The shell's `connect` answers with a stable code; anything else is the general message.
 const reason = (e) => t[e === 'unreachable' || e === 'untrusted' ? e : 'failed'];
 
-async function open(hub, ca, port) {
-  const url = await invoke('connect', { hub, caPem: ca, port });
+// `cause` says which caller connects (`submit`, `saved`): the shell writes it to its connect log with its process id (t-4542).
+async function open(hub, ca, port, cause) {
+  const url = await invoke('connect', { hub, caPem: ca, port, cause });
   window.location.href = url;
 }
 
@@ -63,7 +64,7 @@ $('form').addEventListener('submit', async (e) => {
   e.preventDefault();
   shown = !$('print').hidden;
   if (!shown) return fail(t.badca);
-  try { await open($('hub').value.trim(), $('ca').value, null); } catch (err) { fail(reason(err)); }
+  try { await open($('hub').value.trim(), $('ca').value, null, 'submit'); } catch (err) { fail(reason(err)); }
 });
 
 // What `agora desktop` asked for (ADR-0048 Amendment F): `--hub` and `--ca` on the app's command line, or nothing.
@@ -87,7 +88,7 @@ async function fillAsked(a) {
 // Nothing here submits the form: only Connect (or Enter in a field) does, and the only `connect` without it is the saved hub's own.
 invoke('saved').then(async (s) => {
   const a = await askedFor;
-  if (s) return open(s.hub, s.ca_pem, s.port).catch(async (err) => {
+  if (s) return open(s.hub, s.ca_pem, s.port, 'saved').catch(async (err) => {
     $('hub').value = s.hub; $('ca').value = s.ca_pem;
     await showPrint();
     fail(reason(err));

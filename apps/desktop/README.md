@@ -65,6 +65,20 @@ shows the window again; <kbd>⌘</kbd><kbd>Q</kbd> (Quit) ends the app. On Windo
 keeps the last ones too. A maximized window comes back maximized, and full screen is not restored. A saved place that no display holds
 now (a display that is gone) opens the window as before, centred at 1200 × 800, and a size larger than the display is made to fit it.
 
+**The connect log** (`src-tauri/src/connectlog.rs`, t-4542): `connect.log` beside `hub.json` (on Windows
+`%APPDATA%\dev.agora.desktop\connect.log`, on macOS `~/Library/Application Support/dev.agora.desktop/connect.log`, on Linux
+`~/.config/dev.agora.desktop/connect.log`) gets one line for each start of the app and each hub connect, also printed on standard
+error. A line is `<unix ms> pid=<pid> <event> key=value…`:
+- `start asked=<hub|none>`: the app started, with the hub `agora desktop` asked for.
+- `connect cause=<submit|saved|other> hub=<hub>`: the connect screen connects, because the person pressed Connect (`submit`) or to
+  open the saved hub at start (`saved`); any other caller is `other`.
+- `connected … saved=hub.json`: it connected and this process wrote `hub.json`; `connect-failed … code=<unreachable|untrusted|failed|other>`.
+
+So a hub saved with nobody pressing Connect shows which process saved it and why, and two app processes show apart by their pids. Of
+the hub's address only its scheme, host, port and path are written, as one line (a pasted link's `user:password@`, `?query` and
+`#fragment` are dropped), never a certificate, token or page address. The file is the user's only, as `hub.json` is. Past 256 KiB the
+old lines move to `connect.log.1`.
+
 **A file dropped on the window** (`src-tauri/src/drop.rs`, `apps/web/src/net/desktopDrop.ts`; the maintainer's choice in
 [the design note](../../docs/design/file-drop.md)): dropped on the terminal or the chat of an agent that runs on this machine, its
 path is pasted at the cursor, in double quotes that every shell reads as one word, and followed by a space, with no Enter. Several files go on one line. A terminal

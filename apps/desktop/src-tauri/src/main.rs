@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod busy;
+mod connectlog;
 mod drop;
 mod menu;
 mod nav;
@@ -1106,6 +1107,11 @@ fn frame_saver<R: Runtime>(window: tauri::WebviewWindow<R>) -> std::sync::mpsc::
     tx
 }
 
+/// The folder of `hub.json`, where the connect log ([`connectlog`]) is kept; `None` when there is none.
+fn log_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    config_file(app).ok()?.parent().map(PathBuf::from)
+}
+
 fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -1134,12 +1140,40 @@ fn saved(app: tauri::AppHandle) -> Option<Saved> {
 /// Checks that the hub at `hub` presents a certificate from `ca_pem`, then opens the tunnel, remembers the choice, and returns the
 /// address the page loads, with `safe` in it when the shell was asked for safe mode. A hub that does not answer or is not signed by
 /// that CA is not remembered; the error is a stable code (`unreachable`, `untrusted`, otherwise `failed`) the connect screen turns
-/// into words.
+/// into words. `cause` is why the connect screen called it (`submit`, `saved`); each call, how it ended and the write of `hub.json` go
+/// to the connect log (t-4542).
 #[tauri::command]
 async fn connect(
     app: tauri::AppHandle,
     tunnels: State<'_, Tunnels>,
     safe: State<'_, SafeStart>,
+    hub: String,
+    ca_pem: String,
+    port: Option<u16>,
+    cause: Option<String>,
+) -> Result<String, String> {
+    let dir = log_dir(&app);
+    let why = connectlog::cause(cause.as_deref());
+    let address = connectlog::clean(&hub);
+    let log = |event: &str, more: &[(&str, &str)]| {
+        let mut fields = vec![("cause", why), ("hub", address.as_str())];
+        fields.extend_from_slice(more);
+        connectlog::record(dir.as_deref(), event, &fields);
+    };
+    log("connect", &[]);
+    let result = connect_to(&app, &tunnels, &safe, hub, ca_pem, port).await;
+    match &result {
+        Ok(_) => log("connected", &[("saved", "hub.json")]),
+        Err(code) => log("connect-failed", &[("code", connectlog::code(code))]),
+    }
+    result
+}
+
+/// [`connect`] itself: check, open, remember.
+async fn connect_to(
+    app: &tauri::AppHandle,
+    tunnels: &State<'_, Tunnels>,
+    safe: &State<'_, SafeStart>,
     hub: String,
     ca_pem: String,
     port: Option<u16>,
@@ -1163,12 +1197,12 @@ async fn connect(
         tunnel.record_in(&dir);
     }
     let local = tunnel.local;
-    grant_window_frame(&app, local.port());
+    grant_window_frame(app, local.port());
     let saved = Saved::for_connection(hub, ca_pem, port, local.port());
     // The saved hub holds the CA this app trusts for it, so only its owner may write it: 0600, a protected ACL on Windows (it replaces
     // a file an older version wrote with the umask's mode).
     agora_platform::write_private(
-        &config_file(&app)?,
+        &config_file(app)?,
         &serde_json::to_vec(&saved).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
@@ -1229,6 +1263,17 @@ fn main() {
         // of approvals waiting in its title, and the taskbar shows the window's. When that number grows while the window is out of
         // sight (hidden, minimized or not focused), one system notification says so (ADR-0048 decision 5).
         .setup(|app| {
+            // t-4542: each start of the app, with what `agora desktop` asked for, so two app processes show apart in the log.
+            let asked = app
+                .state::<AskedStart>()
+                .0
+                .as_ref()
+                .map(|a| connectlog::clean(&a.hub));
+            connectlog::record(
+                log_dir(app.handle()).as_deref(),
+                "start",
+                &[("asked", asked.as_deref().unwrap_or("none"))],
+            );
             add_app_menu(app.handle())?;
             // Set before any notification is shown, so every click is reported back (the plugin reports only then).
             let handle = app.handle().clone();

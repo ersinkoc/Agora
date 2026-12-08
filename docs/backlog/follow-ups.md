@@ -18,9 +18,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   no input (two right after force-killing the previous instance), never connected by themselves. Both times a scratch hub was up and
   `agora desktop` had started the app minutes before. By the code only the `connect` command writes `hub.json`, and only two callers
   reach it: the form's submit and the saved hub's own start (`apps/desktop/ui/shell.js`); the "Use … instead" button fills the form
-  in and connects nothing. Guesses: a stray Enter, or a second app process `agora desktop` started. Next step: the app logs each
-  `connect` with its cause (submit or saved start) and pid, and a sighting checks whether an earlier run had already connected to that
-  hub.
+  in and connects nothing. Guesses: a stray Enter, or a second app process `agora desktop` started. Since t-4542 the app writes
+  `connect.log` beside `hub.json` (apps/desktop/README.md, "The connect log"): each start with the hub asked for, and each `connect` with
+  its cause (`submit`, `saved`, `other`), its end, and which pid wrote `hub.json`. Tried on WHITE with it (a test build, a saved hub that
+  did not answer, a scratch hub at localhost:17446 asked for): a second instance started while the first ran, and four more each started
+  right after force-killing the one before; every start tried only the saved hub (`cause=saved`, `connect-failed code=unreachable`) and
+  `hub.json` stayed the saved hub. Not reproduced. At the next sighting, read `connect.log`: a `connected` line for the asked hub says
+  which pid saved it and with which cause (`submit` is a Connect or an Enter in the form; `other` is a caller this list does not know).
 - **The hub's published node capabilities are at their documented cap of 16** (t-3205 S8b 2d, f603fbd3d; agent-191, 2026-12-06).
   `projection::PUBLISHED_CAPABILITIES` fails a const assert at a 17th word, and `agent.activity.v1` (ADR-0161) and
   `hub.auto_takeover.v1` are coming. Only `protocol.md` (ADR-0132's `NodeSnapshot.capabilities`, "at most 16") sets the number. Nothing
