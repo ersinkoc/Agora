@@ -183,9 +183,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `/usr/bin/agora-desktop`, its icons and `Agora.desktop` (checked in desktop.yml run 48023002459), so nothing clashes with the `agora`
   program in `~/.local/bin` today. If the program itself ever ships as a `.deb`, or a distribution has a package named `agora`, rename the
   app's package to `agora-desktop` first (Tauri's deb settings), and keep the `.desktop` entry's name, which `agora desktop` looks for.
-- **The release workflow's desktop job has not run on a tag yet** (t-4247, 2026-12-08, agent-191). `desktop.yml` built all three on
-  2026-12-08 (run 48023002459); `release.yml`'s `desktop` job and its renames are first proved at the 0.3.61 tag: check that the four
-  `agora-desktop-*` files, their `.sha256` and `.sig` are attached and that `agora-manifest.json` does not list them as targets.
 - **`agora update` does not read the desktop app's version on Windows** (t-4247, 2026-12-08, agent-191). It names the installer
   whenever it finds the app there, worded "if it is older than X". macOS reads the bundle's `CFBundleShortVersionString` (t-4396), Linux
   a Tauri-named AppImage's name or the `.deb`'s dpkg record (agent-28); Windows' half of `agora_platform::desktop_app_version` is the
