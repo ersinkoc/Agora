@@ -91,9 +91,14 @@ try {
   // The window itself measures 0 ms; the click also removes the ROW_LIMIT rows drawn before it at once, which on a busy machine has
   // measured up to about 51 ms (one run in six). Before the window: about 1 500 ms. Hence twice the budget here, not the budget itself.
   check(all <= BUDGET * 2 && split <= BUDGET * 2, `Show all (${all} ms) and side by side (${split} ms) keep every task within ${BUDGET * 2} ms`);
-  // The review opens in the agent's pane now, beside its Files button; close it only where it is a window of its own.
-  const close = page.getByRole('button', { name: 'Close', exact: true });
-  if (await close.count()) await close.click();
+  // The review opens as a pane of its own beside the agent's, which narrows the agent's bar until its Files folds into ⋯ (t-3977's
+  // pane strip): close that pane; where it is a window of its own, close the window.
+  const closePane = page.getByRole('button', { name: 'Close pane', exact: true });
+  if (await closePane.count()) await closePane.click();
+  else {
+    const close = page.getByRole('button', { name: 'Close', exact: true });
+    if (await close.count()) await close.click();
+  }
 
   // The file browser: a node that names every changed file (t-625, ADR-0071) gives all 8 their mark, so there is no cut to tell.
   await page.getByRole('button', { name: 'Files', exact: true }).first().click();

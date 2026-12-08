@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { openStart, startStack } from './browser-harness.mjs';
+import { chooseFrame, goPlace, shellShown } from './e2e-frame.mjs';
 
 let stack;
 try {
@@ -19,9 +20,15 @@ try {
   }, lang);
   assert.equal(await page.locator('header select').count(), 0, 'The title bar has no language menu');
   await start('Shell');
-  // Starting opens the agent full size; the checks below run on Home with its pane open (a row of the Agents list opens it there).
+  // Starting opens the agent full size; the checks below run in the window with its pane open. Under the old frame a row of the Agents
+  // list opens it on Home; under the window shell the Agents place already shows the pane the start opened, and a click on its row
+  // would fold it.
+  const agentAddress = new URL(page.url()).hash;
   await page.goto(`${origin}/#/`);
-  await page.locator('[data-region="sidebar"]').getByText(/^shell · /).first().click();
+  const shell = await shellShown(page);
+  if (!shell) await page.locator('[data-region="sidebar"]').getByText(/^shell · /).first().click();
+  // What names the window's view: the old frame's h1, the window shell's place in its top bar.
+  const heading = shell ? '.shell-crumb__place' : 'h1';
   const xterm = page.locator('.xterm').first();
   await xterm.waitFor();
   await xterm.evaluate(el => { el.dataset.languageProbe = 'original-terminal'; });
@@ -79,12 +86,15 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Home must fit on a phone');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload();
+  // Under the window shell the other tab's #/device above opened the Settings place, which this window takes on reload: back to Agents.
+  await goPlace(page, 'Ajanlar');
   await page.locator('.xterm').first().waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem('ui.language')), 'tr');
   assert.equal(await page.locator('html').getAttribute('lang'), 'tr');
 
   // Focus labels change without disposing the existing renderer either.
-  await page.getByRole('button', { name: 'Tam boyut', exact: true }).first().click();
+  // The pane's own Full size button went with the pane strip (t-3977); the agent's address is still its full-size view.
+  await page.evaluate((address) => { window.location.hash = address; }, agentAddress);
   // The full-size view is drawn (its Back), so the terminal found is its own and not Home's pane on its way out.
   await page.locator('header').getByRole('button', { name: /^Ana sayfa/ }).waitFor();
   const focusTerminal = page.locator('.xterm');
@@ -94,23 +104,29 @@ try {
   await page.getByRole('button', { name: 'Back to Home', exact: true }).waitFor();
   assert.equal(await focusTerminal.getAttribute('data-language-probe'), 'focused-terminal');
   await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
+  // Under the window shell the window comes back to the place it showed (Agents); Home is a place of its own. The full-size view may
+  // still be on screen for a moment, without the shell's bar, so wait for the bar before going.
+  if (shell) {
+    await page.locator('nav.shell-bar').waitFor();
+    await goPlace(page, 'Home');
+  }
   // Home is drawn: until then the first h1 is still the agent's name, which the timing below would wait on for ever (macOS).
-  await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Home');
+  await page.waitForFunction((sel) => document.querySelector(sel)?.textContent === 'Home', heading);
   await shoot('home-en-desktop');
   await choose('system');
   assert.equal(await page.evaluate(() => localStorage.getItem('ui.language')), null);
   assert.equal(await page.locator('html').getAttribute('lang'), 'en');
 
-  const samples = await page.evaluate(async () => {
+  const samples = await page.evaluate(async (sel) => {
     const times = [];
     for (let i = 0; i < 20; i++) {
       const lang = i % 2 ? 'en' : 'tr';
       const started = performance.now();
       await new Promise((resolve, reject) => {
         // A sample that never arrives fails with what was shown, instead of hanging the script.
-        const late = setTimeout(() => { observer.disconnect(); reject(new Error(`no ${lang} heading, h1: ${document.querySelector('h1')?.textContent}`)); }, 5000);
+        const late = setTimeout(() => { observer.disconnect(); reject(new Error(`no ${lang} heading, ${sel}: ${document.querySelector(sel)?.textContent}`)); }, 5000);
         const observer = new MutationObserver(() => {
-          if (document.querySelector('h1')?.textContent === (lang === 'tr' ? 'Ana sayfa' : 'Home')) {
+          if (document.querySelector(sel)?.textContent === (lang === 'tr' ? 'Ana sayfa' : 'Home')) {
             clearTimeout(late); observer.disconnect(); resolve();
           }
         });
@@ -121,7 +137,7 @@ try {
       times.push(performance.now() - started);
     }
     return times.sort((a, b) => a - b);
-  });
+  }, heading);
   console.log(`Language render, one live shell, 20 samples: p95 ${samples[19].toFixed(1)} ms (local render target 50 ms).`);
 
   // Choices made in another tab are reflected without a page reload.
@@ -147,6 +163,7 @@ try {
 
   // A fresh, signed-out tab can choose its language before typing a code. It persists through reload.
   const signedOut = await page.context().browser().newContext({ ignoreHTTPSErrors: true, locale: 'en-US' });
+  await chooseFrame(signedOut);
   const login = await signedOut.newPage();
   login.on('pageerror', error => errors.push(error.message));
   await login.goto(origin);

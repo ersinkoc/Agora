@@ -29,9 +29,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   both frames (chat-rich, dynamic-projects and integration took the fake agent from the repository's own `target/debug`, now from beside
   `AGORA_PERF_BIN` as `browser-harness.mjs` does), explorer-no-bars passes under the shell and fails under the old frame on the item
   below, and helper-rows passes under both since the side list keeps no scrollbar room while it does not scroll (5e24c6a8e's stable
-  gutter took 15 px from every row). Still to run under the shell (`scripts/e2e-<name>.mjs`): audit-approval-decisions, board-give,
+  gutter took 15 px from every row). Its second batch passes under both frames too: audit-approval-decisions, board-give,
   board-identity, board-start, board-view, changes-large, changes-shared-folder, changes, desktop-drop, directories, directory-filters,
-  engine, files, language-choice, multiple-machines, node-update. A window under 700 px draws neither frame's marker, so `goPlace`
+  engine, files, language-choice and multiple-machines (changes-large and language-choice were stale under both: the pane's Full size
+  button and the review's place changed with the pane strip, t-3977). Only node-update is still to run under the shell
+  (`scripts/e2e-node-update.mjs`, with its second build). A window under 700 px draws neither frame's marker, so `goPlace`
   there fails after 30 s instead of skipping (agora-ac, n2). `chooseFrame` starts every test's shell on Agents, so no CI run sees a new
   person's first load (Home, nothing stored): one script should open a fresh window without it and check that Home draws.
 - **Under the old frame, a narrow pane bar cuts the agent's name below the floor** (t-4097, agent-197, 2026-12-08).
