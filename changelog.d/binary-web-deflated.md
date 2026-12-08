@@ -1,0 +1,1 @@
+- The `agora` program is about 4 MB smaller: the window it serves is stored compressed inside it and served unchanged (t-4458).

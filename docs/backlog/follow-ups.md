@@ -410,6 +410,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **The Windows `agora.exe` is over ADR-0022's 40 MB budget** (t-4458, 2026-12-08). 0.3.61's is 48.1 MB against 42.6 on Linux and 36.8 on
+  macOS; storing the web app deflated (t-4458) takes about 4.1 MB off every platform, which leaves Windows near 44 MB, and fat LTO
+  (about −2.3 MB on Linux) would not close it. Next: a breakdown on WHITE (`cargo bloat` or the PE sections and symbols by crate) to
+  find the 5.5 MB Windows adds, then a fix, or the numbers for an ADR-0022 decision (a budget is never relaxed silently).
 - **A process a bounded git starts in its first instant is not in its job** (agora-ac, 2026-12-07, after `child_tree`). On Windows
   `git::bounded` puts git into a kill-on-close job right after it starts (`agora_platform::child_tree`), so whatever git starts before
   that call returns stays outside the job and outlives a deadline. The full fix gives the job at creation (`PROC_THREAD_ATTRIBUTE_JOB_LIST`,

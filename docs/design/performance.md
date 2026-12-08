@@ -238,9 +238,18 @@ each per OS: a first, cold run with 50 terminals, then a warm run with 10.
 The two Windows misses (node cold start, keystroke echo) are not accepted as the new budget (ADR-0022: never relaxed silently); they
 are tracked on #1150.
 
-Not measured yet: process start (exec) in the cold-start figure. Binary size with web assets, measured 2026-12-08 (t-4447, Linux x86_64,
-the release profile's thin LTO and strip): 42.5 MB for 0.3.60 and 42.6 MB for 0.3.61's main (`ec45b94c7`), over the 40 MB budget in
-both; tracked as its own card. Real-browser frame times with many panes (M1.3) are in "Many panes in a real browser" below.
+Not measured yet: process start (exec) in the cold-start figure. Real-browser frame times with many panes (M1.3) are in "Many panes
+in a real browser" below.
+
+**Binary size with web assets** (t-4447, t-4458, 2026-12-08; the release profile's thin LTO, one codegen unit and strip). 0.3.61 as
+installed: Linux x86_64 42.6 MB, macOS arm64 36.8 MB, Windows x86_64 48.1 MB, against the 40 MB budget. On Linux (`7d1b1984b`) the
+parts were: 37.1 MB without the web app, which was embedded raw (5.5 MB); a fat LTO build 40.3 MB; `opt-level = "s"` 34.0 MB (not
+taken: it trades the hot paths' speed). Code by crate (unstripped, `nm`): agora-node 4.3 MB, the standard library's core and alloc
+6.2, agora-hub 3.5, prost 2.3, agora 1.7, agora-protocol 1.4, agora-tui 1.2, C and unnamed symbols 6.2; no single cheap cut.
+Since t-4458 the web app is stored raw deflate where that is smaller (1.4 MB for 5.5) and each file is inflated once, on its
+first request, so the hub serves the same bytes (checked file by file against `apps/web/dist` from a hub without `--web`). Linux is
+then 38.5 MB and macOS about 32.7 MB, under the budget; Windows about 44 MB, still over, and fat LTO (about −2.3 MB) would not close
+it: what makes the Windows binary 5.5 MB larger is not measured yet (follow-ups).
 
 ### The desktop app on macOS (M2.5 performance gates, 2026-12-04)
 

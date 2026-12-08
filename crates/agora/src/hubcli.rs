@@ -376,7 +376,7 @@ fn web_assets(o: &Opts) -> Option<Arc<dyn agora_hub::web::Assets>> {
     } else if embedded::WEB_FILES.is_empty() {
         return None;
     } else {
-        Arc::new(agora_hub::web::EmbeddedAssets(embedded::WEB_FILES))
+        Arc::new(agora_hub::web::PackedAssets::new(embedded::WEB_FILES))
     };
     // ADR-0046: the page can be installed to a phone's home screen; its name is the locale's product string.
     let name = agora_i18n::Catalog::for_locale(&agora_i18n::catalog::locale_from_env())

@@ -15,6 +15,9 @@ agora-mesh = { path = "../agora-mesh" }
 agora-i18n = { path = "../agora-i18n" }
 # Embedded SQLite for the hub store (ADR-0014); "bundled" so no system library is needed on any OS.
 rusqlite = { version = "0.43", features = ["bundled"] }
+# The embedded web app is stored deflated (t-4458, ADR-0022's 40 MB binary budget) and inflated once per file on its first request;
+# already in the tree through agora-adapters, with the same pure-Rust backend.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 prost = "0.14"
 # Networking (ADR-0013): tokio runtime, and WebSocket (ADR-0011) via tokio-tungstenite.
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros", "io-util"] }

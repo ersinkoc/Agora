@@ -248,6 +248,68 @@ impl Assets for EmbeddedAssets {
     }
 }
 
+/// One file of the web app compiled into the binary (t-4458): its bytes raw deflate (RFC 1951) when that made them smaller, with
+/// the length they inflate to, else as they are.
+#[derive(Debug)]
+pub struct PackedFile {
+    /// The path relative to the web root, with `/` separators.
+    pub name: &'static str,
+    pub deflated: bool,
+    /// The file's length as served.
+    pub len: usize,
+    pub bytes: &'static [u8],
+}
+
+/// Assets compiled into the binary stored deflated where that saves room (t-4458: the web app is about 5.5 MB raw and 1.4 MB
+/// deflated, which keeps the binary under ADR-0022's 40 MB). Each deflated file is inflated once, on its first request, and kept;
+/// what is served is byte for byte the built file. A file that does not inflate to its recorded length is served as missing.
+pub struct PackedAssets {
+    files: &'static [PackedFile],
+    inflated: Box<[std::sync::OnceLock<Option<Vec<u8>>>]>,
+}
+
+impl PackedAssets {
+    pub fn new(files: &'static [PackedFile]) -> Self {
+        Self {
+            files,
+            inflated: files.iter().map(|_| std::sync::OnceLock::new()).collect(),
+        }
+    }
+}
+
+fn inflate(bytes: &[u8], len: usize) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let mut out = Vec::with_capacity(len);
+    // One byte more than expected is enough to tell a longer stream from the right one.
+    flate2::read::DeflateDecoder::new(bytes)
+        .take(len as u64 + 1)
+        .read_to_end(&mut out)
+        .ok()?;
+    (out.len() == len).then_some(out)
+}
+
+impl Assets for PackedAssets {
+    fn get(&self, path: &str) -> Option<Asset> {
+        resolve(path, |rel| {
+            let want = rel.to_str()?.replace('\\', "/");
+            let at = self.files.iter().position(|f| f.name == want)?;
+            let file = self.files.get(at)?;
+            let body = if file.deflated {
+                self.inflated
+                    .get(at)?
+                    .get_or_init(|| inflate(file.bytes, file.len))
+                    .clone()?
+            } else {
+                file.bytes.to_vec()
+            };
+            Some(Asset {
+                content_type: content_type(rel),
+                body,
+            })
+        })
+    }
+}
+
 /// The lookup rule both sources share: `/` is the app shell, a missing path without an extension is a client-side
 /// route and also gets the shell, and a missing file does not.
 fn resolve(path: &str, read: impl Fn(&Path) -> Option<Asset>) -> Option<Asset> {
@@ -1216,6 +1278,69 @@ mod tests {
         assert_eq!(a.get("/agents/7").unwrap().body, b"shell");
         assert!(a.get("/assets/nope.js").is_none());
         assert!(a.get("/../index.html").is_none());
+    }
+
+    fn deflate(raw: &[u8]) -> Vec<u8> {
+        use std::io::Write as _;
+        let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+        e.write_all(raw).unwrap();
+        e.finish().unwrap()
+    }
+
+    fn packed(name: &'static str, raw: &[u8], len: usize) -> PackedFile {
+        PackedFile {
+            name,
+            deflated: true,
+            len,
+            bytes: Box::leak(deflate(raw).into_boxed_slice()),
+        }
+    }
+
+    #[test]
+    fn packed_assets_serve_the_built_bytes_whether_stored_deflated_or_raw() {
+        // t-4458: the web app is stored deflated; what is served must be the built file byte for byte, every time.
+        let js: Vec<u8> = (0..200_000u32)
+            .flat_map(|i| (i % 251).to_le_bytes())
+            .collect();
+        let files: &'static [PackedFile] = Box::leak(Box::new([
+            packed("index.html", b"<!doctype html>shell", 20),
+            packed("assets/app.js", &js, js.len()),
+            PackedFile {
+                name: "icon.png",
+                deflated: false,
+                len: 3,
+                bytes: b"png",
+            },
+        ]));
+        let a = PackedAssets::new(files);
+        assert_eq!(a.get("/").unwrap().body, b"<!doctype html>shell");
+        for _ in 0..2 {
+            let got = a.get("/assets/app.js").unwrap();
+            assert_eq!(got.body, js);
+            assert_eq!(got.content_type, "text/javascript; charset=utf-8");
+        }
+        assert_eq!(a.get("/icon.png").unwrap().body, b"png");
+        assert_eq!(a.get("/agents/7").unwrap().body, b"<!doctype html>shell");
+        assert!(a.get("/assets/nope.js").is_none());
+        assert!(a.get("/../index.html").is_none());
+    }
+
+    #[test]
+    fn a_packed_file_that_does_not_inflate_to_its_length_is_missing() {
+        let files: &'static [PackedFile] = Box::leak(Box::new([
+            packed("short.js", b"0123456789", 11),
+            packed("long.js", b"0123456789", 9),
+            PackedFile {
+                name: "torn.js",
+                deflated: true,
+                len: 4,
+                bytes: b"\xff\x00",
+            },
+        ]));
+        let a = PackedAssets::new(files);
+        assert!(a.get("/short.js").is_none());
+        assert!(a.get("/long.js").is_none());
+        assert!(a.get("/torn.js").is_none());
     }
 
     #[test]

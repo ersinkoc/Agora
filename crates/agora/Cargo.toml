@@ -34,6 +34,11 @@ serde_json = "1"
 # `agora update` checks the downloaded binary against its published SHA-256; already in the tree through rustls.
 ring = { version = "0.17", default-features = false }
 
+[build-dependencies]
+# build.rs stores the embedded web app deflated (t-4458, ADR-0022's 40 MB binary budget); already in the tree through agora-adapters,
+# with the same pure-Rust backend.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
 [dev-dependencies]
 # ADR-0086 step 3's partition test mints a certificate with an old CA's key for a real serial (already in the tree through agora-hub).
 rcgen = { version = "0.14", features = ["pem", "x509-parser"] }
