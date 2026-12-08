@@ -41,3 +41,55 @@ checkpoints the inboxes, usage, ledger and event log on logind's `PrepareForShut
    existing local checkpoint, bounded to the K19 three-second target with no wait for the hub. Coalesce duplicate notices and retain the
    existing signal stop as the fallback. A logout request can be cancelled, so a tentative notification alone must not put the ledger in
    a permanent stopping state. Test duplicate and cancelled notices, an unavailable GUI session, and the race with `SIGTERM`.
+
+## Step 1 results, 2026-12-09
+
+On macOS 27.2.1 (26B131, Apple Silicon), a scratch debug build of `b4973d6c3` recorded signal-handler entry and the return of each
+checkpoint phase on `CLOCK_MONOTONIC`. A `kqueue` observer recorded process exits. Each run used a fresh data folder and two
+`agora-fake-agent` adapters. The sender put one unread message in the recipient's inbox over the fake agent's mesh relay. The
+three launch paths were foreground `agora node run`, detached `agora --ui none` with a node-only configuration, and a disposable
+GUI LaunchAgent running the same supervisor as `agora service`. The test sent `SIGTERM` directly or ran `launchctl bootout`, then
+requested the agents' exit 20 ms after the first handler entry and the holder's exit after 300 ms. The foreground command used
+no separate holder. The test unloaded each temporary job and removed its property list.
+
+The table gives **min / median / max in milliseconds** over 10 runs per mode in the second batch. The fake adapter's usage was
+pending before the signal in all 30 of those runs. Except for the first row, times start at the first `SIGTERM` handler entry
+(in the foreground node or in the supervisor). Exit times describe when the observer saw the exits. Usage was checked in the
+event log, and its disk sync is timed separately. The inbox phase measures the writer's return, while the message was verified
+by reopening the file after the stop.
+
+| Observation | Foreground | Detached | GUI LaunchAgent |
+| --- | ---: | ---: | ---: |
+| Stop request to first handler | 2.59 / 4.22 / 10.82 | 2.77 / 5.16 / 8.65 | 4.81 / 12.88 / 14.29 |
+| Supervisor to node handler | N/A | 0.10 / 0.14 / 0.28 | 0.14 / 0.18 / 0.26 |
+| Inbox flush returned | 5.38 / 89.07 / 104.33 | 29.36 / 63.13 / 84.44 | 20.48 / 96.31 / 220.03 |
+| First usage flush returned | 5.42 / 89.23 / 104.46 | 29.42 / 63.24 / 84.64 | 20.59 / 96.44 / 220.23 |
+| First ledger flush returned | 13.55 / 98.42 / 113.55 | 37.53 / 79.89 / 95.76 | 30.61 / 106.23 / 229.58 |
+| First event log sync returned | 16.52 / 102.25 / 116.73 | 40.58 / 83.84 / 98.75 | 33.50 / 109.68 / 232.45 |
+| Final usage flush returned | 30.12 / 110.71 / 155.69 | 83.86 / 115.01 / 136.26 | 186.34 / 265.83 / 412.47 |
+| Final ledger flush returned | 30.15 / 110.75 / 155.79 | 83.88 / 115.07 / 136.29 | 186.45 / 265.94 / 412.56 |
+| Final event log sync returned | 34.42 / 114.06 / 159.52 | 87.52 / 118.73 / 138.63 | 190.53 / 271.47 / 416.38 |
+| Sending agent exited | 25.77 / 31.73 / 35.36 | 29.42 / 34.26 / 39.95 | 28.52 / 35.96 / 41.80 |
+| Receiving agent exited | 28.36 / 33.95 / 41.62 | 31.09 / 37.85 / 44.61 | 31.15 / 41.53 / 49.48 |
+| Node exited | 35.57 / 115.75 / 162.46 | 90.11 / 121.33 / 139.70 | 194.80 / 274.59 / 418.92 |
+| Supervisor exited | N/A | 101.24 / 133.15 / 147.79 | 208.48 / 287.57 / 429.86 |
+| Holder exited | N/A | 314.63 / 352.43 / 364.19 | 317.08 / 342.70 / 483.50 |
+
+The ledger, usage totals, event sequence and checksums, and last transcript answer survived all 60 runs across the two batches.
+Each time, reopening the data offered the interrupted recipient for Resume. It started a new process in the same session and
+answered another prompt. The unread message was present immediately after stop in 18/20 foreground, 20/20 detached, and 18/20
+LaunchAgent runs. In the four misses, receiver exit was observed 26.94–47.82 ms after the first signal, and the inbox phase
+returned at 104.10–171.72 ms. The message had yet to reach disk at the stop request in each miss. All six controls with agent
+signals held until 250 ms retained the message. An inbox belongs to its current run, and the next node start sweeps inboxes for
+runs it could not take up. These checks cover what reached disk before reopening the node. [Inbox lifecycle](../../crates/agora-node/src/inbox_store.rs)
+
+`launchctl print` reported `exit timeout = 5` with no `ExitTimeOut` override. In a separate scratch job that caught `SIGTERM` and
+kept running, `bootout` reached the handler in 3.06 ms and the job exited 5.011 s after the handler. This is the observed job-stop
+interval for this build and login domain. The test used simulated shutdown signals and checked local data after process exit.
+Actual system power-off, restart and sudden power loss remain unmeasured.
+
+**Verdict.** The current signal path saved the ledger, pending usage, event log and conversation in every tested stop. The
+unread inbox gap occurred when a recipient exited before its pending message reached disk. Proceed with card 2 and measure
+whether the GUI session notice consistently precedes both recipient exit and `SIGTERM`, using the direct foreground and GUI
+LaunchAgent cases that showed the gap. Test a cancelled logout as well. If preserving an unread message through a **new** agent
+run becomes a requirement, decide how to carry it across runs separately from the macOS notification hook.
