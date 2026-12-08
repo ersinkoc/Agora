@@ -79,6 +79,30 @@ machines cannot reach it.
 
 Next: [Start an agent](add-an-agent.md).
 
+## The desktop app (optional)
+
+The window also comes as its own app, without a browser tab. Every release since 0.3.61 carries its installers beside the `agora`
+program, on the [releases page](https://github.com/ersinkoc/Agora/releases):
+
+| System | File | Install |
+| --- | --- | --- |
+| Linux | `agora-desktop-linux-x86_64.AppImage` | Put it in `~/.local/bin` or `~/Applications` and make it runnable (`chmod +x`). It needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`) |
+| Linux (Debian, Ubuntu) | `agora-desktop-linux-amd64.deb` | `sudo apt install ./agora-desktop-linux-amd64.deb` (installs `agora-desktop` and its menu entry) |
+| macOS | `agora-desktop-macos-arm64.dmg` | Open it and drag Agora to Applications |
+| Windows | `agora-desktop-windows-x64.setup.exe` | Run it; it installs for you only, no administrator rights |
+
+Each file has a `.sha256` and a release signature (`.sig`) beside it. Check them before you install, as `agora update` does for the
+program: `sha256sum -c agora-desktop-….sha256`, then, with the release key from
+[docs/security/release-key.pub](../security/release-key.pub) in a file `allowed_signers` as `agora-release <key>`:
+`ssh-keygen -Y verify -f allowed_signers -I agora-release -n file -s FILE.sig < FILE`.
+
+The installers are not signed with an Apple or Microsoft code-signing identity yet, so macOS asks you to open the app from
+right-click > Open the first time, and Windows SmartScreen asks you to choose More info > Run anyway.
+
+The app's first screen asks for the hub's address and its certificate (`ca.pem` in the hub's folder; on a machine that joined
+another's hub, in `~/.agora/link`). It shows the certificate's fingerprint: compare it with `agora hub fingerprint` before you
+press Connect. The app updates separately from `agora`: after `agora update`, install the release's matching installer too.
+
 ## Every day
 
 - `agora` opens the window again (it starts Agora first if it is not running).

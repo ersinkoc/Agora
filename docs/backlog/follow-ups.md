@@ -182,6 +182,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Accessibility → Display → Reduce motion at an unlocked Mac and watched the app follow it with no restart (a place change, a menu,
   the second area). The rest of the shell's macOS rows are done
   ([review](../reviews/2026-12-macos-desktop-shell.md)).
+- **The desktop `.deb` is a package named `agora`** (t-4247, 2026-12-08, agent-191). Tauri names it from `productName`; it installs only
+  `/usr/bin/agora-desktop`, its icons and `Agora.desktop` (checked in desktop.yml run 48023002459), so nothing clashes with the `agora`
+  program in `~/.local/bin` today. If the program itself ever ships as a `.deb`, or a distribution has a package named `agora`, rename the
+  app's package to `agora-desktop` first (Tauri's deb settings), and keep the `.desktop` entry's name, which `agora desktop` looks for.
+- **The release workflow's desktop job has not run on a tag yet** (t-4247, 2026-12-08, agent-191). `desktop.yml` built all three on
+  2026-12-08 (run 48023002459); `release.yml`'s `desktop` job and its renames are first proved at the 0.3.61 tag: check that the four
+  `agora-desktop-*` files, their `.sha256` and `.sig` are attached and that `agora-manifest.json` does not list them as targets.
 - **Audit retention: routine rows are kept forever** (t-815 measurements, 2026-12-03, **decision**). On blackview's hub, 21.5 days
   held 288,754 audit rows (25 MB) against 126,275 events (17 MB); of the last day's 27,110 audit rows, 75 % were `TerminalInput`. Such
   a row holds no typed content (checked by agent-113 and agent-86: only `at_ms`, who, session handle, the action name, node, outcome,
