@@ -45,6 +45,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   seen, not yet reproduced on purpose). Started again at once after its process was killed, the app panicked on "webview resource in
   use" (WebView2, 0x800700AA): no window, exit 101. The previous instance's WebView2 still held its user data folder. The app should
   say so (a native message, not a panic) and retry for a few seconds before giving up.
+- **The desktop app twice saved the hub `agora desktop` asked for with no Connect** (t-4246, white/agent-85 on WHITE, 2026-12-08; seen
+  twice, unexplained). With a saved hub that did not answer, `hub.json` became the asked hub (localhost:17446) once during the 0.3.61
+  check and once at 13:35:08, while a CDP script that had timed out waiting for the form touched nothing. Five watched runs since, with
+  no input (two right after force-killing the previous instance), never connected by themselves. Both times a scratch hub was up and
+  `agora desktop` had started the app minutes before. By the code only the `connect` command writes `hub.json`, and only two callers
+  reach it: the form's submit and the saved hub's own start (`apps/desktop/ui/shell.js`); the "Use … instead" button fills the form
+  in and connects nothing. Guesses: a stray Enter, or a second app process `agora desktop` started. Next step: the app logs each
+  `connect` with its cause (submit or saved start) and pid, and a sighting checks whether an earlier run had already connected to that
+  hub.
 - **The hub's published node capabilities are at their documented cap of 16** (t-3205 S8b 2d, f603fbd3d; agent-191, 2026-12-06).
   `projection::PUBLISHED_CAPABILITIES` fails a const assert at a 17th word, and `agent.activity.v1` (ADR-0161) and
   `hub.auto_takeover.v1` are coming. Only `protocol.md` (ADR-0132's `NodeSnapshot.capabilities`, "at most 16") sets the number. Nothing
