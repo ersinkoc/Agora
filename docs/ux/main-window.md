@@ -25,8 +25,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   place lists. A button in its head, a click on the current place's icon or Ctrl+B folds it away; the icon bar stays, and a click
   on the place brings it back. Its head has no title beside the labelled icon bar, which names the place under its icon (as does the
   crumb); with icons only, the title names the place (t-4268, from the t-4232 gap audit; notes-199.md). Home: projects and machines. Needs you: each request, oldest deadline
-  first, saying how long it waited, then
-  agents that wait without one. Agents: Start; the filter and the project on one row (the project a button, **All projects ▾**, whose
+  first, with the asking agent's avatar (a bell when the window does not know the agent), how long it waited and the needs dot (t-4362),
+  then agents that wait without one. Agents: Start; the filter and the project on one row (the project a button, **All projects ▾**, whose
   menu checks the chosen one and counts each project's agents, then Add a project); **Machine · Project · Agent · State** as tabs with
   an accent underline that never cut a word; then the list in flat 40 px rows (the one in front tinted, no framed cards), which scrolls
   only up and down; a hovered row's Rename and Close cover its end on the row's colour (t-3977, `docs/ux/shell-chrome.md`). Board: its head holds
@@ -59,8 +59,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   says "Folded to give the panes room"; it opens again by itself once the window has room, unless the person closed it, and opens
   anyway when the person asks. The second area's drag then stops at the width that keeps the 480 px beside the sidebar as shown.
 - **Main area:** the place's view. Home is the fleet console with only the first request as a card and "N more in Needs you"; Needs you
-  shows the chosen request whole, else the one that expires first (t-4271, `NeedsRequest.tsx`): the ask, how long it waited and is left,
-  the agent's full request open under it, then Deny, Allow always where offered and Allow, a start or a switch as Review shows it, with
+  shows the chosen request whole, else the one that expires first (t-4271, `NeedsRequest.tsx`): the ask with the agent's machine and project
+  beside it, how long it waited and is left, the agent's full request open under it (an edit whose input is one edit tool's whole
+  shape is drawn as the lines it removes and adds instead, from that input only, with the input as it came one click away; t-4362), then Deny, Allow always where offered and Allow, a start or a switch as Review shows it, with
   the answer rules of every request card (docs/ux/approvals.md; T44; [dark](screens/needs-whole-1440-dark.png), [light](screens/needs-whole-1440-light.png)); with none waiting, the agents that wait without one or the calm line; Agents is the panes; Board is a project's columns: the one chosen, else the one last opened there, else the first, named in
   the crumb (t-4270) and in its title with its task count, its bar holding only the search (t-4357), and All projects every board with the ones other people write; Team chat shows the chosen room's,
   conversation's or agent's messages under its head, oldest first, with the composer under them (t-4360); Changes and Office are today's panels. Machines lists one machine per row (the one chosen in its second area alone) (the hub's first, then a standby, then online before offline), its facts and gauges at

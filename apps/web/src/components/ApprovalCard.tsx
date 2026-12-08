@@ -1,8 +1,9 @@
-import { useId, useLayoutEffect, useRef } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { AskTimes } from './AskTimes';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { approvalName } from '../net/approvalText';
+import { editDiff } from '../net/editDiff';
 import { decidableInline } from '../net/fleet';
 import { detailText } from '../net/tool';
 import { visible, type ApprovalModel } from '../net/view';
@@ -10,6 +11,7 @@ import { kindOf } from './AgentTile';
 import { AlwaysNote, AlwaysOnly, alwaysNoteId, type AlwaysSurface } from './AllowAlways';
 import { ApprovalRequest, AnswerButtons, ASK_ICON, askKind, askTitle, type ApprovalDensity, PINNED_ANSWERS_REM, useBelowRem, useNarrowPane, usePinnedRow } from './ApprovalRequest';
 import { Icon } from './Icon';
+import { EditDiffView } from './EditDiffView';
 import { AgentAvatar, Button } from './kit';
 import { ReviewableRequest } from './ReviewRequest';
 import type { StartChoice } from './StartApproval';
@@ -44,10 +46,13 @@ export type RequestAgent = Pick<AgentTileModel, 'accent' | 'kind' | 'name'>;
 // during the dwell, while an answer goes and once it went, and while the link is down (with the reason under the ask). Above a chat's
 // composer in a short pane it is one row (#1082, `usePinnedRow`): the ask whole with Deny and Allow where `decidableInline` allows and the
 // pane is wide enough for them beside it, else the title and Review, which opens the whole card in place.
-export function PlainRequest({ approval: x, density, surface, agent, alert, busy, narrowable, guard, onAnswer, onOpen, openFull }: {
+export function PlainRequest({ approval: x, density, surface, agent, project, alert, busy, narrowable, guard, onAnswer, onOpen, openFull }: {
   approval: ApprovalModel;
-  // Needs you's main area (t-4271): the agent's full text shown open, not one click away.
+  // Needs you's main area (t-4271): the agent's full text shown open, not one click away. t-4362 (a): an edit whose input reads whole as a
+  // known shape is drawn as its lines instead (EditDiffView, from the input only), with the input as it came one click away.
   openFull?: boolean;
+  // Needs you's main area (t-4362 (a)): the asking agent's project, after its machine beside the title.
+  project?: string;
   density: ApprovalDensity;
   surface: AlwaysSurface;
   agent?: RequestAgent;
@@ -73,7 +78,10 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
   const sent = guard.status(x.id) === 'sent';
   const off = { disabled: busy || guard.stale, 'aria-disabled': !guard.canAnswer(x.id) || undefined, 'aria-describedby': guard.stale ? why : undefined };
   const avatar = agent ? <AgentAvatar accent={agent.accent || 'var(--agent-slate)'} kind={kindOf({ kind: agent.kind, name })} size="s" /> : undefined;
-  const where = x.machineName?.trim() ? <bdi>{visible(x.machineName)}</bdi> : undefined;
+  const facts = [x.machineName?.trim(), project?.trim()].filter((f): f is string => !!f).map(visible);
+  const where = facts.length ? <bdi>{facts.join(' · ')}</bdi> : undefined;
+  const isEdit = askKind(x) === 'edit';
+  const diff = useMemo(() => (openFull && isEdit && x.detail ? editDiff(x.detail) : undefined), [openFull, isEdit, x.detail]);
   if (pin.row) {
     // The button goes with the row: the card that opens takes the focus, so it is not lost to the page.
     const open = () => { pin.open(); if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => host.current?.focus()); };
@@ -105,7 +113,8 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
         {/* t-4156: how long it waited and how long is left, under the title. */}
         <AskTimes approval={x} as="p" className="approval-req__times" />
         <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>
-        {x.detail && <FullRequest detail={x.detail} open={openFull} />}
+        {diff && <EditDiffView diff={diff} />}
+        {x.detail && <FullRequest detail={x.detail} open={openFull && !diff} />}
         <CutNote approval={x} />
         {/* ADR-0101: "Allow always" only when the request offers it; in the place of Allow (the primary) when it offers nothing else. */}
         <AlwaysOnly approval={x} className="mt-1" />

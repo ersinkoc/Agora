@@ -906,6 +906,18 @@
   .approval-req__what { @apply m-0 min-w-0 break-words text-ink; }
   .approval-req__cmd { @apply inline-block max-w-full rounded-xs align-top font-mono; font-size: var(--text-caption); padding: 0.0625rem 0.375rem; background: color-mix(in oklab, var(--text) 7%, transparent); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 16rem; overflow-y: auto; }
   .approval-req__foot { @apply col-start-2 col-end-4 min-w-0; }
+  /* t-4362 (a): an edit request's lines in Needs you's main area (EditDiffView): the file and its counts, then the lines, framed as the
+     frame draws them. Long lines wrap (nothing of what is asked scrolls out of sight sideways); a long change scrolls inside its frame. */
+  .approval-diff { @apply m-0 min-w-0 overflow-hidden rounded-s border border-line; background: var(--surface-0); }
+  .approval-diff__head { @apply flex min-w-0 items-center justify-between gap-2 border-b border-line px-3 py-1.5; }
+  .approval-diff__path { @apply min-w-0 break-all font-mono font-semibold text-ink; font-size: var(--text-caption); }
+  .approval-diff__count { @apply flex-none rounded-xs px-1.5 text-muted; font-size: var(--text-caption); font-variant-numeric: tabular-nums; background: color-mix(in oklab, var(--text) 7%, transparent); }
+  .approval-diff__note { @apply m-0 border-b border-line px-3 py-1 text-muted; font-size: var(--text-caption); }
+  .approval-diff__part + .approval-diff__part { @apply border-t border-line; }
+  .approval-diff__lines { @apply m-0 overflow-y-auto py-1 font-mono text-ink; font-size: var(--text-caption); max-height: 24rem; }
+  .approval-diff__line { @apply grid; grid-template-columns: 1.5rem minmax(0, 1fr); }
+  .approval-diff__sign { @apply select-none text-center; }
+  .approval-diff__text { @apply pe-3 whitespace-pre-wrap; overflow-wrap: anywhere; }
   /* Card and full: the buttons under the ask, at the end. */
   .approval-req--card .kit-callout__actions, .approval-req--full .kit-callout__actions { @apply col-start-2 col-end-4 row-span-1 row-start-auto mt-1 justify-end; }
   /* A wide card (above a terminal) keeps its buttons at the end of the first line, as the row does. */

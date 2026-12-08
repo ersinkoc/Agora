@@ -8,7 +8,8 @@ import { Details } from '../components/Inspector';
 import { AskTimes } from '../components/AskTimes';
 import { BoardColumns } from '../components/BoardView';
 import { Icon } from '../components/Icon';
-import { ListRow } from '../components/kit';
+import { AgentAvatar, ListRow } from '../components/kit';
+import { agentKindOf } from '../net/fleet';
 import { needsAttention } from '../model';
 import { askKind, askTitle } from '../components/ApprovalRequest';
 import { NeedsRequest } from './NeedsRequest';
@@ -120,9 +121,14 @@ function NeedsSecond({ state, nav, actions }: PlaceProps) {
   return <>
     <SideTitle labelKey="attention-title" />
     <div className="shell-list">
-      {list.map((x) => <ListRow key={x.id} current={nav.item === x.id} onClick={() => nav.go('needs', x.id)} leading={<Icon name="bell" className="size-4 text-needs-you" />}
-        label={<span className="shell-two"><b>{x.agentName || x.machineName || x.action}</b><span>{t(`office-asks-${askKind(x)}`)}{x.machineName ? ` · ${x.machineName}` : ''}</span></span>}
-        meta={<AskTimes approval={x} className="shell-meta" />} />)}
+      {list.map((x) => {
+        // t-4362 (a): the asking agent's avatar (the bell when the window does not know the agent) and the needs dot after how long it waited.
+        const a = state.fleet.find((f) => f.id === x.agentId);
+        return <ListRow key={x.id} current={nav.item === x.id} onClick={() => nav.go('needs', x.id)}
+          leading={a ? <AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" /> : <Icon name="bell" className="size-4 text-needs-you" />}
+          label={<span className="shell-two"><b>{x.agentName || x.machineName || x.action}</b><span>{t(`office-asks-${askKind(x)}`)}{x.machineName ? ` · ${x.machineName}` : ''}</span></span>}
+          meta={<><AskTimes approval={x} className="shell-meta" /><span aria-hidden className="shell-dot shell-dot--needs" /></>} />;
+      })}
       {waiting.map((a) => <ListRow key={a.id} onClick={() => actions.openAgent(a.id)} leading={<span aria-hidden className="shell-dot shell-dot--needs" />}
         label={<span className="shell-two"><b>{a.name}</b><span>{a.machine}{a.project ? ` · ${a.project}` : ''}</span></span>} />)}
       {list.length === 0 && waiting.length === 0 && <SideCalm line={t('attention-empty')} hint={t('shell-calm-needs-hint')} />}
@@ -142,7 +148,7 @@ function NeedsMain(p: PlaceProps) {
   const resolve = p.actions.resolve;
   return <div className="shell-scroll"><div className="max-w-3xl p-4">
     {/* Keyed by the request: another one shown is a new card, whose dwell starts again (T44). */}
-    <NeedsRequest key={one.id} approval={one} agent={agent} stale={p.state.link !== 'live'} onOpen={agent ? () => p.actions.openAgent(agent.id) : undefined}
+    <NeedsRequest key={one.id} approval={one} agent={agent} project={agent?.project} stale={p.state.link !== 'live'} onOpen={agent ? () => p.actions.openAgent(agent.id) : undefined}
       onResolve={resolve ? (ok, choice, always) => resolve(one, ok, choice, always) : undefined} />
   </div></div>;
 }

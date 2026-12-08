@@ -732,6 +732,10 @@ tool-move = Taşıma
 tool-think = Düşünme
 tool-other = Adım
 approval-full-request = İsteğin tamamı
+# t-4362 (a): an edit request drawn as the lines it removes and adds (Needs you's main area).
+approval-diff-lines = { $added } satır eklenir, { $removed } satır silinir
+approval-diff-every = Bu metnin geçtiği her yer değişir, yalnızca ilki değil.
+approval-diff-whole = Dosyanın tamamı, ajanın yazacağı haliyle.
 # t-944: needs a native read.
 approval-request-cut = Ajanın isteğinin bir bölümü kısaltıldı. Bu isteğe yalnızca bir defalığına izin verebilirsiniz.
 notice-adapter-turn_failed = Ajanın sırası başarısız oldu (hata { $rpc_code }). Sağlayıcısı isteği reddetmiş olabilir; yeniden deneyin ya da başka bir model seçin. { $stderr_tail }

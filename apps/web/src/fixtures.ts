@@ -104,7 +104,9 @@ export const demoSkipApproval = { id: 'demo/9', node: 'demo', localId: '9', agen
 
 // The demo window's one waiting approval, for the first demo agent.
 // t-4271: asked 8 minutes before the demo opened, so Needs you's rows and cards say how long it waited (the same words on every run).
-export const demoApprovals = [{ id: 'demo/1', node: 'demo', localId: '1', agentId: 'a1', agentName: 'claude · amber', action: 'Edit src/auth.rs', detail: '+12 −3', expiresAtMs: 0, requestedAtMs: Date.now() - 8 * 60_000 }];
+// t-4362 (a): the edit's input as an agent sends it (under the machine's 300-byte cut), so Needs you draws its lines as the frame does.
+const demoEditDetail = JSON.stringify({ file_path: 'src/auth.rs', old_string: '    let token = req.header("x-token")?;', new_string: '    let token = req.cookie("session").or_else(|| req.header("x-token"))?;\n    if token.len() > MAX_TOKEN { return None; }' });
+export const demoApprovals = [{ id: 'demo/1', node: 'demo', localId: '1', agentId: 'a1', agentName: 'claude · amber', machineName: 'Laptop', action: 'Edit', detail: demoEditDetail, expiresAtMs: 0, requestedAtMs: Date.now() - 8 * 60_000 }];
 // ADR-0101: a request whose agent offers an answer it remembers as well as a single one, one that offers only that, and an agent that
 // holds two such answers ("Asks less").
 export const demoAlwaysApproval = { id: 'demo/7', node: 'demo', localId: '7', agentId: 'demo/a9', agentName: 'wstack · teal', action: 'run_command', detail: 'git status', expiresAtMs: 0, always: { label: 'Always allow git status', optionId: 'allow-always-1', only: false } };

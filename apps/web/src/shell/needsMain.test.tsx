@@ -81,11 +81,45 @@ describe('Needs you’s main area', () => {
   it('shows the chosen one, with the agent’s full text open, not one click away', () => {
     draw({ item: 'n1/p2' });
     expect(main().textContent).toContain('wants to change a file');
-    draw({ item: 'n1/p2', approvals: [ask(), { ...later, action: 'Edit', detail: edit }] });
+    // An input that is not one edit tool's whole shape (here a key no edit tool sends) is shown as it came, open.
+    draw({ item: 'n1/p2', approvals: [ask(), { ...later, action: 'Edit', detail: JSON.stringify({ ...JSON.parse(edit), note: 'and b.rs' }) }] });
     const full = main().querySelector('details');
     expect(full?.hasAttribute('open')).toBe(true);
     expect(full?.textContent).toContain('new_string');
-    expect(full?.textContent).toContain('req.cookie(');
+    expect(full?.textContent).toContain('and b.rs');
+    expect(main().querySelector('[data-edit-diff]')).toBeNull();
+  });
+
+  // t-4362 (a), the round 3 close audit's gap 7: the frame shows the change itself (the file and its lines) above the answers.
+  it('draws an edit as the lines it removes and adds, from its own input, with the input as it came one click away', () => {
+    draw({ item: 'n1/p2', approvals: [ask(), { ...later, action: 'Edit', detail: edit }] });
+    const diff = main().querySelector('[data-edit-diff]');
+    expect(diff?.querySelector('figcaption')?.textContent).toContain('src/auth.rs');
+    expect(diff?.textContent).toContain('1 line added, 1 removed');
+    const lines = [...(diff?.querySelectorAll('[data-line]') ?? [])].map((l) => `${l.getAttribute('data-line')} ${l.lastElementChild?.textContent}`);
+    expect(lines).toEqual(['del let token = req.header("x-token")?;', 'add let token = req.cookie("session")?;']);
+    const full = main().querySelector('details');
+    expect(full?.hasAttribute('open')).toBe(false);
+    expect(full?.textContent).toContain('new_string');
+    // Above the answers, inside the card the answers belong to.
+    const card = main().querySelector('[data-density="full"]') as HTMLElement;
+    expect(card.contains(diff as Node)).toBe(true);
+    expect(diff?.compareDocumentPosition(button('Allow') as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('draws no lines for a cut input, for a request that is not an edit, or anywhere but the main area', () => {
+    draw({ item: 'n1/p2', approvals: [ask(), { ...later, action: 'Edit', detail: `${edit.slice(0, 40)}\u2026` }] });
+    expect(main().querySelector('[data-edit-diff]')).toBeNull();
+    draw({ item: 'n1/p2', approvals: [ask(), { ...later, action: 'run_command', detail: edit }] });
+    expect(main().querySelector('[data-edit-diff]')).toBeNull();
+    draw({ item: 'n1/p2', approvals: [ask(), { ...later, action: 'Edit', detail: edit }],
+      extra: <ApprovalCard approval={{ ...later, action: 'Edit', detail: edit }} onResolve={() => true} /> });
+    expect(host.querySelectorAll('[data-edit-diff]')).toHaveLength(1);
+  });
+
+  it('names the asking agent’s machine and project beside the title', () => {
+    draw({ item: 'n1/p2' });
+    expect(main().querySelector('.approval-req__where')?.textContent).toBe(`laptop · ${amber?.project}`);
   });
 
   it('offers Allow always only where the request does', () => {
@@ -146,6 +180,17 @@ describe('Needs you’s main area', () => {
     draw({ item: 'demo/2', approvals: [demoStartApproval as unknown as ApprovalModel] });
     expect(main().querySelector('[data-density="full"]')?.textContent).toContain('asks to start');
     expect(main().querySelector('[data-review-dialog]')).toBeNull();
+  });
+
+  // t-4362 (a): the second area's rows carry the asking agent's avatar and the needs dot, after how long each waited.
+  it('draws each row with the agent’s avatar and the needs dot, the bell only for an agent the window does not know', () => {
+    draw({ approvals: [ask(), { ...later, agentId: 'gone', agentName: 'codex · rose' }] });
+    const rows = [...host.querySelectorAll('aside .shell-list > *')].filter((r) => r.textContent?.includes('wants to'));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.querySelector('.kit-avatar')).not.toBeNull();
+    expect(rows.map((r) => !!r.querySelector('.shell-dot--needs'))).toEqual([true, true]);
+    expect(rows[1]?.querySelector('.kit-avatar')).toBeNull();
+    expect(rows[1]?.textContent).toContain('codex · rose');
   });
 
   it('keeps the calm line when nothing waits', () => {

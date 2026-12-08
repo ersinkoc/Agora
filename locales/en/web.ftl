@@ -776,6 +776,16 @@ tool-move = Move
 tool-think = Thinking
 tool-other = Step
 approval-full-request = Full request
+# t-4362 (a): an edit request drawn as the lines it removes and adds (Needs you's main area).
+approval-diff-lines = { $added ->
+    [one] 1 line added
+   *[other] { $added } lines added
+}, { $removed ->
+    [one] 1 removed
+   *[other] { $removed } removed
+}
+approval-diff-every = Every place this text occurs changes, not only the first.
+approval-diff-whole = The whole file, as the agent would write it.
 approval-request-cut = Part of the agent's request was shortened. You can allow this request only once.
 notice-adapter-turn_failed = The agent's turn failed (error { $rpc_code }). Its provider may have refused the request; try again or choose another model. { $stderr_tail }
 notice-adapter-turn_stopped = The agent stopped its turn ({ $stop_reason }).

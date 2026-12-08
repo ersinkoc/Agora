@@ -8,11 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **Needs you shows an edit's input, not a drawn diff** (t-4271, agent-197, 2026-12-08; the t-3703 frame `needs`, agent-191's call). The
-  main area draws the chosen request whole, an edit's input open as the agent sent it (its file, old and new text as JSON), not the
-  frame's red and green lines. A drawn diff must come from the request's own input only (never the agent's workspace diff, which is what
-  it already changed, not what it asks), cover every edit tool's shape (one replacement, several, a whole file, `replace_all`) and fall back
-  to the raw input for any shape it does not know, so nothing beside Allow says less than the request.
+- **An edit request outside Needs you's main area shows its input as JSON** (t-4362 (a), agent-28, 2026-12-08). Needs you's main area
+  draws an edit as its lines (`editDiff`, `EditDiffView`); the phone's request cards (Home and Needs you) show the same input as raw
+  JSON, wrapped, as every real edit request has shown there (the demo's request carries one since t-4362, so `home-phone` shows it).
+  The phone's full card could draw the lines the same way, with the same rules (the request's own input only, known shapes, the input
+  one click away).
 - **A person cannot reopen a done task, or move one to Review or Done themselves** (t-3918, 2026-12-07). The card's **Move to**
   lists only the columns an existing action reaches (give, take back, the review's Accept and Return). Reopening a done task, or a
   person moving a Backlog or Doing task to Review or Done without an agent, needs a new `BoardEdit` arm (a schema step) and a
