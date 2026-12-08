@@ -12,15 +12,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   lists only the columns an existing action reaches (give, take back, the review's Accept and Return). Reopening a done task, or a
   person moving a Backlog or Doing task to Review or Done without an agent, needs a new `BoardEdit` arm (a schema step) and a
   **decision**: ADR-0148 keeps moves to their meaning, only an agent claims and only a person accepts. Wait for the maintainer to ask.
-- **What checking the browser e2e scripts under the window shell left** (t-3703 S5, t-4097, 2026-12-08). Every script now passes under
-  both frames (`AGORA_E2E_FRAME=shell` or `old`, read by `scripts/e2e-frame.mjs`); the last, node-update, since its releases come from a
-  local HTTP host and its newer program is stripped under a release's 200 MiB (agent-28). Left: `e2e-terminal-paste` can time out once on
-  the first run after a build (vite's cold dependency bundle; the next run passes). A window under 700 px draws neither frame's marker, so
-  `goPlace` there fails after 30 s instead of skipping (agora-ac, n2). `chooseFrame` starts every test's shell on Agents, so no CI run sees
-  a new person's first load (Home, nothing stored): one script should open a fresh window without it and check that Home draws.
-- **The Agents list's documented screens predate t-4238** (agent-113, 2026-12-08). `docs/ux/screens/agents-list-*.png`
-  (`scripts/screenshots-agents-list.mjs`, a real hub and node with the fake adapter) still show the Needs you section above the shell's
-  projects and the old line two (branch, machine, `±N`). Retake them with a build that has t-4238; `agents-list-fit-*.png` show the new list.
 - **WrongStack's structured kind has no route for shared skills** (t-2398, agent-113, 2026-12-08). `wrongstack-acp` is started through
   an adapter, so it takes skills only through a variable of `SKILLS_ENV` (`agora-adapters`), and that variable names the node's folder
   itself, while `WRONGSTACK_SKILLS_DIRS` would have to name its `skills/` folder below. It needs an engine step: a layout whose folder
