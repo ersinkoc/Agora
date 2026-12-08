@@ -570,8 +570,9 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       const retry = fold === 2 && link !== 'live' && !!onRetry;
       return [
         ...(retry ? [{ label: t('link-retry'), run: onRetry }] : []),
-        ...(previews ? [{ label: t('preview-panel'), icon: 'monitor' as const, run: showPreview }] : []),
-        { label: t('layout-tools'), icon: 'terminal', divider: retry, items: inAgents(toolItems(false)) },
+        // The line under Retry sits on whatever comes right after it: Preview when there is one, else Tools (agent-113's N2).
+        ...(previews ? [{ label: t('preview-panel'), icon: 'monitor' as const, divider: retry, run: showPreview }] : []),
+        { label: t('layout-tools'), icon: 'terminal', divider: retry && !previews, items: inAgents(toolItems(false)) },
         { label: t('layout-menu'), icon: 'layout', items: inAgents(shellLayout.items()) },
         { label: t('theme-chooser-open'), icon: 'palette', divider: true, run: () => setThemeAsked((n) => n + 1) },
         { label: t('map-link'), icon: 'map', run: () => goPlace('office') },

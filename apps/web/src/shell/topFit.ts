@@ -49,7 +49,8 @@ const kindOf = (e: Element): TopItem['kind'] =>
 /** The fold level, for what the end group holds (More offers Retry only at level 2). */
 export const TopFold = createContext<FoldLevel>(0);
 
-/** The end group's ref and its fold level. It measures after every render (an item came or went) and when its size changes. `down`: the
+/** The end group's ref and its fold level. It measures when something in the group changed (an item came or went, a
+ *  text, the fold) and when its size changes. `down`: the
  *  link is not live. While it retries, the link flips connecting ↔ offline about every 1.4 s and Retry is gone for a moment each time; its
  *  last width stays, so the fold does not open and close with each retry (mac/agent-67, the 0.3.60 freeze). */
 export function useTopFit(down = false): [RefObject<HTMLDivElement | null>, FoldLevel] {
@@ -57,6 +58,18 @@ export function useTopFit(down = false): [RefObject<HTMLDivElement | null>, Fold
   const [level, setLevel] = useState<FoldLevel>(0);
   const last = useRef<TopWidths>({ wide: 0, more: 0, drop: 0 });
   const measure = useRef(() => {});
+  // What the last measure saw, read without layout (classes, text, the fold): a window render that changed none of it reads no layout
+  // (agent-113's N3). A change of room comes through the ResizeObserver, which measures whatever this says.
+  const seen = useRef('');
+  const signature = (el: HTMLElement) => `${level}|${down}|${Array.from(el.children, (c) => `${c.className}:${c.childElementCount}:${c.textContent}`).join('/')}`;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const now = signature(el);
+    if (now === seen.current) return;
+    seen.current = now;
+    measure.current();
+  });
   measure.current = () => {
     const el = ref.current;
     if (!el || typeof getComputedStyle !== 'function') return;
@@ -77,7 +90,6 @@ export function useTopFit(down = false): [RefObject<HTMLDivElement | null>, Fold
     const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
     setLevel((was) => foldLevel(was, items, gap, last.current, el.clientWidth));
   };
-  useLayoutEffect(() => measure.current());
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
