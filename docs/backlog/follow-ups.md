@@ -18,12 +18,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the first run after a build (vite's cold dependency bundle; the next run passes). A window under 700 px draws neither frame's marker, so
   `goPlace` there fails after 30 s instead of skipping (agora-ac, n2). `chooseFrame` starts every test's shell on Agents, so no CI run sees
   a new person's first load (Home, nothing stored): one script should open a fresh window without it and check that Home draws.
-- **Under the old frame, a narrow pane bar cuts the agent's name below the floor** (t-4097, agent-197, 2026-12-08).
-  `AGORA_E2E_FRAME=old node scripts/e2e-explorer-no-bars.mjs`: a 223 px pane bar shows 38 px of "codex · teal", under its 48 px floor.
-  It already fails on the v0.3.59 tag (437c97f7e), so it is not new; under the window shell the same check passes. Still failing after
-  t-4359 (437b02d0d, agent-113's sweep 8: 33–46 px at 209–248 px bars). Giving the bar's name t-4239's `keep` does not help: it keeps
-  the colour word ("teal", about 33 px), under the 48 px floor; the bar's own buttons take the room. Give the old frame's pane bar the
-  name's room first (its buttons fold into ⋯), or retire the check's old-frame run when the old frame goes.
 - **The Agents list's documented screens predate t-4238** (agent-113, 2026-12-08). `docs/ux/screens/agents-list-*.png`
   (`scripts/screenshots-agents-list.mjs`, a real hub and node with the fake adapter) still show the Needs you section above the shell's
   projects and the old line two (branch, machine, `±N`). Retake them with a build that has t-4238; `agents-list-fit-*.png` show the new list.

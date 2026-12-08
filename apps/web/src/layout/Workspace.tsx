@@ -636,11 +636,18 @@ function DividerLine({ d, host, dispatch }: { d: Divider; host: { current: HTMLD
 // `keep` (t-4239, a pane's tab): the name never shrinks below its last part (the colour word, its length in ch), so a tab never shows a one-letter stub
 // ("s." for "codex · slate"); the front still wraps away first (app.css), and the agent's number gives way (AgentNumber `fit`). Its high
 // flex-shrink makes the name give up its room first; the number (factor 1) takes the rest, so a tab never holds empty room beside a cut number.
+// t-4097's follow-up (the old frame's narrow pane bar): the floor is also never under 3rem, the 48 px a name needs to be read (a short
+// colour word, "teal", kept about 33 px), unless the whole name is shorter; below the strip's own threshold the name is hidden whole.
+export function keptNameWidth(text: string): string {
+  const cut = text.lastIndexOf(' · ');
+  const last = [...text.slice(cut + 3)].length + 0.5;
+  return `min(${[...text].length + 0.5}ch, max(${last}ch, 3rem))`;
+}
 function PaneName({ text, className = '', keep = false }: { text: string; className?: string; keep?: boolean }) {
   const cut = text.lastIndexOf(' · ');
   if (cut <= 0) return <span className={`min-w-0 truncate ${className}`} data-pane-name>{text}</span>;
   return (
-    <span className={`pane-name truncate min-w-0 ${className}`} style={keep ? { minWidth: `${[...text.slice(cut + 3)].length + 0.5}ch`, flexShrink: 20 } : undefined} data-pane-name>
+    <span className={`pane-name truncate min-w-0 ${className}`} style={keep ? { minWidth: keptNameWidth(text), flexShrink: 20 } : undefined} data-pane-name>
       <span className="pane-name__front"><span className="min-w-0 truncate">{text.slice(0, cut)}</span><span className="flex-none whitespace-pre"> · </span></span>
       <span className="pane-name__last">{text.slice(cut + 3)}</span>
     </span>

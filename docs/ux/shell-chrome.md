@@ -185,7 +185,8 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   - the state badge becomes the tab's state dot, with the state's word in the tab's tooltip; the info row also starts with it (a dot and
     the word), and says each fact once: no row for the agent's address (**Copy agent address** is in ⋯) and no second state row
     (t-4239, agent-85);
-  - a tab never cuts the agent's name to a stub: its colour word stays whole, and the number beside it gives way first, its machine
+  - a tab never cuts the agent's name to a stub: its colour word stays whole and the name never shows less than 3rem (48 px; the whole
+    name when it is shorter, t-4097's follow-up), and the number beside it gives way first, its machine
     shrinking before "#N" (t-4239);
   - the typing grant is never hidden in ⋯, but it is not in the strip either (t-4403, the maintainer): a grant for the pane's agent is a
     slim line at the pane's bottom, under the terminal, and one for a whole project or machine shows once in the status bar;

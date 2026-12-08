@@ -1,0 +1,1 @@
+- In a narrow pane, the tab in front keeps at least 48 px of the agent's name, not only a short colour word. (t-4097)
