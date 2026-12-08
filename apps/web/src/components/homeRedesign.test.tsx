@@ -349,17 +349,17 @@ describe('request cards: re-arming and the clock (merger review of #1028)', () =
     act(() => button('Allow').click());
     expect(sent).toEqual(['r2', 'r3']);
   });
-  it('does not start again when only the "Asked …" time changes, and does when the machine, project or ask does', () => {
+  it('does not start again when only the "asked … ago" time changes, and does when the machine, project or ask does', () => {
     vi.useFakeTimers();
     const sent: string[] = [];
     const onResolve = (x: ApprovalModel) => { sent.push(x.id); };
     const waiting = (over: Partial<AgentTileModel> = {}) => [agent('a', { state: 'needs-you', since: NOW - 15_000, ...over })];
     const x = ask('r1', 'a');
     render(waiting(), [x], onResolve);
-    expect(host.querySelector('.fleet-ask__time')?.textContent).toBe('Asked 15 seconds ago');
+    expect(host.querySelector('.fleet-ask__time')?.textContent).toBe('asked 15 sec ago');
     act(() => { vi.advanceTimersByTime(ATTENTION_DWELL_MS); });
     render(waiting(), [x], onResolve, NOW + 30_000);
-    expect(host.querySelector('.fleet-ask__time')?.textContent).toBe('Asked 45 seconds ago');
+    expect(host.querySelector('.fleet-ask__time')?.textContent).toBe('asked 45 sec ago');
     act(() => button('Allow').click());
     expect(sent).toEqual(['r1']);
     // Each of these does restart it: a press right after the change sends nothing, a press after a fresh dwell does.

@@ -208,7 +208,7 @@ describe('answering in the row', () => {
   });
   it('says how long it has waited, and offers Open for an agent that waits in its terminal', () => {
     const html = render(<AttentionQueue items={[{ kind: 'agent', key: 'a', agent: agent('a', { state: 'needs-you', since: NOW - 4 * 60_000 }), sinceMs: NOW - 4 * 60_000 }]} machines={[]} now={NOW} onOpen={noop} onResolve={noop} />);
-    expect(html).toContain('Asked 4 minutes ago');
+    expect(html).toContain('asked 4 min ago');
     expect(html).toContain(t('fleet-waiting-in-terminal'));
     expect(html).toContain('>Open<');
     expect(html).not.toContain('>Allow<');

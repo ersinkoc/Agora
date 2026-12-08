@@ -9,7 +9,7 @@ import { AgentAvatar, EmptyState, ListRow, Pill, Tag } from '../../../components
 import { useQuota } from '../../../components/Quota';
 import { shortCount } from '../../../components/sessionChoice';
 import { visible } from '../../../net/hidden';
-import { quotaView, resetAtText, resetShortText, resetsText, toolName, windowLabel, WARN_PERCENT, type QuotaBar } from '../../../net/quota';
+import { quotaView, resetShortText, resetsText, toolName, windowLabel, WARN_PERCENT, type QuotaBar } from '../../../net/quota';
 import { routeStateKey, routeTone, useQuotaViewAccess, type GroupWord, type ProjectQuotaView, type QuotaViewAccess } from '../../../net/quotaView';
 import { ago, duration } from '../../../net/time';
 import { agentKindOf } from '../../../net/fleet';
@@ -91,7 +91,7 @@ function UsageStatus({ state, nav }: PlaceProps) {
   ].join(' ');
   return <button type="button" className="shell-status__warn" title={title} aria-label={title} onClick={() => nav.go('usage', planItem(plan))}>
     <Icon name="warn" className="size-3.5" />
-    <span className="truncate">{bar ? t('shell-status-plan', { name, percent, when: resetAtText(bar.resetsAtMs, now) }) : t('shell-status-plan-bare', { name, percent })}</span>
+    <span className="truncate">{bar ? t('shell-status-plan', { name, percent, when: resetShortText(bar.resetsAtMs, now) }) : t('shell-status-plan-bare', { name, percent })}</span>
     {more > 0 && <span className="shell-status__more">{t('shell-status-plan-more', { count: more })}</span>}
   </button>;
 }

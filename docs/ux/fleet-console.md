@@ -49,8 +49,9 @@ The old frame's Home keeps the five counts below; the phone's Home has none eith
 2. **What needs you**, most urgent first: requests that expire soonest, then requests of unknown expiry, then agents waiting in their
    terminals, the longest-waiting first. Each is a **request card** (the row size of the one request component, [approvals.md](approvals.md#one-request-three-sizes):
    amber tint and hairline, never a bar on one side): an icon chip for the kind of ask, the agent's avatar, the ask as its title
-   ("codex · teal wants to run a command"; a start request's line is the start of its prompt), its machine and project, how long ago it asked, what it asks
-   (a request answered here as a mono chip that wraps, never cut), and the answers at the end, Deny then the primary Allow (in a narrow
+   ("codex · teal wants to run a command"; a start request's line is the start of its prompt), its machine and project, how long ago it asked
+   ("laptop · login-fix · asked 8 min ago", as Needs you and the phone say it, t-4479), what it asks (a request answered here as a mono
+   chip that wraps, never cut; an edit with its counts, "Edit · src/auth.rs +1 −1"), and the answers at the end, Deny then the primary Allow (in a narrow
    column they go under the ask). Six cards are shown; the rest are one press away.
    * **Allow and Deny are in the row only for a plain yes or no that needs no reading and is shown whole**: one line each of action and
      detail, 120 characters at most in all, no structured text, no hidden character, and never a request to start an agent (it carries a

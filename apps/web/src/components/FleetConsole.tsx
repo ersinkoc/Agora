@@ -7,7 +7,9 @@ import { type AttentionItem, type FleetFilter, FLEET_FILTERS, matchesModelPick, 
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
 import { GroupByControl, groupTitle } from './GroupByControl';
 import { ProjectChip, ProjectHint } from './ProjectMark';
-import { ago } from '../net/time';
+import { ago, agoShort } from '../net/time';
+import { editDiff } from '../net/editDiff';
+import { EditCounts } from './EditDiffView';
 import type { UsageSummary } from '../net/usage';
 import { approvalName } from '../net/approvalText';
 import { detailText } from '../net/tool';
@@ -167,7 +169,8 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
       project: agent ? visible(agent.project || agent.workspace) : undefined,
       ask: askOf(it),
       inline,
-      when: knownWait && it.sinceMs ? t('fleet-asked', { when: ago(it.sinceMs, now) }) : undefined,
+      // t-4479: as Needs you says it, "asked 8 min ago".
+      when: knownWait && it.sinceMs ? t('needs-asked-ago', { time: agoShort(it.sinceMs, now) }) : undefined,
       action: inline ? 'answer' : review ? 'review' : agent ? 'agent' : onReview ? 'panel' : 'none',
       agentId: agent?.id,
     };
@@ -213,13 +216,16 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
     if (it.kind === 'pair') return pairRow(it);
     const agent = it.agent;
     const { name, title, icon, machine, project, ask, inline, when, action, agentId } = model(it, inlineOk);
+    // t-4479: an edit's size on its ask line, as the phone and Needs you give it. Pure and bounded (EDIT_LINE_LIMIT).
+    const counts = it.kind === 'approval' && askKind(it.approval) === 'edit' && it.approval.detail ? editDiff(it.approval.detail) : undefined;
+    const where = [machine, project].filter(Boolean).join(' · ');
     const why = `fleet-stale-why-${it.key}`;
     const off = { 'aria-disabled': !(it.kind === 'approval' && canAnswer(it.approval.id)) || undefined, disabled: stale, 'aria-describedby': stale ? why : undefined };
     return card(it.key, 'fleet-ask', icon,
       <><bdi className="fleet-ask__name">{title}</bdi>{agent && <AgentNumber label={numbers.get(agent.id)} className="ms-1.5" />}</>,
       <>
         {/* A request that can be answered here is shown whole, never cut; the others may be cut because they are read in the full card. */}
-        <p className={`fleet-ask__what${inline ? '' : ' fleet-ask__what--clamp'}`} title={ask}>{inline ? <span className="fleet-ask__cmd" dir="auto">{ask}</span> : ask}</p>
+        <p className={`fleet-ask__what${inline ? '' : ' fleet-ask__what--clamp'}`} title={ask}>{inline ? <span className="fleet-ask__cmd" dir="auto">{ask}</span> : ask}{counts && <> <EditCounts diff={counts} /></>}</p>
         {inline && stale && <span id={why} className="fleet-ask__why">{t('fleet-stale-no-answer')}</span>}
         {it.kind === 'approval' && sentTo(it.approval.id) && <span role="status" className="fleet-ask__why">{t('attention-sent')}</span>}
       </>,
@@ -239,8 +245,8 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
         : action === 'panel' && onReview ? <Button size="sm" variant="primary" aria-label={t('fleet-review-for', { name })} onClick={onReview}>{t('fleet-review')}</Button> : null,
       <AgentAvatar accent={agent?.accent ?? 'var(--agent-slate)'} kind={kindOf({ kind: agent?.kind, name })} size="s" />,
       <>
-        <span className="fleet-ask__where">{[machine, project].filter(Boolean).join(' · ')}</span>
-        {when && it.sinceMs ? <time className="fleet-ask__time" dateTime={new Date(it.sinceMs).toISOString()}>{when}</time> : null}
+        {/* One line, "laptop · login-fix · asked 8 min ago": the separator is text, drawn only when both parts are. */}
+        <span className="fleet-ask__where">{where}{where && when && it.sinceMs ? ' · ' : ''}{when && it.sinceMs ? <time className="fleet-ask__time" dateTime={new Date(it.sinceMs).toISOString()}>{when}</time> : null}</span>
       </>);
   };
 

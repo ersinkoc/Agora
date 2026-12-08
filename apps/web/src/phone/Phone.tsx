@@ -35,7 +35,7 @@ import { ThemeEditor } from '../themes/ThemeEditor';
 import { PreviewPane } from '../components/PreviewPane';
 import { kindOf } from '../components/AgentTile';
 import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from '../components/ApprovalRequest';
-import { EditDiffView } from '../components/EditDiffView';
+import { EditCounts, EditDiffView } from '../components/EditDiffView';
 import { editDiff } from '../net/editDiff';
 import { AgentAvatar, Button, Callout, Pill, StatusPill, Tag } from '../components/kit';
 import { ATTENTION_DWELL_MS } from '../net/attention';
@@ -169,12 +169,11 @@ function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: { ask: 
   const off = { disabled: stale, 'aria-disabled': !guard.canAnswer(x.id) || undefined, 'aria-describedby': stale ? why : undefined };
   // Pure and bounded (EDIT_LINE_LIMIT); after the early returns above, so not a hook.
   const diff = askKind(x) === 'edit' && x.detail ? editDiff(x.detail) : undefined;
-  // One inline line, "laptop · 8 min": the separator is text, drawn only when both parts are (t-4419's line had the title's flex gap
+  // One inline line, "laptop · asked 8 min ago" (t-4479: as Needs you says it): the separator is text, drawn only when both parts are (t-4419's line had the title's flex gap
   // and a CSS dot after the machine, and a dot after an empty machine).
   const m = machine.trim();
-  const where = <span className="phone-req__where">{m && <bdi>{visible(m)}</bdi>}<AskTimes approval={x} className="phone-req__times" lead={m ? ' · ' : undefined} /></span>;
+  const where = <span className="phone-req__where">{m && <bdi>{visible(m)}</bdi>}<AskTimes approval={x} className="phone-req__times" lead={m ? ' · ' : undefined} asked /></span>;
   if (ask.short && onRead) {
-    const counts = diff && t('approval-diff-lines', { added: diff.added, removed: diff.removed });
     return (
       <div id={`phone-ask-${x.id}`} tabIndex={-1} className="phone-req phone-req--short">
         <ApprovalRequest density="row" stacked icon={ASK_ICON[askKind(x)]}
@@ -190,7 +189,7 @@ function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: { ask: 
           </> : undefined}>
           <p className="approval-req__what phone-req__line" data-ask-line="">
             <span className="approval-req__cmd" dir="auto">{visible(x.detail ? `${x.action} · ${detailText(x.detail)}` : x.action)}</span>
-            {diff && <span className="approval-diff__count" title={counts}><span aria-hidden>+{diff.added} −{diff.removed}</span><span className="sr-only">{counts}</span></span>}
+            {diff && <EditCounts diff={diff} />}
           </p>
         </ApprovalRequest>
       </div>
@@ -504,8 +503,8 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
       {pairing && asksHere && <div className="px-3"><PairRecentList recent={pairing.recent} /></div>}
       {pairing?.window?.open && !empty && asksHere && <div className="px-3"><PairWindowControl ui={pairing} /></div>}
       {listed.length > 0 && <section className="phone-section" aria-label={t('attention-title')}>
-        {/* t-4419: on its own screen the top bar already says Needs you (and the bottom bar the count). */}
-        {view === 'home' && <h2 className="phone-section__title">{t('attention-title')}<Pill tone="needs"><span className="sr-only">· </span>{needs.length}</Pill></h2>}
+        {/* t-4479 (the round 5 close audit, gap 5): no heading over the requests, on Home as on their own screen; the card starts the
+            list, the bottom bar has the count, and "N more in Needs you" follows. The section keeps the name for a screen reader. */}
         <TrustCallout machines={distrusted} />
         <div className="grid gap-2">
           {listed.map((n) => n.kind === 'approval'

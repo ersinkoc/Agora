@@ -47,12 +47,13 @@ describe('how long a request waited and has left', () => {
 
   it('shows the line under the card\'s title, and its last minute in the needs colour, counting down each second', () => {
     act(() => root.render(<ApprovalCard approval={ask({ requestedAtMs: NOW - 4 * 60_000, expiresAtMs: NOW + 2 * 60_000 })} onResolve={() => {}} />));
-    expect(line()?.textContent).toBe('4 min · 2 min left');
+    // Under a card's title the wait reads as Needs you says it (t-4479); a row's end (below) keeps the short form.
+    expect(line()?.textContent).toBe('asked 4 min ago · 2 min left');
     expect(line()?.tagName).toBe('P');
     expect(host.querySelector('.approval-req__title')!.compareDocumentPosition(line()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(host.querySelector('.text-needs-you')).toBeNull();
     act(() => { vi.advanceTimersByTime(75_000); });
-    expect(line()?.textContent).toBe('5 min · 45 sec left');
+    expect(line()?.textContent).toBe('asked 5 min ago · 45 sec left');
     expect(host.querySelector('[data-ask-left="last"]')?.className).toContain('text-needs-you');
     act(() => { vi.advanceTimersByTime(5_000); });
     expect(line()?.textContent).toContain('40 sec left');

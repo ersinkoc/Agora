@@ -104,8 +104,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   Team chat; work in progress the person started, one at a time with "+N" (its tooltip lists them all, t-3845): "Installing Claude Code
   on Laptop…" from this window's install until the machine's finished event (→ Settings › Agents), "Updating Build server to 0.3.59…"
   while the machine reports its update's stage, not an update its own policy started (→ that machine in Machines), "Handing on Parser
-  to Desk…" from this window's hand-on until it is answered (→ that project's Board, t-4140), none once too old to still be going; at the right, while a plan is at 80 % or more, the fullest one named with its percentage and when that window resets
-  ("team-max 84 % · resets 12:08", "+1" for each other plan near its limit; its tooltip names the window) → Usage with that plan chosen
+  to Desk…" from this window's hand-on until it is answered (→ that project's Board, t-4140), none once too old to still be going; at the right, while a plan is at 80 % or more, the fullest one named with its percentage and when that window resets,
+  short as Usage says it ("team-max 84 % · resets 12:08 PM", "+1" for each other plan near its limit; its tooltip names the window and
+  the long form, "Resets in 1 h 20 min (12:08 PM GMT+2)", t-4479) → Usage with that plan chosen
   (t-3845); then a failed forget, public reach, plugins and safe mode.
 - **Offline** (t-4151): while the link is down the top bar says **Offline** (its sentence as the tooltip, so the bar never wraps)
   with **Retry**, one calm card over the Agents list says the agents

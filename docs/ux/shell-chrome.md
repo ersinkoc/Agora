@@ -90,7 +90,8 @@ chat and Changes (agent-85, t-4126).
 
 Needs you's rows end with how long each request has waited and how long it has left, short (**4 min · 2 min left**): the wait from when
 the agent asked (`requestedAtMs`; left out when unknown), the rest until it expires (left out when it does not). In its last minute the
-rest is counted in seconds and drawn in the needs-you colour. The request card shows the same line under its title (t-4156).
+rest is counted in seconds and drawn in the needs-you colour. The request card shows the same line under its title (t-4156), its wait worded as Needs you's page says it (**asked 4 min ago · 2 min
+left**, t-4479), as do Home's request card and the phone's.
 
 While the window waits for the hub's first word and knows no machine or agent yet, Agents shows the list's and the pane's shape in
 grey (the kit's skeleton, still under reduced motion), and only after 300 ms, so a fast load never flashes it. It never says "no

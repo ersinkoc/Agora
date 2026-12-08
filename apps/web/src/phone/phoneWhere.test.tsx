@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// The phone's request card says where and how long on one line under its title, "laptop · 8 min" (t-4419), with one separator between
+// The phone's request card says where and how long on one line under its title, "laptop · asked 8 min ago" (t-4419; worded as Needs you
+// says it since t-4479), with one separator between
 // the two parts and none when either part is missing: no gap after the machine, no stray "·" before the time.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -29,7 +30,7 @@ const where = () => host.querySelector('.phone-req .approval-req__where');
 describe("the phone request card's where line", () => {
   it('reads "machine · time" with one separator in its text', () => {
     draw(ask({ requestedAtMs: Date.now() - 8 * 60_000 }));
-    expect(where()?.textContent).toBe('laptop · 8 min');
+    expect(where()?.textContent).toBe('laptop · asked 8 min ago');
   });
 
   it('is the machine alone, with no separator, when no time is known', () => {
@@ -39,7 +40,7 @@ describe("the phone request card's where line", () => {
 
   it('is the time alone, with no separator before it, when no machine is named', () => {
     draw(ask({ node: '', machineName: '', agentId: 'x/none', requestedAtMs: Date.now() - 8 * 60_000 }), []);
-    expect(where()?.textContent).toBe('8 min');
+    expect(where()?.textContent).toBe('asked 8 min ago');
     // No empty machine part for a separator to follow (the line's parts are spaced by its flex gap).
     expect(where()?.querySelector('bdi')).toBeNull();
   });

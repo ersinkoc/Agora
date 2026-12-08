@@ -74,7 +74,7 @@ describe("the phone's short request card (t-4419)", () => {
     expect(card().querySelector('[data-ask-line] .approval-req__cmd')?.textContent).toBe('Edit · src/auth.rs');
     expect(card().querySelector('[data-ask-line] [aria-hidden]')?.textContent).toBe('+1 −1');
     expect(card().querySelector('[data-ask-line] .sr-only')?.textContent).toBe('1 line added, 1 removed');
-    expect(card().querySelector('[data-ask-times]')?.textContent).toBe('8 min');
+    expect(card().querySelector('[data-ask-times]')?.textContent).toBe('asked 8 min ago');
     expect(buttons().map((b) => b.textContent)).toEqual(['Review', 'Deny']);
     review();
     expect(card().querySelector('[data-edit-diff]')).not.toBeNull();

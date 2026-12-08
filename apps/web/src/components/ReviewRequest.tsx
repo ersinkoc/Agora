@@ -71,7 +71,7 @@ function ReviewCard({ approval: x, agent, guard, busy, narrowable, alert, onOpen
             : <SkipDeny approval={x} busy={busy || guard.stale} onResolve={onResolve} />)}
           <Button size="sm" variant="primary" aria-haspopup="dialog" aria-label={t('approval-review-for', { name })} onClick={() => setOpen(true)}>{t('approval-review')}</Button>
         </>}>
-        {!row && <AskTimes approval={x} as="p" className="approval-req__times" />}
+        {!row && <AskTimes approval={x} as="p" className="approval-req__times" asked />}
         {!row && (x.start ? <StartSummary start={x.start} /> : <SkipSummary approval={x} />)}
         {stale && !row && <p id={why} className="m-0 text-xs text-muted">{t('fleet-stale-no-answer')}</p>}
         {onResolve && sent && <p role="status" className="m-0 text-xs text-muted">{t('approval-sent')}</p>}

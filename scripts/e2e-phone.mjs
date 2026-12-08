@@ -99,8 +99,11 @@ try {
     await page.waitForFunction(() => Math.abs((document.querySelector('.phone')?.getBoundingClientRect().height ?? 0) - innerHeight) < 1, null, { timeout: 5000 });
     const box = await allow.first().boundingBox();
     check(!!box && box.y + box.height <= h, `${tag}: Allow is on the first screen, before any scrolling`);
-    const first = await page.locator('.phone-section__title').first().innerText();
-    check(/needs you/i.test(first), `${tag}: "Needs you" comes first (${first.replace(/\s+/g, ' ')})`);
+    // t-4479: the requests come first, with no heading over their card (the section keeps the name for a screen reader).
+    const first = page.locator('.phone-section').first();
+    const label = await first.getAttribute('aria-label');
+    const cardFirst = await first.evaluate((s) => !!s.querySelector('[id^="phone-ask-"]') && !s.querySelector(':scope > .phone-section__title'));
+    check(label === 'Needs you' && cardFirst, `${tag}: the requests come first, their card with no heading over it (${label}, ${cardFirst})`);
     const small = await tooSmall(page);
     check(small.length === 0, `${tag}: every control on the list is at least 44 px${small.length ? `: ${small.join(', ')}` : ''}`);
     check(!(await sideways(page)), `${tag}: nothing on the list is wider than the screen`);

@@ -280,7 +280,7 @@ export const demoLastReply = [
 // The development page's shared boards (t-3703, the shell's Board place): two projects, tasks in every column, held by the demo agents.
 const demoTask = (projectId: string, n: number, title: string, status: BoardTaskModel['status'], holder?: { id: string; name: string; kind: string; accent: string; machine: { id: string; name: string } }): BoardTaskModel => ({
   id: `${projectId}/t-${n}`, taskId: `t-${n}`, title, status, owner: holder?.name ?? '',
-  ...(holder ? { ownerId: holder.id, ownerAvatar: { kind: holder.kind, accent: holder.accent }, ownerState: 'working' as const, machine: holder.machine } : {}),
+  ...(holder ? { ownerId: holder.id, ownerAvatar: { kind: holder.kind, accent: holder.accent }, ownerState: demoAgents.find((a) => a.id === holder.id)?.state, machine: holder.machine } : {}),
 });
 const amber = { id: 'a1', name: 'claude · amber', kind: 'claude', accent: 'var(--agent-amber)', machine: { id: 'laptop', name: 'Laptop' } };
 const tealBuild = { id: 'a2', name: 'codex · teal', kind: 'codex', accent: 'var(--agent-teal)', machine: { id: 'build', name: 'Build server' } };

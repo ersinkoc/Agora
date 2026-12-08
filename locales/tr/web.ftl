@@ -2485,7 +2485,6 @@ fleet-attention-count = { $count ->
     [one] 1 şey sizi bekliyor
    *[other] { $count } şey sizi bekliyor
 }
-fleet-asked = { $when } soruldu
 fleet-waiting-in-terminal = Terminalinde sizi bekliyor
 fleet-allow-for = İzin ver: { $name }
 fleet-deny-for = Reddet: { $name }

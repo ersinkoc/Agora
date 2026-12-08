@@ -75,9 +75,9 @@ describe('phone Home', () => {
     expect(host.querySelector('.fleet-summary')).toBeNull();
     const more = host.querySelector('a[href="#/needs"].phone-more') as HTMLAnchorElement;
     expect(more.textContent).toBe('2 more in Needs you');
-    // The first section is Needs you; the agents follow.
-    const titles = [...host.querySelectorAll('.phone-section__title')].map((h) => h.textContent);
-    expect(titles[0]).toMatch(/^Needs you/);
+    // The first section is the requests, with no heading over the card (t-4479: the frame starts with it); the agents follow.
+    expect(host.querySelector('.phone-section')?.getAttribute('aria-label')).toBe('Needs you');
+    expect(host.querySelector('.phone-section > .phone-section__title')?.textContent ?? '').not.toMatch(/^Needs you/);
     expect(host.querySelectorAll('.phone-list li').length).toBe(4);
   });
 

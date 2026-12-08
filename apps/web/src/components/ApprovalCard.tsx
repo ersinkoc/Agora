@@ -110,7 +110,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
             onDeny={() => onAnswer(false)} onAllow={() => onAnswer(true)} onAlways={() => onAnswer(true, true)} />)}
         foot={x.always && !readFirst ? <AlwaysNote approval={x} surface={surface} /> : undefined}>
         {/* t-4156: how long it waited and how long is left, under the title. */}
-        <AskTimes approval={x} as="p" className="approval-req__times" />
+        <AskTimes approval={x} as="p" className="approval-req__times" asked />
         <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>
         {x.detail && <FullRequest detail={x.detail} />}
         <CutNote approval={x} />

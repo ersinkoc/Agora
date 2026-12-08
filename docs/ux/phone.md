@@ -13,7 +13,7 @@ terminals get the key bar when the screen is a touch screen.
 
 1. **The list screens** (t-4269, UI round 3, the frame in `docs/ux/mockups/2026-12-shell/notes-199.md`):
    - **Home** (`#/`) starts with the first thing that needs you, once, as its card with the wide **Allow**, and "N more in Needs you"
-     under it.
+     under it; no "Needs you" heading over the card (t-4479: the bottom bar has the count).
    - Then every machine (online first) with its agents, most urgent first and closed ones last.
    - A disk running low is one quiet line under them (each machine a link to its card).
    - There are no stat tiles, and no second copy of the request in a bar at the bottom.
@@ -31,8 +31,8 @@ terminals get the key bar when the screen is a touch screen.
    own input only, with the input as it came one tap away under **Full request**; any other input, a cut one included, is shown as it
    came (screens `docs/ux/screens/phone-edit-lines-{dark,light}.png`).
    On Home and Needs you a request that is not plain (the fleet console's rule, `decidableInline`; a start or a switch keeps its own
-   card) starts **short** (t-4419, round 5): the title, the machine and how long it has waited on one line ("laptop · 8 min", with no
-   "·" when either is missing), the ask as one line with an edit's counts ("Edit · src/auth.rs +2 −1"), then **Review** and **Deny**. Review unfolds the card whole in place, and only
+   card) starts **short** (t-4419, round 5): the title, the machine and how long it has waited on one line ("laptop · asked 8 min ago", as Needs you says it
+   since t-4479, with no "·" when either is missing), the ask as one line with an edit's counts ("Edit · src/auth.rs +2 −1"), then **Review** and **Deny**. Review unfolds the card whole in place, and only
    then is **Allow** beside it; the unfold restarts the dwell, so a second tap where Review was never lands on Allow. Deny needs no
    reading. Needs you has no heading of its own under the top bar's title (screens `docs/ux/screens/home-request-review/`).
    When the agent offers an answer it remembers (ADR-0101), **Allow always** sits between them, with the note and the agent's own words;

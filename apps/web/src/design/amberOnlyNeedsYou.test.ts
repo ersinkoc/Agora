@@ -32,7 +32,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'components/Inspector.tsx': { uses: 1, why: 'the Needs you list in the side panel' },
   'layout/TabStrip.tsx': { uses: 1, why: 'the dot on a tab whose agent needs you' },
   'layout/Workspace.tsx': { uses: 1, why: "the top ring of a pane whose agent needs you" },
-  'phone/Phone.tsx': { uses: 3, why: 'the Needs you count on the phone list and on its bar (its request cards are ApprovalRequest), and the needs tone of a request folded to one line' },
+  'phone/Phone.tsx': { uses: 2, why: 'the Needs you count on the bar over an agent (its request cards are ApprovalRequest; Home has no heading over them since t-4479), and the needs tone of a request folded to one line' },
   'phone/phone.css': { uses: 7, why: 'the needs tint and hairline of an agent that waits, the hairline of the start and switch frames, a request folded to one line on an agent (its tint, hairline and icon), and the count on Needs you in the bottom bar (t-4269)' },
   'pages/DevicePage.tsx': { uses: 1, why: 'Settings: another device of yours waiting for your approval (redesign PR 8)' },
   'shell/places/usage/usage.css': { uses: 2, why: 'the Usage place: a plan window or context meter and its percentage from 80 % (the quota warning, as the plan limits elsewhere; t-3703)' },

@@ -34,15 +34,19 @@ export function useAskTimes(x: Pick<ApprovalModel, 'requestedAtMs' | 'expiresAtM
 }
 
 /** The short line itself; nothing when neither time is known. `as` is `p` under a card's title and `span` at a row's end. `lead` goes
- *  before it only when it is drawn (the phone's " · " after a machine, t-4419), so a missing time leaves no separator. */
-export function AskTimes({ approval, as: Tag = 'span', className, lead }: {
+ *  before it only when it is drawn (the phone's " · " after a machine, t-4419), so a missing time leaves no separator. `asked` says the
+ *  wait as Needs you does, "asked 8 min ago" (t-4479), where the line is read on its own rather than in a row of times. */
+export function AskTimes({ approval, as: Tag = 'span', className, lead, asked }: {
   approval: Pick<ApprovalModel, 'requestedAtMs' | 'expiresAtMs'>;
   lead?: string;
+  asked?: boolean;
   as?: 'span' | 'p';
   className?: string;
 }) {
   const now = useAskClock(approval.expiresAtMs);
-  const { waited, left, lastMinute } = askTimes(approval, now);
+  const times = askTimes(approval, now);
+  const { left, lastMinute } = times;
+  const waited = times.waited && asked ? t('needs-asked-ago', { time: times.waited }) : times.waited;
   if (!waited && !left) return null;
   return <>{lead}<Tag className={className} data-ask-times="">
     {waited}{waited && left ? ' · ' : ''}{left && <span className={lastMinute ? 'text-needs-you' : undefined} data-ask-left={lastMinute ? 'last' : ''}>{left}</span>}

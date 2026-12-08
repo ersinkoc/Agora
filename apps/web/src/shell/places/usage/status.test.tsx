@@ -10,7 +10,7 @@ import { setLanguage, t } from '../../../i18n';
 import type { HostActions } from '../../../layout/builtinPanels';
 import type { PanelState } from '../../../layout/panels';
 import type { QuotaObs } from '../../../net/quota';
-import { resetAtText } from '../../../net/quota';
+import { resetShortText, resetsText } from '../../../net/quota';
 import type { MachineModel } from '../../../net/view';
 import type { PlaceProps } from '../../place';
 import { statusPlan, usagePlace } from '.';
@@ -51,7 +51,9 @@ describe('the status bar\'s plan', () => {
   it('names the fullest plan, its percentage and its reset, counts the others, and opens Usage on it', () => {
     const go = draw([obs('laptop', 'five_hour', 82, 95 * MIN), obs('build', 'five_hour', 97, 80 * MIN), obs('build', 'seven_day', 63, 5 * 86_400_000)]);
     const button = host.querySelector('button');
-    expect(button?.textContent).toBe(`${t('shell-status-plan', { name: 'Build server', percent: 97, when: resetAtText(NOW + 80 * MIN, NOW) })}+1`);
+    // t-4479: the reset as Usage says it (t-4422), short; the long form ("Resets in 1 h 20 min (…)") in its tooltip.
+    expect(button?.textContent).toBe(`${t('shell-status-plan', { name: 'Build server', percent: 97, when: resetShortText(NOW + 80 * MIN, NOW) })}+1`);
+    expect(button?.getAttribute('title')).toContain(resetsText(NOW + 80 * MIN, NOW));
     expect(button?.getAttribute('aria-label')).toContain(t('shell-plan-warnings', { count: 2 }));
     expect(button?.getAttribute('aria-label')).toContain('Five hours');
     act(() => button?.click());

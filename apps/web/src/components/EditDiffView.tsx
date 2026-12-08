@@ -10,14 +10,19 @@ const ROW: Record<EditLine['kind'], string> = { add: 'bg-finished/12 diff-bar-ad
 const SIGN: Record<EditLine['kind'], string> = { add: '+', del: '−', ctx: ' ' };
 const SIGN_TONE: Record<EditLine['kind'], string> = { add: 'text-finished', del: 'text-removed', ctx: 'text-muted' };
 
+/** An edit's size, "+2 −1" (read aloud in words): the change's head here, and the ask line on Home and the phone (t-4479). */
+export function EditCounts({ diff }: { diff: Pick<EditDiff, 'added' | 'removed'> }) {
+  const counts = t('approval-diff-lines', { added: diff.added, removed: diff.removed });
+  return <span className="approval-diff__count" title={counts}><span aria-hidden>+{diff.added} −{diff.removed}</span><span className="sr-only">{counts}</span></span>;
+}
+
 export function EditDiffView({ diff }: { diff: EditDiff }) {
   const hidden = hasHidden(diff.path) || diff.parts.some((p) => p.lines.some((l) => hasHidden(l.text)));
-  const counts = t('approval-diff-lines', { added: diff.added, removed: diff.removed });
   return (
     <figure className="approval-diff" data-edit-diff="">
       <figcaption className="approval-diff__head">
         <bdi dir="ltr" className="approval-diff__path">{visible(diff.path)}</bdi>
-        <span className="approval-diff__count" title={counts}><span aria-hidden>+{diff.added} −{diff.removed}</span><span className="sr-only">{counts}</span></span>
+        <EditCounts diff={diff} />
       </figcaption>
       {hidden && <p role="note" className="approval-diff__note">{t('code-hidden-characters')}</p>}
       {diff.whole && <p className="approval-diff__note">{t('approval-diff-whole')}</p>}

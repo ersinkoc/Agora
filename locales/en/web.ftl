@@ -2561,7 +2561,6 @@ fleet-attention-count = { $count ->
     [one] 1 thing needs you
    *[other] { $count } things need you
 }
-fleet-asked = Asked { $when }
 fleet-waiting-in-terminal = Waiting for you in its terminal
 fleet-allow-for = Allow: { $name }
 fleet-deny-for = Deny: { $name }
