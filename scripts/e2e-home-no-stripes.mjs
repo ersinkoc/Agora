@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch } from './e2e-engine.mjs';
+import { chooseFrame, goPlace } from './e2e-frame.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'apps/web/dist');
@@ -61,9 +62,12 @@ let failed = 0;
 for (const [vname, viewport, phone] of [['desktop', { width: 1440, height: 900 }, false], ['phone', { width: 390, height: 844 }, true]]) {
   for (const scheme of ['dark', 'light']) {
     const ctx = await browser.newContext({ viewport, colorScheme: scheme, reducedMotion: 'no-preference', ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+    await chooseFrame(ctx);
     await ctx.addInitScript(() => { try { localStorage.setItem('agora.attention.mode', 'off'); } catch { /* the check runs without it */ } });
     const page = await ctx.newPage();
     await page.goto(base);
+    // Under the window shell Home is a place of its own (the phone draws neither frame's bar, so it stays as it opens).
+    if (!phone) await goPlace(page, 'Home');
     await page.waitForSelector('.fleet-summary');
     await page.waitForTimeout(800);
     const { count, problems } = await page.evaluate(inspect);

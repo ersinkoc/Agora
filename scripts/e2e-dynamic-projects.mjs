@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { relaySocket, root, startStack } from './browser-harness.mjs';
 
@@ -51,7 +51,8 @@ try {
   stack = await startStack({ binary: process.env.AGORA_TEST_BINARY, web: process.env.AGORA_TEST_WEB });
   // ADR-0158: the fixture relays the test's connections to its mesh socket from inside its own tree (`--relay`, `relaySocket`); the node
   // names that socket in the MCP file it passes by `--mcp-config`. The program's `.exe` is named, as the node checks for the file.
-  const fake = join(root, `target/debug/agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
+  // Beside the agora the harness runs (AGORA_PERF_BIN names another build), as browser-harness.mjs takes it.
+const fake = join(dirname(process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora')), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
   const argv = [fake, '--probe-directory', 'probe-{pid}.json', '--relay'];
   const mcp = '[mcp]\nmethod = "cli_flag"\npath = ".agora-mcp.json"\nformat = "json"\nflag = ["--mcp-config", "{config_file}"]\n';
   writeFileSync(join(stack.home, 'manifests/board-fixture.toml'), `kind = "board-fixture"\ndisplay_name = "Board fixture"\nversion = "1"\nmin_engine = 1\n[process]\nlaunch = ${JSON.stringify(argv)}\n${mcp}`);

@@ -4,7 +4,7 @@
 // Only shells and agora-fake-agent are used. See browser-harness.mjs for prerequisites.
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { relaySocket, startStack, root } from './browser-harness.mjs';
 
@@ -41,7 +41,8 @@ function mesh(bin, env, socket) {
   };
 }
 
-const fake = join(root, `target/debug/agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
+// Beside the agora the harness runs (AGORA_PERF_BIN names another build), as browser-harness.mjs takes it.
+const fake = join(dirname(process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora')), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
 // ADR-0158: the agents' mesh sockets are reached through the fake agent's relay (`meshRelay`, `relaySocket`); the ACP agent relays the
 // socket its session names (`--relay-session`).
 const acpManifest = `kind = "fake-acp"\ndisplay_name = "Fake ACP agent"\nversion = "1"\nmin_engine = 1\n[structured]\nacp = { argv = [${JSON.stringify(fake)}, "--acp", "--relay-session"] }\n`;

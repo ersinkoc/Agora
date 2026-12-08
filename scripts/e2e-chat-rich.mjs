@@ -3,12 +3,13 @@
 // the "/" menu, Stop turn (the agent stays), a queued prompt and dropping the queue, and a permission record that follows the user's answer.
 // Only agora-fake-agent is used. See browser-harness.mjs for prerequisites.
 import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { startStack, root } from './browser-harness.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
-const fake = join(root, `target/debug/agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
+// Beside the agora the harness runs (AGORA_PERF_BIN names another build), as browser-harness.mjs takes it.
+const fake = join(dirname(process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora')), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
 // The bridge starts the agent with a cleared environment, so the fake's switches go through a shell that sets them.
 const acp = (kind, vars) => {
   const set = Object.entries(vars).map(([k, v]) => process.platform === 'win32' ? `set ${k}=${v}&&` : `${k}=${v}`).join(' ');

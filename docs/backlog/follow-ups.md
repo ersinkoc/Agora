@@ -24,13 +24,20 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   are in its commit); node-update still needs its second build (the workspace version raised two patches, `AGORA_NEW_BINARY`), phone
   passes under both frames since its disk-warning link got the 44 px target, and session-options runs under both frames but fails on the
   product item below. `e2e-terminal-paste` can time out once on the first
-  run after a build (vite's cold dependency bundle; the next run passes). Still to run under the shell (`scripts/e2e-<name>.mjs`):
-  activity-line, agent-rename, audit-approval-decisions, board-give, board-identity, board-start, board-view, changes-large,
-  changes-shared-folder, changes, chat-history, chat-rich, chat-touch, desktop-drop, directories, directory-filters, dynamic-projects,
-  engine, explorer-no-bars, files, fleet-rows, helper-rows, helper, home-no-stripes, integration, language-choice, multiple-machines,
-  node-update. A window under 700 px draws neither frame's marker, so `goPlace` there fails after 30 s instead of skipping (agora-ac,
-  n2). `chooseFrame` starts every test's shell on Agents, so no CI run sees a new person's first load (Home, nothing stored): one script
-  should open a fresh window without it and check that Home draws.
+  run after a build (vite's cold dependency bundle; the next run passes). agent-197's first batch (t-4097, 2026-12-08): activity-line,
+  agent-rename, chat-history, chat-rich, chat-touch, dynamic-projects, fleet-rows, helper, home-no-stripes and integration pass under
+  both frames (chat-rich, dynamic-projects and integration took the fake agent from the repository's own `target/debug`, now from beside
+  `AGORA_PERF_BIN` as `browser-harness.mjs` does), explorer-no-bars passes under the shell and fails under the old frame on the item
+  below, and helper-rows fails under both on a narrowing of the side list (5e24c6a8e), fixed next. Still to run under the shell
+  (`scripts/e2e-<name>.mjs`): audit-approval-decisions, board-give, board-identity, board-start, board-view, changes-large,
+  changes-shared-folder, changes, desktop-drop, directories, directory-filters, engine, files, helper-rows, language-choice,
+  multiple-machines, node-update. A window under 700 px draws neither frame's marker, so `goPlace` there fails after 30 s instead of
+  skipping (agora-ac, n2). `chooseFrame` starts every test's shell on Agents, so no CI run sees a new person's first load (Home,
+  nothing stored): one script should open a fresh window without it and check that Home draws.
+- **Under the old frame, a narrow pane bar cuts the agent's name below the floor** (t-4097, agent-197, 2026-12-08).
+  `AGORA_E2E_FRAME=old node scripts/e2e-explorer-no-bars.mjs`: a 223 px pane bar shows 38 px of "codex · teal", under its 48 px floor.
+  It already fails on the v0.3.59 tag (437c97f7e), so it is not new; under the window shell the same check passes. Give the old frame's
+  pane bar the name's room first (its chips give way), or retire the check's old-frame run when the old frame goes.
 - **A chat agent's mode and model menus sometimes never appear** (t-4097, agent-28, 2026-12-08). In `e2e-session-options` the second
   ACP agent (fake-acp-b) showed no Mode or Model menu within 30 s in 3 of about 20 runs on gmktec, under both frames, while `agora agent
   list` had it idle and running and the first and third agents' menus came: the window never got that agent's `session`. No frame code

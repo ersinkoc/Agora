@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch } from './e2e-engine.mjs';
+import { chooseFrame } from './e2e-frame.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'apps/web/dist');
@@ -37,6 +38,7 @@ const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] }
 try {
   for (const scheme of ['dark', 'light']) {
     const context = await browser.newContext({ colorScheme: scheme, viewport: { width: 1280, height: 800 } });
+    await chooseFrame(context);
     // The demo's approval would open over the window; the attention layer is not what this checks.
     await context.addInitScript(() => { try { localStorage.setItem('agora.attention.mode', 'off'); } catch { /* the check runs without it */ } });
     const page = await context.newPage();

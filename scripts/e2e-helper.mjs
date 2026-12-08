@@ -10,6 +10,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { relaySocket, startStack } from './browser-harness.mjs';
+import { goPlace } from './e2e-frame.mjs';
 
 async function mesh(bin, env, socket) {
   const child = spawn(bin, ['mesh', 'stdio', '--socket', socket], { env, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -111,6 +112,8 @@ try {
 
   // 3. Start it from the palette: the same signed start; once ready, its first message reaches the agent, which answers.
   await page.goto(`${origin}/#/`);
+  // Under the window shell the window comes back to the place it last showed (Settings, above); Start is in Agents.
+  await goPlace(page, 'Agents');
   await page.waitForSelector('text=Start an agent');
   await palette();
   await page.getByRole('option', { name: 'Start Fake helper', exact: true }).click();

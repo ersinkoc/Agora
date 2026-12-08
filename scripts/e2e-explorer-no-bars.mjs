@@ -25,6 +25,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch } from './e2e-engine.mjs';
+import { chooseFrame } from './e2e-frame.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'apps/web/dist');
@@ -102,6 +103,7 @@ let failed = 0;
 const check = (ok, message, detail = '') => { if (ok) console.log(`ok   ${message}`); else { failed++; console.log(`FAIL ${message}${detail ? `\n  ${detail}` : ''}`); } };
 const open = async (viewport, scheme, extra = {}) => {
   const ctx = await browser.newContext({ viewport, colorScheme: scheme, reducedMotion: 'reduce', ...extra });
+  await chooseFrame(ctx);
   await ctx.addInitScript(() => { try { localStorage.setItem('agora.attention.mode', 'off'); } catch { /* the check runs without it */ } });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => check(false, `no page error (${e.message})`));
