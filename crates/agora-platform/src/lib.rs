@@ -392,19 +392,72 @@ pub fn find_desktop_app() -> Option<DesktopApp> {
 }
 
 /// The installed desktop app's version, where this system can read it (t-4396): on macOS its bundle's `CFBundleShortVersionString`; on
-/// Linux the version in a Tauri-named AppImage's name, or the one dpkg records for the `.deb` that installed the program; nothing on
-/// Windows yet, and nothing when it cannot be read.
+/// Linux the version in a Tauri-named AppImage's name, or the one dpkg records for the `.deb` that installed the program; on Windows the
+/// program's product version (its `VS_FIXEDFILEINFO`, [`fixed_file_version`]); nothing when it cannot be read.
 pub fn desktop_app_version(app: &DesktopApp) -> Option<String> {
     #[cfg(target_os = "macos")]
     let version = macos::desktop_app_version(&app.path);
     #[cfg(target_os = "linux")]
     let version = linux::desktop_app_version(&app.path, std::path::Path::new("/var/lib/dpkg"));
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    let version = windows::desktop_app_version(&app.path);
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     let version = {
         let _ = app;
         None
     };
     version
+}
+
+/// A Windows program's product version as a release names it, from its `VS_FIXEDFILEINFO` (t-4396): the signature must be the
+/// structure's own (`0xFEEF04BD`), and the four 16-bit parts `major.minor.patch.build` must end in a zero build, as Tauri writes a
+/// release's `X.Y.Z` (`0.3.61` → `0.3.61.0`). `None` on anything else, so `agora update` words its link "if it is older than" as before.
+/// Pure, so it is tested on every system; `windows.rs` reads the structure.
+// Called by windows.rs only; elsewhere its test is its one user.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn fixed_file_version(
+    signature: u32,
+    version_ms: u32,
+    version_ls: u32,
+) -> Option<String> {
+    if signature != 0xFEEF_04BD || version_ls & 0xFFFF != 0 || (version_ms == 0 && version_ls == 0)
+    {
+        return None;
+    }
+    Some(format!(
+        "{}.{}.{}",
+        version_ms >> 16,
+        version_ms & 0xFFFF,
+        version_ls >> 16
+    ))
+}
+
+#[cfg(test)]
+mod fixed_file_version_tests {
+    use super::fixed_file_version;
+
+    #[test]
+    fn a_programs_product_version_is_read_as_x_y_z_only_when_it_is_plain() {
+        const SIG: u32 = 0xFEEF_04BD;
+        // 0.3.61.0, as Tauri writes 0.3.61.
+        assert_eq!(
+            fixed_file_version(SIG, 3, 61 << 16).as_deref(),
+            Some("0.3.61")
+        );
+        assert_eq!(
+            fixed_file_version(SIG, (1 << 16) | 2, 3 << 16).as_deref(),
+            Some("1.2.3")
+        );
+        assert_eq!(
+            fixed_file_version(SIG, 0xFFFF_FFFF, 0xFFFF_0000).as_deref(),
+            Some("65535.65535.65535")
+        );
+        // A build part is not a release's: nothing.
+        assert_eq!(fixed_file_version(SIG, 3, (61 << 16) | 7), None);
+        // Not the structure's signature, or no version at all: nothing.
+        assert_eq!(fixed_file_version(0, 3, 61 << 16), None);
+        assert_eq!(fixed_file_version(SIG, 0, 0), None);
+    }
 }
 
 /// Starts `app` with `args` on its command line and does not wait for it: the app runs on after `agora` ends. On macOS through

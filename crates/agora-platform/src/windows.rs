@@ -4053,3 +4053,81 @@ mod desktop_app_tests {
         let _ = std::fs::remove_dir_all(&local);
     }
 }
+
+/// t-4396 on Windows: the installed desktop app's version, from its program's version resource. The product version in its
+/// `VS_FIXEDFILEINFO` ([`crate::fixed_file_version`] says which ones count) is what Tauri writes from the release's `X.Y.Z`. Nothing on
+/// any doubt (no resource, a resource over 1 MiB, a short or misplaced block), and `agora update` then words its link as before.
+pub(crate) fn desktop_app_version(app: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
+    };
+    let name: Vec<u16> = app
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut ignored = 0u32;
+    // SAFETY: a NUL-terminated path, and an out parameter that lives for the call.
+    let size = unsafe { GetFileVersionInfoSizeW(name.as_ptr(), &mut ignored) };
+    if size == 0 || size > 1 << 20 {
+        return None;
+    }
+    let mut block = vec![0u8; size as usize];
+    // SAFETY: `block` holds `size` bytes, as the call is told.
+    if unsafe { GetFileVersionInfoW(name.as_ptr(), 0, size, block.as_mut_ptr().cast()) } == 0 {
+        return None;
+    }
+    let root = wide("\\");
+    let mut at: *mut std::ffi::c_void = std::ptr::null_mut();
+    let mut len = 0u32;
+    // SAFETY: `block` is the resource the call above filled; `at` and `len` live for the call.
+    if unsafe { VerQueryValueW(block.as_ptr().cast(), root.as_ptr(), &mut at, &mut len) } == 0 {
+        return None;
+    }
+    // The structure must lie whole inside `block`, where VerQueryValueW points.
+    let start = (at as usize).checked_sub(block.as_ptr() as usize)?;
+    let wanted = std::mem::size_of::<VS_FIXEDFILEINFO>();
+    if at.is_null() || (len as usize) < wanted || start.checked_add(wanted)? > block.len() {
+        return None;
+    }
+    // SAFETY: `wanted` bytes at `start` lie inside `block` (checked just above); read unaligned, as the block gives no alignment.
+    let info: VS_FIXEDFILEINFO =
+        unsafe { std::ptr::read_unaligned(block.as_ptr().add(start).cast()) };
+    crate::fixed_file_version(
+        info.dwSignature,
+        info.dwProductVersionMS,
+        info.dwProductVersionLS,
+    )
+}
+
+#[cfg(test)]
+mod desktop_app_version_tests {
+    /// On a machine with the desktop app installed (WHITE, by hand): `AGORA_DESKTOP_EXE` names its program, else the NSIS
+    /// installer's place for this user; `AGORA_DESKTOP_VERSION` is the version it must read (`cargo test -p agora-platform
+    /// desktop_app_version -- --ignored`).
+    #[test]
+    #[ignore = "needs the installed desktop app"]
+    fn the_installed_desktop_app_says_its_version() {
+        let exe = std::env::var_os("AGORA_DESKTOP_EXE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
+                    .join(r"Agora\agora-desktop.exe")
+            });
+        let want = std::env::var("AGORA_DESKTOP_VERSION").unwrap_or_else(|_| "0.3.61".to_string());
+        assert_eq!(
+            super::desktop_app_version(&exe).as_deref(),
+            Some(want.as_str()),
+            "{}",
+            exe.display()
+        );
+    }
+
+    /// A program with no version resource (this test's own) gives nothing.
+    #[test]
+    fn a_program_without_a_version_resource_says_none() {
+        let me = std::env::current_exe().unwrap_or_default();
+        assert_eq!(super::desktop_app_version(&me), None);
+    }
+}
