@@ -404,6 +404,15 @@
   .fleet-group--offline .fleet-group__name { @apply text-muted; }
   .fleet-grid { @apply grid gap-3; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); }
   .tile--compact { @apply content-start gap-2.5 p-3.5; }
+  /* t-4358: the window shell's Home (the frame): a head with its facts, then one grid of short cards at least 16rem wide, so an
+     agent's name and its state stay whole: 3 a row at 1440 px with the right sidebar folded, 2 beside it open and at 1280, 1 when
+     narrow. A short card: who and its state, one line of what it does, its machine and project. */
+  .fleet-home-head { @apply flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5; }
+  .fleet-home-head__title { @apply m-0 font-semibold text-ink; font-size: var(--text-title); }
+  .fleet-grid--home { grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); }
+  .tile--short { @apply content-start gap-2 p-3.5; }
+  .tile__line { @apply min-w-0 truncate text-muted; font-size: var(--text-caption); }
+  .tile--needs-you .tile__line { @apply text-ink; }
   /* What the agent is doing, in an inset well: two lines of mono at most, the rest is read in the agent. */
   .tile__activity { @apply min-w-0 rounded-s bg-surface-0 px-2.5 py-2 font-mono text-muted; font-size: var(--text-caption); line-height: 1.45; min-height: calc(2 * 1.45em + 1rem);
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }

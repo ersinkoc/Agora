@@ -19,9 +19,13 @@ rendered page for it.
 
 **In the window shell** (t-3703; t-4241, UI round 3), Home is drawn as the frame draws it (`docs/ux/mockups/2026-12-shell/notes-199.md`,
 "Home"):
+- **Head:** "Home" and its facts, "7 agents on 3 machines · 1 needs you" (t-4358, round 4).
 - **First request:** shown as one request card, with Allow as its one primary action, and "N more in Needs you" leading to the Needs
-  you place.
-- **Agents:** shown as cards, grouped by project.
+  you place. **Review** beside Deny and Allow opens the agent, where the whole request is.
+- **Agents:** one grid of short cards, most urgent first (t-4358). Each card has the agent, its state, one line of what it does, and
+  its machine and project as two tags; only the warning signs (acting without asking, a plan near its limit) join them. The cards are
+  at least 16rem wide so a name and its state stay whole: three a row at 1440 px with the right sidebar folded, two beside it open
+  and at 1280 px.
 - **No stat tiles:** the status bar and the request card already say those counts.
 - **No Group by control:** it is the Agents list's own, and Home always groups by project, which reads best.
 - **Failure line:** only when agents ended with an error, one short line ("1 agent ended with an error") that shows only those agents

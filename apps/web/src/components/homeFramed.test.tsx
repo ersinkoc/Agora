@@ -35,15 +35,39 @@ const draw = (framed: boolean, list = fleet) => act(() => root.render(<FleetCons
   onOpen={() => {}} onResolve={() => {}} onMore={framed ? () => {} : undefined} />));
 
 describe("the shell's Home", () => {
-  it('has no stat tiles and no Group by control, and groups the agents by project whatever the list is grouped by', () => {
+  it('has no stat tiles and no Group by control, whatever the list is grouped by', () => {
     saveGroupBy('machine');
     draw(true);
     expect(host.querySelector('.fleet-summary')).toBeNull();
     expect(host.querySelector('.kit-stat')).toBeNull();
     expect(host.querySelector('[role=radiogroup]')).toBeNull();
-    const groups = [...host.querySelectorAll('.fleet-group')].map((g) => g.getAttribute('aria-label'));
-    expect(groups).toEqual(expect.arrayContaining(['webshop', 'docs']));
-    expect(groups).not.toContain('Laptop');
+  });
+
+  // t-4358 (UI round 4, R4-2; the round 3 close audit, gap 2): the frame's Home.
+  it('says under its head how many agents work on how many machines and how many need you', () => {
+    draw(true);
+    const head = host.querySelector('[data-home-head]') as HTMLElement;
+    expect(head.querySelector('h2')?.textContent).toBe('Home');
+    expect(head.textContent).toContain('4 agents on 1 machine · 2 need you');
+  });
+
+  it('draws the agents as one grid of short cards, each naming its machine and project, with no group heads', () => {
+    draw(true);
+    expect(host.querySelectorAll('.fleet-grid')).toHaveLength(1);
+    expect(host.querySelector('.fleet-grid')?.classList.contains('fleet-grid--home')).toBe(true);
+    expect(host.querySelector('.fleet-group__head')).toBeNull();
+    const tiles = [...host.querySelectorAll<HTMLElement>('.fleet-grid .tile')];
+    expect(tiles).toHaveLength(4);
+    const c = tiles.find((x) => x.textContent?.includes('claude · c')) as HTMLElement;
+    expect([...c.querySelectorAll('.kit-tag')].map((x) => x.textContent)).toEqual(['Laptop', 'docs']);
+    // Short: one line of what it does (no inset well), no time, branch, model or changed files.
+    expect(c.querySelector('.tile__when')).toBeNull();
+    expect(c.classList.contains('tile--short')).toBe(true);
+  });
+
+  it("offers Review beside Deny and Allow on Home's request card", () => {
+    draw(true);
+    expect([...host.querySelectorAll('.fleet-ask button')].map((b) => b.textContent)).toEqual(['Review', 'Deny', 'Allow']);
   });
 
   it('shows the first request as one card with Allow, and how many more wait in Needs you', () => {
@@ -62,9 +86,9 @@ describe("the shell's Home", () => {
     expect(line.getAttribute('aria-pressed')).toBe('false');
     act(() => line.click());
     expect(line.getAttribute('aria-pressed')).toBe('true');
-    expect([...host.querySelectorAll('.fleet-group .tile__name')].map((n) => n.textContent)).toEqual(['claude · e']);
+    expect([...host.querySelectorAll('.fleet-grid .tile__name')].map((n) => n.textContent)).toEqual(['claude · e']);
     act(() => line.click());
-    expect(host.querySelectorAll('.fleet-group .tile__name').length).toBe(5);
+    expect(host.querySelectorAll('.fleet-grid .tile__name').length).toBe(5);
   });
 });
 

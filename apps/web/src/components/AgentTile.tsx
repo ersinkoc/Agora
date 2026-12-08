@@ -28,6 +28,9 @@ export interface TileContext {
   now?: number;
   same?: ProjectSpread; // the project is open on more than one machine (net/fleet.ts, `sharedAcross`)
   number?: AgentNumberLabel; // its number after its name (t-2346; `net/agentNumber.ts`, worked out over the tiles shown)
+  // t-4358 (UI round 4): the window shell's Home draws the frame's short card: who and its state, one line of what it does, then its
+  // machine and project as two tags (and only the signs that warn: acting without asking, a plan near its limit).
+  short?: boolean;
 }
 
 // The one line that says what the agent is doing, from what the window has: the last line of its terminal when it has a preview,
@@ -88,6 +91,25 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
     );
   }
   const line = activity(agent, context);
+  if (context.short) {
+    return (
+      <button
+        type="button"
+        className={`tile tile--short tile--${failed ? 'failed' : agent.state}${agent.closed ? ' tile--closed' : ''}`}
+        onClick={() => onOpen?.(agent.id)} {...menu}
+        aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}` })}
+      >
+        <Head agent={agent} failed={failed} number={context.number} />
+        {line ? <span className="tile__line" dir="auto">{visible(line)}</span> : null}
+        <span className="tile__foot">
+          <NoAskBadge agent={agent} nested />
+          <LimitChip agent={agent} />
+          <Tag><span className="tile__where">{visible(agent.machine)}</span></Tag>
+          {(agent.project || agent.workspace) && <Tag><span className="tile__where">{visible(agent.project || agent.workspace)}</span></Tag>}
+        </span>
+      </button>
+    );
+  }
   // Where it is, as grey tags: the side the group does not already name, then the branch.
   const machine: Fact = { icon: 'machine', text: agent.machine };
   const folder: Fact = { icon: 'folder', text: agent.project || agent.workspace };
@@ -128,4 +150,4 @@ type Fact = { icon: IconName; text?: string; mono?: boolean };
 // A tile is redrawn only when what it shows changed: with hundreds of them, a filter or a regrouping redraws the ones that come or go,
 // not the ones that stay. (`context` is a new object on every render of the console, so it is compared by its parts.)
 export const AgentTile = memo(Tile, (a, b) => a.agent === b.agent && a.onOpen === b.onOpen && a.context?.group === b.context?.group && a.context?.ask === b.context?.ask
- && a.context?.now === b.context?.now && a.context?.same === b.context?.same && !a.context === !b.context);
+ && a.context?.now === b.context?.now && a.context?.same === b.context?.same && a.context?.short === b.context?.short && !a.context === !b.context);

@@ -1,0 +1,1 @@
+- Home in the window now opens with "Home" and how many agents work on how many machines and need you. Your agents are one grid of short cards: each shows the agent, its state, what it is doing, and its machine and project (t-4358). The request card offers Review beside Deny and Allow.

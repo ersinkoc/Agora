@@ -3,7 +3,7 @@ import { CloseConfirm } from './CloseAgent';
 import { shownKey, useKeymap } from '../keys/view';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { type AttentionItem, type FleetFilter, FLEET_FILTERS, matchesModelPick, modelPicks, projectSpread, sharedAcross, type ProjectSpread, type FleetCounts, collapseAttention, decidableInline, emptyKind, fleetView, groupFleet } from '../net/fleet';
+import { type AttentionItem, type FleetFilter, FLEET_FILTERS, matchesModelPick, modelPicks, projectSpread, sharedAcross, sortByUrgency, type ProjectSpread, type FleetCounts, collapseAttention, decidableInline, emptyKind, fleetView, groupFleet } from '../net/fleet';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
 import { GroupByControl, groupTitle } from './GroupByControl';
 import { ProjectChip, ProjectHint } from './ProjectMark';
@@ -103,7 +103,7 @@ interface RowModel {
 // A plain yes or no has Allow and Deny in its card (the same answer, signed the same way, as the banner above the terminal); anything with
 // something to read opens the agent, where the whole request is. A start or a switch (#1070) opens Review here, over Home: the same dialog
 // the agent's card opens, so it takes one Review wherever it is seen.
-export function AttentionQueue({ items, machines, now, onOpen, onResolve, onReview, stale, pairing, numbers: given, onMore }: {
+export function AttentionQueue({ items, machines, now, onOpen, onResolve, onReview, stale, pairing, numbers: given, onMore, review }: {
   items: readonly AttentionItem[];
   machines: readonly MachineModel[];
   now: number;
@@ -120,6 +120,8 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
   numbers?: ReadonlyMap<string, AgentNumberLabel>;
   // t-3703 (ADR-0024 Amendment A): the shell's Home shows the first request only, and the rest is one link to the Needs you place.
   onMore?: () => void;
+  // t-4358: the window shell's Home offers Review (the agent, where the whole request is) beside Deny and Allow, as the frame does.
+  review?: boolean;
 }) {
   const own = useMemo(() => (given ? undefined : agentNumberLabels(items.flatMap((it) => (it.kind !== 'pair' && it.agent ? [it.agent] : [])))), [given, items]);
   const numbers = given ?? own ?? new Map<string, AgentNumberLabel>();
@@ -223,6 +225,7 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
       </>,
       // "Always" is never answered from a row (ADR-0101: `decidableInline` sends a request that offers only that to its full card).
       action === 'answer' && it.kind === 'approval' ? <>
+        {review && agentId && !sentTo(it.approval.id) && <Button size="sm" aria-label={t('fleet-review-for', { name })} onClick={() => onOpen(agentId)}>{t('attention-review')}</Button>}
         <AnswerButtons approval={it.approval} size="sm" off={off} denyLabel={t('fleet-deny-for', { name })} allowLabel={t('fleet-allow-for', { name })}
           onDeny={() => answer(it.approval, false)} onAllow={() => answer(it.approval, true)} />
         {sentTo(it.approval.id) && agentId && <Button size="sm" aria-label={t('fleet-review-for', { name })} onClick={() => onOpen(agentId)}>{t('attention-review')}</Button>}
@@ -389,6 +392,11 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   const groups = useMemo(() => groupFleet(picked, machines, by, filter), [picked, machines, by, filter]);
   const hasPicks = !!pick || picks.providers.length > 1 || picks.models.length > 1;
   const failedLine = !!framed && (view.counts.failed > 0 || filter === 'failed');
+  // t-4358: the head's facts: "10 agents on 4 machines · 3 need you" (live agents and the machines they run on; what needs you as the
+  // status bar counts it).
+  const live = fleet.filter((a) => !a.closed);
+  const homeFacts = [t('home-head-facts', { agents: live.length, machines: new Set(live.map((a) => a.machineId || a.machine)).size }),
+    view.counts.needs > 0 ? t('ide-status-needs', { count: view.counts.needs }) : ''].filter(Boolean).join(' · ');
   const empty = emptyKind(link, fleet.length + approvals.length, machines.length);
   // ADR-0136: disks running low on online machines lead the "Needs you" area (in the window shell, one line below the agents: t-4241).
   const disks = useMemo(() => diskAlerts(machines), [machines]);
@@ -408,7 +416,11 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   ) : (
     <>
       {!framed && <DiskAlertsBlock alerts={disks} />}
-      <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} onMore={onMore} />
+      {framed && <header className="fleet-home-head" data-home-head>
+        <h2 className="fleet-home-head__title">{t('home-title')}</h2>
+        <span className="muted">{homeFacts}</span>
+      </header>}
+      <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} onMore={onMore} review={framed} />
       {pairing && <PairRecentList recent={pairing.recent} />}
       {pairing?.window?.open && <PairWindowControl ui={pairing} />}
       <section className="fleet-groups" aria-label={t('fleet-panel')}>
@@ -421,7 +433,11 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
           {filter && !framed && <p className="fleet-tools__filter m-0" role="status">{t('fleet-filter-active', { name: t(FILTER_WORD[filter]) })} <button type="button" className="link" onClick={() => setFilter(undefined)}>{t('fleet-filter-clear')}</button></p>}
         </div>}
         {groups.length === 0 && <p className="muted m-0">{t('fleet-filter-none')}</p>}
-        {groups.map((g) => (
+        {/* t-4358: the frame's Home is one grid of short cards, most urgent first, each naming its machine and project. */}
+        {framed && groups.length > 0 && <div className="fleet-grid fleet-grid--home">
+          {sortByUrgency(groups.flatMap((g) => g.agents)).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: 'project', ask: asks.get(a.id), now, number: numbers.get(a.id), short: true }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
+        </div>}
+        {!framed && groups.map((g) => (
           <section key={g.key} className={`fleet-group${g.online ? '' : ' fleet-group--offline'}`} aria-label={groupTitle(g, by)}>
             <header className="fleet-group__head">
               {by === 'machine' && <span aria-hidden className={`fleet-dot ${g.online ? 'bg-finished' : 'bg-unknown'}`} />}

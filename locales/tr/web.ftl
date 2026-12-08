@@ -4178,6 +4178,8 @@ shell-machines-empty-hint = Bir makine bu Agora'ya katıldığında burada gör�
 shell-agents-empty = Bir ajan seçin
 shell-agents-empty-hint = Terminalini ya da konuşmasını burada görmek için listeden birini seçin.
 # t-4241: the window shell's Home, one line when agents ended with an error (it shows only them)
+# t-4358: the window shell's Home head: how many agents work on how many machines
+home-head-facts = { $machines } makinede { $agents } ajan
 home-failed-line = { $count } ajan hatayla bitti
 shell-needs-more = Sizi bekleyenlerde { $count } tane daha
 
