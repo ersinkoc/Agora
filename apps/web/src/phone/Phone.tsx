@@ -48,7 +48,9 @@ import { Menu, type MenuItem } from '../layout/Menu';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { BoardModel, MessageModel } from '../net/view';
 import { heldFiles } from '../net/fileview';
-import { askLine, emptyKind } from '../net/fleet';
+import { askLine, decidableInline, emptyKind } from '../net/fleet';
+import { detailText } from '../net/tool';
+import { AskTimes } from '../components/AskTimes';
 import { FleetEmpty } from '../components/FleetConsole';
 import { PairCards, PairRecentList, PairWindowControl, type PairingUi } from '../components/Pairing';
 import { modelWords } from '../components/ModelChip';
@@ -125,9 +127,10 @@ function NavButton({ icon, label, onClick, href, primary }: { icon: IconName; la
 // `machine`: the machine's name as the card draws it (the agent's, else the request's, else the machine list's).
 // `folded`: drawn as one line (an agent's screen while the bar at the bottom holds a request); a fold or an unfold moves the buttons,
 // so it is part of what the guard watches and the dwell starts again with it.
-type PhoneAsk = { approval: ApprovalModel; agent?: AgentTileModel; machine: string; docked: boolean; folded?: boolean };
+// `short` (t-4419): a request with something to read, drawn as its ask line until Review unfolds it in place.
+type PhoneAsk = { approval: ApprovalModel; agent?: AgentTileModel; machine: string; docked: boolean; folded?: boolean; short?: boolean };
 const asksShown = (asks: readonly PhoneAsk[], status: (id: string) => string, around: unknown) =>
-  JSON.stringify([around, asks.map((a) => [...requestShown(a.approval, a.agent), a.machine, a.docked, !!a.folded, status(a.approval.id)])]);
+  JSON.stringify([around, asks.map((a) => [...requestShown(a.approval, a.agent), a.machine, a.docked, !!a.folded, !!a.short, status(a.approval.id)])]);
 
 // One request in the phone's list: the one request component in its row density (redesign PR 13), with the text across the card and the
 // buttons under it, each as wide as it can be. The ask is whole: the action as one chip and the agent's full detail, any hidden character
@@ -135,7 +138,9 @@ const asksShown = (asks: readonly PhoneAsk[], status: (id: string) => string, ar
 // an agent and a switch are read whole in their own cards (they carry a folder, a prompt, settings) and never answered from the bar.
 // `onFold`: on an agent's screen, a request folds and unfolds in place (visual pass 2026-11, finding 16). Folded it is one line, the ask's
 // title and nothing to answer with: Deny and Allow are only ever beside the ask read whole.
-function PhoneRequest({ ask, guard, onResolve, onOpen, onFold }: { ask: PhoneAsk; guard: AnswerGuard; onResolve?: Resolve; onOpen?: () => void; onFold?: (folded: boolean) => void }) {
+// `onRead` (t-4419, the round 4 close audit's gap 3): a short card (`ask.short`) is the ask as one line, with an edit's counts and how long
+// it waited, then Review and Deny. Review unfolds it whole in place, and only then is Allow beside it (the dwell restarts on the unfold).
+function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: { ask: PhoneAsk; guard: AnswerGuard; onResolve?: Resolve; onOpen?: () => void; onFold?: (folded: boolean) => void; onRead?: () => void }) {
   const { approval: x, agent, machine, docked } = ask;
   if (ask.folded && onFold) {
     const title = askTitle(x, visible(agent?.name || approvalName(x)));
@@ -162,11 +167,35 @@ function PhoneRequest({ ask, guard, onResolve, onOpen, onFold }: { ask: PhoneAsk
   const off = { disabled: stale, 'aria-disabled': !guard.canAnswer(x.id) || undefined, 'aria-describedby': stale ? why : undefined };
   // Pure and bounded (EDIT_LINE_LIMIT); after the early returns above, so not a hook.
   const diff = askKind(x) === 'edit' && x.detail ? editDiff(x.detail) : undefined;
+  const where = <><bdi>{visible(machine)}</bdi><AskTimes approval={x} className="phone-req__times" /></>;
+  if (ask.short && onRead) {
+    const counts = diff && t('approval-diff-lines', { added: diff.added, removed: diff.removed });
+    return (
+      <div id={`phone-ask-${x.id}`} tabIndex={-1} className="phone-req phone-req--short">
+        <ApprovalRequest density="row" stacked icon={ASK_ICON[askKind(x)]}
+          avatar={<AgentAvatar accent={agent?.accent || 'var(--agent-slate)'} kind={kindOf({ kind: agent?.kind, name })} size="s" />}
+          title={askTitle(x, shownName)} where={where}
+          actions={<>
+            <Button variant="primary" aria-expanded={false} aria-controls={`phone-ask-${x.id}`} onClick={onRead}>{t('attention-review')}</Button>
+            {onResolve && !docked && !sent && <Button {...off} aria-label={t('fleet-deny-for', { name: shownName })} onClick={() => send(() => onResolve(x, false))}>{t('approval-deny')}</Button>}
+          </>}
+          foot={onResolve && (stale || sent) ? <>
+            {stale && <p id={why} className="phone-card__why m-0">{t('fleet-stale-no-answer')}</p>}
+            {sent && <p role="status" className="phone-card__why m-0">{t('approval-sent')}</p>}
+          </> : undefined}>
+          <p className="approval-req__what phone-req__line" data-ask-line="">
+            <span className="approval-req__cmd" dir="auto">{visible(x.detail ? `${x.action} · ${detailText(x.detail)}` : x.action)}</span>
+            {diff && <span className="approval-diff__count" title={counts}><span aria-hidden>+{diff.added} −{diff.removed}</span><span className="sr-only">{counts}</span></span>}
+          </p>
+        </ApprovalRequest>
+      </div>
+    );
+  }
   return (
     <div id={`phone-ask-${x.id}`} tabIndex={-1} className="phone-req">
       <ApprovalRequest density="row" stacked icon={ASK_ICON[askKind(x)]}
         avatar={<AgentAvatar accent={agent?.accent || 'var(--agent-slate)'} kind={kindOf({ kind: agent?.kind, name })} size="s" />}
-        title={askTitle(x, shownName)} where={<bdi>{visible(machine)}</bdi>}
+        title={askTitle(x, shownName)} where={where}
         titleEnd={fold || onOpen && <button type="button" className="phone-iconbtn phone-req__open" onClick={onOpen} aria-label={t('approval-open-agent', { name: shownName })} title={t('approval-open-agent', { name: shownName })}><Icon name="chevron" className="size-4 rtl:rotate-180" /></button>}
         actions={onResolve && !docked && <AnswerButtons approval={x} off={off} alwaysNote={alwaysNoteId(x, 'phone')}
           onDeny={() => send(() => onResolve(x, false))} onAllow={() => send(() => onResolve(x, true))} onAlways={() => send(() => onResolve(x, true, undefined, true))} />}
@@ -411,7 +440,11 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
   const whereOf = (x: ApprovalModel, agent?: AgentTileModel) => agent?.machine || x.machineName || machineName(machines, x.node);
   // What this screen lists of what needs you: Home the first item only, Needs you all of it, Agents none.
   const listed = view === 'agents' ? [] : view === 'home' ? needs.slice(0, 1) : needs;
-  const asks = listed.flatMap((n): PhoneAsk[] => (n.kind === 'approval' ? [{ approval: n.approval, agent: n.agent, machine: whereOf(n.approval, n.agent), docked: false }] : []));
+  // t-4419: the requests unfolded by Review on this screen; any other request with something to read is short (a start or a switch has
+  // its own card, read whole).
+  const [reading, setReading] = useState<ReadonlySet<string>>(() => new Set());
+  const shortAsk = (x: ApprovalModel) => !x.start && !x.skip && !x.skipUnknown && !decidableInline(x) && !reading.has(x.id);
+  const asks = listed.flatMap((n): PhoneAsk[] => (n.kind === 'approval' ? [{ approval: n.approval, agent: n.agent, machine: whereOf(n.approval, n.agent), docked: false, short: shortAsk(n.approval) }] : []));
   const byId = new Map(asks.map((a) => [a.approval.id, a]));
   const distrusted = [...new Set(asks.filter((a) => untrusted?.(a.approval.node)).map((a) => a.machine))];
   const pairsHere = view !== 'agents' && pairing && pairs > 0;
@@ -442,13 +475,15 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
       {pairing && view !== 'agents' && <div className="px-3"><PairRecentList recent={pairing.recent} /></div>}
       {pairing?.window?.open && !empty && view !== 'agents' && <div className="px-3"><PairWindowControl ui={pairing} /></div>}
       {listed.length > 0 && <section className="phone-section" aria-label={t('attention-title')}>
-        <h2 className="phone-section__title">{t('attention-title')}<Pill tone="needs"><span className="sr-only">· </span>{needs.length}</Pill></h2>
+        {/* t-4419: on its own screen the top bar already says Needs you (and the bottom bar the count). */}
+        {view === 'home' && <h2 className="phone-section__title">{t('attention-title')}<Pill tone="needs"><span className="sr-only">· </span>{needs.length}</Pill></h2>}
         <TrustCallout machines={distrusted} />
         <div className="grid gap-2">
           {listed.map((n) => n.kind === 'approval'
             // `byId` is built from these same items, so every request listed here is in it.
             ? <PhoneRequest key={n.approval.id} ask={byId.get(n.approval.id)!} guard={guard}
-              onResolve={onResolve} onOpen={n.agent ? () => onOpen(n.approval.agentId) : undefined} />
+              onResolve={onResolve} onOpen={n.agent ? () => onOpen(n.approval.agentId) : undefined}
+              onRead={() => setReading((cur) => new Set(cur).add(n.approval.id))} />
             : <ul key={n.agent.id} className="phone-list phone-list--needs"><AgentRow agent={n.agent} doing={doing(n.agent)} onOpen={onOpen} /></ul>)}
         </div>
         {rest > 0 && <a className="phone-more" href={PHONE_NEEDS}>{t('shell-needs-more', { count: rest })}</a>}

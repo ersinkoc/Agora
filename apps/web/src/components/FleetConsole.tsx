@@ -229,6 +229,11 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
         <AnswerButtons approval={it.approval} size="sm" off={off} denyLabel={t('fleet-deny-for', { name })} allowLabel={t('fleet-allow-for', { name })}
           onDeny={() => answer(it.approval, false)} onAllow={() => answer(it.approval, true)} />
         {sentTo(it.approval.id) && agentId && <Button size="sm" aria-label={t('fleet-review-for', { name })} onClick={() => onOpen(agentId)}>{t('attention-review')}</Button>}
+      </> : review && it.kind === 'approval' && !reviewsHere(it.approval) && (action === 'agent' || action === 'panel') ? <>
+        {/* t-4419 (R5-2): a request with something to read is read where it is whole (its agent, or Needs you), so Allow is only there;
+            Deny asks no reading and stays on the card, under the same dwell and guards as the card's other answers. */}
+        <Button size="sm" variant="primary" aria-label={t('fleet-review-for', { name })} onClick={() => (agentId && action === 'agent' ? onOpen(agentId) : onReview?.())}>{t('attention-review')}</Button>
+        {onResolve && !sentTo(it.approval.id) && <Button size="sm" {...off} aria-label={t('fleet-deny-for', { name })} onClick={() => answer(it.approval, false)}>{t('approval-deny')}</Button>}
       </> : action === 'review' && it.kind === 'approval' ? <Button size="sm" variant="primary" aria-haspopup="dialog" aria-label={t('fleet-review-for', { name })} onClick={() => setReviewing(it.approval.id)}>{t('fleet-review')}</Button>
         : action === 'agent' && agentId ? <Button size="sm" variant="primary" aria-label={t(it.kind === 'approval' ? 'fleet-review-for' : 'fleet-open-for', { name })} onClick={() => onOpen(agentId)}>{t(it.kind === 'approval' ? 'fleet-review' : 'action-open')}</Button>
         : action === 'panel' && onReview ? <Button size="sm" variant="primary" aria-label={t('fleet-review-for', { name })} onClick={onReview}>{t('fleet-review')}</Button> : null,
@@ -241,9 +246,10 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
 
   return (
     <section className="fleet-attention" aria-labelledby="fleet-attention-h">
-      <div className="fleet-section__head">
+      {/* t-4419 (R5-2): the shell's Home draws nothing over its request; the heading stays for the section's name, read aloud only. */}
+      <div className={review ? 'sr-only' : 'fleet-section__head'}>
         <h2 id="fleet-attention-h" className="fleet-section__title">{t('attention-title')}{items.length > 0 && <Pill tone="needs"><span className="sr-only">· </span>{items.length}</Pill>}</h2>
-        {items.length > 0 && nextKey && <span className="fleet-hint"><kbd className="ide-kbd">{nextKey}</kbd> {t('ide-welcome-next')}</span>}
+        {items.length > 0 && nextKey && !review && <span className="fleet-hint"><kbd className="ide-kbd">{nextKey}</kbd> {t('ide-welcome-next')}</span>}
       </div>
       {items.length === 0 ? <p className="fleet-calm muted m-0">{t('attention-empty')}</p> : (
         <ul className="fleet-queue">
@@ -376,7 +382,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   onMore?: () => void;
   // t-4241: Home as the window shell's frame draws it (docs/ux/mockups/2026-12-shell/notes-199.md, "Home"): no stat tiles (the status bar
   // and the request card say those counts), no Group by control (the Agents list's own; Home groups by project, which reads best), and
-  // one short line, which shows only them, when agents ended with an error.
+  // (t-4419) nothing between the head and the request or over the grid: no error line and no model select.
   framed?: boolean;
 }) {
   const view = useMemo(() => fleetView(fleet, approvals, machines, pairing?.cards), [fleet, approvals, machines, pairing?.cards]);
@@ -390,8 +396,8 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   const picks = useMemo(() => modelPicks(view.sorted), [view.sorted]);
   const picked = useMemo(() => (pick ? view.sorted.filter((a) => matchesModelPick(a, pick)) : view.sorted), [view.sorted, pick]);
   const groups = useMemo(() => groupFleet(picked, machines, by, filter), [picked, machines, by, filter]);
-  const hasPicks = !!pick || picks.providers.length > 1 || picks.models.length > 1;
-  const failedLine = !!framed && (view.counts.failed > 0 || filter === 'failed');
+  // t-4419 (R5-2): the shell's Home has no model select and no error chip over its grid (a failed agent's card says Failed).
+  const hasPicks = !framed && (!!pick || picks.providers.length > 1 || picks.models.length > 1);
   // t-4358: the head's facts: "10 agents on 4 machines · 3 need you" (live agents and the machines they run on; what needs you as the
   // status bar counts it).
   const live = fleet.filter((a) => !a.closed);
@@ -424,11 +430,8 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
       {pairing && <PairRecentList recent={pairing.recent} />}
       {pairing?.window?.open && <PairWindowControl ui={pairing} />}
       <section className="fleet-groups" aria-label={t('fleet-panel')}>
-        {(!framed || failedLine || hasPicks) && <div className="fleet-tools">
+        {!framed && <div className="fleet-tools">
           {!framed && <GroupByControl by={by} onChange={saveGroupBy} />}
-          {failedLine && <button type="button" className="ide-chip gap-1.5 text-ink aria-pressed:border-accent aria-pressed:bg-surface-2" aria-pressed={filter === 'failed'} onClick={() => setFilter(filter === 'failed' ? undefined : 'failed')} data-home-failed>
-            <span className="kit-mark kit-tone-danger"><Mark state="finished" failed /></span>{t('home-failed-line', { count: view.counts.failed })}
-          </button>}
           {hasPicks && <ModelPick value={pick} picks={picks} onChange={setPick} />}
           {filter && !framed && <p className="fleet-tools__filter m-0" role="status">{t('fleet-filter-active', { name: t(FILTER_WORD[filter]) })} <button type="button" className="link" onClick={() => setFilter(undefined)}>{t('fleet-filter-clear')}</button></p>}
         </div>}

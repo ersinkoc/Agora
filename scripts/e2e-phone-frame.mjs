@@ -3,8 +3,9 @@
 //   1. The bottom bar is Home, Needs you (with its count), Agents, Board and More; its five places fit the width (none wider than its
 //      cell, nothing past the screen) and each takes a finger (44 px), at 360 × 740, 390 × 844 and 844 × 390, in English and Turkish, and
 //      in the Large text theme.
-//   2. Home starts with the first request once, as its card with Allow, on the first screen and above the bars at the bottom; there is
-//      no bar repeating it and there are no stat tiles. A low disk is one line under the agents, its machine link 44 px.
+//   2. Home starts with the first request once, as its card with its first answer (Allow, or Review on a card with something to read,
+//      which starts short: t-4419), on the first screen and above the bars at the bottom; there is no bar repeating it and there are no
+//      stat tiles. A low disk is one line under the agents, its machine link 44 px.
 //   3. Needs you lists every request as a card; Agents lists the agents and no request; More opens with Search first and Lock last.
 //
 //   cd apps/web && npm ci && npm run gen
@@ -65,15 +66,16 @@ try {
         const cut = bar.cells.filter((c) => c.cut).map((c) => c.text);
         check(cut.length === 0, `${tag}: no label is cut${cut.length ? ` (${cut.join(', ')})` : ''}`);
         const home = await page.evaluate(() => {
-          const allows = [...document.querySelectorAll('.phone__main button')].filter((b) => /^(Allow|İzin ver)$/.test(b.textContent ?? ''));
+          // t-4419: a request with something to read starts short, with Review (and Deny) and no Allow until it is unfolded.
+          const allows = [...document.querySelectorAll('.phone__main .phone-req button')].filter((b) => (b.closest('.phone-req--short') ? /^(Review|İncele)$/ : /^(Allow|İzin ver)$/).test(b.textContent ?? ''));
           const foot = document.querySelector('.phone__foot')?.getBoundingClientRect();
           const a = allows[0]?.getBoundingClientRect();
           const link = document.querySelector('[data-disk-line] a.link')?.getBoundingClientRect();
           return { allows: allows.length, above: !!a && !!foot && a.bottom <= foot.top + 0.5, dock: !!document.querySelector('.phone-dock'), tiles: document.querySelectorAll('.kit-stat').length,
             more: !!document.querySelector('a.phone-more[href="#/needs"]'), disk: link ? { w: link.width, h: link.height } : undefined };
         });
-        check(home.allows === 1 && !home.dock && home.tiles === 0, `${tag}: Home shows the request once, as its card (Allow ${home.allows}, bar ${home.dock}, tiles ${home.tiles})`);
-        check(home.above, `${tag}: Allow is on the first screen, above the bars at the bottom`);
+        check(home.allows === 1 && !home.dock && home.tiles === 0, `${tag}: Home shows the request once, as its card (its answer ${home.allows}, bar ${home.dock}, tiles ${home.tiles})`);
+        check(home.above, `${tag}: the request's answer is on the first screen, above the bars at the bottom`);
         if (home.disk) check(home.disk.w >= 43.5 && home.disk.h >= 43.5, `${tag}: the disk line's machine link takes a finger (${Math.round(home.disk.w)}×${Math.round(home.disk.h)})`);
         if (w === 390 && lang === 'en' && !choice) {
           if (shots) await page.screenshot({ path: join(shots, `phone-frame-home-${scheme}.png`) });

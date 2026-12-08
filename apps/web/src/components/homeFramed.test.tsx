@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // t-4241 (UI round 3, R3-4): Home in the window shell, as the frame draws it (docs/ux/mockups/2026-12-shell/notes-199.md, "Home"): the
-// first request as one card with Allow and "N more in Needs you", then the agents as cards grouped by project. No stat tiles that repeat
-// the status bar and the request card, and no Group by control (it is the Agents list's); one short line only when something failed.
+// first request as one card with Allow and "N more in Needs you", then the agents as cards. No stat tiles that repeat the status bar and
+// the request card, and no Group by control (it is the Agents list's).
 // The old frame's Home (no `framed`) keeps its tiles and its control.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -77,18 +77,29 @@ describe("the shell's Home", () => {
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === '1 more in Needs you')).toBe(true);
   });
 
-  it('says in one line when agents failed, and that line shows only them', () => {
-    draw(true);
+  // t-4419 (UI round 5, R5-2; the round 4 close audit, gap 2): nothing between the head and the request, nor between it and the grid.
+  it('has no heading or jump hint over the request, and no error chip or model select over the grid', () => {
+    const mixed = [...fleet, agent('e', { state: 'finished', closed: true, exitCode: 2, provider: 'openai', model: 'gpt-6' }), agent('f', { provider: 'anthropic', model: 'opus' })];
+    draw(true, mixed);
+    const h = host.querySelector('#fleet-attention-h') as HTMLElement;
+    expect(h.closest('.sr-only')).not.toBeNull();
+    expect(host.querySelector('.fleet-hint')).toBeNull();
     expect(host.querySelector('[data-home-failed]')).toBeNull();
-    draw(true, [...fleet, agent('e', { state: 'finished', closed: true, exitCode: 2 })]);
-    const line = host.querySelector<HTMLButtonElement>('[data-home-failed]') as HTMLButtonElement;
-    expect(line.textContent).toBe('1 agent ended with an error');
-    expect(line.getAttribute('aria-pressed')).toBe('false');
-    act(() => line.click());
-    expect(line.getAttribute('aria-pressed')).toBe('true');
-    expect([...host.querySelectorAll('.fleet-grid .tile__name')].map((n) => n.textContent)).toEqual(['claude · e']);
-    act(() => line.click());
-    expect(host.querySelectorAll('.fleet-grid .tile__name').length).toBe(5);
+    expect(host.querySelector('select')).toBeNull();
+    expect(host.querySelector('.fleet-tools')).toBeNull();
+    expect(host.querySelectorAll('.fleet-grid .tile__name').length).toBe(6);
+  });
+
+  it('offers Review and Deny on a request with something to read, and Allow only where it is read whole', () => {
+    const edit = { ...approvals[0]!, action: 'Edit', detail: JSON.stringify({ file_path: 'src/auth.rs', old_string: 'a', new_string: 'b' }) };
+    const opened: string[] = [];
+    const answered: boolean[] = [];
+    act(() => root.render(<FleetConsole framed fleet={fleet} machines={machines} approvals={[edit]} link="live" now={NOW}
+      onOpen={(id) => opened.push(id)} onResolve={(_, ok) => { answered.push(ok); }} onMore={() => {}} />));
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('.fleet-ask button')];
+    expect(buttons.map((b) => b.textContent)).toEqual(['Review', 'Deny']);
+    act(() => buttons[0]!.click());
+    expect(opened).toEqual([fleet[0]!.id]);
   });
 });
 

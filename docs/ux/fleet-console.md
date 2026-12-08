@@ -20,16 +20,22 @@ rendered page for it.
 **In the window shell** (t-3703; t-4241, UI round 3), Home is drawn as the frame draws it (`docs/ux/mockups/2026-12-shell/notes-199.md`,
 "Home"):
 - **Head:** "Home" and its facts, "7 agents on 3 machines · 1 needs you" (t-4358, round 4).
-- **First request:** shown as one request card, with Allow as its one primary action, and "N more in Needs you" leading to the Needs
-  you place. **Review** beside Deny and Allow opens the agent, where the whole request is.
+- **First request:** shown as one request card right under the head, with nothing between them (no "Needs you" heading, which stays
+  for screen readers, and no "Jump to the next agent" hint: its key stays in the palette and Keyboard; t-4419, round 5), and "N more
+  in Needs you" leading to the Needs you place.
+  - **Read whole:** a plain request (the fleet console's rule, `decidableInline`) has **Review**, **Deny** and **Allow**, Allow as its
+    one primary action. Review opens the agent, where the whole request is.
+  - **Something to read:** any other request (an edit's diff, a long command) has **Review**, its primary, and **Deny** (t-4419).
+    Review opens the agent, or Needs you when the window does not list it, where the request is read whole and Allow is. Deny needs
+    no reading, and keeps the card's dwell and guards.
 - **Agents:** one grid of short cards, most urgent first (t-4358). Each card has the agent, its state, one line of what it does, and
   its machine and project as two tags; only the warning signs (acting without asking, a plan near its limit) join them. The cards are
   at least 16rem wide so a name and its state stay whole: three a row at 1440 px with the right sidebar folded, two beside it open
   and at 1280 px.
 - **No stat tiles:** the status bar and the request card already say those counts.
 - **No Group by control:** it is the Agents list's own, and Home always groups by project, which reads best.
-- **Failure line:** only when agents ended with an error, one short line ("1 agent ended with an error") that shows only those agents
-  when pressed and everything again on a second press.
+- **No error line and no model select** over the grid (t-4419): a failed agent's card already says Failed, and the Agents list has the
+  filter.
 - **Low disk:** one quiet line below the agents ("A disk is running low: Build server · / · 2.4 GB free of 80 GB", each machine a
   link to its card, the hint as its tooltip), not a card before the request (the UI round 3 gap audit, item 6).
 

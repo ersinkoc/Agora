@@ -47,6 +47,9 @@ const surfaces: [string, (approvals: ApprovalModel[], onResolve: Resolve, o?: Op
 
 // A request's card in the screen (by the file it names), and its buttons.
 const cardOf = (file: string) => [...host.querySelectorAll('.phone__main section.approval-req')].find((s) => s.textContent?.includes(file));
+// t-4419: on the phone list a request with something to read is short until Review unfolds it (Allow is only beside it read whole); these
+// cases are about the whole card's buttons, so each short card is unfolded as the person would, which the dwell starts again for too.
+const readWhole = () => { for (const r of host.querySelectorAll<HTMLButtonElement>('.phone-req--short button[aria-expanded="false"]')) act(() => r.click()); };
 const btn = (file: string, name: string) => [...(cardOf(file)?.querySelectorAll('button') ?? [])].find((b) => b.textContent === name) as HTMLButtonElement;
 
 describe.each(surfaces)('request cards on %s keep T44 (#1048 item 4)', (_name, draw) => {
@@ -56,6 +59,7 @@ describe.each(surfaces)('request cards on %s keep T44 (#1048 item 4)', (_name, d
   const render = (approvals: ApprovalModel[], onResolve: Resolve, o?: Opts) => {
     act(() => root.render(draw(approvals, onResolve, o)));
     for (const line of host.querySelectorAll<HTMLButtonElement>('.phone-fold__btn')) act(() => line.click());
+    readWhole();
   };
 
   it('waits out the dwell before Allow or Deny does anything, and a press during it sends nothing', () => {
@@ -326,6 +330,7 @@ describe('what a phone card draws restarts its dwell', () => {
     const on = vi.fn();
     const draw = (machine: string) => act(() => root.render(<PhoneHome agents={[{ ...agent, machine }]} machines={machines} approvals={[ask('r1', 'a.rs')]} onResolve={on} link="live" onOpen={() => {}} />));
     draw('laptop');
+    readWhole();
     dwell();
     draw('server');
     expect(cardOf('a.rs')?.textContent).toContain('server');
@@ -363,6 +368,7 @@ describe('one answer per request across the phone\'s screens (the window\'s hold
     act(() => btn('a.rs', 'Deny').click());
     await flush();
     inWindow(<PhoneHome key="home" agents={[agent]} machines={machines} approvals={list} onResolve={on} link="live" onOpen={() => {}} />);
+    readWhole();
     dwell(60_000);
     expect(btn('a.rs', 'Allow').getAttribute('aria-disabled')).toBe('true');
     act(() => btn('a.rs', 'Allow').click());
@@ -374,6 +380,7 @@ describe('one answer per request across the phone\'s screens (the window\'s hold
 describe('the phone\'s requests are the one request component, in the row density (redesign PR 13)', () => {
   it('draws each plain request as ApprovalRequest in the row density with its buttons under the text, an avatar and the ask whole', () => {
     act(() => root.render(<PhoneHome view="needs" agents={[agent]} machines={machines} approvals={[ask('r1', 'a.rs'), plain('r2', 'b.rs', { expiresAtMs: 1 })]} onResolve={() => {}} link="live" onOpen={() => {}} />));
+    readWhole();
     const cards = [...host.querySelectorAll('.phone__main .phone-req > section.approval-req')];
     expect(cards.length).toBe(2);
     for (const c of cards) {
@@ -484,7 +491,7 @@ describe('a request on an agent\'s screen folds to one line while the bar holds 
 it.each([[undefined, true], [true, false]] as const)('a listener hint changing from %s to %s above phone requests restarts their dwell', (before, after) => {
   const on = vi.fn(() => true);
   const window = { open: true, closesAtMs: Date.now() + 600_000, pending: 0 };
-  const draw = (loopbackOnly?: boolean) => act(() => root.render(<PhoneHome agents={[agent]} machines={machines} approvals={[ask('r1', 'a.rs')]}
+  const draw = (loopbackOnly?: boolean) => act(() => root.render(<PhoneHome agents={[agent]} machines={machines} approvals={[plain('r1', 'a.rs')]}
     onResolve={on} link="live" onOpen={() => {}} pairing={{ cards: [], recent: [], offline: false, window, loopbackOnly,
       onAnswer: async () => 'ok', onClose: async () => true }} />));
   draw(before);

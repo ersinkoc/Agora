@@ -30,6 +30,11 @@ terminals get the key bar when the screen is a touch screen.
    file, how many lines it adds and removes, then the removed lines (red, "−") and the added ones (green, "+"), read from the request's
    own input only, with the input as it came one tap away under **Full request**; any other input, a cut one included, is shown as it
    came (screens `docs/ux/screens/phone-edit-lines-{dark,light}.png`).
+   On Home and Needs you a request that is not plain (the fleet console's rule, `decidableInline`; a start or a switch keeps its own
+   card) starts **short** (t-4419, round 5): the title, the machine with how long it has waited ("laptop 8 min"), the ask as one line
+   with an edit's counts ("Edit · src/auth.rs +2 −1"), then **Review** and **Deny**. Review unfolds the card whole in place, and only
+   then is **Allow** beside it; the unfold restarts the dwell, so a second tap where Review was never lands on Allow. Deny needs no
+   reading. Needs you has no heading of its own under the top bar's title (screens `docs/ux/screens/home-request-review/`).
    When the agent offers an answer it remembers (ADR-0101), **Allow always** sits between them, with the note and the agent's own words;
    a request that offers only that shows it in Allow's place. The arrow at the end of the title, or an agent row, opens the agent. An
    agent that waits with no request open is its row on the needs tint.

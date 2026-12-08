@@ -228,6 +228,9 @@ body {
 }
 /* An edit drawn as its lines (EditDiffView), then its input as it came one tap away; the summary is a full-height tap target. */
 .phone-req .approval-diff { margin-top: var(--space-1); }
+/* t-4419: how long a request waited, after its machine ("Laptop · 8 min"); the short card's ask line keeps its counts beside it. */
+.phone-req__times::before { content: '·'; margin-inline: var(--space-1); }
+.phone-req__line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1); }
 .phone-req .approval-diff__lines { max-height: 16rem; }
 .phone-card__full { margin-top: var(--space-1); color: var(--text-muted); font-size: var(--text-12); }
 .phone-card__full > summary { cursor: pointer; padding-block: var(--space-2); }

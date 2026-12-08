@@ -27,10 +27,13 @@ afterEach(() => { act(() => root.unmount()); host.remove(); });
 const draw = (x: ApprovalModel) => act(() => root.render(
   <PhoneHome view="needs" agents={[agent]} machines={machines} approvals={[x]} onResolve={() => true} link="live" onOpen={() => {}} />));
 const card = () => host.querySelector('.phone-req') as HTMLElement;
+const buttons = () => [...card().querySelectorAll<HTMLButtonElement>('button')];
+const review = () => act(() => buttons().find((b) => b.textContent === 'Review')!.click());
 
 describe('the phone\'s request card draws an edit as its lines (t-4362 (a) follow-up)', () => {
   it('shows the file and the lines it removes and adds, from its own input, with the input as it came one tap away', () => {
     draw(ask({}));
+    review();
     const diff = card().querySelector('[data-edit-diff]');
     expect(diff?.querySelector('figcaption')?.textContent).toContain('src/auth.rs');
     expect(diff?.textContent).toContain('1 line added, 1 removed');
@@ -48,13 +51,60 @@ describe('the phone\'s request card draws an edit as its lines (t-4362 (a) follo
 
   it('shows the input as it came for a shape it does not know, a cut input, or a request that is not an edit', () => {
     for (const x of [
-      ask({ detail: JSON.stringify({ ...JSON.parse(edit), note: 'and b.rs' }) }),
-      ask({ detail: `${edit.slice(0, 40)}…` }),
-      ask({ action: 'run_command', detail: edit }),
+      ask({ id: 'n1/p2', detail: JSON.stringify({ ...JSON.parse(edit), note: 'and b.rs' }) }),
+      ask({ id: 'n1/p3', detail: `${edit.slice(0, 40)}…` }),
+      ask({ id: 'n1/p4', action: 'run_command', detail: edit }),
     ]) {
       draw(x);
+      if (buttons().some((b) => b.textContent === 'Review')) review();
       expect(card().querySelector('[data-edit-diff]')).toBeNull();
       expect(card().querySelector('.phone-card__detail')?.textContent).toBe(x.detail);
     }
+  });
+});
+
+// t-4419 (UI round 5, R5-2; the round 4 close audit, gap 3): a request with something to read is short on the phone: the ask as one line
+// with the edit's counts and how long it waited, then Review and Deny. Review unfolds it in place, and Allow is only beside it read whole.
+describe("the phone's short request card (t-4419)", () => {
+  it('shows the ask line with the counts and the wait, Review and Deny, and no Allow, until Review unfolds it', () => {
+    const NOW = Date.now();
+    draw(ask({ requestedAtMs: NOW - 8 * 60_000 }));
+    expect(card().querySelector('[data-edit-diff]')).toBeNull();
+    expect(card().querySelector('.phone-card__detail')).toBeNull();
+    expect(card().querySelector('[data-ask-line] .approval-req__cmd')?.textContent).toBe('Edit · src/auth.rs');
+    expect(card().querySelector('[data-ask-line] [aria-hidden]')?.textContent).toBe('+1 −1');
+    expect(card().querySelector('[data-ask-line] .sr-only')?.textContent).toBe('1 line added, 1 removed');
+    expect(card().querySelector('[data-ask-times]')?.textContent).toBe('8 min');
+    expect(buttons().map((b) => b.textContent)).toEqual(['Review', 'Deny']);
+    review();
+    expect(card().querySelector('[data-edit-diff]')).not.toBeNull();
+    expect(card().querySelector('[data-ask-line]')).toBeNull();
+    expect(buttons().map((b) => b.textContent)).toContain('Allow');
+    // Unfolding moved the card: the dwell starts again, so a second tap where Review was never lands on Allow.
+    const allow = buttons().find((b) => b.textContent === 'Allow')!;
+    expect(allow.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('denies from the short card without unfolding it', () => {
+    vi.useFakeTimers();
+    try {
+      const answers: boolean[] = [];
+      act(() => root.render(<PhoneHome view="needs" agents={[agent]} machines={machines} approvals={[ask({})]} onResolve={(_, ok) => { answers.push(ok); return true; }} link="live" onOpen={() => {}} />));
+      act(() => { vi.advanceTimersByTime(2000); });
+      act(() => buttons().find((b) => b.textContent === 'Deny')!.click());
+      expect(answers).toEqual([false]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps a plain ask whole with Deny and Allow', () => {
+    draw(ask({ action: 'run_command', detail: 'npm test' }));
+    expect(card().querySelector('[data-ask-line]')).toBeNull();
+    expect(buttons().map((b) => b.textContent)).toEqual(expect.arrayContaining(['Deny', 'Allow']));
+    expect(buttons().some((b) => b.textContent === 'Review')).toBe(false);
+  });
+
+  it('says Needs you once on its own screen: the top bar names it, the list has no heading of its own', () => {
+    draw(ask({}));
+    expect([...host.querySelectorAll('h1, h2')].filter((h) => h.textContent?.startsWith('Needs you'))).toHaveLength(1);
   });
 });
