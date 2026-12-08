@@ -523,6 +523,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **Docker visual's `pack-{export,import,keys}-desktop-{dark,light}`** (blackview, agent-113, 2026-12-08, on a clean export of
+  afc7a1499): two runs of the same tree drew these dialogs over the blurred window with different pixels, so they can fail once
+  their baselines match again (the 14 stale baselines after t-4475's side card are a separate, real change). Not yet run twice
+  in a row with the baselines current. If it shows: compare the two actuals' diff mask; a blur that differs by run would want the
+  backdrop's blur turned off under the visual harness (as its animations are) instead of a wider threshold.
 - `scripts/e2e-team.mjs` failed once in three runs under the window shell on d4ded20b4 + t-3205 S11c (blackview, agent-193,
   2026-12-07): after "Leader not running", **Make leader** answered "Someone changed the team first" and the leader dialog stayed open
   (line 347's wait for it to close). The old frame passed the same tree, and the shell passed it 2/2 right after. The window may have
