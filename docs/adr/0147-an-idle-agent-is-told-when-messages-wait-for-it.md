@@ -1,5 +1,5 @@
 # 0147. An idle agent is told when messages wait for it
-Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K5); Amendment A Accepted 2026-12-05; Amendment B Accepted 2026-12-07
+Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K5); Amendment A Accepted 2026-12-05; Amendment B Accepted 2026-12-07; Amendment C Accepted 2026-12-08 (default off, never typed into an agent a person started)
 Date: 2026-12-02
 Decided with it (K5): default on; the 20 s grace and the 5-minute repeat as proposed; point 5 only if it fits without a schema change.
 
@@ -267,12 +267,13 @@ from `AgentUnreadChanged.keys` as exact decimal strings (never rounded through a
 agents, plus each agent's count past its keys. The per-agent chip and Team chat's per-agent counts are unchanged
 (`net/unreadKeys.test.ts`).
 
-## Amendment C (Proposed 2026-12-08): no notice is typed into an agent a person works in
+## Amendment C (Accepted 2026-12-08): no notice is typed into an agent a person works in
 
-Status: **Proposed** by agent-191, 2026-12-08, after the maintainer reported: "ekranımda açık terminal veya chat ekranına … inbox a bak
+Status: **Accepted** 2026-12-08, option (a) as written (the maintainer to agent-191: "a kabul"). Proposed by agent-191 the same day,
+after the maintainer reported: "ekranımda açık terminal veya chat ekranına … inbox a bak
 mesajı gelince post yazıp enterlamak dışında çözüm gerek; tam iş yapacağım yeni chat ekranı açmışım, şak bir inbox kontrol mesajı ve
 enter oluyor boş ekranda". As immediate relief `mesh.tell_idle = false` is set in the node policy of the maintainer's machines
-(blackview 2026-12-08; the others as their agents restart their nodes). Waits for the maintainer's decision.
+(blackview 2026-12-08; the others as their agents restart their nodes).
 
 **Why.** Point 2 types the notice into any idle agent with unread messages. An agent a person has just started for their own work is
 idle and unread (a `#project` post counts), so the notice and its Enter land in the person's fresh session, often before their first
