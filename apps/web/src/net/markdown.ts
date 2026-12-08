@@ -181,7 +181,7 @@ export function blocks(text: string): Block[] {
         else if (next.trim() && /^\s{2,}/.test(next)) { items[items.length - 1] += `\n${next.trim()}`; i++; }
         else break;
       }
-      out.push({ kind: 'list', ordered, start: ordered ? Number(item.number) || 1 : 1, items: items.map(inlines) });
+      out.push({ kind: 'list', ordered, start: Number(item.number ?? 1), items: items.map(inlines) });
       continue;
     }
     const quote = QUOTE.exec(line);

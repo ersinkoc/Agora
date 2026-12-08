@@ -35,7 +35,11 @@ function DefaultLogins({ inventory, read }: LoginAccess) {
   useEffect(() => {
     let current = true;
     const available = machines.filter((machine) => machine.online && machine.supported);
+    let refreshing = false;
     const refresh = async () => {
+      // A slow batch already owns the four workers; a timer tick must not start another batch.
+      if (refreshing) return;
+      refreshing = true;
       let next = 0;
       const worker = async () => {
         while (current) {
@@ -51,7 +55,11 @@ function DefaultLogins({ inventory, read }: LoginAccess) {
           }));
         }
       };
-      await Promise.all(Array.from({ length: Math.min(available.length, 4) }, worker));
+      try {
+        await Promise.all(Array.from({ length: Math.min(available.length, 4) }, worker));
+      } finally {
+        refreshing = false;
+      }
     };
     void refresh();
     const timer = available.length ? setInterval(() => { void refresh(); }, REFRESH_MS) : undefined;

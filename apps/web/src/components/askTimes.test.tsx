@@ -58,6 +58,20 @@ describe('how long a request waited and has left', () => {
     expect(line()?.textContent).toContain('40 sec left');
   });
 
+  it.each([
+    [60_001, '2 min left', ''],
+    [60_000, '60 sec left', 'last'],
+    [59_001, '60 sec left', 'last'],
+    [59_000, '59 sec left', 'last'],
+    [1, '1 sec left', 'last'],
+    [0, undefined, undefined],
+  ] as const)('shows the remaining time at %i ms', (remaining, text, urgency) => {
+    act(() => root.render(<AskTimes approval={{ expiresAtMs: NOW + remaining }} />));
+    const left = host.querySelector('[data-ask-left]');
+    expect(left?.textContent).toBe(text);
+    expect(left?.getAttribute('data-ask-left')).toBe(urgency);
+  });
+
   it('ends each Needs you row with it', () => {
     const needs = PLACES.find((p) => p.id === 'needs')!;
     const Second = needs.Second!;

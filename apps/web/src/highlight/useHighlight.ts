@@ -33,7 +33,7 @@ export function useHighlightedFile(path: string | undefined, lines: string[] | u
       loaded().then((hl) => {
         if (!live || !hl) return;
         const out = hl.highlight(lines.join('\n'), language);
-        const split = out === undefined ? undefined : splitHighlighted(out);
+        const split = out === undefined ? undefined : splitHighlighted(out, true);
         // Only if it lines up: the same number of lines as the text (otherwise plain is the safe answer).
         if (live && split && split.length === lines.length) setHtml(split);
       }).catch(() => {});

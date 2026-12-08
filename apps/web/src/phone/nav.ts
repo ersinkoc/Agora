@@ -70,7 +70,8 @@ export function byMachine(fleet: readonly AgentTileModel[], machines: readonly M
   // Closed agents come last in their machine, where they stay until cleared.
   for (const a of [...sortFleet(fleet.filter((x) => !x.closed)), ...fleet.filter((x) => x.closed)]) {
     const key = machineKey(a);
-    let g = groups.get(key) ?? [...groups.values()].find((x) => x.name === key);
+    // A display name is a fallback only for agents without a machine ID.
+    let g = groups.get(key) ?? ((a.machineId ?? a.workspaceRef?.node) === undefined ? [...groups.values()].find((x) => x.name === key) : undefined);
     if (!g) { g = { id: key, name: a.machine || key, online: true, agents: [] }; groups.set(key, g); }
     g.agents.push(a);
   }

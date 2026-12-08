@@ -701,7 +701,12 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       const b = e.nodeOnline;
       // The node's process started: what it ran before is gone, and its waiting approvals are lost.
       // F1421: an ended agent can be asked nothing; its settings and commands go, as after `agentExited` (a later snapshot has none).
-      for (const a of v.agents.values()) if (a.nodeId === b.nodeId && a.running) { a.running = false; a.runId = undefined; a.state = 4 /* done */; a.alwaysAllowed = undefined; a.runsInside = undefined; a.unread = undefined; if (a.session) a.session = { ...a.session, config: undefined, commands: undefined }; }
+      for (const a of v.agents.values()) if (a.nodeId === b.nodeId && a.running) {
+        // As in the hub projection, only a new state takes the restart event's time.
+        if (a.state !== 4 /* done */) a.sinceMs = at;
+        a.running = false; a.runId = undefined; a.state = 4 /* done */; a.alwaysAllowed = undefined; a.runsInside = undefined; a.unread = undefined;
+        if (a.session) a.session = { ...a.session, config: undefined, commands: undefined };
+      }
       for (const k of [...v.approvals.keys()]) if (k.startsWith(`${b.nodeId}/`)) v.approvals.delete(k);
       // t-606: its pending sign-ins lived in that process only.
       for (const k of [...(v.signIns?.keys() ?? [])]) if (k.startsWith(`${b.nodeId}/`)) v.signIns?.delete(k);

@@ -45,6 +45,39 @@ index 3..4 100644
  l18
 `;
 
+// Captured with `git diff -U1` after editing line 4, below an unchanged heading.
+const patch = (section: string) => `diff --git a/example.js b/example.js
+index 6fa834d..2229f03 100644
+--- a/example.js
++++ b/example.js
+@@ -3,3 +3,3 @@ ${section}
+   const before = 2;
+-  const changed = "old";
++  const changed = "new";
+   return changed;
+`;
+
+describe.each([
+  ['line separator', '\u2028'],
+  ['paragraph separator', '\u2029'],
+  ['plain heading', ' '],
+])('a hunk with a %s', (_label, separator) => {
+  const section = `function example() { // morning${separator}evening`;
+  const diff = patch(section);
+  const added = { kind: 'add', text: '  const changed = "new";', newNo: 4 };
+  const removed = { kind: 'del', text: '  const changed = "old";', oldNo: 4 };
+
+  it('keeps the changed lines and heading in Changes', () => {
+    const [file] = parseDiff(diff);
+    expect(file).toMatchObject({ added: 1, removed: 1, hunks: [{ section }] });
+    expect(file?.lines).toEqual(expect.arrayContaining([added, removed]));
+  });
+
+  it('keeps line numbers in conversation diffs', () => {
+    expect(parseHunks(diff).lines).toEqual(expect.arrayContaining([added, removed]));
+  });
+});
+
 describe('parseDiff', () => {
   it('splits files, counts lines and ignores headers', () => {
     const f = parseDiff(SAMPLE);
@@ -176,6 +209,27 @@ describe('line endings', () => {
       + '-one\n-two\n-three\n+one\r\n+two\r\n+THREE\r\n');
     expect(f?.lines.filter((l) => l.kind === 'add').map((l) => [l.text, l.cr])).toEqual([['one', true], ['two', true], ['THREE', true]]);
     expect(lineEndingOnly(f?.lines ?? [])).toBe(2);
+  });
+
+  // Hunk records as emitted by git diff (including its marker after an unterminated line).
+  it.each([
+    ['LF to CRLF', 'line\n', 'line\r\n', 'line', 1],
+    ['CRLF to LF', 'line\r\n', 'line\n', 'line', 1],
+    ['LF to a final CR without a newline', 'line\n', 'line\r', 'line\r', 0],
+    ['CRLF to an unterminated line', 'line\r\n', 'line', 'line', 0],
+    ['a final CR without a newline to CRLF', 'line\r', 'line\r\n', 'line', 0],
+  ] as const)('reads line endings correctly for %s', (_label, before, after, finalText, count) => {
+    const record = (prefix: string, text: string) => `${prefix}${text}${text.endsWith('\n') ? '' : '\n\\ No newline at end of file\n'}`;
+    const [file] = readDiff('diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1 +1 @@\n'
+      + record('-', before) + record('+', after));
+    if (!file) throw new Error('test fixture did not parse a file');
+    const line = file.lines.find((l) => l.kind === 'add');
+    expect.soft(line).toMatchObject({ text: finalText, newNo: 1 });
+    expect.soft(!!line?.cr).toBe(after.endsWith('\r\n'));
+    expect.soft(!!line?.noEol).toBe(!after.endsWith('\n'));
+    expect.soft(lineEndingOnly(file.lines)).toBe(count);
+    expect.soft(fileLines(after)).toEqual([finalText]);
+    expect(matchesFile(file, fileLines(after))).toBe(true);
   });
 });
 
@@ -345,5 +399,63 @@ describe('diff text at the node byte cap', () => {
     expect(files.map((f) => [f.path, f.added, !!f.unread, !!f.partial])).toEqual([
       ['a.txt', 1, false, false], ['report.txt', 1, false, false],
     ]);
+  });
+});
+
+// Captured with Git's diff.renames=copies setting, using the workspace diff's options.
+const COPY_DIFF = String.raw`diff --git a/original.txt b/Team b/exact.txt
+similarity index 100%
+copy from original.txt
+copy to Team b/exact.txt
+diff --git a/original.txt "b/caf\303\251.txt"
+similarity index 98%
+copy from original.txt
+copy to "caf\303\251.txt"
+index 8147d60..9ac373e 100644
+--- a/original.txt
++++ "b/caf\303\251.txt"
+@@ -30,3 +30,4 @@ Source heading 29: a line preserved in both copies
+ Source heading 30: a line preserved in both copies
+ Source heading 31: a line preserved in both copies
+ Source heading 32: a line preserved in both copies
++A new line in the edited copy
+diff --git a/original.txt b/original.txt
+index 8147d60..82ef25d 100644
+--- a/original.txt
++++ b/original.txt
+@@ -30,3 +30,4 @@ Source heading 29: a line preserved in both copies
+ Source heading 30: a line preserved in both copies
+ Source heading 31: a line preserved in both copies
+ Source heading 32: a line preserved in both copies
++A different line in the original
+diff --git a/old.txt b/renamed.txt
+similarity index 100%
+rename from old.txt
+rename to renamed.txt
+`;
+
+describe('copies in a workspace diff', () => {
+  it('lists an exact copy under its full destination path, once and as added', () => {
+    const files = readDiff({ diff: COPY_DIFF, paths: [{ path: 'Team b/exact.txt', status: 'added', binary: false }] });
+    const copies = files.filter(({ path }) => path.endsWith('exact.txt'));
+    expect(copies.map(({ path, status, unread }) => [path, status, unread])).toEqual([['Team b/exact.txt', 'added', undefined]]);
+    expect(countByStatus(files).added).toBe(2);
+  });
+
+  it('classifies a quoted copy with edits as added without losing its hunk', () => {
+    const copy = readDiff(COPY_DIFF).find(({ path }) => path === 'café.txt');
+    expect(copy).toMatchObject({ status: 'added', added: 1, removed: 0 });
+    expect(copy?.lines.at(-1)?.text).toBe('A new line in the edited copy');
+  });
+
+  it('keeps the copy destination when the diff is cut after the old-file header', () => {
+    const diff = COPY_DIFF.slice(0, COPY_DIFF.indexOf('+++ ') + 6);
+    expect(readDiff({ diff, cut: true }).at(-1)).toMatchObject({ path: 'café.txt', status: 'added', partial: true });
+  });
+
+  it('still lists the original as modified and an ordinary rename as renamed', () => {
+    const files = readDiff(COPY_DIFF);
+    expect(files.find(({ path }) => path === 'original.txt')).toMatchObject({ status: 'modified', added: 1 });
+    expect(files.find(({ path }) => path === 'renamed.txt')).toMatchObject({ status: 'renamed', oldPath: 'old.txt' });
   });
 });

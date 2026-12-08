@@ -20,6 +20,15 @@ describe('what kind a file is', () => {
     expect(kindOf(f('.env', 4, false, true))).toBe('private');
     expect(kindOf(f('dir.rs', 0, true))).toBe('folder'); // a folder named like a source file stays a folder
   });
+
+  it.each([
+    ['report.constructor', 'file'],
+    ['report.__proto__', 'file'],
+    ['report.xyz', 'file'],
+    ['report.TXT', 'text'],
+  ])('classifies %s as %s', (name, kind) => {
+    expect(kindOf({ name, isDir: false })).toBe(kind);
+  });
 });
 
 describe('sorting the list', () => {

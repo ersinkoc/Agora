@@ -65,10 +65,10 @@ export function agoShort(ms: number, now: number): string {
   return unitFormat(getLanguage(), unit).format(n);
 }
 
-/** "45 sec", "3 min", "2 hr": how long is left, short enough for the end of a row, in the window's language. Seconds and minutes round up
- *  (1 min 5 s left reads "2 min", never "1 min" while more is left); hours round down. Nothing left reads "0 sec". */
+/** "45 sec", "3 min", "2 hr": how long is left, short enough for the end of a row, in the window's language. The final minute starts
+ *  at "60 sec". Seconds and minutes round up (1 min 5 s reads "2 min"); hours round down. Nothing left reads "0 sec". */
 export function leftShort(ms: number): string {
   const s = Math.max(0, Math.ceil(ms / 1000));
-  const [n, unit] = s < 60 ? [s, 'second'] : s < 3600 ? [Math.ceil(s / 60), 'minute'] : [Math.floor(s / 3600), 'hour'];
+  const [n, unit] = s <= 60 ? [s, 'second'] : s < 3600 ? [Math.ceil(s / 60), 'minute'] : [Math.floor(s / 3600), 'hour'];
   return unitFormat(getLanguage(), unit).format(n);
 }

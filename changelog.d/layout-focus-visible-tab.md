@@ -1,0 +1,1 @@
+- Closing a pane or applying a saved layout now moves focus to a visible pane, not a tab in the background (ADR-0068).

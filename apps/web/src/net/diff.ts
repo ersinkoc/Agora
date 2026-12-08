@@ -184,7 +184,8 @@ function gitHeaderPath(rest: string): string {
   return at >= 0 ? rest.slice(at + 3) : rest;
 }
 
-const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
+// Git separates patch records with LF; a hunk heading can contain other line separators.
+const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?([^\n]*)$/;
 
 // One file's change as a conversation shows it: the hunks of a diff with or without git's `diff --git` line (a chat agent's diff
 // starts at `---`), counted. Headers are skipped; lines before the first `@@` are not part of the change.
@@ -279,13 +280,21 @@ export function parseDiff(text: string, cut = isTruncated(text)): DiffFile[] {
       newLeft--;
     } else if (raw.startsWith('\\')) {
       const last = cur.lines[cur.lines.length - 1];
-      if (last && last.kind !== 'hunk') last.noEol = true;
+      if (last && last.kind !== 'hunk') {
+        last.noEol = true;
+        // Git inserts a record separator before this marker; any preceding CR belongs to the text.
+        if (last.cr) {
+          last.text += '\r';
+          delete last.cr;
+        }
+      }
     } else if (hunk === undefined) {
       // File headers, before the first hunk.
       if (raw.startsWith('new file mode')) cur.status = 'added';
       else if (raw.startsWith('deleted file mode')) cur.status = 'deleted';
       else if (raw.startsWith('rename from ')) { cur.oldPath = unquote(raw.slice('rename from '.length)); cur.status = 'renamed'; }
       else if (raw.startsWith('rename to ')) { cur.path = unquote(raw.slice('rename to '.length)); cur.status = 'renamed'; }
+      else if (raw.startsWith('copy to ')) { cur.path = unquote(raw.slice('copy to '.length)); cur.status = 'added'; }
       // The name comes from the header, not from this line: `Binary files a/x and b/y differ` cannot be split where a name itself
       // holds " and " (`b/Terms and Conditions.pdf`).
       else if (raw.startsWith('Binary files ') || raw === 'GIT binary patch') cur.binary = true;
@@ -297,7 +306,8 @@ export function parseDiff(text: string, cut = isTruncated(text)): DiffFile[] {
       else if (raw.startsWith('--- ')) {
         const p = headerPath(raw.slice(4));
         if (p === undefined) cur.status = 'added';
-        else if (cur.status !== 'renamed') cur.path = p;
+        // A copy or rename already names its destination; keep it even if the `+++` line was cut off.
+        else if (cur.status !== 'renamed' && cur.status !== 'added') cur.path = p;
       }
     }
   }
@@ -350,7 +360,7 @@ export function lineEndingOnly(lines: DiffLine[], pairs: Map<DiffLine, DiffLine>
   let n = 0;
   for (const l of lines) {
     const p = l.kind === 'del' ? pairs.get(l) : undefined;
-    if (p && p.text === l.text && !!p.cr !== !!l.cr) n++;
+    if (p && !l.noEol && !p.noEol && p.text === l.text && !!p.cr !== !!l.cr) n++;
   }
   return n;
 }
@@ -432,8 +442,8 @@ export function matchesFile(file: DiffFile, fileLines: string[]): boolean {
 
 /** The text of a file as lines, the way the diff numbers them. */
 export function fileLines(text: string): string[] {
-  const lines = text.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
-  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  const lines = text.split(/\r?\n/);
+  if (lines.at(-1) === '') lines.pop();
   return lines;
 }
 

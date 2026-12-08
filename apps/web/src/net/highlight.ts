@@ -40,8 +40,9 @@ export function languageOfTag(tag: string): string | undefined {
 const TAG = /<span class="[^"<>]*">|<\/span>/g;
 
 /** A whole file's highlighted HTML as one string per line, each with its spans closed at the end and reopened at the start of the
- *  next line (a comment or a string that runs over several lines stays coloured). */
-export function splitHighlighted(html: string): string[] {
+ *  next line (a comment or a string that runs over several lines stays coloured). Keep the final empty line when the input was
+ *  joined from display lines rather than read as raw file text. */
+export function splitHighlighted(html: string, keepFinalEmpty = false): string[] {
   const out: string[] = [];
   const open: string[] = [];
   let line = '';
@@ -64,8 +65,8 @@ export function splitHighlighted(html: string): string[] {
   }
   text(html.slice(at));
   out.push(line + '</span>'.repeat(open.length));
-  // A file ending in a line break has no line after it.
-  if (out.length > 1 && out[out.length - 1] === open.join('') + '</span>'.repeat(open.length) && html.endsWith('\n')) out.pop();
+  // In raw file text a final line break terminates the last line, rather than starting another.
+  if (!keepFinalEmpty && out.length > 1 && out[out.length - 1] === open.join('') + '</span>'.repeat(open.length) && html.endsWith('\n')) out.pop();
   return out;
 }
 

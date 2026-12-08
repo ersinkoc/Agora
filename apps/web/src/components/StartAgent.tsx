@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { sharesName } from '../model';
 import type { MachineModel, ProjectChoice } from '../net/view';
-import { childPath, directoryReasonKey, type DirectoryInfo, type DirectoryListing } from '../net/directory';
+import { childPath, directoryReasonKey, knownFolders, type DirectoryInfo, type DirectoryListing } from '../net/directory';
 import { ROLE_REFUSAL, refusalCode } from '../net/startRefusal';
 import { isRegistryKind } from '../net/agentKinds';
 import { visible } from '../net/hidden';
@@ -226,6 +226,12 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   const latestLoad = useRef(loadSessionRows);
   latestLoad.current = loadSessionRows;
   useEffect(loadSessionRows, [node, kind, kindTakesSessions, sessionFolder, account]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickSession = (id: string) => {
+    // An explicit choice, including New conversation, takes precedence over the restart preset.
+    againUsed.current.session = true;
+    clearTimeout(relist.current);
+    setSession(id);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   // The folder picker: what the machine answered for the folder being looked at.
@@ -361,10 +367,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   const sending = chosenSettings(chosen, takes);
   const skips = skipping(offered), plain = harmless(offered);
   const pendingOption = offered.find((o) => o.id === launch.pending);
-  // The same folder can be spelled several ways on Windows (`D:\x`, `D:/x`, `\\?\D:\x`): listed once.
-  const sameFolder = (path: string) => path.replace(/^\\\\\?\\/, '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-  const seen = new Set<string>();
-  const known = projects.flatMap(p => (p.node === node && p.path && !seen.has(sameFolder(p.path)) && seen.add(sameFolder(p.path)) ? [{ ...p, path: p.path }] : []));
+  const known = knownFolders(projects, node, machineOs);
   const machineName = (m: MachineModel) => (sharesName(m, machines) ? t('machine-name-id', { name: visible(m.name), id: visible(m.id) }) : visible(m.name));
   // A folder of another project: the task could not be given to an agent started there.
   const otherProject = !!forTask && !!info && info.projectId !== forTask.projectId;
@@ -476,7 +479,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
             </div>}
             {takes.length > 0 && <LaunchSettings settings={takes} chosen={chosen} onChange={setChosen} disabled={busy} />}
             {startable && kindTakesAccounts && loadAccounts && <AccountPick rows={accounts} value={account} onChange={setAccount} onRefresh={loadAccountRows} disabled={busy} />}
-            {startable && kindTakesSessions && loadSessions && <SessionPick rows={sessions} value={session} onChange={setSession} onRefresh={loadSessionRows} now={listedAt}
+            {startable && kindTakesSessions && loadSessions && <SessionPick rows={sessions} value={session} onChange={pickSession} onRefresh={loadSessionRows} now={listedAt}
               onOpen={onOpenAgent ? (agentId) => onOpenAgent(node, agentId) : undefined} disabled={busy} />}
             {offered.length > 0 && <div className="grid gap-2">
               <h2 className={H}>{t('start-how-it-acts')}</h2>

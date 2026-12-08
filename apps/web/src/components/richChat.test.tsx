@@ -27,6 +27,15 @@ const call = (id: number, over: Partial<ChatLine> = {}): ChatLine => L(id, { kin
 const agent = (over: Partial<AgentTileModel> = {}): AgentTileModel => ({ id: 'n/a', name: 'a', accent: '#fff', machine: 'm', workspace: '/w', state: 'idle', preview: '', terminal: false, ...over });
 const draw = (lines: ChatLine[]) => renderToStaticMarkup(<>{transcript(lines).map((i) => <Item key={i.id} item={i} notice={() => null} />)}</>);
 
+it.each([0, 12])('renders a chat list starting at %i without renumbering', (start) => {
+  const line = L(1, { text: `${start}. First entry\n${start + 1}. Second entry` });
+  const container = document.createElement('div');
+  container.innerHTML = draw([line]);
+  const list = container.querySelector('ol');
+  expect([...container.querySelectorAll('ol > li')].map((item) => item.textContent)).toEqual(['First entry', 'Second entry']);
+  expect(list?.start).toBe(start);
+});
+
 describe('a tool call with the node\'s data', () => {
   it('shows a status mark for each state, said in words, and nothing without a status (an old node)', () => {
     for (const [status, word] of [['pending', 'Waiting to start'], ['in_progress', 'Running'], ['completed', 'Done'], ['failed', 'Failed']] as const) {

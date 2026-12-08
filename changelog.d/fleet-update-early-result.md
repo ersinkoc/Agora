@@ -1,0 +1,1 @@
+- Update machines no longer stalls when a machine reports its new version or rollback before the update request finishes (t-645).

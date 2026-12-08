@@ -1,0 +1,1 @@
+- File Manager shows a generic file kind for unrecognized extensions so those files sort correctly by Kind.

@@ -24,7 +24,81 @@ afterEach(() => {
   host.remove();
 });
 
+describe('root listing in Files', () => {
+  const open = async () => {
+    const list = vi.fn(async (path: string) => path === ''
+      ? [{ name: 'src', isDir: true, size: 0 }, { name: 'readme.txt', isDir: false, size: 0 }]
+      : [{ name: 'main.ts', isDir: false, size: 0 }]);
+    const files = { list, read: async () => new Uint8Array() };
+    await act(async () => { root.render(<FilesView files={files} />); });
+    expect(host.querySelector('[data-path="readme.txt"]')).not.toBeNull();
+    return list;
+  };
+  const click = async (selector: string) => {
+    const row = host.querySelector<HTMLElement>(selector);
+    expect(row).not.toBeNull();
+    await act(async () => { row!.click(); });
+  };
+
+  it('only requests the root once when opened', async () => {
+    const list = await open();
+    expect(list.mock.calls, 'one initial files.list request').toEqual([['']]);
+  });
+
+  it('keeps subfolder reads lazy', async () => {
+    const list = await open();
+    expect(list.mock.calls.filter(([path]) => path !== '')).toEqual([]);
+    await click('[data-path="src"]');
+    expect(list.mock.calls.filter(([path]) => path !== '')).toEqual([['src']]);
+    expect(host.querySelector('[data-path="src/main.ts"]')).not.toBeNull();
+  });
+
+  it('refreshes the root once even when the name filter replaces the tree', async () => {
+    const list = await open();
+    const filter = host.querySelector<HTMLInputElement>(`input[aria-label="${t('files-filter')}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(filter, 'readme');
+      filter.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelector('[data-path="src"]')).toBeNull();
+    list.mockClear();
+    await click(`button[aria-label="${t('files-refresh')}"]`);
+    expect(list.mock.calls).toEqual([['']]);
+    expect(host.querySelector('[data-path="readme.txt"]')).not.toBeNull();
+  });
+});
+
 describe('FilesView', () => {
+  it.each([
+    ['one final LF', '\n', 1],
+    ['one trailing blank line', '\n\n', 2],
+    ['two trailing CRLF blank lines', '\r\n\r\n\r\n', 3],
+  ])('keeps syntax colours with %s', async (_label, ending, lineCount) => {
+    vi.useFakeTimers();
+    try {
+      const source = 'const answer = 42;';
+      const bytes = new TextEncoder().encode(source + ending);
+      const files = {
+        list: async () => [{ name: 'answer.ts', isDir: false, size: bytes.length }],
+        read: async () => bytes,
+      };
+      await act(async () => { root.render(<FilesView files={files} />); });
+      await act(async () => { host.querySelector<HTMLElement>('[data-path="answer.ts"]')!.click(); });
+      const code = host.querySelector('[role="region"]');
+      expect(code?.textContent).toContain(source);
+      const rows = () => [...(code?.querySelectorAll('span.select-none') ?? [])].map((n) => n.textContent);
+      expect(rows()).toEqual(Array.from({ length: lineCount }, (_, i) => String(i + 1)));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.dynamicImportSettled();
+      });
+      expect(code?.querySelector('.hljs-keyword')?.textContent, 'const should still receive syntax colouring').toBe('const');
+      expect(rows()).toEqual(Array.from({ length: lineCount }, (_, i) => String(i + 1)));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('makes changed-only file paths visible', async () => {
     const raw = 'src/Grü\u3164ße\u2800.ts';
     const diff = `diff --git a/${raw} b/${raw}\n--- a/${raw}\n+++ b/${raw}\n@@ -1 +1 @@\n-a\n+b\n`;
@@ -137,5 +211,75 @@ describe('FilesView', () => {
     await act(async () => { finish(new TextEncoder().encode('stale')); await Promise.resolve(); });
     expect(host.textContent).not.toContain('stale');
     await act(async () => { root.unmount(); });
+  });
+});
+
+describe('FilesView clipboard', () => {
+  it.each([
+    ['LF with a final newline', 'first\nsecond\n'],
+    ['CRLF', 'first\r\nsecond\r\n'],
+    ['no final newline', 'first\nsecond'],
+    ['an empty file', ''],
+  ] as const)('copies the original text for %s', async (_label, text) => {
+    const bytes = new TextEncoder().encode(text);
+    const files = { list: async () => [{ name: 'note.txt', isDir: false, size: bytes.length }], read: async () => bytes };
+    const writeText = vi.fn(async (_text: string) => {});
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      await act(async () => { root.render(<FilesView files={files} />); });
+      await act(async () => { host.querySelector<HTMLElement>('[data-path="note.txt"]')!.click(); });
+      const copy = host.querySelector<HTMLButtonElement>(`button[aria-label="${t('files-copy')}"]`);
+      expect(copy?.disabled).toBe(false);
+      await act(async () => { copy!.click(); });
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(text);
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+});
+
+describe('FilesView search navigation', () => {
+  it.each([
+    ['Next button', true, false, 1],
+    ['Previous button', true, true, 2],
+    ['Enter', true, false, 1],
+    ['Shift+Enter', true, true, 2],
+    ['Next with no tab change', false, false, 1],
+  ] as const)('moves from the displayed match with %s', async (action, switchTab, previous, expected) => {
+    const files = {
+      list: async () => ['many.txt', 'few.txt'].map((name) => ({ name, isDir: false, size: 60 })),
+      read: async (path: string) => new TextEncoder().encode('needle\n'.repeat(path === 'many.txt' ? 5 : 3)),
+    };
+    const click = async (selector: string) => {
+      const target = host.querySelector<HTMLElement>(selector);
+      expect(target).not.toBeNull();
+      await act(async () => { target!.click(); });
+    };
+    const button = (key: string) => `button[aria-label="${t(key)}"]`;
+    const count = () => host.querySelector('[aria-live=polite]')?.textContent;
+    await act(async () => { root.render(<FilesView files={files} />); });
+    await click('[data-path="few.txt"]');
+    await click('[data-path="many.txt"]');
+    await click(button('files-find'));
+    const input = host.querySelector<HTMLInputElement>(`input[aria-label="${t('files-find')}"]`)!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'needle');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(count()).toBe(t('files-find-at', { used: 1, total: 5 }));
+    await click(button('files-find-prev'));
+    expect(count()).toBe(t('files-find-at', { used: 5, total: 5 }));
+    if (switchTab) {
+      await click('[role=tab][title="few.txt"]');
+      expect(count()).toBe(t('files-find-at', { used: 3, total: 3 }));
+    }
+    if (action === 'Enter' || action === 'Shift+Enter') {
+      const e = new KeyboardEvent('keydown', { key: 'Enter', shiftKey: previous, bubbles: true, cancelable: true });
+      act(() => { input.dispatchEvent(e); });
+      expect(e.defaultPrevented).toBe(true);
+    } else await click(button(previous ? 'files-find-prev' : 'files-find-next'));
+    expect(count()).toBe(t('files-find-at', { used: expected, total: switchTab ? 3 : 5 }));
   });
 });

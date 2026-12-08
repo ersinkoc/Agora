@@ -79,7 +79,8 @@ export function kindOf(item: Pick<FileItem, 'name' | 'isDir' | 'secret'>): FileK
   if (item.secret) return 'private';
   const dot = item.name.lastIndexOf('.');
   if (dot < 0) return /^(makefile|dockerfile|license|readme|justfile)$/i.test(item.name) ? 'text' : 'file';
-  return EXT[item.name.slice(dot + 1).toLowerCase()] ?? 'file';
+  const ext = item.name.slice(dot + 1).toLowerCase();
+  return Object.hasOwn(EXT, ext) ? EXT[ext] ?? 'file' : 'file';
 }
 
 export type SortKey = 'name' | 'size' | 'kind';

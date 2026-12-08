@@ -51,7 +51,8 @@ export function CommandPalette({ items, onClose }: { items: readonly PaletteItem
   const input = useRef<HTMLInputElement>(null);
   const groups = useMemo(() => groupPalette(rank(items, query, (i) => visible(i.label)), query.trim() === ''), [items, query]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
-  const shown = Math.min(active, Math.max(flat.length - 1, 0));
+  const last = Math.max(flat.length - 1, 0);
+  const shown = Math.min(active, last);
   const current = flat[shown];
   // The highlighted row stays in view as the arrows move through a long list.
   useEffect(() => { if (current) document.getElementById(optionId(current.id))?.scrollIntoView?.({ block: 'nearest' }); }, [current]);
@@ -72,7 +73,7 @@ export function CommandPalette({ items, onClose }: { items: readonly PaletteItem
           onOpenAutoFocus={(e) => { e.preventDefault(); input.current?.focus(); }}
           className="palette"
           onKeyDown={(e) => {
-            if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(shown + 1, flat.length - 1)); }
+            if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(shown + 1, last)); }
             else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(shown - 1, 0)); }
             else if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); choose(current); }
           }}

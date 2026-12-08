@@ -1,0 +1,1 @@
+- Subscription accounts no longer starts duplicate checks when a slow refresh is still running (ADR-0149).

@@ -94,6 +94,44 @@ describe('updating the whole fleet', () => {
     expect(text().match(/Not asked\./g)).toHaveLength(2);
   });
 
+  it.each([
+    ['continues when the new version is reported before command completion', true, 'done'],
+    ['stops when rollback is reported before command completion', true, 'put_back'],
+    ['continues when command completion arrives first', false, 'done'],
+  ] as const)('%s', async (_title, eventFirst, stage) => {
+    let acknowledge!: () => void;
+    const pending = new Promise<void>((resolve) => { acknowledge = resolve; });
+    const update = vi.fn(async (id: string) => { if (id === 'a') await pending; });
+    const unlock = () => act(async () => { acknowledge(); });
+    const initial = [m('a'), m('b')];
+    const picked = initial.map((machine) => ({ machine, offer }));
+    const draw = (machines: MachineModel[]) => act(async () => {
+      root.render(<FleetUpdate machines={machines} entries={picked} hubVersion="0.3.50"
+        actions={{ releases: async () => ({ releases: [], hubVersion: '0.3.50' }), update }} onClose={() => {}} />);
+    });
+    const report = () => draw([
+      m('a', { build: stage === 'done' ? offer.version : '0.3.49', update: { version: offer.version, atMs: 9, stage, code: '' } }),
+      m('b'),
+    ]);
+
+    await draw(initial);
+    const confirm = button(/^Update 2 machines/);
+    expect(confirm).toBeDefined();
+    await act(async () => { confirm?.click(); });
+    expect(update.mock.calls.map(([id]) => id)).toEqual(['a']);
+    if (eventFirst) await report(); else await unlock();
+    expect(update.mock.calls.map(([id]) => id)).toEqual(['a']);
+    if (eventFirst) await unlock(); else await report();
+
+    if (stage === 'done') {
+      expect(update.mock.calls.map(([id]) => id)).toEqual(['a', 'b']);
+    } else {
+      const summary = document.querySelector('[role="status"]')?.textContent ?? '';
+      expect(summary.replace(/[\u2068\u2069]/g, '')).toBe('a did not update, so the machines after it were not asked.');
+      expect(update.mock.calls.map(([id]) => id)).toEqual(['a']);
+    }
+  });
+
   it('a machine counted done that is put back later stops the rest at it, also while the next one is updated', async () => {
     const update = vi.fn(async (_node: string) => {});
     show(ids.map((id) => m(id)), update);

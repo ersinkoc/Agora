@@ -152,10 +152,10 @@ function activateIn(root: LayoutNode, id: string): LayoutNode {
   return g && g.tabs.active !== g.index ? replaceAt(root, g.path, { ...g.tabs, active: g.index }) : root;
 }
 
-// Keeps focus and zoom on panes that exist; the first pane takes focus otherwise.
+// Keeps focus and zoom on panes that exist; the first pane shown in the layout takes focus otherwise.
 function fix(ws: Workspace): Workspace {
   const panes = panesOf(ws.layout.root);
-  const focus = ws.focus && panes.some((p) => p.id === ws.focus) ? ws.focus : panes[0]?.id;
+  const focus = ws.focus && panes.some((p) => p.id === ws.focus) ? ws.focus : visiblePanes({ layout: ws.layout })[0]?.id;
   const zoom = ws.zoom && panes.some((p) => p.id === ws.zoom) && panes.length > 1 ? ws.zoom : undefined;
   return { layout: ws.layout, ...(focus ? { focus } : {}), ...(zoom ? { zoom } : {}) };
 }

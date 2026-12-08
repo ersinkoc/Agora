@@ -1,0 +1,1 @@
+- Reopen closed tab can bring back the summary of a finished agent that is still in the agent list (t-3729).

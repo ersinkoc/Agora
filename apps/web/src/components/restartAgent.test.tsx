@@ -201,3 +201,39 @@ describe('Restart…: review follow-ups (agent-193)', () => {
     expect(onStart.mock.calls[0]?.[5]).toMatchObject({ session: 's-mine' });
   });
 });
+
+describe('Restart…: a conversation picked before the delayed reload', () => {
+  it.each([
+    ['another conversation', 's-other', 's-other'],
+    ['a new conversation', '', undefined],
+    ['the default', undefined, 's-mine'],
+  ] as const)('starts %s after the restart conversation becomes free', async (_label, pick, expected) => {
+    vi.useFakeTimers();
+    const machines: MachineModel[] = [{ id: 'n1', name: 'laptop', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: 0 }];
+    const kinds: KindChoice[] = [{ kind: 'codex', name: 'Codex', installed: true, level: 2, sessions: true }];
+    const held: SessionRow = { id: 's-mine', title: 'Fix the login', startedAtMs: 1, updatedAtMs: 1, state: 'still-running', agentId: 'a-1' };
+    const other: SessionRow = { ...held, id: 's-other', title: 'Add tests', state: 'none', agentId: '' };
+    const loadSessions = vi.fn(async () => [{ ...held, state: 'none' as const, agentId: '' }, other]);
+    loadSessions.mockResolvedValueOnce([held, other]);
+    const onStart = vi.fn<Parameters<typeof StartAgent>[0]['onStart']>(async () => undefined);
+    act(() => root.render(<StartAgent projects={[]} machines={machines} initialNode="n1" initialPath="/w/shop" initialKind="codex" again={{ settings: [], session: 's-mine' }}
+      loadKinds={async () => kinds} loadSessions={loadSessions}
+      inspect={async (_n, path) => ({ path, projectId: 'p', gitRoot: path, branch: 'main', portable: false })} onStart={onStart} onClose={() => {}} />));
+    await flush();
+    const win = document.querySelector('[role=dialog][aria-label="Start an agent"]');
+    if (!win) throw new Error('Start dialog did not open');
+    click(byText('Use this folder', win));
+    await flush();
+    const radio = (id: string) => id ? win.querySelector<HTMLButtonElement>(`[role=radio][title="${id}"]`) : byText('New conversation', win);
+    expect(radio('s-mine')?.disabled).toBe(true);
+    if (pick !== undefined) {
+      click(radio(pick));
+      expect(radio(pick)?.getAttribute('aria-checked')).toBe('true');
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    click(byText('Start', win));
+    await flush();
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(onStart.mock.calls[0]?.[5].session).toBe(expected);
+  });
+});

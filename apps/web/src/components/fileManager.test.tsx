@@ -75,7 +75,7 @@ describe('the file manager list', () => {
   });
   it('filters by name, says when nothing matches, and Escape clears the filter', async () => {
     await mount();
-    const input = host.querySelector<HTMLInputElement>('#fm-filter') as HTMLInputElement;
+    const input = host.querySelector<HTMLInputElement>(`input[type=search][aria-label="${t('files-filter')}"]`) as HTMLInputElement;
     const set = (v: string) => act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, v); input.dispatchEvent(new Event('input', { bubbles: true })); });
     set('read');
     expect(names()).toEqual(['README.md']);
@@ -116,6 +116,31 @@ describe('the file manager list', () => {
 });
 
 describe('the file manager keyboard', () => {
+  it.each([
+    { count: 1, source: 'grid', row: '[role=row][data-path="src"]' },
+    { count: 2, source: 'grid', row: '[role=row][data-path="src"]' },
+    { count: 2, source: 'tree', row: '[role=treeitem][data-path=""]' },
+  ])('focuses its own filter from the $source with $count File Manager pane(s)', async ({ count, row }) => {
+    const source: WorkspaceFiles = {
+      list: async () => [{ name: 'src', isDir: true, size: 0 }],
+      read: async () => new Uint8Array(),
+    };
+    await act(async () => root.render(<>{Array.from({ length: count }, (_, i) => <section key={i}>
+      <FileManager files={source} rootName={`Workspace ${i + 1}`} />
+    </section>)}</>));
+    const pane = host.children[count - 1];
+    const target = pane?.querySelector<HTMLElement>(row);
+    const filter = pane?.querySelector<HTMLInputElement>(`input[type=search][aria-label="${t('files-filter')}"]`);
+    expect(target).toBeInstanceOf(HTMLElement);
+    expect(filter).toBeInstanceOf(HTMLInputElement);
+    if (!target || !filter) return;
+    await act(async () => target.focus());
+    expect(document.activeElement).toBe(target);
+    const event = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true });
+    act(() => { target.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.activeElement === filter, 'the focused filter must belong to the pane that handled /').toBe(true);
+  });
   it('arrows move between rows (one Tab stop), Enter opens, Left or Backspace goes up, Home and End jump', async () => {
     await mount();
     const stops = () => [...host.querySelectorAll('[role=row][data-path][tabindex="0"]')].length;
@@ -146,6 +171,39 @@ describe('the file manager keyboard', () => {
     expect(document.activeElement?.getAttribute('data-path')).toBe('docs');
     key(document.activeElement as Element, 'ArrowLeft'); // a leaf-ish folder: out to its parent
     expect(document.activeElement?.getAttribute('data-path')).toBe('');
+  });
+  it.each([
+    { folder: 'src', input: 'keyboard', hidden: true },
+    { folder: '', input: 'mouse', hidden: true },
+    { folder: 'docs', input: 'mouse', hidden: false },
+  ])('keeps one tree Tab stop when collapsing "$folder" by $input', async ({ folder, input, hidden }) => {
+    await mount();
+    const item = (path: string) => host.querySelector<HTMLElement>(`[role=treeitem][data-path="${path}"]`);
+    const stops = () => [...host.querySelectorAll('[role=treeitem][tabindex="0"]')].map((el) => el.getAttribute('data-path'));
+    const toggle = (path: string) => act(async () => {
+      const button = item(path)?.querySelector('button');
+      if (!button) throw new Error(`Missing toggle for ${path}`);
+      button.click();
+    });
+    click(row('src'));
+    await flush();
+    click(row('src/util'));
+    await flush();
+    expect(stops()).toEqual(['src/util']);
+    if (folder === 'docs') await toggle(folder);
+    const target = item(folder);
+    expect(target?.getAttribute('aria-expanded')).toBe('true');
+    if (!target) throw new Error('Missing treeitem');
+    if (input === 'keyboard') { act(() => target.focus()); key(target, 'ArrowLeft', { cancelable: true }); }
+    else await toggle(folder);
+    expect(target.getAttribute('aria-expanded')).toBe('false');
+    expect(!!item('src/util')).toBe(!hidden);
+    expect(row('src/util/x.rs')).not.toBeNull();
+    expect(stops(), 'the visible tree must retain a keyboard entry point').toEqual([hidden ? folder : 'src/util']);
+    if (input === 'keyboard') key(target, 'ArrowRight', { cancelable: true });
+    else await toggle(folder);
+    expect(stops()).toEqual(['src/util']);
+    expect(item('src/util')?.getAttribute('aria-selected')).toBe('true');
   });
   it('Escape closes the preview and returns to the list', async () => {
     await mount();

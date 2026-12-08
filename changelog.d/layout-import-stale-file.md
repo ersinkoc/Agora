@@ -1,0 +1,1 @@
+- Choosing a replacement layout file clears the previous one, so Import cannot apply it while the replacement loads or after its read fails (ADR-0068).

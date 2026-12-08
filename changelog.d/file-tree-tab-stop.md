@@ -1,0 +1,1 @@
+- The File Manager’s folder tree stays reachable by Tab when you collapse a folder above the one you’re viewing (ADR-0068).

@@ -209,7 +209,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   // where many close at once. Each item is also in the palette (keys/commands.ts) or the ⋯ menu.
   const closeMany = (p: Pane, which: CloseMany) =>
     dispatch({ type: 'close-many', panes: closeTargets(ws.layout, p.id, which), ...(which === 'others' || which === 'after' ? { keep: p.id } : {}) });
-  const reopen = () => { const c = takeClosed((id) => byId.has(id) && !byId.get(id)?.closed); if (c) dispatch({ type: 'reopen', pane: c }); };
+  const reopen = () => { const c = takeClosed((id) => byId.has(id)); if (c) dispatch({ type: 'reopen', pane: c }); };
   const tabItems = (p: Pane, f: Frame): MenuItem[] => {
     const a = agentFor(p);
     const count = (which: CloseMany) => closeTargets(ws.layout, p.id, which).length;

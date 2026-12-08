@@ -55,6 +55,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
   const generation = useRef(0);
   const grid = useRef<HTMLDivElement>(null);
   const tree = useRef<HTMLDivElement>(null);
+  const filter = useRef<HTMLInputElement>(null);
   const refocus = useRef(false);
   const noteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // The retry timers of a listing that failed: all cleared when the manager goes away, and the answers still in flight are dropped.
@@ -157,7 +158,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
         if (token !== reading.current) return;
         const text = decodeText(b);
         if (text === undefined) { setContent('binary'); return; }
-        const lines = text.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
+        const lines = text.split(/\r?\n/);
         if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
         setContent({ lines, bytes: b.length });
       },
@@ -185,7 +186,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
   // "/" goes to the filter, from the list and the tree alike (the one-letter keys are otherwise this view's, so the window's `n` stays out).
   const slash = (e: KeyboardEvent<HTMLElement>): boolean => {
     if (e.key !== '/' || (e.target as HTMLElement).closest('input, textarea')) return false;
-    e.preventDefault(); e.stopPropagation(); document.getElementById('fm-filter')?.focus();
+    e.preventDefault(); e.stopPropagation(); filter.current?.focus();
     return true;
   };
   const onGridKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -256,12 +257,20 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
   const target = preview?.item ?? (cursorItem && !cursorItem.isDir ? cursorItem : undefined);
   const canDownload = !!target && !target.secret;
   const why = t('fm-write-why');
+  const pathCrumbs = crumbs(dir);
+  // The open folder can be hidden in the tree. Keep its nearest visible ancestor in the Tab order.
+  let treeTabStop = '';
+  for (const { name, path } of pathCrumbs) {
+    const children = listings.get(treeTabStop);
+    if (!expanded.has(treeTabStop) || !Array.isArray(children) || !children.some((child) => child.isDir && child.name === name)) break;
+    treeTabStop = path;
+  }
 
   return (
     <div className="@container flex h-full min-h-0 flex-col bg-surface-0" onKeyDown={onKey} aria-label={t('layout-panel-manager')} role="group">
       <div className="ide-bar flex-none flex-wrap gap-x-2 gap-y-1 border-b py-1">
         <nav aria-label={t('files-path')} className="flex min-w-0 flex-1 basis-40 items-center gap-0.5 overflow-hidden text-xs" dir="ltr">
-          {[{ name: rootName, path: '' }, ...crumbs(dir)].map((c, i, all) => (
+          {[{ name: rootName, path: '' }, ...pathCrumbs].map((c, i, all) => (
             <span key={c.path} className="flex min-w-0 items-center gap-0.5">
               {i > 0 && <Icon name="chevron" className="size-3 flex-none text-muted" />}
               {i < all.length - 1
@@ -274,7 +283,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
         <button type="button" className="ide-iconbtn" onClick={refresh} aria-label={t('files-refresh')} title={t('files-refresh')}><Icon name="restore" /></button>
         <label className="relative flex min-w-36 max-w-56 flex-1 items-center">
           <Icon name="search" className="pointer-events-none absolute start-2 size-3.5 text-muted" />
-          <input id="fm-filter" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('files-filter')} aria-label={t('files-filter')}
+          <input ref={filter} type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('files-filter')} aria-label={t('files-filter')}
             className="w-full min-w-0 rounded-xs bg-surface-0 py-1 ps-7 pe-2 text-xs placeholder:text-muted" />
         </label>
       </div>
@@ -296,7 +305,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
 
       <div className="flex min-h-0 flex-1 flex-col @2xl:flex-row">
         <div ref={tree} role="tree" aria-label={t('fm-folders')} onKeyDown={onTreeKey} className="hidden max-h-40 flex-none overflow-auto border-b border-line py-1 @2xl:block @2xl:max-h-none @2xl:w-48 @2xl:border-b-0 @2xl:border-e">
-          <TreeNode path="" name={rootName} depth={0} listings={listings} expanded={expanded} list={list} toggle={toggle} current={dir} go={go} />
+          <TreeNode path="" name={rootName} depth={0} listings={listings} expanded={expanded} list={list} toggle={toggle} current={dir} tabStop={treeTabStop} go={go} />
         </div>
 
         <div className={`min-h-0 min-w-0 flex-1 flex-col ${preview ? 'hidden @4xl:flex' : 'flex'}`}>
@@ -361,9 +370,9 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
 }
 
 // One folder of the tree and, when open, the folders in it (the files stay in the list).
-function TreeNode({ path, name, depth, listings, expanded, list, toggle, current, go }: {
+function TreeNode({ path, name, depth, listings, expanded, list, toggle, current, tabStop, go }: {
   path: string; name: string; depth: number; listings: Map<string, Listing>; expanded: Set<string>; list: (p: string) => void;
-  toggle: (p: string) => void; current: string; go: (p: string) => void;
+  toggle: (p: string) => void; current: string; tabStop: string; go: (p: string) => void;
 }) {
   const open = expanded.has(path);
   const l = listings.get(path);
@@ -371,7 +380,7 @@ function TreeNode({ path, name, depth, listings, expanded, list, toggle, current
   const kids = Array.isArray(l) ? l.filter((x) => x.isDir).sort((a, b) => compareNames(a.name, b.name)) : [];
   return (
     <div role="none">
-      <div role="treeitem" aria-level={depth + 1} aria-expanded={open} aria-selected={path === current} data-path={path} tabIndex={path === current ? 0 : -1}
+      <div role="treeitem" aria-level={depth + 1} aria-expanded={open} aria-selected={path === current} data-path={path} tabIndex={path === tabStop ? 0 : -1}
         className={`fm-row flex min-h-7 cursor-pointer items-center gap-1.5 pe-2 text-[0.8125rem] outline-none ${path === current ? 'font-semibold' : 'hover:bg-surface-2'}`}
         style={{ paddingInlineStart: 8 + depth * 12 }} onClick={() => go(path)}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(path); } }}>
@@ -383,7 +392,7 @@ function TreeNode({ path, name, depth, listings, expanded, list, toggle, current
       </div>
       {open && (l === 'loading' ? <p role="none" className="muted m-0 py-1 text-xs" style={{ paddingInlineStart: 36 + depth * 12 }}>…</p>
         : l === 'failed' ? <p role="none" className="m-0 py-1 text-xs text-danger" style={{ paddingInlineStart: 36 + depth * 12 }}>{t('files-failed')}</p>
-        : <div role="group">{kids.map((k) => <TreeNode key={k.name} path={joinPath(path, k.name)} name={k.name} depth={depth + 1} listings={listings} expanded={expanded} list={list} toggle={toggle} current={current} go={go} />)}</div>)}
+        : <div role="group">{kids.map((k) => <TreeNode key={k.name} path={joinPath(path, k.name)} name={k.name} depth={depth + 1} listings={listings} expanded={expanded} list={list} toggle={toggle} current={current} tabStop={tabStop} go={go} />)}</div>)}
     </div>
   );
 }

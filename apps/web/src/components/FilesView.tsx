@@ -16,7 +16,7 @@ import { codeLines, visible } from '../net/hidden';
 // Read-only. The text is drawn a screenful at a time, so a 512 KiB file costs what its visible lines cost.
 
 type Listing = FileItem[] | 'loading' | 'failed';
-type Content = { lines: string[]; bytes: number } | 'loading' | 'binary' | 'failed' | 'secret';
+type Content = { text: string; lines: string[]; bytes: number } | 'loading' | 'binary' | 'failed' | 'secret';
 interface Tab { path: string; size: number }
 
 const LINE = 20; // px per line: text-xs with leading-5
@@ -190,9 +190,9 @@ export function FilesView({ files, load, changed, compact = false }: {
         setContents((c) => {
           const text = decodeText(b);
           if (text === undefined) return new Map(c).set(path, 'binary');
-          const lines = text.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
+          const lines = text.split(/\r?\n/);
           if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
-          return new Map(c).set(path, { lines, bytes: b.length });
+          return new Map(c).set(path, { text, lines, bytes: b.length });
         });
       },
       (e) => {
@@ -252,7 +252,13 @@ export function FilesView({ files, load, changed, compact = false }: {
   const code = useMemo(() => (lines ? codeLines(lines) : undefined), [lines]);
   const matches = useMemo(() => (code && finding ? findMatches(code.shown, needle) : []), [code, needle, finding]);
   const html = useHighlightedFile(active, code?.shown);
-  const current = matches.length > 0 ? matches[Math.min(hit, matches.length - 1)] : undefined;
+  const lastHit = matches.length - 1;
+  const clampHit = (index: number) => Math.min(index, lastHit);
+  const hitIndex = clampHit(hit);
+  const current = matches[hitIndex];
+  const moveHit = (step: -1 | 1) => {
+    if (matches.length > 0) setHit((index) => (clampHit(index) + step + matches.length) % matches.length);
+  };
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     keepLetters(e);
@@ -279,10 +285,10 @@ export function FilesView({ files, load, changed, compact = false }: {
   }, [active, files]);
   useEffect(() => () => { copyGen.current++; clearTimeout(copyTimer.current); }, []);
   const copy = async () => {
-    if (!lines) return;
+    if (typeof content !== 'object') return;
     const gen = ++copyGen.current;
     try {
-      await navigator.clipboard.writeText(`${lines.join('\n')}\n`);
+      await navigator.clipboard.writeText(content.text);
       if (copyGen.current !== gen) return;
       setCopied(true);
       clearTimeout(copyTimer.current);
@@ -386,12 +392,12 @@ export function FilesView({ files, load, changed, compact = false }: {
                 <input ref={findRef} type="search" value={needle} autoFocus aria-label={t('files-find')} placeholder={t('files-find')}
                   onChange={(e) => { setNeedle(e.target.value); setHit(0); }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && matches.length > 0) { e.preventDefault(); setHit((h) => (e.shiftKey ? (h - 1 + matches.length) % matches.length : (h + 1) % matches.length)); }
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && matches.length > 0) { e.preventDefault(); moveHit(e.shiftKey ? -1 : 1); }
                   }}
                   className="w-56 min-w-0 rounded-xs bg-surface-0 px-2 py-1 font-mono text-xs" />
-                <span className="text-xs text-muted" aria-live="polite">{needle ? (matches.length === 0 ? t('files-find-none') : t('files-find-at', { used: Math.min(hit, matches.length - 1) + 1, total: matches.length })) : ''}</span>
-                <button type="button" className="ide-iconbtn" disabled={matches.length === 0} onClick={() => setHit((h) => (h - 1 + matches.length) % matches.length)} aria-label={t('files-find-prev')}><Icon name="chevron" className="-rotate-90" /></button>
-                <button type="button" className="ide-iconbtn" disabled={matches.length === 0} onClick={() => setHit((h) => (h + 1) % matches.length)} aria-label={t('files-find-next')}><Icon name="chevron" className="rotate-90" /></button>
+                <span className="text-xs text-muted" aria-live="polite">{needle ? (matches.length === 0 ? t('files-find-none') : t('files-find-at', { used: hitIndex + 1, total: matches.length })) : ''}</span>
+                <button type="button" className="ide-iconbtn" disabled={matches.length === 0} onClick={() => moveHit(-1)} aria-label={t('files-find-prev')}><Icon name="chevron" className="-rotate-90" /></button>
+                <button type="button" className="ide-iconbtn" disabled={matches.length === 0} onClick={() => moveHit(1)} aria-label={t('files-find-next')}><Icon name="chevron" className="rotate-90" /></button>
                 <span className="flex-1" />
                 <button type="button" className="ide-iconbtn" onClick={() => setFinding(false)} aria-label={t('files-find-close')}><Icon name="close" className="size-3.5" /></button>
               </div>
@@ -419,7 +425,8 @@ export function TreeLevel({ dir, depth, listings, open, list, toggle, pick, acti
   pick: (path: string, size: number) => void; active?: string; status: Map<string, DiffStatus>; folders: Set<string>;
 }) {
   const l = listings.get(dir);
-  useEffect(() => { if (l === undefined) list(dir); }, [dir, l, list]);
+  // FilesView loads the root on open and refresh, even when the filter hides the tree.
+  useEffect(() => { if (dir !== '' && l === undefined) list(dir); }, [dir, l, list]);
   const pad = { paddingInlineStart: 8 + depth * 14 };
   if (l === undefined || l === 'loading') return <p className="muted m-0 px-2 py-1 text-xs" style={pad}>…</p>;
   if (l === 'failed') return <p role="alert" className="m-0 flex items-center gap-2 px-2 py-1 text-xs text-danger" style={pad}>{t('files-failed')}<button type="button" className="button" onClick={() => list(dir)}>{t('changes-retry')}</button></p>;

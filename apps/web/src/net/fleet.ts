@@ -226,7 +226,8 @@ export function groupFleet(sorted: readonly AgentTileModel[], machines: readonly
     let g: FleetGroup | undefined;
     if (by === 'machine') {
       const key = machineKey(a);
-      g = groups.get(key) ?? byMachineName.get(key);
+      // A display name is a fallback only for agents without a machine ID.
+      g = groups.get(key) ?? ((a.machineId ?? a.workspaceRef?.node) === undefined ? byMachineName.get(key) : undefined);
       if (!g) { g = { key, name: a.machine || key, online: true, agents: [] }; groups.set(key, g); }
     } else if (by === 'project') {
       const key = projectKeyOf(a);

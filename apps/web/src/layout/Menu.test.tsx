@@ -2,12 +2,12 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import { LayoutMenu } from './LayoutMenu';
 import { Menu } from './Menu';
 import { workspaceOf } from './engine';
 import { SAVED_KEY, savedLayouts } from './store';
-import { MAX_LAYOUT_BYTES, defaultLayout, deserialiseLayout, serialiseLayout } from './tree';
+import { MAX_LAYOUT_BYTES, defaultLayout, deserialiseLayout, emptyPane, serialiseLayout } from './tree';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -163,5 +163,56 @@ describe('the Layout menu zoom rows (t-3985)', () => {
       expect(invoke).toHaveBeenLastCalledWith('page_zoom', { step });
       open();
     }
+  });
+});
+
+describe('replacing a layout file in the import dialog', () => {
+  const first = defaultLayout();
+  const second = { ...first, root: emptyPane('replacement') };
+  const open = () => {
+    const dispatch = vi.fn();
+    const menuItem = (key: string) => [...document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')].find((item) => item.textContent?.trim() === t(key));
+    act(() => root.render(<LayoutMenu ws={workspaceOf(first)} dispatch={dispatch} agents={() => []} onReset={() => {}} narrow={false} />));
+    act(() => host.querySelector('button')!.click());
+    act(() => menuItem('layout-more')!.click());
+    act(() => menuItem('layout-import')!.click());
+    return dispatch;
+  };
+  const pick = (read: () => Promise<string>) => {
+    const input = document.querySelector<HTMLInputElement>('[role=dialog] input[type=file]')!;
+    Object.defineProperty(input, 'files', { value: [{ size: 100, name: 'layout.json', text: read }], configurable: true });
+    return act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  };
+  const submit = () => act(() => {
+    [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find((button) => button.textContent === t('layout-import-do'))!.click();
+  });
+
+  it('does not apply the previous file while its replacement is still reading', async () => {
+    const dispatch = open();
+    await pick(async () => serialiseLayout(first));
+    let finish!: (contents: string) => void;
+    const pending = new Promise<string>((resolve) => { finish = resolve; });
+    await pick(() => pending);
+    submit();
+    expect(dispatch, 'Import must not apply the previous file during a replacement read').not.toHaveBeenCalled();
+    await act(async () => { finish(serialiseLayout(second)); });
+    submit();
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: 'replace', layout: second });
+  });
+
+  it('does not apply the previous file when its replacement could not be read', async () => {
+    const dispatch = open();
+    await pick(async () => serialiseLayout(first));
+    await pick(async () => { throw new Error('File no longer readable'); });
+    expect(document.querySelector('[role=dialog] [role=alert]')?.textContent).toBe(t('layout-error-json'));
+    submit();
+    expect(dispatch, 'Import must not apply the previous file after a replacement read failed').not.toHaveBeenCalled();
+  });
+
+  it('applies a successfully read file when there is no replacement', async () => {
+    const dispatch = open();
+    await pick(async () => serialiseLayout(first));
+    submit();
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: 'replace', layout: first });
   });
 });

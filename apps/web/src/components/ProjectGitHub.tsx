@@ -173,15 +173,21 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts }: { proje
   }, [command, live, projectId]);
   const summary = result?.summary;
   const checkedAt = num(summary?.checkedAtMs);
-  useEffect(() => { setRefresh(state => state === 'queued' ? 'idle' : state); }, [checkedAt, summary?.state]);
+  const checkVersion = useRef(0);
+  useEffect(() => {
+    checkVersion.current++;
+    setRefresh(state => state === 'queued' ? 'idle' : state);
+  }, [checkedAt, summary?.state]);
   const request = async () => {
     if (!command || !live || !result?.canRefresh || refreshBusy.current) return;
     const token = generation.current;
+    const before = checkVersion.current;
     refreshBusy.current = true;
     setRefresh('pending');
     try {
       await command('', { projectGithubGet: { projectId, refresh: true } });
-      if (token === generation.current) setRefresh('queued');
+      // A regular read can show the check's outcome before the acknowledgement arrives.
+      if (token === generation.current) setRefresh(before === checkVersion.current ? 'queued' : 'idle');
     } catch { if (token === generation.current) setRefresh('failed'); }
     finally { if (token === generation.current) refreshBusy.current = false; }
   };

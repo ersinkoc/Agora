@@ -1,0 +1,1 @@
+- With two File Manager panes open, `/` now focuses the filter in the pane where you pressed it (ADR-0068).

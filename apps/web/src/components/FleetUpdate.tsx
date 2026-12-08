@@ -74,6 +74,7 @@ export function FleetUpdate({ machines, entries, hubVersion, hubMachine, actions
   };
 
   // Follows the machine being updated; once it is done, the next one is asked; a failure stops the rest.
+  // A result can arrive while the command is still sending; check it once that step becomes updating, too.
   useEffect(() => {
     if (phase !== 'running') return;
     // A machine done that goes back while another is updated: the one in hand finishes on its machine, nothing after it is asked.
@@ -93,7 +94,7 @@ export function FleetUpdate({ machines, entries, hubVersion, hubMachine, actions
     const updated = list.map((s, j) => (j === i ? next : s));
     if (next.state === 'failed') end(stopAfter(updated, i));
     else { commit(updated); if (next.state === 'done') void run(i + 1); }
-  }, [machines, phase]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [machines, phase, steps]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const start = () => {
     const picked = stepsRef.current.filter((s) => usable.includes(s));

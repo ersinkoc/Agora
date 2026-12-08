@@ -164,9 +164,12 @@ function ImportDialog({ onImport, onClose }: { onImport: (l: import('./tree').La
           const f = e.target.files?.[0];
           if (!f) return;
           const gen = ++readGen.current;
+          // The selected file replaces the old draft, even while its contents are still on the way.
+          setText('');
+          setError(undefined);
           // Over the cap: refused before it is read, as every other file this window imports (t-832 F2310).
-          if (f.size > MAX_LAYOUT_BYTES) { setText(''); setError('too-big'); return; }
-          void f.text().then((s) => { if (readGen.current === gen) { setText(s); setError(undefined); } }).catch(() => { if (readGen.current === gen) setError('json'); });
+          if (f.size > MAX_LAYOUT_BYTES) { setError('too-big'); return; }
+          void f.text().then((s) => { if (readGen.current === gen) setText(s); }).catch(() => { if (readGen.current === gen) setError('json'); });
         }} />
       </label>
       {error && <p id="layout-import-error" role="alert" className="m-0 text-danger">{errorText(error)}</p>}

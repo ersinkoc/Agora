@@ -1,5 +1,6 @@
 import { signedPairs, toHex, type Device } from './approval';
 import { ROLE_REFUSAL } from './startRefusal';
+import type { ProjectChoice } from './view';
 
 export interface DirectoryInfo { path: string; projectId: string; gitRoot: string; branch: string; portable: boolean; previousProjectId?: string }
 export function directoryMessage(node: string, operation: string, path: string, kind: string, project: string, option: boolean, identityChange: boolean, nonce: string, expires: number): Uint8Array {
@@ -68,6 +69,24 @@ export function childPath(base: string, name: string): string {
   const sep = base.includes('\\') && !base.includes('/') ? '\\' : '/';
   return base.endsWith(sep) ? base + name : base + sep + name;
 }
+
+/** Known folders on the selected machine, keeping the first spelling of each. Windows aliases fold case and separators;
+ *  other machines can have distinct folders differing only by case or a literal backslash. */
+export function knownFolders(choices: readonly ProjectChoice[], node: string, os: string | undefined): (ProjectChoice & { path: string })[] {
+  const seen = new Set<string>();
+  const folders: (ProjectChoice & { path: string })[] = [];
+  for (const choice of choices) {
+    const { path } = choice;
+    if (choice.node !== node || !path) continue;
+    const spelling = os === 'windows' ? path.replace(/^\\\\\?\\/, '').replace(/\\/g, '/').toLowerCase() : path;
+    const key = spelling.replace(/\/+$/, '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    folders.push({ ...choice, path });
+  }
+  return folders;
+}
+
 /** Why a folder could not be selected (`directory.inspect`) or looked into (`directory.list`), as one of the web's own texts.
  * `auth.forbidden`: the machine limits this device to other projects; `ROLE_REFUSAL`: the hub does not let this person's role choose
  * folders (#1044). Both are lasting refusals, not a bad path. `approval.expired` (t-2937): a trusted device whose signature fell outside

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type Action, type Place, type Workspace, PRESETS, closeTargets, displayRoot, findPane, pathOf, reduce, visiblePanes, workspaceOf } from './engine';
-import { type Layout, type LayoutNode, MAX_PANES, MIN_RATIO, bindOf, defaultLayout, deserialiseLayout, isValid, panesOf, parseLayout, serialiseLayout } from './tree';
+import { LAYOUT_VERSION, type Layout, type LayoutNode, type Pane, MAX_PANES, MIN_RATIO, bindOf, defaultLayout, deserialiseLayout, isValid, panesOf, parseLayout, serialiseLayout } from './tree';
 
 const ws0 = (): Workspace => workspaceOf(defaultLayout());
 const run = (ws: Workspace, ...actions: Action[]) => actions.reduce(reduce, ws);
@@ -437,5 +437,35 @@ describe('serialising and validating', () => {
     let absurd: unknown = { type: 'pane', panel: 'empty' };
     for (let i = 0; i < 5000; i++) absurd = { type: 'split', direction: 'row', children: [absurd] };
     expect(parseLayout({ version: 1, root: absurd }).ok).toBe(false);
+  });
+});
+
+const pane = (id: string): Pane => ({ type: 'pane', id, panel: 'agent', bind: { agent: id } });
+const tabLayout: Layout = { version: LAYOUT_VERSION, root: { type: 'tabs', active: 1, children: [pane('hidden'), pane('front')] } };
+
+describe('focus fallback in a workspace with tabs', () => {
+  it('targets the visible tab for the next Close pane command after closing the focused split pane', () => {
+    const split: Layout = { version: LAYOUT_VERSION, root: { type: 'split', direction: 'row', ratios: [0.5, 0.5], children: [tabLayout.root, pane('side')] } };
+    const before = reduce(workspaceOf(split), { type: 'focus', pane: 'side' });
+    const after = reduce(before, { type: 'close', pane: 'side' });
+    expect(visiblePanes(after).map((p) => p.id)).toEqual(['front']);
+    expect(visiblePanes(after, true).map((p) => p.id)).toEqual(['front']);
+    const next = reduce(after, { type: 'close', pane: after.focus! });
+    expect(visiblePanes(next).map((p) => p.id)).toEqual(['hidden']);
+  });
+
+  it('keeps the active tab in focus when applying a saved layout', () => {
+    const before = workspaceOf({ version: LAYOUT_VERSION, root: pane('side') });
+    const after = reduce(before, { type: 'replace', layout: tabLayout });
+    expect(visiblePanes(after).map((p) => p.id)).toEqual(['front']);
+    expect(after.focus).toBe('front');
+  });
+
+  it('still focuses the adjacent tab when the focused tab closes', () => {
+    const layout: Layout = { version: LAYOUT_VERSION, root: { type: 'tabs', active: 1, children: [pane('hidden'), pane('front'), pane('next')] } };
+    const before = reduce(workspaceOf(layout), { type: 'activate', pane: 'front' });
+    const after = reduce(before, { type: 'close', pane: 'front' });
+    expect(after.focus).toBe('next');
+    expect(visiblePanes(after).map((p) => p.id)).toEqual(['next']);
   });
 });

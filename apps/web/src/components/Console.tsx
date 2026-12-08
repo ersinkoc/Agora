@@ -374,7 +374,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       return [`tabs.close-${which}`, { run: () => dispatch({ type: 'close-many', panes: ids, ...(which === 'group' ? {} : { keep: ws.focus }) }), available: ids.length > 0 }];
     })),
     'layout.close-all': { run: () => { if (ws.focus) dispatch({ type: 'close-many', panes: closeTargets(ws.layout, ws.focus, 'all') }); }, available: !!ws.focus && panesOf(ws.layout.root).some((p) => p.panel !== 'empty') },
-    'layout.reopen': { run: () => { const c = takeClosed((id) => fleet.some((x) => x.id === id && !x.closed)); if (c) dispatch({ type: 'reopen', pane: c }); }, available: closedWaiting },
+    'layout.reopen': { run: () => { const c = takeClosed((id) => fleet.some((x) => x.id === id)); if (c) dispatch({ type: 'reopen', pane: c }); }, available: closedWaiting },
     'layout.move-out': { run: () => { if (ws.focus) dispatch({ type: 'detach', pane: ws.focus }); }, available: !narrow && (tabsOf(ws.layout, ws.focus)?.length ?? 0) > 1 },
     'agent.copy-name': { run: () => { if (current) void navigator.clipboard?.writeText(current.name).catch(() => undefined); }, available: !!current,
       label: current ? t('agent-copy-name-of', { name: current.name }) : undefined },

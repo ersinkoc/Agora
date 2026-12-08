@@ -229,6 +229,31 @@ describe('command palette', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it.each(['ArrowDown', 'ArrowUp'])('selects a match that appears after %s in an empty result list', async (arrow) => {
+    const onClose = vi.fn();
+    const run = vi.fn();
+    const options: PaletteItem[] = [{ id: 'existing', label: 'Open settings', run: vi.fn() }];
+    const draw = (options: PaletteItem[]) => act(async () => root.render(<CommandPalette items={options} onClose={onClose} />));
+    await draw(options);
+    const search = input();
+    type(search, 'orchid');
+    expect(document.querySelector('[role="option"]')).toBeNull();
+    const press = (key: string) => act(() => { search.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
+    press(arrow);
+    press('Enter');
+    expect(onClose).not.toHaveBeenCalled();
+
+    await draw([...options, { id: 'orchid-agent', label: 'Open Orchid', run }]);
+    const option = document.querySelector('[role="option"]');
+    expect(option?.id).toBe('palette-orchid-agent');
+    expect(search.value).toBe('orchid');
+    expect(search.getAttribute('aria-activedescendant')).toBe(option?.id);
+    expect(option?.getAttribute('aria-selected')).toBe('true');
+    press('Enter');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps each group where its best match ranks once there is a query, the fixed order without one; ungrouped entries are actions', () => {
     const a = (id: string, group?: PaletteItem['group']): PaletteItem => ({ id, label: id, run: () => {}, group });
     const ranked = [a('t', 'appearance'), a('x', 'agents'), a('y'), a('z', 'agents'), a('w', 'go')];

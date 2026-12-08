@@ -153,6 +153,14 @@ export function listenForKeys(env: DispatchEnv, w: Pick<Window, 'addEventListene
     const r = d.handle(e, whereOf(e.target));
     if (r.kind !== 'none') e.preventDefault();
   };
+  // Menus and dialogs can stop Escape before it bubbles. Cancel the chord without taking the key from them.
+  const onEscape = (e: KeyboardEvent) => {
+    if ((e.key === 'Escape' || e.key === 'Esc') && strokeOf(e)?.key === 'escape') d.cancel();
+  };
+  w.addEventListener('keydown', onEscape, true);
   w.addEventListener('keydown', on);
-  return () => w.removeEventListener('keydown', on);
+  return () => {
+    w.removeEventListener('keydown', onEscape, true);
+    w.removeEventListener('keydown', on);
+  };
 }

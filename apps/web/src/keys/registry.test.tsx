@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { EMPTY_FILE, keymap, readKeys, type KeyFile } from './file';
 import { CHORD_MS, canRun, createDispatcher, handlerOf, listenForKeys, registerCommand, runCommand, useCommands, whereOf, type Where } from './registry';
 import type { KeyEventLike } from './strokes';
+import { Menu } from '../layout/Menu';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -293,5 +294,42 @@ describe('the window listens after the page', () => {
     expect(ran).toEqual(['attention.next']);
     off();
     dialog.remove();
+  });
+});
+
+describe('chords in menus', () => {
+  it.each([['without Escape', false], ['after Escape closes the menu', true]] as const)('handles the second key %s', (_label, escape) => {
+    const parsed = readKeys(JSON.stringify({ version: 1, bindings: [{ command: 'go.home', keys: ['ctrl+g h'] }] }));
+    if (!parsed.ok) throw new Error('test binding must be valid');
+    const map = keymap(parsed.file);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const run = vi.fn();
+    const offCommand = registerCommand('go.home', { run });
+    const offKeys = listenForKeys({ map: () => map, mac: false, now: () => 1000 });
+    const press = (target: EventTarget, init: KeyboardEventInit) => {
+      const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+      act(() => { target.dispatchEvent(e); });
+      return e;
+    };
+    try {
+      act(() => root.render(<Menu label="Tools" items={[{ label: 'Item' }]}>Tools</Menu>));
+      const trigger = host.querySelector('button')!;
+      act(() => trigger.click());
+      const item = document.querySelector('[role=menuitem]');
+      expect(item).not.toBeNull();
+      expect(press(item!, { key: 'g', code: 'KeyG', ctrlKey: true }).defaultPrevented).toBe(true);
+      if (escape) {
+        expect(press(item!, { key: 'Escape', code: 'Escape' }).defaultPrevented).toBe(true);
+        expect(document.querySelector('[role=menu]')).toBeNull();
+        expect(document.activeElement).toBe(trigger);
+      }
+      const second = press(document.activeElement!, { key: 'h', code: 'KeyH' });
+      expect.soft(run, 'the canceled chord must not run a command').toHaveBeenCalledTimes(escape ? 0 : 1);
+      expect(second.defaultPrevented).toBe(!escape);
+    } finally {
+      offKeys(); offCommand(); act(() => root.unmount()); host.remove();
+    }
   });
 });

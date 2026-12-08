@@ -38,3 +38,43 @@ it('shows a distinct login on each supported machine and drops the results when 
     await act(async () => root.unmount());
   }
 });
+
+const pollMs = 5 * 60_000;
+
+it.each(['slow', 'failed'] as const)('polls subscription accounts without overlapping a %s refresh', async (first) => {
+  vi.useFakeTimers();
+  setLanguage('en');
+  const root = createRoot(document.createElement('div'));
+  const inventory = JSON.stringify(['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, name: id, online: true, supported: true })));
+  let finish: () => void = () => {};
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  let slow = first === 'slow';
+  const read = vi.fn(async (_id: string) => {
+    if (slow) await pending;
+    if (first === 'failed') throw new Error('test read failed');
+    return [];
+  });
+  const calls = () => read.mock.calls.map(([id]) => id);
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(pollMs); });
+  try {
+    await act(async () => root.render(<DefaultLoginAccess.Provider value={{ read, inventory }}><DefaultLoginsSection /></DefaultLoginAccess.Provider>));
+    if (first === 'slow') {
+      expect(calls()).toEqual(['a', 'b', 'c', 'd']);
+      await tick();
+      expect(calls(), 'the timer must not start more reads while the four workers are still busy').toEqual(['a', 'b', 'c', 'd']);
+      slow = false;
+      await act(async () => finish());
+      expect(calls()).toEqual(['a', 'b', 'c', 'd', 'e']);
+    } else {
+      expect(calls()).toEqual(['a', 'b', 'c', 'd', 'e']);
+    }
+    await tick();
+    expect(calls()).toEqual(['a', 'b', 'c', 'd', 'e', 'a', 'b', 'c', 'd', 'e']);
+    await act(async () => root.render(<DefaultLoginsSection />));
+    await tick();
+    expect(read).toHaveBeenCalledTimes(10);
+  } finally {
+    await act(async () => { finish(); root.unmount(); });
+    vi.useRealTimers();
+  }
+});

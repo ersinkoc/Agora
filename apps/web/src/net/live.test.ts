@@ -5,7 +5,31 @@ import { connectLive, CREDIT_EVERY, CREDIT_WITHIN_MS, PAY_WITHIN_MS, type LinkSt
 import { HISTORY_PENDING_MAX, snapshotAfterSize, type TerminalEvent } from '../terminal/frames';
 import { boards, costByProject, applyEvent, emptyView, fromSnapshot, machines, recentMessages, machinesOnline, projectChoices, tiles, type View } from './view';
 
+import { activeMs } from './usageView';
+
 const v1 = agora.v1;
+
+it.each([
+  { name: 'a running agent on the restarted machine', machine: 'laptop', done: false, exited: false, end: 9_000 },
+  { name: 'a running agent already marked Done', machine: 'laptop', done: true, exited: false, end: 2_000 },
+  { name: 'an agent that already exited', machine: 'laptop', done: false, exited: true, end: 3_000 },
+  { name: 'a running agent on another machine', machine: 'other', done: false, exited: false, end: undefined },
+])('projects the correct end time for $name', ({ machine, done, exited, end }) => {
+  const view = emptyView();
+  applyEvent(view, 1, v1.Event.create({ producerId: machine, atMs: 1_000,
+    agentStarted: { agentId: 'a1', nodeId: machine, kind: 'claude' } }));
+  applyEvent(view, 2, v1.Event.create({ producerId: machine, atMs: 2_000,
+    agentStateChanged: { agentId: 'a1', state: done ? 4 : 1, reported: true } }));
+  if (exited) applyEvent(view, 3, v1.Event.create({ producerId: machine, atMs: 3_000, agentExited: { agentId: 'a1' } }));
+  applyEvent(view, 4, v1.Event.create({ producerId: 'laptop', atMs: 9_000, nodeOnline: { nodeId: 'laptop' } }));
+
+  const [tile] = tiles(view);
+  expect(tile).toBeDefined();
+  if (!tile) return;
+  expect(tile.closed).toBe(end !== undefined);
+  expect(tile.endedMs).toBe(end);
+  expect(activeMs(tile, 12_000)).toBe((end ?? 12_000) - 1_000);
+});
 
 function ev(producer: string, seq: number, body: Record<string, unknown>) {
   return v1.Event.create({ producerId: producer, seq, atMs: 1000 + seq, ...body });

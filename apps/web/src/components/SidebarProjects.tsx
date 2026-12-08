@@ -6,7 +6,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { Menu, type MenuItem } from '../layout/Menu';
-import { childPath, directoryReasonKey, type DirectoryInfo, type DirectoryListing } from '../net/directory';
+import { childPath, directoryReasonKey, knownFolders, type DirectoryInfo, type DirectoryListing } from '../net/directory';
 import { visible } from '../net/hidden';
 import type { MachineColour } from '../net/machineColour';
 import { addProject, pinProject, projectIdOk } from '../net/projectList';
@@ -77,7 +77,6 @@ export function RemoveProjectDialog({ name, agents, onKeep, onRemove }: { name: 
   </Dialog.Root>;
 }
 
-const sameFolder = (path: string) => path.replace(/^\\\\\?\\/, '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 const lastPart = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
 const absolute = (p: string) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
 
@@ -96,8 +95,7 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
   const [browse, setBrowse] = useState<{ listing?: DirectoryListing; busy: boolean; failed?: boolean }>();
   const asked = useRef(0);
   useEffect(() => () => { asked.current++; }, []);
-  const seen = new Set<string>();
-  const known = adding.known.flatMap((p) => (p.node === node && p.path && !seen.has(sameFolder(p.path)) && seen.add(sameFolder(p.path)) ? [{ ...p, path: p.path }] : []));
+  const known = knownFolders(adding.known, node, online.find((m) => m.id === node)?.os);
   const changeNode = (id: string) => { asked.current++; setNode(id); setInfo(undefined); setError(undefined); setBrowse(undefined); setBusy(false); };
   const choose = async (at = path.trim()) => {
     if (!at || !node) return;

@@ -1,0 +1,1 @@
+- The fleet lists on desktop and phone no longer put an agent under another machine whose name happens to match its machine ID (ADR-0067).

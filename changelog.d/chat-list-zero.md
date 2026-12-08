@@ -1,0 +1,1 @@
+- Conversation replies preserve list numbering when a Markdown list starts at zero (ADR-0090).
