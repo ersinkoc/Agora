@@ -45,7 +45,7 @@ pub struct Policy {
     /// and an unreadable file, require it: a typo never widens.
     pub signed_detail_required: bool,
     /// ADR-0147: whether an idle agent here is told when mesh messages wait for it (`mesh.tell_idle = true | false | "<kind>, ..."`,
-    /// default on). A value it does not understand, or an unreadable policy file, switches it off: the notice is input the agent did not
+    /// default off since Amendment C; on, only agents another agent started or running a dispatched task, after their first turn). A value it does not understand, or an unreadable policy file, switches it off: the notice is input the agent did not
     /// type, so a typo never widens.
     pub tell_idle: crate::mesh_notice::TellIdle,
     /// Routed commands that need a user-signed grant (`signed_commands = a, b*`; ADR-0041). Empty: none do.
@@ -183,7 +183,8 @@ impl Default for Policy {
             manifest_updates: false,
             leader_give: LeaderGive::SameMachine,
             signed_detail_required: false,
-            tell_idle: crate::mesh_notice::TellIdle::All,
+            // ADR-0147 Amendment C point 1: off unless the owner turns it on.
+            tell_idle: crate::mesh_notice::TellIdle::Off,
             signed_commands: crate::grants::SignedCommands::default(),
             share: crate::shared_items::SharePolicy::default(),
             sandbox: crate::sandbox::Sandboxes::default(),

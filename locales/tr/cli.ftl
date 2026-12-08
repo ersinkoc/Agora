@@ -307,9 +307,9 @@ doctor-skip-permissions = { $detail ->
 }
 # ADR-0147; needs a native read.
 doctor-mesh-tell-idle = { $detail ->
-    [on] Turlar arasında bekleyen ajanlara okunmamış mesaj sayısı bildirilir (politika: mesh.tell_idle; "mesh.tell_idle = false" bunu kapatır).
-    [off] Ajanlar bekleyen mesajları gelen kutularını okuduklarında görür (politika: mesh.tell_idle = false).
-   *[other] Okunmamış mesaj bildirimi yalnızca şu ajan türlerine gönderilir: { $detail } (politika: mesh.tell_idle).
+    [on] Yardımcı ajanlara (başka bir ajanın başlattıkları) ve kendilerine verilen bir görev üzerinde çalışan ajanlara ilk turlarından sonra, turlar arasında bekleyen mesajlar hatırlatılır. Sizin başlattığınız diğer ajanlara asla (politika: mesh.tell_idle; "mesh.tell_idle = false" bunu kapatır).
+    [off] Ajanlar bekleyen mesajları gelen kutularını okuduklarında görür; pencere her ajanın okunmamış sayısını gösterir. Varsayılan budur ("mesh.tell_idle = true" yardımcı ajanlara ve verilen bir görev üzerinde çalışan ajanlara hatırlatır).
+   *[other] Bekleyen mesajlar yalnızca şu türlerdeki yardımcı ajanlara ve verilen bir görev üzerinde çalışan ajanlara, ilk turlarından sonra hatırlatılır: { $detail } (politika: mesh.tell_idle).
 }
 doctor-notice-left-in-box = Eski bir Agora sürümü şu ajanların giriş kutusuna bir bekleyen mesaj bildirimi yazdı ve hiç göndermedi: { $detail }. Agora onu sizin yerinize göndermez ve kutusu boşalana kadar böyle bir ajana yeni bildirim ulaşmaz: ajanın terminalinde Enter'a basın ya da kutuyu temizleyin.
 doctor-policy-problems = Düğümün politika dosyasındaki { $detail } satır anlaşılamadı; bunlar düzelene kadar hiçbir ajan izin sorularını atlayamaz.

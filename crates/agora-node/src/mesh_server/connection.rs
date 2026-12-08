@@ -166,11 +166,38 @@ pub(super) struct Links<'a> {
     pub(super) leader_gives: Option<Arc<dyn LeaderGives>>,
     /// t-2128 S7c: the hub's team statements this node kept, for a shared project's `task_give`.
     pub(super) hub_statements: Option<Arc<super::hub_team::HubTeams>>,
+    /// ADR-0147 Amendment C point 2: a dispatched task the agent completes, releases or hands on is no longer one it runs.
+    pub(super) dispatches: &'a crate::task_dispatch::Dispatches,
 }
 
 impl Links<'_> {
     pub(super) fn subtasks_offered(&self) -> bool {
         self.allowed.load(Ordering::Acquire) && self.subtasks_agreed.load(Ordering::Acquire)
+    }
+}
+
+/// The task a `task_complete`, `task_release` or `handoff` call names (ADR-0147 Amendment C point 2).
+fn task_end_call(text: &str) -> Option<String> {
+    // Most calls name none of the three: they are not parsed again.
+    if !(text.contains("task_complete")
+        || text.contains("task_release")
+        || text.contains("handoff"))
+    {
+        return None;
+    }
+    let Ok(agora_protocol::jsonrpc::Message::Request { method, params, .. }) =
+        agora_protocol::jsonrpc::parse_line(text)
+    else {
+        return None;
+    };
+    if method != "tools/call" {
+        return None;
+    }
+    match params["name"].as_str() {
+        Some("task_complete" | "handoff" | agora_mesh::mcp::TASK_RELEASE_TOOL) => {
+            params["arguments"]["task_id"].as_str().map(str::to_owned)
+        }
+        _ => None,
     }
 }
 
@@ -892,6 +919,11 @@ pub(super) fn route(
         })
     {
         return Step::Reply(msg);
+    }
+    // ADR-0147 Amendment C point 2: a task the agent completes, releases or hands on, on either board, ends a dispatched run of it
+    // (forgotten when asked: a call that then fails only makes the node tell it less).
+    if let Some(task) = task_end_call(text) {
+        links.dispatches.task_over(s.conn.agent(), &task);
     }
     // A shared project's tasks, leases and handoffs are decided on the hub's board (ADR-0039).
     if let Some(msg) = board_reply_with_team(

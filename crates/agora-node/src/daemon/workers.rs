@@ -590,7 +590,10 @@ pub(super) fn look_for_notices(
     let now = Instant::now();
     let routes: Vec<_> = {
         let s = sup.lock().unwrap_or_else(|e| e.into_inner());
-        running.iter().map(|v| s.notice_route(&v.id)).collect()
+        running
+            .iter()
+            .map(|v| (s.notice_route(&v.id), s.first_prompt_entered(&v.id)))
+            .collect()
     };
     let ids: Vec<AgentId> = running.iter().map(|v| v.id.clone()).collect();
     let facts = mesh.unread_of(&ids);
@@ -598,18 +601,24 @@ pub(super) fn look_for_notices(
         .iter()
         .zip(routes)
         .zip(facts)
-        .map(|((v, route), (waiting, unread))| crate::mesh_notice::Seen {
-            id: v.id.clone(),
-            run: v.run_id,
-            kind: v.kind.clone(),
-            state: v.state,
-            route: route.map(|(r, _)| r),
-            // In its startup window, or a task's prompt is about to reach it (ADR-0095).
-            starting: route.is_some_and(|(_, starting)| starting)
-                || mesh.dispatches().busy_with(&v.id, now),
-            waiting,
-            unread,
-        })
+        .map(
+            |((v, (route, entered)), (waiting, unread))| crate::mesh_notice::Seen {
+                id: v.id.clone(),
+                run: v.run_id,
+                kind: v.kind.clone(),
+                state: v.state,
+                route: route.map(|(r, _)| r),
+                // In its startup window, or a task's prompt is about to reach it (ADR-0095).
+                starting: route.is_some_and(|(_, starting)| starting)
+                    || mesh.dispatches().busy_with(&v.id, now),
+                waiting,
+                unread,
+                // ADR-0147 Amendment C: only an agent another agent started or one running a dispatched task, and only after its
+                // first turn.
+                helper: v.parent.is_some() || mesh.dispatches().runs_dispatched(&v.id),
+                turned: entered,
+            },
+        )
         .collect();
     for attempt in notices.tick(&seen, now, now_ms()) {
         crate::mesh_notice::deliver(sup, chat, notices, attempt);

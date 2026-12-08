@@ -928,12 +928,20 @@ impl Supervisor {
             .map(|_| (crate::mesh_notice::Route::Structured, false))
     }
 
+    /// ADR-0147 Amendment C point 3: the current run of `id` has begun a turn: a terminal agent's first prompt was entered by the
+    /// startup rule (or it was taken up from the holder), a structured agent's first turn was sent.
+    pub fn first_prompt_entered(&self, id: &AgentId) -> bool {
+        self.agents.get(id).is_some_and(|e| e.entered)
+            || self.adapters.get(id).is_some_and(|e| e.rich.turned)
+    }
+
     /// ADR-0145: a prompt [`Self::startup_gate`] let through is over; `entered` closes the agent's startup window.
     pub fn startup_done(&mut self, id: &AgentId, entered: bool) {
         if let Some(e) = self.agents.get_mut(id) {
             e.startup_prompt = false;
             if entered {
                 e.startup = None;
+                e.entered = true;
             }
         }
     }

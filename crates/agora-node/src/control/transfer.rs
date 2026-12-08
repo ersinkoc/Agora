@@ -406,6 +406,8 @@ fn withdraw_task_prompts(
     shared: bool,
 ) -> usize {
     let (held, queued) = mesh.dispatches().take_task_prompts(holder, task, shared);
+    // ADR-0147 Amendment C: the holder no longer runs it.
+    mesh.dispatches().task_over(holder, task);
     let mut dropped = held.len();
     let now = crate::grants::now_ms();
     for (tag, given) in queued {

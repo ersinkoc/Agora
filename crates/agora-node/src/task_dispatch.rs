@@ -6,7 +6,7 @@
 //! Every dispatch that has not reached its agent yet is remembered here with its task, so a prompt that never arrives (the agent
 //! stopped, ended or crashed, the queued send failed or was dropped, the paste failed) gives its task back to the board that holds it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -150,6 +150,10 @@ struct State {
     /// events ([`Dispatches::dequeued`], [`Dispatches::dropped`]): every way a queue ends (a stop, an exit, a crash, a cancel that drops
     /// it) reports its prompts, and a prompt reported sent must keep its claim even if the agent ended in the same round.
     queued: HashMap<(AgentId, u64), Given>,
+    /// ADR-0147 Amendment C point 2: the tasks a dispatch claimed for each agent (`(task id, shared)`), until the task is given back,
+    /// taken back, or the agent completes, releases or hands it on. An agent running one may be told of waiting messages: no person
+    /// sits at its prompt for that work.
+    running: HashMap<AgentId, BTreeSet<(String, bool)>>,
 }
 
 /// The node's dispatches that have not reached their agent yet.
@@ -163,6 +167,32 @@ fn queue_full() -> Error {
 impl Dispatches {
     fn st(&self) -> std::sync::MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// ADR-0147 Amendment C point 2: a dispatch claimed task `task_id` (of the hub's shared board when `shared`) for `agent`.
+    pub fn claimed(&self, agent: &AgentId, task_id: &str, shared: bool) {
+        self.st()
+            .running
+            .entry(agent.clone())
+            .or_default()
+            .insert((task_id.to_owned(), shared));
+    }
+
+    /// The dispatched task `task_id` of `agent` is over for it (given back, taken back, completed, released or handed on), on either
+    /// board.
+    pub fn task_over(&self, agent: &AgentId, task_id: &str) {
+        let mut st = self.st();
+        if let Some(tasks) = st.running.get_mut(agent) {
+            tasks.retain(|(t, _)| t != task_id);
+            if tasks.is_empty() {
+                st.running.remove(agent);
+            }
+        }
+    }
+
+    /// Amendment C point 2: `agent` is running a task a dispatch claimed for it.
+    pub fn runs_dispatched(&self, agent: &AgentId) -> bool {
+        self.st().running.contains_key(agent)
     }
 
     /// Whether nothing is reserved, held or queued (the supervision loop then has nothing to do for dispatches).
@@ -423,6 +453,25 @@ mod tests {
             shared: false,
             anchor: None,
         }
+    }
+
+    /// ADR-0147 Amendment C point 2: an agent runs a dispatched task from its claim until the task is over for it; another agent's
+    /// or another task's end leaves it running.
+    #[test]
+    fn a_dispatched_task_runs_until_it_is_over_for_its_agent() {
+        let d = Dispatches::default();
+        let a = AgentId::new("a");
+        assert!(!d.runs_dispatched(&a));
+        d.claimed(&a, "t-1", false);
+        d.claimed(&a, "t-2", true);
+        assert!(d.runs_dispatched(&a));
+        d.task_over(&AgentId::new("b"), "t-1");
+        d.task_over(&a, "t-9");
+        d.task_over(&a, "t-1");
+        assert!(d.runs_dispatched(&a));
+        d.task_over(&a, "t-2");
+        assert!(!d.runs_dispatched(&a));
+        assert!(d.is_empty());
     }
 
     fn held(agent: &str, task: &str) -> Held {

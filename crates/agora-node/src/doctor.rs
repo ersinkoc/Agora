@@ -2368,11 +2368,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// ADR-0147: the doctor says whether idle agents are told of waiting messages: on by default, off, or the kinds; a typo is off.
+    /// ADR-0147: the doctor says whether idle agents are told of waiting messages: off by default (Amendment C), on, or the kinds; a
+    /// typo is off.
     #[test]
     fn the_notice_of_waiting_messages_is_shown() {
         for (name, policy, shown) in [
-            ("tell-default", "", "on"),
+            ("tell-default", "", "off"),
+            ("tell-on", "mesh.tell_idle = true\n", "on"),
             ("tell-off", "mesh.tell_idle = false\n", "off"),
             (
                 "tell-kinds",

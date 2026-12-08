@@ -97,8 +97,15 @@ mark: what it holds is taken as read.
 **Unread** is every inbox item above the mark of these kinds: `message` (direct and `#project` posts), `ask`, `reply`, `handoff` and
 `task_accepted`. A `presence` or `delivery_failed` notice does not count, nor does anything the agent sent itself.
 
-Once a second the node looks at its running agents. One gets a notice when all of these hold:
+Once a second the node looks at its running agents, when the owner turned the notice on (`mesh.tell_idle`, below: off by default since
+ADR-0147 Amendment C). One gets a notice when all of these hold:
 
+- another agent started it (`agent_start`, ADR-0057: it has a parent), or it runs a task a dispatch claimed for it (`task.dispatch`,
+  ADR-0095), from the claim until the task is given back, taken back, or it completes, releases or hands it on. Any other agent a
+  person started (a window's start, the terminal client, `agora agent start`) is never told: a person may sit at its prompt, and the
+  window's unread count on its row and pane is the signal there (Amendment C point 2);
+- its current run has had a first turn: a terminal agent's first prompt was entered by the startup rule (or it was taken up from the
+  holder), a structured agent's first turn was sent, or the node saw it working; a restart or a resume starts this over (point 3);
 - it is between turns: idle or finished (not working, not waiting for the person, not in its startup window, ADR-0145), and not in an
   `inbox_wait` (that call receives the messages itself); no dispatched task's prompt is held for it or was just pasted (ADR-0095);
 - the oldest unread message is at least 20 s old, by its own time and by the node's;
@@ -127,8 +134,8 @@ identities, bodies, subjects, references and paths stay in the inbox.
   no notice begins while a person's prompt is queued on the agent's input line and its Enter not written yet.
 - Neither counts as a person's input: it does not end an `inbox_wait` (an agent in one gets no notice).
 
-The owner switches it with the node policy line `mesh.tell_idle`: `true` (the default), `false`, or a list of kinds
-(`mesh.tell_idle = "codex, claude-code"`). Any other value, and a policy file the node cannot read, switch it off. `agora doctor`
+The owner switches it with the node policy line `mesh.tell_idle`: `false` (the default since Amendment C), `true`, or a list of kinds
+(`mesh.tell_idle = "codex, claude-code"`); on, it still reaches only the agents above. Any other value, and a policy file the node cannot read, switch it off. `agora doctor`
 shows the setting. Each try is recorded in the node's own file `<data>/mesh-notices.log` (owner-only), one whole line per try
 (written in one write, so tries ending at once never run into each other), as `<ms> mesh_notice <agent> count=<n> <outcome>`, never
 with any text of a message or of the screen. The outcome is `typed`, `confirmed` (the notice already in the box got its Enter, t-2542), `sent`, or `skipped reason=<why>`

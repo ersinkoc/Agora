@@ -89,7 +89,7 @@ impl MeshServer {
             ticker: Some(ticker),
             renewal_writer: Mutex::new(None),
             ids_file,
-            dispatches: crate::task_dispatch::Dispatches::default(),
+            dispatches: Arc::default(),
             failed_dispatches: Arc::default(),
             notices: Arc::new(crate::mesh_notice::Notices::default()),
         })
@@ -1406,6 +1406,7 @@ impl MeshServer {
 
     /// Give back the exact claim of a failed dispatch. Shared failures are retried on reconnection.
     pub fn give_back(&self, given: &crate::task_dispatch::Given) {
+        self.dispatches().task_over(&given.agent, &given.task_id);
         if !given.shared {
             self.dispatch_release_with_anchor(&given.agent, &given.task_id, given.anchor.as_ref());
             return;
@@ -2191,6 +2192,7 @@ impl MeshServer {
             let gives_slot = Arc::clone(&self.leader_gives);
             let statements_slot = Arc::clone(&self.hub_statements);
             let team_writer = Arc::clone(&self.team_writer);
+            let dispatches = Arc::clone(&self.dispatches);
             let (mesh, stop, agent, remote, allowed, shares, helpers, fleet, renewals) = (
                 Arc::clone(&self.mesh),
                 Arc::clone(&stop),
@@ -2266,6 +2268,7 @@ impl MeshServer {
                                     .unwrap_or_else(|e| e.into_inner())
                                     .clone();
                                 let team_writer = Arc::clone(&team_writer);
+                                let dispatches = Arc::clone(&dispatches);
                                 let hub_statements = statements_slot.get().cloned();
                                 let leader_gives = gives_slot
                                     .lock()
@@ -2297,6 +2300,7 @@ impl MeshServer {
                                                 identities,
                                                 leader_gives,
                                                 hub_statements,
+                                                dispatches: &dispatches,
                                             },
                                             &stop,
                                         )

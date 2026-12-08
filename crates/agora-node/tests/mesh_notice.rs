@@ -47,9 +47,13 @@ impl Env {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("manifests")).unwrap();
         std::fs::create_dir_all(root.join("data")).unwrap();
-        if !policy.is_empty() {
-            std::fs::write(root.join("data/policy"), policy).unwrap();
-        }
+        // ADR-0147 Amendment C: the rule is off unless the owner turns it on, so these tests turn it on unless they say otherwise.
+        let policy = if policy.is_empty() {
+            "mesh.tell_idle = true\n"
+        } else {
+            policy
+        };
+        std::fs::write(root.join("data/policy"), policy).unwrap();
         let folder = root.join("work");
         std::fs::create_dir_all(&folder).unwrap();
         let script = |file: &str, frames: String| {
@@ -93,6 +97,21 @@ impl Env {
         // The rules, but no mesh tools: it could not read its inbox.
         kind("tell-nomesh", &rules("^>[^\\S\\n]+\\S"), &boxes, "");
         kind("plain", "", &boxes, MESH);
+        // ADR-0158: the test speaks on this agent's own mesh socket through the fake agent's relay (its socket from the configuration
+        // file `--mcp-config` names).
+        let relayed = serde_json::to_string(&vec![
+            fake_agent_bin::path(),
+            "--script".into(),
+            root.join("boxes.toml").to_string_lossy().into_owned(),
+            "--relay".into(),
+        ])
+        .unwrap();
+        kind(
+            "tell-relay",
+            &rules("^>[^\\S\\n]+\\S"),
+            &relayed,
+            "[mcp]\nmethod = \"cli_flag\"\npath = \".mcp.json\"\nflag = [\"--mcp-config\", \"{config_file}\"]\n",
+        );
         std::fs::write(
             root.join("manifests/adapted.toml"),
             format!(
@@ -132,7 +151,20 @@ impl Env {
         Client::connect(self.node().socket().unwrap()).unwrap()
     }
 
+    /// A helper: started, then marked as started by another agent (ADR-0057's parent), as `agent_start` does. Amendment C: only
+    /// such an agent is ever told.
     fn launch(&self, kind: &str) -> String {
+        let id = self.launch_by_person(kind);
+        self.node()
+            .supervisor
+            .lock()
+            .unwrap()
+            .set_parent(&AgentId::new(id.as_str()), &AgentId::new("parent-1"));
+        id
+    }
+
+    /// An agent a person started (a window's start, the terminal client, `agora agent start`): no parent.
+    fn launch_by_person(&self, kind: &str) -> String {
         let mut c = self.client();
         let info = match c
             .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
@@ -260,15 +292,19 @@ impl Env {
     /// A terminal agent past its startup window: its first prompt entered by the startup rule, its box drawn again.
     fn ready_terminal(&self, kind: &str) -> String {
         let id = self.launch(kind);
+        self.first_prompt(&id);
+        id
+    }
+
+    fn first_prompt(&self, id: &str) {
         self.wait("the ready box", || {
-            self.screen(&id).ends_with("BOOT-FOOTER>")
+            self.screen(id).ends_with("BOOT-FOOTER>")
         });
         // Answered once Enter was sent; the box is then drawn anew (the screen cleared), empty.
-        self.prompt(&id, "first");
+        self.prompt(id, "first");
         self.wait("the box drawn again", || {
-            self.screen(&id).ends_with("BOOT-FOOTER>")
+            self.screen(id).ends_with("BOOT-FOOTER>")
         });
-        id
     }
 
     /// Another agent on the mesh sends `bodies` to `to`, through its own endpoint.
@@ -686,6 +722,79 @@ fn a_kind_without_the_mesh_tools_gets_nothing() {
     env.send(&id, &["hello"]);
     std::thread::sleep(Duration::from_secs(4));
     assert!(!env.screen(&id).contains("[Agora]"));
+    assert_eq!(env.audit(), "");
+}
+
+/// ADR-0147 Amendment C point 2: with the rule on, an agent a person started is never told, past its first turn, with messages
+/// waiting; nothing is typed and nothing is tried (no audit line).
+#[test]
+fn an_agent_a_person_started_is_never_told() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("by-person", "");
+    let id = env.launch_by_person("tell");
+    env.first_prompt(&id);
+    env.send(&id, &["hello"]);
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!env.screen(&id).contains("[Agora]"), "{}", env.screen(&id));
+    assert_eq!(env.audit(), "");
+}
+
+/// Amendment C point 2 (t-4524 review): an agent a person started that runs a task a dispatch claimed for it is told, as a helper is;
+/// once it gives the task back through its own mesh endpoint it no longer runs one.
+#[test]
+fn an_agent_running_a_dispatched_task_is_told_until_the_task_is_over() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("dispatched", "");
+    let id = env.launch_by_person("tell-relay");
+    env.first_prompt(&id);
+    let agent = AgentId::new(id.as_str());
+    // What `task.dispatch` records once its claim is made (control/actions.rs): the terminal client has no paste for the prompt here.
+    let dispatches = env.node().mesh.dispatches();
+    dispatches.claimed(&agent, "t-1", false);
+    env.send(&id, &["hello"]);
+    let entered = format!("SUBMITTED:{}", notice());
+    env.wait("the notice entered", || env.screen(&id).contains(&entered));
+    assert!(dispatches.runs_dispatched(&agent));
+    // The agent releases the task on its own connection (through its relay: ADR-0158 serves the socket to its own tree only).
+    let socket = env.node().mesh.socket_path(&agent);
+    let relay = socket
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("r")
+        .join(socket.file_name().unwrap());
+    let mut w = agora_platform::local_connect(&relay).unwrap();
+    let r = w.try_clone().unwrap();
+    r.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut r = BufReader::new(r);
+    for v in [
+        json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}),
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"task_release","arguments":{"task_id":"t-1","reason":"done here"}}}),
+    ] {
+        w.write_all(format!("{v}\n").as_bytes()).unwrap();
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+    }
+    assert!(!dispatches.runs_dispatched(&agent));
+}
+
+/// Amendment C point 1: a node policy that does not name `mesh.tell_idle` tells nobody, not even a helper past its first turn.
+#[test]
+fn the_rule_is_off_unless_the_policy_turns_it_on() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("default", "# nothing about mesh.tell_idle\n");
+    let id = env.ready_terminal("tell");
+    env.send(&id, &["hello"]);
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!env.screen(&id).contains("[Agora]"), "{}", env.screen(&id));
     assert_eq!(env.audit(), "");
 }
 

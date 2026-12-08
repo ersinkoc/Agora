@@ -1271,7 +1271,7 @@ pub struct MeshServer {
     /// Where this node reserves its broker's ids (#965); the ticker reserves again when a range nears its end or none was had.
     ids_file: Arc<Mutex<Option<PathBuf>>>,
     /// ADR-0095: the dispatches that have not reached their agent yet.
-    dispatches: crate::task_dispatch::Dispatches,
+    dispatches: Arc<crate::task_dispatch::Dispatches>,
     failed_dispatches: Arc<Mutex<Vec<crate::task_dispatch::Given>>>,
     /// ADR-0147: when an idle agent is told that messages wait for it.
     notices: Arc<crate::mesh_notice::Notices>,

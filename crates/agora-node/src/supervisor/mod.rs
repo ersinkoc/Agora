@@ -1198,6 +1198,8 @@ struct AdapterRich {
     /// Audit F2020: a waiting prompt that became the turn when a prompt sent at once failed ([`Supervisor::adapter_send_failed`],
     /// outside the tick); the next poll sends it.
     due: Option<Next>,
+    /// ADR-0147 Amendment C point 3: a turn began in this run (cleared by a restart or a resume).
+    turned: bool,
 }
 
 impl AdapterRich {
@@ -1210,6 +1212,7 @@ impl AdapterRich {
 
     fn busy(&mut self, now: Instant, seen_working: bool) {
         self.generation += 1;
+        self.turned = true;
         self.turn = Turn::Busy {
             since: now,
             seen_working,
@@ -1360,6 +1363,7 @@ impl AdapterRich {
         self.turn = Turn::Idle;
         self.generation += 1;
         self.epoch += 1;
+        self.turned = false;
         let due = self.due.take().map(|(q, _)| q.tag);
         due.into_iter()
             .chain(self.queue.drain(..).map(|q| q.tag))
@@ -1563,6 +1567,9 @@ struct Entry {
     startup: Option<Instant>,
     /// ADR-0145: a prompt is being delivered by the startup rule now; another one meanwhile is refused (`not_ready`).
     startup_prompt: bool,
+    /// ADR-0147 Amendment C point 3: a prompt was entered into its current process by the startup rule (or it was taken up from the
+    /// holder, long past its start): its first turn has begun.
+    entered: bool,
     /// ADR-0147 (review F3): the node is typing a notice of waiting mesh messages into it by the startup rule now, from its first look
     /// until its Enter: a person's `AgentPrompt` waits for it, and a held dispatch prompt is not pasted meanwhile.
     notice_typing: bool,

@@ -302,9 +302,9 @@ doctor-skip-permissions = { $detail ->
    *[other] No agent may be started in a mode that skips its permission questions (policy: skip_permissions = forbid).
 }
 doctor-mesh-tell-idle = { $detail ->
-    [on] Agents waiting between turns get a reminder with their unread message count (policy: mesh.tell_idle; "mesh.tell_idle = false" turns it off).
-    [off] Agents see waiting messages when they read their inbox (policy: mesh.tell_idle = false).
-   *[other] Only these agent kinds get unread message reminders: { $detail } (policy: mesh.tell_idle).
+    [on] Helper agents (started by another agent) and agents working on a task given to them get a reminder of waiting messages between turns, after their first turn. Other agents you started never do (policy: mesh.tell_idle; "mesh.tell_idle = false" turns it off).
+    [off] Agents see waiting messages when they read their inbox; the window shows each agent's unread count. This is the default ("mesh.tell_idle = true" reminds helper agents and agents working on a given task).
+   *[other] Only helper agents, and agents working on a given task, of these kinds get a reminder of waiting messages, after their first turn: { $detail } (policy: mesh.tell_idle).
 }
 doctor-notice-left-in-box = An older Agora typed a notice of waiting messages into the input box of these agents and never sent it: { $detail }. Agora does not send it for you, and no new notice reaches such an agent until its box is empty: press Enter in its terminal, or clear the box.
 doctor-policy-problems = { $detail ->

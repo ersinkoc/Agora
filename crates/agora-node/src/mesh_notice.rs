@@ -29,12 +29,13 @@ pub const RETRY: Duration = Duration::from_secs(60);
 pub const AUDIT_FILE: &str = "mesh-notices.log";
 const AUDIT_MAX_BYTES: u64 = 1024 * 1024;
 
-/// Node policy `mesh.tell_idle` (default on).
+/// Node policy `mesh.tell_idle`. ADR-0147 Amendment C: off unless the owner turns it on; the window's unread count is the signal for
+/// the agents people work in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum TellIdle {
+    #[default]
     Off,
     /// Every agent kind.
-    #[default]
     All,
     /// Only these kinds.
     Kinds(BTreeSet<String>),
@@ -203,6 +204,13 @@ pub struct Seen {
     /// In an `inbox_wait` now.
     pub waiting: bool,
     pub unread: Option<Unread>,
+    /// ADR-0147 Amendment C point 2: another agent started it (`agent_start`, ADR-0057: it has a parent), or it runs a task a dispatch
+    /// claimed for it. Any other agent a person started (a window's start, the terminal client, `agora agent start`) is never told: a
+    /// person may sit at its prompt.
+    pub helper: bool,
+    /// Amendment C point 3: a first prompt was entered into its current process (ADR-0145's startup rule). With a Working state seen
+    /// in the run, this marks a first turn begun; no notice comes before it is over.
+    pub turned: bool,
 }
 
 /// A notice to deliver now; in flight until [`Notices::finished`].
@@ -246,6 +254,11 @@ struct PerRun {
     /// The last notice delivered: when, and the newest message number it covered.
     told: Option<(Instant, u64)>,
     in_flight: bool,
+    /// ADR-0147 Amendment C point 3: this run's first turn has begun (seen working, or its first prompt entered).
+    worked: bool,
+    /// What the last look said of [`Seen::turned`]: a restart or a resume clears it, and that starts the first turn over even if the
+    /// run id stayed the same (none could be made for the new process).
+    turned: bool,
 }
 
 #[derive(Default)]
@@ -337,6 +350,11 @@ impl Notices {
                     ..PerRun::default()
                 };
             }
+            if r.turned && !v.turned {
+                r.worked = false;
+            }
+            r.turned = v.turned;
+            r.worked |= v.turned || v.state == AgentState::Working;
             // What is unread is followed whatever the agent does, so the grace counts while it works too.
             let Some(unread) = v.unread.as_ref().filter(|u| u.count > 0) else {
                 r.unread_since = None;
@@ -355,7 +373,10 @@ impl Notices {
             let Some(route) = v.route else {
                 continue;
             };
+            // Amendment C: only a helper or an agent running a dispatched task, and never before the run's first turn is over.
             if !policy.covers(&v.kind)
+                || !v.helper
+                || !r.worked
                 || !between_turns
                 || v.starting
                 || v.waiting
@@ -615,7 +636,16 @@ mod tests {
             starting: false,
             waiting: false,
             unread,
+            helper: true,
+            turned: true,
         }
+    }
+
+    /// The rule with the policy on (Amendment C: off unless the owner turns it on).
+    fn on() -> Notices {
+        let n = Notices::default();
+        n.set_policy(TellIdle::All);
+        n
     }
 
     const SEC: Duration = Duration::from_secs(1);
@@ -623,7 +653,7 @@ mod tests {
     #[test]
     fn neither_notice_route_carries_a_sender_id() {
         for route in [Route::Terminal, Route::Structured] {
-            let notices = Notices::default();
+            let notices = on();
             let start = Instant::now();
             let mut agent = seen(AgentState::Idle, unread(2, 8, 0));
             agent.route = Some(route);
@@ -658,6 +688,95 @@ mod tests {
         assert_eq!(ended.get(), 2);
     }
 
+    /// ADR-0147 Amendment C point 1: the rule is off until the owner turns it on (`mesh.tell_idle = true`).
+    #[test]
+    fn the_rule_is_off_by_default() {
+        assert_eq!(TellIdle::default(), TellIdle::Off);
+        let n = Notices::default();
+        assert_eq!(n.policy(), TellIdle::Off);
+        let t0 = Instant::now();
+        let agent = seen(AgentState::Idle, unread(2, 8, 0));
+        n.tick(std::slice::from_ref(&agent), t0, 0);
+        assert!(n.tick(&[agent], t0 + 60 * SEC, 60_000).is_empty());
+    }
+
+    /// Amendment C point 2: an agent a person started is never told, whatever the policy and however long messages wait.
+    #[test]
+    fn an_agent_a_person_started_is_never_told() {
+        let n = on();
+        let t0 = Instant::now();
+        let mut person = seen(AgentState::Idle, unread(3, 9, 0));
+        person.helper = false;
+        for later in [0u32, 21, 120, 400, 1_000] {
+            assert!(
+                n.tick(
+                    &[person.clone()],
+                    t0 + later * SEC,
+                    u64::from(later) * 1_000
+                )
+                .is_empty(),
+                "{later} s"
+            );
+        }
+        // The same agent started by another agent is told.
+        person.helper = true;
+        assert_eq!(n.tick(&[person], t0 + 1_100 * SEC, 1_100_000).len(), 1);
+    }
+
+    /// Amendment C point 3: not before the agent's first turn is over. A run whose first prompt was not entered and that was never
+    /// seen working gets nothing; once seen working and back between turns it is told, and a new run starts over.
+    #[test]
+    fn nothing_before_the_first_finished_turn() {
+        let n = on();
+        let t0 = Instant::now();
+        let mut fresh = seen(AgentState::Idle, unread(1, 4, 0));
+        fresh.turned = false;
+        n.tick(&[fresh.clone()], t0, 0);
+        assert!(n.tick(&[fresh.clone()], t0 + 30 * SEC, 30_000).is_empty());
+        // Its first turn: working, then idle again.
+        let mut working = fresh.clone();
+        working.state = AgentState::Working;
+        assert!(n.tick(&[working], t0 + 31 * SEC, 31_000).is_empty());
+        assert_eq!(n.tick(&[fresh.clone()], t0 + 32 * SEC, 32_000).len(), 1);
+        // A restart is a new run: nothing again until its own first turn.
+        let mut restarted = fresh;
+        restarted.run = Some([2; 16]);
+        n.tick(&[restarted.clone()], t0 + 40 * SEC, 40_000);
+        assert!(n
+            .tick(&[restarted.clone()], t0 + 100 * SEC, 100_000)
+            .is_empty());
+        // A first prompt entered by the startup rule counts as the turn begun.
+        restarted.turned = true;
+        assert_eq!(n.tick(&[restarted], t0 + 101 * SEC, 101_000).len(), 1);
+    }
+
+    /// A resume whose new process got the same run id (none could be made for it, review of t-4524): the cleared first prompt starts
+    /// the first turn over all the same.
+    #[test]
+    fn a_resume_with_the_same_run_id_waits_for_its_own_first_turn() {
+        let n = on();
+        let t0 = Instant::now();
+        let mut agent = seen(AgentState::Idle, unread(1, 4, 0));
+        agent.run = None;
+        n.tick(std::slice::from_ref(&agent), t0, 0);
+        let got = n.tick(std::slice::from_ref(&agent), t0 + 30 * SEC, 30_000);
+        assert_eq!(got.len(), 1);
+        n.finished(&got[0], Outcome::Sent, t0 + 31 * SEC);
+        // Resumed: same (absent) run id, its first prompt not entered yet; a newer message waits.
+        agent.turned = false;
+        agent.unread = unread(2, 9, 0);
+        n.tick(std::slice::from_ref(&agent), t0 + 40 * SEC, 40_000);
+        assert!(n
+            .tick(std::slice::from_ref(&agent), t0 + 200 * SEC, 200_000)
+            .is_empty());
+        agent.turned = true;
+        assert_eq!(
+            n.tick(std::slice::from_ref(&agent), t0 + 201 * SEC, 201_000)
+                .len(),
+            1
+        );
+    }
+
     #[test]
     fn the_policy_value_is_on_off_or_kinds_and_a_typo_is_none() {
         assert_eq!(TellIdle::parse("true"), Some(TellIdle::All));
@@ -674,7 +793,7 @@ mod tests {
     /// `inbox_wait`, starts, or before the grace; one in flight at most.
     #[test]
     fn one_notice_after_the_grace_and_only_between_turns() {
-        let n = Notices::default();
+        let n = on();
         let t0 = Instant::now();
         let u = unread(2, 8, 0);
         // Inside the grace: nothing.
@@ -739,7 +858,7 @@ mod tests {
     /// everything starts over; a skipped try is tried again a minute later; another run of the same agent starts over.
     #[test]
     fn new_messages_bring_one_more_notice_and_a_skip_is_tried_again() {
-        let n = Notices::default();
+        let n = on();
         let t0 = Instant::now();
         let first = unread(1, 5, 0);
         n.tick(&[seen(AgentState::Idle, first.clone())], t0, 0);
@@ -803,7 +922,7 @@ mod tests {
 
     #[test]
     fn the_policy_and_the_route_decide_who_gets_one() {
-        let n = Notices::default();
+        let n = on();
         let t0 = Instant::now();
         let u = unread(1, 3, 0);
         n.tick(&[seen(AgentState::Idle, u.clone())], t0, 0);

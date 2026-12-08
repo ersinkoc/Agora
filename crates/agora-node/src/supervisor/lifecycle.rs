@@ -628,6 +628,7 @@ impl Supervisor {
                 entry.run_id = process_run_id(t.pid(), t.is_held());
                 entry.terminal = Some(t);
                 entry.startup = Some(now);
+                entry.entered = false;
                 entry.native_since = (native && !from_nothing).then_some(now);
                 entry.pacer = Pacer::default();
                 // ADR-0117: a new process has a new terminal: its input count starts again, and nothing of the old screen waits.
@@ -926,6 +927,7 @@ impl Supervisor {
                 // Restored without a process: a take-up from the holder (`adopt_held`) is long past its start; a resume opens it.
                 startup: None,
                 startup_prompt: false,
+                entered: true,
                 notice_typing: false,
                 prompts_typing: 0,
                 native_since: None,
@@ -1147,6 +1149,7 @@ impl Supervisor {
             entry.restarts = 0;
             // A resume is a new run: nothing approved for the last one carries over (ADR-0090 Amendment A).
             entry.rich.epoch += 1;
+            entry.rich.turned = false;
             entry.agent.process_restarted();
             entry.state_reported = false;
             let mut events = vec![SupervisorEvent::Resumed {
@@ -1228,6 +1231,7 @@ impl Supervisor {
         entry.run_id = process_run_id(terminal.pid(), terminal.is_held());
         entry.terminal = Some(terminal);
         entry.startup = Some(now);
+        entry.entered = false;
         entry.pacer = Pacer::default();
         // ADR-0117: a new process has a new terminal: its input count starts again, and nothing of the old screen waits.
         entry.inputs_seen = 0;
