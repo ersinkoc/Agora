@@ -1,0 +1,143 @@
+// Real-DOM check for the Agents list in the window shell (t-4238, UI round 3, R3-1). The 0.3.60 shots showed a project's head cut to "we…"
+// by its counts, an agent that needs you listed twice (in a Needs you group and in its project), and cards whose second line was a row of
+// cryptic facts ("m.  La…", a people icon, "±1"). The list is drawn as the shell draws it, at its narrowest (220 px), default (288 px) and a
+// wide (480 px) width, at 100 % and 125 %, dark and light, with the shots' fleet: a project open on two machines, one agent that needs you,
+// two that work, one idle. Checks:
+//   1. The project's name shows whole or at least its floor (12 characters, its own length when shorter); the counts lie inside the head,
+//      never over the name. Where all the counts fit they are shown, else the one count (what needs you, with its shape).
+//   2. The head's + and ⋯ take no room until the head is hovered, and then show.
+//   3. Each agent is listed once; the one that needs you comes first in its project.
+//   4. A card's second line shows one fact: what the agent asks or does, else its state and for how long.
+//
+//   cd apps/web && npm ci && npm run gen
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-agents-list-fit.mjs
+//   AGORA_SCREENSHOTS=docs/ux/screens PW_DIR=… node scripts/e2e-agents-list-fit.mjs   # also writes agents-list-fit-{220,288}-{dark,light}.png
+//
+// Runs the web app's own Vite dev server on a free port with a page of its own made in memory (no files are added to apps/web).
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launch } from './e2e-engine.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const web = join(root, 'apps/web');
+const requireWeb = createRequire(join(web, 'package.json'));
+const { createServer } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
+const react = (await import(pathToFileURL(requireWeb.resolve('@vitejs/plugin-react')).href)).default;
+const tailwind = (await import(pathToFileURL(requireWeb.resolve('@tailwindcss/vite')).href)).default;
+const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
+const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
+if (shots) mkdirSync(shots, { recursive: true });
+
+const virtual = `
+import { createElement as h } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Explorer } from '/src/components/Explorer.tsx';
+import { setLanguage } from '/src/i18n.ts';
+import '/src/design/app.css';
+import '/src/shell/shell.css';
+import { initTheme } from '/src/themes/store.ts';
+initTheme();
+setLanguage('en');
+const now = Date.now();
+const base = { machine: 'Laptop', machineId: 'laptop', workspace: '/w/webshop', project: 'webshop', projectId: 'id:webshop', preview: '', branch: 'main', since: now - 24000 };
+const fleet = [
+  { ...base, id: 'laptop/a3', name: 'shell · teal', kind: 'shell', accent: 'var(--agent-teal)', state: 'idle', filesChanged: 1, shared: true },
+  { ...base, id: 'build/a1', name: 'codex · slate', kind: 'codex', accent: 'var(--agent-slate)', state: 'working', machine: 'Build server', machineId: 'build', since: now - 20000 },
+  { ...base, id: 'laptop/a2', name: 'codex · amber', kind: 'codex', accent: 'var(--agent-amber)', state: 'working', branch: 'cart', filesChanged: 1, shared: true, since: now - 20000 },
+  { ...base, id: 'laptop/a1', name: 'claude-code · mint', kind: 'claude', accent: 'var(--agent-mint)', state: 'needs-you', filesChanged: 1, shared: true },
+  // A second project with a long name, so the name's 12-character floor is what holds.
+  { ...base, id: 'laptop/b1', name: 'codex · rose', kind: 'codex', accent: 'var(--agent-rose)', state: 'working', workspace: '/w/portal', project: 'customer-portal-backend', projectId: 'id:portal', since: now - 60000 },
+  { ...base, id: 'build/b2', name: 'claude-code · sky', kind: 'claude', accent: 'var(--agent-sky)', state: 'needs-you', workspace: '/w/portal', project: 'customer-portal-backend', projectId: 'id:portal', machine: 'Build server', machineId: 'build' },
+];
+const doing = { 'laptop/a1': 'wants to run a command', 'build/a1': 'Write the release notes', 'build/b2': 'wants to edit 3 files' };
+const machines = [
+  { id: 'laptop', name: 'Laptop', os: 'linux', online: true, agentsRunning: 3, lastSeenMs: now },
+  { id: 'build', name: 'Build server', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: now },
+];
+const spread = new Map([['id:webshop', { machines: ['Laptop', 'Build server'], agents: 4, changing: 2 }], ['id:portal', { machines: ['Laptop', 'Build server'], agents: 2, changing: 0 }]]);
+const noop = () => {};
+const params = new URLSearchParams(location.search);
+const width = Number(params.get('w') ?? 288);
+createRoot(document.getElementById('root')).render(
+  h('div', { id: 'list', className: 'shell-side bg-surface-1 text-ink', style: { width: width + 'px', height: '560px', display: 'flex', flexDirection: 'column' } },
+    h(Explorer, { embedded: true, by: 'project', onBy: noop, spread, fleet, machines, open: [], current: 'laptop/a3', projects: [], project: '', onProject: noop,
+      onToggle: noop, onStart: noop, onCollapse: noop, onDismiss: noop, doingOf: (a) => doing[a.id] })));
+window.__ready = true;
+`;
+const server = await createServer({
+  root: web, configFile: false, logLevel: 'error', server: { port: 0, host: '127.0.0.1' },
+  plugins: [react(), tailwind(), {
+    name: 'agents-list-fit-page',
+    resolveId: (id) => (id === 'virtual:agents-list-fit' ? '\0virtual:agents-list-fit' : undefined),
+    load: (id) => (id === '\0virtual:agents-list-fit' ? virtual : undefined),
+    configureServer(s) {
+      s.middlewares.use('/__agents-list-fit.html', async (req, res) => {
+        const html = await s.transformIndexHtml('/__agents-list-fit.html', '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module">import "virtual:agents-list-fit";</script></body></html>');
+        res.setHeader('content-type', 'text/html'); res.end(html);
+      });
+    },
+  }],
+});
+await server.listen();
+const base = `http://127.0.0.1:${server.httpServer.address().port}/__agents-list-fit.html`;
+const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
+let failed = 0;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
+
+try {
+  for (const scheme of ['dark', 'light']) {
+    for (const [scale, width] of [[1, 220], [1, 288], [1, 480], [1.25, 220], [1.25, 288]]) {
+      const label = `${scheme} ${Math.round(scale * 100)} % ${width} px`;
+      const ctx = await browser.newContext({ viewport: { width: Math.round(1920 / scale), height: Math.round(1080 / scale) }, deviceScaleFactor: scale, colorScheme: scheme });
+      const page = await ctx.newPage();
+      await page.addInitScript((s) => { localStorage.setItem('agora.theme', s); }, scheme);
+      await page.goto(`${base}?w=${width}`);
+      await page.waitForFunction(() => window.__ready === true && document.querySelectorAll('[data-agent-row]').length > 0);
+      await page.evaluate(() => document.fonts.ready);
+      const heads = await page.$$eval('[data-project-row]', (btns) => btns.map((btn) => {
+        const r = (el) => el.getBoundingClientRect();
+        const name = btn.querySelector('[data-group-name]');
+        const counts = btn.querySelector('[data-group-counts]');
+        const wide = btn.querySelector('[data-group-counts-wide]');
+        const drawn = (c) => getComputedStyle(c).display !== 'none' && getComputedStyle(c).visibility !== 'hidden' && !c.classList.contains('sr-only');
+        const shown = [...counts.children].find(drawn);
+        return { name: name.textContent, shown: name.clientWidth, full: name.scrollWidth, floor: parseFloat(getComputedStyle(name).minWidth),
+          nameRight: r(name).right, countsLeft: r(shown).left, countsRight: r(shown).right, head: r(btn).right, wide: drawn(wide),
+          box: Math.round(btn.clientWidth - parseFloat(getComputedStyle(btn).paddingLeft) - parseFloat(getComputedStyle(btn).paddingRight)) };
+      }));
+      for (const head of heads) {
+      check(head.shown + 1 >= Math.min(head.full, head.floor - 0.5), `${label}: "${head.name}" shows ${head.shown}/${head.full} px, floor ${head.floor} px`);
+      check(head.countsLeft >= head.nameRight - 0.5 && head.countsRight <= head.head + 0.5, `${label}: the counts (${head.wide ? 'all' : 'one'}) lie beside the name, inside the head`);
+      if (width >= 288 && head.name === 'webshop') check(head.wide, `${label}: all the counts show at ${width} px (the head's box is ${head.box} px)`);
+      }
+      const actions = await page.$eval('[data-group-actions]', (el) => ({ opacity: getComputedStyle(el).opacity, position: getComputedStyle(el).position }));
+      check(actions.opacity === '0' && actions.position === 'absolute', `${label}: the head's + and ⋯ are hidden and take no room (${JSON.stringify(actions)})`);
+      await page.hover('[data-project-row]');
+      await page.waitForTimeout(250);
+      check((await page.$eval('[data-group-actions]', (el) => getComputedStyle(el).opacity)) === '1', `${label}: hovering the head shows its + and ⋯`);
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(250);
+      const rows = await page.$$eval('[data-agent-row]', (els) => els.map((row) => {
+        const facts = row.querySelector('[data-agent-facts]');
+        const seen = [...facts.children].filter((c) => !c.classList.contains('sr-only') && getComputedStyle(c).display !== 'none').map((c) => c.textContent);
+        return { id: row.dataset.agentRow, seen };
+      }));
+      const ids = rows.map((r) => r.id);
+      check(new Set(ids).size === ids.length && ids.length === 6, `${label}: each agent is listed once (${ids.join(', ')})`);
+      const firsts = await page.$$eval('[data-group]', (groups) => groups.map((g) => g.querySelector('[data-agent-row]')?.dataset.agentRow));
+      check(firsts.includes('laptop/a1') && firsts.includes('build/b2'), `${label}: the agent that needs you is first in its project (${firsts.join(', ')})`);
+      check(await page.locator('[data-needs-you]').count() === 0, `${label}: no Needs you group above the projects`);
+      for (const r of rows) check(r.seen.length === 1, `${label} ${r.id}: line two is one fact ${JSON.stringify(r.seen)}`);
+      if (shots && scale === 1 && width !== 480) await page.locator('#list').screenshot({ path: join(shots, `agents-list-fit-${width}-${scheme}.png`) });
+      await ctx.close();
+    }
+  }
+} finally {
+  await browser.close();
+  await server.close();
+}
+console.log(failed ? `${failed} failed` : 'all ok');
+process.exit(failed ? 1 : 0);

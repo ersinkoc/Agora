@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useAgentMenu } from './agentMenu';
 import { mergeHandlers } from '../layout/ContextMenu';
 import { t } from '../i18n';
@@ -30,6 +30,59 @@ import { AgentNumber } from './AgentNumber';
 import { GroupTabs, ProjectPicker } from './AgentListHead';
 
 const LARGE_FLEET = 120;
+
+// A group's head counts what needs you and what works, so a folded group still says it (with the project's spread, `×N`, when it is open
+// on several machines). t-4238: where all the counts and the name's floor (data-group-name's min-width) do not both fit in the head, the
+// counts fold into one: what needs you, with its shape, else how many agents. Their words are the tooltip and a screen reader's. The head
+// is measured when its size changes (one observer per group head, not per agent); unmeasured (no layout yet) it shows all the counts.
+function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; spread?: ProjectSpread }) {
+  const live = list.filter((a) => !a.closed);
+  const needs = live.filter((a) => a.state === 'needs-you').length;
+  const working = live.filter((a) => a.state === 'working').length;
+  const shared = sharedAcross(sp) ? sp : undefined;
+  const words = [t('ide-status-agents', { count: live.length }), needs > 0 ? t('ide-status-needs', { count: needs }) : '',
+    working > 0 ? t('shell-status-working', { count: working }) : '',
+    shared ? `${t('fleet-same-project', { count: shared.machines.length })}. ${t('fleet-same-project-on', { machines: shared.machines.map(visible).join(', ') })}` : '']
+    .filter(Boolean).join(' · ');
+  const ref = useRef<HTMLSpanElement>(null);
+  const [fold, setFold] = useState(false);
+  useLayoutEffect(() => {
+    const counts = ref.current;
+    const head = counts?.parentElement;
+    if (!counts || !head) return;
+    const measure = () => {
+      const wide = counts.querySelector<HTMLElement>('[data-group-counts-wide]');
+      const name = head.querySelector<HTMLElement>('[data-group-name]');
+      if (!wide || !name || head.clientWidth === 0) return; // not laid out
+      const style = getComputedStyle(head);
+      const gap = parseFloat(style.columnGap) || 0;
+      let room = head.clientWidth - (parseFloat(style.paddingInlineStart) || 0) - (parseFloat(style.paddingInlineEnd) || 0) - gap;
+      for (const child of head.children) {
+        if (child === counts || child === name || getComputedStyle(child).position === 'absolute') continue; // a screen reader's words take no room
+        room -= child.getBoundingClientRect().width + gap;
+      }
+      setFold(wide.scrollWidth + (parseFloat(getComputedStyle(name).minWidth) || 0) > room + 0.5);
+    };
+    measure();
+    if (typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(head);
+    return () => observer.disconnect();
+  }, [words]);
+  return <span ref={ref} className="flex flex-none items-center text-xs font-normal text-muted" title={words} data-group-counts data-folded={fold ? 'true' : undefined}>
+    <span className="sr-only">{words}</span>
+    {/* Folded, all the counts stay drawn out of sight (no room, no pointer) so the head can tell when they fit again. */}
+    <span aria-hidden className={`items-center gap-1.5 ${fold ? 'pointer-events-none invisible absolute end-0 top-0 flex w-0 overflow-hidden' : 'flex'}`} data-group-counts-wide>
+      {shared && <ProjectChip spread={shared} compact />}
+      {needs > 0 && <span className="inline-flex flex-none items-center gap-0.5"><StatusMark state="needs-you" />{needs}</span>}
+      {working > 0 && <span className="inline-flex flex-none items-center gap-0.5"><StatusMark state="working" />{working}</span>}
+      <span className="flex-none">{live.length}</span>
+    </span>
+    {fold && <span aria-hidden className="inline-flex items-center gap-0.5" data-group-counts-one>
+      {needs > 0 ? <><StatusMark state="needs-you" />{needs}</> : live.length}
+    </span>}
+  </span>;
+}
 const agentId = (agent: AgentTileModel) => agent.id;
 /** Where an agent's card is in the list: the Needs you section, or its group. */
 type CardPlace = 'waiting' | 'list';
@@ -75,8 +128,8 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   // t-571: a project's colour, the same function for the folder rows, the Project headings and an agent's header.
   const projectColour = useProjectColourOf(fleet);
   // Naming an agent (net/agentNames.ts): the card being named, kept here by id so a fleet update or a windowed row does not lose it,
-  // and by its place, since an agent that needs you is listed twice (in Needs you and in its group) and only the card whose pencil
-  // was pressed becomes the field.
+  // and by its place, since in the old frame an agent that needs you is listed twice (in Needs you and in its group) and only the card
+  // whose pencil was pressed becomes the field.
   const [naming, setNaming] = useState<{ id: string; place: CardPlace } | undefined>();
   const namingDone = useRef(false);
   useEffect(() => {
@@ -192,12 +245,12 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   // #945: a row keeps the agent's name readable, and the bolt of an agent that acts without asking whole.
   // The maintainer, 2026-12-03 (replacing "always one line" of 2026-11-27): an agent is a framed card of two lines, so it can say more.
   // Line one is who it is: the avatar (its colour and kind), the name (it keeps 40 %), "started by …"; the bolt, a finished mark and the
-  // state's shape trail it. Line two is what it is doing and where: the state in words and for how long, its worktree or branch, the
-  // machine, then the facts that may give way (plan limit, model, shared folder, the changed files as a neutral ±N). Each line stays one
-  // line and is cut at its end; the card's title has every fact in words. The card in front is an accent tint and ring, never a bar on its edge.
+  // state's shape trail it. Line two is one plain fact (t-4238, UI round 3): what it asks you or is doing, else its state in words and for
+  // how long; a plan-limit warning may follow it. Its branch, machine, model, shared folder and changed files are in the card's title, which
+  // has every fact in words. Each line stays one line and is cut at its end. The card in front is an accent tint and ring, never a bar on its edge.
   // Naming: the pencil beside the card (on hover or focus, always on a touch screen) or F2 on the card turns its name into a field. Enter
   // or leaving the field keeps the name, Escape keeps the old one, an empty field gives back the automatic name.
-  const agentRow = (a: AgentTileModel, depth: number, withMachine: boolean, place: CardPlace = 'list') => { const doing = doingOf?.(a); const asks = a.state === 'needs-you' && !!doing; return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
+  const agentRow = (a: AgentTileModel, depth: number, place: CardPlace = 'list') => { const doing = doingOf?.(a); return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
     <div className="group relative flex items-center">
     {isNaming(a.id, place) ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
@@ -211,7 +264,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         }}
         onBlur={(e) => endNaming(a, place, e.currentTarget.value)} />
     </div>
-    : <button type="button" data-agent-row={a.id} data-state={a.state} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${a.skipsPermissions ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}`}>
+    : <button type="button" data-agent-row={a.id} data-state={a.state} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${a.skipsPermissions ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
         <span className="flex min-w-0 items-baseline overflow-hidden" data-agent-name-cell>
@@ -223,22 +276,12 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
             <span className="ms-1.5 hidden min-w-12 truncate text-xs font-normal text-muted @min-[3.375rem]:block">{t('helper-started-by', { name: visible(a.parentName) })}</span>
           </span>}
         </span>
-        {/* Line two: what it is doing and where; the facts at its end are cut first. */}
+        {/* Line two: one plain fact. What it asks or does has the line (its state is in the avatar's dot, the state's shape and these words
+            for a screen reader); else its state and for how long. A plan-limit warning may follow. */}
         <span className="flex min-w-0 items-center gap-2 overflow-hidden text-xs font-normal text-muted" data-agent-facts>
-          {/* An agent that needs you and says what it asks: the ask takes the room; its state is in the avatar's dot, the state's shape and
-              these words for a screen reader. */}
-          <span className={asks ? 'sr-only' : 'flex-none'} data-agent-state-words>{t(`state-${a.state}`)}{a.since ? ` · ${agoShort(a.since, now)}` : ''}</span>
-          {doing && <span className="min-w-[5rem] shrink truncate text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>}
-          {/* While it asks you, the ask has the line: where it works stays in the card's title. */}
-          {!asks && (a.worktree?.branch || a.branch) && <span className="flex min-w-0 shrink-[4] items-center gap-1" data-agent-branch>
-            <Icon name="branch" className="size-3 flex-none" /><span className="truncate">{visible(a.worktree?.branch || a.branch || '')}</span>
-          </span>}
-          {!asks && withMachine && <span className="min-w-0 shrink-[4] truncate" data-agent-machine>{visible(a.machine)}</span>}
+          <span className={doing ? 'sr-only' : 'flex-none'} data-agent-state-words>{t(`state-${a.state}`)}{a.since ? ` · ${agoShort(a.since, now)}` : ''}</span>
+          {doing && <span className="min-w-0 shrink truncate text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>}
           <LimitChip agent={a} compact fit />
-          {!asks && modelWords(a) && <span className="relative min-w-0 shrink-[4] truncate" data-model-words><span aria-hidden>{modelWords(a)?.short}</span><span className="sr-only">{modelWords(a)?.full}</span></span>}
-          {(by === 'kind' || by === 'state') && a.projectId && sharedAcross(spread.get(a.projectId)) && <span className="inline-flex flex-none"><ProjectChip spread={spread.get(a.projectId) as ProjectSpread} compact /></span>}
-          {a.shared && <span role="img" className="inline-flex flex-none" title={t('workspace-shared')} aria-label={t('workspace-shared')} data-shared-mark><Icon name="shared" className="size-3.5" /></span>}
-          {(a.filesChanged ?? 0) > 0 && <span className="flex-none font-mono text-xs font-normal text-muted" data-files-changed><span aria-hidden>±{a.filesChanged}</span><span className="sr-only">{t('changes-files', { count: a.filesChanged ?? 0 })}</span></span>}
         </span>
       </span>
       <NoAskBadge agent={a} nested bare />
@@ -256,30 +299,28 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     <CloseConfirm agent={a} where="row" />
   </li>; };
 
-  // The agents that need you, first and in every grouping but by state (which already puts them first): the decision the person owes.
-  const waiting = by === 'state' ? [] : sortByUrgency(fleet.filter((a) => !a.closed && a.state === 'needs-you'
+  // The old frame's agents that need you, first and in every grouping but by state (which already puts them first): the decision the person owes.
+  // In the window shell it is not repeated (t-4238): the rail's Needs you place and the status bar say it, and each such agent is first in
+  // its group with its ask on its card; a folded group's head still counts it.
+  const waiting = by === 'state' || embedded ? [] : sortByUrgency(fleet.filter((a) => !a.closed && a.state === 'needs-you'
     && (!filter.trim() || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => x.toLowerCase().includes(filter.trim().toLowerCase())) || matchesAgentNumber(a.id, filter.trim().toLowerCase()))));
-  // A group's head counts what needs you and what works, so a folded group still says it.
-  const groupCounts = (list: readonly AgentTileModel[]) => {
-    const live = list.filter((a) => !a.closed);
-    const needs = live.filter((a) => a.state === 'needs-you').length;
-    const working = live.filter((a) => a.state === 'working').length;
-    return <span className="flex flex-none items-center gap-1.5 text-xs font-normal text-muted" data-group-counts>
-      {needs > 0 && <span className="inline-flex items-center gap-0.5"><StatusMark state="needs-you" />{needs}</span>}
-      {working > 0 && <span className="inline-flex items-center gap-0.5"><StatusMark state="working" />{working}</span>}
-      <span>{live.length}</span>
-    </span>;
-  };
+  const groupCounts = (list: readonly AgentTileModel[], sp?: ProjectSpread) => <GroupCounts list={list} spread={sp} />;
+  // A group's name keeps 12 characters (its own length when shorter) before its counts fold (t-4238).
+  const groupName = (title: string) => <span className="min-w-0 flex-1 truncate" style={{ minWidth: `${Math.min(12, [...title].length)}ch` }} data-group-name>{title}</span>;
+  // A group head's + and ⋯ take no room while hidden: they lie over the head's end on hover or focus, as an agent card's do; on a touch
+  // screen, where they always show, they have room of their own.
+  const groupActions = 'absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100';
 
   const projectSection = (row: SidebarProject) => {
     const key = `~project:${row.key}`;
     const sp = spread.get(row.key);
     const colour = projectColour(row.key);
     const title = visible(row.name) || t('fleet-no-project');
-    const live = row.agents.filter((a) => !a.closed);
+    // The most urgent first: in the window shell no Needs you group above repeats them (t-4238).
+    const live = sortByUrgency(row.agents.filter((a) => !a.closed));
     const stopped = row.agents.filter((a) => a.closed);
     return <section key={key} data-group={row.key} data-project-kept={row.kept ? 'true' : undefined} className="mb-0.5">
-      <div className="group flex items-center">
+      <div className="group relative flex items-center">
         <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!folded.has(key)} onClick={() => fold(key)} data-project-row={row.key}
           // The context-menu key or Shift+F10 opens the row's ⋯ (docs/ux/sidebar-projects.md).
           onKeyDown={(e) => {
@@ -291,21 +332,21 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
           }}>
           <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${folded.has(key) ? 'rtl:rotate-180' : 'rotate-90'}`} />
           <ProjectFolder colour={colour} />
-          <span className="min-w-0 flex-1 truncate">{title}</span>
-          {sharedAcross(sp) && <ProjectChip spread={sp} compact />}
-          {groupCounts(row.agents)}
+          {groupName(title)}
+          {groupCounts(row.agents, sp)}
         </button>
-        {starter && !watching && <ProjectPlus row={row} starter={starter} machines={machinesNow}
-          className="ide-iconbtn size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 disabled:group-hover:opacity-40 [@media(hover:none)]:opacity-100" />}
-        <ProjectMenu row={row} colour={colour} onRemove={() => askRemove(row)}
-          start={starter && !watching ? () => startMenuItems(row, starter, machinesNow) : undefined}
-          className="ide-iconbtn size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100" />
+        <span className={groupActions} data-group-actions>
+          {starter && !watching && <ProjectPlus row={row} starter={starter} machines={machinesNow} className="ide-iconbtn size-6 disabled:opacity-40" />}
+          <ProjectMenu row={row} colour={colour} onRemove={() => askRemove(row)}
+            start={starter && !watching ? () => startMenuItems(row, starter, machinesNow) : undefined}
+            className="ide-iconbtn size-6" />
+        </span>
       </div>
       {!folded.has(key) && <div className="ms-3 border-s border-line ps-1">
         {sp && <div className="px-2 pb-0.5"><ProjectHint spread={sp} /></div>}
         {starter && !watching && <ProjectStartNotes row={row} starter={starter} machines={machinesNow} />}
         {live.length === 0 && stopped.length === 0 && !starter?.pending.has(row.key) && <p className="m-0 px-2 py-1 text-xs text-muted" data-project-empty>{t('sidebar-no-agents')}</p>}
-        <ExplorerRows {...rowWindow} items={live} idOf={agentId} renderRow={a => agentRow(a, 0, true)} />
+        <ExplorerRows {...rowWindow} items={live} idOf={agentId} renderRow={a => agentRow(a, 0)} />
         {stopped.length > 0 && <div role="group" aria-label={t('interrupted-section')}>
           <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
           <ExplorerRows {...rowWindow} items={stopped} idOf={agentId} renderRow={stoppedRow} />
@@ -351,7 +392,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
       </p>}
       {waiting.length > 0 && <section data-needs-you className="mb-1.5 rounded-s border border-line bg-surface-1 p-1" aria-label={t('state-needs-you')}>
         <div className="flex items-center gap-1.5 px-1.5 pb-0.5 pt-0.5 text-xs font-medium"><StatusMark state="needs-you" /><span className="flex-1">{t('state-needs-you')}</span><span className="text-muted">{waiting.length}</span></div>
-        <ExplorerRows {...rowWindow} items={waiting} idOf={agentId} renderRow={a => agentRow(a, 0, true, 'waiting')} />
+        <ExplorerRows {...rowWindow} items={waiting} idOf={agentId} renderRow={a => agentRow(a, 0, 'waiting')} />
       </section>}
       {rows && rows.pinned.length > 0 && heading(t('sidebar-pinned'), 'pinned')}
       {rows?.pinned.map(projectSection)}
@@ -359,7 +400,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
       {rows?.recent.map(projectSection)}
       {rows && rows.other.length > 0 && <section data-sidebar-other className="mb-0.5" aria-label={t('sidebar-other-agents')}>
         {heading(t('sidebar-other-agents'), 'other')}
-        <ExplorerRows {...rowWindow} items={rows.other.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0, true)} />
+        <ExplorerRows {...rowWindow} items={rows.other.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
         <ExplorerRows {...rowWindow} items={rows.other.filter((a) => a.closed)} idOf={agentId} renderRow={stoppedRow} />
       </section>}
       {by !== 'machine' && flat.map((g) => {
@@ -368,20 +409,18 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         const title = groupTitle(g, by);
         const colour = by === 'project' ? projectColour(g.key) : undefined;
         return <section key={key} data-group={g.key} className="mb-0.5">
-          <div className="group flex items-center">
+          <div className="group relative flex items-center">
             <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!folded.has(key)} onClick={() => fold(key)}>
               <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${folded.has(key) ? 'rtl:rotate-180' : 'rotate-90'}`} />
               {by === 'project' && <ProjectFolder colour={colour} />}
-              <span className="min-w-0 flex-1 truncate">{title}</span>
-              {sharedAcross(sp) && <ProjectChip spread={sp} compact />}
-              {groupCounts(g.agents)}
+              {groupName(title)}
+              {groupCounts(g.agents, sp)}
             </button>
-            {colour && <ProjectColourMenu projectId={g.key} name={title} colour={colour}
-              className="ide-iconbtn size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100" />}
+            {colour && <span className={groupActions} data-group-actions><ProjectColourMenu projectId={g.key} name={title} colour={colour} className="ide-iconbtn size-6" /></span>}
           </div>
           {!folded.has(key) && <div className="ms-3 border-s border-line ps-1">
             {sp && <div className="px-2 pb-0.5"><ProjectHint spread={sp} /></div>}
-            <ExplorerRows {...rowWindow} items={g.agents.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0, true)} />
+            <ExplorerRows {...rowWindow} items={g.agents.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
             {g.agents.some((a) => a.closed) && <div role="group" aria-label={t('interrupted-section')}>
               <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
               <ExplorerRows {...rowWindow} items={g.agents.filter((a) => a.closed)} idOf={agentId} renderRow={stoppedRow} />
@@ -398,21 +437,21 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         // ADR-0070: an offline machine says when it was last heard from: "offline · 2 hr" on the row, the full words in its tooltip.
         const seen = m && !m.online ? t('machine-last-seen', { when: ago(m.lastSeenMs, now) }) : undefined;
         return <section key={machine} data-machine-id={machine} data-online={m?.online ? 'true' : 'false'} className="mb-0.5">
-          <div className="group flex items-center">
+          <div className="group relative flex items-center">
             <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!closed} aria-label={t('ide-toggle-machine', { name: visible(name) })} title={seen ? `${t('machine-offline')} · ${seen}` : undefined} onClick={() => fold(machine)}>
               <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${closed ? 'rtl:rotate-180' : 'rotate-90'}`} />
               <span aria-hidden className={`size-2 flex-none rounded-full ${m?.online ? 'bg-finished' : 'bg-unknown'}`} />
               <span className="sr-only">{t(m?.online ? 'machine-online' : 'machine-offline')}</span>
-              <span className="min-w-0 flex-1 truncate">{visible(name)}{m && sharesName(m, machines) && <code className="ms-1.5 text-xs font-normal text-muted">{visible(m.id)}</code>}</span>
+              <span className="min-w-0 flex-1 truncate" style={{ minWidth: `${Math.min(12, [...visible(name)].length)}ch` }} data-group-name>{visible(name)}{m && sharesName(m, machines) && <code className="ms-1.5 text-xs font-normal text-muted">{visible(m.id)}</code>}</span>
               {m && !m.online && <span className="min-w-0 max-w-[45%] flex-none truncate text-xs font-normal text-muted" data-last-seen>{t('explorer-offline-for', { when: agoShort(m.lastSeenMs, now) })}</span>}
               {(m?.online !== false || count > 0) && groupCounts([...folders.values()].flat())}
             </button>
-            {onStart && m?.online && <button type="button" className="ide-iconbtn size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100" onClick={() => onStart(machine)} aria-label={t('ide-add-here', { machine: visible(name) })} title={t('ide-add-here', { machine: visible(name) })}><Icon name="plus" className="size-3.5" /></button>}
+            {onStart && m?.online && <span className={groupActions} data-group-actions><button type="button" className="ide-iconbtn size-6" onClick={() => onStart(machine)} aria-label={t('ide-add-here', { machine: visible(name) })} title={t('ide-add-here', { machine: visible(name) })}><Icon name="plus" className="size-3.5" /></button></span>}
           </div>
           {!closed && [...folders.entries()].map(([folder, list]) => <div key={folder} className="ms-3 border-s border-line ps-1">
             <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-xs text-muted"><ProjectFolder colour={projectColour(list[0]?.projectId)} /><span className="truncate">{visible(list[0]?.project || folder)}</span>{(() => { const sp = list[0]?.projectId ? spread.get(list[0].projectId) : undefined; return sharedAcross(sp) ? <ProjectChip spread={sp} compact /> : null; })()}</div>
             <ExplorerRows {...rowWindow} items={helperTree(list)} idOf={row => row.agent.id}
-              renderRow={({ agent: a, depth }) => agentRow(a, depth, false)} />
+              renderRow={({ agent: a, depth }) => agentRow(a, depth)} />
           </div>)}
           {!closed && stopped.length > 0 && <div className="ms-3 border-s border-line ps-1" role="group" aria-label={t('interrupted-section')}>
             <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>

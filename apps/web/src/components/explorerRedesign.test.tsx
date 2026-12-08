@@ -52,7 +52,7 @@ describe('an Agents-list row', () => {
   const render = () => act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()} fleet={fleet} machines={machines} open={['laptop/a1']} current="laptop/a1"
     projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} />));
 
-  it('leads with the avatar and trails a neutral ±N, the bare red bolt and the state', () => {
+  it('leads with the avatar and trails the bare red bolt and the state; the changed files are words in its tooltip (t-4238)', () => {
     render();
     const row = host.querySelector<HTMLElement>('[data-agent-row="laptop/a1"]') as HTMLElement;
     const avatar = row.firstElementChild as HTMLElement;
@@ -60,10 +60,10 @@ describe('an Agents-list row', () => {
     expect(avatar.querySelector('.kit-avatar__icon')).not.toBeNull(); // claude's mark
     expect(avatar.style.getPropertyValue('--avatar')).toBe('var(--agent-amber)');
     expect(avatar.querySelector('.kit-avatar__dot')).not.toBeNull(); // needs you
-    const delta = row.querySelector('[data-files-changed]') as HTMLElement;
-    expect(delta.textContent).toBe('±66 files changed'); // the visible ±6, and its words for a screen reader
-    expect(delta.className).toContain('text-muted');
-    expect(row.innerHTML).not.toContain('text-needs-you'); // a change count is never amber
+    // t-4238: the cryptic ±6 left line two; the card's tooltip says it in words.
+    expect(row.querySelector('[data-files-changed]')).toBeNull();
+    expect(row.title).toContain('6 files changed');
+    expect(row.innerHTML).not.toContain('text-needs-you'); // nothing on the card is amber text
     expect(row.lastElementChild?.classList.contains('kit-mark')).toBe(true); // the state's shape is last
     expect(row.getAttribute('aria-current')).toBe('true');
     expect(row.getAttribute('aria-pressed')).toBe('true');

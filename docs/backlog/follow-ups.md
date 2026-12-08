@@ -38,6 +38,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `AGORA_E2E_FRAME=old node scripts/e2e-explorer-no-bars.mjs`: a 223 px pane bar shows 38 px of "codex · teal", under its 48 px floor.
   It already fails on the v0.3.59 tag (437c97f7e), so it is not new; under the window shell the same check passes. Give the old frame's
   pane bar the name's room first (its chips give way), or retire the check's old-frame run when the old frame goes.
+- **The Agents list's documented screens predate t-4238** (agent-113, 2026-12-08). `docs/ux/screens/agents-list-*.png`
+  (`scripts/screenshots-agents-list.mjs`, a real hub and node with the fake adapter) still show the Needs you section above the shell's
+  projects and the old line two (branch, machine, `±N`). Retake them with a build that has t-4238; `agents-list-fit-*.png` show the new list.
 - **A report about an agent before its start is still dropped where it is read** (agent-28, agent-191, 2026-12-08). The node records
   an adapter agent's first reports (modes and models, session, state) from its tick, which may come before the start records
   `AgentStarted`; the hub's projection (`AgentSessionOptions` and the rest need a known agent) and the window's `net/view.ts` drop them.
