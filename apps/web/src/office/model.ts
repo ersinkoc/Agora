@@ -175,15 +175,18 @@ export function officeActivity(buildings: readonly OfficeBuilding[], messages: r
 
 export const taskColumns = ['open', 'claimed', 'review', 'done'] as const;
 
-/** How many agents need you, work, and do neither (idle, finished, unknown), for a label that says it at a glance. */
-export interface StateCounts { needsYou: number; working: number; resting: number; total: number }
+/** How many agents need you, work, are idle and finished, for a label that says it at a glance. Round 6 close audit gap 4: idle
+ *  means what the Campus counts, an agent on a break (`onBreak`: idle with no task in progress), so an agent idle with a task
+ *  (stalled) and an unknown one are only in `total`. A tag is drawn for an online machine only, hence `onBreak(…, true)`. */
+export interface StateCounts { needsYou: number; working: number; idle: number; finished: number; total: number }
 
 export function stateCounts(agents: readonly OfficeAgent[]): StateCounts {
-  const counts = { needsYou: 0, working: 0, resting: 0, total: agents.length };
+  const counts = { needsYou: 0, working: 0, idle: 0, finished: 0, total: agents.length };
   for (const agent of agents) {
     if (agent.state === 'needs-you') counts.needsYou++;
     else if (agent.state === 'working') counts.working++;
-    else counts.resting++;
+    else if (agent.state === 'finished') counts.finished++;
+    else if (onBreak(agent, true)) counts.idle++;
   }
   return counts;
 }

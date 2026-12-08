@@ -4,6 +4,7 @@ import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
 import { agentDoing, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
+import { campusOverview } from './overview';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
   ({ id, name, online, os: 'linux', agentsRunning: 0, lastSeenMs: 1 });
@@ -139,20 +140,32 @@ describe('what a place and a desk say', () => {
     expect(rows.map((row) => [row.floor.id, row.counts.needsYou, row.claimed, row.changedMs])).toEqual([
       ['c', 1, 0, 9], ['d', 1, 0, undefined], ['a', 0, 2, 5], ['b', 0, 0, undefined],
     ]);
-    expect(rows[2]?.counts).toEqual({ needsYou: 0, working: 1, resting: 0, total: 1 });
+    expect(rows[2]?.counts).toEqual({ needsYou: 0, working: 1, idle: 0, finished: 0, total: 1 });
     expect(floorRows([])).toEqual([]);
     expect('changedMs' in floorRows(floors)[0]!).toBe(false);
   });
 
-  it('counts the agents that need you, that work, and the rest', () => {
+  it('counts the agents that need you, that work, that are idle and that finished', () => {
     const agents = (['needs-you', 'working', 'working', 'idle', 'finished', 'unknown'] as const).map(someone);
-    expect(stateCounts(agents)).toEqual({ needsYou: 1, working: 2, resting: 3, total: 6 });
-    expect(stateCounts([])).toEqual({ needsYou: 0, working: 0, resting: 0, total: 0 });
+    expect(stateCounts(agents)).toEqual({ needsYou: 1, working: 2, idle: 1, finished: 1, total: 6 });
+    expect(stateCounts([])).toEqual({ needsYou: 0, working: 0, idle: 0, finished: 0, total: 0 });
     const building = { id: 'b', name: 'b', online: true, floors: [
       { id: 'f1', name: 'f1', agents: [someone('working')], tasks: [] },
       { id: 'f2', name: 'f2', agents: [someone('needs-you'), someone('idle')], tasks: [] },
     ] };
-    expect(buildingCounts(building)).toEqual({ needsYou: 1, working: 1, resting: 1, total: 3 });
+    expect(buildingCounts(building)).toEqual({ needsYou: 1, working: 1, idle: 1, finished: 0, total: 3 });
+  });
+
+  // Round 6 close audit gap 4: "idle" on a building's or floor's tag is the Campus's idle (`onBreak`: idle with no task in progress).
+  // A finished agent is counted as finished, never as idle, and an idle agent that holds a task is stalled, not idle.
+  it('counts idle as the Campus does: finished agents and agents idle with a task are not idle', () => {
+    const laptop = { id: 'laptop', name: 'Laptop', online: true, floors: [{ id: 'f', name: 'f', tasks: [], agents: [
+      { ...someone('working'), id: 'w' }, { ...someone('finished'), id: 'f1' }, { ...someone('finished'), id: 'f2' },
+      { ...someone('idle'), id: 'held', assigned: true, held: 1 }, { ...someone('idle'), id: 'free' },
+    ] }] };
+    const counts = buildingCounts(laptop);
+    expect(counts).toEqual({ needsYou: 0, working: 1, idle: 1, finished: 2, total: 5 });
+    expect(counts.idle).toBe(campusOverview([laptop], [], [], new Map()).idle);
   });
 
   it('names the projects a machine holds, with the agents on each, and leaves workspaces out', () => {

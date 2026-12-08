@@ -73,13 +73,15 @@ function UnreadMark({ count }: { count: number }) {
 
 // `chip`: the place's "N need you" chip says that count, so the tally leaves it out (one count per agent, t-2951).
 // `words`: a campus with room for them (TALLY_WORDS_LIMIT buildings or fewer, t-3116) writes "2 working" after a mark, not a bare 2.
+// t-4502: finished agents are counted apart from idle ones (one meaning of idle, as the Campus's), by the finished mark and the count
+// only, with the words in the title, so the tag keeps its project chips whole.
 const TALLY_WORDS_LIMIT = 4;
 function Tally({ counts, chip, words }: { counts: StateCounts; chip?: boolean; words?: boolean }) {
-  const parts = [['needs-you', chip ? 0 : counts.needsYou], ['working', counts.working], ['idle', counts.resting]] as const;
+  const parts = [['needs-you', chip ? 0 : counts.needsYou], ['working', counts.working], ['idle', counts.idle], ['finished', counts.finished]] as const;
   return <span className="office-tally" data-words={words ? '' : undefined}>
     {parts.filter(([, count]) => count > 0).map(([state, count]) => (
       <span key={state} className={`state state--${state}`} title={t(`office-tally-${state}`, { count })}>
-        <Mark state={state} />{words && state !== 'needs-you'
+        <Mark state={state} />{words && state !== 'needs-you' && state !== 'finished'
           ? <><span className="office-wide-only" aria-hidden="true">{t(`office-campus-${state}`, { count })}</span><span className="office-narrow-only" aria-hidden="true">{count}</span></>
           : <span aria-hidden="true">{count}</span>}
         <span className="sr-only">{t(`office-tally-${state}`, { count })}</span>
@@ -115,7 +117,7 @@ function Legend() {
       <div><dt>GitHub</dt><dd>{t('office-legend-github-means')}</dd></div>
     </dl>
     <ul className="office-legend-states">
-      {(['needs-you', 'working', 'idle'] as const).map((state) => <li key={state} className={`state state--${state}`}><Mark state={state} />{t(`state-${state}`)}</li>)}
+      {(['needs-you', 'working', 'idle', 'finished'] as const).map((state) => <li key={state} className={`state state--${state}`}><Mark state={state} />{t(`state-${state}`)}</li>)}
       <li className="office-legend-offline"><span className="office-dot" data-online="false" aria-hidden="true" />{t('office-legend-offline')}</li>
     </ul>
   </details>;

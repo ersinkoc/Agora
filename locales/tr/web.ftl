@@ -3536,9 +3536,14 @@ office-tally-working = { $count ->
     [one] Bir ajan çalışıyor
    *[other] { $count } ajan çalışıyor
 }
+# t-4502 (round 6 close audit gap 4): idle is an agent on a break, as the Campus counts it; finished ones are counted apart.
 office-tally-idle = { $count ->
-    [one] Bir ajan çalışmıyor
-   *[other] { $count } ajan çalışmıyor
+    [one] Bir ajan boşta
+   *[other] { $count } ajan boşta
+}
+office-tally-finished = { $count ->
+    [one] Bir ajan bitirdi
+   *[other] { $count } ajan bitirdi
 }
 # t-3326 devamı: kampüsteki binanın, okunmamış mesajı olan ajan sayısı.
 office-unread-agents = { $count ->

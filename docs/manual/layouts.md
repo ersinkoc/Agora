@@ -75,7 +75,9 @@ Drag to orbit, scroll or pinch to zoom, or right-drag to pan. With the scene foc
 also pan. Use **Full screen** to explore the campus at the size of your screen. Open an agent from its desk to use its normal controls and answer requests.
 
 **Campus** shows how many buildings are online (and of how many, when one is not), working and idle agents, agents who need you, and work
-in the backlog, in progress or in review. Pick a project to see its floors across machines.
+in the backlog, in progress or in review. A building's and a floor's tag count the same way: the agents that need you, work, are idle
+and have finished. Idle means on a break, with no task in progress, everywhere in the Office; an agent idle while it holds a task is
+listed under **Stalled** in Campus instead. Pick a project to see its floors across machines.
 Select any location to visit its floor, or open the shared board from the project summary.
 The **Between buildings** list groups recent deliveries by direction. Select a row to trace
 the latest delivery through the pneumatic network. Use **Traffic** for individual messages.
