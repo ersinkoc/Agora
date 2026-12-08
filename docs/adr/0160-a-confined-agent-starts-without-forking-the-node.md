@@ -182,7 +182,11 @@ Built under card t-3343 in steps of an hour or less, each reviewed; for 0.3.58.
   Ubuntu's restriction `unshare` succeeds and the namespace's `setgroups` or `uid_map` write is refused, and only a refused `unshare`
   starts the agent without namespaces (ADR-0151), so the step reports the error and runs nothing (checked on blackview). Not verified:
   a confined start after root replaced that program and before the node restarts (the image then has no path the profile names, so
-  such starts may fail until the restart; follow-ups). The node's send now reads the step's answer before it reports a failed send, so
+  such starts may fail until the restart; follow-ups). Since t-4575 `agora doctor` says so: when the profile names this program and the
+  running node's own program file was replaced since it started (`agora_platform::program_replaced`: `/proc/<pid>/exe` leads to
+  another inode than the file at its path now, or the path is gone and the kernel marks it deleted), it asks for the node's restart
+  (`confined-namespaces-node-replaced`), and a confined start with namespaces that fails then, with no reason of its own, answers
+  `agent.node_restart_needed` instead of `internal`. The node's send now reads the step's answer before it reports a failed send, so
   a step that ended early is known by its report. Measured on blackview (the harness above with the step's kinds, the release binary
   as the step, N=1000 per kind interleaved, in an announced perf window, load about 1.3; p50 / p99 ms, a terminal start to `spawn`'s
   return): at 49 MB and 51 threads the fork path's start took 3.24 / 5.83 unconfined and 3.26 / 5.82 confined, through the step 1.57 /

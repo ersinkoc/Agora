@@ -67,7 +67,9 @@ fn disable(say: &Say) -> Result<(), agora_platform::ProfileRefusal> {
 /// `agora doctor`: the profile `enable-namespaces` wrote names a program others than root can now write
 /// (`confined-namespaces-profile-writable`: whoever can write it can put any program there and get user namespaces; detail: that
 /// program), or another program than this one (an update moved it), so confined agents lost their namespaces until the step is run
-/// again (`confined-namespaces-profile-moved`; detail: the program the profile names, `$program`: this one).
+/// again (`confined-namespaces-profile-moved`; detail: the program the profile names, `$program`: this one). t-4575: or it names this
+/// program, but the running node still runs the file an update replaced since it started, which the profile may no longer cover, so
+/// its confined starts may fail until it restarts (`confined-namespaces-node-replaced`; detail: the node's process).
 pub(crate) fn doctor() -> Vec<agora_node::doctor::Check> {
     let Some(named) = agora_platform::namespaces_profile_program(NAME) else {
         return Vec::new();
@@ -94,7 +96,28 @@ pub(crate) fn doctor() -> Vec<agora_node::doctor::Check> {
             args: vec![("program", own.display().to_string())],
         });
     }
+    out.extend(node_replaced_check(
+        same,
+        crate::frontdoor::node_process(&crate::home()),
+        agora_platform::program_replaced,
+    ));
     out
+}
+
+/// t-4575: the line for a running node whose program file was replaced since it started, when the profile names this program (a
+/// profile naming another already says to run the step again and restart the node). One cause, one line.
+fn node_replaced_check(
+    same: bool,
+    node: Option<u32>,
+    replaced: impl Fn(u32) -> bool,
+) -> Option<agora_node::doctor::Check> {
+    let pid = node.filter(|p| same && replaced(*p))?;
+    Some(agora_node::doctor::Check {
+        id: "confined-namespaces-node-replaced",
+        status: agora_node::doctor::Status::Warn,
+        detail: pid.to_string(),
+        args: Vec::new(),
+    })
 }
 
 /// Where `prepare-folder` keeps what each folder had before (t-2858): one line per folder it changed, `PATH\tBEFORE\tAFTER` (the
@@ -291,6 +314,26 @@ fn undo_folder(say: &Say, path: &Path) -> Result<ExitCode, PrepareRefusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// t-4575: the doctor asks for the node's restart only when the profile names this program, a node runs, and its program was
+    /// replaced since it started.
+    #[test]
+    fn a_node_running_a_replaced_program_is_told_to_restart_only_when_the_profile_names_this_one() {
+        let line = node_replaced_check(true, Some(42), |p| p == 42);
+        let line = line.as_ref().map(|c| (c.id, c.status, c.detail.as_str()));
+        assert_eq!(
+            line,
+            Some((
+                "confined-namespaces-node-replaced",
+                agora_node::doctor::Status::Warn,
+                "42"
+            ))
+        );
+        assert!(node_replaced_check(true, Some(42), |_| false).is_none());
+        assert!(node_replaced_check(true, None, |_| true).is_none());
+        // A profile naming another program has its own line, which already says to restart the node.
+        assert!(node_replaced_check(false, Some(42), |_| true).is_none());
+    }
 
     #[test]
     fn records_read_back_as_written_and_skip_what_is_not_one() {

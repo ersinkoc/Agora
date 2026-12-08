@@ -1028,6 +1028,12 @@ pub(crate) fn holder(home: &Path, role: Role) -> Option<LockInfo> {
     read_lock(&role.lock(home)).filter(LockInfo::alive)
 }
 
+/// The running node's process: the role itself, under a supervisor its `agora` child (the process that starts agents). `None` when
+/// no node runs.
+pub(crate) fn node_process(home: &Path) -> Option<u32> {
+    holder(home, Role::Node).map(|l| supervised_child(l.pid).unwrap_or(l.pid))
+}
+
 pub(crate) enum Claim {
     /// This process holds the lock now and must start the role.
     Mine,

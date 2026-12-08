@@ -949,6 +949,9 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("confined-namespaces-profile-writable", _) => {
             key!("doctor-confined-namespaces-profile-writable")
         }
+        ("confined-namespaces-node-replaced", _) => {
+            key!("doctor-confined-namespaces-node-replaced")
+        }
         ("store-alias", _) => key!("doctor-store-alias"),
         ("sockets-pipes-ignored", _) => key!("doctor-sockets-pipes-ignored"),
         ("sockets-abstract", _) => key!("doctor-sockets-abstract"),
