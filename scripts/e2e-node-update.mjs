@@ -16,16 +16,19 @@
 //   AGORA_NEW_BINARY=<this code built with the workspace version raised, e.g. 0.3.52> \
 //   PW_DIR=<dir with node_modules/playwright-core> [CHROME=<chromium>] node scripts/e2e-node-update.mjs
 // Needs ssh-keygen and curl. AGORA_TEST_BINARY overrides target/debug/agora (the version the nodes start on).
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { createServer as createHttpServer } from 'node:http';
 import { connect, createServer } from 'node:net';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { settleHubRecord } from './browser-harness.mjs';
 import { launch } from './e2e-engine.mjs';
+import { chooseFrame, goPlace, shellShown } from './e2e-frame.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const win = process.platform === 'win32';
@@ -61,14 +64,19 @@ const [, ma, mi, pa] = version(BASE).map(Number);
 const newV = version(NEW)[0];
 const badV = `${ma}.${mi}.${pa + 1}`;
 const baseV = `${ma}.${mi}.${pa}`;
+// A release's program is at most 200 MiB (release::MAX_PROGRAM_BYTES): a debug build passes it unless its symbols are stripped, as
+// scripts/e2e-node-update-build.sh does.
+if (statSync(NEW).size > 200 * 1024 * 1024) throw new Error(`AGORA_NEW_BINARY is over a release's 200 MiB: strip it (strip -S ${NEW})`);
 if (newV !== `${ma}.${mi}.${pa + 2}`) throw new Error(`AGORA_NEW_BINARY is ${newV}; it must be ${ma}.${mi}.${pa + 2} (the nodes run ${baseV})`);
 
 const work = mkdtempSync(join(tmpdir(), 'agu-')); // short: Unix socket paths are limited to about 100 bytes
 const children = [];
 const homes = [];
 let browser;
+let releaseHost;
 const cleanUp = async () => {
   await browser?.close().catch(() => {});
+  releaseHost?.close();
   // Each node's supervisor, node and agent keeper, and the agents: as `agora down --agents` stops them on a real machine.
   for (const h of homes) { try { execFileSync(join(h, 'bin', `agora${ext}`), ['down', '--agents'], { env: { ...process.env, AGORA_HOME: h }, stdio: 'ignore', timeout: 60000 }); } catch { /* reported below */ } }
   for (const c of children.reverse()) if (c.exitCode === null && c.signalCode === null) c.kill();
@@ -115,8 +123,20 @@ try {
   children.push(hubProc);
   await until('the hub listens', () => listening(port), 60000);
   await sleep(1000);
-  const releasesUrl = pathToFileURL(rel).href;
-  hub(['hub', 'releases', 'add', badV, '--release-url', releasesUrl, '--hub-dir', hubDir]);
+  // The releases from a local host as the real one answers (a missing file is a clean 404): `hub releases add` also fetches a
+  // release's agent list and detection-rule list (ADR-0142 Amendment B, ADR-0117 Amendment A), and only a 404 says "this release has
+  // none" (a `file://` URL's missing file is a failed fetch, so the add was refused).
+  releaseHost = createHttpServer((req, res) => {
+    const path = decodeURIComponent(new URL(req.url, 'http://h').pathname);
+    const file = resolve(rel, `.${path}`);
+    if (!file.startsWith(rel) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404).end(); return; }
+    res.writeHead(200, { 'content-length': statSync(file).size }).end(readFileSync(file));
+  });
+  await new Promise((ok) => releaseHost.listen(0, '127.0.0.1', ok));
+  const releasesUrl = `http://127.0.0.1:${releaseHost.address().port}`;
+  // Not `hub()`: a synchronous child would block this process's release host.
+  const addRelease = (v) => promisify(execFile)(NEW, ['hub', 'releases', 'add', v, '--release-url', releasesUrl, '--hub-dir', hubDir], { env: hubEnv });
+  await addRelease(badV);
   check(hub(['hub', 'releases', 'list', '--hub-dir', hubDir]).includes(badV), `the hub keeps ${badV}, checked under the test key`);
 
   // A node: its own home, program copy, project, manifests, pinned key and policy; enrolled; run by `agora supervise node`.
@@ -150,20 +170,26 @@ try {
   // The window: the owner signed in, this browser's device trusted by the node.
   const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
   browser = await launch(pw, { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] });
-  const page = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } })).newPage();
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
+  // t-3703: the shell or the old frame (AGORA_E2E_FRAME), scripts/e2e-frame.mjs.
+  await chooseFrame(context);
+  const page = await context.newPage();
   page.setDefaultTimeout(20000);
   const origin = `https://localhost:${port}`;
   await page.goto(`${origin}/`);
   await page.fill('input', hub(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1]);
   await page.click('button[type=submit]');
   await page.waitForSelector('text=Start an agent', { timeout: 20000 });
-  await page.goto(`${origin}/#/device`);
+  // This device's trust code is in its "Devices and trust" section: the old frame's page, or the shell's Settings place, which an old
+  // address opens on that section.
+  await page.goto(`${origin}/#/device/device`);
   await page.waitForSelector('.codebox');
   const trust = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
   const trustOn = (n) => n.run(['node', 'trust', trust[3], trust[4]]);
   trustOn(a);
   // ADR-0086 step 2: the owner's window asks to confirm the hub's address in a card with the dialog role; confirm it as the harness does.
   await page.goto(`${origin}/#/`);
+  if (await shellShown(page)) await goPlace(page, 'Agents');
   await settleHubRecord(page);
 
   // A fake agent on a machine, and proof it answers (it runs in the agent keeper, which outlives the node).
@@ -235,7 +261,7 @@ try {
   check(!!(await answers(agentA, a)), `${a.id}'s agent survived the put-back`);
 
   step(`(a) ${a.id}: the good release ${newV}, from the window`);
-  hub(['hub', 'releases', 'add', newV, '--release-url', releasesUrl, '--hub-dir', hubDir]);
+  await addRelease(newV);
   const done = await updateFromWindow(a, newV, `The machine runs ${newV} now.`);
   check(done.includes(`The machine runs ${newV} now.`), `the window says ${a.id} runs ${newV}`);
   check(version(join(a.home, 'bin', `agora${ext}`))[0] === newV, `${a.id}'s program is ${newV}`);

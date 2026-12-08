@@ -28,4 +28,7 @@ awk -v cur="version = \"$current\"" -v new="version = \"$newer\"" '!done && $0 =
 mv "$work/Cargo.toml" "$work/src/Cargo.toml"
 (cd "$work/src" && CARGO_TARGET_DIR="$work/target" cargo build -p agora --bin agora)
 cp "$work/target/debug/agora$ext" "$out/agora-$newer$ext"
+# A release's program is at most 200 MiB (release::MAX_PROGRAM_BYTES), which a debug build's symbols pass on Linux; the release workflow
+# publishes a release build. Its debug symbols go (`strip -S` on GNU and BSD; on Windows they are in the .pdb beside it).
+if [ -z "$ext" ]; then strip -S "$out/agora-$newer$ext"; fi
 echo "AGORA_NEW_BINARY=$out/agora-$newer$ext PW_DIR=<dir with playwright-core> node scripts/e2e-node-update.mjs"

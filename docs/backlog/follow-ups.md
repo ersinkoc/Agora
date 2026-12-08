@@ -21,25 +21,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   lists only the columns an existing action reaches (give, take back, the review's Accept and Return). Reopening a done task, or a
   person moving a Backlog or Doing task to Review or Done without an agent, needs a new `BoardEdit` arm (a schema step) and a
   **decision**: ADR-0148 keeps moves to their meaning, only an agent claims and only a person accepts. Wait for the maintainer to ask.
-- **The browser e2e scripts outside CI are not yet checked under the window shell** (t-3703 S5, agent-192, 2026-12-07). The 20 that CI
-  runs pass under both frames (`AGORA_E2E_FRAME=shell` or `old`, read by `scripts/e2e-frame.mjs`), and so does `e2e-team` (t-3205,
-  agent-193). The other 51 were not run under the shell, which they get since S5: run each, port what fails with `goPlace`, and until
-  then run it with `AGORA_E2E_FRAME=old`. agent-28 checked agent-192's half (t-4097, 2026-12-08): 21 pass under both frames (the ports
-  are in its commit); node-update still needs its second build (the workspace version raised two patches, `AGORA_NEW_BINARY`), phone
-  passes under both frames since its disk-warning link got the 44 px target, and session-options since the node says an agent's session
-  again after its start. `e2e-terminal-paste` can time out once on the first run after a build (vite's cold dependency bundle; the
-  next run passes). agent-197's first batch (t-4097, 2026-12-08): activity-line,
-  agent-rename, chat-history, chat-rich, chat-touch, dynamic-projects, fleet-rows, helper, home-no-stripes and integration pass under
-  both frames (chat-rich, dynamic-projects and integration took the fake agent from the repository's own `target/debug`, now from beside
-  `AGORA_PERF_BIN` as `browser-harness.mjs` does), explorer-no-bars passes under the shell and fails under the old frame on the item
-  below, and helper-rows passes under both since the side list keeps no scrollbar room while it does not scroll (5e24c6a8e's stable
-  gutter took 15 px from every row). Its second batch passes under both frames too: audit-approval-decisions, board-give,
-  board-identity, board-start, board-view, changes-large, changes-shared-folder, changes, desktop-drop, directories, directory-filters,
-  engine, files, language-choice and multiple-machines (changes-large and language-choice were stale under both: the pane's Full size
-  button and the review's place changed with the pane strip, t-3977). Only node-update is still to run under the shell
-  (`scripts/e2e-node-update.mjs`, with its second build). A window under 700 px draws neither frame's marker, so `goPlace`
-  there fails after 30 s instead of skipping (agora-ac, n2). `chooseFrame` starts every test's shell on Agents, so no CI run sees a new
-  person's first load (Home, nothing stored): one script should open a fresh window without it and check that Home draws.
+- **What checking the browser e2e scripts under the window shell left** (t-3703 S5, t-4097, 2026-12-08). Every script now passes under
+  both frames (`AGORA_E2E_FRAME=shell` or `old`, read by `scripts/e2e-frame.mjs`); the last, node-update, since its releases come from a
+  local HTTP host and its newer program is stripped under a release's 200 MiB (agent-28). Left: `e2e-terminal-paste` can time out once on
+  the first run after a build (vite's cold dependency bundle; the next run passes). A window under 700 px draws neither frame's marker, so
+  `goPlace` there fails after 30 s instead of skipping (agora-ac, n2). `chooseFrame` starts every test's shell on Agents, so no CI run sees
+  a new person's first load (Home, nothing stored): one script should open a fresh window without it and check that Home draws.
 - **Under the old frame, a narrow pane bar cuts the agent's name below the floor** (t-4097, agent-197, 2026-12-08).
   `AGORA_E2E_FRAME=old node scripts/e2e-explorer-no-bars.mjs`: a 223 px pane bar shows 38 px of "codex · teal", under its 48 px floor.
   It already fails on the v0.3.59 tag (437c97f7e), so it is not new; under the window shell the same check passes. Give the old frame's
