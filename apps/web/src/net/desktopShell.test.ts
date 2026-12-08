@@ -4,10 +4,11 @@
 // hub asked for by `agora desktop`, the note "asked for the hub at X" sat right above the saved hub's fingerprint, so it read as X's.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
-// Under jsdom the module's URL is not a file URL: its path is.
-const ui = join(dirname(decodeURIComponent(new URL(import.meta.url).pathname)), '../../../desktop/ui');
+// The module's URL as a string (jsdom's own URL object is not one node:url takes); on Windows its pathname would be "/D:/…".
+const ui = join(dirname(fileURLToPath(import.meta.url)), '../../../desktop/ui');
 const html = readFileSync(join(ui, 'index.html'), 'utf8');
 const script = readFileSync(join(ui, 'shell.js'), 'utf8');
 
