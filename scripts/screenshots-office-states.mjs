@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { createInterface } from 'node:readline';
 import { startStack } from './browser-harness.mjs';
+import { openOffice } from './e2e-frame.mjs';
 
 // ADR-0158: only an agent's own processes speak on its mesh socket; the fake adapter's `--relay-session` carries this script's calls
 // from inside its tree, on `<home>/r/<agent>.sock` (as scripts/e2e-team.mjs does). The tool's answer, parsed, or `{ error }`.
@@ -122,7 +123,7 @@ try {
       if (!(await later.count())) { if (i > 2) break; continue; }
       await later.first().click();
     }
-    await page.locator('[aria-label="Map and 3D Office"]').first().click();
+    await openOffice(page);
     await page.locator('.office-viewport canvas').last().waitFor();
     await page.waitForTimeout(3500);
     // Clear the hub address confirmation on builds that show it.

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// t-3974 (2), the maintainer: the window shell's top bar keeps everything the old title bar had at its right (Preview, Tools ▾, Layout,
-// Choose theme, the map, Settings, Machines, Lock), the search in the centre; below a width the right side folds into More (⋯), which
-// offers the same. A tool opens as a pane beside the focused agent, and the panes are the Agents place, so choosing one goes there.
+// t-3974 (2), the maintainer: the window shell's top bar keeps the theme picker and Tools ▾ the old title bar had at its right, the search
+// in the centre. t-4268 (the t-4232 gap audit): the map, Settings and Machines are places in the icon bar, so the top bar no longer
+// repeats them, and Preview and Layout are rows of More (⋯), which is always there; below a width Tools and the theme fold into More too.
+// A tool opens as a pane beside the focused agent, and the panes are the Agents place, so choosing one goes there.
 // The whole window (demo data, no hub) with the shell on.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -48,7 +49,7 @@ const tools = () => [...top().querySelectorAll('button')].find((b) => b.textCont
 const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role=menu] [role^=menuitem]')];
 
 describe('the shell\'s top bar (t-3974)', () => {
-  it('has the old title bar\'s right side after the centred search, and More with the same', async () => {
+  it('keeps Tools and the theme after the centred search, and Preview and Layout in More (t-4268)', async () => {
     window.location.hash = '#/';
     await act(async () => { root.render(<App />); });
     await wait(0);
@@ -57,24 +58,15 @@ describe('the shell\'s top bar (t-3974)', () => {
     const wide = top().querySelector('.shell-top__wide') as HTMLElement;
     expect(tools()?.closest('.shell-top__wide')).toBe(wide);
     expect(tools()?.getAttribute('aria-haspopup')).toBe('menu');
-    for (const label of ['layout-menu', 'theme-chooser-open', 'map-link', 'settings-link', 'machines-link']) {
-      expect(wide.querySelector(`[aria-label="${t(label)}"]`), label).not.toBeNull();
+    expect(wide.querySelector(`[aria-label="${t('theme-chooser-open')}"]`)).not.toBeNull();
+    for (const label of ['layout-menu', 'map-link', 'settings-link', 'machines-link']) {
+      expect(top().querySelector(`.shell-top__end [aria-label="${t(label)}"]`), label).toBeNull();
     }
+    expect(wide.textContent).not.toContain(t('preview-panel'));
     const more = top().querySelector(`.shell-top__more [aria-label="${t('shell-top-more')}"]`) as HTMLButtonElement;
     act(() => { more.click(); });
-    // The demo has a preview, so Preview leads, as its chip does.
-    expect(wide.textContent).toContain(t('preview-panel'));
-    expect(menuItems().map((x) => x.textContent)).toEqual(['preview-panel', 'layout-tools', 'layout-menu', 'theme-chooser-open', 'map-link', 'settings-link', 'machines-link'].map((k) => t(k)));
-  });
-
-  it('opens the theme chooser from More, on the current scheme', async () => {
-    window.location.hash = '#/';
-    await act(async () => { root.render(<App />); });
-    await wait(0);
-    act(() => { (top().querySelector(`.shell-top__more [aria-label="${t('shell-top-more')}"]`) as HTMLButtonElement).click(); });
-    act(() => { menuItems().find((x) => x.textContent === t('theme-chooser-open'))?.click(); });
-    await wait(0);
-    expect(document.querySelector('[data-theme-chooser]')?.textContent).toContain(t('theme-chooser-title'));
+    // The demo has a preview, so Preview leads; nothing folded, so More holds only what the bar never shows.
+    expect(menuItems().map((x) => x.textContent)).toEqual(['preview-panel', 'layout-menu'].map((k) => t(k)));
   });
 
   it('lists the tools as the old frame does, and one chosen from Home opens beside the agent in the Agents place', async () => {
@@ -99,24 +91,19 @@ describe('the shell\'s top bar (t-3974)', () => {
     await wait(0);
     expect(document.querySelector('[data-theme-chooser]')?.textContent).toContain(t('theme-chooser-title'));
   });
-  it('goes to the shell\'s own Office, Settings and Machines places, from the bar and from More, and marks the one open', async () => {
+  it('leaves Office, Settings and Machines to the icon bar, which goes there and marks the one open (t-4268)', async () => {
     window.location.hash = '#/';
     await act(async () => { root.render(<App />); });
     await wait(0);
-    const wide = () => top().querySelector('.shell-top__wide') as HTMLElement;
-    for (const [label, at] of [['settings-link', 'settings'], ['machines-link', 'machines'], ['map-link', 'office']] as const) {
-      act(() => { (wide().querySelector(`[aria-label="${t(label)}"]`) as HTMLElement).click(); });
+    for (const [name, at] of [['Settings', 'settings'], ['Machines', 'machines'], ['Office', 'office']] as const) {
+      const icon = () => document.querySelector('nav.shell-bar')?.querySelector<HTMLButtonElement>(`button[title="${name}"]`) as HTMLButtonElement;
+      act(() => { icon().click(); });
       await wait(0);
-      expect(place(), label).toBe(at);
-      expect(window.location.hash, label).toBe('#/');
-      expect(wide().querySelector(`[aria-label="${t(label)}"]`)?.getAttribute('aria-current'), label).toBe('page');
+      expect(place(), name).toBe(at);
+      expect(icon().getAttribute('aria-current'), name).toBe('page');
     }
-    for (const [label, at] of [['settings-link', 'settings'], ['machines-link', 'machines'], ['map-link', 'office']] as const) {
-      act(() => { (top().querySelector(`.shell-top__more [aria-label="${t('shell-top-more')}"]`) as HTMLButtonElement).click(); });
-      act(() => { menuItems().find((x) => x.textContent === t(label))?.click(); });
-      await wait(0);
-      expect(place(), `More: ${label}`).toBe(at);
-    }
+    act(() => { (top().querySelector(`.shell-top__more [aria-label="${t('shell-top-more')}"]`) as HTMLButtonElement).click(); });
+    for (const label of ['map-link', 'settings-link', 'machines-link']) expect(menuItems().map((x) => x.textContent), label).not.toContain(t(label));
   });
   it('draws the one menu\'s icons in More and Tools (t-3977), and Reset layout in the danger colour', async () => {
     window.location.hash = '#/';

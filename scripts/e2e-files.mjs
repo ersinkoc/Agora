@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
+import { openLayout } from './e2e-frame.mjs';
 
 let stack;
 let failed = false;
@@ -114,7 +115,7 @@ try {
   await page.getByRole('dialog').waitFor({ state: 'detached' });
 
   // In a pane: the agent's files next to it, from the pane's menu.
-  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await openLayout(page);
   // The presets are picture tiles (menu item radios), as in e2e-layout.
   await page.getByRole('menuitem', { name: 'Two side by side', exact: true }).or(page.getByRole('menuitemradio', { name: 'Two side by side', exact: true })).first().click();
   await page.waitForFunction(() => document.querySelectorAll('[data-pane]').length === 2);

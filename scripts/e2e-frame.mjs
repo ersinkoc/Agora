@@ -27,3 +27,18 @@ export async function goPlace(page, name) {
   const here = (await icon.getAttribute('aria-current')) === 'page';
   if (!here || (await icon.getAttribute('aria-expanded')) === 'false') await icon.click();
 }
+
+/** Opens the Layout menu: the old frame's title bar button, or under the shell the Layout row of the top bar's More (⋯) menu, a submenu
+ *  (t-4268: the top bar no longer has its own Layout button). */
+export async function openLayout(page) {
+  if (!(await shellShown(page))) { await page.getByRole('button', { name: 'Layout', exact: true }).click(); return; }
+  await page.locator('.shell-top__more').getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Layout', exact: true }).click();
+}
+
+/** Opens the 3D Office: the old frame's map button, or under the shell the Office place in the icon bar (t-4268: the top bar no longer
+ *  repeats it). */
+export async function openOffice(page) {
+  if (await shellShown(page)) await goPlace(page, 'Office');
+  else await page.getByRole('button', { name: 'Map and 3D Office' }).first().click();
+}

@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { startStack } from './browser-harness.mjs';
+import { openOffice } from './e2e-frame.mjs';
 
 const out = process.argv[2] ?? fileURLToPath(new URL('../docs/ux/screens', import.meta.url));
 mkdirSync(out, { recursive: true });
@@ -32,7 +33,7 @@ try {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto(`${origin}/#/`);
     await page.reload();
-    await page.getByRole('button', { name: 'Map and 3D Office' }).click();
+    await openOffice(page);
     await page.locator('.office-viewport canvas').last().waitFor();
     await page.waitForTimeout(3300);
     await page.screenshot({ path: join(out, `office-window-campus-${scheme}.png`) });

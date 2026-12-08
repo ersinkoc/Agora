@@ -1,8 +1,9 @@
 // The top bar's right side folds into More (⋯) by fit, not by a window width (white/agent-85's freeze finding on 0.3.60, agent-191). What
 // the end group holds changes on its own: the link chip ("Offline") and its Retry, the Windows app's three window buttons, Lock, Preview.
 // So the group is measured. It folds in two steps, each only when the one before does not fit:
-//   1. the wide part (Preview, Tools, Layout, theme, links) goes into More;
+//   1. the wide part (Tools and the theme) goes into More;
 //   2. the top bar's Retry goes too (More offers it, and the Agents list's offline card keeps its own).
+// More itself is always there (t-4268: it holds Preview and Layout), so it counts at every level.
 // A step comes back only with TOP_FIT_SLACK to spare, so the bar does not flicker at the edge. Nothing in the group may overlap.
 import { createContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
@@ -27,7 +28,7 @@ export function needAt(level: FoldLevel, items: readonly TopItem[], gap: number,
   };
   const widths = items.filter((i) => i.kind === 'other').map((i) => i.width);
   if (level === 0) widths.push(width('wide'));
-  if (level > 0) widths.push(width('more'));
+  widths.push(width('more'));
   if (level < 2) widths.push(width('drop'));
   const parts = widths.filter((w) => w > 0);
   return parts.reduce((s, w) => s + w, 0) + gap * Math.max(0, parts.length - 1);

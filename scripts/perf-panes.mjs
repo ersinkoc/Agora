@@ -12,6 +12,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
+import { openLayout } from './e2e-frame.mjs';
 
 const megabytes = Number(process.argv[2] ?? 4);
 const scale = Number(process.env.PERF_SCALE ?? 1);
@@ -69,7 +70,7 @@ try {
   if (await fleetTab.count()) await fleetTab.locator('button').click();
 
   const layout = async (item) => {
-    await page.getByRole('button', { name: 'Layout', exact: true }).click();
+    await openLayout(page);
     await page.getByRole('menuitem', { name: item, exact: true }).or(page.getByRole('menuitemradio', { name: item, exact: true })).first().click();
   };
   // Panes in reading order, each waiting at its prompt.

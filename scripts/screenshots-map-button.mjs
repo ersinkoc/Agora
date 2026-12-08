@@ -5,6 +5,7 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chooseFrame } from './e2e-frame.mjs';
 const base = process.argv[2] ?? 'http://127.0.0.1:5199/';
 const out = process.argv[3] ?? fileURLToPath(new URL('../docs/ux/screens', import.meta.url));
 const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
@@ -12,6 +13,8 @@ const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chro
 const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 for (const scheme of ['dark', 'light']) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
+  // The map button is the old frame's (the window shell's top bar leaves the Office to the icon bar, t-4268).
+  await chooseFrame(ctx, 'old');
   const page = await ctx.newPage();
   await page.goto(`${base}#/demo`);
   // The demo opens the "Needs you" card at once; Esc is Later.

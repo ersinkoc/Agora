@@ -19,7 +19,8 @@ vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
 const agent: AgentTileModel = { id: 'n1/a', name: 'claude · a', accent: 'var(--agent-teal)', kind: 'claude', machine: 'laptop', machineId: 'n1', workspace: 'w', state: 'working', preview: '', terminal: true };
 
 // jsdom lays nothing out: the end group gets a room and its items widths, so topFit.ts folds. The wide part 400, every other item 40, no
-// gap: level 0 needs 520 offline, level 1 160 (with Retry), level 2 120, and level 1 without Retry 120 (+24 to open again = 144).
+// gap: More (always there, t-4268) is 40 at every level: level 0 needs 560 offline, level 1 160 (with Retry), level 2 120, and level 1
+// without Retry 120 (+24 to open again = 144).
 let room = 0;
 const saved = { client: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth'), scroll: Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth') };
 let host: HTMLElement;
@@ -78,6 +79,28 @@ describe('More while the link is down (0.3.60 freeze)', () => {
     expect(document.activeElement).toBe(focused);
     act(() => { (focused as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     expect(rows()).toEqual([]);
+  });
+
+  // t-4268: More is always there, with Layout (and Preview when there is one); what the bar folds away joins it: Tools and the theme.
+  it('holds Layout while nothing is folded, and Tools and the theme once the bar folds them', () => {
+    room = 1000;
+    draw('live');
+    draw('live');
+    expect(fold()).toBe('0');
+    open();
+    expect(rows().map((r) => r.textContent)).toEqual([t('layout-menu')]);
+    act(() => { more().click(); });
+    // A narrower window: jsdom has no ResizeObserver and the bar measures only when its group changed (agent-113's N3), so draw anew.
+    act(() => root.unmount());
+    root = createRoot(host);
+    room = 100;
+    draw('live');
+    draw('live');
+    expect(fold()).toBe('1');
+    open();
+    expect(rows().map((r) => r.textContent)).toEqual([t('layout-menu'), t('layout-tools'), t('theme-chooser-open')]);
+    act(() => { rows().find((r) => r.textContent === t('theme-chooser-open'))?.click(); });
+    expect(document.querySelector('[data-theme-chooser]')?.textContent).toContain(t('theme-chooser-title'));
   });
 
   it('has no Retry row while the bar still shows Retry (fold level 1), nor online', () => {

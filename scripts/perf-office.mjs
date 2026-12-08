@@ -6,6 +6,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
+import { openOffice } from './e2e-frame.mjs';
 
 const agents = Number(process.argv[2] ?? 6);
 const seconds = Number(process.argv[3] ?? 10);
@@ -55,7 +56,7 @@ try {
   await page.goto(`${origin}/#/`);
   await page.reload();
   if (needsYou) await page.getByRole('button', { name: 'Later', exact: true }).click({ timeout: 15000 });
-  await page.getByRole('button', { name: 'Map and 3D Office' }).click();
+  await openOffice(page);
   await page.getByRole('button', { name: '3D Office', pressed: true }).first().waitFor({ timeout: 15000 });
   // AGORA_PERF_FLOOR=1: visit the agents' floor so the close-up figure animation is measured.
   if (process.env.AGORA_PERF_FLOOR) {

@@ -42,9 +42,8 @@
 .shell-top__search { display: flex; min-width: 0; }
 /* When the old title bar's right side does not fit beside the centred search, with whatever the bar holds then (the link chip, the
    window's buttons, Lock), it folds into More (⋯); Lock stays. Measured, not a window width (topFit.ts). */
-.shell-top__more { display: none; }
+.shell-top__more { display: flex; }
 .shell-top[data-fold] .shell-top__wide { display: none; }
-.shell-top[data-fold] .shell-top__more { display: flex; }
 /* The second step: the top bar's Retry goes into More too (the Agents list's offline card keeps its own). */
 .shell-top[data-fold='2'] .shell-top__drop { display: none; }
 

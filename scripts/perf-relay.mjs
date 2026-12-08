@@ -9,6 +9,7 @@
 // Linux only for the CPU figures (it reads /proc). Uses only a throw-away project and shells. See browser-harness.mjs for prerequisites.
 import { readFileSync, readdirSync } from 'node:fs';
 import { startStack } from './browser-harness.mjs';
+import { openLayout } from './e2e-frame.mjs';
 
 const megabytes = Number(process.argv[2] ?? 20);
 const keys = Number(process.env.PERF_KEYS ?? 500);
@@ -122,7 +123,7 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('main [role=tab]').length >= 2);
   const fleetTab = page.locator('main [role=tab]').filter({ hasText: /^\s*Fleet\s*$/ });
   if (await fleetTab.count()) await fleetTab.locator('button').click();
-  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await openLayout(page);
   await page.getByRole('menuitem', { name: 'Four (2 × 2)', exact: true }).or(page.getByRole('menuitemradio', { name: 'Four (2 × 2)', exact: true })).first().click();
   await page.waitForFunction(() => document.querySelectorAll('[data-pane] .xterm').length === 4);
   await page.waitForTimeout(1500);

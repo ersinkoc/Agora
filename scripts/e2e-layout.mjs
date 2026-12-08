@@ -11,6 +11,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
+import { openLayout } from './e2e-frame.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
@@ -45,7 +46,7 @@ try {
   check((await terminals()) === 1, 'four agents open as tabs of one pane; only the tab in front holds a terminal');
 
   const layoutMenu = async (item) => {
-    await page.getByRole('button', { name: 'Layout', exact: true }).click();
+    await openLayout(page);
     // The presets are picture tiles (menu item radios); the rest of the menu is plain items.
     await page.getByRole('menuitem', { name: item, exact: true }).or(page.getByRole('menuitemradio', { name: item, exact: true })).first().click();
   };

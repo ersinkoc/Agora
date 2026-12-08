@@ -1,0 +1,1 @@
+- The window: the top bar no longer repeats the icon bar's Office (the map), Settings and Machines; Preview and Layout are in its ⋯ menu, which is always there, so the bar keeps the search, the connection, Tools, the theme, the right sidebar's switch and Lock (t-4268).

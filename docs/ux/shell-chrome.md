@@ -15,7 +15,7 @@ Measured on agent-192's 0.3.59 smoke shots (both themes, 1440 × 900 and 390 × 
 
 | # | Gap | Where | Fix (section) |
 | --- | --- | --- | --- |
-| 1 | The top bar's right side is empty: Preview, Tools, Layout, the theme, the map, Settings and Machines of the old title bar are gone. | top bar | [Top bar](#top-bar) (t-3974 part 2) |
+| 1 | The top bar's right side is empty: Preview, Tools, Layout, the theme, the map, Settings and Machines of the old title bar are gone. | top bar | [Top bar](#top-bar) (t-3974 part 2; t-4268 leaves the map, Settings and Machines to the icon bar and puts Preview and Layout in More) |
 | 2 | There is no right sidebar: Needs you, Projects, Changes, Team chat and Usage beside the work are gone. | frame | [Right sidebar](#right-sidebar) (t-3974 part 1) |
 | 3 | Agents' second area: "Group by" is a segmented control that cuts "Machin…" and marks the choice with a bright outline unlike Home's; rows and groups are boxed cards with double borders; "All projects" is the browser's native select; filter and select take two rows. | second area | [Second area](#second-area) |
 | 4 | The status bar says only "2 machines online": nothing about who works, who waits, what is unread, or the plan. | status bar | [Status bar](#status-bar) |
@@ -34,7 +34,7 @@ Two buttons, used by the top bar, the sidebars, the status bar and the pane head
   `aria-current`).
 - A count sits on the icon's top corner as a 15 px pill: neutral (`surface-2`) for counts, `state-needs-you` for what waits on the person.
 - Every icon button has its name as a tooltip and an `aria-label`; the tooltip shows the shortcut from the key registry when the
-  command has one (theme, map, Settings, Machines, the sidebar switch and Lock included).
+  command has one (theme, the sidebar switch and Lock included).
 - Motion: menus, sheets and tooltips fade and drop 2 px in 120 ms, and not at all under `prefers-reduced-motion`.
 
 ## Top bar
@@ -44,19 +44,23 @@ Left to right, on a three-column grid so the search is centred on the window (as
 1. The mark (Home) and where you are (place › choice › item, unchanged from t-3845).
 2. The search and command field, centred, 12–28 rem wide, with its `Ctrl K` key.
 3. The connection, only while the link is not live: `Connecting…` or `Offline`, with **Retry**.
-4. **Preview** as a chip (`tint-accent`, a green dot, the address) while a preview exists; it opens the Preview pane in Agents.
-5. **Tools ▾** (the four tools beside the focused agent, then the right sidebar's five tabs with `Alt Shift 1…5`) and **Layout ▾** as
-   text buttons; a separator.
-6. Icon buttons: **Choose theme**, **Map and 3D Office** (the Office place), **Settings**, **Machines** (their places, marked when open).
-7. A separator, the **right sidebar** switch (current while it is open), **Lock**.
+4. **Tools ▾** (the four tools beside the focused agent, then the right sidebar's five tabs with `Alt Shift 1…5`) as a text button, and
+   **Choose theme** as an icon button (the maintainer, t-3974 part 2).
+5. **More ⋯**, always there: **Preview** (while a preview exists; it opens the Preview pane in Agents) and **Layout** (a submenu); Preview
+   shows its key when the person gave `panel.preview` one.
+6. A separator, the **right sidebar** switch (current while it is open), **Lock**.
 
-When the right side does not fit, items 4–6 fold into one **More ⋯** icon button whose menu has the same items in the same order (Tools and
-Layout as submenus); the connection, the sidebar switch and Lock stay. If that still does not fit, the connection's Retry goes into More too
+The map (Office), Settings and Machines are places in the icon bar, so the top bar does not repeat them (t-4268, from the t-4232 gap
+audit). When the right side does not fit, item 4 folds into More, after its own rows (Tools as a submenu, then Choose theme); the
+connection, the sidebar switch and Lock stay. If that still does not fit, the connection's Retry goes into More too
 (first in its menu, only then: never in both places; the Agents list's offline card keeps its own). While the link is down that row stays,
 also in the moment of each retry, and the fold keeps Retry's room, so the menu's rows and focus do not move with the retries. The fold is
 measured, not a window width, since what the bar holds changes: the connection chip, its Retry, the Windows app's window buttons
 (white/agent-85's 0.3.60 freeze finding: at 1571 px they lay on each other). It opens again only with 24 px to spare, so it does not
 flicker. Nothing wraps or overlaps at any width; the crumbs shorten first (`apps/web/src/shell/topFit.ts`).
+
+Shots (t-4268, demo window): [More open at 1440, dark](screens/top-bar-more-1440-dark.png), [light](screens/top-bar-more-1440-light.png);
+[the bar at 1280, dark](screens/top-bar-1280-dark.png), [light](screens/top-bar-1280-light.png).
 
 ## Icon bar
 

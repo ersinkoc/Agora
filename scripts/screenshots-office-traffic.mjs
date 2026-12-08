@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { startStack } from './browser-harness.mjs';
+import { openOffice } from './e2e-frame.mjs';
 
 const out = process.argv[2] ?? fileURLToPath(new URL('../docs/ux/screens', import.meta.url));
 const prefix = process.argv[3] ?? 'office-traffic';
@@ -59,7 +60,7 @@ try {
       if (!(await later.count())) { if (i > 2) break; continue; }
       await later.first().click();
     }
-    await page.locator('[aria-label="Map and 3D Office"]').first().click();
+    await openOffice(page);
     await page.locator('.office-viewport canvas').last().waitFor();
     await page.waitForTimeout(3000);
     const addressLater = page.getByRole('button', { name: 'Not now', exact: true });
