@@ -207,10 +207,12 @@ fn check_screens(kind: &str, manifest: &Manifest) {
             || name == "ready_shell"
             || name == "ready_shell_manual"
             || name == "ready_manual"
+            || name == "ready_manual_statusline"
+            || name == "ready_manual_statusline_linux"
             || name.starts_with("ready_framed@"))
             && !in_shell_only;
         let typed_text = match name.split('@').next() {
-            Some("typed") => Some("write the tests"),
+            Some("typed" | "typed_manual_statusline") => Some("write the tests"),
             Some("typed_manual") => Some(MANUAL_TEXT),
             Some("typed_framed" | "typed_unframed" | "typed_shell" | "wrapped_framed") => {
                 Some(MESH_NOTICE)
@@ -360,8 +362,10 @@ fn claude_shell_footer_without_a_mode_requires_the_same_ready_and_typed_shapes()
 
 /// agent-188's follow-up: Claude Code in manual mode with no shell. An empty box says `? for shortcuts` under it, typed text only
 /// `⏸ manual mode on` (`ready_manual.screen` and `typed_manual.screen` are the real 2.1.319 frames); later versions put the effort
-/// hint on the footer line instead of above the box. Nothing else counts: no bare mode line under an empty box, no shortcuts hint
-/// under typed text, and never with a dialog's `Esc to cancel` on screen.
+/// hint on the footer line instead of above the box. t-5271: with a status line set (as the node sets one), 2.1.340 drops `? for
+/// shortcuts`, so an empty box says the bare mode line too (`ready_manual_statusline.screen`, `typed_manual_statusline.screen`); the box
+/// itself tells the two apart. Nothing else counts: no shortcuts hint under typed text, and never with a dialog's `Esc to cancel` on
+/// screen.
 /// t-3275: real Claude Code 2.1.337 frames of a first message taller than the box. On 24 rows the box scrolls to its last rows (`↑ N
 /// more` in its top rule, the `❯` row gone); on 40 rows a box of eleven rows is whole but taller than the twelve rows the per-frame
 /// rules read. The startup check reads the screen's whole height: an ordinary box there holds the text as before; a scrolled one only
@@ -482,7 +486,22 @@ fn claude_manual_mode_without_a_shell_is_ready_and_confirms_typed_text() {
             false,
             true,
         ),
-        ("  ⏸ manual mode on".to_owned(), "", false, false),
+        // t-5271: with a status line set, 2.1.340 drops `? for shortcuts`, so an empty box says the mode alone (with or without
+        // `← for agents`): ready, since the box is empty (`ready_manual_statusline.screen`).
+        ("  ⏸ manual mode on".to_owned(), "", true, false),
+        (
+            "  ⏸ manual mode on · ← for agents".to_owned(),
+            "",
+            true,
+            false,
+        ),
+        (format!("  ⏸ manual mode on{effort}"), "", true, false),
+        (
+            "  ⏸ manual mode on · ← for agents".to_owned(),
+            "write the tests",
+            false,
+            true,
+        ),
         (shortcuts.to_owned(), "write the tests", false, false),
         (
             "  ⏸ manual mode on · 2 files changed".to_owned(),

@@ -2,7 +2,7 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.09.2"
+version = "2026.12.09.3"
 min_engine = 26
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{20,}\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
@@ -289,6 +289,17 @@ state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
 regex = '^─{20,}\n❯[^\S\n]*(Try "[^\n]*")?[^\S\n]*\n─{20,}\n(?:[^\n]*\n)?[^\S\n]*(?:⏵⏵ [^\n]* on · |⏸ manual mode on · )?\? for shortcuts(?: · ← for agents)?(?: {2,}◐ [^\n]* · /effort)?[^\S\n]*$'
+not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { contains = "Esc to cancel" }]
+
+# t-5271: with a status line set (the node always sets one, ADR-0091), Claude Code 2.1.340 in manual mode drops `? for shortcuts`, so an
+# empty box says `⏸ manual mode on` alone, or with `· ← for agents` (`ready_manual_statusline.screen`, a real 2.1.340 frame). The box
+# itself must be empty here, so typed text (whose footer is the same bare mode line, `typed_manual_statusline.screen`) never matches.
+[[ready]]
+id = "empty_prompt_box_manual_status_line"
+state = "idle"
+priority = 100
+region = "bottom_non_empty_lines(12)"
+regex = '^─{20,}\n❯[^\S\n]*(Try "[^\n]*")?[^\S\n]*\n─{20,}\n[^\S\n]*⏸ manual mode on(?: · ← for agents)?(?: {2,}◐ [^\n]* · /effort)?[^\S\n]*$'
 not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { contains = "Esc to cancel" }]
 
 
