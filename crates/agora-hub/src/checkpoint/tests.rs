@@ -55,6 +55,7 @@ fn below_its_bound_a_commit_never_checkpoints_and_a_stop_empties_the_log() {
     drop(checkpoint);
     assert_eq!(wal_len(&db), 0, "the last checkpoint truncates the log");
     assert_eq!(events_in(&db), 600, "the file alone holds every event");
+    drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -83,6 +84,7 @@ fn the_hubs_thread_checkpoints_on_its_own_and_a_healthy_log_has_nothing_left_to_
     assert_eq!(uncopied(), 0);
     drop(checkpoint);
     assert_eq!(events_in(&db), 300);
+    drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -121,6 +123,8 @@ fn frames_a_reader_keeps_from_being_copied_are_counted_until_it_lets_go() {
         "once the reader let go, the next pass copied them"
     );
     drop(checkpoint);
+    drop(reader);
+    drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -149,6 +153,7 @@ fn an_export_a_backup_and_a_standbys_snapshot_hold_what_is_committed_but_not_che
     assert_eq!(snapshot.last_pos, 400, "the standby's snapshot");
     assert_eq!(events_in(&snapshot.path), 400);
     drop(checkpoint);
+    drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -192,6 +197,7 @@ fn log_under_a_steady_writer(name: &str, log_frames: i64) -> u64 {
     let len = wal_len(&db);
     drop(checkpoint);
     assert_eq!(events_in(&db), 4_000);
+    drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
     len
 }
