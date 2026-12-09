@@ -520,7 +520,7 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
       </section>}
       {view === 'needs' && needs.length === 0 && pairs === 0 && <p className="muted m-0 p-4">{t('attention-empty')}</p>}
       {/* t-4361: Agents is the window's agent list (its filter, the four groupings and its short rows); Home keeps the machines. */}
-      {view === 'agents' && !empty && <div className="phone-agents"><Explorer embedded by={by} onBy={saveGroupBy} spread={spread} fleet={fleet} machines={machines} open={[]}
+      {view === 'agents' && !empty && <div className="phone-agents"><Explorer embedded stale={link !== 'live'} by={by} onBy={saveGroupBy} spread={spread} fleet={fleet} machines={machines} open={[]}
         projects={[]} project="" onProject={() => {}} onToggle={onOpen} onCollapse={() => {}} onDismiss={(ids) => dismiss(ids)} watching={watching} doingOf={doing} /></div>}
       {view === 'more' && <PhoneMore agents={fleet} machines={machines} onStart={onStart} onLock={onLock} onPreview={onPreview} />}
       {view === 'home' && groups.length === 0 && !empty && <p className="muted m-0 p-4">{t('ide-welcome-none')}</p>}

@@ -59,7 +59,9 @@ const ROUND = 'grid size-8 flex-none place-items-center rounded-full transition-
 // `approvals`: what this agent waits on, pinned above the composer (the caller draws them). `onReview`: the way into the review screen.
 // Without `send` (a viewer's window, ADR-0106: the hub would refuse a request) the composer is read-only: the conversation and the agent's
 // settings (their menus off without `choose`), and a line that says why there is nothing to type in.
-export function PromptBox({ agent, send, source, choose, approvals, onReview }: { agent: AgentTileModel; send?: PromptSend; source?: ChatSource; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; approvals?: ReactNode; onReview?: () => void }) {
+export function PromptBox({ agent, send, source, choose, approvals, onReview, stale }: { agent: AgentTileModel; send?: PromptSend; source?: ChatSource; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; approvals?: ReactNode; onReview?: () => void;
+  /** t-5483: the window's link is not live, so the agent's state is as last known: its pill says no "· N min". */
+  stale?: boolean }) {
   const actions = useContext(ChatActionsContext);
   const canClose = !!useContext(CloseAgentContext);
   const [text, setText] = useState('');
@@ -448,7 +450,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
     <div ref={pane} className="flex h-full min-h-0 flex-col bg-surface-0">
       {/* Keyed by the agent: another agent on screen gets a fresh bar, so nothing left open carries over; usage updates keep it. */}
       <div className="flex-none border-b border-line bg-surface-1 px-4 py-2" data-chat-header>
-        <SessionBar key={agent.id} part="status" agentKey={agent.id} session={agent.session ?? NO_SESSION} startedMs={agent.startedMs} disabled={agent.closed} state={agent.closed ? undefined : agent.state} tokens={agent.tokens} />
+        <SessionBar key={agent.id} part="status" agentKey={agent.id} session={agent.session ?? NO_SESSION} startedMs={stale ? undefined : agent.startedMs} disabled={agent.closed} state={agent.closed ? undefined : agent.state} tokens={agent.tokens} />
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         {linkHint.hint}

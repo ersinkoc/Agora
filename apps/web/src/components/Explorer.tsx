@@ -92,7 +92,9 @@ const agentId = (agent: AgentTileModel) => agent.id;
 type CardPlace = 'waiting' | 'list';
 
 // The left panel: machine → folder → agent, like a file explorer. Opening an agent puts it in a tab.
-export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, current, projects, project, onProject, onToggle, onStart, onCollapse, onDismiss, everyone, forgetError, onResume, resuming, resumeError, watching, embedded }: {
+export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, current, projects, project, onProject, onToggle, onStart, onCollapse, onDismiss, everyone, forgetError, onResume, resuming, resumeError, watching, embedded, stale }: {
+  /** t-5483: the window's link is not live, so an agent's state is as last known: its row says the state alone, with no age. */
+  stale?: boolean;
   // How the list is grouped (one choice with the fleet console) and where each project is open (net/fleet.ts `projectSpread`).
   by: GroupBy;
   onBy: (by: GroupBy) => void;
@@ -283,7 +285,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         {/* Line two: one plain fact. What it asks or does has the line (its state is in the avatar's dot, the state's shape and these words
             for a screen reader); else its state and for how long. A plan-limit warning may follow. */}
         <span className="flex min-w-0 items-center gap-2 overflow-hidden text-xs font-normal text-muted" data-agent-facts>
-          <span className={doing ? 'sr-only' : 'flex-none'} data-agent-state-words>{t(`state-${a.state}`)}{a.since ? ` · ${agoShort(a.since, now)}` : ''}</span>
+          <span className={doing ? 'sr-only' : 'flex-none'} data-agent-state-words>{t(`state-${a.state}`)}{a.since && !stale ? ` · ${agoShort(a.since, now)}` : ''}</span>
           {doing && <span className="min-w-0 shrink truncate text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>}
           <LimitChip agent={a} compact fit />
         </span>

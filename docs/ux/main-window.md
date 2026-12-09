@@ -113,6 +113,10 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   keep running on their machines and the time this view is from (when the link went down), and the list and the panes are dimmed.
   An agent's helper permissions, and those a machine keeps on the Machines page, stay as they were last read, with **Revoke** disabled
   under the same tooltip; nothing says they could not be read, since the window cannot ask. Back live they are read again (t-5476).
+  An agent's state reads as last known while the link is not live (offline or connecting, so a retry never makes it blink): the Agents
+  list says the state alone ("Idle", not "Idle · 7 sec"), a pane drops its running time and a chat's state its "· 3 min", and Home's
+  agent cards are dimmed like the list; a request card and the counts are not. An ended agent keeps when it ended. Back live, every age
+  returns at once (t-5483).
 - **Agora was updated** (t-5444): a window left open while its hub was updated asks for parts of itself (a terminal, the Office) under
   file names the hub no longer has. The part that cannot load says "Agora was updated. Reload to continue." in its own place, with
   **Reload**, and one quiet toast under the top bar says it once for the whole window (Reload and a close that keeps it closed); the

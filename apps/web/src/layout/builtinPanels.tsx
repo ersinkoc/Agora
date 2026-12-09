@@ -105,7 +105,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
             { key: 'unread', node: <UnreadChip agent={a} onOpen={showMessages ? () => showMessages(a.id) : undefined} /> },
             { key: 'account', node: <AccountChip agent={a} /> },
             { key: 'started-by', node: a.parentName ? <span className="ide-chip">{t('helper-started-by', { name: visible(a.parentName) })}</span> : null },
-            { key: 'elapsed', node: !a.closed && a.startedMs !== undefined ? <span className="ide-chip" title={t('session-elapsed-hint')}><Icon name="clock" className="size-3" />{duration(Math.max(0, now - a.startedMs))}</span> : null },
+            { key: 'elapsed', node: !a.closed && a.startedMs !== undefined && ctx.state.link === 'live' ? <span className="ide-chip" title={t('session-elapsed-hint')}><Icon name="clock" className="size-3" />{duration(Math.max(0, now - a.startedMs))}</span> : null },
             { key: 'tokens', node: a.tokens ? <span className="ide-chip">{t('agent-tokens', { count: shortCount(a.tokens) })}</span> : null },
           ]} />
         </AgentMenuArea>
@@ -128,7 +128,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
         resumeError={resumeError?.id === a.id ? resumeError.code : undefined} /> : <>
         {/* t-4420: the agent's screen is framed under the head card (app.css `.agent-screen`). */}
         <div className="pane agent-screen min-h-0 flex-1 p-1.5" data-agent-screen="">
-        {a.terminal === false ? <PromptBox key={a.id} agent={a} send={sendPrompt} source={chatOf?.(a)} choose={chooseOption} onReview={loadDiff ? () => review(a.id) : undefined} approvals={pinnedAsks(a.id)} /> : (
+        {a.terminal === false ? <PromptBox key={a.id} agent={a} stale={ctx.state.link !== 'live'} send={sendPrompt} source={chatOf?.(a)} choose={chooseOption} onReview={loadDiff ? () => review(a.id) : undefined} approvals={pinnedAsks(a.id)} /> : (
           terminal && <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
             <TerminalView source={terminal()} label={`${t('focus-terminal')} · ${visible(a.name)}`} dropMachine={machineKey(a)} agent={visible(a.name)} places={typingPlaces(a)} />
           </Suspense></PartBoundary>

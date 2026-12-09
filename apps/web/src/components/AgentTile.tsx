@@ -30,6 +30,8 @@ export interface TileContext {
   // not its ask and not its terminal's last line (often the same question).
   carded?: boolean;
   now?: number;
+  /** t-5483: the window's link is not live: a running agent's state is as last known, so no "for how long" (an ended one keeps when). */
+  stale?: boolean;
   same?: ProjectSpread; // the project is open on more than one machine (net/fleet.ts, `sharedAcross`)
   number?: AgentNumberLabel; // its number after its name (t-2346; `net/agentNumber.ts`, worked out over the tiles shown)
   // t-4358 (UI round 4): the window shell's Home draws the frame's short card: who and its state, one line of what it does, then its
@@ -125,7 +127,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
   const changed = agent.filesChanged ?? 0;
   const when = context.now === undefined ? undefined
     : agent.closed ? (agent.endedMs || agent.since ? t('fleet-tile-ended', { when: ago((agent.endedMs || agent.since) as number, context.now) }) : undefined)
-      : agent.since ? { text: span(context.now - agent.since), title: t('fleet-tile-state-for', { state: stateWord, time: span(context.now - agent.since) }) } : undefined;
+      : agent.since && !context.stale ? { text: span(context.now - agent.since), title: t('fleet-tile-state-for', { state: stateWord, time: span(context.now - agent.since) }) } : undefined;
   return (
     <button
       type="button"

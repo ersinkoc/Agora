@@ -242,13 +242,15 @@
 .shell-machines-add > .fleet-empty__step:first-child { margin-top: 0; }
 
 /* t-4151, the offline state (notes-199.md, Agents offline): one calm card over the Agents list says the agents keep running and how old
-   the view is; the list and the panes are dimmed, the bars and the card are not. */
+   the view is; the list and the panes are dimmed, the bars and the card are not. t-5483: Home's agent cards too, so their states read
+   as last known; a request card (Allow, Deny) and the counts are not dimmed. */
 .shell-offline {
   display: flex; align-items: flex-start; gap: var(--space-2); margin: 0 var(--space-3) var(--space-2); padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-2); color: var(--text); font-size: var(--text-12);
 }
 .shell[data-link='offline'] .shell-side .shell-fill,
-.shell[data-link='offline'] main[data-place='agents'] { opacity: 0.55; filter: grayscale(0.6); }
+.shell[data-link='offline'] main[data-place='agents'],
+.shell[data-link='offline'] main[data-place='home'] .tile { opacity: 0.55; filter: grayscale(0.6); }
 
 /* t-4360: Team chat's main area, as the frame: the head (what is shown and who is in it), the messages in one framed list, oldest first
    and scrolled to its end, and the composer pinned under it. "Jump to latest" floats over the list's end once the reader scrolled up. */
