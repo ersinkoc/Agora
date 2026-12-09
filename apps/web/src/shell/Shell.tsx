@@ -1,7 +1,7 @@
 // The window shell (t-3703): the top bar (search, Tools, the theme and Lock), the icon bar of places, the place's second area and its
 // main area. Everything comes in as props; the shell keeps no state of its own beyond what nav.ts remembers.
 import type { ReactNode } from 'react';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { badgeText } from '../components/rail';
 import type { Crumb, Place, PlaceProps } from './place';
@@ -48,7 +48,16 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   // The breadcrumb (t-3845): the place, what its second area chose, the item; every part but the last leads back to its level.
   const itemLabel = props.nav.item !== undefined ? place.itemLabel?.(props.state, props.nav.item) : undefined;
   const trail: readonly Crumb[] = place.trail ? place.trail(props) : itemLabel ? [{ label: itemLabel }] : [];
-  const online = props.state.machines.filter((m) => m.online).length;
+  // t-5390: while the link is down nothing here is known to be online. The status bar says so with the time the window last heard from
+  // the hub, the same in each connecting ↔ offline flip of the retries; only a window that never had the hub says it is connecting.
+  const live = props.state.link === 'live';
+  const online = live ? props.state.machines.filter((m) => m.online).length : 0;
+  const since = props.host.offlineSince;
+  const machinesWords = live
+    ? (online === props.state.machines.length ? t('machines-online', { count: online }) : t('shell-machines-online-of', { online, count: props.state.machines.length }))
+    : props.state.machines.length === 0 && props.state.link === 'connecting' ? t('shell-link-connecting')
+      : since === undefined ? t('shell-status-offline-unknown')
+        : t('shell-status-offline', { time: new Intl.DateTimeFormat(getLanguage(), { timeStyle: 'short' }).format(since) });
   // The status bar's live facts (t-3977): the agents working, those that need you (Needs you's count) and Team chat's unread.
   const working = props.state.fleet.filter((a) => a.state === 'working' && !a.closed).length;
   const needs = counts.get('needs') ?? 0;
@@ -106,7 +115,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
       <main data-place={place.id} className={`shell-main${Second ? '' : ' shell-main--wide'}`} aria-label={t(place.labelKey)}><Main key={place.id} {...props} /></main>
       {aside}
       <footer className="shell-status" data-region="status-line" aria-label={t('console-activity')}>
-        <button type="button" onClick={() => props.nav.go('machines')}><span aria-hidden className={`shell-dot ${props.state.link === 'live' && online > 0 ? 'shell-dot--on' : ''}`} />{online === props.state.machines.length ? t('machines-online', { count: online }) : t('shell-machines-online-of', { online, count: props.state.machines.length })}</button>
+        <button type="button" onClick={() => props.nav.go('machines')}><span aria-hidden className={`shell-dot ${online > 0 ? 'shell-dot--on' : ''}`} />{machinesWords}</button>
         {working > 0 && <button type="button" aria-label={t('shell-status-working-name', { count: working })} onClick={() => props.nav.go('agents')}><span aria-hidden className="shell-dot shell-dot--working" />{t('shell-status-working', { count: working })}</button>}
         {needs > 0 && <button type="button" className="shell-status__needs" aria-label={t('shell-status-needs-name', { count: needs })} onClick={() => props.nav.go('needs')}><Icon name="bell" className="size-3.5" />{t('shell-status-needs', { count: needs })}</button>}
         {unread > 0 && <button type="button" aria-label={t('shell-status-unread-name', { count: unread })} onClick={() => props.nav.go('chat')}><Icon name="chat" className="size-3.5" />{t('shell-status-unread', { count: unread })}</button>}

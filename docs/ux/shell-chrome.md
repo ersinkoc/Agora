@@ -43,7 +43,8 @@ Left to right, on a three-column grid so the search is centred on the window (as
 
 1. The mark (Home) and where you are (place › choice › item, unchanged from t-3845).
 2. The search and command field, centred, 12–28 rem wide, with its `Ctrl K` key.
-3. The connection, only while the link is not live: `Connecting…` or `Offline`, with **Retry**.
+3. The connection, only while the link is not live: `Connecting…` or `Offline`. Retry is not here: it is offered once, in the offline
+   banner (Home's, the Agents list's card), so the window never offers it twice (t-5390, UI round 9 finding 2).
 4. **Tools ▾** (the four tools beside the focused agent, then the right sidebar's five tabs with `Alt Shift 1…5`) as a text button, and
    **Choose theme** as an icon button (the maintainer, t-3974 part 2).
 5. **More ⋯**, always there: **Preview** (while a preview exists; it opens the Preview pane in Agents) and **Layout** (a submenu); Preview
@@ -52,12 +53,10 @@ Left to right, on a three-column grid so the search is centred on the window (as
 
 The map (Office), Settings and Machines are places in the icon bar, so the top bar does not repeat them (t-4268, from the t-4232 gap
 audit). When the right side does not fit, item 4 folds into More, after its own rows (Tools as a submenu, then Choose theme); the
-connection, the sidebar switch and Lock stay. If that still does not fit, the connection's Retry goes into More too
-(first in its menu, only then: never in both places; the Agents list's offline card keeps its own). While the link is down that row stays,
-also in the moment of each retry, and the fold keeps Retry's room, so the menu's rows and focus do not move with the retries. If even that
-does not fit (the Windows app at 150 % zoom and 1280 px, offline: white/agent-85's WebView2 check of t-4268), the connection becomes a
+connection, the sidebar switch and Lock stay. While the link is down More's rows stay as they are through each retry (connecting ↔
+offline), so its rows and focus do not move with the retries (the 0.3.60 freeze). If that still does not fit (the Windows app at 150 % zoom and 1280 px, offline: white/agent-85's WebView2 check of t-4268), the connection becomes a
 dot and Lock its icon, their words kept as the tooltip and the name a screen reader says, and the bar's gaps narrow. The fold is
-measured, not a window width, since what the bar holds changes: the connection chip, its Retry, the Windows app's window buttons
+measured, not a window width, since what the bar holds changes: the connection chip, the Windows app's window buttons
 (white/agent-85's 0.3.60 freeze finding: at 1571 px they lay on each other). It opens again only with 24 px to spare, so it does not
 flicker. Nothing wraps or overlaps at any width; the crumbs shorten first (`apps/web/src/shell/topFit.ts`).
 
@@ -122,7 +121,8 @@ The old right rail's five places as tabs, beside the main area, never over it (t
   while it lasts (built in t-3845 2b; the hand-on in t-4140);
 - right: the plan warning in the needs-you colour when a plan is near its limit (Usage), then the window's own notes (public reach,
   plugins, safe mode). The version is not shown: the window does not know the hub's version (built in t-3977 without it).
-- With the link down: `Reconnecting… since 12:04 · what you see is as of then`.
+- With the link down: **Offline · last seen 12:04** (when the window last heard from the hub, the same through each retry) with a
+  hollow dot, and nothing counted as online; a window that has not reached the hub yet says **Connecting…** (t-5390).
 
 ## The one menu
 

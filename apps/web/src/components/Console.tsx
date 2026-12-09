@@ -586,18 +586,12 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     }));
     const showPreview = () => { goPlace('agents'); showPanel('preview'); };
     const moreItems = (fold: FoldLevel): MenuItem[] => {
-      // The top bar's Retry, once the bar folded it away (topFit.ts level 2 and on); it is the same action. The row stays while the link is down,
-      // also in the moment of each retry (connecting), so the rows below never move under the person (the 0.3.60 freeze). It is never
-      // disabled: WebKit takes the focus off a row that turns disabled, and then Escape and the arrows stop. Retry while one is under way
-      // does nothing (live.ts).
-      const retry = fold >= 2 && link !== 'live' && !!onRetry;
       // t-4268 (the t-4232 gap audit): More is always there with Preview and Layout; Tools and the theme join it once the bar folds them.
-      // The map, Settings and Machines are places of the icon bar, so neither the bar nor More repeats them.
+      // The map, Settings and Machines are places of the icon bar, so neither the bar nor More repeats them. Retry is not here (t-5390):
+      // while the link is down it is offered once, in the offline banner of Home or of the Agents list.
       return [
-        ...(retry ? [{ label: t('link-retry'), run: onRetry }] : []),
-        // The line under Retry sits on whatever comes right after it: Preview when there is one, else Layout (agent-113's N2).
-        ...(previews ? [{ label: t('preview-panel'), icon: 'monitor' as const, command: 'panel.preview', divider: retry, run: showPreview }] : []),
-        { label: t('layout-menu'), icon: 'layout', divider: retry && !previews, items: inAgents(shellLayout.items()) },
+        ...(previews ? [{ label: t('preview-panel'), icon: 'monitor' as const, command: 'panel.preview', run: showPreview }] : []),
+        { label: t('layout-menu'), icon: 'layout', items: inAgents(shellLayout.items()) },
         ...(fold > 0 ? [
           { label: t('layout-tools'), icon: 'terminal' as const, items: inAgents(toolItems(false)) },
           { label: t('theme-chooser-open'), icon: 'palette' as const, run: () => setThemeAsked((n) => n + 1) },
@@ -636,7 +630,6 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
             {/* t-4151 (shell-chrome.md, top bar item 3): one short word, its sentence as the tooltip, so the bar never wraps. */}
             {link !== 'live' && <span role="status" className="ide-chip whitespace-nowrap" data-link-state={link} title={t(link === 'offline' ? 'link-offline' : 'link-connecting')}>
               <span aria-hidden className="shell-top__dot" /><span aria-hidden className="shell-top__label">{t(link === 'offline' ? 'shell-link-offline' : 'shell-link-connecting')}</span><span className="sr-only">{t(link === 'offline' ? 'link-offline' : 'link-connecting')}</span></span>}
-            {link === 'offline' && onRetry && <button type="button" className="ide-chip shell-top__drop whitespace-nowrap hover:border-accent hover:text-ink" onClick={onRetry}>{t('link-retry')}</button>}
             {/* t-3974 (2), the maintainer: Tools ▾ and the theme stay in the bar; below a width they fold into More. t-4268: Preview and
                 Layout are More's own rows, and the icon bar's places (the map, Settings, Machines) are not repeated here. */}
             <span className="shell-top__wide">
@@ -693,7 +686,6 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           <Icon name="search" className="size-3.5" /><span className="min-w-0 flex-1 truncate">{t('ide-command')}</span>{paletteKey && <kbd className="ide-kbd hidden sm:inline">{paletteKey}</kbd>}
         </button>
         {link !== 'live' && <span role="status" className="ide-chip">{t(link === 'offline' ? 'link-offline' : 'link-connecting')}</span>}
-        {link === 'offline' && onRetry && <button type="button" className="ide-chip whitespace-nowrap hover:border-accent hover:text-ink" onClick={onRetry}>{t('link-retry')}</button>}
         {previews && <button type="button" className="ide-chip shrink-0 whitespace-nowrap hover:border-accent hover:text-ink" onClick={() => showPanel('preview')}><Icon name="monitor" className="size-3.5" />{t('preview-panel')}</button>}
         <Menu label={t('layout-tools')} items={() => toolItems(false)} className="ide-chip shrink-0 whitespace-nowrap hover:border-accent hover:text-ink">
           <span>{t('layout-tools')}</span><Icon name="chevronDown" className="size-3.5" />

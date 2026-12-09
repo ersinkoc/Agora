@@ -4514,3 +4514,7 @@ shell-offline-card = Your agents keep running on their machines. This view is fr
 # t-4151: the shell's top bar while the link is down or coming up (the whole sentence is its tooltip, link-offline / link-connecting).
 shell-link-offline = Offline
 shell-link-connecting = Connecting…
+# t-5390: the status bar's machines while the link is down; $time is when the window last heard from the hub (hours and minutes).
+shell-status-offline = Offline · last seen { $time }
+# t-5390: the same, when the window does not know since when.
+shell-status-offline-unknown = Offline

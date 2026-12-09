@@ -77,8 +77,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   Terminal, Plugins and Advanced are drawn by the place, the others are that section's cards of This device's page (`#/device`, which
   the phone and the old frame still draw; under the shell an address of it, `#/device[/<section>]` or `#/settings`, opens this place on
   that section, and `machines` the Machines place). Notifications has no Card/Banner choice, since under the shell no card or banner opens.
-- **Top bar:** the mark (opens Home), where you are, the search and command field, the connection only when it is not live (with
-  Retry), and on the right **Tools ▾** (Terminal, Changes, Files and the other tools, beside the focused agent) and **Choose theme**
+- **Top bar:** the mark (opens Home), where you are, the search and command field, the connection only when it is not live (its
+  Retry is in the offline banner, t-5390), and on the right **Tools ▾** (Terminal, Changes, Files and the other tools, beside the focused agent) and **Choose theme**
   (the palette), as the maintainer asked (t-3974), then **More ⋯**, the right sidebar's switch and Lock. More is always there:
   **Preview** (while one exists) and **Layout** (presets, Save, Save as, Rename, Delete, Import, Export, Reset, Maximize or Restore).
   The Office, Settings and Machines are places of the icon bar, so the top bar does not repeat them (t-4268). Preview, Tools and
@@ -108,9 +108,10 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   short as Usage says it ("team-max 84 % · resets 12:08 PM", "+1" for each other plan near its limit; its tooltip names the window and
   the long form, "Resets in 1 h 20 min (12:08 PM GMT+2)", t-4479) → Usage with that plan chosen
   (t-3845); then a failed forget, public reach, plugins and safe mode.
-- **Offline** (t-4151): while the link is down the top bar says **Offline** (its sentence as the tooltip, so the bar never wraps)
-  with **Retry**, one calm card over the Agents list says the agents
-  keep running on their machines and the time this view is from (when the link went down), and the list and the panes are dimmed.
+- **Offline** (t-4151, t-5390): while the link is down the top bar says **Offline** (its sentence as the tooltip, so the bar never
+  wraps), the status bar says **Offline · last seen** and the time, and no machine's dot is green. One calm card over the Agents list
+  says the agents keep running on their machines and the time this view is from (when the link went down), with **Retry**; Home's
+  banner has its own. Retry is offered there only, never again in the top bar. The list and the panes are dimmed.
   An agent's helper permissions, and those a machine keeps on the Machines page, stay as they were last read, with **Revoke** disabled
   under the same tooltip; nothing says they could not be read, since the window cannot ask. Back live they are read again (t-5476).
   An agent's state reads as last known while the link is not live (offline or connecting, so a retry never makes it blink): the Agents

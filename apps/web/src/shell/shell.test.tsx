@@ -88,6 +88,51 @@ describe('the frame', () => {
   });
 });
 
+// t-5390 (UI round 9, finding 2): with the link down nothing says a machine is online, and Retry is offered once, in the offline banner.
+describe('while the link is down', () => {
+  const props = (place: PlaceProps['nav']['place'], over: Partial<PanelState>, offlineSince?: number, retry?: () => void): PlaceProps => ({
+    state: state(over), sources: {}, actions: (retry ? { retry } : {}) as HostActions, nav: { place, go: () => {} },
+    host: { workspace: () => null, panel: () => null, agentList: () => null, ...(offlineSince !== undefined ? { offlineSince } : {}) },
+  });
+  const footer = (html: string) => /<footer class="shell-status"[^]*?<\/footer>/.exec(html)?.[0] ?? '';
+  const since = new Date(2026, 11, 9, 14, 2).getTime();
+  const time = new Intl.DateTimeFormat('en', { timeStyle: 'short' }).format(since);
+  it('the status bar says Offline and the time the window last heard from the hub, through each retry, with a hollow dot', () => {
+    const live = footer(renderToStaticMarkup(<Shell places={PLACES} props={props('home', {})} start={null} end={null} />));
+    expect(live).toContain('shell-dot shell-dot--on');
+    for (const link of ['offline', 'connecting'] as const) {
+      const down = footer(renderToStaticMarkup(<Shell places={PLACES} props={props('home', { link }, since)} start={null} end={null} />));
+      expect(down).toContain(t('shell-status-offline', { time }));
+      expect(down).not.toContain('online');
+      expect(down).not.toContain('shell-dot--on');
+    }
+  });
+  it('a window that never had the hub says it is connecting, not offline', () => {
+    const html = footer(renderToStaticMarkup(<Shell places={PLACES} props={props('home', { link: 'connecting', machines: [] }, since)} start={null} end={null} />));
+    expect(html).toContain(t('shell-link-connecting'));
+    expect(html).not.toContain(t('shell-link-offline'));
+  });
+  it('Home\'s machine dots follow the link, and none counts as online', () => {
+    const Second = PLACES.find((p) => p.id === 'home')?.Second;
+    if (!Second) throw new Error('no Home list');
+    const online = (demoMachines as MachineModel[]).filter((m) => m.online).length;
+    expect(online).toBeGreaterThan(0);
+    const live = renderToStaticMarkup(<Second {...props('home', {})} />);
+    expect(live.match(/shell-dot shell-dot--on/g)?.length).toBe(online);
+    expect(live).toContain(`${online}/${demoMachines.length}`);
+    const down = renderToStaticMarkup(<Second {...props('home', { link: 'offline' }, since)} />);
+    expect(down).not.toContain('shell-dot--on');
+    expect(down).toContain(`0/${demoMachines.length}`);
+  });
+  it('the Agents list\'s offline card offers Retry', () => {
+    const Second = PLACES.find((p) => p.id === 'agents')?.Second;
+    if (!Second) throw new Error('no Agents list');
+    const html = renderToStaticMarkup(<Second {...props('agents', { link: 'offline' }, since, () => {})} />);
+    expect(html).toContain('data-offline-card');
+    expect(html.match(new RegExp(t('link-retry'), 'g'))?.length).toBe(1);
+  });
+});
+
 describe('the icon set', () => {
   it('draws every icon from one set (Lucide), the systems a machine runs excepted', () => {
     const own = ['windows', 'apple', 'linux', 'osLinux', 'osMac', 'osWindows'];

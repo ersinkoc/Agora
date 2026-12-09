@@ -82,7 +82,9 @@ function useProjects(state: PanelState) {
 
 function HomeSecond({ state, nav }: PlaceProps) {
   const projects = useProjects(state);
-  const online = state.machines.filter((m) => m.online).length;
+  // t-5390: a machine's dot follows the link too; while it is down, none is known to be online.
+  const live = state.link === 'live';
+  const online = live ? state.machines.filter((m) => m.online).length : 0;
   return <>
     <SideTitle labelKey="home-title" />
     <div className="shell-list">
@@ -91,7 +93,7 @@ function HomeSecond({ state, nav }: PlaceProps) {
         label={<span className="shell-two"><b>{p.name}</b><span>{t('shell-project-line', { count: p.agents, machines: [...p.machines].join(', ') })}</span></span>}
         meta={p.needs > 0 ? <span className="shell-count shell-count--needs">{p.needs}</span> : undefined} />)}
       <Group label={t('shell-machines')} count={`${online}/${state.machines.length}`} />
-      {state.machines.map((m) => <ListRow key={m.id} href={`#/machines/${encodeURIComponent(m.id)}`} leading={<span aria-hidden className={`shell-dot ${m.online ? 'shell-dot--on' : ''}`} />}
+      {state.machines.map((m) => <ListRow key={m.id} href={`#/machines/${encodeURIComponent(m.id)}`} leading={<span aria-hidden className={`shell-dot ${live && m.online ? 'shell-dot--on' : ''}`} />}
         label={<span className="shell-two"><b>{m.name}</b><span>{m.online ? t('ide-status-agents', { count: state.fleet.filter((a) => !a.closed && a.machineId === m.id).length }) : t('shell-machine-offline')}</span></span>} />)}
     </div>
   </>;
@@ -161,12 +163,14 @@ function NeedsMain(p: PlaceProps) {
 
 // Agents: one list, four groupings (the same preference Home's tiles follow); its head (filter, project, tabs) is the list's own.
 // t-4151 (notes-199.md, Agents offline): while the link is down, one calm card over the list says the agents keep running on their
-// machines and how old the view is; the list and the panes are dimmed (shell.css), the top bar keeps Offline and Retry.
-function OfflineCard({ since }: { since?: number }) {
+// machines and how old the view is; the list and the panes are dimmed (shell.css), the top bar keeps the word Offline.
+// t-5390: with Home's banner, the one place that offers Retry while the link is down (the top bar only names the state).
+function OfflineCard({ since, onRetry }: { since?: number; onRetry?: () => void }) {
   const time = since === undefined ? undefined : new Intl.DateTimeFormat(getLanguage(), { timeStyle: 'short' }).format(since);
-  return <p role="status" className="shell-offline" data-offline-card>
-    <Icon name="clock" className="size-4 flex-none text-muted" /><span>{t('shell-offline-card', { time: time ?? '—' })}</span>
-  </p>;
+  return <div role="status" className="shell-offline" data-offline-card>
+    <Icon name="clock" className="size-4 flex-none text-muted" /><span className="min-w-0 flex-1">{t('shell-offline-card', { time: time ?? '—' })}</span>
+    {onRetry && <button type="button" className="kit-btn kit-btn--sm flex-none" onClick={onRetry}>{t('link-retry')}</button>}
+  </div>;
 }
 
 function AgentsSecond({ host, actions, state }: PlaceProps) {
@@ -175,7 +179,7 @@ function AgentsSecond({ host, actions, state }: PlaceProps) {
     <SideTitle labelKey="shell-place-agents">
       {actions.start && <button type="button" className="kit-btn kit-btn--primary kit-btn--sm" title={t('action-start-agent')} onClick={() => actions.start?.()}><Icon name="plus" className="size-3.5" /><span data-label>{t('action-start-agent')}</span></button>}
     </SideTitle>
-    {state.link === 'offline' && <OfflineCard since={host.offlineSince} />}
+    {state.link === 'offline' && <OfflineCard since={host.offlineSince} {...(actions.retry ? { onRetry: actions.retry } : {})} />}
     <div className="shell-fill">{waitingForFleet(state) ? <LoadingList /> : host.agentList(by)}</div>
   </>;
 }

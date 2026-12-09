@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 // The 0.3.60 freeze, mac/agent-67's finding on bed59fab1: while the hub is down the link flips connecting ↔ offline about every 1.4 s
 // (each retry). More's "Retry now" row came and went with it, the rows below it remounted, and focus fell out of the open menu (Escape and
-// the arrows did nothing). Now the row is there only when the bar folded Retry away (fold level 2), it stays through a flip (also while
-// connecting, and never disabled: WebKit takes the focus off a row that turns disabled, which jsdom does not), and the fold itself does
-// not open again because Retry is gone for a moment.
+// the arrows did nothing). Since t-5390 neither the top bar nor More offers Retry (the offline banners do), and More's rows and its focus
+// still stay through a flip.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,8 +18,8 @@ vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
 const agent: AgentTileModel = { id: 'n1/a', name: 'claude · a', accent: 'var(--agent-teal)', kind: 'claude', machine: 'laptop', machineId: 'n1', workspace: 'w', state: 'working', preview: '', terminal: true };
 
 // jsdom lays nothing out: the end group gets a room and its items widths, so topFit.ts folds. The wide part 400, every other item 40, no
-// gap: More (always there, t-4268) is 40 at every level: level 0 needs 560 offline, level 1 160 (with Retry), level 2 120, and level 1
-// without Retry 120 (+24 to open again = 144).
+// gap: More (always there, t-4268) is 40 at every level: offline, level 0 needs 520 and levels 1 and 2 need 120 (no Retry to fold since
+// t-5390), so a room under 120 takes level 3.
 let room = 0;
 const saved = { client: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth'), scroll: Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth') };
 let host: HTMLElement;
@@ -61,21 +60,18 @@ describe('More while the link is down (0.3.60 freeze)', () => {
     room = 150;
     draw('offline');
     draw('offline');
-    expect(fold()).toBe('2');
+    expect(fold()).toBe('1');
     open();
     const before = rows();
-    expect(before[0]?.textContent).toBe(t('link-retry'));
-    expect(before[0]?.disabled).toBe(false);
+    expect(before.map((r) => r.textContent)).toEqual([t('layout-menu'), t('layout-tools'), t('theme-chooser-open')]);
     const focused = document.activeElement;
     expect(before).toContain(focused);
     draw('connecting');
-    expect(fold()).toBe('2');
+    expect(fold()).toBe('1');
     expect(rows()).toEqual(before);
-    expect(rows()[0]?.disabled).toBe(false);
     expect(document.activeElement).toBe(focused);
     draw('offline');
     expect(rows()).toEqual(before);
-    expect(rows()[0]?.disabled).toBe(false);
     expect(document.activeElement).toBe(focused);
     act(() => { (focused as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     expect(rows()).toEqual([]);
@@ -103,23 +99,28 @@ describe('More while the link is down (0.3.60 freeze)', () => {
     expect(document.querySelector('[data-theme-chooser]')?.textContent).toContain(t('theme-chooser-title'));
   });
 
-  it('has no Retry row while the bar still shows Retry (fold level 1), nor online', () => {
-    room = 200;
-    draw('offline');
-    draw('offline');
-    expect(fold()).toBe('1');
-    expect(host.querySelector('.shell-top__drop')?.textContent).toBe(t('link-retry'));
-    open();
-    expect(rows().map((r) => r.textContent)).not.toContain(t('link-retry'));
-    act(() => { more().click(); });
-    draw('live');
-    open();
-    expect(rows().map((r) => r.textContent)).not.toContain(t('link-retry'));
+  // t-5390: Retry is offered once, in the offline banner; the bar keeps only the state word, at every fold.
+  it('offers no Retry in the bar or in More at any fold while the link is down', () => {
+    for (const [width, level] of [[1000, '0'], [150, '1'], [100, '3']] as const) {
+      act(() => root.unmount());
+      root = createRoot(host);
+      room = width;
+      draw('offline');
+      draw('offline');
+      expect(fold()).toBe(level);
+      const header = host.querySelector('header.shell-top') as HTMLElement;
+      expect(header.querySelector('[data-link-state=offline]')).not.toBeNull();
+      expect([...header.querySelectorAll('button')].map((b) => b.textContent)).not.toContain(t('link-retry'));
+      expect(header.querySelector('.shell-top__drop')).toBeNull();
+      open();
+      expect(rows().map((r) => r.textContent)).not.toContain(t('link-retry'));
+      act(() => { more().click(); });
+    }
   });
 
   // white/agent-85's WebView2 check at 150 % (t-4268): when step 2 does not fit either, the chip becomes a dot. Its word stays in the
-  // page (squeezed by shell.css, so topFit.ts can read its width), and More still offers Retry.
-  it('makes the chip a dot when even step 2 does not fit, and keeps Retry in More', () => {
+  // page (squeezed by shell.css, so topFit.ts can read its width).
+  it('makes the chip a dot when even step 2 does not fit', () => {
     room = 100;
     draw('offline');
     draw('offline');
@@ -128,7 +129,5 @@ describe('More while the link is down (0.3.60 freeze)', () => {
     expect(chip.querySelector('.shell-top__dot')).not.toBeNull();
     expect(chip.querySelector('.shell-top__label')?.textContent).toBe(t('shell-link-offline'));
     expect(chip.title).toBe(t('link-offline'));
-    open();
-    expect(rows()[0]?.textContent).toBe(t('link-retry'));
   });
 });

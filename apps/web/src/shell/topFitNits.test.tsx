@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // agent-113's review notes on the 0.3.60 top-bar fix (topFit.ts), after the tag:
-// N2: More's line under Retry sits right after it, also when Preview comes first among the rest.
+// N2: More's line under Retry sat right after it, also when Preview came first among the rest. Since t-5390 More has no Retry row (the
+//     offline banners offer it), so More starts with Preview and draws no line above it.
 // N3: the end group is not measured on a render that changed nothing in it (no layout read per window render).
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -54,18 +55,17 @@ const fold = () => host.querySelector<HTMLElement>('header.shell-top')?.dataset.
 const more = () => host.querySelector<HTMLButtonElement>('.shell-top__more button') as HTMLButtonElement;
 
 describe('More after the 0.3.60 top-bar fix (agent-113 N2, N3)', () => {
-  it('draws its line right under Retry, also when Preview leads the rest (N2)', () => {
+  it('starts with Preview and no line while the link is down, since Retry is not one of its rows (N2, t-5390)', () => {
     room = 150;
     draw('offline', true);
     draw('offline', true);
-    expect(fold()).toBe('2');
+    expect(fold()).toBe('1');
     act(() => { more().click(); });
     const blocks = [...document.querySelectorAll<HTMLElement>('[role=menu] > div')];
     const label = (b: HTMLElement) => b.textContent?.trim() ?? '';
-    expect(label(blocks[0] as HTMLElement)).toBe(t('link-retry'));
-    expect(label(blocks[1] as HTMLElement)).toContain(t('preview-panel'));
-    expect(blocks[1]?.className).toContain('border-t');
-    expect(blocks.find((b) => label(b).startsWith(t('layout-tools')))?.className ?? '').not.toContain('border-t');
+    expect(blocks.map(label)).not.toContain(t('link-retry'));
+    expect(label(blocks[0] as HTMLElement)).toContain(t('preview-panel'));
+    expect(blocks.every((b) => !b.className.includes('border-t'))).toBe(true);
   });
 
   it('reads no layout on a render that changed nothing in the end group (N3)', () => {

@@ -1,8 +1,8 @@
 // The top bar's right side folds into More (⋯) by fit, not by a window width (white/agent-85's freeze finding on 0.3.60, agent-191). What
-// the end group holds changes on its own: the link chip ("Offline") and its Retry, the Windows app's three window buttons, Lock, Preview.
+// the end group holds changes on its own: the link chip ("Offline"), the Windows app's three window buttons, Lock, Preview.
 // So the group is measured. It folds in three steps, each only when the one before does not fit:
 //   1. the wide part (Tools and the theme) goes into More;
-//   2. the top bar's Retry goes too (More offers it, and the Agents list's offline card keeps its own);
+//   2. what is marked `shell-top__drop` goes too (nothing since t-5390, when the bar's Retry went: the offline banners offer it);
 //   3. the items with a short form take it: the link chip becomes a dot and Lock its icon, and the group's gaps narrow (white/agent-85's
 //      WebView2 check at 150 %, where the chip lay over the search at 1280 px even at step 2). Their words stay the tooltip and the
 //      accessible name. It is the last step, so its own need is never weighed: the steps before are, at the gap they have.
@@ -53,7 +53,7 @@ export function foldLevel(was: FoldLevel, items: readonly TopItem[], gap: number
 const kindOf = (e: Element): TopItem['kind'] =>
   e.classList.contains('shell-top__wide') ? 'wide' : e.classList.contains('shell-top__more') ? 'more' : e.classList.contains('shell-top__drop') ? 'drop' : 'other';
 
-/** The fold level, for what the end group holds (More offers Retry from level 2). */
+/** The fold level, for what the end group holds. */
 export const TopFold = createContext<FoldLevel>(0);
 
 /** The end group's ref and its fold level. It measures when something in the group changed (an item came or went, a
