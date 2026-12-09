@@ -64,6 +64,8 @@ fn sh(script: &str) -> PtyConfig {
 
 /// What a started shell says of itself, the same whichever process it is: its session and process group are its own, the terminal
 /// is its controlling one and it is in the foreground; its signals, privileges, descriptors, folder, mask, limits and environment.
+/// Its descriptors are listed by one plain `ls` the shell waits on (t-4747): under a pipeline the shell holds a pipe end of its own
+/// while `ls` reads, which a busy machine lists as an extra "3" (`start_step_piped.rs`).
 /// Its status is read by the shell itself (`read`, no child): a shell blocks every signal while it forks a child, so a `grep` of the
 /// shell's status could catch that moment, not the mask the shell was started with.
 const FACTS: &str = r#"set -- $(sed 's/^.*) //' /proc/$$/stat)
@@ -73,7 +75,7 @@ const FACTS: &str = r#"set -- $(sed 's/^.*) //' /proc/$$/stat)
 [ "$6" = $$ ] && echo foreground
 [ "$(readlink /proc/$$/ns/user)" != "$AGORA_STEP_PARENT_USERNS" ] && echo own-user-namespace
 while read -r l; do case $l in SigIgn:*|SigBlk:*|NoNewPrivs:*|Seccomp:*|CapEff:*|CapBnd:*|CapAmb:*) echo "$l";; esac; done < /proc/$$/status
-ls /proc/$$/fd | sort -n | tr '\n' ' ' | sed 's/^/fds /'; echo
+printf 'fds '; ls -m /proc/$$/fd
 echo cwd $(pwd -P)
 echo umask $(umask)
 echo cpu $(ulimit -t) as $(ulimit -v)
@@ -151,7 +153,7 @@ fn the_step_gives_the_agent_what_the_fork_gives_it() {
             );
         }
         assert!(
-            stepped.iter().any(|l| l.trim_end() == "fds 0 1 2"),
+            stepped.iter().any(|l| l.trim_end() == "fds 0, 1, 2"),
             "{name}: {stepped:?}"
         );
         assert!(

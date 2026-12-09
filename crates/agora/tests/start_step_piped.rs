@@ -23,10 +23,13 @@ fn scratch(tag: &str) -> PathBuf {
     std::fs::canonicalize(&d).unwrap()
 }
 
-/// What the program sees of itself, one fact a line: read from its own `/proc` entry with the shell's builtins (no other process).
+/// What the program sees of itself, one fact a line: read from its own `/proc` entry with the shell's builtins (no other process),
+/// except its descriptors. Those are listed by one plain `ls` the shell waits on (t-4747): under a pipeline (`ls … | sort`) or a
+/// redirection the shell holds a pipe end or a saved stream of its own while `ls` reads, and a busy CI runner listed that as an extra
+/// "3" (run 48187713427; `strace -f -e inject=clone:delay_exit=…` shows it every time). A plain command holds nothing extra.
 const FACTS: &str = r#"read -r line; echo "in=$line"
 read -r stat < /proc/$$/stat; set -- $stat; echo "pgrp=$5 session=$6"
-ls /proc/$$/fd | sort -n | tr '\n' ' ' | sed 's/^/fds=/'; echo
+printf fds=; ls -m /proc/$$/fd
 echo "err=$(readlink /proc/$$/fd/2)"
 echo "cwd=$(pwd)"
 echo "umask=$(umask)"
@@ -114,7 +117,7 @@ fn a_piped_program_gets_from_the_step_what_the_fork_gives_it() {
             has(&format!("pgrp={pgrp} session={session}")),
             "{stepped:?}"
         );
-        assert!(has("fds=0 1 2 "), "{stepped:?}");
+        assert!(has("fds=0, 1, 2"), "{stepped:?}");
         assert!(has(&format!("err={}", err.display())), "{stepped:?}");
         assert!(
             has(&format!("cwd={}", dir.join("allowed").display())),
