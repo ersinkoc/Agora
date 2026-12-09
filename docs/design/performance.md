@@ -337,16 +337,20 @@ logs its steps on stderr.
 
 **Harness.** `scripts/perf-hub-fanout.mjs` now also does three things:
 - **Soak.** `AGORA_FANOUT_SECONDS` offers the rate for that long.
-- **Timeline.** Every `AGORA_FANOUT_TIMELINE_S` it samples the hub's RSS, windows dropped, `agora_hub_wal_frames`, and the sizes of
-  `hub.db` and its WAL. The readers keep catch-up delays as histograms per time bucket, so a soak's millions of delays stay cheap.
+- **Timeline.** Every `AGORA_FANOUT_TIMELINE_S` it samples the hub's RSS, windows dropped, `agora_hub_wal_uncopied_frames`, and the
+  sizes of `hub.db` and its WAL. The readers keep catch-up delays as histograms per time bucket, so a soak's millions of delays stay cheap.
 - **Slow windows.** `AGORA_FANOUT_SLOW` windows read through a token bucket in the reader, at most `AGORA_FANOUT_SLOW_KIBPS`. The
   socket is paused in between, so the TCP window fills and the hub's sends back up, as over a slow link. This is not `tc netem`, which
   needs root. Slow windows are reported apart.
 
-**Build and conditions.** Release `agora` of `f8c4d2e5c`; agora-hub, -protocol and -core are unchanged through `12241499e`. Measured on
-gmktec. The machine was not quiet: non-Agora jobs (a Go `-race` test run, a Kubernetes cluster, Docker) kept the load at 3.7–10.
-**The catch-up delays below are not usable** for that reason: the 60 s control row itself fell to 3,604 events/s. Memory and drops are
-less sensitive to load. The delays and the soak wait for a quiet run.
+**Build and conditions.** Release `agora` of `f8c4d2e5c`; agora-hub, -protocol and -core are unchanged through `12241499e`. The soak
+ran on `f8c4d2e5c` plus t-5140 step C as pushed in `08f8827be`. Measured on gmktec, which was never quiet: non-Agora jobs (a Go
+`-race` test run, a Kubernetes cluster, Docker) kept the load at 3.7–10.
+- The memory runs and the first slow-window runs were at load 7–10, and their delays are not used.
+- The delays below come from a second session at load 4–8.
+- A row's first run after the machine sat idle was slow twice: ingest took 0.19 ms per event against 0.145, saturated, and the delay
+  climbed to 2.2 s in 60 s. The same row run warm, between other runs, gave p50/p95 29/50 and 30/58 ms. So that is a cold start, not
+  a finding.
 
 **The legacy windows' memory.** Hub RSS by window count; the 0-window row is the hub alone. In each cell, the peak and the last
 sample after the load are within 5 MiB of each other: glibc keeps what it freed.
@@ -375,24 +379,70 @@ The legacy rows' extra over modern at 50 windows:
 
 Still far under the 300 MB budget.
 
+**The legacy windows' delay** (2-minute rows, load 7.2–7.8; the earlier session's rows at load 4–6 in brackets):
+
+| Row (cards, windows' kind) | Applied events/s | Catch-up p50 / p95 / max | Drops / 50 |
+| --- | ---: | ---: | ---: |
+| 2,000, legacy, 50 ms | 5,170 | 55.9 / 104.3 / 202 ms (54.9 / 89.6) | 0 |
+| 2,000, modern, 50 ms | 5,187 | 53.0 / 78.5 / 143 ms (53.6 / 75.1) | 0 |
+| 4,095, legacy, 10 ms | 5,170 | 34.2 / 96.6 / 236 ms (32.8 / 86.6) | 0 |
+| 4,095, modern, 10 ms | 5,177 | 33.7 / 63.6 / 203 ms (27.6 / 48.9) | 0 |
+
+Legacy windows stay at the edge of the 100 ms budget, as in t-4538: their p95 is 15–40 ms above the modern rows', and crosses
+100 ms at load 7. The median is the same. The difference is in the tail: the whole-board snapshot each legacy window gets about once
+a second (14 of them in 2 minutes here).
+
 **Slow windows.** Row 4 (4,095 cards, modern, 10 ms batches) for 60 s at 5,200 events/s.
 
-| Slow windows | Applied events/s | Dropped: slow / others | First drop | Slow windows' recovery | Hub peak RSS |
-| --- | ---: | ---: | ---: | --- | ---: |
-| none (control) | 3,604 | — / 0 | — | — | 78.8 MiB |
-| 5 at 256 KiB/s | 5,036 | 5 / 0 | 29.8 s | 5 by cursor and snapshot; all 50 end on the final board | 83.1 MiB |
-| 10 at 256 KiB/s | 4,463 | 10 / 0 | 27.8 s | 10 by cursor and snapshot; all 50 end on the final board | 84.9 MiB |
-| 5 at 1 MiB/s | 3,853 | 0 / 0 | — | kept up | 79.9 MiB |
+| Slow windows | Applied events/s | Dropped: slow / others | First drop | Full-speed windows' p50 / p95 / max | Slow windows' p50 / p95 | Hub peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| none (control, warm) | 5,197–5,201 | — / 0 | — | 29 / 50–58 / 112–209 ms | — | 76.8–77.9 MiB |
+| 5 at 256 KiB/s | 5,201 | 5 / 0 | 28.7 s | 29 / 54 / 159 ms | 9.7 / 19.0 s | 80.7 MiB |
+| 10 at 256 KiB/s | 5,201 | 10 / 0 | 28.8 s | 28 / 52 / 120 ms | 9.8 / 19.2 s | 82.2 MiB |
+| 5 at 1 MiB/s | 5,201 | 0 / 0 | — | 28 / 50 / 180 ms | 28 / 49 ms | 76.6–77.2 MiB |
 
-- **Only the slow windows are dropped.** No full-speed window was dropped, and every window ended on the final board.
-- **The hub's memory stays bounded per slow window:** +0.6–0.9 MiB each, flat after the drops.
-- **A window at 1 MiB/s keeps up.** A full-speed window took about 2.3 MB/s in these rows.
-- **Not judged:** whether the other windows stay on the 100 ms budget, under this load.
+- **A slow window does not hold up the others.** The full-speed windows' delay is the control's, within the 100 ms budget. No
+  full-speed window was dropped.
+- **Only the slow windows are dropped,** about 29 s in (below). Each recovered by its cursor and a snapshot, and every window ended on
+  the final board.
+- **The hub's memory stays bounded per slow window:** +0.4–0.9 MiB each, flat after the drops.
+- **A window at 1 MiB/s keeps up.** A full-speed window read 401 KiB/s in this row. The earlier session's runs at load 7–10 dropped
+  the same windows and no others.
 
-**Soak: not run yet.** The first build of t-5140 step C (the WAL checkpoint off the hub's lock) was measured with this timeline at
-5,200 events/s. Its WAL grew about 85 MiB/s and never restarted: 764 MiB after 9 s, against a flat 4 MiB before the change. A
-30-minute soak would have written about 150 GB. The soak runs on a fixed step C; a flat WAL under sustained load is one of its pass
-marks.
+**When a slow window is let go.** The rule counts events, not time or bytes: each window's subscription is a channel of
+`SUBSCRIBER_BUFFER` (1,024) events, and ingest's `try_send` drops the window when it is full (`hub/stream.rs`), never waiting for it.
+At 5,200 events/s that is 0.2 s of events. But the channel fills only once the hub's write to the window blocks, and in front of it
+sit the two kernel socket buffers, which Linux grows on its own: 4,094 KiB on the hub's side (`tcp_wmem`'s maximum) and 1,282 KiB on
+the window's, 5.3 MB in all. The run explains itself with those numbers:
+- **The drop.** The window fell behind by 401 − 215 ≈ 185 KiB/s, so the buffers were full after about 29 s: dropped at 28.7–30.5 s.
+- **The close.** The window still read what the buffers held, 5.3 MB at 256 KiB/s, about 21 s. Its connection closed 17–25 s after the
+  drop, at 46–55 s, and its delay peaked at 19–21 s.
+
+So 29 s is the rule working as written, and the gap is what it does not see: a window may be as far behind as the socket buffers hold,
+about 5.3 MB ÷ its read rate, before the hub notices. A window that reads only a little slower than the stream is never dropped for
+minutes, and is up to about 13–20 s stale all that time. Whether to bound that (a smaller send buffer for windows, or a rule on the
+age of what is queued) is a proposal for its own card, with numbers; nothing is changed here.
+
+**How to run these rows.** A row's first run after the machine sat idle ran slow twice (above), so run the control after a warm-up
+run, as the second session did.
+
+**Soak: 30 minutes of row 2** (2,000 cards, 50 modern windows, 50 ms batches) at 5,200 events/s, with t-5140 step C (`08f8827be`):
+9.36 million events, sampled every 10 s, load 6–18 (mean 10).
+
+| Over 30 minutes | At 0 s | At 3 min | At 30 min | Bound |
+| --- | ---: | ---: | ---: | --- |
+| Hub RSS | 56.3 MiB | 59.1 MiB | 59.9 MiB | flat after the first minutes |
+| Windows dropped | 0 | 0 | 0 | — |
+| `hub.db-wal` | 32.2 MiB | 32.2 MiB | 35.2 MiB | at most 35.2 MiB in all 180 samples |
+| `agora_hub_wal_uncopied_frames` | 0 | 0 | 0 | 0, or 4 in five samples; no `store.wal_stuck` |
+| `hub.db` | 0.6 MiB | 101 MiB | 1,041 MiB | 0.58 MiB/s: the events themselves, as before step C |
+| Catch-up p50 / p95, per 10 s | 33 / 61 ms | 32 / 57 ms | 35 / 72 ms | p95 56–78 ms; three buckets 108–165 ms at load 16–18 |
+
+Over the whole run: catch-up p50/p95/max 36/72/377 ms, ingest 0.078 ms per event with no lock wait, all 50 windows on the final
+board. **Nothing grows without bound**, so rows 3 and 4 were not soaked as well.
+
+The first build of step C was what this timeline caught: its WAL grew about 85 MiB/s and never started over (764 MiB after 9 s,
+against a flat 4 MiB before the change). See [the t-5140 section](#the-hubs-wal-checkpoint-off-its-lock-t-5140-2026-12-09).
 
 ### The hub's WAL checkpoint off its lock (t-5140, 2026-12-09)
 

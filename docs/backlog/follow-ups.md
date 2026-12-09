@@ -115,17 +115,23 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   maintainer's decision): agent terminals get the same session walk as pipe agents (killpg, then every process whose session is the
   leader's, while the leader is not collected), and a plain Shell terminal keeps today's behaviour, its jobs left to the person; a job
   that left the session (`setsid`) is never found either way. Not built.
-- **Hub delivery to 50 windows: what t-4538 left unmeasured** (t-803, t-4538, 2026-12-09). Since t-4538, no window drops in the six
+- **Hub delivery to 50 windows: what t-4538 left** (t-803, t-4538, t-5189, 2026-12-09). Since t-4538, no window drops in the six
   t-803 rows on a quiet gmktec ([numbers](../design/performance.md#windows-read-the-boards-adoption-without-the-hubs-lock-t-4538-2026-12-09)).
-  Still open:
-  - Legacy windows (no `local_review_boards`) reach the edge of the 100 ms catch-up budget, with a p95 of 91–112 ms against 54–84 ms
-    for modern ones. Each also gets its whole board again, at most once a second. The legacy rows' hub RSS rose by 19–56 MiB, not
-    measured apart.
+  A 30-minute soak and slow windows were measured in t-5189 and need nothing
+  ([numbers](../design/performance.md#what-t-4538-left-the-legacy-windows-memory-and-slow-windows-t-5189-2026-12-09)). Still open:
+  - Legacy windows (no `local_review_boards`) reach the edge of the 100 ms catch-up budget: a p95 of 87–112 ms against 49–84 ms for
+    modern ones, the same median. The tail is the whole board each one gets again, at most once a second. They also cost the hub about
+    1.2 MiB each at 4,095 cards against 0.7 MiB for a modern one. 53.5 B per card of that is `LegacyTasks.review`. The rest is mostly
+    the refresh snapshot, which each window copies (`refresh.snapshot.clone()`, 114–256 KiB). Both end when legacy windows are gone;
+    sharing the encoded snapshot instead of copying it is the lever if they stay.
+  - A window that reads slower than the stream is dropped only once the kernel's socket buffers in front of its 1,024-event queue are
+    full (about 5.3 MB on Linux), so before that it can be up to that much ÷ its read rate stale: 13–21 s at 256 KiB/s, and for
+    minutes when it is only a little slower. Bounding it (a smaller send buffer for windows, or a rule on the age of what is queued)
+    needs a proposal with numbers first.
   - Ingest holds the hub's lock per event, mostly for the store's per-event commit: about 0.055–0.07 ms on blackview since the WAL
     checkpoint left the lock (t-5140, 08f8827be, [numbers](../design/performance.md#the-hubs-wal-checkpoint-off-its-lock-t-5140-2026-12-09)), from
     0.10–0.14; on gmktec the t-803 rows' catch-up p50 fell by about a third.
     Next: group commit of a node's batch (t-5140 A), designed and reviewed, about 16 µs per event in the store at 16.
-  - Not measured yet: a longer soak, and clients with limited bandwidth.
 
 - **The direct terminal path, once a hub is used across a WAN** (M3.8, ADR-0023, 2026-12-03): measure the hairpin (window and node on
   one machine, the hub across a WAN, `scripts/browser-harness.mjs`'s remote mode with `scripts/perf-relay.mjs` or `perf-panes.mjs`)

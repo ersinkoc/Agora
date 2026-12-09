@@ -936,8 +936,8 @@ async function runRow(bin, number, row) {
         await sleep(100);
       }
     })();
-    // t-5189: what grows over the load, every TIMELINE_MS: the hub's RSS, windows dropped, the WAL (`agora_hub_wal_frames`, from
-    // t-5140's checkpoint; absent before it) and the store's files.
+    // t-5189: what grows over the load, every TIMELINE_MS: the hub's RSS, windows dropped, the WAL (`agora_hub_wal_uncopied_frames`
+    // from t-5140's checkpoint, or the first build's `agora_hub_wal_frames`; absent before it) and the store's files.
     const timeline = [];
     const gauge = (text, name) => {
       const v = new RegExp(`^${name} (\\S+)`, 'm').exec(text)?.[1];
@@ -958,6 +958,7 @@ async function runRow(bin, number, row) {
           rssMiB: +(procStat(hub.pid).rssKb / 1024).toFixed(1),
           drops: gauge(text, 'agora_hub_subscribers_dropped_total'),
           walFrames: gauge(text, 'agora_hub_wal_frames'),
+          walUncopiedFrames: gauge(text, 'agora_hub_wal_uncopied_frames'),
           dbMiB: mib('hub.db'),
           walMiB: mib('hub.db-wal'),
           load: load1(),
@@ -1048,6 +1049,8 @@ async function runRow(bin, number, row) {
       delayMs: histStats(delays.normal, delays.max.normal),
       ...(SLOW ? { slow: { windows: SLOW, kibps: SLOW_KIBPS, dropped: dropped.filter((r) => r.slow).length, droppedOthers: dropped.filter((r) => !r.slow).length, delayMs: histStats(delays.slow, delays.max.slow) } } : {}),
       eventFrames: results.reduce((a, r) => a + r.frames, 0),
+      // t-5189: what a window read off its socket per second of load, the full-speed ones and the slow ones apart.
+      windowKiBps: Object.fromEntries(['normal', 'slow'].map((kind) => { const rs = results.filter((r) => (kind === 'slow') === !!r.slow); return [kind, rs.length ? +(rs.reduce((a, r) => a + r.bytes, 0) / rs.length / 1024 / (OFFERED / RATE)).toFixed(1) : null]; })),
       // t-5189: the whole-board snapshots the load brought (a legacy window gets one at most once a second).
       snapshots: { perWindowMean: +(results.reduce((a, r) => a + r.snapshots, 0) / Math.max(1, results.length)).toFixed(1), largestKiB: +(Math.max(0, ...results.map((r) => r.largestSnapshot)) / 1024).toFixed(1) },
       // Where the time went: the hub's threads (share of one core over the load), its write calls, and the sockets' queues.
