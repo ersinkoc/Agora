@@ -45,7 +45,7 @@ export function groupPalette(results: readonly PaletteItem[], fixedOrder = false
 const optionId = (id: string) => `palette-${id}`;
 
 // Modal list with a search box. Arrow keys move, Enter runs, Escape closes; focus returns to the opener.
-export function CommandPalette({ items, onClose }: { items: readonly PaletteItem[]; onClose: () => void }) {
+export function CommandPalette({ items, onClose }: { items: readonly PaletteItem[]; onClose: (chosen?: PaletteItem) => void }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -59,7 +59,7 @@ export function CommandPalette({ items, onClose }: { items: readonly PaletteItem
 
   const choose = (item: PaletteItem | undefined) => {
     if (!item) return;
-    onClose();
+    onClose(item);
     item.run();
   };
 

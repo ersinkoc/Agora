@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { endOwnSession, endSession, listSessions, readCode, readSignInInfo, readToken, setPassword, signIn, signInFromLink, signInInfo } from './session';
 
 function store() {
@@ -86,6 +86,17 @@ describe('screen password', () => {
     expect(calls[0]!.url).toBe('/api/session');
     expect(calls[0]!.init!.method).toBe('DELETE');
     expect((calls[0]!.init!.headers as Record<string, string>).authorization).toBe('Bearer tok');
+  });
+
+  it('keeps a newer sign-in when a previous window finishes signing out', async () => {
+    const localStorage = { getItem: vi.fn(() => 'new-token'), removeItem: vi.fn() };
+    vi.stubGlobal('window', { localStorage });
+    try {
+      await endSession('old-token', reply(200, {}));
+      expect(localStorage.removeItem).not.toHaveBeenCalled();
+      await endSession('new-token', reply(200, {}));
+      expect(localStorage.removeItem).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it('waits for the hub before using a #code= link, and keeps the code when the password is needed', async () => {

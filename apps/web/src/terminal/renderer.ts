@@ -33,7 +33,7 @@ export interface TerminalRenderer {
   /** What the user typed or the mouse reported. `binary`: each character is one byte as it is (the older mouse reports), not UTF-8 text. */
   onInput(cb: (data: string, binary?: boolean) => void): void;
   /** Pastes text as the program expects it (bracketed when it asked for that); it arrives through `onInput`. */
-  paste(text: string): void;
+  paste(text: string, send?: (data: string) => void): void;
   /** A paste with a line break, without bracketed paste: nothing is sent until the person confirms it. */
   onPasteConfirm(cb: (text: string, decide: (paste: boolean) => void) => void): void;
   /** Whether the program asked for application cursor keys (DECCKM), which changes the bytes an arrow sends. */
@@ -475,8 +475,14 @@ export class XtermRenderer implements TerminalRenderer {
     this.term.onBinary((s) => cb(s, true));
   }
 
-  paste(text: string): void {
-    this.pasteGate.paste(text, this.term.modes.bracketedPasteMode, (clean) => this.term.paste(clean), this.pasteCb);
+  paste(text: string, send?: (data: string) => void): void {
+    this.pasteGate.paste(text, this.term.modes.bracketedPasteMode, (clean) => {
+      if (!send) { this.term.paste(clean); return; }
+      // Match xterm's user paste encoding while allowing a strict, one-shot input request.
+      const normalized = clean.replace(/\r?\n/g, '\r');
+      send(this.term.modes.bracketedPasteMode && !this.term.options.ignoreBracketedPasteMode
+        ? `\x1b[200~${normalized}\x1b[201~` : normalized);
+    }, this.pasteCb);
   }
 
   onPasteConfirm(cb: PasteConfirm): void { this.pasteCb = cb; }

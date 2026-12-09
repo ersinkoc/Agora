@@ -2339,6 +2339,40 @@ does not know these commands refuses them, which the window treats as "no catalo
 
 Golden fixtures of each case are in `schema/fixtures/theme-catalog/` (`crates/agora-protocol/tests/theme_catalog.rs`).
 
+### Cross-device clipboard (ADR-0164)
+
+`ClipboardCommand` (203) and `ClipboardResult` (94) are additive. They name no target node. A hub advertises `clipboard.v1` only
+after it can verify device enrollment and all listed operations. The exact signed-in person comes from the session, with no
+project or role override. The hub looks up the signer's registered, non-revoked ES256 key within that person's devices.
+
+The signed-in `challenge` operation returns a random 32-byte audience for this hub process. The other operations carry a device
+proof. A proof expires two minutes after its timestamp and allows at most 30 seconds of future clock skew. Each signer uses a fresh
+16-byte nonce. A write retry with the same nonce and identical signed operation may return its original result. A nonce replay
+with different bytes is refused. The hub never treats a nonce as used before verifying the signature and admission bounds.
+
+The proof signs the ASCII domain `agora.clipboard.v1` followed by a zero byte, then the audience, device id, issue time, nonce,
+operation tag and the operation fields below. A byte or UTF-8 string field is prefixed by its unsigned length (four big-endian
+bytes). Time and revision integers are eight big-endian bytes. The operation tag is one byte (the operation's field number).
+The field order is that of the operation messages, with recipient count as four big-endian bytes and each recipient in ascending
+device id order. Reject repeated recipient ids. Operations with no fields still sign the tag. The signature is ES256 `r || s`.
+
+An initial enrolled device is established only when no clipboard identity exists for that person. Thereafter an enrolled device
+must approve each pending public key through an explicit confirmation on both devices. The clipboard membership also binds the original registered signing key. Clients confirm the exact
+encryption key on the peer's screen and pin the fingerprint locally before encrypting for that peer. The directory
+cannot bootstrap a second device after the last approved one is revoked. A missing or revoked signing device
+cannot list or read clipboard content. Revoke removes a member's access and advances membership revision. A device accepts
+entry keys only for the clipboard key it enrolled. The encryption key is RSA-OAEP-3072 with SHA-256 and a public key encoded
+as SPKI DER, distinct from the ES256 key. Each put encrypts its preview and body with the same fresh AES-256-GCM content key
+and different 96-bit IVs, binding the item id and the preview or body role as associated data. For each recipient, the
+content key is wrapped under its approved RSA key with the item and recipient identifiers included in the OAEP label.
+
+`put` is checked against the current membership revision and clear generation. A put from before a clear must not repopulate the
+clipboard. The hub keeps sealed data in a bounded in-memory account buffer, assigns the creation time and expires entries after
+15 minutes. Recently seen item identifiers are kept in a bounded in-memory ledger for a further 15 minutes
+without payloads, so evicted, expired or cleared entries cannot be renewed by a retry. There are at most ten entries per person. `list` carries the preview and key for this device only. `take` adds the
+sealed body for one entry. Recipient envelopes authorize decryption, not membership or output into a terminal. `clear` removes
+the account's entries and advances its generation. No command carries plaintext, and none is exposed to the mesh or replicas.
+
 ### Per-person settings (ADR-0113)
 
 ADR-0113 decision 6, build step 4: the hub keeps each person's own settings value so their devices agree; today one key, `themes` (the

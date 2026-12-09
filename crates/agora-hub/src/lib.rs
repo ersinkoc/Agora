@@ -20,6 +20,7 @@ mod board_cards;
 mod board_recover;
 pub mod ca;
 pub mod checkpoint;
+mod clipboard;
 pub mod deliver;
 pub mod devices;
 pub mod discovery;

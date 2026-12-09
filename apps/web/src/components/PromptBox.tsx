@@ -1,3 +1,4 @@
+import { registerClipboardTarget } from '../net/clipboardTarget';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
@@ -110,6 +111,21 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const pane = useRef<HTMLDivElement>(null);
   const short = useBelow(pane, SHORT_PANE_PX, 'height');
   const caretTo = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const input = field.current;
+    if (!input || !send || agent.closed) return;
+    return registerClipboardTarget(input, (pasted) => {
+      if (field.current !== input || input.disabled) return false;
+      const start = input.selectionStart;
+      const next = input.value.slice(0, start) + pasted + input.value.slice(input.selectionEnd);
+      caretTo.current = start + pasted.length;
+      setText(next);
+      setCaret(caretTo.current);
+      setSlashOff(true);
+      setSlashAt(0);
+      return true;
+    });
+  }, [agent.id, agent.closed, send]);
   const seen = useRef(0);
   // Older entries are being drawn above the reader: the height before, and the diff to scroll to once they are in.
   const before = useRef<number | undefined>(undefined);

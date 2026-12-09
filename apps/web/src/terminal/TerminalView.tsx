@@ -16,6 +16,7 @@ import { PasteConfirm } from './PasteConfirm';
 import { TypingBar } from './TypingBar';
 import type { TypingPlaces } from './typingChoice';
 import { t } from '../i18n';
+import { registerClipboardTarget } from '../net/clipboardTarget';
 import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote } from '../net/desktopDrop';
 
 interface PendingPaste {
@@ -139,6 +140,16 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
     const live = s;
     session.current = live;
     setTyping(live.typing);
+    const unregisterClipboard = registerClipboardTarget(el, (text, refused) => {
+      const current = () => renderer.current === r && sourceNow.current === source && touchNow.current === touch && session.current === live;
+      const send = live.pasteShared;
+      if (!current() || !send || live.typing?.state().holding || pendingPaste.current) return false;
+      r.paste(text, (data) => {
+        if (!current()) { refused(); return; }
+        void send(inputBytes(data)).then((accepted) => { if (!accepted) refused(); });
+      });
+      return true;
+    });
     r.onInput((d, binary) => {
       if (binary) { live.sendInput(binaryBytes(d)); return; }
       // The terminal answering the program (focus, cursor position, device attributes): not the person typing (t-679).
@@ -171,6 +182,7 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
       window.removeEventListener('agora-terminal-size', onSize);
       window.removeEventListener('agora-theme', onSize);
       observer.disconnect();
+      unregisterClipboard();
       live.close();
       ordered.dispose();
       if (pendingPaste.current?.renderer === r) decidePaste(false);

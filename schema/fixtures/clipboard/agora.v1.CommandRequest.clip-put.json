@@ -1,0 +1,28 @@
+{
+  "requestId": "clip-1",
+  "clipboard": {
+    "proof": {
+      "deviceId": "web-laptop",
+      "issuedAtMs": "1700000000000",
+      "nonce": "IiIiIiIiIiIiIiIiIiIiIg==",
+      "audience": "ERERERERERERERERERERERERERERERERERERERERERE="
+    },
+    "put": {
+      "itemId": "MzMzMzMzMzMzMzMzMzMzMw==",
+      "expectedMembershipRevision": "3",
+      "expectedClearGeneration": "2",
+      "sealedPreview": "oQE=",
+      "sealedBody": "sgI=",
+      "recipients": [
+        {
+          "deviceId": "web-phone",
+          "sealedKey": "wwQ="
+        },
+        {
+          "deviceId": "web-laptop",
+          "sealedKey": "wwU="
+        }
+      ]
+    }
+  }
+}

@@ -3,6 +3,7 @@ syntax = "proto3";
 package agora.v1;
 
 import "agora/v1/board_join.proto";
+import "agora/v1/clipboard.proto";
 import "agora/v1/common.proto";
 import "agora/v1/github.proto";
 import "agora/v1/devices.proto";
@@ -250,6 +251,7 @@ message CommandRequest {
     // t-3741 (capability team_chat.post.v1), window -> hub only, never forwarded to a node as itself: the signed-in person writes
     // in a project's Team chat, to everyone in it or to one agent.
     TeamChatPost team_chat_post = 202;
+    ClipboardCommand clipboard = 203; // ADR-0164, hub only, capability clipboard.v1.
   }
 }
 
@@ -373,6 +375,7 @@ message CommandOk {
     TaskTransferResult task_transfer = 91; // ADR-0156 slice 3.
     TaskCheckpointCheck task_checkpoint_check = 92; // ADR-0156 slice 3.
     TeamChatPosted team_chat_posted = 93; // t-3741.
+    ClipboardResult clipboard = 94; // ADR-0164.
   }
 }
 

@@ -584,7 +584,7 @@ mod tests {
             .unwrap()
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 27);
+        assert_eq!(version, crate::store::SCHEMA_VERSION);
         assert_eq!(store.setting("board.p").unwrap(), Some(record.clone()));
         assert_eq!(store.setting("board.d").unwrap(), Some(b"{d".to_vec()));
         let kept = rows(&store);

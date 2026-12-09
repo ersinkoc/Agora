@@ -54,6 +54,7 @@ export const COMMANDS: readonly CommandDef[] = [
   { id: 'helper.start', label: 'palette-start-helper', group: 'actions', icon: 'plus', context: 'anywhere', keys: [] },
   ...TOOL_PANELS.map((p): CommandDef => ({ id: `tool.${p}`, label: `palette-open-${p}`, group: 'actions', icon: TOOL_ICON[p], context: 'window', keys: [] })),
   ...GLOBAL_PANEL_COMMANDS.map(({ id, label }): CommandDef => ({ id: `panel.${id}`, label, group: 'actions', icon: id === 'preview' ? 'monitor' : 'layout', context: 'anywhere', keys: [] })),
+  { id: 'clipboard.open', label: 'clipboard-window-title', group: 'actions', icon: 'copy', context: 'anywhere', keys: [] },
   { id: 'terminal.new', label: 'palette-new-terminal', group: 'actions', icon: 'terminal', context: 'window', keys: [] },
   { id: 'go.machines', label: 'palette-go-machines', group: 'go', icon: 'machine', context: 'anywhere', keys: [] },
   { id: 'machines.allow', label: 'pair-window-allow', group: 'actions', icon: 'plus', context: 'anywhere', keys: [] },

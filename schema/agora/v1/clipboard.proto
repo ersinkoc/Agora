@@ -1,0 +1,123 @@
+syntax = "proto3";
+
+package agora.v1;
+
+// ADR-0164. Commands are handled by the hub for a signed-in person and name no target node.
+// The hub derives the person from the session. A caller never specifies a person or project.
+message ClipboardCommand {
+  ClipboardProof proof = 1;
+  oneof operation {
+    ClipboardEnroll enroll = 2;
+    ClipboardApprove approve = 3;
+    ClipboardDevices devices = 4;
+    ClipboardPut put = 5;
+    ClipboardList list = 6;
+    ClipboardTake take = 7;
+    ClipboardClear clear = 8;
+    ClipboardRevoke revoke = 9;
+    ClipboardChallenge challenge = 10;
+  }
+}
+
+// Signature by the registered device for the session's person. The proof binds the full operation,
+// its tag, the signer and the fresh nonce, as defined in the protocol spec.
+message ClipboardProof {
+  string device_id = 1;
+  uint64 issued_at_ms = 2;
+  bytes nonce = 3;
+  bytes signature = 4;
+  bytes audience = 5;
+}
+
+// The signed-in window asks for the hub's current signing audience. This publishes no clipboard state.
+message ClipboardChallenge {}
+
+message ClipboardChallengeResult {
+  bytes audience = 1;
+}
+
+message ClipboardEnroll {
+  // RSA-OAEP-3072 with SHA-256, SPKI DER. Separate from the registered device's signing key.
+  bytes encryption_public_key = 1;
+}
+
+message ClipboardApprove {
+  string device_id = 1;
+  // The pending public key the enrolling window and the approver matched out of band.
+  bytes encryption_public_key = 2;
+}
+
+message ClipboardDevices {}
+
+message ClipboardRevoke {
+  string device_id = 1;
+}
+
+message ClipboardDevice {
+  string device_id = 1;
+  bytes encryption_public_key = 2;
+  bool enrolled = 3;
+  // The exact approved request and its proof, when approved by an enrolled device.
+  ClipboardApprove approval = 4;
+  ClipboardProof approval_proof = 5;
+}
+
+message ClipboardDevicesResult {
+  repeated ClipboardDevice devices = 1;
+  // Changes when the eligible recipient keys change. A put is checked against this set.
+  uint64 membership_revision = 2;
+}
+
+message ClipboardRecipient {
+  string device_id = 1;
+  bytes sealed_key = 2;
+}
+
+message ClipboardPut {
+  bytes item_id = 1;
+  uint64 expected_membership_revision = 2;
+  // The content generation observed when sharing was requested. A clear advances it.
+  uint64 expected_clear_generation = 3;
+  bytes sealed_preview = 4;
+  bytes sealed_body = 5;
+  repeated ClipboardRecipient recipients = 6;
+}
+
+message ClipboardList {}
+
+message ClipboardTake {
+  bytes item_id = 1;
+}
+
+message ClipboardClear {}
+
+message ClipboardEntry {
+  bytes item_id = 1;
+  uint64 created_at_ms = 2;
+  uint64 expires_at_ms = 3;
+  bytes sealed_preview = 4;
+  // Only for the calling device. Another device's wrapped key is never returned.
+  bytes sealed_key = 5;
+  // Empty in the list. Only a take returns the full sealed body.
+  bytes sealed_body = 6;
+}
+
+message ClipboardPutResult {
+  bytes item_id = 1;
+  uint64 expires_at_ms = 2;
+}
+
+message ClipboardListResult {
+  repeated ClipboardEntry items = 1;
+  uint64 clear_generation = 2;
+}
+
+message ClipboardResult {
+  oneof result {
+    ClipboardDevicesResult devices = 1;
+    ClipboardPutResult put = 2;
+    ClipboardListResult list = 3;
+    ClipboardEntry take = 4;
+    ClipboardChallengeResult challenge = 5;
+  }
+}

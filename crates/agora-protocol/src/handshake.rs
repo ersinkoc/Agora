@@ -74,6 +74,8 @@ pub const AGENT_ACTIVITY_V1: &str = "agent.activity.v1";
 /// t-3741: a person's Team chat message. The hub hands a `MeshPost` with `from_person` only to a node whose link negotiated this, and
 /// lists it in its `Welcome` to windows, which show the Team chat composer only then (`TeamChatPost`, `PersonMessagePosted`).
 pub const TEAM_CHAT_POST_V1: &str = "team_chat.post.v1";
+/// The hub supports the encrypted clipboard for signed-in devices (ADR-0164).
+pub const CLIPBOARD_V1: &str = "clipboard.v1";
 /// ADR-0041 Amendment C: the node sends `NodeTyping` (how it gates typing into its terminals) only on a link that negotiated this; the
 /// hub keeps the newest in `NodeSnapshot.typing`, the reason for the owner's full window only.
 pub const NODE_TYPING_V1: &str = "node.typing.v1";
@@ -195,6 +197,7 @@ pub const NAMED: &[&str] = &[
     MESH_UNREAD_KEYS_V1,
     AGENT_ACTIVITY_V1,
     TEAM_CHAT_POST_V1,
+    CLIPBOARD_V1,
     NODE_TYPING_V1,
     SHARE_ITEMS,
     SHARE_ITEMS_NOT_GIVEN,

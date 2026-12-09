@@ -117,7 +117,7 @@ pub enum ReplicaRefusal {
 /// newest back, F2414). [`check_import`] requires the newest text of each guard in any file of version 26 or newer, so such a change must
 /// also keep the previous text accepted for files of the previous version (or compare per version): otherwise a genuine backup taken just
 /// before the migration could no longer be imported (agent-182's verification of F2414).
-pub const SCHEMA_VERSION: i64 = 27;
+pub const SCHEMA_VERSION: i64 = 28;
 
 /// A transaction that reads and then writes, begun with the write lock (`BEGIN IMMEDIATE`). Other processes write to the hub's
 /// database too (the front door and the terminal client make sign-in codes, `agora hub enroll` makes codes): a deferred transaction
@@ -765,6 +765,26 @@ impl SqliteStore {
                 }
             }
         }
+        if version < 28 {
+            // ADR-0164: only public enrollment records survive a restart. Clipboard items never enter SQLite.
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE IF NOT EXISTS clipboard_identities (
+                     user_id TEXT PRIMARY KEY NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS clipboard_members (
+                     user_id     TEXT NOT NULL,
+                     device_id   TEXT NOT NULL,
+                     public_key  BLOB NOT NULL,
+                     signing_key BLOB NOT NULL,
+                     approved    INTEGER NOT NULL,
+                     certificate BLOB NOT NULL,
+                     PRIMARY KEY (user_id, device_id)
+                 );
+                 PRAGMA user_version = 28;
+                 COMMIT;",
+            )?;
+        }
         Ok(Self {
             conn: std::sync::Arc::new(Mutex::new(conn)),
             late_decisions: Mutex::new(crate::late_decisions::Tracker::default()),
@@ -1258,6 +1278,14 @@ pub const EXPORTED_TABLES: &[&str] = &[
 
 /// The tables an export empties, with why.
 pub const NOT_EXPORTED: &[(&str, &str)] = &[
+    (
+        "clipboard_identities",
+        "clipboard enrollment is approved again on an exported copy",
+    ),
+    (
+        "clipboard_members",
+        "clipboard enrollment is approved again on an exported copy",
+    ),
     (
         "enrollment_codes",
         "one-time machine codes: a pending one dies with the move",

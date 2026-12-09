@@ -62,8 +62,10 @@ export function rememberToken(token: string): void {
   try { window.localStorage.setItem(KEY, token); } catch { /* private mode: lasts until reload */ }
 }
 
-export function forgetToken(): void {
-  try { window.localStorage.removeItem(KEY); } catch { /* unavailable */ }
+export function forgetToken(expected?: string): void {
+  try {
+    if (expected === undefined || window.localStorage.getItem(KEY) === expected) window.localStorage.removeItem(KEY);
+  } catch { /* unavailable */ }
 }
 
 // `#code=XXXX-XXXX` in the address: returns the code and the rest of the fragment.
@@ -101,7 +103,7 @@ export async function signInInfo(fetcher: typeof fetch = fetch): Promise<SignInI
 
 // Ends this session at the hub ("Lock" in the window, or the idle lock) and forgets it here. Agents are not touched.
 export async function endSession(token: string, fetcher: typeof fetch = fetch): Promise<void> {
-  forgetToken();
+  forgetToken(token);
   try {
     await fetcher('/api/session', { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
   } catch { /* the hub is unreachable: the session ends when it expires */ }

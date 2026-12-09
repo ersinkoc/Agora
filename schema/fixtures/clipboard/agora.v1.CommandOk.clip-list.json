@@ -1,0 +1,16 @@
+{
+  "clipboard": {
+    "list": {
+      "items": [
+        {
+          "itemId": "MzMzMzMzMzMzMzMzMzMzMw==",
+          "createdAtMs": "1700000000000",
+          "expiresAtMs": "1700000900000",
+          "sealedPreview": "oQE=",
+          "sealedKey": "wwU="
+        }
+      ],
+      "clearGeneration": "2"
+    }
+  }
+}

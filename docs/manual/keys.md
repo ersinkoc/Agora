@@ -81,6 +81,7 @@ Keyboard.
 | `window.zoom-in`, `window.zoom-out`, `window.zoom-reset` (the whole page's size, in the desktop app only) | Ctrl+=, ⌘=; Ctrl+-, ⌘-; Ctrl+0, ⌘0 |
 | `go.home`, `go.machines`, `go.settings`, `go.keyboard`, `go.audit` | none |
 | `agent.start`, `terminal.new` | none |
+| `clipboard.open` (open your shared clipboard) | none |
 | `helper.start` (start Helper, the default ready agent) | none |
 | `project.start-here` (on a focused project row in the left list: start its usual agent, as its + does) | A |
 | `tool.terminal`, `tool.changes`, `tool.files`, `tool.manager` | none |

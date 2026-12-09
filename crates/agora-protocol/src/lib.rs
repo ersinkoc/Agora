@@ -6,6 +6,7 @@ pub const FILE_DESCRIPTOR_SET: &[u8] =
 
 pub mod agent_install;
 pub mod bound_prompt;
+pub mod clipboard;
 pub mod dial;
 pub mod error;
 pub mod frame;

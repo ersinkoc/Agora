@@ -24,6 +24,8 @@ export interface TerminalSession {
   /** `automatic`: the terminal's own reply to the program (focus, cursor position, device attributes), not the person typing: it
    *  never raises the typing grant question (replies.ts). */
   sendInput(bytes: Uint8Array, opts?: { automatic?: boolean }): void;
+  /** A shared clipboard paste is attempted once and never joins the typing approval queue. */
+  pasteShared?(bytes: Uint8Array): Promise<boolean>;
   resize(cols: number, rows: number): void;
   close(): void;
   /** Present when the machine may ask for the owner's OK before it takes typing (the hub's sessions). */

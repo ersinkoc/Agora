@@ -5,6 +5,9 @@ import { ProjectGitHubContext } from './components/ProjectGitHub';
 import { ShowAcceptedTasks } from './components/SharedBoards';
 import { AcknowledgeHandoffContext } from './components/BoardHandoffs';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
+import { ClipboardDialog } from './components/ClipboardDialog';
+import { focusedClipboardTarget } from './net/clipboardTarget';
+import { clipboardTransport } from './net/clipboardTransport';
 import { useOwnFrame, WindowFrame } from './net/desktopFrame';
 import { approvalName } from './net/approvalText';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
@@ -184,10 +187,21 @@ export function App() {
   // The shell is drawn only by the window (Console) on a larger screen: pages without it (This device, My machines, …) keep every surface.
   const shellDrawn = shellOn && !phone;
   const [palette, setPalette] = useState(false);
+  const [clipboardOpen, setClipboardOpen] = useState(false);
+  const clipboardOwner = useRef<ReturnType<typeof clipboardTransport>>(undefined);
+  const [clipboardDenied, setClipboardDenied] = useState(false);
+  const clipboardTarget = useRef<ReturnType<typeof focusedClipboardTarget>>(undefined);
+  const paletteOrigin = useRef<ReturnType<typeof focusedClipboardTarget>>(undefined);
+  const openPalette = () => {
+    paletteOrigin.current = focusedClipboardTarget();
+    setPalette(true);
+  };
   // Plugins loaded from a local file, for development (ADR-0114): the palette opens the list, the loading and the install screen.
   const [pluginsOpen, setPluginsOpen] = useState(false);
   // With a hub token the fleet comes from the hub; without one (development) the demo data stands in.
   const [hub, setHub] = useState(hubConnection);
+  const activeHub = useRef(hub);
+  activeHub.current = hub;
   const [signInNotice, setSignInNotice] = useState<string | undefined>();
   // Whether the sign-in page follows a lock of this window (Lock, or the idle lock), so it says so (t-5395); a new sign-in clears it.
   const [locked, setLocked] = useState(false);
@@ -233,6 +247,11 @@ export function App() {
   const pairing = usePairing(api, link, role, pairListener?.token === hub?.token ? pairListener?.loopbackOnly : undefined);
   // This browser's own key: what the node checks an approval against (ADR-0028).
   const [device, setDevice] = useState<Device | undefined>();
+  const clipboard = useMemo(() => hub && api && device && link === 'live' && window.isSecureContext
+    && hubCapabilities.includes('clipboard.v1') ? clipboardTransport((command) => api.command('', command), device) : undefined,
+  [hub, api, device, link, hubCapabilities]);
+  clipboardOwner.current = locked ? undefined : clipboard;
+  useEffect(() => { if (!clipboard) setClipboardOpen(false); }, [clipboard]);
   // ADR-0061: this person's registered devices as the hub lists them, their fingerprints, and the requests put off for now.
   const [mine, setMine] = useState<DeviceInfo[]>([]);
   const [prints, setPrints] = useState<Map<string, string>>(new Map());
@@ -772,7 +791,13 @@ export function App() {
     forgetSkipCapable();
     forgetGiveSupport();
     const c = connectLive({ url: hub.url, token: hub.token, onView: (v) => setLive(shown(v)), onState: setLink, onPair: pairing.dispatch, onRole: setRole, onCapabilities: setHubCapabilities,
-      onRejected: () => { forgetToken(); setLive(undefined); setHub(undefined); },
+      onRejected: () => {
+        forgetToken(hub.token);
+        if (activeHub.current === hub) {
+          setLive(undefined);
+          setHub((current) => current === hub ? undefined : current);
+        }
+      },
       onGrantRequired: grants.request,
       onBehind: setBehind, measureLag: () => !phoneNow.current && document.visibilityState !== 'hidden' });
     setApi(c);
@@ -782,10 +807,27 @@ export function App() {
   const lockNow = useCallback(() => {
     if (!hub) return;
     setLocked(true);
-    void endSession(hub.token);
-    setLive(undefined);
-    setHub(undefined);
-  }, [hub]);
+    forgetToken(hub.token);
+    setClipboardOpen(false);
+    clipboardTarget.current = undefined;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      void endSession(hub.token);
+      if (activeHub.current === hub) {
+        setLive(undefined);
+        setHub((current) => current === hub ? undefined : current);
+      }
+    };
+    if (!clipboard) { finish(); return; }
+    // Give the signed clear a short chance to reach the hub before ending its session.
+    const deadline = window.setTimeout(finish, 1000);
+    void clipboard({ clear: {} }).catch(() => undefined).finally(() => {
+      window.clearTimeout(deadline);
+      finish();
+    });
+  }, [hub, clipboard]);
   // Signed in again (by a code, a passkey or an owner's approval): the next sign-in page is a plain one unless this window is locked again.
   useEffect(() => { if (hub) setLocked(false); }, [hub]);
   // ADR-0067 rung 5: where this person is signed in, and ending one of those sessions. Stable per session, so the list loads once
@@ -1236,7 +1278,16 @@ export function App() {
   const extra = (id: string): Handler | false => { const it = extras.find((x) => x.id === id); return it ? { run: it.run } : false; };
   // The window's commands this part runs (docs/ux/keybindings.md); the window, the side panel and plugins register theirs.
   useCommands({
-    'palette.open': { run: () => setPalette((p) => !p) },
+    'palette.open': { run: () => {
+      if (palette) { paletteOrigin.current = undefined; setPalette(false); } else openPalette();
+    } },
+    'clipboard.open': hub ? { run: () => {
+      if (!clipboard) { setNotice('clipboard-window-local-only'); return; }
+      clipboardTarget.current = palette ? paletteOrigin.current : focusedClipboardTarget();
+      paletteOrigin.current = undefined;
+      setClipboardDenied(false);
+      setClipboardOpen(true);
+    } } : false,
     'attention.next': { run: next },
     'go.home': { run: () => { go('#/'); if (shellDrawn) requestPlace('home'); else if (!phone) requestPanel('fleet'); } },
     'agent.start': hub && changes ? { run: () => { toWindow(); openStart(); } } : false,
@@ -1331,7 +1382,7 @@ export function App() {
     askApproval={device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined} projects={projectChoices(live)} machines={machines(live)} inspect={inspectDirectory} list={listDirectory} loadKinds={loadKinds} loadAccounts={loadAccounts} loadSessions={loadAgentSessions} onOpenAgent={openStartedAgent} onStart={startAgent} onClose={() => setStarting(false)} /> : undefined;
 
   // Served by the hub (a production build) and not signed in: ask for the code. Development keeps the demo data.
-  const needsSignIn = !hub && !import.meta.env.DEV && hash !== '#/gallery' && hash !== '#/demo' && !settingsDemo;
+  const needsSignIn = (!hub || locked) && !import.meta.env.DEV && hash !== '#/gallery' && hash !== '#/demo' && !settingsDemo;
   // Keep the claim across routes with app headers. Sign-in and standalone demos keep the system frame.
   const ownsFrame = useOwnFrame(window, !needsSignIn && hash !== '#/gallery' && !catalogTab && !settingsDemo);
   if (needsSignIn) {
@@ -1437,7 +1488,7 @@ export function App() {
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
       {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : settingsDemo ? <SettingsDemo section={hash.split('/')[3] || undefined} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoMachines} agents={agents} onBack={() => go('#/')} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} live={!hub || link === 'live'} revokeHeld={hub && changes ? revokeHeld : undefined}
         pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : settingsPage ? <DevicePage section={settingsSectionOf(hash)} {...deviceProps} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
-        : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={() => setPalette(true)} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demoMessages} onOpen={open} onBack={() => go(backOf(screenNow) ?? '#/')}
+        : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demoMessages} onOpen={open} onBack={() => go(backOf(screenNow) ?? '#/')}
           // t-4269: the board is a place of the phone's bottom bar; More is a page of its own (t-4421).
           bottom={phoneDetails === 'board' ? <PhoneBar current="board" needs={needsYou(approvalsNow, agents).length + (pairing.ui?.cards.length ?? 0)} /> : undefined} />
         : phoneOffice ? <PhoneOffice onBack={() => go(backOf(screenNow) ?? '#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
@@ -1452,13 +1503,13 @@ export function App() {
         ? <Focus agent={selectedAgent} approvals={live ? approvalList(live) : hub ? [] : demoApprovals} onResolve={answerRequest} notice={notice ? t(notice) : undefined} stale={hub ? link !== 'live' : false} chatSource={selectedAgent?.terminal === false ? chatOf(selectedAgent) : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal} onBack={() => go('#/')} />
         : phone
         ? <PhoneHome view={screenNow.kind === 'needs' || screenNow.kind === 'agents' || screenNow.kind === 'more' ? screenNow.kind : 'home'} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} approvals={approvalsNow} boards={boardList} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
-          link={hub ? link : 'live'} onRetry={api ? api.retry : undefined} onOpen={open} onCommand={() => setPalette(true)} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
+          link={hub ? link : 'live'} onRetry={api ? api.retry : undefined} onOpen={open} onCommand={openPalette} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
           onStart={hub && api && live && changes ? () => openStart() : (!hub && import.meta.env.DEV ? () => openStart() : undefined)} />
         : <Console shell={shellOn} agents={agents} machines={live ? machines(live) : hub || !shellOn ? [] : demoMachines} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
           approvals={live ? approvalList(live) : hub ? [] : demoApprovals} messages={live ? recentMessages(live) : hub ? [] : demoMessages} heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demoMessages} boards={boardList} locations={locations} terminalFor={terminalFor} chatOf={hub && api ? chatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
           onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={notice ? t(notice) : undefined} link={hub ? link : 'live'} behind={!!hub && behind} onRetry={api ? api.retry : undefined}
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
-          onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={() => setPalette(true)} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
+          onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={openPalette} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
           start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes} previews={previews}
           projectScope={{ selected: consoleProject, select: selectConsoleProject }} settings={settingsHost} />}
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
@@ -1471,7 +1522,16 @@ export function App() {
           onAnswer={async (approve, replace) => { const result = await pairing.ui!.onAnswer(request, approve, replace); if (result === 'ok') done(true); return result; }} /> }))}
         after={recordOwner && changes && !waiting[0] && !shownSignIn && recordToConfirm ? { key: `address:${recordDraftKey}`, render: (more, done) => <HubRecordCard draft={recordToConfirm} current={recordInForce ?? undefined} moreWaiting={more}
           onConfirm={async () => { const result = await confirmRecord(); if (result === undefined) done(true); return result; }} onLater={() => { setRecordLater((l) => new Set(l).add(recordDraftKey)); done(); }} /> } : undefined} />
-      {palette && <CommandPalette items={items} onClose={() => setPalette(false)} />}
+      {!locked && clipboardOpen && clipboard && device && <ClipboardDialog key={device.id} deviceId={device.id} send={clipboard}
+        paste={clipboardTarget.current} denied={clipboardDenied} onRefused={() => {
+          if (clipboardOwner.current !== clipboard) return;
+          setClipboardDenied(true);
+          setClipboardOpen(true);
+        }} close={() => { clipboardTarget.current = undefined; setClipboardOpen(false); }} />}
+      {palette && <CommandPalette items={items} onClose={(chosen) => {
+        if (chosen?.id !== 'clipboard.open') paletteOrigin.current = undefined;
+        setPalette(false);
+      }} />}
       {/* t-3729: the one right-click menu open now, from any part of the window. */}
       <ContextMenuHost />
       <LastReplyDialog agents={agents} access={lastReplyAccess} />

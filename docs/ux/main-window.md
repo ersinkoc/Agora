@@ -754,3 +754,15 @@ out a chat's Enter hint so its chat keeps the room; the full-size view always sh
 the pane beside it, and the terminal settings scroll inside themselves in a short pane.
 Copy the actual routing identifier, never construct it from the host name. The address remains selectable when clipboard access
 is unavailable and the UI explains manual copying. Demo tiles without an enrolled identity offer no fictitious address.
+
+### Clipboard across devices
+
+In a secure, connected window, open **Clipboard** from the command palette. Enable it on each device, then
+match the code on the second device with the code offered by an enabled device. Before sharing in the
+opposite direction, verify the first device's code on the second one too.
+
+Use **Add copied text**. If the window cannot read your clipboard, paste into the field and use **Add to clipboard**. Items last
+15 minutes. Open an item on another approved device to copy it there. To paste into an agent instead,
+focus its terminal or draft before opening the command palette (Ctrl+Shift+K from a terminal), then use **Paste here**. A draft stays
+unsent, and terminals use the same confirmation as ordinary paste. Use **Clear clipboard** to remove
+the shared items.

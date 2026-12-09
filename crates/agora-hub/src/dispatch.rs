@@ -94,6 +94,7 @@ pub fn command_name(req: &CommandRequest) -> String {
     match &req.command {
         Some(C::AgentPromptBound(_)) => return "AgentPromptBound".into(),
         Some(C::AgentPromptBoundStatus(_)) => return "AgentPromptBoundStatus".into(),
+        Some(C::Clipboard(_)) => return "Clipboard".into(),
         _ => {}
     }
     let dbg = format!("{:?}", req.command);

@@ -278,6 +278,30 @@ where
             .await?;
         return Ok(());
     }
+    if let Some(command_request::Command::Clipboard(request)) = &req.command {
+        let result = if !crate::clipboard::available() {
+            Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::CLIPBOARD_V1))
+        } else if req.target_node.is_empty() {
+            hub.clipboard
+                .command(hub.store(), &who.user, request, now_ms())
+        } else {
+            Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"))
+        };
+        let resp = match result {
+            Ok(Some(reply)) => ok_result(
+                req.request_id,
+                command_ok::Result::Clipboard(v1::ClipboardResult {
+                    result: Some(reply),
+                }),
+            ),
+            Ok(None) => ok_result(req.request_id, command_ok::Result::Empty(v1::Empty {})),
+            Err(error) => error_response(&req.request_id, &error),
+        };
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
     // ADR-0130 Amendment B: each person's own notices, answered by the hub for everyone, each page with their access now.
     if let Some(resp) = personal_notices_command(hub, who, &req) {
         conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))

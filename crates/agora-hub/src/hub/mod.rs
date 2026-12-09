@@ -331,6 +331,7 @@ pub struct Hub {
     starters: Mutex<std::collections::VecDeque<(String, String)>>,
     /// ADR-0113 step 4 and ADR-0114: each person's writes of their settings value and of their plugin grants.
     settings_writes: crate::dispatch::WriteRates,
+    pub(crate) clipboard: crate::clipboard::Clipboard,
     grant_writes: crate::dispatch::WriteRates,
     pub(crate) github_people: crate::dispatch::WriteRates,
     pub(crate) github_bindings: crate::dispatch::WriteRates,
@@ -596,6 +597,7 @@ impl Hub {
             leader_gives: Mutex::default(),
             personal_hints: Mutex::new(std::collections::HashMap::new()),
             starters: Mutex::new(std::collections::VecDeque::new()),
+            clipboard: crate::clipboard::Clipboard::default(),
             settings_writes: crate::dispatch::WriteRates::new(
                 crate::dispatch::MAX_SETTINGS_WRITES,
                 crate::dispatch::WRITE_WINDOW,

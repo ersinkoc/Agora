@@ -594,6 +594,11 @@ export function connectLive(o: LiveOptions): Live {
             if (!roleKnown) { if (held.length < HELD_MAX) held.push(send); return; }
             if (mayChange(role)) send();
           },
+          pasteShared(bytes) {
+            if (!terminals.has(stream) || !roleKnown || !mayChange(role) || !isOpen) return Promise.resolve(false);
+            return request(STREAM_COMMANDS, node, { terminalInput: { terminalId, data: bytes } }, true)
+              .then(() => true, () => false);
+          },
           resize(cols, rows) {
             const t = terminals.get(stream);
             if (!t) return;
