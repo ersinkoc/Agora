@@ -7,6 +7,14 @@ Fixtures are replayed at 120x40 unless their filename specifies the capture size
 `<name>@<cols>x<rows>.screen`, with a matching `<name>@<cols>x<rows>.expect`.
 Keep the raw captured bytes and use the original terminal size so wrapping and clipping are tested.
 
+**Home preview hints.** The window's companion manifest `manifests/agents/preview-hints.json` holds optional `kinds.<kind>.strip`
+entries for built-in kinds, keyed by their manifest kind ID. Each entry supplies a nonempty literal `suffix` and an optional literal
+`replacement` (empty by default). These apply only to the last line of Home's fallback terminal preview. A hint can match the entire
+line or start after whitespace at its end. `replacement` lets a kind retain punctuation around the remaining text. Home omits a
+bare one-character prompt (`$`, `#`, `%`, `>`, or `❯`). Omit a kind to leave its preview hints alone. Plain terminal rows for the web
+fixture tests live in `manifests/agents/fixtures/preview/<kind>/`.
+The L1 terminal detection engine uses the original terminal bytes and its own rules.
+
 **Where agent kinds come from.** The `agora` binary carries every `manifests/agents/*.toml` of the repository it was built from
 as built-in defaults (`agora-node::manifests::BUILT_IN`, compiled in with `include_str!`; fixtures are not), so a fresh install
 offers every shipped agent with nothing copied. It also has a built-in `shell` kind made on the machine itself, not from a

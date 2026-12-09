@@ -19,6 +19,7 @@ import { AgentNumber } from './AgentNumber';
 import type { AgentNumberLabel } from '../net/agentNumber';
 import { visible } from '../net/hidden';
 import { useAgentMenu } from './agentMenu';
+import previewHints from '../../../../manifests/agents/preview-hints.json';
 
 // What the fleet console adds to a tile: where it is drawn (the group already names the machine or the project, so the tile names the
 // other one), what the agent asks for, and the time. Without it the tile is the plain one of the gallery.
@@ -33,11 +34,30 @@ export interface TileContext {
   short?: boolean;
 }
 
-// The one line that says what the agent is doing, from what the window has: the last line of its terminal when it has a preview,
-// else what it asks for, else why it stopped. Nothing is made up: with none of these the tile has no line.
+const previewKinds: Readonly<Record<string, { strip: readonly { suffix: string; replacement?: string }[] }>> = previewHints.kinds;
+
+/** Home's fallback uses the last visible preview line, with literal key hints listed by the agent kind. */
+function homePreview(a: AgentTileModel): string {
+  let line = lastLine(a.preview);
+  const kind = a.runsInside?.kind ?? kindOf(a);
+  const hints = Object.hasOwn(previewKinds, kind) ? previewKinds[kind]?.strip ?? [] : [];
+  for (const { suffix, replacement = '' } of hints) {
+    if (line === suffix) return '';
+    if (line.endsWith(suffix)) {
+      const before = line.slice(0, -suffix.length);
+      if (/\s$/u.test(before)) {
+        line = `${before.trimEnd()}${replacement}`;
+        break;
+      }
+    }
+  }
+  return /^[#$%>❯]$/u.test(line) ? '' : line;
+}
+
+// An outstanding request describes what the agent is waiting for. The Home fallback cleans up its preview line.
 function activity(a: AgentTileModel, ctx: TileContext): string {
-  const line = lastLine(a.preview);
   if (ctx.ask && a.state === 'needs-you' && !a.closed) return t('fleet-tile-asks', { what: ctx.ask });
+  const line = ctx.short ? homePreview(a) : lastLine(a.preview);
   if (line && !a.closed) return line;
   if (a.interrupted) return t('fleet-tile-stopped');
   // The badge already says it ended with an error; the line adds what the badge does not: the exit code.

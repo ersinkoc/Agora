@@ -1,0 +1,16 @@
+{
+  "kinds": {
+    "claude-code": {
+      "strip": [
+        { "suffix": "(esc to interrupt)" },
+        { "suffix": "· esc to interrupt" }
+      ]
+    },
+    "codex": {
+      "strip": [
+        { "suffix": "(esc to interrupt)" },
+        { "suffix": "• esc to interrupt)", "replacement": ")" }
+      ]
+    }
+  }
+}
