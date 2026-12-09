@@ -343,6 +343,11 @@ jobs:
           node scripts/e2e-tab-names.mjs
           E2E_ENGINE=webkit node scripts/e2e-tab-names.mjs
         timeout-minutes: 10
+      - name: The left list's groups are cards with a title band, in Chromium and WebKit (t-5122)
+        run: |
+          node scripts/screenshots-sidebar-groups.mjs
+          E2E_ENGINE=webkit node scripts/screenshots-sidebar-groups.mjs
+        timeout-minutes: 10
       - name: The phone's bottom bar, Home's first request and its places, under WebKit (t-4513)
         run: node scripts/e2e-phone-frame.mjs
         env:

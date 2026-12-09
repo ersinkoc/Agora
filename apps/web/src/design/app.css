@@ -148,6 +148,19 @@
   .ide-card[aria-current='true'] { border-color: var(--accent); }
   .ide-card > .kit-avatar { margin-top: 0.125rem; }
   .ide-card > .kit-mark, .ide-card > [data-no-ask], .ide-card > [data-finished-mark] { margin-top: 0.1875rem; }
+  /* A group of the Agents list (a machine, a project, a kind, a state, and Needs you, Other agents, Closed) is one card (t-5122, the
+     maintainer 2026-12-09: the groups ran together): a quiet frame on surface-1, its name in a title band on surface-2 above its rows,
+     6 px between cards. Folded, the card is its band. The band's hover is a step darker than surface-2, so it still shows; the head's
+     hidden + and ⋯ take the band's colour (bg-inherit), whichever it is. A band that is only a title (Needs you,
+     Other agents) has no hover. No coloured side bar: a project's colour stays on its folder. */
+  .ide-group { @apply mb-1.5 rounded-s border border-line bg-surface-1; }
+  .ide-group__head { @apply bg-surface-2; border-radius: calc(var(--radius-s) - 1px) calc(var(--radius-s) - 1px) 0 0; }
+  .ide-group__head:last-child { border-radius: calc(var(--radius-s) - 1px); }
+  .ide-group__head:not(:last-child) { @apply border-b border-line; }
+  .ide-group__head:has(> button):hover { background: color-mix(in oklab, var(--text) 6%, var(--surface-2)); }
+  .ide-group__head > .ide-row { border-radius: inherit; }
+  .ide-group__head > .ide-row:hover { background: transparent; }
+  .ide-group__body { padding: 0.125rem 0.25rem 0.25rem; }
   .ide-tab { @apply flex min-w-[7rem] max-w-[13.75rem] shrink items-center gap-2 border-e border-tabbar-line px-3 text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink; height: var(--pane-bar-height, 2.25rem); }
   .tab-strip .ide-tab[data-cut] { visibility: hidden; }
   /* A tab's floor, in rem so it holds at any zoom: an agent's tab keeps its avatar (who it is, always), about eight characters of its name

@@ -313,7 +313,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   const groupName = (title: string) => <span className="min-w-0 flex-1 truncate" style={{ minWidth: `${Math.min(12, [...title].length)}ch` }} data-group-name>{title}</span>;
   // A group head's + and ⋯ take no room while hidden: they lie over the head's end on hover or focus, as an agent card's do; on a touch
   // screen, where they always show, they have room of their own.
-  const groupActions = 'absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100';
+  const groupActions = 'absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-inherit opacity-0 focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100';
 
   const projectSection = (row: SidebarProject) => {
     const key = `~project:${row.key}`;
@@ -323,8 +323,8 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     // The most urgent first: in the window shell no Needs you group above repeats them (t-4238).
     const live = sortByUrgency(row.agents.filter((a) => !a.closed));
     const stopped = row.agents.filter((a) => a.closed);
-    return <section key={key} data-group={row.key} data-project-kept={row.kept ? 'true' : undefined} className="mb-0.5">
-      <div className="group relative flex items-center">
+    return <section key={key} data-group={row.key} data-project-kept={row.kept ? 'true' : undefined} className="ide-group">
+      <div className="ide-group__head group relative flex items-center">
         <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!folded.has(key)} onClick={() => fold(key)} data-project-row={row.key}
           // The context-menu key or Shift+F10 opens the row's ⋯ (docs/ux/sidebar-projects.md).
           onKeyDown={(e) => {
@@ -346,7 +346,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
             className="ide-iconbtn size-6" />
         </span>
       </div>
-      {!folded.has(key) && <div className="ms-3 border-s border-line ps-1">
+      {!folded.has(key) && <div className="ide-group__body">
         {starter && !watching && <ProjectStartNotes row={row} starter={starter} machines={machinesNow} />}
         {live.length === 0 && stopped.length === 0 && !starter?.pending.has(row.key) && <p className="m-0 px-2 py-1 text-xs text-muted" data-project-empty>{t('sidebar-no-agents')}</p>}
         <ExplorerRows {...rowWindow} items={live} idOf={agentId} renderRow={a => agentRow(a, 0)} />
@@ -387,32 +387,34 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         their text (min-width 0 on every row, the offline time and Resume at most part of a row), and nothing wider can still scroll
         sideways. A classic scrollbar takes its room only while the list scrolls: a room kept always cut every row by its width
         (a helper's name below its floor, t-4097). */}
-    <nav ref={setViewport} data-agent-count={fleet.length} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
+    <nav ref={setViewport} data-agent-count={fleet.length} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-1.5 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
       {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t('machines-empty')}</p>}
       {removed && <p role="status" data-project-removed className="m-0 mx-1 mb-1.5 flex items-center gap-2 rounded-s border border-line bg-surface-1 px-2 py-1 text-xs">
         <span className="min-w-0 flex-1 truncate">{t('project-removed', { name: visible(removed.name) })}</span>
         <button type="button" className="ide-chip flex-none text-ink" onClick={() => { restoreProject(removed.key, removed.before); setRemoved(undefined); }}>{t('project-removed-undo')}</button>
       </p>}
-      {waiting.length > 0 && <section data-needs-you className="mb-1.5 rounded-s border border-line bg-surface-1 p-1" aria-label={t('state-needs-you')}>
-        <div className="flex items-center gap-1.5 px-1.5 pb-0.5 pt-0.5 text-xs font-medium"><StatusMark state="needs-you" /><span className="flex-1">{t('state-needs-you')}</span><span className="text-muted">{waiting.length}</span></div>
-        <ExplorerRows {...rowWindow} items={waiting} idOf={agentId} renderRow={a => agentRow(a, 0, 'waiting')} />
+      {waiting.length > 0 && <section data-needs-you className="ide-group" aria-label={t('state-needs-you')}>
+        <div className="ide-group__head flex items-center gap-2 px-2 py-1 font-medium"><StatusMark state="needs-you" /><span className="flex-1">{t('state-needs-you')}</span><span className="text-xs font-normal text-muted">{waiting.length}</span></div>
+        <div className="ide-group__body"><ExplorerRows {...rowWindow} items={waiting} idOf={agentId} renderRow={a => agentRow(a, 0, 'waiting')} /></div>
       </section>}
       {rows && rows.pinned.length > 0 && heading(t('sidebar-pinned'), 'pinned')}
       {rows?.pinned.map(projectSection)}
       {rows && rows.pinned.length > 0 && rows.recent.length > 0 && heading(t('sidebar-recent'), 'recent')}
       {rows?.recent.map(projectSection)}
-      {rows && rows.other.length > 0 && <section data-sidebar-other className="mb-0.5" aria-label={t('sidebar-other-agents')}>
-        {heading(t('sidebar-other-agents'), 'other')}
-        <ExplorerRows {...rowWindow} items={rows.other.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
-        <ExplorerRows {...rowWindow} items={rows.other.filter((a) => a.closed)} idOf={agentId} renderRow={stoppedRow} />
+      {rows && rows.other.length > 0 && <section data-sidebar-other className="ide-group" aria-label={t('sidebar-other-agents')}>
+        <div className="ide-group__head px-2 py-1 font-medium" data-sidebar-heading="other">{t('sidebar-other-agents')}</div>
+        <div className="ide-group__body">
+          <ExplorerRows {...rowWindow} items={rows.other.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
+          <ExplorerRows {...rowWindow} items={rows.other.filter((a) => a.closed)} idOf={agentId} renderRow={stoppedRow} />
+        </div>
       </section>}
       {by !== 'machine' && flat.map((g) => {
         const key = `~${by}:${g.key}`;
         const sp = by === 'project' ? spread.get(g.key) : undefined;
         const title = groupTitle(g, by);
         const colour = by === 'project' ? projectColour(g.key) : undefined;
-        return <section key={key} data-group={g.key} className="mb-0.5">
-          <div className="group relative flex items-center">
+        return <section key={key} data-group={g.key} className="ide-group">
+          <div className="ide-group__head group relative flex items-center">
             <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!folded.has(key)} onClick={() => fold(key)}>
               <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${folded.has(key) ? 'rtl:rotate-180' : 'rotate-90'}`} />
               {by === 'project' && <ProjectFolder colour={colour} />}
@@ -421,8 +423,8 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
             </button>
             {colour && <span className={groupActions} data-group-actions><ProjectColourMenu projectId={g.key} name={title} colour={colour} className="ide-iconbtn size-6" /></span>}
           </div>
-          {!folded.has(key) && <div className="ms-3 border-s border-line ps-1">
-                <ExplorerRows {...rowWindow} items={g.agents.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
+          {!folded.has(key) && <div className="ide-group__body">
+            <ExplorerRows {...rowWindow} items={g.agents.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
             {g.agents.some((a) => a.closed) && <div role="group" aria-label={t('interrupted-section')}>
               <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
               <ExplorerRows {...rowWindow} items={g.agents.filter((a) => a.closed)} idOf={agentId} renderRow={stoppedRow} />
@@ -438,8 +440,8 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         const name = m?.name ?? machine;
         // ADR-0070: an offline machine says when it was last heard from: "offline · 2 hr" on the row, the full words in its tooltip.
         const seen = m && !m.online ? t('machine-last-seen', { when: ago(m.lastSeenMs, now) }) : undefined;
-        return <section key={machine} data-machine-id={machine} data-online={m?.online ? 'true' : 'false'} className="mb-0.5">
-          <div className="group relative flex items-center">
+        return <section key={machine} data-machine-id={machine} data-online={m?.online ? 'true' : 'false'} className="ide-group">
+          <div className="ide-group__head group relative flex items-center">
             <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!closed} aria-label={t('ide-toggle-machine', { name: visible(name) })} title={seen ? `${t('machine-offline')} · ${seen}` : undefined} onClick={() => fold(machine)}>
               <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${closed ? 'rtl:rotate-180' : 'rotate-90'}`} />
               <span aria-hidden className={`size-2 flex-none rounded-full ${m?.online ? 'bg-finished' : 'bg-unknown'}`} />
@@ -450,25 +452,28 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
             </button>
             {onStart && m?.online && <span className={groupActions} data-group-actions><button type="button" className="ide-iconbtn size-6" onClick={() => onStart(machine)} aria-label={t('ide-add-here', { machine: visible(name) })} title={t('ide-add-here', { machine: visible(name) })}><Icon name="plus" className="size-3.5" /></button></span>}
           </div>
-          {!closed && [...folders.entries()].map(([folder, list]) => <div key={folder} className="ms-3 border-s border-line ps-1">
+          {!closed && (folders.size > 0 || stopped.length > 0) && <div className="ide-group__body">
+          {[...folders.entries()].map(([folder, list]) => <div key={folder}>
             <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-xs text-muted"><ProjectFolder colour={projectColour(list[0]?.projectId)} /><span className="truncate">{visible(list[0]?.project || folder)}</span>{(() => { const sp = list[0]?.projectId ? spread.get(list[0].projectId) : undefined; return sharedAcross(sp) ? <ProjectChip spread={sp} compact /> : null; })()}</div>
             <ExplorerRows {...rowWindow} items={helperTree(list)} idOf={row => row.agent.id}
               renderRow={({ agent: a, depth }) => agentRow(a, depth)} />
           </div>)}
-          {!closed && stopped.length > 0 && <div className="ms-3 border-s border-line ps-1" role="group" aria-label={t('interrupted-section')}>
+          {stopped.length > 0 && <div role="group" aria-label={t('interrupted-section')}>
             <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
             <ExplorerRows {...rowWindow} items={stopped} idOf={agentId} renderRow={stoppedRow} />
           </div>}
+          </div>}
         </section>;
       })}
-      {closed.length > 0 && <section className="mt-2 border-t border-line pt-1" aria-label={t('closed-section')}>
-        <div className="flex items-center">
+      {closed.length > 0 && <section className="ide-group" aria-label={t('closed-section')}>
+        <div className="ide-group__head flex items-center">
           <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!folded.has('~closed')} onClick={() => fold('~closed')}>
             <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${folded.has('~closed') ? 'rtl:rotate-180' : 'rotate-90'}`} />
             <span className="min-w-0 flex-1 truncate">{t('closed-section')}</span><span className="text-xs font-normal text-muted">{closed.length}</span>
           </button>
           <Button variant="ghost" size="sm" className="me-1" onClick={() => onDismiss(closed.map((a) => a.id))} aria-label={t('closed-clear')} title={everyone ? t('closed-clear-everyone') : undefined}>{t('closed-clear-short')}</Button>
         </div>
+        {(forgetError || !folded.has('~closed')) && <div className="ide-group__body">
         {forgetError && <p role="alert" className="m-0 px-2 py-1 text-xs text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</p>}
         {!folded.has('~closed') && <ExplorerRows {...rowWindow} items={closed} idOf={agentId} renderRow={a => <li key={a.id} className="group flex items-center">
             <button type="button" className="ide-row min-w-0 flex-1" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} title={`${visible(a.machine)} · ${visible(a.workspace)}`}>
@@ -480,6 +485,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
             </button>
             <button type="button" className="ide-iconbtn size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100" onClick={() => onDismiss([a.id])} aria-label={t(everyone ? 'closed-forget' : 'closed-dismiss')} title={t(everyone ? 'closed-forget' : 'closed-dismiss')}><Icon name="close" className="size-3.5" /></button>
           </li>} />}
+        </div>}
       </section>}
       {fleet.length > 0 && (by === 'machine' ? tree.size === 0 : rows ? rows.pinned.length + rows.recent.length + rows.other.length === 0 : flat.length === 0) && closed.length === 0 && <p className="muted px-3 py-2">{t('filter-none')}</p>}
       {fleet.length === 0 && machines.length > 0 && !(rows && rows.pinned.length + rows.recent.length > 0) && <p className="muted px-3 py-2">{t(watching ? 'fleet-watch-empty' : 'fleet-empty')}</p>}

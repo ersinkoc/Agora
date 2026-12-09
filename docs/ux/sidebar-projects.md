@@ -29,6 +29,14 @@ the list quicker to use, like the project list on the left of a desktop coding t
    agent first (round 3 close audit, t-4362). A project row shows
    its colour, its name, `×2` when it lives on several machines, and the counts of what needs you, what works and how many agents it
    has. It expands to its agents, drawn as the same two-line cards as today.
+
+   Each group is one card (t-5122, the maintainer 2026-12-09: the groups ran together), in every grouping (machine, project, kind,
+   state) and for Needs you, Other agents and Closed too: a quiet 1 px frame on the list's surface, the group's name and counts in a
+   title band of a darker surface (surface-2) above its rows, 6 px between cards. Folded, the card is its band. Its rows have no guide
+   line on their start side; in the machine grouping a project is a small text head inside the machine's card, not a card of its own.
+   The project's colour stays on its folder icon, never a coloured side bar. Screens: `docs/ux/screens/sidebar-groups-{machine,project,
+   kind,state}-{dark,light}.png` and the old frame's `sidebar-groups-old-project-{dark,light}.png` (`scripts/screenshots-sidebar-groups.mjs`,
+   which also measures the cards at 220, 288 and 390 px, in both frames).
 2. **A project with no agent stays.** It says "No agents yet" with a button that starts its usual agent.
 3. **Search** finds projects and agents by name, machine or branch, as the filter does today.
 4. **Add a project** sits at the foot of the list and in the header (a folder icon).

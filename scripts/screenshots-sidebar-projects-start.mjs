@@ -46,6 +46,8 @@ try {
         if (sessionStorage.getItem('seeded')) return;
         sessionStorage.setItem('seeded', '1');
         localStorage.setItem('agora.attention.mode', 'off');
+        // The window opens on Home since the shell frame (t-3703); the list is on the Agents place.
+        localStorage.setItem('agora.shell.place', 'agents');
         localStorage.setItem('agora.projects.v1', projects);
         localStorage.setItem('agora.project-starts.v1', usual);
       } catch { /* the defaults then */ }

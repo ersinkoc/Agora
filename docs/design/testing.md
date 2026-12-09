@@ -37,6 +37,7 @@ in WebKit (`E2E_ENGINE=webkit`, the desktop app's engine on macOS) under both fr
 | A chat's message box in a crowded window | `e2e-pane-composer` | default | yes, and WebKit |
 | The Agents list, tabs and file rows without a bar on one side, in a narrow pane and on a touch screen | `e2e-explorer-no-bars` (built demo) | shell and old | WebKit only |
 | A pane's tabs with whole names, or behind **+N**, from 1100 to 1920 px | `e2e-tab-names` (demo) | shell | yes, and WebKit |
+| The left list's groups as cards with a title band (four groupings, 220 to 390 px) | `screenshots-sidebar-groups` | shell | yes, and WebKit |
 | The grid, a divider, maximize, a pane as a tab, a saved layout | `e2e-layout` | default | no |
 | Typing into a terminal under signed input (the terminal's own replies never ask) | `e2e-terminal-typing-grant` | default | yes |
 | Handing a task on at its holder's checkpoint, on a machine's board and on the shared board | `e2e-task-handon`, `e2e-task-handon-shared` | default | yes |
