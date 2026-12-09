@@ -10,6 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use agora_core::{ProjectId, Worktree, WorktreeError};
 
 mod checkpoint_fetch;
+mod ref_paths;
 pub mod trusted_alternates;
 mod utf16;
 
@@ -101,6 +102,11 @@ const HARDENED: [&str; 10] = [
     "-c",
     "core.attributesFile=/dev/null",
 ];
+
+/// The name and address a node git writes where git records who moved a ref (a reflog line), in place of the config's `user.name`
+/// and `user.email`: an agent may write the config, and a line that reaches a file through a link ([`ref_paths`]) must not carry its
+/// text (t-5315). The node itself makes no commit.
+const NODE_IDENT: (&str, &str) = ("node", "node@node.invalid");
 
 /// `git -C dir` with [`HARDENED`] and the node's environment (no prompts, no optional locks, plain English output), and with every
 /// filter driver defined in the repository's own config (see [`repository_filters`]) blanked.
@@ -1064,6 +1070,10 @@ fn plain_hardened(dir: &Path, pinned: Pin) -> GitCommand {
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_COMMITTER_NAME", NODE_IDENT.0)
+        .env("GIT_COMMITTER_EMAIL", NODE_IDENT.1)
+        .env("GIT_AUTHOR_NAME", NODE_IDENT.0)
+        .env("GIT_AUTHOR_EMAIL", NODE_IDENT.1)
         .env_remove("GIT_CONFIG_COUNT")
         .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
         .env_remove("GIT_OBJECT_DIRECTORY")
@@ -1265,9 +1275,29 @@ pub fn create_worktree(
         }
         args.push(base);
     }
+    // t-5315: the new branch's log, never written through a link an agent of this checkout may have put on its way. Its ref and the
+    // config (a base sets the upstream) are the pin's ([`links_free`]). The look once git has run is the start's
+    // ([`create_start_worktree`]), which can take back what git made.
+    ref_paths::refuse_linked(&pinned_common(checkout)?, &[branch_log(branch)])?;
     git(checkout, &args)?;
     record_made(Path::new(path.as_ref()), Some(checkout));
     Ok(())
+}
+
+/// Where git keeps `branch`'s log, relative to the shared Git folder.
+fn branch_log(branch: &str) -> String {
+    format!("logs/refs/heads/{branch}")
+}
+
+/// The shared Git folder the node's git is pinned to for `dir` (t-5315): a linked worktree's recorded shared folder, or a plain
+/// checkout's own Git folder.
+fn pinned_common(dir: &Path) -> Result<PathBuf, GitError> {
+    match pin(dir) {
+        Pin::Refused => Err(GitError::NotARepository(dir.to_path_buf())),
+        Pin::Moved => Err(GitError::LinksMoved(dir.to_path_buf())),
+        Pin::Dirs(_, common, _, _) => Ok(common),
+        Pin::Plain(git_dir, ..) => Ok(git_dir),
+    }
 }
 
 /// Receipt for a worktree made for one pending start. Ordinary worktree removal never deletes a branch.
@@ -1307,6 +1337,7 @@ pub(crate) fn create_start_worktree(
     if branch_exists(checkout, branch)? {
         return Err(GitError::BranchExists(branch.into()));
     }
+    let common = pinned_common(checkout)?;
     let start = StartWorktree {
         checkout: checkout.to_path_buf(),
         worktree: worktree.to_path_buf(),
@@ -1319,10 +1350,23 @@ pub(crate) fn create_start_worktree(
         let _ = start.delete_branch();
         return Err(e);
     }
-    Ok(start)
+    start.unlinked_after(&common)
 }
 
 impl StartWorktree {
+    /// t-5315: the look once git has made the branch. A link put on the way to its log while git ran (git followed it) takes the start
+    /// back, so the worktree and branch are not left behind; the rollback's own look keeps the log's deletion off that link, and a
+    /// branch it cannot delete so stays.
+    fn unlinked_after(self, common: &Path) -> Result<Self, GitError> {
+        match ref_paths::refuse_linked(common, &[branch_log(&self.branch)]) {
+            Ok(()) => Ok(self),
+            Err(refused) => {
+                let _ = self.rollback();
+                Err(refused)
+            }
+        }
+    }
+
     /// Where the worktree was made.
     pub(crate) fn path(&self) -> &Path {
         &self.worktree
@@ -1352,12 +1396,17 @@ impl StartWorktree {
         if symbolic.status.code() != Some(1) {
             return Ok(());
         }
+        // t-5315: deleting the ref deletes its log, never through a link on its way (a folder link would have git delete a file of
+        // the same name elsewhere). The ref and `packed-refs` are the pin's ([`links_free`]).
+        let common = pinned_common(&self.checkout)?;
+        let written = [branch_log(&self.branch)];
+        ref_paths::refuse_linked(&common, &written)?;
         // Never follow a symbolic ref even if another process rewrites it after the check above.
         git_refs(
             &self.checkout,
             &["update-ref", "--no-deref", "-d", &reference, &self.initial],
-        )
-        .map(|_| ())
+        )?;
+        ref_paths::refuse_linked(&common, &written)
     }
 }
 
@@ -3412,6 +3461,134 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             failed.err()
         );
         assert!(branch_exists(&r.dir, "agent/kept").expect("look"));
+    }
+
+    /// t-5315: an agent the node confines to its worktree may still write its checkout's `refs` and `logs/refs` (on Linux its whole Git
+    /// folder, config included), and git follows a link there. A branch the node makes appends its reflog line through a link at the
+    /// log, in the name the config gives. The node refuses, and the file the link names is unchanged.
+    #[test]
+    fn a_branch_the_node_makes_writes_nothing_through_a_linked_reflog() {
+        let r = Repo::new(None);
+        r.git(&["config", "user.name", "INJECTED;echo hi;#"]);
+        let outside = r.wt("w2");
+        fs::create_dir_all(&outside).expect("mkdir");
+        let target = outside.join("target");
+        fs::write(&target, "kept\n").expect("write");
+        let logs = r.dir.join(".git/logs/refs/heads/agent");
+        fs::create_dir_all(&logs).expect("mkdir");
+        if agora_platform::symlink(&target, &logs.join("one")).is_err() {
+            return; // No file links here (Windows without the privilege): the folder case below covers this system.
+        }
+        let made = create_worktree(&r.dir, &r.wt("w1"), "agent/one", None);
+        assert_eq!(fs::read_to_string(&target).expect("read"), "kept\n");
+        assert!(matches!(made, Err(GitError::LinksMoved(_))), "{made:?}");
+    }
+
+    /// t-5315: a link at a folder on the way to a new branch's log or ref (a junction on Windows, which needs no privilege) would have
+    /// git create the log or the ref in the folder it names. Nothing new appears there. A link in `refs` the pin refuses already
+    /// ([`links_free`]); one in `logs` it does not.
+    #[test]
+    fn a_branch_the_node_makes_writes_nothing_through_a_linked_folder() {
+        for linked in ["logs", "logs/refs", "logs/refs/heads", "refs/heads"] {
+            let r = Repo::new(None);
+            let outside = r.wt("w2");
+            let real = r.dir.join(".git").join(linked);
+            // The folder's content moves to where the link leads, so the repository still reads as it was.
+            fs::rename(&real, &outside).expect("move");
+            if agora_platform::link_dir(&outside, &real).is_err() {
+                return;
+            }
+            let before = names(&outside);
+            let made = create_worktree(&r.dir, &r.wt("w1"), "agent/one", None);
+            assert_eq!(names(&outside), before, "{linked}");
+            assert!(made.is_err(), "{linked}");
+        }
+    }
+
+    /// t-5315: a failed start deletes the branch it made, and git rewrites `packed-refs` to do it, at the file a link there names. The
+    /// pin refuses that link ([`links_free`]); this keeps it so.
+    #[test]
+    fn a_failed_starts_branch_is_deleted_through_no_linked_packed_refs() {
+        let r = Repo::new(None);
+        let start = create_start_worktree(&r.dir, &r.wt("w1"), "agent/one", None).expect("start");
+        r.git(&["pack-refs", "--all"]);
+        let outside = r.wt("w2");
+        fs::create_dir_all(&outside).expect("mkdir");
+        let target = outside.join("target");
+        let packed = r.dir.join(".git/packed-refs");
+        fs::rename(&packed, &target).expect("move");
+        let kept = fs::read(&target).expect("read");
+        if agora_platform::symlink(&target, &packed).is_err() {
+            return;
+        }
+        let rolled = start.rollback();
+        assert_eq!(fs::read(&target).expect("read"), kept);
+        assert!(rolled.is_err());
+    }
+
+    /// t-5315 (review F1): a link put on the way to a start's branch log while git makes it is seen once git has run, and the start is
+    /// taken back rather than left behind: the worktree goes, and the branch whose log would be deleted through the link stays.
+    #[test]
+    fn a_start_whose_log_was_linked_while_git_ran_is_taken_back() {
+        let r = Repo::new(None);
+        let common = pinned_common(&r.dir).expect("pin");
+        let start = create_start_worktree(&r.dir, &r.wt("w1"), "agent/one", None).expect("start");
+        // What an agent does while `git worktree add` runs: the log's folder swapped for a link to a folder of the person's.
+        let outside = r.wt("w2");
+        let real = r.dir.join(".git/logs/refs/heads/agent");
+        fs::rename(&real, &outside).expect("move");
+        if agora_platform::link_dir(&outside, &real).is_err() {
+            return;
+        }
+        let before = names(&outside);
+        let taken = start.unlinked_after(&common);
+        assert!(
+            matches!(taken, Err(GitError::LinksMoved(_))),
+            "{:?}",
+            taken.err()
+        );
+        assert!(!r.wt("w1").exists());
+        assert_eq!(names(&outside), before);
+    }
+
+    /// t-5315: a failed start's branch log is deleted with it; through a link at a folder on its way git would delete a file of the
+    /// same name in the folder the link names.
+    #[test]
+    fn a_failed_starts_branch_log_is_deleted_through_no_linked_folder() {
+        let r = Repo::new(None);
+        let start = create_start_worktree(&r.dir, &r.wt("w1"), "agent/one", None).expect("start");
+        let outside = r.wt("w2");
+        let real = r.dir.join(".git/logs/refs/heads");
+        fs::rename(&real, &outside).expect("move");
+        if agora_platform::link_dir(&outside, &real).is_err() {
+            return;
+        }
+        let before = names(&outside.join("agent"));
+        let rolled = start.rollback();
+        assert_eq!(names(&outside.join("agent")), before);
+        assert!(matches!(rolled, Err(GitError::LinksMoved(_))), "{rolled:?}");
+    }
+
+    /// t-5315: what git writes in a new branch's reflog names the node, never the config's `user.name`, which an agent may write: a
+    /// line that reaches a file through a link set up after the node's look carries no text of the agent's.
+    #[test]
+    fn a_branchs_reflog_names_the_node_not_the_config() {
+        let r = Repo::new(None);
+        r.git(&["config", "user.name", "INJECTED;echo hi;#"]);
+        r.git(&["config", "user.email", "agent@example.com"]);
+        create_worktree(&r.dir, &r.wt("w1"), "agent/one", None).expect("create");
+        let log = fs::read_to_string(r.dir.join(".git/logs/refs/heads/agent/one")).expect("log");
+        assert!(!log.contains("INJECTED"), "{log}");
+        assert!(!log.contains("agent@example.com"), "{log}");
+    }
+
+    fn names(dir: &Path) -> Vec<std::ffi::OsString> {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .expect("list")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        names.sort();
+        names
     }
 
     #[test]
