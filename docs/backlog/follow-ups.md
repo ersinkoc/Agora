@@ -431,10 +431,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   agent's pane on a throw-away hub, link live: Chromium shows "⏱ 0 s" after the branch and the people icon, headless WebKit shows
   nothing there, on main as well (`layout/builtinPanels.tsx`, the `elapsed` chip needs `startedMs`). Not yet known whether WebKit lacks
   `startedMs` at that moment or the chip row folds it away; look once with the chip row's fit and the agent's `startedMs` logged.
-- **The old frame's compact agent tile still shows "for how long" while the link is down** (t-5483, 2026-12-09). `AgentTile` takes
-  `stale` in its context (no age for a running agent, tested), but `FleetConsole` does not pass it yet: its two `context={{ … now, … }}`
-  lines get `stale: link !== 'live'` once mac/agent-71's lease on `components/FleetConsole.tsx` ends. Only the old frame draws that tile;
-  the shell's Home cards have no age.
 - **In namespace mode a confined agent's memory is open to the user's unconfined processes** (t-5130, gmktec/agent-28, 2026-12-09).
   Measured on gmktec with the probe at `Yes` (sysctl `apparmor_restrict_unprivileged_userns` 0 for the run): an unconfined agent opened
   a confined agent's `/proc/<pid>/mem`; in the fallback the same open is refused (EACCES). The agent's user namespace is owned by the

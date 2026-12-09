@@ -472,7 +472,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
         {groups.length === 0 && <p className="muted m-0">{t('fleet-filter-none')}</p>}
         {/* t-4358: the frame's Home is one grid of short cards, most urgent first, each naming its machine and project. */}
         {framed && groups.length > 0 && <div className="fleet-grid fleet-grid--home">
-          {sortByUrgency(groups.flatMap((g) => g.agents)).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: 'project', ask: asks.get(a.id), carded: carded.has(a.id), now, number: numbers.get(a.id), short: true }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
+          {sortByUrgency(groups.flatMap((g) => g.agents)).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: 'project', ask: asks.get(a.id), carded: carded.has(a.id), now, stale: link !== 'live', number: numbers.get(a.id), short: true }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
         </div>}
         {!framed && groups.map((g) => (
           <section key={g.key} className={`fleet-group${g.online ? '' : ' fleet-group--offline'}`} aria-label={groupTitle(g, by)}>
@@ -491,7 +491,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
             {g.agents.length === 0 ? (g.online ? <p className="muted m-0">{t('fleet-no-agents-here')}</p> : null) : (
               <div className="fleet-grid">
                 {/* t-3729: a tile's right-click menu may ask to close its agent; the confirm is drawn here (one per ask, CloseAgent.tsx). */}
-                {g.agents.map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: by, ask: asks.get(a.id), carded: carded.has(a.id), now, number: numbers.get(a.id), same: by !== 'project' && a.projectId && sharedAcross(spread.get(a.projectId)) ? spread.get(a.projectId) : undefined }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
+                {g.agents.map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: by, ask: asks.get(a.id), carded: carded.has(a.id), now, stale: link !== 'live', number: numbers.get(a.id), same: by !== 'project' && a.projectId && sharedAcross(spread.get(a.projectId)) ? spread.get(a.projectId) : undefined }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
               </div>
             )}
           </section>
