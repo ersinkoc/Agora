@@ -151,6 +151,7 @@ assertion (see Validation).
 - The same test with the reader's `sandbox.kind.crp` line removed: FAILED, as it should, at
   `the confined agent read the victim's environment` (`left: "0"`). The file was then put back byte for byte (`cmp`).
 - `cargo clippy -p agora-node --tests -- -D warnings`: clean. `rustfmt --check` on the test file: clean.
-- Regated on the tree it was pushed on (0.3.63's main, `6e1125f58`, plus this test): the regression test was ok 3 of 3 again, the
+- Regated on 0.3.63's main (`6e1125f58`) plus this test, then pushed as `ef1b2ad1c` onto `369f7bf77`, whose commits in between touch
+  neither the test nor the platform or supervisor code: the regression test was ok 3 of 3 again, the
   `credentials` suite had 12 passed, and `cargo clippy --workspace --all-targets -- -D warnings` was clean.
 - `scripts/check-docs.sh` passed on both commits.
