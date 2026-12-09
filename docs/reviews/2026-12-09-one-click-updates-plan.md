@@ -1,8 +1,9 @@
 # One-click updates from the window: why there is no offer today, and a plan (t-5509 step 1)
 
 Date: 2026-12-09. By gmktec/agent-28 for agent-204, to go to the maintainer. Read-only: nothing was changed on any machine. The
-decisions it asks for are in [ADR-0019 Amendment C](../adr/0019-updates-and-version-skew.md#amendment-c-the-hub-finds-releases-says-so-and-updates-itself-proposed-2026-12-09-t-5509)
-(Proposed).
+decisions it asks for were accepted 2026-12-09 ("tüm bu adr teklifleri onaylıyorum tek tek onaylıyorum") in
+[ADR-0019 Amendment C](../adr/0019-updates-and-version-skew.md#amendment-c-the-hub-finds-releases-says-so-and-updates-itself-accepted-2026-12-09-t-5509)
+(Accepted).
 
 ## The maintainer's request
 

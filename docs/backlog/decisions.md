@@ -1,12 +1,11 @@
 # Decisions that wait on the maintainer
 
-Date: 2026-12-08, after 0.3.61 (t-4449). One page of everything that waits on the maintainer today, gathered from the ADRs and their
+Date: 2026-12-09. One page of everything that waits on the maintainer today, gathered from the ADRs and their
 amendments, [follow-ups](follow-ups.md) and the [roadmap](roadmap.md). Each line says what it is, what it blocks, the options and our
 recommendation (agent-197 and agent-191 unless it says otherwise). A decision is recorded where the item lives (the ADR's status, the
 follow-up or roadmap line) and its line here is removed in the same commit.
 
-No ADR or amendment is Proposed today. Every ADR is Accepted (its status line says when and with which words), except [ADR-0146](../adr/0146-github-review-and-comment-receipts.md), which the maintainer deferred
-("Ertele", 2026-12-02). The decisions taken
+The three proposals listed here on 2026-12-09 — ADR-0146, ADR-0163 and ADR-0019 Amendment C — were Accepted the same day (the maintainer: "tüm bu adr teklifleri onaylıyorum tek tek onaylıyorum"). ADR-0165, written later for t-5514, is not part of this set and is still Proposed. The decisions taken
 from 2026-12-03 to 2026-12-07 (K1 to K23, D1 to D14, "1-5 evet", "1 a kabul", "Amendment E evet") were listed on this page until
 fc1a06026; each is written in its ADR or item since, and the page's history keeps the list. Decided since then and built: ADR-0048
 Amendment F (0db734784) and the typing chip's move (t-4403). On 2026-12-08 the maintainer accepted ADR-0100 Amendment A option (b)
@@ -78,8 +77,6 @@ Schema means an additive protocol step that the maintainer approves before it is
       waiting for their own start.
 15. **ADR-0160 option (a), the holder** starts confined agents (a later decision the ADR leaves open; option (c), `agora start-step`,
     is built). Recommendation: leave it closed while the re-exec step holds.
-16. **[ADR-0146](../adr/0146-github-review-and-comment-receipts.md), GitHub review and comment receipts** (deferred 2026-12-02). An
-    unknown attempt stays unknown until it is checked by hand. Recommendation: keep deferred until GitHub actions are used in practice.
 17. **A schema comment that is stale** (t-2128 S8 plan, agora-ac): `BoardCall.from_run_id` says it is read for `task_take_next` only,
     but `task_claim`, `task_checkpoint` and `task_give` read it too. A comment-only change still needs the schema OK.
     Recommendation: yes, folded into the next schema step.
@@ -109,6 +106,13 @@ Schema means an additive protocol step that the maintainer approves before it is
 
 ## Decided, waiting on the build
 
+- **ADR-0146, GitHub review and comment receipts** (was item 16): accepted 2026-12-09 ("tüm bu adr teklifleri onaylıyorum tek tek
+  onaylıyorum") after being deferred 2026-12-02. The additive capability and its schema step are approved with it; not built. An unknown
+  attempt still needs the real-service check below.
+- **ADR-0163, dragging Board cards and six columns**: accepted 2026-12-09 as proposed (option A, T2, B1, Reopen and the sideways row);
+  the additive schema and capability are approved with it. Not built (t-5512).
+- **ADR-0019 Amendment C, one-click updates**: accepted 2026-12-09; decisions C0 to C4 and their schema are approved. C0 was built
+  before acceptance; C1 to C4 are not built yet (t-5509).
 - **[ADR-0162](../adr/0162-on-macos-a-login-reaches-its-agent-by-descriptor-not-in-the-environment.md), option (b)** (was item 21):
   accepted 2026-12-09 ("madde 21 ADR-0162 için ben de b diyorum"). A login reaches its agent by an inherited pipe descriptor for
   the kinds that read one, the environment for the rest; built after t-4668 measures Linux and Windows.

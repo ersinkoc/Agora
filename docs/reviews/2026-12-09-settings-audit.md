@@ -50,7 +50,7 @@ four groups, and on [round 10's sweep](2026-12-09-ui-round10-sweep.md) findings 
 
 | Missing | Where | Note |
 | --- | --- | --- |
-| Agora's own version and updates | a new section **About and updates**, last before Advanced: the window's, the hub's and each machine's version, and "Up to date" / "An update is ready" | waits for ADR-0019 Amendment C (Proposed, t-5509); until then, versions only |
+| Agora's own version and updates | a new section **About and updates**, last before Advanced: the window's, the hub's and each machine's version, and "Up to date" / "An update is ready" | ADR-0019 Amendment C accepted 2026-12-09 (t-5509); until it is built, versions only |
 | Reach from anywhere (t-5517) | a new section under Security, owner only: **Reach from anywhere** | the place t-5517's plan asks for; its own card builds it |
 | Agents' own updates (t-5518) | Machines → a machine → Agents; Settings → Agents links there | per machine by nature; not copied into Settings |
 | Agents' accounts (signed in, plan limits) | Usage has them (Subscription accounts, Plan limits); Settings → Agents links there | link out, don't copy |
@@ -201,4 +201,4 @@ Steps 1 and 2 can go first and alone; 3 is the base for 4 and for the phone's Re
 1. The phone: one list, then one screen per section.
 2. Reset this section: confirm first.
 3. The command ids in Keyboard: hidden, shown by Advanced → "Show command names".
-4. A new **About and updates** section before Advanced, versions only until ADR-0019 Amendment C.
+4. A new **About and updates** section before Advanced, versions only until ADR-0019 Amendment C is built.

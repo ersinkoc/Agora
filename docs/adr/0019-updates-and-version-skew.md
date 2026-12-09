@@ -1,6 +1,5 @@
 # 0019. Updates and version skew
-Status: Accepted; Amendment B Accepted 2026-12-08 (option (a), the desktop installers' own signed manifest); Amendment C Proposed
-2026-12-09 (t-5509)
+Status: Accepted; Amendment B Accepted 2026-12-08 (option (a), the desktop installers' own signed manifest); Amendment C Accepted 2026-12-09 (the maintainer's explicit message: "tüm bu adr teklifleri onaylıyorum tek tek onaylıyorum", t-5509)
 Date: 2026-11-06
 Accepted: 2026-11-07
 
@@ -278,10 +277,11 @@ fails, saying to quit the app, when the install script left a running app as it 
 system, once that release ships the desktop manifest. Residual, as for the program: it can withhold a release; the release key stays
 the root of trust.
 
-## Amendment C: the hub finds releases, says so, and updates itself (Proposed 2026-12-09, t-5509)
+## Amendment C: the hub finds releases, says so, and updates itself (Accepted 2026-12-09, t-5509)
 
-Status: **Proposed** 2026-12-09 by gmktec/agent-28 for agent-204, from the maintainer's request (t-5509). Not final: nothing is built on
-it until the maintainer decides. The findings and the build plan are in
+Status: **Accepted** 2026-12-09 (the maintainer's explicit message: "tüm bu adr teklifleri onaylıyorum tek tek onaylıyorum"). Proposed
+2026-12-09 by gmktec/agent-28 for agent-204, from the maintainer's request (t-5509). Decisions C0 to C4 and their schema are accepted;
+C0 was built before acceptance, C1 to C4 are not built yet. The findings and the build plan are in
 [the plan](../reviews/2026-12-09-one-click-updates-plan.md).
 
 **Why.** Today the window can update machines, but it offers nothing.
@@ -326,7 +326,7 @@ it until the maintainer decides. The findings and the build plan are in
   a new app is available, with a link to the release page. A verified in-app download (against `agora-desktop-manifest.json`, Amendment
   B) is a later step under its own review.
 
-**Schema (needs the maintainer's explicit OK; additive):**
+**Schema (approved 2026-12-09; additive):**
 - `ReleaseListResult.available = 3`;
 - `ReleaseKeep { string version = 1; }` and `ReleaseKeepResult { ReleaseEntry release = 1; }`;
 - `HubRestart {}` and `HubRestartResult { string version = 1; }`;
@@ -335,7 +335,7 @@ it until the maintainer decides. The findings and the build plan are in
 
 A window without these keeps today's behaviour.
 
-Built (2026-12-09, t-5509 step 0, C0 only; agent-204 OK'd it before the rest is decided, since it changes no Accepted decision):
+Built (2026-12-09, t-5509 step 0, C0 only; agent-204 OK'd it before the rest was accepted 2026-12-09, since it changes no Accepted decision):
 - `agora update` on a machine with a hub data folder (`--hub-dir`, else the one `machine.toml` names for its hub, as `hub-lan`, else
   `<home>/hub`) keeps the release it installed for the hub's nodes, through the same function as `agora hub releases add`
   (`releasescmd::add`), under the key that update checked it with. That downloads every program the manifest lists, not only this
@@ -347,7 +347,7 @@ Built (2026-12-09, t-5509 step 0, C0 only; agent-204 OK'd it before the rest is 
 - A release that cannot be kept is reported with the command that keeps it, and the update stays done.
 - With no release kept, Machines says so, and that `agora update` on the hub's machine keeps one.
 
-**Threat model (rows to add when accepted).**
+**Threat model (rows to add with the build).**
 - A compromised release host can show a notice only for a manifest the release key signed.
 - A compromised hub can still not make any node apply anything: each node's own pin and its signed decision still decide.
 - `HubRestart` lets an owner's session restart the hub (a short outage it could already cause by `agora down` on that machine). It never

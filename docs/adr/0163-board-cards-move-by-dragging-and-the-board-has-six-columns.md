@@ -1,11 +1,13 @@
 # 0163. The Board's cards move by dragging, and the Board has six columns
-Status: Proposed
+Status: Accepted 2026-12-09 (the maintainer's explicit message: "tüm bu adr teklifleri onaylıyorum tek tek onaylıyorum")
 Date: 2026-12-09
 
-Proposed 2026-12-09 by agent-202 (t-5512), after the maintainer asked, through the lead agent-204, for drag and drop on the Board and
-more columns: Backlog, To do, Doing, Review, Blocked and Done. To do and Blocked each need an append-only schema field, and reopening a
-done task needs a new `BoardEdit` arm, so it waits for the maintainer's decision. Its first step (dragging between today's columns)
-adds nothing new and can be built before the rest (Build order).
+Accepted 2026-12-09 (the maintainer's explicit message: "tüm bu adr teklifleri onaylıyorum tek tek onaylıyorum"). Proposed 2026-12-09
+by agent-202 (t-5512), after the maintainer asked, through the lead agent-204, for drag and drop on the Board and more columns:
+Backlog, To do, Doing, Review, Blocked and Done. To do and Blocked each need an append-only schema field, and reopening a done task
+needs a new `BoardEdit` arm; the open questions' recommended answers stand. The additive schema and new capability are approved with
+this acceptance; acceptance does not prove implementation. Its first step (dragging between today's columns) adds nothing new and can
+be built before the rest (Build order).
 
 Builds on ADR-0095 (the kanban board, Give), ADR-0125 (Review: only a person accepts or returns), ADR-0126 (subtasks), ADR-0148 (people
 shape the board: `BoardEdit`, `TaskTakeBack`, the task history; its "Not decided here" names this: "Moves keep their meaning: only an
@@ -137,7 +139,7 @@ A, in three steps (Build order). T2 for To do, because only a stored stage moves
 Blocked, because it shows the rule the mesh already keeps and stores nothing new (the hub only says what it already knows). Reopen as
 its own `BoardEdit` arm.
 
-## Schema (for the maintainer's OK; field numbers are reserved in the schema step, not by this text)
+## Schema (approved 2026-12-09; field numbers are reserved in the schema step, not by this text)
 
 All additions are append-only; no published message changes meaning.
 
@@ -185,12 +187,12 @@ All additions are append-only; no published message changes meaning.
    - Move up and Move down;
    - e2e: a drag for each allowed pair, each refused pair sending nothing, Escape, the keyboard path, and 1440, 1024 and phone in both
      themes.
-2. **The schema step**, after the maintainer's OK: the fields and arm above, the capability, golden fixtures and the hub's handling,
+2. **The schema step**, with the maintainer's OK recorded 2026-12-09: the fields and arm above, the capability, golden fixtures and the hub's handling,
    with tests for a stale stage change, reopen's rights, reopen of a subtask, `waits` turning on and off, and an older window.
 3. **To do, Blocked and Reopen in the window**, and the six-column row. The agents' workflow line, `task_list`'s stage, and
    docs/ux/task-board.md.
 
-## Open questions for the maintainer
+## Open questions (recommended answers stand; accepted 2026-12-09)
 
 1. To do as a stored stage (T2, recommended), or as placed tasks (T1, no schema)?
 2. Blocked as the tasks that wait on another (B1, recommended; one field so the window knows), or a mark with a reason that people and

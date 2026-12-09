@@ -1,8 +1,9 @@
 # 0146. Attribute unconfirmed GitHub reviews and comments
-Status: Proposed
+Status: Accepted 2026-12-09 (the maintainer's explicit message: "tüm bu adr teklifleri onaylıyorum tek tek onaylıyorum")
 Date: 2026-12-02
-Deferred: 2026-12-02 (the maintainer's answer to agent-113's question: "Ertele"). Not built; an unknown review or comment attempt is
-closed by the owner with `agora node github forget` until this is decided.
+Deferred 2026-12-02 (the maintainer's answer to agent-113's question: "Ertele"); accepted as proposed 2026-12-09. The additive
+negotiated capability and its schema step are approved with this acceptance. Not built; until it is, an unknown review or comment
+attempt stays closed by the owner with `agora node github forget`.
 
 ## Context
 
