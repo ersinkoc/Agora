@@ -55,6 +55,11 @@
 }
 
 .office-tag[hidden], .office-speech-anchor[hidden] { display: none; }
+/* t-5495: the campus's and a building's compact tags (the default): the name, the dot and the counts, as a narrow stage draws them. */
+.office-labels[data-map-labels='compact'] .office-building-tag .office-project-chips,
+.office-labels[data-map-labels='compact'] .office-building-tag .office-change-note,
+.office-labels[data-map-labels='compact'] .office-building-tag .office-offline-note,
+.office-labels[data-map-labels='compact'] .office-floor-tag .office-tag-note { display: none; }
 .office-speech-anchor { position: absolute; top: 0; left: 0; }
 .office-speech {
   position: absolute;
@@ -156,6 +161,18 @@
 .office-button { min-height: 2rem; font-size: var(--text-12); }
 .office-fallback { display: grid; height: 100%; margin: 0; padding: var(--space-8); place-content: center; color: var(--text-muted); }
 
+/* t-5498: the panel folds away (saved per device); with no choice it starts folded where the Office is narrow beside it. The stage's
+   top bar then offers it back. */
+.office-panel-show { display: none; flex: none; margin-inline-start: auto; pointer-events: auto; }
+.office-mode .office-panel-hide { min-width: 1.75rem; padding-inline: var(--space-1); }
+.office[data-panel='folded'] .office-inspector { display: none; }
+.office[data-panel='folded'] .office-panel-show { display: inline-flex; }
+/* Only beside the stage: under it (a phone's Office, max-width 40rem below) the panel takes no room from the scene and stays. */
+@container office (min-width: 40.0625rem) and (max-width: 60rem) {
+  .office[data-panel='auto'] .office-inspector { display: none; }
+  .office[data-panel='auto'] .office-panel-show { display: inline-flex; }
+}
+
 .office-inspector {
   width: clamp(14.5rem, 27%, 19rem);
   flex: none;
@@ -200,6 +217,11 @@
 .office-row:hover, .office-row[aria-pressed='true'] { border-color: var(--accent); }
 .office-row > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .office-row small { display: block; color: var(--text-muted); font-size: var(--text-12); }
+/* t-5498: a list's row in the panel is one line: the name, then its muted detail, cut short (the whole text is the row's title). A
+   "Needs you" row keeps its lines: what is asked is read before it is opened (T44). */
+.office-inspector li > .office-row > span:nth-child(2) { display: flex; align-items: baseline; gap: var(--space-2); white-space: nowrap; overflow: hidden; }
+.office-inspector li > .office-row > span:nth-child(2) > :first-child:not(small) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.office-inspector li > .office-row > span:nth-child(2) > small { flex: 1 1 0; min-width: 2.5rem; overflow: hidden; text-overflow: ellipsis; }
 /* Office round 5: a "Just now" row's time wraps as one piece. */
 .office-change-when { white-space: nowrap; }
 .office-numeric { color: var(--text-muted); font-variant-numeric: tabular-nums; }
@@ -244,12 +266,18 @@
 .office-column h4 { display: flex; justify-content: space-between; gap: var(--space-1); margin: 0; font-size: var(--text-12); }
 .office-column p, .office-message p { margin: var(--space-1) 0 0; color: var(--text-muted); font-size: var(--text-12); }
 .office-column p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* t-5498: a message in the panel says its first line; the whole text is its title. */
+.office-inspector .office-message p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .office-message { padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-s); overflow-wrap: anywhere; }
 .office-message strong { font-size: var(--text-12); }
 
 @media (prefers-reduced-motion: reduce) { .office-motion { display: none; } }
 
 @container office (max-width: 40rem) {
+  /* t-5498: under the stage the panel takes no room from it: it is always there, with no hide button. */
+  .office-inspector .office-mode { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .office-mode .office-panel-hide, .office[data-panel] .office-panel-show { display: none; }
+  .office[data-panel] .office-inspector { display: block; }
   .office-stage { flex: none; min-height: 17rem; height: 62%; }
   .office-inspector { width: auto; flex: none; overflow: visible; border-inline-start: 0; border-top: 1px solid var(--border); }
   .office-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -266,7 +294,8 @@
 
 .office-mode {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* t-5498: the panel's hide button first, as narrow as its icon, then the three views. */
+  grid-template-columns: auto repeat(3, minmax(0, 1fr));
   padding: var(--space-2);
   gap: var(--space-1);
   border-bottom: 1px solid var(--border);

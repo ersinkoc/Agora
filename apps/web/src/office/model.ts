@@ -277,6 +277,13 @@ export const LABEL_LIMIT = 4;
 /** t-3145: a narrow stage (under 28rem) has room between its title bar and its controls for two names, the "+N" and the board's tag. */
 export const NARROW_LABEL_LIMIT = 2;
 
+/** t-5495: what the campus's and a building's tags say: their name, dot and counts (the default), the whole tag (projects, the last
+ *  change, offline), or nothing but the needs-you chips (state is never hidden). A floor keeps its own LabelMode. */
+export type MapLabelMode = 'compact' | 'full' | 'none';
+export function mapLabelModeFrom(saved: string | null): MapLabelMode {
+  return saved === 'full' || saved === 'none' ? saved : 'compact';
+}
+
 /** The Labels control's saved choice. Before t-3116 the capped mode was saved as "all", so that word still means the busiest four. */
 export function labelModeFrom(saved: string | null): LabelMode {
   return saved === 'every' || saved === 'needs-you' || saved === 'none' ? saved : 'busiest';

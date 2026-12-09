@@ -3447,6 +3447,8 @@ office-floors = { $count } kat
 office-empty-floor = Bu katta ajan yok
 office-empty-building = Bu makinede proje katı yok
 office-directory = Rehber
+office-panel-hide = Paneli gizle
+office-panel-show = Paneli göster
 office-open-machine = Makineyi aç
 office-open-agent = Ajanı aç
 # t-2950: a "Needs you" row in the Office opens the request's own card in place.
@@ -3594,6 +3596,9 @@ office-labels = Etiketler
 office-labels-all = Tümü
 office-labels-busiest = En meşgul { $count }
 office-labels-none = Hiçbiri
+office-labels-compact = Kısa
+office-labels-full = Tam
+office-labels-needs-only = Yalnızca sizi bekleyenler
 office-labels-more = { $count ->
     [one] Bir ajan daha: Rehber'de göster
    *[other] { $count } ajan daha: Rehber'de göster

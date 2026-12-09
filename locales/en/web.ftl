@@ -3581,6 +3581,8 @@ office-floors = { $count ->
 office-empty-floor = No agents on this floor
 office-empty-building = No project floors on this machine
 office-directory = Directory
+office-panel-hide = Hide the panel
+office-panel-show = Show the panel
 office-open-machine = Open machine
 office-open-agent = Open agent
 # t-2950: a "Needs you" row in the Office opens the request's own card in place.
@@ -3732,6 +3734,9 @@ office-labels = Labels
 office-labels-all = All
 office-labels-busiest = Busiest { $count }
 office-labels-none = None
+office-labels-compact = Compact
+office-labels-full = Full
+office-labels-needs-only = Needs you only
 office-labels-more = { $count ->
     [one] One more agent: show it in Places
    *[other] { $count } more agents: show them in Places

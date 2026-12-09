@@ -31,7 +31,8 @@ describe('a message route on one line', () => {
   });
 });
 
-// Office round 5: a state's row in "Just now" says what the agent does in it, as its desk tag does.
+// Office round 5: a state's row in "Just now" says what the agent does in it, as its desk tag does. t-5498: on one line, beside its state's
+// mark; the state's word is read out, and drawn only when the row says nothing else.
 describe('a state row in "Just now"', () => {
   it("says what the agent does after its state, and nothing more when it does nothing the window knows", () => {
     setLanguage('en');
@@ -46,7 +47,9 @@ describe('a state row in "Just now"', () => {
     const asked: string[] = [];
     const doing = (id: string, state: string) => { asked.push(`${id}:${state}`); return id === 'm/a' ? 'Fix the login' : undefined; };
     act(() => root.render(<ChangeList changes={changes} names={names} locations={new Map()} now={now} onVisit={() => {}} doing={doing} />));
-    expect([...host.querySelectorAll('.office-row small')].map((x) => x.textContent)).toEqual(['Working · Fix the login · just now', 'Idle · just now']);
+    expect([...host.querySelectorAll('.office-row small')].map((x) => x.textContent)).toEqual(['Fix the login · just now', 'Idle · just now']);
+    expect([...host.querySelectorAll('.office-row .sr-only')].map((x) => x.textContent)).toEqual([' · Working']);
+    expect([...host.querySelectorAll('.office-row')].map((x) => x.getAttribute('title'))).toEqual(['shell · mint · Working · Fix the login · just now', 'shell · rose · Idle · just now']);
     expect(asked).toEqual(['m/a:working', 'm/b:idle']);
     // The time is one piece that wraps whole.
     expect([...host.querySelectorAll('.office-change-when')].map((x) => x.textContent)).toEqual(['· just now', '· just now']);

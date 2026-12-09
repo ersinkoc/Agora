@@ -63,7 +63,10 @@ needs you come first.
 **How to read the office** under the title explains the pictures and the state colours.
 
 Each building's label counts its agents that need you, that work, and that do neither, with the state shapes the rest of the window
-uses. An offline machine's label says **Offline** and how many agents it had. Its building shows a large padlock sign at its front, dark windows,
+uses. A building's label sits above the building, or beside it when the view leaves no room above, and never over it. **Labels** at the
+bottom of the campus and of a building chooses what these labels say: **Compact** (the default) shows the name, the dot and the counts;
+**Full** adds the building's projects, its last change and when an offline machine was last seen; **Needs you only** keeps only the
+chips of agents that need you. A floor keeps its own **Labels** choice for its desks. An offline machine's label says **Offline** and how many agents it had. Its building shows a large padlock sign at its front, dark windows,
 with grey floor lights, dark monitors and empty desks and gardens. A floor's label counts the same for its project. Its light strips
 along the open front and under the windows pulse gently in amber when an agent there needs you. The amber stays steady with
 **Pause motion** or reduced motion enabled. Floors where agents are working take the working colour. At a desk, the line under
@@ -73,6 +76,10 @@ and their desk label says so. On a floor, the board wall's label names the proje
 (messages between machines go through it), and the **GitHub** building holds your projects' pull requests and issues.
 Drag to orbit, scroll or pinch to zoom, or right-drag to pan. With the scene focused, arrow keys
 also pan. Use **Full screen** to explore the campus at the size of your screen. Open an agent from its desk to use its normal controls and answer requests.
+
+The panel beside the scene (**Campus**, **Places** and **Traffic**) lists one line per row; hover a row to read all of it. **Hide the
+panel** at its top gives the scene the room, and **Show the panel** brings it back; the choice is kept on this device. Until you
+choose, the panel starts hidden where it would squeeze a narrow scene beside it. On a phone it sits under the scene and stays.
 
 **Campus** shows how many buildings are online (and of how many, when one is not), working and idle agents, agents who need you, and work
 in the backlog, in progress or in review. A building's and a floor's tag count the same way: the agents that need you, work, are idle

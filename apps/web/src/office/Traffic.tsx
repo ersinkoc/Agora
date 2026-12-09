@@ -63,7 +63,7 @@ export function Traffic({ messages, agents, routes, selection, route, changes = 
           </div>
           <strong dir="auto">{t('office-message-route', { from: visible(message.from), to: visible(message.to) })}</strong>
           {message.via && <small className="office-muted block">{t('message-via', { machine: visible(message.via) })}</small>}
-          <p dir="auto">{visible(message.body).slice(0, 320)}</p>
+          <p dir="auto" title={visible(message.body).slice(0, 320)}>{visible(message.body).slice(0, 320)}</p>
           {(event || from || to) && <div className="office-message-actions">
             {event && <button type="button" className="kit-btn kit-btn--sm" aria-pressed={selected}
               onClick={() => onRoute(selected ? undefined : event)}>{t(selected ? 'office-close-route' : 'office-show-route')}</button>}

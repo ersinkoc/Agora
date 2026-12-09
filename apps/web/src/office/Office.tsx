@@ -15,7 +15,7 @@ import { agoShort } from '../net/time';
 import type { UiState } from '../model';
 import { attentionList } from '../net/fleet';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
-import { agentDoing, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
+import { agentDoing, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, mapLabelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type MapLabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
@@ -164,6 +164,10 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const touch = useTouch();
   const [labelMode, setLabelMode] = useState<LabelMode>(() => {
     try { return labelModeFrom(localStorage.getItem('agora.office.labels')); } catch { return 'busiest'; }
+  });
+  // t-5495: the campus's and a building's tags have their own Labels choice; a floor's stays its own.
+  const [mapLabels, setMapLabels] = useState<MapLabelMode>(() => {
+    try { return mapLabelModeFrom(localStorage.getItem('agora.office.mapLabels')); } catch { return 'compact'; }
   });
   const focusTimer = useRef<number | undefined>(undefined);
   const shell = useRef<HTMLDivElement>(null);
@@ -413,6 +417,19 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   useEffect(() => {
     try { localStorage.setItem('agora.office.labels', labelMode); } catch { /* a device may refuse storage */ }
   }, [labelMode]);
+  // t-5498: the panel beside the stage folds away. The choice is kept on this device; with none, it starts folded where the Office is
+  // narrow (office.css, the office container), and open elsewhere.
+  const [panel, setPanel] = useState<'open' | 'folded' | 'auto'>(() => {
+    try { const saved = localStorage.getItem('agora.office.panel'); return saved === 'open' || saved === 'folded' ? saved : 'auto'; } catch { return 'auto'; }
+  });
+  const choosePanel = (next: 'open' | 'folded') => {
+    setPanel(next);
+    try { localStorage.setItem('agora.office.panel', next); } catch { /* a device may refuse storage */ }
+  };
+  const chooseMapLabels = (mode: MapLabelMode) => {
+    setMapLabels(mode);
+    try { localStorage.setItem('agora.office.mapLabels', mode); } catch { /* a device may refuse storage */ }
+  };
 
   // A floor's desk labels say how long each agent has been in its state, and an offline building when it was last seen: read the clock
   // again twice a minute while one is shown.
@@ -499,10 +516,10 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
 
   return (
     <div className="office-shell" ref={shell}>
-      <div className="office">
+      <div className="office" data-panel={panel}>
         <div className="office-stage">
           <div className="office-viewport" ref={host} data-scene-label={t(walking ? 'office-walk-scene' : 'office-scene')}>
-            <div className="office-labels" ref={labels}>
+            <div className="office-labels" ref={labels} data-map-labels={mapLabels}>
               {!unavailable && investigationPoint && repositoryBoard && <button className="office-tag office-route-tag" data-point={investigationPoint}
                 type="button" hidden onClick={(event) => void openBoard(projectBoardKey(repositoryBoard), event.currentTarget)}>
                 <Icon name="board" /><span>{t('office-board')}{investigationMachine && <small>{visible(investigationMachine.name)}</small>}</span>
@@ -515,22 +532,24 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                 </button>
               ))}
               {!unavailable && !walking && !route && !building && <>
-                <span className="office-tag office-hub" data-point="hub" hidden>{t('map-hub')}</span>
-                <button className="office-tag office-repository-tag" data-point="repository" type="button" hidden onClick={showRepository}>
-                  <Icon name="branch" />GitHub
-                </button>
+                {mapLabels !== 'none' && <>
+                  <span className="office-tag office-hub" data-point="hub" hidden>{t('map-hub')}</span>
+                  <button className="office-tag office-repository-tag" data-point="repository" type="button" hidden onClick={showRepository}>
+                    <Icon name="branch" />GitHub
+                  </button>
+                </>}
                 {sceneBuildings.slice(0, CAMPUS_LIMIT).map((entry) => {
                   if (entry.id === investigationTarget?.machine) return null;
                   const counts = buildingCounts(entry);
                   const chips = projectChips(buildingProjects(entry));
                   const seen = lastSeen(entry);
                   const changed = lastChanges.get(entry.id);
-                  const words = sceneBuildings.length <= TALLY_WORDS_LIMIT;
+                  const words = mapLabels === 'full' && sceneBuildings.length <= TALLY_WORDS_LIMIT;
                   const unread = buildingUnread(entry, (id) => tiles.get(id));
                   return <Fragment key={entry.id}>
-                    <button type="button" className="office-tag office-building-tag" data-point={officeKey(entry.id)} hidden
+                    {mapLabels !== 'none' && <button type="button" className="office-tag office-building-tag" data-point={officeKey(entry.id)} hidden
                       data-online={entry.online} data-changed={changed !== undefined && now - changed < 60_000 ? 'true' : undefined}
-                      data-sig={JSON.stringify([entry.online, counts, chips, seen, changed ?? 0, words, unread])}
+                      data-sig={JSON.stringify([entry.online, counts, chips, seen, changed ?? 0, words, unread, mapLabels])}
                       onClick={() => enterMachine(entry, scopedCampus)}>
                       <span className="office-dot" data-online={entry.online} aria-hidden="true" />
                       <span className="office-building-body">
@@ -549,7 +568,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                       </span>
                       <UnreadAgents count={unread} />
                       {entry.online && <Tally counts={counts} chip={counts.needsYou > 0} words={words} />}
-                    </button>
+                    </button>}
                     {entry.online && <NeedsYouChip point={officeKey(entry.id)} count={counts.needsYou} onFocus={() => focusNeedsYou(entry)} />}
                   </Fragment>;
                 })}
@@ -558,11 +577,11 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                 const counts = stateCounts(entry.agents);
                 const seen = lastSeen(building);
                 return <Fragment key={entry.id}>
-                  <button type="button" className="office-tag" data-point={officeKey(building.id, entry.id)} hidden onClick={() => selectFloor(entry.id)}
-                    data-sig={JSON.stringify([counts, seen])}>
+                  {mapLabels !== 'none' && <button type="button" className="office-tag office-floor-tag" data-point={officeKey(building.id, entry.id)} hidden onClick={() => selectFloor(entry.id)}
+                    data-sig={JSON.stringify([counts, seen, mapLabels])}>
                     <Icon name="folder" /><span className="office-tag-name">{visible(entry.name || t('office-workspace'))}</span>
                     {building.online ? <Tally counts={counts} chip={counts.needsYou > 0} /> : <small className="office-tag-note">{t('machine-offline')}{seen && <> · {seen}</>}</small>}
-                  </button>
+                  </button>}
                   {building.online && <NeedsYouChip point={officeKey(building.id, entry.id)} count={counts.needsYou}
                     onFocus={() => focusNeedsYou(building, entry.id)} />}
                 </Fragment>;
@@ -624,12 +643,22 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
               {agent && <span aria-current="location">{visible(agent.name)}</span>}
             </>}
           </nav>}
+          <button type="button" className="kit-btn kit-btn--sm office-panel-show" aria-label={t('office-panel-show')} title={t('office-panel-show')}
+            onClick={() => choosePanel('open')}><Icon name="panelRight" /></button>
           </div>
           {walking && <WalkHud label={prompt} press={(input, active) => engine.current?.walkPad(input, active)}
             nudge={(input) => engine.current?.walkNudge(input)} inspect={() => engine.current?.inspect()} />}
           {!unavailable && <div className="office-hud" ref={hud}>
             <p>{t(walking ? 'office-walk-help' : hint ?? (touch ? 'office-controls-touch' : 'office-controls'))}</p>
             <div className="office-actions">
+              {!floor && !walking && !route && <label className="office-label-mode">
+                <span>{t('office-labels')}</span>
+                <select aria-label={t('office-labels')} value={mapLabels} onChange={(event) => chooseMapLabels(event.target.value as MapLabelMode)}>
+                  <option value="compact">{t('office-labels-compact')}</option>
+                  <option value="full">{t('office-labels-full')}</option>
+                  <option value="none">{t('office-labels-needs-only')}</option>
+                </select>
+              </label>}
               {floor && !walking && !route && <label className="office-label-mode">
                 <span>{t('office-labels')}</span>
                 <select aria-label={t('office-labels')} value={labelMode} onChange={(event) => setLabelMode(event.target.value as LabelMode)}>
@@ -650,6 +679,8 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
 
         <aside className="office-inspector" aria-label={t('office-directory')}>
           <div className="office-mode" role="group" aria-label={t('office-navigation')}>
+            <button type="button" className="kit-btn kit-btn--sm office-panel-hide" aria-label={t('office-panel-hide')} title={t('office-panel-hide')}
+              onClick={() => choosePanel('folded')}><Icon name="panelRight" /></button>
             <button type="button" className="kit-btn kit-btn--sm" aria-pressed={pane === 'campus'} onClick={showCampus}>
               <Icon name="grid" />{t('office-campus')}
             </button>

@@ -1,0 +1,1 @@
+- Office: a building's label no longer covers its building: it sits above it, or beside it from the top view. A **Labels** choice on the campus and in a building shows compact labels (the default), full ones, or only who needs you. The panel beside the scene lists one line per row and can be hidden; it starts hidden where it would squeeze a narrow scene (t-5495, t-5498).

@@ -154,7 +154,8 @@ export function CampusOverview({ overview, projects, project, route, changes, na
         const when = ended ? (endedAt ? t('office-stalled-ended', { when: ago(endedAt, now) }) : t('office-stalled-ended-unknown'))
           : time && t('office-stalled-time', { time });
         return <li key={key ?? location.agent}>
-          <button type="button" className="office-row" onClick={() => onVisit(location)}>
+          <button type="button" className="office-row" onClick={() => onVisit(location)}
+            title={[visible(name), task && visible(task), visible(machine), visible(floor), when].filter(Boolean).join(' · ')}>
             <span className="office-dot" aria-hidden="true" data-state={ended ? 'unknown' : 'idle'} />
             <span>{visible(name)}<small dir="auto">{task && <>{visible(task)} · </>}{visible(machine)} · {visible(floor)}{when && <> · {when}</>}</small></span>
             <Icon name="chevron" />

@@ -3,7 +3,7 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
-import { agentDoing, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
+import { agentDoing, stateDoing, checkpointNote, floorChangedFiles, sharingWorkspace, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, mapLabelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
 import { campusOverview } from './overview';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
@@ -199,6 +199,12 @@ describe('what a place and a desk say', () => {
     expect(officeLabels(agents, 'every', 4)).toEqual({ shown: [agents[2], agents[1], agents[4], agents[0], agents[5], agents[3]], more: 0 });
     expect(['all', 'every', 'needs-you', 'none', 'busiest', null, 'x'].map(labelModeFrom)).toEqual(['busiest', 'every', 'needs-you', 'none', 'busiest', 'busiest', 'busiest']);
     expect(officeLabels(agents, 'busiest', 0)).toEqual({ shown: [], more: 6 });
+  });
+
+  // t-5495: the campus's and a building's tags have their own choice, compact unless the person chose the whole tag or none; a floor's
+  // words are not theirs.
+  it('reads the campus Labels choice, compact by default', () => {
+    expect(['full', 'none', 'compact', null, 'every', 'busiest', 'x'].map(mapLabelModeFrom)).toEqual(['full', 'none', 'compact', 'compact', 'compact', 'compact', 'compact']);
   });
 
   it('targets the first agent that needs you, on a live machine, floor by floor', () => {

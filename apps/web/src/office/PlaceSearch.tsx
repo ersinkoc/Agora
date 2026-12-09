@@ -62,7 +62,8 @@ export function PlaceSearch({ places, onVisit, children }: {
           const context = [label, place.kind !== 'machine' && place.machine, place.kind === 'agent' && place.floor]
             .filter(Boolean).join(' · ');
           return <li key={JSON.stringify(place.location)}>
-            <button type="button" className="office-row" onClick={() => visit(place.location)}>
+            <button type="button" className="office-row" title={[visible(place.name || t('office-workspace')), visible(context)].filter(Boolean).join(' · ')}
+              onClick={() => visit(place.location)}>
               {place.state ? <span className="office-dot" data-state={place.state} /> : <Icon name={place.kind === 'machine' ? 'machine' : 'folder'} />}
               <span>{visible(place.name || t('office-workspace'))}<small>{visible(context)}</small></span>
               {place.state && <StateBadge state={place.state} />}

@@ -14,8 +14,8 @@ export function changeAgo(atMs: number, now: number): string {
 
 // "Just now" (t-2535): the last few things that changed, from rows the window already holds. A task's title, an agent's name and a
 // message are untrusted text; the words for a state or a column come from Fluent. Office round 5: a state's row says what the agent does
-// in it (`doing`, the line its desk tag says: its task; untrusted too) while that state is still its own: "Working · Fix the login ·
-// 3 min".
+// in it (`doing`, the line its desk tag says: its task; untrusted too) while that state is still its own: "Fix the login · 3 min" beside
+// Working's mark (t-5498: one line, the state's word read out).
 export function ChangeList({ changes, names, locations, now, onVisit, doing, limit = 4 }: {
   changes: readonly OfficeChange[];
   names: ReadonlyMap<string, string>;
@@ -44,16 +44,23 @@ export function ChangeList({ changes, names, locations, now, onVisit, doing, lim
             ? <MessageRoute from={visible(change.from ?? '')} to={visible(change.to ?? '')} />
             : <span dir="auto">{visible(name || t('state-unknown'))}</span>;
         const what = change.kind === 'task' ? [name, t(`office-task-${change.status ?? 'open'}`)]
-          : change.kind === 'message' ? [clipText(visible(change.text ?? ''), 80)]
-            : change.kind === 'approval' ? [t('state-needs-you')]
-              : [t(`state-${state}`), change.agentId && doing ? visible(doing(change.agentId, state) ?? '') : undefined];
-        // The time stays whole: when the line wraps, `· 3 min` moves to the next line as one piece.
-        const note = what.filter(Boolean).join(' · ');
-        const body = <>{icon}<span>{main}<small>{note}{when && <>{note && ' '}<span className="office-change-when">{note ? `· ${when}` : when}</span></>}</small></span>
+          : change.kind === 'approval' ? [t('state-needs-you')]
+            : change.kind === 'state' ? [change.agentId && doing ? visible(doing(change.agentId, state) ?? '') : undefined] : [];
+        // t-5498: one line. A state's word is its mark's (said to a screen reader, and shown when the agent's line says nothing); a
+        // message's words are in the row's title and read out, not drawn. The time stays whole at the line's end.
+        const said = change.kind === 'state' ? t(`state-${state}`) : undefined;
+        const text = change.kind === 'message' ? clipText(visible(change.text ?? ''), 80) : undefined;
+        const note = what.filter(Boolean).join(' · ') || said || '';
+        const hidden = [note !== said && said, text].filter(Boolean).join(' · ');
+        const whole = [change.kind === 'task' ? visible(change.title || t('board-task-untitled'))
+          : change.kind === 'message' ? t('office-message-route', { from: visible(change.from ?? ''), to: visible(change.to ?? '') })
+            : visible(name || t('state-unknown')), said, text, ...what, when].filter(Boolean).join(' · ');
+        const body = <>{icon}<span>{main}{hidden && <span className="sr-only">{` · ${hidden}`}</span>}<small>{note}{when && <>{note && ' '}<span
+          className="office-change-when">{note ? `· ${when}` : when}</span></>}</small></span>
           {location && <Icon name="chevron" />}</>;
         return <li key={change.key}>
-          {location ? <button type="button" className="office-row" onClick={() => onVisit(location)}>{body}</button>
-            : <div className="office-row">{body}</div>}
+          {location ? <button type="button" className="office-row" title={whole} onClick={() => onVisit(location)}>{body}</button>
+            : <div className="office-row" title={whole}>{body}</div>}
         </li>;
       })}
     </ul>

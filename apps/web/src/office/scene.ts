@@ -20,19 +20,15 @@ import { Blocks, LEVEL_H, capsule, desk, floorSignal, officeFloor, officePalette
 import { CAT_RADIUS, courtyardCatRoute, officeCat, officeCatRoute } from './cat';
 import { avatar } from './avatar';
 import { FloorPulse } from './floorPulse';
+import { LABEL_GAP, meets, placeOffBody, type Rect } from './labelPlace';
 import { WORK_LEAN, type AvatarPose } from './avatarMotion';
 import { ContactShadows, contactSurfaces, type ContactSurfaces } from './contactShadows';
 import oakUrl from './assets/oak.webp';
 
 export const CAMPUS_LIMIT = 12;
 export const FLOOR_LIMIT = 4;
-// t-4340: two tags of the floor never come closer than this (px): stacked 2 px apart, an offline tag (it has no border) read as lying
-// under the one above it.
-const LABEL_GAP = 6;
-/** Whether two placed tags (centres and sizes) lie over each other or come closer than LABEL_GAP. */
-function meets(o: { x: number; y: number; w: number; h: number }, l: { x: number; y: number; w: number; h: number }): boolean {
-  return Math.abs(o.x - l.x) * 2 < o.w + l.w + 2 * LABEL_GAP && Math.abs(o.y - l.y) * 2 < o.h + l.h + 2 * LABEL_GAP;
-}
+// t-4340: two tags of the floor never come closer than LABEL_GAP (px): stacked 2 px apart, an offline tag (it has no border) read as
+// lying under the one above it. t-5495: meets and the campus's own placement live in labelPlace.ts.
 // t-3145: room kept above the campus for a building's tag stack, in CSS px.
 const CAMPUS_TAG_ROOM = 96;
 // On a narrow stage the farthest building's tags are pushed up over the nearer ones' (placeLabels): one more row of room.
@@ -147,6 +143,9 @@ export class OfficeScene {
   private insets = { top: 0, bottom: 0 };
   private plan = false;
   private labels = new Map<string, Vector3>();
+  // t-5495: each building's frame on the campus, by its tag's point: its tags are placed off the building's rect on the stage, never on it.
+  private labelBodies = new Map<string, Box3>();
+  private corner = new Vector3();
   // Each label's width and height once it was first shown (placeLabels), until the next rebuild or until what it says changes: a label
   // whose words follow the agents' states (its `data-sig`) is measured again when they change, which a repaint does not rebuild (t-635).
   private labelSizes = new WeakMap<HTMLElement, [number, number, string]>();
@@ -367,6 +366,7 @@ export class OfficeScene {
     this.walkRoom.clear();
     this.targets.length = 0;
     this.labels.clear();
+    this.labelBodies.clear();
     this.labelSizes = new WeakMap();
     this.agentLabels.clear();
     this.labelFollowers.clear();
@@ -542,11 +542,14 @@ export class OfficeScene {
       });
       const top = 0.42 + (levels.length - 1) * LEVEL_H;
       tallest = Math.max(top, tallest);
-      this.campusFrames.push(new Box3(
+      const frame = new Box3(
         new Vector3(base.x - 8.75, -0.18, base.z - 5.75 - (levels.length - 1) * 0.9),
         new Vector3(base.x + 8.05, top + 3.9, base.z + deck.z + deck.depth / 2 + 0.12),
-      ));
+      );
+      this.campusFrames.push(frame);
       this.labels.set(officeKey(building.id), base.clone().add(new Vector3(0, top + 3.34, -(levels.length - 1) * 0.9)));
+      // The building itself, without the room the camera's frame keeps above its roof for the tags.
+      this.labelBodies.set(officeKey(building.id), new Box3(frame.min.clone(), new Vector3(frame.max.x, top + 0.6, frame.max.z)));
     });
 
     // Helper relationships are local to the same visible floor, even if a remote helper was started elsewhere.
@@ -1210,8 +1213,20 @@ export class OfficeScene {
     if (!this.route && !this.walker.active && phase !== 'board') this.recallTrail.add(figure.gardens, figure.trip, boardDistance);
   }
 
+  /** t-5495: a frame's rect on the stage (CSS px): the eight corners projected, one reused vector. */
+  private screenRect(frame: Box3): Rect {
+    const rect = { l: Infinity, t: Infinity, r: -Infinity, b: -Infinity };
+    for (let i = 0; i < 8; i++) {
+      this.corner.set(i & 1 ? frame.max.x : frame.min.x, i & 2 ? frame.max.y : frame.min.y, i & 4 ? frame.max.z : frame.min.z).project(this.camera);
+      const x = (this.corner.x + 1) * this.width / 2;
+      const y = (1 - this.corner.y) * this.height / 2;
+      rect.l = Math.min(rect.l, x); rect.r = Math.max(rect.r, x); rect.t = Math.min(rect.t, y); rect.b = Math.max(rect.b, y);
+    }
+    return rect;
+  }
+
   private placeLabels() {
-    const shown: { element: HTMLElement; x: number; y: number; ax: number; ay: number; w: number; h: number }[] = [];
+    const shown: { element: HTMLElement; x: number; y: number; ax: number; ay: number; w: number; h: number; body?: Rect }[] = [];
     let more: HTMLElement | undefined;
     // Writes and reads apart, so a frame never forces a layout: where each label goes and whether it shows first; sizes are read only
     // for a label not measured since the last rebuild (once, all together), then the transforms are written.
@@ -1226,7 +1241,10 @@ export class OfficeScene {
       if (inside) {
         const x = (this.point.x + 1) * this.width / 2;
         const y = (1 - this.point.y) * this.height / 2;
-        const entry = { element, x, y, ax: x, ay: y, w: 0, h: 0 };
+        const entry: (typeof shown)[number] = { element, x, y, ax: x, ay: y, w: 0, h: 0 };
+        // t-5495: a building's tags (its name, its needs-you chip) go off the building's rect on the stage; the leader starts at its roof.
+        const frame = this.labelBodies.get(element.dataset.point ?? '');
+        if (frame) { entry.body = this.screenRect(frame); entry.ay = entry.body.t; }
         // A resting agent away from its desk: its leader starts at the figure, not at the empty desk.
         const head = at && this.labelFollowers.get(at);
         if (head) {
@@ -1252,6 +1270,7 @@ export class OfficeScene {
     // moves up just past it (a few steps at most), so every name stays readable.
     shown.sort((a, b) => b.y - a.y);
     const placed: typeof shown = [];
+    const room = { top: this.insets.top, bottom: this.height - this.insets.bottom, left: 0, right: this.width };
     for (const label of shown) {
       if (label.element === more) {
         // Under the lowest name, centred on it; hidden when no name shows.
@@ -1272,6 +1291,16 @@ export class OfficeScene {
         if (!free) { label.x = lowest.x; label.y = below; }
         label.ax = label.x;
         label.ay = label.y;
+      }
+      if (label.body && label.w > 0) {
+        const at = placeOffBody(label, label.body, label.x, room, placed);
+        label.x = at.x;
+        label.y = at.y;
+        // Right over its building it needs no leader; moved up past another tag or beside the building, one runs from the roof.
+        if (at.near) { label.ax = at.x; label.ay = at.y; }
+        placed.push(label);
+        label.element.style.transform = `translate(${label.x.toFixed(1)}px,${label.y.toFixed(1)}px) translate(-50%, -50%)`;
+        continue;
       }
       // t-3145: a name whose place is under a narrow stage's controls starts just above them; the steps below keep it off the others.
       if (label.w > 0 && label.element !== more && this.insets.bottom > 0) label.y = Math.min(label.y, this.height - this.insets.bottom - label.h / 2 - 4);
