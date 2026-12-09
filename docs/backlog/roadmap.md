@@ -262,7 +262,10 @@ checkpoint and retention decision.
     [the round's record](../reviews/2026-12-09-evidence-audit-node-file-access.md), t-5149; plugins in the web window (the frame and
     its bridge, another plugin speaking for the window, a frame navigating to the hub's own pages, what a plugin reads beyond its
     grant, the hub's serving and the catalog's addresses, grants in an open window), no finding:
-    [the round's record](../reviews/2026-12-09-evidence-audit-plugins.md), t-5146)
+    [the round's record](../reviews/2026-12-09-evidence-audit-plugins.md), t-5146; `agora update` itself (the download, the
+    version from `/latest`, the swap through a link or into a folder it cannot write, every refusal), two fixes (the program's
+    download cut at its signed size, and its temporary folder private as it is made):
+    [the round's record](../reviews/2026-12-09-evidence-audit-update.md), t-5184)
   - [x] Hub pairing, sign-in and device trust, one fix to the removed-browser message. [The round’s record](../reviews/2026-12-09-evidence-audit-front-door.md), t-5169.
     Its Part 2 ran live against a disposable hub: sign-in codes, sessions ended while a window is open, a member's and a viewer's
     reach, and codes or tokens in what the hub and node write, no finding, t-5187.

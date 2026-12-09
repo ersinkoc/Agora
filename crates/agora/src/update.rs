@@ -63,6 +63,63 @@ pub(crate) fn small_fetch_error(url: &str) -> String {
     format!("could not fetch {url}")
 }
 
+/// Why a program's download was refused.
+enum Download {
+    /// It passed the size it may have.
+    TooLarge,
+    /// curl failed (its own words, as the update's reason).
+    Failed(String),
+}
+
+/// F2510: `url`'s body written to `file`, refused as soon as it passes `max` bytes, so a host cannot fill the disk with a program larger
+/// than its signed entry. curl is told the limit (a body announced larger is not fetched at all), and the body is copied through it
+/// too, since one sent without a length passes curl's own check.
+fn fetch_program(url: &str, file: &Path, max: u64) -> Result<(), Download> {
+    use std::io::Read;
+    let mut child = Command::new("curl")
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--max-time",
+            "300",
+            "--max-filesize",
+            &max.to_string(),
+            url,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| Download::Failed("curl is not installed".to_string()))?;
+    let copied = match (child.stdout.take(), std::fs::File::create(file)) {
+        (Some(out), Ok(mut to)) => {
+            std::io::copy(&mut out.take(max + 1), &mut to).map_err(|e| e.to_string())
+        }
+        (_, Err(e)) => Err(e.to_string()),
+        (None, Ok(_)) => Err(small_fetch_error(url)),
+    };
+    let over = matches!(copied, Ok(n) if n > max);
+    if over || copied.is_err() {
+        let _ = child.kill();
+    }
+    let done = child.wait_with_output();
+    if over {
+        return Err(Download::TooLarge);
+    }
+    copied.map_err(Download::Failed)?;
+    match done {
+        Ok(o) if o.status.success() => Ok(()),
+        // curl's own "maximum file size exceeded": the length the host announced is over the limit, so nothing was read.
+        Ok(o) if o.status.code() == Some(63) => Err(Download::TooLarge),
+        Ok(o) => Err(Download::Failed(
+            String::from_utf8_lossy(&o.stderr).trim().to_string(),
+        )),
+        Err(e) => Err(Download::Failed(e.to_string())),
+    }
+}
+
 /// Like `fetch_small`, with a clean HTTP 404 reported separately from other fetch failures.
 fn fetch_optional_small(url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
     use std::io::Read;
@@ -276,7 +333,11 @@ pub(crate) fn create_staging_dir(base: &Path) -> std::io::Result<PathBuf> {
         .map_err(|e| std::io::Error::other(format!("random bytes unavailable: {e}")))?;
     let hex: String = rand.iter().map(|b| format!("{b:02x}")).collect();
     let dir = base.join(format!("agora-update-{hex}"));
-    std::fs::create_dir(&dir)?;
+    // F2511: made private as it is made (`ensure_private_dir` creates a missing folder 0700, owner-only on Windows), never first with
+    // the umask's mode: in a shared temp folder anyone could put a link into it before it was closed. A name already there is refused.
+    if std::fs::symlink_metadata(&dir).is_ok() {
+        return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+    }
     if let Err(e) = agora_platform::ensure_private_dir(&dir) {
         let _ = std::fs::remove_dir_all(&dir);
         return Err(e);
@@ -299,11 +360,14 @@ fn fetch(
     let url = format!("{}/v{version}/{name}", base.trim_end_matches('/'));
     let fail = |e: String| (key!("cli-update-failed"), e);
     let file = dir.join(&name);
-    let file_s = file.to_string_lossy().into_owned();
     if agora_protocol::release::requires_manifest(version) {
         return fetch_with_manifest(base, version, triple, o, &url, &file);
     }
-    curl(&["-o", &file_s, &url]).map_err(fail)?;
+    match fetch_program(&url, &file, agora_protocol::release::MAX_PROGRAM_BYTES) {
+        Ok(()) => {}
+        Err(Download::TooLarge) => return Err((key!("cli-update-checksum"), String::new())),
+        Err(Download::Failed(e)) => return Err(fail(e)),
+    }
     let sum_text = curl(&[&format!("{url}.sha256")]).map_err(fail)?;
     let want = sum_text
         .split_whitespace()
@@ -401,7 +465,12 @@ fn fetch_with_manifest(
     let entry = release::entry(&manifest, version, release::channel_of(version), triple)
         .map_err(refused)?
         .clone();
-    curl(&["-o", &file.to_string_lossy(), url]).map_err(fail)?;
+    // F2510: no more of the program than its signed entry's size (never more than MAX_PROGRAM_BYTES) reaches the disk.
+    match fetch_program(url, file, entry.size.min(release::MAX_PROGRAM_BYTES)) {
+        Ok(()) => {}
+        Err(Download::TooLarge) => return Err((key!("cli-update-checksum"), String::new())),
+        Err(Download::Failed(e)) => return Err(fail(e)),
+    }
     release::check_program(file, &entry).map_err(refused)?;
     match program_version(file) {
         Some(got) if got == version => Ok(file.to_path_buf()),

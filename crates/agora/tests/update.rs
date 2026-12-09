@@ -1339,3 +1339,166 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// F2510 (t-5184): a host that sends `endless` bytes at `path` with no length, the rest of `files` as `serve` does; `sent` counts the
+/// bytes of that body the client took.
+fn serve_endless(
+    files: HashMap<String, Vec<u8>>,
+    path: String,
+    endless: u64,
+    sent: Arc<std::sync::atomic::AtomicU64>,
+) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { break };
+            let mut buf = [0u8; 2048];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let asked = req.split_whitespace().nth(1).unwrap_or("/").to_string();
+            if asked == path {
+                if s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+                    .is_err()
+                {
+                    continue;
+                }
+                let chunk = vec![b'A'; 64 * 1024];
+                let mut total = 0u64;
+                while total < endless && s.write_all(&chunk).is_ok() {
+                    total += chunk.len() as u64;
+                    sent.store(total, std::sync::atomic::Ordering::SeqCst);
+                }
+                continue;
+            }
+            let reply = match files.get(&asked) {
+                Some(body) => {
+                    let mut r = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .into_bytes();
+                    r.extend_from_slice(body);
+                    r
+                }
+                None => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    .to_vec(),
+            };
+            let _ = s.write_all(&reply);
+        }
+    });
+    port
+}
+
+/// F2510 (t-5184): a release host that streams far more than the program its signed manifest names, with no length: `agora update`
+/// stops reading at the entry's size and refuses, so the rest never reaches the disk, and the program stays as it was.
+#[test]
+fn a_program_larger_than_its_signed_entry_is_not_read_past_its_size() {
+    let Some((triple, ext)) = triple_and_ext() else {
+        return;
+    };
+    if Command::new("curl").arg("--version").output().is_err()
+        || Command::new("ssh-keygen").arg("-?").output().is_err()
+    {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("agora-update-big-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let key = keygen(&dir, "release");
+    let name = format!("agora-{triple}{ext}");
+    let small = b"#!/bin/sh\necho 'Agora 9.9.9'\n".to_vec();
+    let m = manifest("9.9.9", triple, &name, &small);
+    let mut files = HashMap::new();
+    files.insert(
+        "/releases/download/v9.9.9/agora-manifest.json.sig".into(),
+        sign_manifest(&dir, &m, &key),
+    );
+    files.insert("/releases/download/v9.9.9/agora-manifest.json".into(), m);
+    const ENDLESS: u64 = 64 * 1024 * 1024;
+    let sent = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let port = serve_endless(
+        files,
+        format!("/releases/download/v9.9.9/{name}"),
+        ENDLESS,
+        sent.clone(),
+    );
+    let program = dir.join("agora-under-test");
+    std::fs::copy(AGORA, &program).unwrap();
+    let original = std::fs::read(&program).unwrap();
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::copy(allowed(&dir, &key, "release-key"), home.join("release-key")).unwrap();
+    let out = Command::new(&program)
+        .args(["update", "--version", "9.9.9", "--release-url"])
+        .arg(format!("http://127.0.0.1:{port}/releases/download"))
+        .env("AGORA_HOME", &home)
+        .env("LC_ALL", "en_US.UTF-8")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && err.contains("checksum"), "{err}");
+    assert_eq!(std::fs::read(&program).unwrap(), original);
+    // What the host could hand over is the entry's bytes and what the sockets buffer, never the whole stream.
+    let took = sent.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        took < ENDLESS / 4,
+        "the host handed over {took} bytes of a program its signed manifest says is {} bytes",
+        small.len()
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// F2511 (t-5184): the staging folder is made 0700 by the call that makes it, never first with the umask's mode and closed afterwards,
+/// so under umask 000 nobody else can put a link into it in between. Seen in the program's own `mkdir`, through strace where it runs.
+#[test]
+fn the_staging_folder_is_made_private_by_the_call_that_makes_it() {
+    if triple_and_ext().is_none() || Command::new("curl").arg("--version").output().is_err() {
+        return;
+    }
+    // Where strace cannot trace (not installed, not Linux, ptrace refused) this proves nothing, and says so.
+    if !Command::new("strace")
+        .args(["-o", "/dev/null", "true"])
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        eprintln!("skipped: strace unavailable");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("agora-update-umask-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let port = serve(HashMap::new(), "9.9.9");
+    let program = dir.join("agora-under-test");
+    std::fs::copy(AGORA, &program).unwrap();
+    let home = dir.join("home");
+    let tmp = dir.join("tmp");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&tmp).unwrap();
+    let trace = dir.join("trace");
+    let out = Command::new("sh")
+        .args(["-c", "umask 000; exec \"$@\"", "sh", "strace", "-f", "-o"])
+        .arg(&trace)
+        .args(["-e", "trace=mkdir,mkdirat"])
+        .arg(&program)
+        .args(["update", "--version", "9.9.9", "--release-url"])
+        .arg(format!("http://127.0.0.1:{port}/releases/download"))
+        .env("AGORA_HOME", &home)
+        .env("TMPDIR", &tmp)
+        .env("LC_ALL", "en_US.UTF-8")
+        .output()
+        .unwrap();
+    // Nothing is published here, so the update fails after making its folder.
+    assert!(!out.status.success());
+    let made: Vec<String> = std::fs::read_to_string(&trace)
+        .unwrap()
+        .lines()
+        .filter(|l| l.contains("agora-update-") && l.contains("mkdir"))
+        .map(str::to_string)
+        .collect();
+    assert!(
+        !made.is_empty() && made.iter().all(|l| l.contains(", 0700)")),
+        "{made:?}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
