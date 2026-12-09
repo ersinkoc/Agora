@@ -599,7 +599,9 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back')} title={t('phone-back')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
         <div className="min-w-0 flex-1">
           <h1 className="phone-title">{agent ? visible(agent.name) : t('focus-not-found')}</h1>
-          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted"><StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={endedWithError(agent)} /><span className="truncate">{visible(agent.machine)}</span>{doing && <span className="phone-doing min-w-0 truncate text-ink" data-phone-doing><bdi>{visible(doing)}</bdi></span>}</span>}
+          {/* t-5434: a live chat agent's state is its session row's, above the log (main-window.md); a terminal agent and a closed chat
+              agent keep it here. */}
+          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{(agent.terminal !== false || agent.closed) && <StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={endedWithError(agent)} />}<span className="truncate">{visible(agent.machine)}</span>{doing && <span className="phone-doing min-w-0 truncate text-ink" data-phone-doing><bdi>{visible(doing)}</bdi></span>}</span>}
         </div>
         {agent && <NoAskBadge agent={agent} />}
         {agent && <RunsInsideChip agent={agent} />}

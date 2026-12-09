@@ -1,0 +1,1 @@
+- Home's first run has no empty Projects heading, the phone shows a chat agent's state once, and Settings names this device by its browser and system instead of its id.

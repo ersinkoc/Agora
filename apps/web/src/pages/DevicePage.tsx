@@ -19,7 +19,7 @@ import { SettingsBlock, SettingsCard, SystemTile } from '../components/SettingsC
 import { isolated, peerText, systemName } from '../components/pairChoice';
 import type { MachineModel } from '../net/view';
 import type { Device } from '../net/approval';
-import { deviceLabel } from '../net/devices';
+import { browserName, deviceLabel } from '../net/devices';
 import { AgentsSettings } from '../components/AgentsSettings';
 import { ReadyAgentSettings } from '../components/ReadyAgentSettings';
 import { SharedSettings, type SharedProject } from '../components/SharedSettings';
@@ -203,7 +203,9 @@ export function DevicePage({ device, onBack, onTheme, section, only, onAddPasske
             {!only && <h2 className="set-group__title">{t('settings-group-device')}</h2>}
             {device && on('devices') && (
               <SettingsCard id="device" icon="monitor" title={t('settings-device')} description={t('device-desc')} end={trustPill}>
-                <SettingRow label={t('device-name')}>{() => <span className="set-value mono">{device.id}</span>}</SettingRow>
+                {/* t-5434: named as the machines' lists name it (the name it registers under and the end of its id), the whole id in the
+                    tooltip, to compare with a machine that asks. */}
+                <SettingRow label={t('device-name')}>{() => <span className="set-value" title={device.id} data-device-name="">{deviceLabel(browserName(), device.id)}</span>}</SettingRow>
                 {fingerprint && <SettingRow label={t('device-fingerprint')} hint={t('device-fingerprint-hint')}>{() => <span className="set-print mono">{fingerprint}</span>}</SettingRow>}
                 {removed && onStartAgain && (
                   <SettingRow label={t('device-removed-title')} hint={t('device-removed-hint')}>

@@ -7,6 +7,7 @@ import { setLanguage, t } from '../i18n';
 import { attentionPrefs } from '../net/attention';
 import { when } from '../net/time';
 import { DevicePage, type MyDevice } from '../screens';
+import { browserName, deviceLabel } from '../net/devices';
 import { themeStore } from '../themes/store';
 import type { MachineModel } from '../net/view';
 import { demoSettingsKinds } from '../fixtures';
@@ -73,6 +74,18 @@ describe('the Settings page', () => {
     const card = host.querySelector('#settings-device')!;
     expect(card.textContent).toContain('Not trusted yet');
     expect(card.textContent).toContain('agora node trust web-me 04ab');
+  });
+
+  // t-5434 (UI round 9): this device is named as the machines' lists name it (its browser and system, then the end of its id), never by
+  // its bare id; the whole id stays in the tooltip, to compare with a machine that asks.
+  it('names this device as the machines list it, with its whole id in the tooltip', () => {
+    const device = { id: 'web-5c622a59b20acfab', publicKeyHex: '04ab', keys: undefined as unknown as CryptoKeyPair };
+    render(page({ device, fingerprint: '91c2-9a46', trustedOn: ['laptop'] }));
+    const card = host.querySelector('#settings-device')!;
+    const value = card.querySelector('[data-device-name]');
+    expect(value?.textContent).toBe(deviceLabel(browserName(), device.id));
+    expect(value?.getAttribute('title')).toBe(device.id);
+    expect(card.textContent).not.toContain(`${device.id}Fingerprint`);
   });
 
   it('lists machines as links with their system, version, state and trust', () => {

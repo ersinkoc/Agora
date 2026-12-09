@@ -88,7 +88,8 @@ function HomeSecond({ state, nav }: PlaceProps) {
   return <>
     <SideTitle labelKey="home-title" />
     <div className="shell-list">
-      <Group label={t('shell-projects')} />
+      {/* t-5434: no Projects heading with nothing under it (the first run), as Board's list. */}
+      {projects.length > 0 && <Group label={t('shell-projects')} />}
       {projects.map((p) => <ListRow key={p.id} leading={<Icon name="folder" className="size-4 text-muted" />} onClick={() => nav.go('board', p.id)}
         label={<span className="shell-two"><b>{p.name}</b><span>{t('shell-project-line', { count: p.agents, machines: [...p.machines].join(', ') })}</span></span>}
         meta={p.needs > 0 ? <span className="shell-count shell-count--needs">{p.needs}</span> : undefined} />)}

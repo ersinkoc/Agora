@@ -44,3 +44,13 @@ describe.each(['en', 'tr'] as const)('an empty place in %s (t-4126)', (lang) => 
     expect(draw('chat', quiet({ fleet: demoAgents.map((a, i) => ({ ...a, unreadMessages: i === 0 ? 1 : 0 })) }))).not.toContain('shell-calm');
   });
 });
+
+// t-5434 (UI round 9): Home's second area has no Projects heading with nothing under it (the first run), as Board's list.
+describe('Home\'s second area (t-5434)', () => {
+  beforeEach(() => setLanguage('en'));
+  const heading = (html: string) => html.includes(`<div class="shell-group"><span>${t('shell-projects')}</span>`);
+  it('shows the Projects heading only when there is a project', () => {
+    expect(heading(draw('home', quiet({ fleet: [] })))).toBe(false);
+    expect(heading(draw('home', quiet()))).toBe(true);
+  });
+});

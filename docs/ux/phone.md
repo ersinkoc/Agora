@@ -38,7 +38,8 @@ terminals get the key bar when the screen is a touch screen.
    When the agent offers an answer it remembers (ADR-0101), **Allow always** sits between them, with the note and the agent's own words;
    a request that offers only that shows it in Allow's place. The arrow at the end of the title, or an agent row, opens the agent. An
    agent that waits with no request open is its row on the needs tint.
-2. **An agent** (`#/agent/<id>`): **Back** (to the list), its name, state, machine and cost in the top bar (and, while it works without
+2. **An agent** (`#/agent/<id>`): **Back** (to the list), its name, state, machine and cost in the top bar (a live chat agent's state
+   is its session row's above the log instead, as in the window, t-5434; and, while it works without
    a claimed task, what it is doing now, ADR-0161); anything it asks, with
    Allow and Deny; then its terminal, or its conversation for a chat agent. **Next · N** in the top bar opens the next thing that
    needs you. Above the terminal, **N files changed** opens the review screen ([review.md](review.md)) and **Files** the file
