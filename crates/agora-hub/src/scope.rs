@@ -398,6 +398,58 @@ impl Scope {
         ev.body.as_ref().is_some_and(|b| board_project(b).is_some())
     }
 
+    /// An admitted helper does not grant visibility into the agent that started it (ADR-0049).
+    pub(crate) fn redact_helper_parent(&self, ev: &Event) -> Option<Event> {
+        let (local, remote_node, remote_agent) = match ev.body.as_ref()? {
+            Body::AgentStarted(start) => (
+                &start.parent_agent_id,
+                &start.parent_node_id,
+                &start.parent_node_agent_id,
+            ),
+            Body::AgentInterrupted(interrupted) => (
+                &interrupted.parent_agent_id,
+                &interrupted.parent_node_id,
+                &interrupted.parent_node_agent_id,
+            ),
+            _ => return None,
+        };
+        let hide_local = !local.is_empty() && !self.agent_visible(&ev.producer_id, local);
+        let hide_remote = self.hide_remote_parent(remote_node, remote_agent);
+        if !hide_local && !hide_remote {
+            return None;
+        }
+
+        let mut shown = ev.clone();
+        match shown.body.as_mut()? {
+            Body::AgentStarted(start) => {
+                if hide_local {
+                    start.parent_agent_id.clear();
+                }
+                if hide_remote {
+                    start.parent_node_id.clear();
+                    start.parent_node_agent_id.clear();
+                    start.grant_id.clear();
+                }
+            }
+            Body::AgentInterrupted(interrupted) => {
+                if hide_local {
+                    interrupted.parent_agent_id.clear();
+                }
+                if hide_remote {
+                    interrupted.parent_node_id.clear();
+                    interrupted.parent_node_agent_id.clear();
+                }
+            }
+            _ => return None,
+        }
+        Some(shown)
+    }
+
+    fn hide_remote_parent(&self, node: &str, agent: &str) -> bool {
+        (!node.is_empty() || !agent.is_empty())
+            && (node.is_empty() || agent.is_empty() || !self.agent_visible(node, agent))
+    }
+
     /// Remembers (or, for a known key, replaces) where a checkout or workspace is.
     fn add_folder(&mut self, key: String, node: &str, project: &str, path: &str) {
         self.folders.insert(
@@ -502,6 +554,15 @@ impl Scope {
                 a.account_id.clear();
                 // ADR-0155 (field 61): so is the identity a team names (the unscoped owner sets roles).
                 a.first_run = None;
+                if !a.parent_agent_id.is_empty()
+                    && !self.granted(self.agents.get(&a.parent_agent_id))
+                {
+                    a.parent_agent_id.clear();
+                }
+                if self.hide_remote_parent(&a.parent_node_id, &a.parent_node_agent_id) {
+                    a.parent_node_id.clear();
+                    a.parent_node_agent_id.clear();
+                }
                 out.agents.insert(k.clone(), a);
             }
         }
@@ -1243,6 +1304,75 @@ mod tests {
             granted.iter().map(ToString::to_string).collect(),
             &View::default(),
         )
+    }
+
+    #[test]
+    fn a_helpers_parent_is_visible_only_when_its_own_project_is_granted() {
+        let mut view = View::default();
+        view.apply(&agent("laptop", "local-parent", "q"));
+        view.apply(&agent("desktop", "remote-parent", "p"));
+        let mut local = agent("laptop", "local-helper", "p");
+        if let Some(Body::AgentStarted(start)) = &mut local.body {
+            start.parent_agent_id = "local-parent".into();
+        }
+        view.apply(&local);
+        let mut remote = agent("laptop", "remote-helper", "p");
+        if let Some(Body::AgentStarted(start)) = &mut remote.body {
+            start.parent_node_id = "desktop".into();
+            start.parent_node_agent_id = "remote-parent".into();
+            start.grant_id = "standing-grant".into();
+        }
+        view.apply(&remote);
+
+        let limited_scope = Scope::from_view(["laptop/p".into()].into(), &view);
+        let limited = limited_scope.filter_view(&view);
+        assert!(limited.agents["laptop/local-helper"]
+            .parent_agent_id
+            .is_empty());
+        let remote_helper = &limited.agents["laptop/remote-helper"];
+        assert!(remote_helper.parent_node_id.is_empty());
+        assert!(remote_helper.parent_node_agent_id.is_empty());
+
+        let all_parents_scope = Scope::from_view(
+            ["laptop/p".into(), "laptop/q".into(), "desktop/p".into()].into(),
+            &view,
+        );
+        let all_parents = all_parents_scope.filter_view(&view);
+        assert_eq!(
+            all_parents.agents["laptop/local-helper"].parent_agent_id,
+            "laptop/local-parent"
+        );
+        let remote_helper = &all_parents.agents["laptop/remote-helper"];
+        assert_eq!(remote_helper.parent_node_id, "desktop");
+        assert_eq!(remote_helper.parent_node_agent_id, "remote-parent");
+
+        assert!(matches!(
+            limited_scope.redact_helper_parent(&local).and_then(|event| event.body),
+            Some(Body::AgentStarted(start)) if start.parent_agent_id.is_empty()
+        ));
+        assert!(matches!(
+            limited_scope.redact_helper_parent(&remote).and_then(|event| event.body),
+            Some(Body::AgentStarted(start)) if start.parent_node_id.is_empty()
+                && start.parent_node_agent_id.is_empty() && start.grant_id.is_empty()
+        ));
+        let interrupted = ev(
+            "laptop",
+            Body::AgentInterrupted(v1::AgentInterrupted {
+                agent_id: "remote-helper".into(),
+                project_id: "p".into(),
+                parent_node_id: "desktop".into(),
+                parent_node_agent_id: "remote-parent".into(),
+                ..Default::default()
+            }),
+        );
+        assert!(matches!(
+            limited_scope.redact_helper_parent(&interrupted).and_then(|event| event.body),
+            Some(Body::AgentInterrupted(interrupted)) if interrupted.parent_node_id.is_empty()
+                && interrupted.parent_node_agent_id.is_empty()
+        ));
+        for event in [&local, &remote, &interrupted] {
+            assert!(all_parents_scope.redact_helper_parent(event).is_none());
+        }
     }
 
     /// ADR-0156 slice 3 (t-3205 S3, agora-ac's condition): a node board's row carrying its holder's checkpoint goes only to a window that

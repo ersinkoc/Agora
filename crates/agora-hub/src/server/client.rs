@@ -1571,20 +1571,21 @@ where
                     if scope.as_mut().is_none_or(|s| s.admit(&d.event)) {
                         // ADR-0049 Amendment B addendum: a shared-board event reaches a scoped window (one that opted in, the only
                         // kind `admit` lets one through to) projected, or not at all; never as the hub stored it.
-                        let projected;
-                        let d = match scope.as_ref() {
+                        let event = match scope.as_ref() {
                             Some(s) if crate::scope::Scope::is_board_event(&d.event) => {
                                 let Some(event) = s.project_board_event(&d.event) else {
                                     continue;
                                 };
-                                projected = crate::hub::Delivered {
-                                    pos: d.pos,
-                                    event: std::sync::Arc::new(event),
-                                };
-                                &projected
+                                Some(event)
                             }
-                            _ => &d,
+                            Some(s) => s.redact_helper_parent(&d.event),
+                            None => None,
                         };
+                        let projected = event.map(|event| crate::hub::Delivered {
+                            pos: d.pos,
+                            event: std::sync::Arc::new(event),
+                        });
+                        let d = projected.as_ref().unwrap_or(&d);
                         let adoption = match &d.event.body {
                             Some(v1::event::Body::LocalTaskBoardChanged(change)) => hub
                                 .local_board_adopted_after(
