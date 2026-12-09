@@ -1717,11 +1717,16 @@ impl HeldProcess {
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         if self.exit.is_none() {
             let pid = self.child.id() as libc::pid_t;
-            if ended_unreaped(pid)? {
-                // SAFETY: the group this child led (setsid), whose leader has ended but is not collected: the number is still its own.
-                // An error (no member left) is the usual case.
-                let _ = unsafe { libc::killpg(pid, libc::SIGKILL) };
-                kill_rest_of_session(pid);
+            match child_state(pid)? {
+                // An exit after a live observation is handled on the next poll. Calling try_wait now could reap it before cleanup.
+                // The old interval was between two kernel calls, with no synchronization point for a deterministic test.
+                ChildState::Running => return Ok(None),
+                ChildState::Ended => {
+                    // SAFETY: the leader has ended but has not been collected, so the group number is still its own.
+                    let _ = unsafe { libc::killpg(pid, libc::SIGKILL) };
+                    kill_rest_of_session(pid);
+                }
+                ChildState::Collected => {}
             }
             self.exit = self.child.try_wait()?.map(status);
         }
@@ -1768,14 +1773,8 @@ const CLD_EXITED: libc::c_int = 1;
 const CLD_KILLED: libc::c_int = 2;
 const CLD_DUMPED: libc::c_int = 3;
 
-/// Whether the child `pid` has ended, without collecting it (`waitid` with `WEXITED | WNOHANG | WNOWAIT`): an ended child stays a
-/// zombie, so its pid (and the group and session it led) stay its own until it is collected.
-pub(crate) fn ended_unreaped(pid: libc::pid_t) -> io::Result<bool> {
-    Ok(child_state(pid)? == ChildState::Ended)
-}
-
-/// What one `waitid` (`WEXITED | WNOHANG | WNOWAIT`) says of the child `pid`, collecting nothing (t-5326: one call where
-/// [`ended_unreaped`] and [`collected`] would make two).
+/// What one `waitid` (`WEXITED | WNOHANG | WNOWAIT`) says of a child without collecting it.
+/// An ended child stays a zombie, so its pid and the group and session it led remain its own until it is collected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChildState {
     /// It has not ended (or was only stopped).
