@@ -2059,6 +2059,24 @@ fn read_capped(
     (reader.join().unwrap_or_default(), timed_out)
 }
 
+/// Reads at most `cap` bytes of `child`'s output (stopped at `until` when one is given), stops it if the cap or the time cut that
+/// output, and waits for it: the output, whether the time cut it, and how the process ended.
+fn finish_capped(
+    child: &mut std::process::Child,
+    cap: u64,
+    until: Option<std::time::Instant>,
+) -> Result<(Vec<u8>, bool, std::process::ExitStatus), GitError> {
+    let (buf, timed_out) = read_capped(child, cap, until);
+    // Past the cap git may still be writing, and past the time it is not waited for: killing it is how it stops. A git that ended
+    // its output on its own is waited for instead, so its status says whether it worked. It closes its output before its exit
+    // handlers run, and a kill landing in between read as a failure (t-5542).
+    if timed_out || buf.len() as u64 >= cap {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
+    Ok((buf, timed_out, status))
+}
+
 /// Like [`git`], keeping at most `cap` bytes of stdout (the process is stopped when it has produced that much).
 #[cfg(test)]
 fn git_capped(dir: &Path, args: &[&str], cap: u64) -> Result<String, GitError> {
@@ -2074,10 +2092,7 @@ fn git_capped_until(
 ) -> Result<(String, bool), GitError> {
     let mut command = hardened(dir);
     let mut child = command.args(args).spawn_piped()?;
-    let (buf, timed_out) = read_capped(&mut child, cap, until);
-    // Past the cap git may still be writing; closing its pipe and killing it is how it stops.
-    let _ = child.kill();
-    let status = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
+    let (buf, timed_out, status) = finish_capped(&mut child, cap, until)?;
     command.verify()?;
     if timed_out || buf.len() as u64 >= cap || status.success() {
         Ok((capped_text(buf, cap), timed_out))
@@ -4460,6 +4475,41 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         assert!(t.starts_with('a'), "{t:?}");
         // Under the cap nothing changes.
         assert_eq!(capped_text("ab–".as_bytes().to_vec(), 100), "ab–");
+    }
+
+    /// t-5542: git closes its output before its exit handlers run, so the end of its output does not mean it has exited. A kill
+    /// sent then landed first and a git that worked read as failed. Here a process that closes its output and exits 0 a moment
+    /// later stands in for git, deterministically.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_ends_its_output_before_it_exits_is_waited_for_not_killed() {
+        let run = |script: &str, cap: u64, until: Option<std::time::Instant>| {
+            let mut child = std::process::Command::new("sh")
+                .args(["-c", script])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("sh");
+            finish_capped(&mut child, cap, until).expect("finish")
+        };
+        // Control: a process still writing at the cap is stopped there, without waiting for it to end on its own.
+        let at = std::time::Instant::now();
+        let (buf, timed_out, _) = run("yes; sleep 30", 100, None);
+        assert_eq!((buf.len(), timed_out), (100, false));
+        assert!(at.elapsed() < std::time::Duration::from_secs(10));
+        println!("CONTROL OK");
+        for until in [
+            None,
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(20)),
+        ] {
+            let (buf, timed_out, status) = run("printf out; exec 1>&-; sleep 0.3", 100, until);
+            assert_eq!((buf.as_slice(), timed_out), (&b"out"[..], false));
+            println!("EXPECTED: exit status 0 ({until:?})");
+            println!("ACTUAL:   {status:?}");
+            assert!(
+                status.success(),
+                "a process that ended its output on its own was killed: {status:?}"
+            );
+        }
     }
 
     #[test]
