@@ -2508,10 +2508,11 @@ fn attach_keeps_a_programs_control_strings_from_the_users_terminal() {
         "done-42",
     );
     let has = |needle: &[u8]| seen.windows(needle.len()).any(|w| w == needle);
-    // Control: text and CSI still reach the person's terminal. Windows' ConPTY repaints the reset `\e[0m` as `\e[m`.
+    // Control: text and CSI still reach the person's terminal. Each is looked for on its own: Windows' ConPTY repaints the line, so the
+    // colour and the text may be split by a line break and the reset moved (`\e[31m\r\nred \e[mLINK`).
     let tail = seen.len().saturating_sub(4000);
     assert!(
-        (has(b"\x1b[31mred\x1b[0m") || has(b"\x1b[31mred\x1b[m")) && has(b"LINK"),
+        has(b"\x1b[31m") && has(b"red") && has(b"LINK"),
         "the last 4,000 bytes: {}",
         shown(&seen[tail..], 4000)
     );
