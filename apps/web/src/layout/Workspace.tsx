@@ -219,11 +219,11 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     return [
       { label: t(f.tabs ? 'layout-close-tab' : 'layout-close-pane'), icon: 'close', command: 'layout.close-pane', run: () => dispatch({ type: 'close', pane: p.id }) },
       ...(f.tabs ? [
-        { label: t('layout-close-others'), command: 'tabs.close-others', disabled: count('others') === 0, why: t('menu-why-no-other-tab'), run: () => closeMany(p, 'others') },
-        { label: t('layout-close-after'), command: 'tabs.close-after', disabled: count('after') === 0, why: t('menu-why-none-after'), run: () => closeMany(p, 'after') },
-        { label: t('layout-close-group'), command: 'tabs.close-group', hint: keeps, run: () => closeMany(p, 'group') },
+        { label: t('layout-close-others'), icon: 'close' as const, command: 'tabs.close-others', disabled: count('others') === 0, why: t('menu-why-no-other-tab'), run: () => closeMany(p, 'others') },
+        { label: t('layout-close-after'), icon: 'close' as const, command: 'tabs.close-after', disabled: count('after') === 0, why: t('menu-why-none-after'), run: () => closeMany(p, 'after') },
+        { label: t('layout-close-group'), icon: 'close' as const, command: 'tabs.close-group', hint: keeps, run: () => closeMany(p, 'group') },
       ] : []),
-      { label: t('layout-close-all'), command: 'layout.close-all', hint: keeps, disabled: single && p.panel === 'empty', run: () => closeMany(p, 'all') },
+      { label: t('layout-close-all'), icon: 'close', command: 'layout.close-all', hint: keeps, disabled: single && p.panel === 'empty', run: () => closeMany(p, 'all') },
       { label: t('layout-reopen'), icon: 'history', command: 'layout.reopen', disabled: !hasClosed(), why: t('menu-why-nothing-closed'), run: reopen },
       { label: t('layout-split-right'), icon: 'splitRight', command: 'layout.split-right', divider: true, disabled: narrow, why: t('menu-why-narrow'), run: () => dispatch({ type: 'split', pane: p.id, direction: 'row' }) },
       { label: t('layout-split-down'), icon: 'splitDown', command: 'layout.split-down', disabled: narrow, why: t('menu-why-narrow'), run: () => dispatch({ type: 'split', pane: p.id, direction: 'column' }) },

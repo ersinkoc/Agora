@@ -125,10 +125,11 @@ function NeedsSecond({ state, nav, actions }: PlaceProps) {
     <div className="shell-list">
       {list.map((x) => {
         // t-4362 (a): the asking agent's avatar (the bell when the window does not know the agent) and the needs dot after how long it waited.
+        // The second line names the machine first, so a narrow list cuts the request's words, not where it runs (t-5394).
         const a = state.fleet.find((f) => f.id === x.agentId);
         return <ListRow key={x.id} current={nav.item === x.id} onClick={() => nav.go('needs', x.id)}
           leading={a ? <AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" /> : <Icon name="bell" className="size-4 text-needs-you" />}
-          label={<span className="shell-two"><b>{x.agentName || x.machineName || x.action}</b><span>{t(`office-asks-${askKind(x)}`)}{x.machineName ? ` · ${x.machineName}` : ''}</span></span>}
+          label={<span className="shell-two"><b>{x.agentName || x.machineName || x.action}</b><span>{x.machineName ? `${x.machineName} · ` : ''}{t(`office-asks-${askKind(x)}`)}</span></span>}
           meta={<><AskTimes approval={x} className="shell-meta" /><span aria-hidden className="shell-dot shell-dot--needs" /></>} />;
       })}
       {waiting.map((a) => <ListRow key={a.id} onClick={() => actions.openAgent(a.id)} leading={<span aria-hidden className="shell-dot shell-dot--needs" />}

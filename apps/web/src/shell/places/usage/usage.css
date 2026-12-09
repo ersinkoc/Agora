@@ -41,7 +41,12 @@
 }
 .shell-usage__track { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--surface-2); }
 .shell-usage__num { white-space: nowrap; text-align: end; font-variant-numeric: tabular-nums; font-size: var(--text-12); }
-.shell-usage__ctx li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-2); }
+.shell-usage__ctx li { display: flex; min-width: 0; align-items: center; gap: var(--space-2); }
+/* t-5394: the bar gives way before the agent's name: it takes only the room the name leaves (up to 96 px, at least 32 px), and only a
+   name longer than that is cut. */
+.shell-usage__ctx li > * { flex: none; }
+.shell-usage__ctx li > .truncate { flex: 0 1 auto; min-width: 0; }
+.shell-usage__ctx .shell-usage__meter { flex: 1 1 0; width: auto; min-width: 32px; max-width: 96px; margin-inline-start: auto; }
 
 .shell-usage__chips li { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--radius-s); border: 1px solid var(--accent); background: var(--tint-accent); }
 .shell-usage__plans { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: var(--space-4); }

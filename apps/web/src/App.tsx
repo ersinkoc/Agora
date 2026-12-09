@@ -1285,8 +1285,9 @@ export function App() {
       ...(['system', 'en', 'tr'] as const).flatMap((l) => cmd(`language.${l}`)), ...cmd('theme.editor'), ...cmd('plugins.open'), ...cmd('window.safe-mode'), ...ZOOM_COMMANDS.flatMap(({ id }) => cmd(id)),
       ...themeStore.themes().map((x) => ({ id: `theme-${x.id}`, label: t('palette-theme', { name: themeName(x) }), run: () => themeStore.choose(x.id), group: 'appearance' as const, icon: 'sun' as const })),
       ...agents.map((a) => ({ id: `agent-${a.id}`, label: t('palette-open-agent', { name: a.name }), run: () => open(a.id), group: 'agents' as const, agent: { accent: a.accent, kind: a.kind || a.name } })),
-      // Close agent: opens that agent and asks for the confirm there; nothing is closed from the palette itself.
-      ...(hub && api && changes ? agents.filter((a) => !a.closed && a.machineId).map((a) => ({ id: `close-${a.id}`, label: t('palette-close-agent', { name: a.name }), run: () => { open(a.id); closeAsk.ask(a.id, 'pane'); }, group: 'agents' as const, agent: { accent: a.accent, kind: a.kind || a.name } })) : []),
+      // Close agent: opens that agent and asks for the confirm there; nothing is closed from the palette itself. Its rows sit under Actions
+      // with the Stop sign, apart from the agent's own rows, so they do not read as one more way to open it (t-5394).
+      ...(hub && api && changes ? agents.filter((a) => !a.closed && a.machineId).map((a) => ({ id: `close-${a.id}`, label: t('palette-close-agent', { name: a.name }), run: () => { open(a.id); closeAsk.ask(a.id, 'pane'); }, group: 'actions' as const, icon: 'single' as const })) : []),
       // ADR-0150: Copy last reply: opens that agent and shows its last reply there; nothing is copied before Copy.
       ...(lastReplyAccess ? agents.filter((a) => lastReplyAccess.offered(a)).map((a) => ({ id: `reply-${a.id}`, label: t('palette-last-reply', { name: a.name }), run: () => { open(a.id); lastReplyAsk.ask(a.id); }, group: 'agents' as const, agent: { accent: a.accent, kind: a.kind || a.name } })) : []),
       // A Backlog task is a searchable object: choosing it opens "Give to an agent" for it (the dialog asks before anything is sent).

@@ -490,7 +490,7 @@ export function PlanCard({ steps, status, label }: { steps: readonly string[]; s
     <div className="isolate max-w-3xl rounded-m border border-line bg-surface-1 px-3.5 py-3 text-[0.8125rem]" data-plan>
       <div className="mb-2 flex items-center gap-2 font-semibold text-ink">
         <Icon name="board" className="size-4 text-accent" />{label}
-        {progress && <small className="font-normal text-muted">{t('chat-plan-progress', { done: progress.done, total: progress.total })}</small>}
+        {progress && <small className="text-xs font-normal text-muted">{t('chat-plan-progress', { done: progress.done, total: progress.total })}</small>}
       </div>
       {progress && <div role="progressbar" aria-label={t('chat-plan-label')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} className="mb-2.5 h-1 overflow-hidden rounded-full bg-surface-2"><div className="h-full rounded-full bg-finished" style={{ width: `${progress.percent}%` }} /></div>}
       <ol className="m-0 grid list-none gap-1.5 p-0">{steps.map((p, i) => {

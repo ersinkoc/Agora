@@ -126,6 +126,7 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     void apply(kind, id);
   };
   // A custom menu, not a native select: it looks the same on every platform and in both themes, and lists only what the agent reported.
+  // t-5394: Mode may take the row's whole width (Model wraps under it) before its name is cut, as "Bypass Permissions (does not ask)" needs.
   const picker = (kind: OptionKind, list: readonly SessionOptionModel[], current: string) => {
     if (list.length === 0) return null;
     const word = t(kind === 'mode' ? 'session-mode' : 'session-model');
@@ -139,7 +140,7 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     // A choice this machine's settings refuse stays marked unavailable with the reason; any other is sent, a skipping one waits for the owner's card.
     const items: MenuItem[] = choices(list, current).map((o) => { const no = refused.has(refusedKey(kind, o.id)); return { label: name(o), checked: o.id === current, disabled: disabled || busy || !choose || no, hint: no ? t('session-forbidden-hint') : undefined, run: () => pick(kind, o.id) }; });
     return (
-      <Menu label={`${word}: ${shown}`} items={items} align="start" className="ide-chip h-7 max-w-56 min-w-0 cursor-pointer rounded-s px-2.5 hover:border-accent hover:text-ink">
+      <Menu label={`${word}: ${shown}`} items={items} align="start" className={kind === 'mode' ? 'ide-chip h-7 max-w-full min-w-0 cursor-pointer rounded-s px-2.5 hover:border-accent hover:text-ink' : 'ide-chip h-7 max-w-56 min-w-0 cursor-pointer rounded-s px-2.5 hover:border-accent hover:text-ink'}>
         <span className="flex-none">{word}</span><span className="min-w-0 truncate font-medium text-ink">{shown}</span><Icon name="chevronDown" className="size-3" />
       </Menu>
     );

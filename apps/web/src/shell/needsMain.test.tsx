@@ -165,6 +165,13 @@ describe('Needs you’s main area', () => {
     expect(main().querySelector('[data-needs-card] .approval-req__cmd')?.textContent).toBe('run_command · cargo test -p agora-hub');
   });
 
+  it('names the machine first on a list row, so a narrow list cuts the request’s words, not where it runs (t-5394)', () => {
+    draw();
+    const lines = [...host.querySelectorAll('.shell-list .shell-two > span')].map((x) => x.textContent);
+    expect(lines.length).toBe(2);
+    for (const line of lines) expect(line).toMatch(/^laptop · \S/);
+  });
+
   it('names the asking agent’s machine and project beside the title', () => {
     draw({ item: 'n1/p2' });
     expect(main().querySelector('[data-needs-facts]')?.textContent).toBe(`laptop · ${amber?.project}`);
