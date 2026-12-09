@@ -127,3 +127,12 @@ Windows, so the start change is designed once for every system.
   `CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR`, sends none when that descriptor is closed, and prefers `ANTHROPIC_API_KEY` when both are set;
   it keeps the descriptor open without close-on-exec, which leaves its children a pipe already at its end. Its manifest declares
   `ANTHROPIC_API_KEY` (engine 25). Its OAuth token (`CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`) is a follow-up: one entry per kind.
+- **Step 3, adapter kinds** (t-5253): **a login of a kind an adapter starts stays in the environment.** Measured on macOS with
+  `@agentclientprotocol/claude-agent-acp` 0.113.0 (Claude Agent SDK 0.3.331, Node 24.13.0) and a stand-in script for the `claude` it
+  starts, a made-up key and no endpoint: the adapter itself reads the key on its descriptor, but the SDK starts `claude` with three
+  pipes (`stdio: ["pipe","pipe","pipe"]`), so the variable reaches `claude` and the descriptor does not (a closed descriptor: no key);
+  the same key in `ANTHROPIC_API_KEY` reaches it. A manifest with `[adapter]` or `[structured] acp` may not declare
+  `credential_fd_env` (`accounts.credential_fd_env`); the rule is per kind, so a kind that offers a terminal start beside
+  `[structured] acp` loses the descriptor for its terminal start too (no shipped kind does both). The adapter start code stays as it is: `launch_held_adapter` sends no
+  `StartPipePassing`, so the "Step 2 must" note above asks nothing of it while this holds. An adapter that does pass a descriptor
+  on would need its own check and an amendment.

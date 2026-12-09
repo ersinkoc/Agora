@@ -750,8 +750,9 @@ into a pipe and passes its read end as an inherited descriptor (`agora_platform:
 no secret, and the name itself is set nowhere in the agent's environment, not even from what the node inherited. That happens where
 the start can pass a descriptor (Unix; for an agent the holder starts, a holder of link version 4,
 [the holder link](holder-link.md#passing-a-login-adr-0162-b-link-version-4)); elsewhere (Windows, a holder below version 4, a start
-with an account) the login goes in the environment as above. A pipe that cannot be made fails the start. Adapter (ACP) starts keep
-the environment (t-5253). A fault in the field (more than one entry, a key that is not one of `credential_env`, a malformed or reserved
+with an account) the login goes in the environment as above. A pipe that cannot be made fails the start. A kind an adapter starts
+(`[adapter]`, `[structured] acp`) may not declare it: the measured adapter does not pass the descriptor on, so its login stays in the
+environment (t-5253). A fault in the field (more than one entry, a key that is not one of `credential_env`, a malformed or reserved
 variable, one that is a login name or `config_dir_env`, an engine below 25) refuses the manifest (`accounts.credential_fd_env`). No
 shipped manifest declares it until its variable is checked on a real version (ADR-0059).
 

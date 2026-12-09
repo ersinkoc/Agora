@@ -421,7 +421,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Claude Code's OAuth token still reaches it in its environment** (t-5251, ADR-0162 (b), 2026-12-09). Its API key goes on a pipe
   (`credential_fd_env`), but a manifest holds one descriptor login per kind, and Claude Code also reads
   `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` (seen in 2.1.337, not yet run). Passing both needs more than one descriptor per start
-  (`MAX_CREDENTIAL_FD_ENV`, `PtyConfig.pass`) and a real check of the OAuth variable. Adapter starts (ACP) are t-5253.
+  (`MAX_CREDENTIAL_FD_ENV`, `PtyConfig.pass`) and a real check of the OAuth variable. (Adapter kinds keep the environment: t-5253.)
 
 ## Windows (**win**)
 

@@ -1470,9 +1470,14 @@ impl Manifest {
                 return Err(invalid("accounts.credential_env"));
             }
             // ADR-0162 (b): each key a declared login name, each value a plain variable name that names no login or folder, each once.
+            // Not for a kind an adapter starts (`[adapter]`, `[structured] acp`): the adapter does not hand an inherited descriptor
+            // on to the agent it starts (t-5253, measured), so its login stays in the environment.
             let mut fds = HashSet::new();
+            let by_adapter =
+                self.adapter.is_some() || self.structured.as_ref().is_some_and(|s| s.acp.is_some());
             let fd_ok = a.credential_fd_env.is_empty()
                 || (self.min_engine >= 25
+                    && !by_adapter
                     && a.credential_fd_env.len() <= MAX_CREDENTIAL_FD_ENV
                     && a.credential_fd_env.iter().all(|(name, var)| {
                         a.credential_env.contains(name)
@@ -2736,6 +2741,15 @@ mod launch_tests {
         ] {
             assert!(with_fd(engine, bad).is_err(), "{engine} {bad}");
         }
+        // t-5253: a kind an adapter starts never declares one (the adapter does not pass the descriptor on).
+        let acp = |extra: &str| {
+            Manifest::parse(&format!(
+                "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 25\n\
+                 [structured]\nacp = {{ argv = [\"k-acp\"] }}\n[accounts]\ncredential_env = [\"K_KEY\"]\n{extra}"
+            ))
+        };
+        assert!(acp("").is_ok());
+        assert!(acp("credential_fd_env = { K_KEY = \"K_FD\" }\n").is_err());
     }
 
     #[test]
