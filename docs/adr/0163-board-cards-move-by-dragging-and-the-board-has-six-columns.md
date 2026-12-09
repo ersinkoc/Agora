@@ -3,9 +3,9 @@ Status: Proposed
 Date: 2026-12-09
 
 Proposed 2026-12-09 by agent-202 (t-5512), after the maintainer asked, through the lead agent-204, for drag and drop on the Board and
-more columns: Backlog, To do, Doing, Review, Blocked and Done. Two of the six need an append-only schema field and one needs a new
-`BoardEdit` arm, so it waits for the maintainer's decision. Its first step (dragging between today's columns) adds nothing new and
-can be built before the rest (Build order).
+more columns: Backlog, To do, Doing, Review, Blocked and Done. To do and Blocked each need an append-only schema field, and reopening a
+done task needs a new `BoardEdit` arm, so it waits for the maintainer's decision. Its first step (dragging between today's columns)
+adds nothing new and can be built before the rest (Build order).
 
 Builds on ADR-0095 (the kanban board, Give), ADR-0125 (Review: only a person accepts or returns), ADR-0126 (subtasks), ADR-0148 (people
 shape the board: `BoardEdit`, `TaskTakeBack`, the task history; its "Not decided here" names this: "Moves keep their meaning: only an
@@ -31,7 +31,8 @@ completes, and a person accepts. Three things the maintainer asked for are missi
 2. **There is no To do.** Nothing tells "next" from "someday": both are open tasks in one Backlog, ordered by `rank`, then priority,
    then age.
 3. **Blocked is invisible.** An open task that depends on an unfinished task cannot be claimed (the mesh refuses with `task.blocked`),
-   but it sits in the Backlog like any other, with only a "waits on" line on its card.
+   but it sits in the Backlog like any other. The window is not even told it waits: `TaskSnapshot` carries no dependencies (only
+   `TaskRead` returns them, for one task at a time), so a card says only when it waits on an archived task (`waits_on_archived`).
 
 A person also cannot reopen a done task. This was recorded in follow-ups at t-3918 as "needs a new `BoardEdit` arm and a decision".
 
@@ -43,7 +44,7 @@ A person also cannot reopen a done task. This was recorded in follow-ups at t-39
 | To do | An open task a person marked as next | **new:** `TaskFields.stage` = To do (option T2) |
 | Doing | An agent's claim (Give, or the agent's own `task_claim`) | the state `claimed` (today) |
 | Review | The holder's `task_complete` on a board with review on | the state `review` (today) |
-| Blocked | An open task that waits on an unfinished task | **nothing new:** a view over `depends_on` (option B1) |
+| Blocked | An open task that waits on an unfinished task | a view over `depends_on`, which **the snapshot must newly carry** (option B1) |
 | Done | Accept, or `task_complete` on a board without review | the state `done` (today) |
 
 Blocked is a view, so a waiting task shows in Blocked whatever its stage. Its stage is kept, and when what it waits on is done it shows
@@ -65,7 +66,8 @@ nothing waits on another task.
 ### Blocked: the options
 
 - **B1, a view over dependencies (recommended).** Blocked holds exactly what `task_claim` refuses as `task.blocked`: an open task with
-  an unfinished dependency, or with an archived one (`waits_on_archived`). The same rule the mesh keeps, shown. No schema change.
+  an unfinished dependency, or with an archived one (`waits_on_archived`). The same rule the mesh keeps, shown. No new state, but one
+  append-only field: the hub tells the window that a task waits, as it already tells it `waits_on_archived` (Schema).
 - **B2, a mark.** A person or an agent marks a task blocked, with a reason (a new field, a `BoardTaskChange` field and an agent tool).
   It says why a claimed task is stuck. But a claimed task already shows its holder's state: a holder that waits on a person is under
   Needs you, and a stuck holder can give the task back with a reason (`task_release`). B2 is left for a later ADR if B1 proves too
@@ -126,13 +128,14 @@ column scrolls down by itself, as in t-5499. Tabs remain only where two columns 
 
 - **A. All of it (recommended):** step 1 now, then T2 and B1, reopen, the six columns in a sideways row.
 - **B. Drag only:** step 1, and the columns stay as today. No schema change, but none of the asked columns.
-- **C. Columns as views only:** T1 and B1, no schema change, no reopen. To do then overloads `rank`, and nothing moves a task back to
+- **C. Columns as views only:** T1 and B1, no reopen; only B1's field. To do then overloads `rank`, and nothing moves a task back to
   the Backlog.
 
 ## Recommendation
 
 A, in three steps (Build order). T2 for To do, because only a stored stage moves both ways and keeps `rank` meaning order. B1 for
-Blocked, because it shows the rule the mesh already keeps and needs nothing stored. Reopen as its own `BoardEdit` arm.
+Blocked, because it shows the rule the mesh already keeps and stores nothing new (the hub only says what it already knows). Reopen as
+its own `BoardEdit` arm.
 
 ## Schema (for the maintainer's OK; field numbers are reserved in the schema step, not by this text)
 
@@ -144,6 +147,8 @@ All additions are append-only; no published message changes meaning.
 - `BoardTaskChange.stage` (`optional TaskStage`) and `BoardTaskCreate.stage` (`TaskStage`).
 - `BoardEdit` gains `BoardTaskReopen reopen`, with `task_id` and `stage`.
 - `TaskHistoryKind` gains `STAGED` and `REOPENED`.
+- `TaskFields` gains `waits` (bool): the task waits on an unfinished dependency, computed by the board's keeper as `waits_on_archived`
+  is, and sent again (`TaskFieldsChanged`) when that changes. This is all Blocked (B1) needs.
 - The mesh tool `task_list`'s rows gain `stage`.
 - A capability, `board.stage.v1`, that a hub sends and a window checks before it offers To do or Reopen. An older hub's window shows
   five columns (no To do) and offers no Reopen.
@@ -167,7 +172,7 @@ All additions are append-only; no published message changes meaning.
 
 - The Board says where each task is in the words the maintainer asked for, and a person moves cards the way every kanban moves them.
   The menu, the drag and the hub agree on one table of meanings.
-- Two new edits, one field and one capability. Older windows and agents keep working: they see To do tasks as Backlog tasks.
+- Two new edits, two fields and one capability. Older windows and agents keep working: they see To do tasks as Backlog tasks.
 - Reopen closes the follow-up recorded at t-3918 (a person cannot reopen a done task). A person still cannot mark a task done or under
   review without its agent.
 - The six-column row scrolls sideways at common widths. With both sidebars at 1440 px about three columns show at once. A person who
@@ -175,20 +180,21 @@ All additions are append-only; no published message changes meaning.
 
 ## Build order
 
-1. **Drag on today's columns, and Blocked as a view (no schema).** Built on ADR-0148 and t-3918 as they stand:
+1. **Drag on today's columns (no schema).** Built on ADR-0148 and t-3918 as they stand:
    - pointer-event dragging, with the drop table shared with Move to (Give, take back, Accept and Return, Place within Backlog);
    - Move up and Move down;
-   - the Blocked column (B1);
    - e2e: a drag for each allowed pair, each refused pair sending nothing, Escape, the keyboard path, and 1440, 1024 and phone in both
      themes.
 2. **The schema step**, after the maintainer's OK: the fields and arm above, the capability, golden fixtures and the hub's handling,
-   with tests for a stale stage change, reopen's rights, reopen of a subtask, and an older window.
-3. **To do and Reopen in the window**, and the six-column row. The agents' workflow line, `task_list`'s stage, and docs/ux/task-board.md.
+   with tests for a stale stage change, reopen's rights, reopen of a subtask, `waits` turning on and off, and an older window.
+3. **To do, Blocked and Reopen in the window**, and the six-column row. The agents' workflow line, `task_list`'s stage, and
+   docs/ux/task-board.md.
 
 ## Open questions for the maintainer
 
 1. To do as a stored stage (T2, recommended), or as placed tasks (T1, no schema)?
-2. Blocked as the tasks that wait on another (B1, recommended), or a mark with a reason that people and agents set (B2)?
+2. Blocked as the tasks that wait on another (B1, recommended; one field so the window knows), or a mark with a reason that people and
+   agents set (B2)?
 3. Reopen: may the owner put a done task back to Backlog or To do (recommended), and is that enough rights, as for take back?
 4. Should a person ever move a task to Done without its agent and a review (recommended: no, as ADR-0148 keeps it)?
 5. Six columns in one sideways row of at least 15rem (recommended), or tabs as soon as they do not all fit?
