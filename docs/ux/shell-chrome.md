@@ -153,8 +153,13 @@ interface MenuItem {
 A pane has one strip, 36 px, that holds its tabs and its tools (it replaces today's tab strip plus header):
 
 - **A tab**: the agent's mark (18 px), the name, a state dot, and a close button (shown on the chosen tab and on hover, `Ctrl W`). It is
-  120–208 px wide and never shrinks for the others: its name is whole, or the tab is out of view behind **+N ▾** (t-4664); a name longer
-  than 208 px cuts only its end; the chosen tab sits on `surface-0` with a 1 px border, a hovered one on `surface-2`.
+  at least 120 px wide, as wide as what it holds, and never shrinks for the others: its name is whole, or the tab is out of view behind
+  **+N ▾** (t-4664); a name longer than 160 px cuts only its end. Nothing in a tab crosses its frame, whatever marks it carries (t-5159):
+  the close button keeps its room while hidden, and the chosen tab of a pane too narrow for it gives way in steps: its agent number
+  and its finished check (both go before the name is cut), its name (to an ellipsis, then to the avatar alone with the name as
+  tooltip), its bolt, its own spacing, and last its state mark (the pane's head card below says the state in words), while the avatar
+  and the close button stay (`scripts/e2e-tab-frame.mjs`). The chosen tab sits on `surface-0` with a 1 px border, a hovered
+  one on `surface-2`.
 - When the tabs don't fit, a **+N ▾** text button lists the hidden ones (the one menu).
 - **Tools**, at the right: **⋯** with the rest (the views, Restart and Stop are the head card's, below): History; Split right, Split down, Maximize, Take out of the tabs; Copy agent name, Mute this agent's
   sounds; Reopen closed tab (`Ctrl Shift T`), Close pane (`Ctrl W`; not in the danger colour, since its agent keeps running). Every

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hiddenTabs, scrollEdges, tabSignal } from './overflow';
+import { hiddenTabs, scrollEdges, squeezeLevel, tabSignal } from './overflow';
 
 describe('scrollEdges', () => {
   it('has nothing to scroll when the tabs fit', () => {
@@ -44,5 +44,31 @@ describe('tabSignal', () => {
     expect(tabSignal(tabs, ['a'])).toBeUndefined();
     expect(tabSignal(tabs, [])).toBeUndefined();
     expect(tabSignal(tabs, ['a', 'b'])).not.toBe('needs-you'); // the tab that needs you is in view
+  });
+});
+
+// t-5159: a tab gives way one step at a time until it fits its frame, and never past the avatar, the state and the ×.
+describe('squeezeLevel', () => {
+  it('is 0 for a tab that fits as it is, without drawing it at another level', () => {
+    const drawn: number[] = [];
+    expect(squeezeLevel((l) => { drawn.push(l); return true; })).toBe(0);
+    expect(drawn).toEqual([0]);
+  });
+  it('is the first level that fits, tried in order', () => {
+    const drawn: number[] = [];
+    expect(squeezeLevel((l) => { drawn.push(l); return l >= 2; })).toBe(2);
+    expect(drawn).toEqual([0, 1, 2]);
+  });
+  it('stops at the last level when nothing fits', () => {
+    expect(squeezeLevel(() => false)).toBe(6);
+    expect(squeezeLevel(() => false, undefined, 2)).toBe(2);
+  });
+  it('lets the number and the finished check go before the name is cut', () => {
+    // It fits at once, but its words are cut until the number has gone.
+    expect(squeezeLevel(() => true, (l) => l >= 1)).toBe(1);
+    // Its words are cut at every level that shows the name: the name stays, alone, cut.
+    expect(squeezeLevel(() => true, () => false)).toBe(2);
+    // It fits only once the name has gone: whether words are cut no longer matters.
+    expect(squeezeLevel((l) => l >= 4, () => false)).toBe(4);
   });
 });

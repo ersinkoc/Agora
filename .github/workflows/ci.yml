@@ -343,6 +343,11 @@ jobs:
           node scripts/e2e-tab-names.mjs
           E2E_ENGINE=webkit node scripts/e2e-tab-names.mjs
         timeout-minutes: 10
+      - name: Nothing crosses a tab's frame, whatever marks it carries, in Chromium and WebKit (t-5159)
+        run: |
+          node scripts/e2e-tab-frame.mjs
+          E2E_ENGINE=webkit node scripts/e2e-tab-frame.mjs
+        timeout-minutes: 10
       - name: The left list's groups are cards with a title band, in Chromium and WebKit (t-5122)
         run: |
           node scripts/screenshots-sidebar-groups.mjs

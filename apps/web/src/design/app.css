@@ -210,9 +210,23 @@
     .board-holder__pill { display: none; }
     .board-holder__mark { display: inline-flex; }
   }
-  /* t-4664: 13rem holds a whole "claude-code · sky" with its marks (12.5rem cut it to "claude-co…" by 3 px). */
-  .tab-strip .pane-tab { max-width: 13rem; }
-  .tab-strip .pane-tab[aria-selected='true'] { max-width: min(13rem, 100%); }
+  /* t-5159 (the maintainer, 2026-12-09: the × and the marks lay outside a tab): a pane's tab is as wide as what it holds, so nothing in it
+     crosses its frame however many marks it carries (a 13rem tab cut its name and pushed the × 18 px past its edge with the number, the
+     bolt and the finished check). Its name is what has a largest width (10rem holds "claude-code · sky" and a renamed agent's first
+     words); the tab in front, the one tab the strip always shows, is never wider than its strip. A tab that crosses its frame there,
+     or whose words are cut, gives way in steps, measured (TabStrip.tsx `data-squeeze`, overflow.ts `squeezeLevel`; the number and the
+     finished check go before the name is cut, and the name then gives way down to its floor, Workspace.tsx `PaneName keep`): 1 the agent's number, 2 the finished check, 3 the name (the avatar and the tooltip say who), 4 the
+     bolt, 5 the tab's own padding and gaps, 6 the state's mark (the pane's head card under the strip says the state in words); the
+     avatar and the × always stay. What gives way keeps its words for a screen reader, and `relative` keeps those words inside the tab. The × keeps its room while hidden (opacity only), so nothing moves when the pointer comes. */
+  .tab-strip .pane-tab { position: relative; max-width: none; }
+  .tab-strip .pane-tab[aria-selected='true'] { max-width: 100%; }
+  .tab-strip .pane-tab > [data-pane-name] { max-width: 10rem; }
+  .pane-tab:is([data-squeeze='1'], [data-squeeze='2'], [data-squeeze='3'], [data-squeeze='4'], [data-squeeze='5'], [data-squeeze='6']) > [data-agent-number],
+  .pane-tab:is([data-squeeze='2'], [data-squeeze='3'], [data-squeeze='4'], [data-squeeze='5'], [data-squeeze='6']) > [data-finished-unseen],
+  .pane-tab:is([data-squeeze='3'], [data-squeeze='4'], [data-squeeze='5'], [data-squeeze='6']) > [data-pane-name],
+  .pane-tab:is([data-squeeze='4'], [data-squeeze='5'], [data-squeeze='6']) > [data-no-ask],
+  .pane-tab[data-squeeze='6'] > .kit-mark { @apply sr-only; }
+  .pane-tab:is([data-squeeze='5'], [data-squeeze='6']) { gap: var(--space-1); padding-inline: 0.375rem; }
   .pane-tab__close { opacity: 0; }
   .pane-tab[aria-selected='true'] .pane-tab__close, .pane-tab:hover .pane-tab__close, .pane-tab:focus-within .pane-tab__close { opacity: 1; }
   .tab-more { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; width: 2.75rem; gap: 0.125rem; }

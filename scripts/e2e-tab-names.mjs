@@ -6,7 +6,8 @@
 // widths from 1100 to 1920 px in both themes, then swept from 1100 to 1640 px and back in 10 px steps (a window made wider or narrower).
 // Checks, for every tab in view:
 //   1. Its name is whole: the kind stays on the name's line and no part of it is cut with an ellipsis, unless the tab is at its largest
-//      width (13rem, app.css `.pane-tab`), which may cut the kind to "claude-co… · sky" but never drops it.
+//      width (10rem, app.css `.pane-tab > [data-pane-name]`, t-5159), or the tab in front fills its strip; then it may cut the kind to
+//      "claude-co… · sky" but never drops it.
 //   2. Its parts (avatar, name, marks, close) lie inside the tab.
 //   3. "+N" counts exactly the tabs out of view, and shows only when one is.
 //   4. "+N" shows only when the tabs do not fit the row without it: a window made wider again lets it go.
@@ -55,15 +56,16 @@ const MEASURE = () => {
     // 1. The kind stays on the name's line (it wraps to a hidden second line when it does not fit) and nothing in the name is cut.
     if (front && last && front.offsetTop !== last.offsetTop) problems.push(`"${text}" shows only "${last.textContent}"`);
     //    A tab at its largest width may cut the kind with an ellipsis ("claude-co… · sky"); one with room may not.
-    const atMost = r(tab).width >= parseFloat(getComputedStyle(tab).maxWidth) - 1;
+    const atMost = r(name).width >= parseFloat(getComputedStyle(name).maxWidth) - 1
+      || (tab.getAttribute('aria-selected') === 'true' && r(tab).width >= strip.clientWidth - 1);
     for (const part of [name, ...name.querySelectorAll('*')]) {
       if (!atMost && part.scrollWidth > part.clientWidth + 1 && getComputedStyle(part).overflow !== 'visible') problems.push(`"${text}" is cut (${part.clientWidth} of ${part.scrollWidth} px)`);
     }
-    // 2. The tab's parts lie inside it.
+    // 2. The tab's parts lie inside it, the × too while it is hidden (it keeps its room, t-5159).
     const box = r(tab);
     for (const part of tab.children) {
       const b = r(part);
-      if (b.width < 1 || getComputedStyle(part).opacity === '0') continue;
+      if (b.width < 1) continue;
       if (b.left < box.left - 0.5 || b.right > box.right + 0.5) problems.push(`"${text}": a part runs past its tab by ${Math.round(Math.max(box.left - b.left, b.right - box.right))} px`);
     }
   }

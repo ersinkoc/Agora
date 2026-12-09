@@ -29,3 +29,17 @@ export function tabSignal(tabs: readonly { id: string; needsYou?: boolean; faile
   if (out.some((x) => x.working)) return 'working';
   return undefined;
 }
+
+/**
+ * t-5159: how far a tab must give way so nothing in it crosses its frame. `fits(level)` draws the tab at a level (0: everything shown;
+ * each level gives up one more thing, app.css `.pane-tab[data-squeeze]`) and says whether it now fits; the first level that fits is
+ * the answer, else the last one (the avatar and the × alone, closer together). `whole(level)`, read after `fits(level)`, says whether
+ * the words still shown are whole: while the name is shown (below NAME_GOES) the agent's number and the finished check give way
+ * before the name is cut, so a tab whose words are cut at every such level shows the name alone, as much of it as fits.
+ */
+export const NAME_GOES = 3;
+export function squeezeLevel(fits: (level: number) => boolean, whole: (level: number) => boolean = () => true, last = 6): number {
+  for (let level = 0; level < Math.min(NAME_GOES, last); level++) if (fits(level) && whole(level)) return level;
+  for (let level = Math.min(NAME_GOES - 1, last); level < last; level++) if (fits(level)) return level;
+  return last;
+}

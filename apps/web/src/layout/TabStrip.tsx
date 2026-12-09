@@ -4,7 +4,7 @@ import { Icon } from '../components/Icon';
 import { Menu, type MenuItem } from './Menu';
 import { StateMark } from '../components/StateBadge';
 import type { UiState } from '../model';
-import { hiddenTabs, scrollEdges, tabSignal } from './overflow';
+import { hiddenTabs, scrollEdges, squeezeLevel, tabSignal } from './overflow';
 
 // `word`: the state's own words where they differ from its name (an agent stopped with its machine, `shownState`).
 export interface StripTab { id: string; label: string; active: boolean; state?: UiState; word?: string; failed?: boolean }
@@ -28,6 +28,17 @@ export function TabStrip({ tabs, onPick, children, trailing }: { tabs: readonly 
     // t-4664: the tabs never shrink to fit (app.css `.tab-strip .ide-tab`): a name is whole, or its tab is out of view and the "more"
     // menu lists it. Whether they shrank was once decided here from a width the "more" button itself changed, so Chromium and WebKit
     // came to different answers.
+    // t-5159: a tab the strip holds narrower than its parts (the tab in front, in a narrow pane) gives way in steps until nothing in it
+    // crosses its frame (app.css `.pane-tab[data-squeeze]`); a tab with room shows everything.
+    for (const x of tabsRef.current) {
+      const n = document.getElementById(`tab-${x.id}`);
+      if (!n) continue;
+      const level = squeezeLevel((l) => {
+        if (l) n.setAttribute('data-squeeze', String(l)); else n.removeAttribute('data-squeeze');
+        return n.scrollWidth <= n.clientWidth + 1;
+      }, (l) => ![...n.querySelectorAll(`[data-pane-name], [data-pane-name] .truncate${l ? '' : ', [data-agent-number]'}`)].some((w) => w.scrollWidth > w.clientWidth + 1));
+      if (level) n.setAttribute('data-squeeze', String(level)); else n.removeAttribute('data-squeeze');
+    }
     const box = el.getBoundingClientRect();
     const spans = tabsRef.current.map((x) => { const r = document.getElementById(`tab-${x.id}`)?.getBoundingClientRect(); return { id: x.id, left: r?.left ?? 0, right: r?.right ?? 0 }; });
     const ids = hiddenTabs(box, spans);
