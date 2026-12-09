@@ -4857,6 +4857,513 @@ status = ['sh', '-c', 'test -f "$RM_ACC_HOME/signed-in"']
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// ADR-0156 decision 6, acceptance step 8 (M8.11, t-4726), through a real hub and node: starting an agent on another of the machine's
+/// accounts takes the person's signed approval, and a leader's standing grant (ADR-0155) cannot stand in for it.
+/// - A launch naming an account with no signature, or signed by a device the machine trusts but not as the owner's, starts nothing.
+/// - The same launch signed by the owner's device starts in that account.
+/// - A leader holding a live grant with every action it can carry asks `agent_start` naming the account: the machine raises the person's
+///   start card and starts nothing by itself. Refused, nothing starts; approved, the agent starts in the kind's chosen account, never in
+///   the one the leader named. A grant that would carry starting is refused by the hub.
+#[test]
+fn starting_on_another_account_takes_the_persons_signed_approval_and_a_leaders_grant_cannot_stand_in(
+) {
+    use agora_node::control::Client;
+    use agora_node::uplink_client::MeshOut;
+    use agora_protocol::frame::kinds;
+    use agora_protocol::frame::{Frame, STREAM_COMMANDS, STREAM_EVENTS};
+    use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
+    use agora_tui::client::{Hub as ConsoleHub, Session};
+    use prost::Message;
+    use serde_json::{json, Value};
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED
+        || !agora_platform::PTY_SUPPORTED
+        || std::env::consts::FAMILY != "unix"
+    {
+        return;
+    }
+    let fake = fake_agent_bin::path_buf();
+    let mut hub = hubside("laptop");
+    // A hub that keeps teams and leaders' grants, as the real one does (`HUB_CAPABILITIES`).
+    Arc::get_mut(&mut hub.state)
+        .expect("not shared yet")
+        .support
+        .capabilities
+        .extend([
+            agora_protocol::handshake::TEAM_V1.to_string(),
+            agora_protocol::handshake::TEAM_LEADER_GIVE_V1.to_string(),
+            agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1.to_string(),
+        ]);
+    let addr = hub.listen("127.0.0.1:0");
+    let dir = tmp("account-step8");
+    let repo = dir.join("myproject");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "x").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    // The owner's device: registered on the hub as the owner's and trusted on the machine by hand (so as the owner's). Another device
+    // the machine trusts, but not as the owner's.
+    let (device, _) = agora_tui::device::Device::generate().unwrap();
+    let (other, _) = agora_tui::device::Device::generate().unwrap();
+    {
+        let at = server::now_ms();
+        let name = "Browser".to_string();
+        let message =
+            agora_hub::devices::register_message(&device.id, &name, &device.public_key(), at);
+        agora_hub::devices::Devices::new(hub.state.hub.store())
+            .register(
+                "owner",
+                &v1::DeviceRegister {
+                    device_id: device.id.clone(),
+                    name,
+                    public_key: device.public_key(),
+                    signed_at_ms: at,
+                    signature: device.sign(&message).unwrap(),
+                },
+                at,
+            )
+            .unwrap();
+    }
+    let data = dir.join("data");
+    let manifests = dir.join("manifests");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&manifests).unwrap();
+    let trusted = data.join(agora_node::approvals::TRUSTED_DEVICES_FILE);
+    agora_node::approvals::trust_device(&trusted, &device.id, &device.public_key_hex()).unwrap();
+    agora_node::device_trust::confirm(&trusted, &other.id, &other.public_key(), false).unwrap();
+    // The leader: the fake agent over ACP, whose mesh the test speaks through its relay.
+    std::fs::write(
+        manifests.join("acp-fake.toml"),
+        format!(
+            "kind = \"acp-fake\"\ndisplay_name = \"Fake ACP\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"acp-bridge\", \"--\", {:?}, \"--acp\", \"--relay-session\"]\n",
+            env!("CARGO_BIN_EXE_agora"),
+            fake.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    // A kind with accounts: writes the account folder it was given into a file named by its pid, then waits.
+    std::fs::write(
+        manifests.join("probe.toml"),
+        r#"kind = "probe"
+display_name = "Probe"
+version = "1"
+min_engine = 4
+[process]
+launch = ['sh', '-c', 'printf "cfg=[%s]\n" "$RM_ACC_HOME" > acct-$$.txt; sleep 60']
+[accounts]
+config_dir_env = "RM_ACC_HOME"
+status = ['sh', '-c', 'test -f "$RM_ACC_HOME/signed-in"']
+"#,
+    )
+    .unwrap();
+    let cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "laptop".into(),
+        socket: dir.join("c.sock"),
+        data_dir: data.clone(),
+        worktree_root: dir.join("wt"),
+        manifests_dir: manifests,
+        projects: vec![repo.clone()],
+        limits: Default::default(),
+    };
+    // Two accounts for the kind, both signed in: `work` is the kind's choice, `other_account` the one asked for.
+    let store = agora_node::accounts::AccountStore::in_node(
+        &data,
+        agora_node::daemon::node_home(&cfg).as_deref(),
+    );
+    let work = store.add("probe", "Work").unwrap();
+    let alt = store.add("probe", "Other").unwrap();
+    for a in [&work, &alt] {
+        std::fs::write(store.ready_root(&a.id).unwrap().join("signed-in"), "").unwrap();
+    }
+    store.choose("probe", Some(&work.id)).unwrap();
+    let work_root = format!("cfg=[{}]", store.ready_root(&work.id).unwrap().display());
+    let alt_root = format!("cfg=[{}]", store.ready_root(&alt.id).unwrap().display());
+    let node = agora_node::daemon::Node::start(&cfg).unwrap();
+    let out = MeshOut::new();
+    node.mesh.set_remote(out.clone());
+    let mut link = hub.link(addr);
+    link.commands = Some(cfg.socket.clone());
+    link.grants = Some(Arc::clone(&node.grants));
+    link.mesh_out = Some(out);
+    link.mesh = Some(Arc::clone(&node.mesh));
+    let _uplink = spawn(Arc::clone(&node.events), link).unwrap();
+    wait("the node to be online in the hub", || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .nodes
+            .get("laptop")
+            .is_some_and(|n| n.online)
+    });
+    let now = server::now_ms;
+    // Which runs of the kind started, and in which account folder: each writes `acct-<pid>.txt` in the folder it runs in (the project,
+    // or a worktree of it), anywhere under the test's folder.
+    let canonical = agora_platform::canonicalize_plain(&repo).unwrap();
+    let root = dir.to_path_buf();
+    let runs = move || -> Vec<String> {
+        let mut found = Vec::new();
+        let mut folders = vec![root.clone()];
+        while let Some(folder) = folders.pop() {
+            for e in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+                let Ok(t) = e.file_type() else { continue };
+                if t.is_dir() && e.file_name() != ".git" {
+                    folders.push(e.path());
+                } else if t.is_file() && e.file_name().to_string_lossy().starts_with("acct-") {
+                    if let Ok(text) = std::fs::read_to_string(e.path()) {
+                        found.push(text.trim_end().to_string());
+                    }
+                }
+            }
+        }
+        found.sort();
+        found
+    };
+
+    // 1. The leader, and its grant. The owner names the agent leader, bound to its run, and signs it a grant with every action a grant
+    // can carry, including starts with skipped permissions. A grant that would carry starting an agent is refused.
+    let mut local = Client::connect(&cfg.socket).unwrap();
+    let lead = match local
+        .call(Cmd::AgentStart(v1::AgentStart {
+            kind: "acp-fake".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap()
+        .result
+    {
+        Some(Ok_::AgentStart(s)) => s.agent_id,
+        other => panic!("{other:?}"),
+    };
+    let lead_key = format!("laptop/{lead}");
+    wait("the leader reaches the hub with its project", || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .agents
+            .get(&lead_key)
+            .is_some_and(|a| !a.project_id.is_empty())
+    });
+    let project = hub.state.hub.view().0.agents[&lead_key].project_id.clone();
+    wait("the link agreed on leaders' grants", || {
+        hub.state
+            .hub
+            .router()
+            .nodes_with(agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
+            .iter()
+            .any(|n| n == "laptop")
+    });
+    // The leader's mesh, through the fake agent's relay. A task on the project's board makes the machine its board's writer, which keeps
+    // the project's team.
+    let mut leader = adapter_relay(&node.mesh.socket_path(&AgentId::new(&lead)));
+    mcp(
+        &mut leader,
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-03-26"}),
+    );
+    let created = mcp(
+        &mut leader,
+        2,
+        "tools/call",
+        json!({"name": "task_create", "arguments": {"title": "Start a helper"}}),
+    );
+    assert_ne!(created["isError"], true, "{created}");
+    let run = node
+        .supervisor
+        .lock()
+        .unwrap()
+        .list()
+        .into_iter()
+        .find(|a| a.id.as_str() == lead)
+        .and_then(|a| a.run_id)
+        .expect("the leader's run");
+    let mut window = hub.client(addr);
+    let f = |stream_id, kind, payload| Frame {
+        stream_id,
+        kind,
+        seq: None,
+        payload,
+    };
+    hub.rt
+        .block_on(window.send(&f(
+            STREAM_EVENTS,
+            kinds::SUBSCRIBE,
+            v1::Subscribe::default().encode_to_vec(),
+        )))
+        .unwrap();
+    let mut sent = 0;
+    let mut call = |cmd: Cmd| -> v1::CommandResponse {
+        sent += 1;
+        let request = v1::CommandRequest {
+            request_id: format!("step8-{sent}"),
+            target_node: String::new(),
+            command: Some(cmd),
+            ..Default::default()
+        };
+        hub.rt.block_on(async {
+            window
+                .send(&f(STREAM_COMMANDS, 0, request.encode_to_vec()))
+                .await
+                .unwrap();
+            loop {
+                let frame = tokio::time::timeout(Duration::from_secs(20), window.recv())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                if (frame.stream_id, frame.kind) == (STREAM_COMMANDS, 1) {
+                    let r = v1::CommandResponse::decode(frame.payload.as_slice()).unwrap();
+                    if r.request_id == request.request_id {
+                        return r;
+                    }
+                }
+            }
+        })
+    };
+    let team_version = |r: &v1::CommandResponse| match &r.result {
+        Some(v1::command_response::Result::Ok(v1::CommandOk {
+            result: Some(Ok_::Team(t)),
+        })) => t.team_version,
+        other => panic!("{other:?}"),
+    };
+    let identity = v1::TeamAgentIdentity {
+        node_id: "laptop".into(),
+        agent_id: lead.clone(),
+        first_run_id: run.to_vec(),
+    };
+    let named = call(Cmd::TeamRoleSet(v1::TeamRoleSet {
+        project_id: project.clone(),
+        expected_team_version: 0,
+        agent: Some(identity.clone()),
+        expected_run_id: run.to_vec(),
+        change: Some(v1::team_role_set::Change::Role(v1::TeamRole::Leader as i32)),
+    }));
+    assert_eq!(team_version(&named), 1);
+    let grant_of = |actions: &[&str], nonce: &str| {
+        let at = now();
+        let mut grant = v1::TeamGrant {
+            project_id: project.clone(),
+            leader: Some(identity.clone()),
+            bound_run_id: run.to_vec(),
+            team_version: 2,
+            actions: actions.iter().map(|a| a.to_string()).collect(),
+            include_skip_permissions: true,
+            issued_at_ms: at,
+            expires_at_ms: at + agora_protocol::team_grant::DEFAULT_GRANT_MS,
+            nonce: nonce.into(),
+            signer_device_id: device.id.clone(),
+            signature: Vec::new(),
+        };
+        grant.signature = device
+            .sign(&agora_protocol::team_grant::message_of(&grant))
+            .unwrap();
+        Cmd::TeamGrantSet(v1::TeamGrantSet {
+            project_id: project.clone(),
+            expected_team_version: 1,
+            change: Some(v1::team_grant_set::Change::Grant(grant)),
+        })
+    };
+    let refused_code = |r: &v1::CommandResponse| match &r.result {
+        Some(v1::command_response::Result::Err(e)) => e.code.clone(),
+        other => panic!("taken: {other:?}"),
+    };
+    // Until the hub has seen the machine's board, a grant has no machine to go to (`protocol.capability_missing`); a refused grant
+    // changes nothing, so it is asked again.
+    for actions in [&["start"][..], &["give", "agent_start"][..]] {
+        let mut code = String::new();
+        wait("the hub to take a grant for the project's board", || {
+            code = refused_code(&call(grant_of(actions, "00000000000000000000000000000001")));
+            code != "protocol.capability_missing"
+        });
+        assert_eq!(
+            code, "protocol.invalid_message",
+            "a grant carrying {actions:?}"
+        );
+    }
+    let granted = call(grant_of(
+        &agora_protocol::team_grant::ACTIONS,
+        "0123456789abcdef0123456789abcdef",
+    ));
+    assert_eq!(team_version(&granted), 2);
+    // The machine keeps the grant: it lists `task_give` to its leader.
+    let mut id = 2;
+    wait("the leader is offered task_give", || {
+        id += 1;
+        let list = mcp(&mut leader, id, "tools/list", json!({}));
+        list["tools"]
+            .as_array()
+            .is_some_and(|t| t.iter().any(|t| t["name"] == "task_give"))
+    });
+
+    // 2. The launch, through the hub. Naming the other account without the owner's signature starts nothing.
+    let console = ConsoleHub {
+        addr: addr.to_string(),
+        ca_pem: hub.ca_pem.clone(),
+    };
+    let mut session = Session::connect(&console, "client-token").unwrap();
+    let folder = canonical.to_string_lossy().into_owned();
+    let info = session
+        .inspect_folder(
+            "laptop",
+            &folder,
+            device
+                .authorize("laptop", "inspect", &folder, "", "", false, false, now())
+                .unwrap(),
+        )
+        .unwrap();
+    let launch = |by: Option<&agora_tui::device::Device>, account: &str| v1::AgentLaunch {
+        path: info.path.clone(),
+        project_id: info.project_id.clone(),
+        kind: "probe".into(),
+        authorization: by.and_then(|d| {
+            d.authorize_launch_with_account(
+                "laptop",
+                &info.path,
+                "probe",
+                &info.project_id,
+                false,
+                false,
+                &[],
+                &[],
+                &[],
+                account,
+                now(),
+            )
+        }),
+        account_id: account.into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        session.launch_in("laptop", launch(None, &alt.id)),
+        Err("approval.signature_invalid".to_string()),
+        "a launch naming an account with no signature"
+    );
+    assert_eq!(
+        session.launch_in("laptop", launch(Some(&other), &alt.id)),
+        Err("auth.forbidden".to_string()),
+        "a launch naming an account signed by a device that is not the owner's"
+    );
+    // The control: the device that is not the owner's may still start the kind in its chosen account.
+    let plain = session
+        .launch_in("laptop", launch(Some(&other), ""))
+        .unwrap();
+    wait("the plain launch to start in the kind's choice", || {
+        runs() == [work_root.clone()]
+    });
+    // Signed by the owner's device: it starts in the account it names.
+    let chosen = session
+        .launch_in("laptop", launch(Some(&device), &alt.id))
+        .unwrap();
+    wait(
+        "the owner's launch to start in the account it named",
+        || runs().len() == 2,
+    );
+    assert_eq!(runs(), {
+        let mut v = vec![alt_root.clone(), work_root.clone()];
+        v.sort();
+        v
+    });
+
+    // 3. The leader asks for a start naming the account. Its grant stands in for nothing: the person's start card is raised.
+    let sock = node.mesh.socket_path(&AgentId::new(&lead));
+    let ask = |account: &str| {
+        let sock = sock.clone();
+        let account = account.to_string();
+        std::thread::spawn(move || {
+            let mut conn = adapter_relay(&sock);
+            mcp(
+                &mut conn,
+                1,
+                "initialize",
+                json!({"protocolVersion": "2025-03-26"}),
+            );
+            mcp(
+                &mut conn,
+                2,
+                "tools/call",
+                json!({"name": "agent_start", "arguments": {"kind": "probe", "account": account, "prompt": "go"}}),
+            )
+        })
+    };
+    let card = |asked: &std::thread::JoinHandle<Value>| {
+        let mut found = None;
+        wait("the person's start card for the leader's request", || {
+            assert!(
+                !asked.is_finished(),
+                "the leader's call ended before any card"
+            );
+            found =
+                node.approvals.waiting().into_iter().find(|p| {
+                    p.action == agora_node::approvals::START_ACTION && p.agent_id == lead
+                });
+            found.is_some()
+        });
+        found.unwrap()
+    };
+    let decide = |p: &agora_node::approvals::Pending, approved: bool| {
+        let message = agora_node::approvals::start_signed_message(
+            "laptop", &p.id, approved, 0, false, &p.detail,
+        );
+        Client::connect(&cfg.socket)
+            .unwrap()
+            .call(Cmd::ApprovalResolve(v1::ApprovalResolve {
+                approval_id: p.id.clone(),
+                approved,
+                signer_device_id: device.id.clone(),
+                signature: device.sign(&message).unwrap(),
+                ..Default::default()
+            }))
+            .unwrap()
+            .unwrap();
+    };
+    let before = runs();
+    let refused = ask(&alt.id);
+    let p = card(&refused);
+    assert!(
+        !p.detail.contains(&alt.id) && !p.detail.contains(&work.id),
+        "the card names an account: {}",
+        p.detail
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(runs(), before, "a start before the person decided");
+    decide(&p, false);
+    let answer = refused.join().unwrap();
+    assert!(
+        answer.to_string().contains("mesh.start_denied"),
+        "the refused start answered {answer}"
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(runs(), before, "a refused start started");
+    // Approved by the person, it starts, in the kind's chosen account: the account the leader named is not used.
+    let approved = ask(&alt.id);
+    let p = card(&approved);
+    decide(&p, true);
+    let answer = approved.join().unwrap();
+    assert_ne!(answer["isError"], true, "{answer}");
+    wait("the approved start to run", || {
+        runs().len() == before.len() + 1
+    });
+    let mut expected = before.clone();
+    expected.push(work_root.clone());
+    expected.sort();
+    assert_eq!(
+        runs(),
+        expected,
+        "the leader's start ran in another account than the kind's choice"
+    );
+
+    for id in [plain, chosen] {
+        let local = id.strip_prefix("laptop/").unwrap().to_string();
+        let _ = session.stop_agent("laptop", &local);
+    }
+    drop(leader);
+    drop(session);
+    drop(node);
+}
+
 /// ADR-0066: launch settings (model, effort) through a real hub and node. A launch the user's device signed over its settings starts with
 /// exactly them; a hub that adds, changes or drops one (here: a client that sends other settings than it signed) gets
 /// `approval.signature_invalid` and nothing starts; unknown or invalid ones are refused before anything starts. An agent's `agent_start`
