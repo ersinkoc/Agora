@@ -371,6 +371,11 @@ jobs:
       - name: A plugin installed on the hub is offered, shown with the grant the hub keeps, and gone once removed (ADR-0114)
         run: node scripts/e2e-plugin-hub.mjs
         timeout-minutes: 5
+      - name: A plugin's prepared prompt waits in a real agent's box for the person's Send and is delivered once (ADR-0114 Amendment B, B5, t-5268)
+        run: |
+          node scripts/e2e-plugin-prepare.mjs
+          E2E_ENGINE=webkit node scripts/e2e-plugin-prepare.mjs
+        timeout-minutes: 8
       - name: Where you're signed in, Sign out, and the public address in every window (ADR-0067 rungs 4 and 5)
         run: node scripts/e2e-sessions.mjs
         timeout-minutes: 5

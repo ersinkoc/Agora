@@ -622,7 +622,12 @@ runs.
   `busy`); real browser (`scripts/e2e-plugin-gesture.mjs` for the engine facts, and `scripts/e2e-plugin-actions.mjs` in the real window,
   both under Chromium and WebKit in CI): a timer's action is `no-gesture` and moves nothing, a click's is taken and puts a new pane beside
   with the keyboard on that pane itself and the frame inert, a second action of the same click is `no-gesture`, `not-granted` and
-  `too-long` stop nothing, an open dialog makes it `busy`, and a panel already shown is brought to the front.
+  `too-long` stop nothing, an open dialog makes it `busy`, and a panel already shown is brought to the front. A prepared prompt
+  (B5) against a hub and structured agents (`scripts/e2e-plugin-prepare.mjs`, Chromium and WebKit in CI, t-5268): the text lands
+  marked in the agent's box with the keyboard left where it was; a scripted click on Send and Enter deliver nothing, also after the
+  dwell, until the person comes to the box; a text longer than the box goes only once scrolled to its end; to an agent that acts
+  without asking the first Send asks once more, and that question's Send holds for the dwell. Each Send delivers it exactly once,
+  counted in the agent's own input.
 - The gesture proof in the desktop app's own webview, macOS (2026-11-30, t-317): the 15 checks of `scripts/e2e-plugin-gesture.mjs`,
   with the same window and frame pages and the hub's frame policy, inside `apps/desktop` (Tauri 2, the system WKWebView, WebKit
   22625.2.8.11.9 on macOS 27.2.1, Apple M4) passed in three runs out of three; activation lasted about 5.1 s. The driver was a
