@@ -2,7 +2,7 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.09.3"
+version = "2026.12.09.4"
 min_engine = 26
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{20,}\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
@@ -240,6 +240,16 @@ state = "blocked"
 priority = 900
 region = "bottom_non_empty_lines(12)"
 all = [{ contains = "Enter to confirm" }, { contains = "Esc to cancel" }]
+
+# A first-run offer whose footer declines instead of cancelling, such as "Make auto mode your default permission mode?" with
+# "Enter to confirm · Esc to decline" (`automode_offer_statusline.screen`, Claude Code 2.1.340, t-5323): a question for the person,
+# whose selected row `prompt_box` would otherwise read as idle.
+[[rules]]
+id = "confirm_decline_dialog"
+state = "blocked"
+priority = 900
+region = "bottom_non_empty_lines(12)"
+all = [{ contains = "Enter to confirm" }, { contains = "Esc to decline" }]
 
 [[rules]]
 id = "esc_to_interrupt"
