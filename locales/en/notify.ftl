@@ -20,6 +20,6 @@ notify-title = Agora
 notify-test = Agora notifications work.
 notify-desktop-approvals =
     { $count ->
-        [one] An approval is waiting for you.
-       *[other] { $count } approvals are waiting for you.
+        [one] A request needs your OK.
+       *[other] { $count } requests need your OK.
     }

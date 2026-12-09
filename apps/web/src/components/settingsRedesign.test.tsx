@@ -187,7 +187,7 @@ describe('Your other devices', () => {
     expect(rows[0]!.textContent).toContain('7188-eda9');
     expect(rows[0]!.textContent).toContain(`used ${when(NOW - 60_000, NOW)}`);
     expect(rows[0]!.querySelector('.kit-pill')?.textContent).toBe('Trusted on laptop');
-    expect(rows[1]!.querySelector('.kit-pill.kit-tone-needs')?.textContent).toBe('Waiting for your approval');
+    expect(rows[1]!.querySelector('.kit-pill.kit-tone-needs')?.textContent).toBe('Needs your OK');
     expect(rows[2]!.querySelector('.kit-pill')?.textContent).toBe('Removed');
   });
 

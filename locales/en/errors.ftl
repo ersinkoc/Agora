@@ -7,12 +7,12 @@ auth-device_revoked = This device ({ $device_id }) has been removed and can no l
 protocol-unsupported_generation = This version is not compatible: offered { $offered }, supported { $supported }.
 protocol-capability_missing = The other side does not support { $capability }.
 protocol-invalid_message = The request was not valid (field: { $field }).
-protocol-producer_mismatch = Machine { $node_id } sent events recorded under another name ({ $producer_id }); the hub did not accept them.
+protocol-producer_mismatch = Machine { $node_id } sent events recorded under another name ({ $producer_id }). Your Agora rejected them.
 node-offline = Machine { $node_id } is not connected.
-node-unknown = Machine { $node_id } is not known to this hub.
+node-unknown = Your Agora does not know the machine { $node_id }.
 node-timeout = Machine { $node_id } did not answer in time.
 node-policy_denied = { $rule ->
-        [registry_signed_start] { $kind } downloads its program when it starts, so only a start signed on one of your trusted devices can start it (the window's Start, or a folder start in the terminal client), not the hub alone.
+        [registry_signed_start] { $kind } downloads its program when it starts, so only a start signed on one of your trusted devices can start it (the window's Start or a folder start in the terminal client).
         [registry_off] This machine's policy switches the ACP registry's agents off (`agents.registry` is `off`), so { $kind } is not started.
         [registry_denied] This machine's policy switches { $kind } off (`agents.registry.deny`).
         [policy_unreadable] This machine's policy file cannot be read, so { $kind } was not started: a line in it may confine it. agora doctor names the file.
@@ -71,7 +71,7 @@ agent-sign_in-busy = A sign-in for { $agent_id } is already running on this mach
 agent-account_unavailable = { $kind } was not started with the account chosen for it on this machine{ $reason ->
         [no_isolation] : this kind cannot keep an account's settings apart, so accounts cannot be chosen for it.
         [missing] : that account is not on this machine, or its folder is gone. Choose another account, or none with agora node account use.
-        [confined] : agents are confined here, and this machine cannot give a confined agent that account's folder yet (a run still uses it at its old place, or the system or this node's layout does not allow it).
+        [confined] : agents are confined here, and this machine cannot give a confined agent that account's folder yet (a run still uses it at its old place, or the system or this machine’s setup does not allow it).
         [confinement] : a confined agent used that account before, so an agent confined less strictly may not use it until the owner runs agora node account trust.
         [unreadable] : the list of accounts on this machine cannot be read.
         [invalid] : that is not an account of this machine.
@@ -100,8 +100,8 @@ agent-session_missing = { $agent_id } cannot continue its own session. Start it 
 agent-folder_changed = The folder of { $agent_id } is gone or belongs to another project now: { $path }
 agent-still_running = { $agent_id } is still running from before Agora restarted on its machine. Stop it first, then resume it.
 agent-parent_not_running = { $agent_id } was started by { $parent_agent_id }. Resume that agent first.
-approval-expired = Approval { $approval_id } has expired.
-approval-signature_invalid = Approval { $approval_id } could not be verified.
+approval-expired = Request { $approval_id } has expired.
+approval-signature_invalid = Could not verify the answer (request: { $approval_id }).
 approval-grant_required = This machine needs your permission first: { $command }.
 approval-scope_forbidden = This machine does not let agents act without asking, so only this one request can be allowed.
 approval-scope_unavailable = The agent does not offer that answer for this request. Nothing was sent; answer it again.
@@ -110,17 +110,17 @@ approval-adapter_outdated = This agent was started by an older Agora, which coul
 approval-signature_required = This machine needs the answer to name what you read, and this device signed it the older way. Update this app or the terminal client, then answer again ({ $domain }).
 agent-no_reply = { $agent_id } has no reply to copy yet, or this machine cannot find its conversation.
 agent-reply_unsupported = This machine cannot read the replies of { $kind } agents, so it cannot copy one.
-device-unknown = There is no device { $device_id } of yours on the hub.
+device-unknown = Your Agora has no device of yours named { $device_id }.
 device-key_mismatch = The device { $device_id } is known with another key.
 device-untrusted = The device { $device_id } is not trusted on the machine { $node_id }.
 device-signature_invalid = The signature for the device { $device_id } does not verify.
-device-endorsement_expired = The approval of the device { $device_id } has expired or lasts too long.
-device-not_in_scope = The approval of the device { $device_id } is not for the machine { $node_id }.
+device-endorsement_expired = Permission to trust device { $device_id } has expired or lasts too long.
+device-not_in_scope = Permission to trust device { $device_id } does not cover machine { $node_id }.
 device-revoked = The device { $device_id } was removed after it was approved.
-lease-held = { $path } is in use by agent { $holder_agent_id } until { $expires_at }.
+lease-held = { $path } is locked by { $holder_agent_id } until { $expires_at }.
 board-unavailable = The shared board for { $project_id } is not reachable right now. Your work continues locally.
 board-full = The local board for { $project_id } is full.
-board-not_allowed = This hub does not show every machine and agent to agents, because other people use it. The hub's owner can turn this on.
+board-not_allowed = This Agora is shared with other people, so agents can see only some machines and agents. The owner can change this setting.
 board-recover_not_needed = The board for { $project_id } can be read, so there is nothing to recover.
 board-recover_mismatch = The saved copy of the board for { $project_id } is not the one you downloaded. Nothing was changed. Download it again first.
 mesh-recipient_unknown = No agent or channel named { $to }.
@@ -129,10 +129,10 @@ mesh-rate_limited = You are sending messages too fast. Try again in a moment.
 mesh-body_too_large = The message is too large (limit: { $limit }). Send a reference instead.
 mesh-too_many_refs = Too many references (limit: { $limit }).
 mesh-too_many_asks = Too many questions are waiting for answers (limit: { $limit }).
-mesh-remote_helpers_off = Starting agents on another machine is turned off on this hub. The hub's owner can turn it on.
+mesh-remote_helpers_off = Starting agents on other machines is turned off. The owner of your Agora can turn it on.
 share-refused = This machine does not give that shared item to its agents ({ $reason }).
 share-secret_missing = This machine does not hold the secret { $secret } that the shared MCP server needs.
-share-unknown = The hub has no shared item named { $name }.
+share-unknown = Your Agora has no shared item named { $name }.
 mesh-timeout = No answer arrived in time.
 mesh-folder_not_allowed = A helper can only work in the asking agent's own folder: { $folder } is outside it.
 mesh-helper_limit = The agent cannot start another helper now (limit: { $limit }). { $rule ->
@@ -164,7 +164,7 @@ team-grant_refused = { $reason ->
     [version] The leader's permission in { $project_id } is older than what this machine knows, so it was not used.
    *[other] This machine could not check the leader's permission in { $project_id }, so it was not used.
 }
-lease-not_found = Lease { $lease_id } was not found.
+lease-not_found = File lock { $lease_id } was not found.
 lease-invalid_path = { $path } cannot be locked.
 files-not_found = { $path } was not found.
 files-too_large = { $path } is too large (limit: { $limit }).
@@ -184,43 +184,43 @@ adapter-no_answer = { $call ->
         [session] { $kind } did not say within { $waited_ms } ms whether it asks before it acts, and this machine allows only agents that ask, so nothing was sent to it.
        *[prompt] { $kind } did not confirm your request within { $waited_ms } ms. Wait a moment, and send it again only if nothing happens.
     }
-pair-closed = This hub is not open for new machines right now.
+pair-closed = This Agora is not open for new machines right now.
 pair-limit = Too many pairing attempts. Try again in { $seconds } seconds.
 pair-expired = The pairing took too long and was cancelled.
 pair-mismatch = The pairing did not check out and was cancelled.
 pair-denied = The owner denied the request.
 pair-unknown = This pairing does not exist or has ended.
 pair-state = The pairing was cancelled because it was not at that step ({ $state }).
-pair-insecure_transport = Signing in this way needs a secure connection (https) to the hub.
-pair-name_unverified = The hub at { $name } could not be verified, so nothing was saved.
-pair-names_missing = The hub could not be sure its certificate names the address a new machine will use ({ $reason }: { $names }). Nothing was opened. Start the hub with `--name ADDRESS` for each address a new machine will use, for example `--name 192.168.1.20`.
-pair-discovery_unconfirmed = A hub that was found on the network is only used when you confirm it at a terminal. Nothing was saved. Run `agora join` in a terminal window, or give the hub's address: `agora join 192.168.1.20:7443`.
-pair-ca_mismatch = The hub did not present the certificate authority you confirmed (the fingerprint it announced is not the one it delivered), so this machine did not join it. Nothing was saved.
+pair-insecure_transport = Signing in this way needs a secure connection (HTTPS) to your Agora.
+pair-name_unverified = The address { $name } could not be verified. Nothing was saved.
+pair-names_missing = The certificate for your Agora could not be checked against the addresses a new machine will use ({ $reason }: { $names }). Pairing stayed closed. Start your Agora with `--name ADDRESS` for each address the new machine will use, for example `--name 192.168.1.20`.
+pair-discovery_unconfirmed = Confirm a discovered Agora at a terminal before joining. Nothing was saved. Run `agora join` in a terminal, or give the address: `agora join 192.168.1.20:7443`.
+pair-ca_mismatch = The certificate authority did not match the fingerprint you confirmed, so this machine did not join.
 preview-port_refused = Port { $port } cannot be previewed ({ $reason }). Only a program on this machine's own address, on a port that is not Agora's own, of 1024 or above unless the machine's owner allows it, and not one the owner denies, can be shown.
 preview-limit = This machine already has the most previews it allows ({ $limit }). Close one first.
 preview-expired = The preview { $forward_id } has ended. Open it again to keep going.
 preview-unknown = There is no preview { $forward_id } on this machine.
-preview-unavailable = Previews do not work in this setup ({ $reason }). They need an address of their own on the hub.
+preview-unavailable = Previews need their own address on your Agora. They are unavailable in this setup ({ $reason }).
 agent-option_unknown = The agent has no setting { $id } with that value.
 agent-queue_full = { $limit } messages are already waiting for this agent. Wait for it to finish or stop its current turn.
 agent-run_changed = The agent’s run changed. Choose the destination again.
 agent-prompt_unsupported = This agent cannot receive reviewed Preview feedback.
 agent-input_conflict = That feedback ID already belongs to a different submission.
 agent-input_unknown = No receipt confirms the outcome of that feedback.
-agent-approval_needed = This choice lets the agent act without asking, so it waits for your approval ({ $approval_id }). Nothing has changed yet.
-enroll-renew_refused = This machine's certificate could not be renewed ({ $reason }). It keeps the one it has; if that one is revoked or has ended, join the hub again.
+agent-approval_needed = This choice lets the agent act without asking. It needs your OK first ({ $approval_id }). Nothing has changed yet.
+enroll-renew_refused = This machine could not renew its certificate ({ $reason }). It keeps the current one. If it is revoked or expires, join your Agora again.
 task-dispatch_limited = You tried to give { $limit } tasks to agents in the last minute. Wait a moment, then try again.
 agent-program_missing = { $kind } did not start: this machine cannot find { $program } in its PATH. Install it there, or start Agora on that machine from a terminal where { $program } runs.
 agent-node_restart_needed = { $kind } did not start: Agora on this machine was updated while it was running, so its confined agents cannot get their namespaces. Restart Agora (agora down, then agora, or its login service), then start the agent again.
-theme-catalog_off = The community theme catalog is off on this hub. Its owner can turn it on with agora hub themes on.
+theme-catalog_off = The community theme catalog is off in your Agora. Its owner can turn it on with agora hub themes on.
 theme-not_found = The theme catalog has no theme { $id }. It may have been removed at the last update.
-plugin-not_found = The plugin { $plugin_id } is not installed on this hub, or not in this version.
-plugin-catalog_off = The community plugin catalog is off on this hub. Its owner can turn it on with agora hub plugins on.
+plugin-not_found = Your Agora reports that plugin { $plugin_id } is not installed in this version.
+plugin-catalog_off = The community plugin catalog is off in your Agora. Its owner can turn it on with agora hub plugins on.
 settings-too_large = Your themes are too large to keep in your Agora (at most { $max } bytes). They stay in this browser.
 rate-limited = Too many changes in a minute (at most { $limit }). Nothing changed; wait a moment and try again.
 settings-stale = Your themes changed on another device just now (version { $version }). They will be merged and saved again.
 task-pickup_off = Automatic pickup does not apply to this agent now ({ $reason }). Nothing was claimed.
-task-pickup_stale = This request is older than the last one the hub kept for this agent (number { $committed_seq }). Nothing was tried.
+task-pickup_stale = This request is older than the last one saved for this agent (number { $committed_seq }). Nothing was tried.
 agent-report_refused = The agent's own state report was not taken ({ $reason }). Its state is read from its screen as before.
 update-needs_approval = This machine was not updated: nobody approved it with a trusted device, and its own settings do not update it by themselves.
 update-not_newer = This machine runs { $current } already, so { $version } is not newer and was not installed.
@@ -231,18 +231,18 @@ update-too_large = This update was not installed: the program is larger than an 
 update-supervisor_too_old = This machine cannot restart into a new program yet. Restart its Agora service once by hand, then update it.
 update-holder_incompatible = This update was not installed: it could not take over the agents that keep running on this machine.
 update-failed_before = Version { $version } failed on this machine before and was put back, so it is not installed again.
-update-not_available = The hub does not have version { $version }.
+update-not_available = Your Agora does not have version { $version }.
 update-channel = This update is not from the { $channel } channel this machine follows.
-hub-record_invalid = That hub record is not well formed ({ $field }). Nothing was changed.
-hub-record_untrusted = That hub record is not signed by one of the owner's own devices this machine trusts ({ $device_id }). Nothing was changed.
-hub-record_stale = That hub record is older than the one this machine keeps (epoch { $epoch }, record { $serial }). Nothing was changed.
-hub-record_conflict = Two different hub records claim epoch { $epoch }, record { $serial }. This machine keeps the one it had until the owner publishes a newer one.
-hub-record_other_group = That hub record is for another Agora, not the one this machine joined. Nothing was changed.
-hub-superseded = That hub is behind: this machine follows a newer hub (epoch { $epoch }), so the hub served nothing on this connection.
-hub-takeover_no_record = That export has no hub record yet, so there is nothing to take over from. Open the old hub's window as its owner and confirm its address first. Nothing was changed.
+hub-record_invalid = The saved address for your Agora has an invalid field ({ $field }). Nothing was changed.
+hub-record_untrusted = The saved address for your Agora lacks a signature from an owner's device this machine trusts ({ $device_id }). Nothing was changed.
+hub-record_stale = This machine has a newer saved address for your Agora (the offered epoch is { $epoch }, record { $serial }). Nothing was changed.
+hub-record_conflict = Two saved addresses for your Agora claim epoch { $epoch }, record { $serial }. This machine keeps the one it has until the owner publishes a newer one.
+hub-record_other_group = The saved address belongs to a different Agora. Nothing was changed.
+hub-superseded = This machine already follows a newer address for your Agora (epoch { $epoch }). The previous machine refused this connection.
+hub-takeover_no_record = The export has no saved address for your Agora. To take over, sign in as the owner on the current machine and confirm its address first. Nothing was changed.
 hub-takeover_not_owner = This machine's terminal key ({ $device_id }) is not one of the owner's devices, so it cannot sign a takeover. Trust it and mark it as the owner's with "agora node trust" on this machine first. Nothing was changed.
 hub-takeover_other_group = This machine joined another Agora than the one in that export. Nothing was changed.
-hub-takeover_serving = A hub already runs from this machine's hub folder. Nothing was changed.
+hub-takeover_serving = Your Agora already runs from this data folder. Nothing was changed.
 hub-standby_invalid = That permission to take over is not well formed ({ $field }). Nothing was changed.
 hub-standby_untrusted = That permission to take over is not signed by one of the owner's own devices that is still trusted ({ $device_id }). Nothing was changed.
 hub-standby_stale = That permission to take over is out of date: another one was given or taken back since (the next is number { $serial }). Prepare it again.

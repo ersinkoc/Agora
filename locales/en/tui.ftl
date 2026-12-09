@@ -10,15 +10,15 @@ tui-attention = Needs you
 tui-nothing-waiting = Nothing is waiting for you.
 tui-asks = { $agent } asks: { $action }
 tui-asks-start = { $agent } ({ $agent_kind }) on { $node } asks to start { $kind } in { $folder }{ $worktree ->
-        [true] , in its own worktree
+        [true] , in its own workspace
        *[other] {""}
     } (depth { $depth }). Its first prompt:
 tui-asks-start-outside = { $agent } ({ $agent_kind }) on { $node } asks to start { $kind } in { $folder }, outside its own folder{ $worktree ->
-        [true] , in its own worktree
+        [true] , in its own workspace
        *[other] {""}
     } (depth { $depth }). Its first prompt:
 tui-asks-start-remote = { $agent } ({ $agent_kind }) on another machine, { $origin }, asks to start { $kind } here on { $node } in { $folder }{ $worktree ->
-        [true] , in its own worktree
+        [true] , in its own workspace
        *[other] {""}
     } (depth { $depth }). Its first prompt:
 tui-start-remote-once = Answering here allows this one start. To let it start more without asking, answer from the window.
@@ -64,14 +64,14 @@ tui-not-trusted-at = This device is not trusted by that machine yet. On that mac
 tui-not-trusted = This device is not trusted by that machine yet. On that machine run: agora node trust { $id } { $key }   (if `agora` is not found there, run it in the folder of the agora program: ./agora, or .\agora.exe on Windows). Or press a to ask another device of yours to approve this one (fingerprint { $fingerprint }).
 tui-device-name = Terminal on { $host }
 tui-device-asked = Asked. Approve this terminal ({ $fingerprint }) on another device of yours that your machines trust: in the window, or with v in its terminal client.
-tui-devices-none-waiting = No device of yours is waiting for approval. This terminal's fingerprint: { $fingerprint }
-tui-device-cannot-vouch = No machine trusts this terminal yet, so its approval would count nowhere.
+tui-devices-none-waiting = None of your devices needs your OK. This terminal's fingerprint: { $fingerprint }
+tui-device-cannot-vouch = No machine trusts this terminal yet, so it cannot confirm another device.
 tui-device-card =
     { $name } asks to be trusted on your machines.
     Fingerprint: { $fingerprint } (compare it with the one that device shows)
     It will be trusted where this terminal is trusted: { $machines }
     Press y to approve it with this terminal's key, any other key to cancel.
-tui-device-approved = Approved { $name }. Each machine checks the approval itself; the device shows as trusted once it has.
+tui-device-approved = Approved { $name }. Each machine checks your confirmation before showing the device as trusted.
 tui-answer-failed = Could not send your answer ({ $code }).
 tui-hint-open = Tab: next agent · Enter: open it · x: stop it · s: start one (Ctrl-] comes back)
 tui-opening-failed = Could not open that terminal ({ $code }).
@@ -165,7 +165,7 @@ tui-always-label = In its own words: “{ $label }”
 tui-always-warning = If you allow it always, the agent keeps the answer until its session ends.
 tui-always-warning-kept = If you allow it always, the agent decides what that covers and how long it keeps the answer, possibly longer than this session.
 tui-always-too-small = The window is too small to show the whole request and what “always” means, so nothing was sent. Make it larger, then answer again.
-tui-request-review-needed = Press the approval key again to review the whole request.
+tui-request-review-needed = Press the same key again to review the whole request.
 tui-request-confirm-once = y Allow once
 tui-request-confirm-always = A Allow always
 tui-request-confirm-deny = n Deny
@@ -755,12 +755,12 @@ tui-tool-seconds = in { $seconds } s
 tui-turn-stopped = The turn is stopped; the agent keeps running and the requests that wait are sent next.
 tui-turn-stopped-dropped = The turn is stopped and the requests that waited are dropped; the agent keeps running.
 tui-turn-stop-failed = Could not stop the turn ({ $code }).
-tui-config-confirm = With { $option } set to { $value } the agent acts without asking you. Type the same line again to switch; the machine asks for your signed approval first.
+tui-config-confirm = With { $option } set to { $value } the agent acts without asking you. Type the same line again to switch; the machine asks for your signed confirmation first.
 tui-config-current = { $option } is { $value } already.
 tui-config-unknown = The agent has no setting “{ $id }”. Its settings: { $ids }
 tui-config-values = { $option } takes: { $values }
 tui-config-no-effort = This agent does not offer its effort while it runs; it is chosen when the agent starts.
-tui-config-approval-needed = The machine waits for your signed approval before switching: answer the request when it shows.
+tui-config-approval-needed = The machine waits for your signed confirmation before switching: answer the request when it shows.
 
 ## ADR-0066: the start's settings (model, effort, ...).
 tui-start-settings-step = Settings for the start ({ $n } of { $total })

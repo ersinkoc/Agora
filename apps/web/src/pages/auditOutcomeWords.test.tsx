@@ -24,7 +24,7 @@ describe('an Activity outcome', () => {
     await act(async () => { root.render(<AuditPage load={async () => ({ ok: true, rows })} onBack={() => {}} />); });
     await act(async () => { await new Promise((r) => setTimeout(r, 10)); }); // the page asks on a timer
     const items = [...host.querySelectorAll('li')];
-    expect(items[0]?.textContent).toContain('Approval could not be verified.');
+    expect(items[0]?.textContent).toContain('Could not verify the answer.');
     expect(items[0]?.textContent).not.toContain('approval.signature_invalid');
     expect(items[0]?.querySelector('[title="approval.signature_invalid"]')).not.toBeNull();
     expect(items[1]?.textContent).toContain('Machine rm-two is not connected.');
@@ -66,7 +66,7 @@ describe('an Activity outcome', () => {
   });
 
   it('leaves out what a parameter it does not know would have said, in every language', () => {
-    expect(errorText('approval.signature_invalid')).toBe('Approval could not be verified.');
+    expect(errorText('approval.signature_invalid')).toBe('Could not verify the answer.');
     expect(errorText('auth.forbidden')).toBe('You are not allowed to do this.');
     expect(errorText('auth.forbidden', { action: 'agent.start' })).toBe('You are not allowed to do this (agent.start).');
     expect(errorText('no.such_code')).toBeUndefined();

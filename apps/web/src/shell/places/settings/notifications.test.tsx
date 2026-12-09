@@ -50,7 +50,7 @@ describe('Settings › Notifications', () => {
     expect(ask).toHaveBeenCalledOnce();
     expect(attentionPrefs.notify()).toBe('off');
     expect(segment('Off')?.disabled).toBe(true);
-    expect(text()).toContain('blocks notifications');
+    expect(text()).toContain('Notifications are off for this page');
   });
 
   it('turns on the app\'s own notifications in the desktop app, and one "Tell me when" writes sounds and the app alike', () => {

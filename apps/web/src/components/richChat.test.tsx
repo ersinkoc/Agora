@@ -497,7 +497,7 @@ describe('the agent\'s own settings', () => {
     act(() => root.render(<SessionBar part="controls" agentKey="n/a" session={{ ...base, config: [mode] }} setConfig={setConfig} approvals={new Set(['n/ap-1'])} />));
     await pickYolo();
     expect(setConfig).toHaveBeenCalledWith('n/a', 'mode', 'yolo');
-    expect(host.querySelector('button[aria-label="Mode: Waiting for your approval"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Mode: Needs your OK"]')).not.toBeNull();
     expect(host.textContent).toContain('Nothing has changed yet.');
     expect(host.querySelector('[data-no-ask]')).toBeNull();
     expect(host.querySelector('[role=alertdialog]')).toBeNull();
@@ -534,19 +534,19 @@ describe('the agent\'s own settings', () => {
       expect(host.textContent).not.toContain('Waiting for your approval');
     } finally { vi.useRealTimers(); }
   });
-  it('the badge says "with your approval" only when THIS window approved that exact value', () => {
+  it('the badge says "You let this agent act" only when THIS window approved that exact value', () => {
     forgetSkipCapable();
     const draw = () => act(() => root.render(<SessionBar part="controls" agentKey="n/a" session={{ ...base, config: [{ ...mode, current: 'yolo' }] }} />));
     draw();
     const label = () => host.querySelector('[role=img]')?.getAttribute('aria-label') ?? '';
     expect(label()).toContain('Acts without asking you first');
-    expect(label()).not.toContain('with your approval'); // a restart, a resume or the agent's own switch: no approval was seen
+    expect(label()).not.toContain('You let this agent act'); // a restart, a resume or the agent's own switch: no approval was seen
     recordSkipAnswer('n/ap-1', { approved: true, agent: 'n/a', option: 'mode', value: 'other' });
     draw();
-    expect(label()).not.toContain('with your approval'); // another value
+    expect(label()).not.toContain('You let this agent act'); // another value
     recordSkipAnswer('n/ap-2', { approved: true, agent: 'n/a', option: 'mode', value: 'yolo' });
     draw();
-    expect(label()).toContain('with your approval');
+    expect(label()).toContain('You let this agent act');
     forgetSkipCapable();
   });
   describe('a switch approved here whose report comes later', () => {
@@ -603,7 +603,7 @@ describe('the agent\'s own settings', () => {
     });
     it('with no view of the cards (approvals undefined) the wait does not last forever', async () => {
       await run(undefined, async () => {
-        expect(chip()).toBe('Mode: Waiting for your approval');
+        expect(chip()).toBe('Mode: Needs your OK');
         await advance(31_000);
         expect(host.textContent).toContain('The agent has not reported the change yet');
         expect(chip()).toBe('Mode: Plan');

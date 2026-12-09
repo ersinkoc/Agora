@@ -3,15 +3,15 @@
 
 app-name = Agora
 agent-state-working = Working
-agent-state-blocked = Needs input
+agent-state-blocked = Needs you
 agent-state-idle = Idle
 agent-state-done = Done
 agent-state-unknown = Unknown
 approvals-pending = { $count ->
-    [one] { $count } approval pending
-   *[other] { $count } approvals pending
+    [one] { $count } request needs your OK
+   *[other] { $count } requests need your OK
 }
 nodes-connected = { $count ->
-    [one] { $count } node connected
-   *[other] { $count } nodes connected
+    [one] { $count } machine connected
+   *[other] { $count } machines connected
 }

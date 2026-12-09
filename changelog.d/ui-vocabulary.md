@@ -1,0 +1,1 @@
+- Window and terminal messages use consistent English and Turkish language for machines, workspaces, task boards and requests that need your OK.

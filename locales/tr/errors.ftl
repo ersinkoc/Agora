@@ -6,12 +6,12 @@ auth-device_revoked = Bu cihaz ({ $device_id }) kaldırıldı ve artık bağlana
 protocol-unsupported_generation = Bu sürüm uyumlu değil: sunulan { $offered }, desteklenen { $supported }.
 protocol-capability_missing = Karşı taraf { $capability } özelliğini desteklemiyor.
 protocol-invalid_message = İstek geçerli değildi (alan: { $field }).
-protocol-producer_mismatch = { $node_id } makinesi başka bir adla ({ $producer_id }) kaydedilmiş olaylar gönderdi; hub bunları kabul etmedi.
+protocol-producer_mismatch = { $node_id } makinesi başka bir adla ({ $producer_id }) kaydedilmiş olaylar gönderdi. Agora'nız bunları reddetti.
 node-offline = { $node_id } makinesi bağlı değil.
-node-unknown = { $node_id } makinesi bu hub tarafından tanınmıyor.
+node-unknown = Agora'nız { $node_id } makinesini tanımıyor.
 node-timeout = { $node_id } makinesi zamanında yanıt vermedi.
 node-policy_denied = { $rule ->
-        [registry_signed_start] { $kind } başlarken programını indirir; bu yüzden onu yalnızca güvendiğiniz cihazlardan birinde imzalanan bir başlatma başlatabilir (penceredeki Başlat ya da terminal istemcisinde klasörde başlatma), hub tek başına başlatamaz.
+        [registry_signed_start] { $kind } başlarken programını indirir; bu yüzden onu yalnızca güvendiğiniz cihazlardan birinde imzalanan bir başlatma başlatabilir (penceredeki Başlat ya da terminal istemcisinde klasörde başlatma).
         [registry_off] Bu makinenin politikası ACP kayıt defterinin ajanlarını kapatıyor (`agents.registry`: `off`); { $kind } başlatılmadı.
         [registry_denied] Bu makinenin politikası { $kind } ajanını kapatıyor (`agents.registry.deny`).
         [policy_unreadable] Bu makinenin politika dosyası okunamıyor, bu yüzden { $kind } başlatılmadı: içindeki bir satır onu kısıtlıyor olabilir. agora doctor dosyanın adını söyler.
@@ -72,7 +72,7 @@ agent-sign_in-busy = { $agent_id } için bu makinede zaten bir oturum açma sür
 agent-account_unavailable = { $kind }, bu makinede onun için seçilen hesapla başlatılmadı{ $reason ->
         [no_isolation] : bu tür bir hesabın ayarlarını ayrı tutamıyor, bu yüzden onun için hesap seçilemez.
         [missing] : o hesap bu makinede yok ya da klasörü yok. Başka bir hesap seçin ya da agora node account use ile hiçbirini.
-        [confined] : ajanlar burada kısıtlı çalışıyor ve bu makine o hesabın klasörünü kısıtlı bir ajana henüz veremiyor (bir çalışma onu hâlâ eski yerinde kullanıyor ya da sistem veya bu düğümün düzeni buna izin vermiyor).
+        [confined] : ajanlar burada kısıtlı çalışıyor ve bu makine o hesabın klasörünü kısıtlı bir ajana henüz veremiyor (bir çalışma onu hâlâ eski yerinde kullanıyor ya da sistem veya bu makinenin kurulumu buna izin vermiyor).
         [confinement] : o hesabı daha önce kısıtlı bir ajan kullandı, bu yüzden sahip agora node account trust çalıştırana kadar daha gevşek kısıtlanmış bir ajan onu kullanamaz.
         [unreadable] : bu makinedeki hesap listesi okunamıyor.
         [invalid] : bu, bu makinenin bir hesabı değil.
@@ -102,8 +102,8 @@ agent-folder_changed = { $agent_id } ajanının klasörü yok ya da artık başk
 # t-935: changed with the English text; needs a native read.
 agent-still_running = { $agent_id }, makinesinde Agora yeniden başlamadan önceki haliyle hâlâ çalışıyor. Önce durdurun, sonra devam ettirin.
 agent-parent_not_running = { $agent_id } ajanını { $parent_agent_id } başlattı. Önce o ajanı devam ettirin.
-approval-expired = { $approval_id } onayının süresi doldu.
-approval-signature_invalid = { $approval_id } onayı doğrulanamadı.
+approval-expired = { $approval_id } isteğinin süresi doldu.
+approval-signature_invalid = { $approval_id } isteğine verilen yanıt doğrulanamadı.
 approval-grant_required = Bu makine önce sizden izin istiyor: { $command }.
 approval-scope_forbidden = Bu makine ajanların sormadan iş yapmasına izin vermiyor; yalnızca bu istek için izin verilebilir.
 approval-scope_unavailable = Ajan bu istek için bu yanıtı sunmuyor. Hiçbir şey gönderilmedi; yeniden yanıtla.
@@ -115,17 +115,17 @@ approval-signature_required = Bu makine yanıtın okuduğunuz şeyi adlandırmas
 agent-no_reply = { $agent_id } için kopyalanacak bir yanıt yok ya da bu makine konuşmasını bulamıyor.
 # t-946: needs a native read.
 agent-reply_unsupported = Bu makine { $kind } ajanlarının yanıtlarını okuyamıyor, bu yüzden birini kopyalayamaz.
-device-unknown = Hub'da sizin { $device_id } adlı bir cihazınız yok.
+device-unknown = Agora'nızda { $device_id } adlı bir cihazınız yok.
 device-key_mismatch = { $device_id } cihazı başka bir anahtarla biliniyor.
 device-untrusted = { $device_id } cihazına { $node_id } makinesinde güvenilmiyor.
 device-signature_invalid = { $device_id } cihazı için imza doğrulanamadı.
-device-endorsement_expired = { $device_id } cihazının onayının süresi dolmuş ya da çok uzun.
-device-not_in_scope = { $device_id } cihazının onayı { $node_id } makinesi için değil.
+device-endorsement_expired = { $device_id } cihazına güvenme izninin süresi dolmuş ya da izin çok uzun süreli.
+device-not_in_scope = { $device_id } cihazına güvenme izni { $node_id } makinesini kapsamıyor.
 device-revoked = { $device_id } cihazı onaylandıktan sonra kaldırıldı.
-lease-held = { $path }, { $expires_at } zamanına kadar { $holder_agent_id } ajanı tarafından kullanılıyor.
+lease-held = { $path } dosyasını { $holder_agent_id }, { $expires_at } zamanına kadar kilitledi.
 board-unavailable = { $project_id } için ortak panoya şu anda ulaşılamıyor. Çalışmanız bu makinede devam ediyor.
 board-full = { $project_id } projesinin yerel panosu dolu.
-board-not_allowed = Bu hub'ı başka kişiler de kullandığı için ajanlara her makineyi ve ajanı göstermiyor. Hub'ın sahibi bunu açabilir.
+board-not_allowed = Başkaları da bu Agora'yı kullanıyor, bu yüzden ajanlar yalnızca bazı makineleri ve ajanları görebilir. Sahibi bu ayarı değiştirebilir.
 board-recover_not_needed = { $project_id } projesinin panosu okunabiliyor, kurtarılacak bir şey yok.
 board-recover_mismatch = { $project_id } panosunun kayıtlı kopyası indirdiğiniz kopya değil. Hiçbir şey değiştirilmedi. Önce yeniden indirin.
 mesh-recipient_unknown = { $to } adında bir ajan veya kanal yok.
@@ -134,10 +134,10 @@ mesh-rate_limited = Çok hızlı mesaj gönderiyorsunuz. Biraz sonra yeniden den
 mesh-body_too_large = Mesaj çok büyük (sınır: { $limit }). Bunun yerine bir referans gönderin.
 mesh-too_many_refs = Çok fazla referans var (sınır: { $limit }).
 mesh-too_many_asks = Yanıt bekleyen çok fazla soru var (sınır: { $limit }).
-mesh-remote_helpers_off = Bu hub'da başka bir makinede ajan başlatmak kapalı. Hub'ın sahibi bunu açabilir.
+mesh-remote_helpers_off = Başka makinelerde ajan başlatma kapalı. Agora'nızın sahibi bunu açabilir.
 share-refused = Bu makine o paylaşılan öğeyi ajanlarına vermiyor ({ $reason }).
 share-secret_missing = Bu makinede paylaşılan MCP sunucusunun gerektirdiği { $secret } sırrı yok.
-share-unknown = Hub'da { $name } adında paylaşılan bir öğe yok.
+share-unknown = Agora'nızda { $name } adlı paylaşılan bir öğe yok.
 mesh-timeout = Zamanında yanıt gelmedi.
 mesh-folder_not_allowed = Yardımcı yalnızca isteyen ajanın kendi klasöründe çalışabilir: { $folder } bunun dışında.
 mesh-helper_limit = Ajan şu anda başka bir yardımcı başlatamaz (sınır: { $limit }). { $rule ->
@@ -171,7 +171,7 @@ team-grant_refused = { $reason ->
     [version] Liderin { $project_id } projesindeki izni bu makinenin bildiğinden eski, bu yüzden kullanılmadı.
    *[other] Bu makine liderin { $project_id } projesindeki iznini doğrulayamadı, bu yüzden kullanılmadı.
 }
-lease-not_found = { $lease_id } kilidi bulunamadı.
+lease-not_found = { $lease_id } dosya kilidi bulunamadı.
 lease-invalid_path = { $path } kilitlenemez.
 files-not_found = { $path } bulunamadı.
 files-too_large = { $path } çok büyük (sınır: { $limit }).
@@ -191,44 +191,44 @@ adapter-no_answer = { $call ->
         [session] { $kind }, harekete geçmeden önce sorup sormadığını { $waited_ms } ms içinde bildirmedi ve bu makine yalnızca soran ajanlara izin veriyor; bu yüzden ona hiçbir şey gönderilmedi.
        *[prompt] { $kind } isteğinizi { $waited_ms } ms içinde onaylamadı. Biraz bekleyin; bir şey olmazsa yeniden gönderin.
     }
-pair-closed = Bu hub şu anda yeni makine kabul etmiyor.
+pair-closed = Bu Agora şu anda yeni makine kabul etmiyor.
 pair-limit = Çok fazla eşleştirme denemesi. { $seconds } saniye sonra yeniden deneyin.
 pair-expired = Eşleştirme çok uzun sürdü ve iptal edildi.
 pair-mismatch = Eşleştirme doğrulanamadı ve iptal edildi.
 pair-denied = Sahibi isteği reddetti.
 pair-unknown = Bu eşleştirme yok ya da sona erdi.
 pair-state = Eşleştirme o adımda olmadığı için iptal edildi ({ $state }).
-pair-insecure_transport = Bu şekilde giriş yapmak için hub'a güvenli bir bağlantı (https) gerekir.
-pair-name_unverified = { $name } adresindeki hub doğrulanamadı, bu yüzden hiçbir şey kaydedilmedi.
-pair-names_missing = Hub, sertifikasının yeni bir makinenin kullanacağı adresi içerdiğinden emin olamadı ({ $reason }: { $names }). Hiçbir şey açılmadı. Hub'ı, yeni bir makinenin kullanacağı her adres için `--name ADRES` ile başlatın, örneğin `--name 192.168.1.20`.
-pair-discovery_unconfirmed = Ağda bulunan bir hub yalnızca bir terminalde onayladığınızda kullanılır. Hiçbir şey kaydedilmedi. `agora join` komutunu bir terminal penceresinde çalıştırın ya da hub'ın adresini verin: `agora join 192.168.1.20:7443`.
-pair-ca_mismatch = Hub, onayladığınız sertifika otoritesini sunmadı (duyurduğu parmak izi, teslim ettiğininkiyle aynı değil), bu yüzden bu makine ona katılmadı. Hiçbir şey kaydedilmedi.
+pair-insecure_transport = Bu şekilde oturum açmak için Agora'nıza güvenli bir bağlantı (HTTPS) gerekir.
+pair-name_unverified = { $name } adresi doğrulanamadı. Hiçbir şey kaydedilmedi.
+pair-names_missing = Agora'nızın sertifikası yeni makinenin kullanacağı adreslerle karşılaştırılamadı ({ $reason }: { $names }). Eşleştirme kapalı kaldı. Agora'nızı yeni makinenin kullanacağı her adres için `--name ADRES` ile başlatın. Örneğin `--name 192.168.1.20`.
+pair-discovery_unconfirmed = Bulunan bir Agora'ya katılmadan önce onu terminalden doğrulayın. Hiçbir şey kaydedilmedi. Bir terminalde `agora join` çalıştırın veya adresi verin: `agora join 192.168.1.20:7443`.
+pair-ca_mismatch = Sertifika yetkilisi doğruladığınız parmak iziyle eşleşmedi. Bu makine katılmadı.
 preview-port_refused = { $port } numaralı bağlantı noktası önizlenemez ({ $reason }). Yalnızca bu makinenin kendi adresinde, Agora'nın kendisine ait olmayan, makinenin sahibi izin vermedikçe 1024 ve üzerinde olan ve sahibinin engellemediği bir bağlantı noktasındaki program gösterilebilir.
 preview-limit = Bu makine izin verilen en çok önizlemeye ulaştı ({ $limit }). Önce birini kapatın.
 preview-expired = { $forward_id } önizlemesi sona erdi. Devam etmek için yeniden açın.
 preview-unknown = Bu makinede { $forward_id } adlı bir önizleme yok.
-preview-unavailable = Önizleme bu kurulumda çalışmıyor ({ $reason }). Hub üzerinde kendine ait bir adres gerekir.
+preview-unavailable = Önizlemeler Agora'nızda kendilerine ait bir adres gerektirir. Bu kurulumda kullanılamıyor ({ $reason }).
 agent-option_unknown = Ajanın bu değerle { $id } adlı bir ayarı yok.
 agent-queue_full = Bu ajan için zaten { $limit } mesaj bekliyor. Ajanın bitirmesini bekleyin ya da geçerli turunu durdurun.
 agent-run_changed = Ajanın çalışması değişti. Hedefi yeniden seçin.
 agent-prompt_unsupported = Bu ajan gözden geçirilmiş Önizleme geri bildirimi alamıyor.
 agent-input_conflict = Bu geri bildirim kimliği başka bir gönderime ait.
 agent-input_unknown = Bu geri bildirimin sonucunu doğrulayan bir teslimat kaydı yok.
-agent-approval_needed = Bu seçim ajanın sormadan çalışmasını sağlar, bu yüzden onayınızı bekliyor ({ $approval_id }). Henüz hiçbir şey değişmedi.
-enroll-renew_refused = Bu makinenin sertifikası yenilenemedi ({ $reason }). Elindeki geçerli kalır; iptal edildiyse ya da süresi dolduysa hub'a yeniden katılın.
+agent-approval_needed = Bu seçim ajanın sormadan çalışmasını sağlar. Önce onayınız gerekiyor ({ $approval_id }). Henüz bir şey değişmedi.
+enroll-renew_refused = Bu makine sertifikasını yenileyemedi ({ $reason }). Mevcut sertifika korunur. İptal edilirse veya süresi dolarsa Agora'nıza yeniden katılın.
 task-dispatch_limited = Son bir dakikada ajanlara { $limit } kez görev vermeyi denediniz. Biraz bekleyip yeniden deneyin.
 # t-935: changed with the English text; needs a native read.
 agent-program_missing = { $kind } başlamadı: bu makine { $program } programını PATH içinde bulamıyor. Programı oraya kurun ya da o makinedeki Agora'yı { $program } komutunun çalıştığı bir terminalden başlatın.
 agent-node_restart_needed = { $kind } başlamadı: bu makinedeki Agora çalışırken güncellendi, bu yüzden kısıtlı ajanları kendi ad alanlarını alamıyor. Agora'yı yeniden başlatın (agora down, sonra agora; ya da oturum açma hizmeti), sonra ajanı yeniden başlatın.
-theme-catalog_off = Bu hub'da topluluk tema kataloğu kapalı. Sahibi agora hub themes on ile açabilir.
+theme-catalog_off = Agora'nızda topluluk tema kataloğu kapalı. Sahibi agora hub themes on ile açabilir.
 theme-not_found = Tema kataloğunda { $id } adlı bir tema yok. Son güncellemede kaldırılmış olabilir.
-plugin-not_found = { $plugin_id } eklentisi bu hub'da kurulu değil ya da bu sürümüyle kurulu değil.
-plugin-catalog_off = Bu hub'da topluluk eklenti kataloğu kapalı. Sahibi agora hub plugins on ile açabilir.
+plugin-not_found = Agora'nızda { $plugin_id } eklentisinin bu sürümü kurulu değil.
+plugin-catalog_off = Agora'nızda topluluk eklenti kataloğu kapalı. Sahibi agora hub plugins on ile açabilir.
 settings-too_large = Temalarınız Agora'nızda saklanamayacak kadar büyük (en fazla { $max } bayt). Bu tarayıcıda kalıyorlar.
 rate-limited = Bir dakikada çok fazla değişiklik (en fazla { $limit }). Hiçbir şey değişmedi; biraz bekleyip yeniden deneyin.
 settings-stale = Temalarınız az önce başka bir cihazda değişti (sürüm { $version }). Birleştirilip yeniden kaydedilecek.
 task-pickup_off = Otomatik görev alma şu an bu ajan için geçerli değil ({ $reason }). Hiçbir görev alınmadı.
-task-pickup_stale = Bu istek, hub'ın bu ajan için tuttuğu son istekten eski (numara { $committed_seq }). Hiçbir şey denenmedi.
+task-pickup_stale = Bu istek, bu ajan için kaydedilen son istekten daha eski (numara { $committed_seq }). Hiçbir işlem yapılmadı.
 agent-report_refused = Ajanın kendi durum bildirimi alınmadı ({ $reason }). Durumu eskisi gibi ekranından okunuyor.
 update-needs_approval = Bu makine güncellenmedi: kimse güvenilen bir cihazla onaylamadı ve kendi ayarları da kendiliğinden güncellemiyor.
 update-not_newer = Bu makine zaten { $current } çalıştırıyor, bu yüzden { $version } daha yeni değil ve kurulmadı.
@@ -239,18 +239,18 @@ update-too_large = Bu güncelleme kurulmadı: program bir güncellemenin olabile
 update-supervisor_too_old = Bu makine henüz yeni bir programa geçerek yeniden başlayamıyor. Agora hizmetini bir kez elle yeniden başlatın, sonra güncelleyin.
 update-holder_incompatible = Bu güncelleme kurulmadı: bu makinede çalışmaya devam eden ajanları devralamadı.
 update-failed_before = { $version } sürümü bu makinede daha önce başarısız oldu ve geri alındı, bu yüzden yeniden kurulmuyor.
-update-not_available = Hub'da { $version } sürümü yok.
+update-not_available = Agora'nızda { $version } sürümü yok.
 update-channel = Bu güncelleme bu makinenin izlediği { $channel } kanalından değil.
-hub-record_invalid = Bu hub kaydı düzgün biçimde değil ({ $field }). Hiçbir şey değişmedi.
-hub-record_untrusted = Bu hub kaydı, bu makinenin güvendiği sahip cihazlarından biri tarafından imzalanmamış ({ $device_id }). Hiçbir şey değişmedi.
-hub-record_stale = Bu hub kaydı, bu makinenin tuttuğundan eski (dönem { $epoch }, kayıt { $serial }). Hiçbir şey değişmedi.
-hub-record_conflict = İki farklı hub kaydı dönem { $epoch }, kayıt { $serial } olduğunu söylüyor. Bu makine, sahip daha yeni bir kayıt yayımlayana kadar elindekini tutar.
-hub-record_other_group = Bu hub kaydı başka bir Agora'ya ait, bu makinenin katıldığına değil. Hiçbir şey değişmedi.
-hub-superseded = O hub geride: bu makine daha yeni bir hub'ı izliyor (dönem { $epoch }), bu yüzden hub bu bağlantıda hiçbir şey sunmadı.
-hub-takeover_no_record = Bu dışa aktarmada henüz hub kaydı yok, devralınacak bir şey yok. Önce eski hub'ın penceresini sahibi olarak açıp adresini onaylayın. Hiçbir şey değişmedi.
+hub-record_invalid = Agora'nız için kayıtlı adreste geçersiz bir alan var ({ $field }). Hiçbir şey değişmedi.
+hub-record_untrusted = Agora'nız için kayıtlı adres, sahibinin bu makinenin güvendiği bir cihazıyla imzalanmamış ({ $device_id }). Hiçbir şey değişmedi.
+hub-record_stale = Bu makinede Agora'nız için daha yeni bir adres kayıtlı (sunulan dönem { $epoch }, kayıt { $serial }). Hiçbir şey değişmedi.
+hub-record_conflict = Agora'nız için iki kayıtlı adres aynı dönemi ve kayıt numarasını bildiriyor: dönem { $epoch }, kayıt { $serial }. Sahibi daha yeni bir kayıt yayımlayana kadar bu makine elindekini kullanır.
+hub-record_other_group = Kayıtlı adres başka bir Agora'ya ait. Hiçbir şey değişmedi.
+hub-superseded = Bu makine Agora'nızın daha yeni adresini izliyor (dönem { $epoch }). Önceki makine bağlantıyı reddetti.
+hub-takeover_no_record = Dışa aktarılan dosyada Agora'nızın adresi kayıtlı değil. Devralmak için önce mevcut makinede sahibi olarak oturum açıp adresini doğrulayın. Hiçbir şey değişmedi.
 hub-takeover_not_owner = Bu makinenin terminal anahtarı ({ $device_id }) sahibin cihazlarından biri değil, bu yüzden devralmayı imzalayamaz. Önce bu makinede "agora node trust" ile güvenilir ve sahibin olarak işaretleyin. Hiçbir şey değişmedi.
 hub-takeover_other_group = Bu makine, o dışa aktarmadakinden başka bir Agora'ya katılmış. Hiçbir şey değişmedi.
-hub-takeover_serving = Bu makinenin hub klasöründen zaten bir hub çalışıyor. Hiçbir şey değişmedi.
+hub-takeover_serving = Agora'nız bu veri klasöründen zaten çalışıyor. Hiçbir şey değişmedi.
 hub-standby_invalid = O devralma izni düzgün biçimde değil ({ $field }). Hiçbir şey değiştirilmedi.
 hub-standby_untrusted = O devralma izni, sahibin hâlâ güvenilen cihazlarından biriyle imzalanmamış ({ $device_id }). Hiçbir şey değiştirilmedi.
 hub-standby_stale = O devralma izni eskimiş: o zamandan beri başka bir izin verildi ya da geri alındı (sıradaki { $serial } numaralı). Yeniden hazırlayın.

@@ -238,7 +238,7 @@ describe('quick win: the safety badge is one sign and says all of it on demand',
     const approved = label(<NoAskBadge agent={{ skipsPermissions: true }} session approved />);
     expect(new Set([started, neutral, approved]).size).toBe(3);
     expect(neutral).toBe('Runs without asking: Acts without asking you first, until it ends or is switched back');
-    expect(approved).toContain('with your approval');
+    expect(approved).toContain('You let this agent act');
     expect(label(<NoAskBadge agent={{ skipsPermissions: true }} session cause={'Mode: YOLO\u202e'} />)).toBe('Runs without asking: Acts without asking you first, until it ends or is switched back. Because of: Mode: YOLO\\u{202e}');
   });
   it('says the same in Turkish', () => {

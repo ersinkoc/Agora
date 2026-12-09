@@ -1,0 +1,46 @@
+import { FluentResource, type Message } from '@fluent/bundle';
+import { expect, it } from 'vitest';
+
+const sources = import.meta.glob(['../../../locales/en/*.ftl', '!../../../locales/en/cli.ftl'], { eager: true, import: 'default', query: '?raw' });
+const internalWords = /\b(?:hubs?|nodes?|work[- ]?trees?|leas(?:e|es|ed|ing)|meshes?|approvals?|blocked)\b/i;
+
+function visibleText(pattern: Message['value']): string[] {
+  if (typeof pattern === 'string') return [pattern];
+  return (pattern ?? []).flatMap((element) => {
+    if (typeof element === 'string') return [element];
+    if (element.type === 'str') return [element.value];
+    if (element.type === 'select') return element.variants.flatMap(({ value }) => visibleText(value));
+    return [];
+  });
+}
+
+function withoutCommandLiterals(text: string): string {
+  return text
+    // These are commands and paths that readers type or copy as written.
+    .replace(/\bagora (?:hub|node|mesh|manual mesh)\b/g, '')
+    .replace(/(?:~\/\.agora\/hub\/ca\.pem|--(?:hub(?:-dir)?|old-hub|from-hub)\b|\bagora-mesh\b)/g, '')
+    // Literal file names, configuration keys, and the sample host in join help.
+    .replace(/\b(?:agora-(?:hub|node)|hub\.(?:db|example)|node\.toml|mesh\.tell_idle|approvals\.signed_detail|Node\.policy_not_understood)\b/g, '');
+}
+
+it('uses UI vocabulary in the English locale', () => {
+  const violations: string[] = [];
+  for (const [file, source] of Object.entries(sources)) {
+    for (const message of new FluentResource(String(source)).body) {
+      for (const text of [message.value, ...Object.values(message.attributes)].flatMap(visibleText)) {
+        // Help shows the command grammar, including the machine-readable state literals.
+        if (message.id === 'cli-usage' || message.id === 'cli-agent-wait-bad-state') continue;
+        // ADR-0024 Amendment A gives the machine running the service this role label.
+        if (message.id === 'shell-machine-hub' && text === 'Hub') continue;
+        // The Settings role description quotes the canonical instruction sent to the agent.
+        const prose = message.id === 'team-role-leader-about'
+          ? text.replace('Ask the owner for decisions that require their approval.', '')
+          : text;
+        if (internalWords.test(withoutCommandLiterals(prose))) {
+          violations.push(`${file.split('/').pop()} ${message.id} = ${text.trim()}`);
+        }
+      }
+    }
+  }
+  expect(violations).toEqual([]);
+});

@@ -13,15 +13,15 @@ tui-attention = Sizi bekliyor
 tui-nothing-waiting = Sizi bekleyen bir şey yok.
 tui-asks = { $agent } soruyor: { $action }
 tui-asks-start = { $node } üzerindeki { $agent } ({ $agent_kind }), { $folder } klasöründe{ $worktree ->
-        [true] , kendi çalışma ağacında
+        [true] , kendi çalışma alanında
        *[other] {""}
     } { $kind } başlatmak istiyor (derinlik { $depth }). İlk istemi:
 tui-asks-start-outside = { $node } üzerindeki { $agent } ({ $agent_kind }), kendi klasörünün dışında, { $folder } klasöründe{ $worktree ->
-        [true] , kendi çalışma ağacında
+        [true] , kendi çalışma alanında
        *[other] {""}
     } { $kind } başlatmak istiyor (derinlik { $depth }). İlk istemi:
 tui-asks-start-remote = Başka bir makinedeki ({ $origin }) { $agent } ({ $agent_kind }), bu makinede ({ $node }) { $folder } klasöründe{ $worktree ->
-        [true] , kendi çalışma ağacında
+        [true] , kendi çalışma alanında
        *[other] {""}
     } { $kind } başlatmak istiyor (derinlik { $depth }). İlk istemi:
 tui-start-remote-once = Burada verilen yanıt yalnızca bu başlatmaya izin verir. Sormadan daha fazlasını başlatabilmesi için pencereden yanıtlayın.
@@ -63,7 +63,7 @@ tui-not-trusted-at = Bu cihaza o makinede henüz güvenilmiyor. O makinede { $bi
 tui-not-trusted = Bu cihaza o makinede henüz güvenilmiyor. O makinede şunu çalıştırın: agora node trust { $id } { $key }   (`agora` orada bulunamazsa komutu agora programının klasöründe çalıştırın: ./agora, Windows'ta .\agora.exe). Ya da başka bir cihazınızdan bunu onaylamasını istemek için a tuşuna basın (parmak izi { $fingerprint }).
 tui-device-name = { $host } üzerindeki terminal
 tui-device-asked = İstendi. Bu terminali ({ $fingerprint }) makinelerinizin güvendiği başka bir cihazınızda onaylayın: pencerede ya da onun terminal istemcisinde v ile.
-tui-devices-none-waiting = Onay bekleyen bir cihazınız yok. Bu terminalin parmak izi: { $fingerprint }
+tui-devices-none-waiting = Hiçbir cihazınız onayınızı beklemiyor. Bu terminalin parmak izi: { $fingerprint }
 tui-device-cannot-vouch = Henüz hiçbir makine bu terminale güvenmiyor; onayı hiçbir yerde geçmez.
 tui-device-card =
     { $name } makinelerinizde güvenilir olmak istiyor.
