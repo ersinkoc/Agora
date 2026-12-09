@@ -1,13 +1,15 @@
 // Machines (t-3703, agent-191's place between Usage and Office): one machine per full-width row, its details at the start and what is open
 // on it (projects, agents, terminals) at the end, wrapping under on a narrow window. The hub's machine comes first with a "Hub" badge, a
 // standby says "Standby", every other one "Machine". Managing a machine (updates, forgetting, workspaces) stays on its page.
+import { useId, useState } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { MachineGauges } from '../components/MachineGauges';
 import { MachineTypingLine } from '../components/MachineTyping';
 import { MachineFacts, MachineName, OsTile } from '../components/machineFacts';
 import { StateMark } from '../components/StateBadge';
-import { EmptyState, ListRow, Pill } from '../components/kit';
+import { Button, EmptyState, ListRow, Pill } from '../components/kit';
+import { JoinSteps } from '../components/FleetConsole';
 import { visible } from '../net/hidden';
 import type { MachineModel } from '../net/view';
 import type { AgentTileModel } from '../model';
@@ -77,20 +79,37 @@ function MachinesSecond({ state, nav }: PlaceProps) {
   </>;
 }
 
+// t-5295 (t-5281's newcomer walk): "Add a machine" on the Machines head, with Home's words, unfolding the same steps as Home's first run
+// (a join code here, the command there, and the owner's window for new machines). Not for a guest or a viewer: adding a machine is the
+// owner's setup (#904), and the hub refuses the code and the window to anyone else.
+function useAddMachine({ state, actions }: Pick<PlaceProps, 'state' | 'actions'>) {
+  // Unfolded while the window for new machines is open, until the person folds or unfolds it: then their choice wins.
+  const [adding, setAdding] = useState<boolean>();
+  const id = useId();
+  if (state.guest || state.watching) return { button: undefined, steps: null };
+  const open = adding ?? !!actions.pairing?.window?.open;
+  return {
+    button: <Button aria-expanded={open} aria-controls={id} onClick={() => setAdding(!open)}><Icon name="plus" />{t('fleet-add-machine')}</Button>,
+    steps: <div id={id} hidden={!open} className="shell-machines-add">{open && <JoinSteps pairing={actions.pairing} />}</div>,
+  };
+}
+
 function MachinesMain({ state, actions, nav }: PlaceProps) {
   const all = machineOrder(state.machines);
   // A chosen machine alone; All machines, or one that is gone, every one.
   const one = all.filter((m) => m.id === nav.item);
   const list = one.length ? one : all;
-  if (list.length === 0) return <div className="shell-scroll"><EmptyState icon="machine" title={t('shell-machines-empty')} line={t('shell-machines-empty-hint')} /></div>;
+  const add = useAddMachine({ state, actions });
+  if (list.length === 0) return <div className="shell-scroll"><EmptyState icon="machine" title={t('shell-machines-empty')} line={t('shell-machines-empty-hint')} action={add.button} />{add.steps}</div>;
   // t-4422: "Machines · 2 of 3 online", or the chosen machine with its state (how many agents run there, or offline).
   const chosen = one[0];
   const head = chosen
     ? <MainHead title={visible(chosen.name)} facts={chosen.online ? t('ide-status-agents', { count: agentsOn(chosen, state.fleet).length }) : t('shell-machine-offline')} />
-    : <MainHead title={t('shell-place-machines')} facts={t('shell-machines-online', { online: all.filter((m) => m.online).length, count: all.length })} />;
+    : <MainHead title={t('shell-place-machines')} facts={t('shell-machines-online', { online: all.filter((m) => m.online).length, count: all.length })} action={add.button} />;
   return (
     <div className="shell-scroll">
       {head}
+      {!chosen && add.steps}
       <div className="shell-machines">
         {list.map((m) => <MachineRow key={m.id} m={m} now={state.now} current={nav.item === m.id} open={actions.openAgent}
           agents={agentsOn(m, state.fleet)} />)}

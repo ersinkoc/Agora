@@ -32,9 +32,9 @@ joins, you can open the browser from it with `agora web` as shown in step 5.
 
 ## 2. Open your Agora for new machines
 
-**In the window:** open **My machines**: search for it (the search box at the top, or ⌘K on a Mac, Ctrl+K elsewhere) and choose
-**Show my machines**. Choose **Add a machine**, then **Allow a new machine to join**. It says "Open for new machines. It closes in 9
-min." (Searching for **Allow a new machine to join** does it in one step.)
+**In the window:** open **Machines** on the bar on the left and choose **Add a machine** at the top of the page, then **Allow a new
+machine to join**. It says "Open for new machines. It closes in 9 min." (Searching for **Allow a new machine to join**, in the search
+box at the top or with ⌘K on a Mac, Ctrl+K elsewhere, does it in one step.)
 
 **Or in a terminal on your Agora's machine:**
 ```

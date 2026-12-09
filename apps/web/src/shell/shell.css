@@ -236,6 +236,10 @@
 /* t-4422: a place's main-area head, its title and one fact line (Changes, Machines). */
 .shell-main-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); min-width: 0; margin-bottom: var(--space-3); }
 .shell-main-head .shell-main__title { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* t-5295: the place's one action at the head's end (Machines' "Add a machine"), and the join steps it unfolds under the head. */
+.shell-main-head__action { margin-inline-start: auto; align-self: center; }
+.shell-machines-add { display: grid; max-width: 44rem; margin-bottom: var(--space-4); }
+.shell-machines-add > .fleet-empty__step:first-child { margin-top: 0; }
 
 /* t-4151, the offline state (notes-199.md, Agents offline): one calm card over the Agents list says the agents keep running and how old
    the view is; the list and the panes are dimmed, the bars and the card are not. */

@@ -27,7 +27,8 @@ const draw = (place: 'changes' | 'machines', item?: string, over: Partial<PanelS
   };
   return renderToStaticMarkup(<Main {...props} />);
 };
-const head = (html: string) => html.match(/<header class="shell-main-head"><h2 class="shell-main__title">([^<]*)<\/h2>(?:<span class="shell-meta">([^<]*)<\/span>)?<\/header>/)?.slice(1, 3);
+const head = (html: string) => html.match(/<header class="shell-main-head"><h2 class="shell-main__title">([^<]*)<\/h2>(?:<span class="shell-meta">([^<]*)<\/span>)?(?:<span class="shell-main-head__action">.*?<\/span>)?<\/header>/)?.slice(1, 3);
+const addButton = /<button[^>]*aria-expanded="(true|false)"[^>]*>(?:(?!<\/button>).)*Add a machine<\/button>/;
 
 describe('a place head', () => {
   it('heads Changes with how many agents changed how many files, for all projects or the chosen one', () => {
@@ -46,6 +47,37 @@ describe('a place head', () => {
     expect(head(draw('machines', 'winpc'))?.[0]).toBe('Windows PC');
     expect(head(draw('machines', 'winpc'))?.[1]).toBe('offline');
     expect(head(draw('machines', 'laptop'))?.[1]).toMatch(/^\d+ agents?$/);
+  });
+
+  // t-5295 (t-5281's newcomer walk): once agents exist, Home has no "Add a machine"; the Machines head has it, with Home's words, and it
+  // unfolds Home's join steps. Never for a guest or a viewer.
+  it('offers "Add a machine" on the Machines head, folded until asked, and the join steps when the window for new machines is open', () => {
+    const html = draw('machines');
+    expect(html.match(addButton)?.[1]).toBe('false');
+    expect(html).toMatch(/<div id="[^"]+" hidden="" class="shell-machines-add"><\/div>/);
+    const open = (over: Partial<PanelState> = {}) => {
+      const Main = PLACES.find((p) => p.id === 'machines')?.Main;
+      if (!Main) throw new Error('machines');
+      const pairing = { window: { open: true, closesAtMs: 600_000, pending: 0 }, cards: [], recent: [], offline: false, onAnswer: async () => ({}), onOpen: async () => true, onClose: async () => true };
+      const props: PlaceProps = {
+        state: state(over), sources: {}, actions: { openAgent: () => {}, pairing } as unknown as HostActions, nav: { place: 'machines', go: () => {} },
+        host: { workspace: () => null, panel: () => null, agentList: () => null },
+      };
+      return renderToStaticMarkup(<Main {...props} />);
+    };
+    const opened = open();
+    expect(opened.match(addButton)?.[1]).toBe('true');
+    expect(opened).toContain('agora hub code');
+    // A chosen machine's head is its own: no action there.
+    expect(draw('machines', 'laptop')).not.toMatch(addButton);
+    // No machine yet: the empty state carries it.
+    expect(draw('machines', undefined, { machines: [] })).toMatch(addButton);
+  });
+
+  it('never offers it to a guest or a viewer', () => {
+    expect(draw('machines', undefined, { guest: true })).not.toMatch(addButton);
+    expect(draw('machines', undefined, { watching: true })).not.toMatch(addButton);
+    expect(draw('machines', undefined, { guest: true, machines: [] })).not.toMatch(addButton);
   });
 
   it('says it in Turkish too', () => {
