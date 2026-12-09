@@ -25,7 +25,11 @@ Windows, so the start change is designed once for every system.
   - So on macOS the per-kind scrub of ADR-0084 holds only against an agent that does not look.
 - **Linux** (measured 2026-12-09, t-4668, [its record](../reviews/2026-12-09-evidence-audit-linux-proc-environ.md)): a confined agent
   gets `EACCES` on another confined agent's, an unconfined agent's and the node's `/proc/<pid>/environ` (and `maps`); the arguments
-  stay readable, and no login goes in them. **Windows** is measured in t-4728. So far this is a macOS gap.
+  stay readable, and no login goes in them.
+- **Windows** (measured 2026-12-09, t-4728, [its record](../reviews/2026-12-09-evidence-audit-windows-process-environ.md)): a confined
+  agent is refused `OpenProcess` (`ERROR_ACCESS_DENIED`) on another confined agent, an unconfined agent and the node, so it reads
+  neither their environment (the PEB) nor their command line. This holds once confinement is switched on there; it is off by default.
+  So this is a macOS gap.
 - **What the kinds read** (ADR-0084's survey; a variable not checked on a real version is not declared, per ADR-0059):
   - Claude Code has descriptor variants (`CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR`).
   - Codex reads a key from stdin only at `codex login`.
@@ -67,7 +71,7 @@ Windows, so the start change is designed once for every system.
 ## Recommendation
 
 - **(b)** for the kinds that read a descriptor, with **(a)** for the rest. Build it only after t-4668 (Linux, done) and t-4728
-  (Windows) have measured them, so the spawn change is designed once for every system.
+  (Windows, done) have measured them, so the spawn change is designed once for every system.
 - On macOS, `agora doctor` should also prefer the node's secret store over its own service environment as the login's source. A
   login in the node's environment is readable from the node's process, and (b) does not change that.
 - This needs no protocol change. The manifest field is data (AGENTS.md: agents are data).
