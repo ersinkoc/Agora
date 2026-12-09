@@ -40,7 +40,7 @@ export function UsagePanel({ fleet, now, machines = [] }: { fleet: readonly Agen
       <MachinesGlance machines={machines} now={now} />
       <EmptyState icon="gauge" title={t('empty-usage-title')} hint={t('empty-usage-hint')} />
       <DefaultLoginsSection />
-      <QuotaSection fleet={fleet} hideEmpty />
+      <QuotaSection fleet={fleet} machines={machines} hideEmpty />
     </div>;
   }
   // The totals as the kit's stat tiles (none is tinted: nothing here asks for you), in one row that wraps when the panel is narrow; a number
@@ -66,6 +66,6 @@ export function UsagePanel({ fleet, now, machines = [] }: { fleet: readonly Agen
       </div>)}
     </section>
     <DefaultLoginsSection />
-    <QuotaSection fleet={fleet} />
+    <QuotaSection fleet={fleet} machines={machines} />
   </div>;
 }

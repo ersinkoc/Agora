@@ -1,0 +1,12 @@
+.quota-rings { display: block; width: 4rem; height: auto; flex: none; fill: none; }
+.quota-rings--compact { width: 3rem; }
+.quota-rings__track { stroke: var(--border); }
+.quota-rings g:not([data-state='fresh']) > .quota-rings__track { stroke-dasharray: 4 4; }
+.quota-rings__fill { stroke: var(--accent); }
+.quota-rings__fill[data-tone='high'] { stroke: var(--state-needs-you); }
+.quota-rings__fill:is([data-tone='critical'], [data-tone='exhausted']) { stroke: var(--danger); }
+.quota-rings__fill[data-tone='exhausted'] { stroke-width: 9; }
+.quota-ring-details { display: flex; align-items: flex-start; gap: var(--space-3); }
+.quota-ring-details dl { display: grid; gap: var(--space-2); min-width: 0; margin: 0; }
+.quota-ring-details dt { font-weight: 600; }
+.quota-ring-details dd { margin: 0; }

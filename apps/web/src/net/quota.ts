@@ -25,7 +25,7 @@ const FALLBACK_WINDOW_MS = 5 * 3_600_000;
 
 export type QuotaLevel = 'normal' | 'high' | 'critical';
 export const levelOf = (percent: number): QuotaLevel => (percent >= CRITICAL_PERCENT ? 'critical' : percent >= WARN_PERCENT ? 'high' : 'normal');
-const clampPercent = (p: number): number => Math.min(100, Math.max(0, Math.round(p)));
+export const clampPercent = (p: number): number => Math.min(100, Math.max(0, Math.round(p)));
 
 /**
  * The window's length in minutes from its label; undefined for a label that is not one of ours. The length comes from the label,

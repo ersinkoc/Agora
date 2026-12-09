@@ -48,6 +48,14 @@ describe('Usage plans', () => {
     expect(team?.agents.map((a) => a.id)).toEqual(['amber', 'sky']);
   });
 
+  it('leaves machine-wide readings on their machine when several named groups could apply', () => {
+    const ambiguous = [...words, { machine: 'laptop', kind: 'claude-code', account: 'b', group: 'personal' }];
+    const plans = plansOf(view(), ambiguous, fleet, machines);
+    expect(plans.find((p) => p.group === 'team-max')?.machines.map((m) => m.id)).toEqual(['mac']);
+    expect(plans.find((p) => p.key === 'machine:claude-code:laptop')?.windows[0]?.percent).toBe(84);
+    expect(plans.some((p) => p.group === 'personal')).toBe(false);
+  });
+
   it('name an ungrouped plan by its machine, and warn from 80 %', () => {
     const plans = plansOf(view(), [], fleet, machines);
     expect(plans.map(planName)).toEqual(['laptop', 'laptop', 'studio-mac', 'win-desk']);
@@ -115,9 +123,11 @@ describe('the Usage place', () => {
     expect(html).not.toMatch(/route/i);
   });
 
-  it('opens on All plans: a row per plan with its windows, then tokens by project', () => {
+  it('opens on All plans: a card per plan with its windows, then tokens by project', () => {
     const html = draw(<usagePlace.Main {...props()} />);
-    expect(html.match(/<tr/g)?.length).toBe(5);
+    expect(html.match(/data-quota-plan/g)).toHaveLength(4);
+    expect(html.match(/aria-hidden="true" focusable="false"/g)).toHaveLength(3);
+    expect(html).toContain('No reading yet');
     expect(html).toContain('Not seen since');
     expect(html).toContain('Tokens by project');
     expect(html).not.toMatch(/\$|USD|route/i);
@@ -127,18 +137,17 @@ describe('the Usage place', () => {
     const html = draw(<usagePlace.Main {...props()} />);
     const long = resetsText(NOW + 3_600_000, NOW);
     expect(long).toMatch(/^Resets in 1 h 0 min \(/);
-    const cell = new RegExp(`<span class="shell-meta" title="${long.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}">Resets ([^<]+)</span>`);
+    const cell = new RegExp(`<span title="${long.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}">Resets ([^<]+)</span>`);
     const short = html.match(cell)?.[1];
     expect(short).toBe(resetShortText(NOW + 3_600_000, NOW));
     expect(short).not.toMatch(/ in |\(|GMT|UTC/);
     // Each machine a sign-in is on stays on one line.
-    expect(html).toContain('<span class="shell-usage__machine">studio-mac</span>');
+    expect(html).toContain('studio-mac</li>');
   });
 
-  it('never breaks a percentage from its sign or a machine name (t-4422)', () => {
+  it('never breaks a percentage from its sign (t-4422)', () => {
     const css = readFileSync(new URL('./usage.css', import.meta.url), 'utf8');
     expect(css).toMatch(/\.shell-usage__pct \{[^}]*white-space: nowrap/);
-    expect(css).toMatch(/\.shell-usage__machine \{[^}]*white-space: nowrap/);
   });
 
   it('says a reset short: the time today, the weekday and time this week, the date later (t-4422)', () => {

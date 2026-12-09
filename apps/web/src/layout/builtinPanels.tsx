@@ -18,6 +18,7 @@ import { RunsInsideChip } from '../components/RunsInside';
 import { ModelChip, SharedChip } from '../components/ModelChip';
 import { ApprovalBanners } from '../components/ApprovalBanner';
 import { CloseAgentContext, CloseConfirm } from '../components/CloseAgent';
+import { AgentQuotaButton } from '../components/Quota';
 import { AgentMenuArea } from '../components/agentMenu';
 import { LastReplyContext } from '../components/LastReply';
 import { ChatActionsContext } from '../components/chatActions';
@@ -109,6 +110,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
             { key: 'tokens', node: a.tokens ? <span className="ide-chip">{t('agent-tokens', { count: shortCount(a.tokens) })}</span> : null },
           ]} />
         </AgentMenuArea>
+        <AgentQuotaButton agent={a} className="flex h-full w-6 flex-none cursor-pointer items-center justify-center rounded-xs text-muted hover:text-ink" />
         {(a.filesChanged ?? 0) > 0 && (loadDiff
           ? <button type="button" className="ide-chip flex-none hover:text-ink" onClick={() => openTool('changes', a.id)} title={t('pane-open-changes')}>{t('changes-files', { count: a.filesChanged ?? 0 })}</button>
           : <span className="ide-chip flex-none">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>)}

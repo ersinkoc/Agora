@@ -3041,6 +3041,10 @@ quota-window-minutes = { $minutes ->
     [one] 1 minute
    *[other] { $minutes } minutes
 }
+quota-no-reading = No reading yet
+quota-agent-shared = Shared plan reading for this tool on { $machine }.
+quota-used-up-percent = Used up · { $percent } %
+quota-details-close = Close
 quota-percent = { $percent } %
 quota-chip = Limit { $percent } %
 quota-chip-short = { $percent } %

@@ -46,6 +46,7 @@ import { requestShown, useAnswerGuard, type AnswerGuard } from '../components/us
 import { PHONE_AGENTS, PHONE_DETAILS, PHONE_MORE, PHONE_NEEDS, PHONE_OFFICE, PHONE_QUERY, agentHash, byMachine, dockOf, needsYou, type Dock, type NeedsItem, type PhoneDetailsTab } from './nav';
 import type { OfficeState } from '../office/Office';
 import type { PanelSources } from '../layout/panels';
+import { AgentQuotaButton } from '../components/Quota';
 import { Details } from '../components/Inspector';
 import { teamUnread } from '../components/UnreadChip';
 import { changedFolders } from '../net/paneTools';
@@ -608,6 +609,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {agent && <NoAskBadge agent={agent} />}
         {agent && <RunsInsideChip agent={agent} />}
         {agent && <AsksLessChip agent={agent} />}
+        {agent && <AgentQuotaButton agent={agent} className="phone-iconbtn" />}
         {agent && <CloseAgentMenu agent={agent} />}
         {next && <Button className="phone-next" onClick={() => onOpen(next)}>{t('phone-next', { count: elsewhere.length })}</Button>}
       </>}>

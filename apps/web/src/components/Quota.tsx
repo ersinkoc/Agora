@@ -1,18 +1,24 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { ago } from '../net/time';
-import { chipFor, quotaView, resetsText, resetAtText, startHint, toolName, windowLabel, type QuotaBar, type QuotaObs, CRITICAL_PERCENT } from '../net/quota';
+import { chipFor, machineKeyOf, quotaView, resetsText, resetShortText, resetAtText, startHint, toolName, windowLabel, type QuotaBar, type QuotaObs, CRITICAL_PERCENT } from '../net/quota';
 import { agentKindOf } from '../net/fleet';
 import { Icon } from './Icon';
-import { Tag } from './kit';
-import { groupsOf, useQuotaViewAccess, type GroupWord } from '../net/quotaView';
+import { AgentAvatar, Button, Tag } from './kit';
+import { QuotaRingDetails, QuotaRings, RING_WINDOWS } from './QuotaRings';
+import { planName, plansOf, type Plan } from '../net/quotaPlans';
+import type { MachineModel } from '../net/view';
+import { useQuotaViewAccess, type QuotaViewAccess, type GroupWord } from '../net/quotaView';
 
 // ADR-0091: the plan limits of subscription tools. One provider holds the observations and the ONE clock all of it reads (it ticks
 // at most every 30 s; no row has a timer), so the Usage panel, a card chip and the start hint always agree. Without a provider there
 // are no observations and nothing is drawn. No money anywhere.
 const TICK_MS = 30_000;
+const NO_MACHINES: readonly MachineModel[] = [];
+const NO_GROUP_WORDS: readonly GroupWord[] = [];
 interface QuotaValue { obs: readonly QuotaObs[]; machines: ReadonlyMap<string, string>; now: number }
 const Ctx = createContext<QuotaValue>({ obs: [], machines: new Map(), now: 0 });
 
@@ -57,81 +63,144 @@ export function StartLimitHint({ tool, machineId }: { tool: string; machineId: s
   </p>;
 }
 
-function Bar({ b, now, showMachine }: { b: QuotaBar; now: number; showMachine: boolean }) {
-  const where = showMachine ? `${visible(b.machine)}, ` : '';
+function Bar({ b, now, shortReset }: { b: QuotaBar; now: number; shortReset?: boolean }) {
+  const where = `${visible(b.machine)}, `;
   const label = windowLabel(b.window);
+  const reset = b.resetsAtMs > 0 ? resetAtText(b.resetsAtMs, now) : undefined;
   const observed = t('quota-observed', { when: ago(now - b.ageMs, now) });
   if (b.state === 'reset') {
     return <li className="grid gap-0.5 py-1.5" data-state="reset">
-      <div className="flex min-w-0 items-baseline gap-2"><span className="min-w-0 flex-1 truncate">{label}</span><span className="kit-tag flex-none">{t('quota-reset')}</span></div>
-      <p className="m-0 text-xs text-muted">{t('quota-reset-note', { when: resetAtText(b.resetsAtMs, now) })} · {observed}</p>
+      <div className="flex min-w-0 items-baseline gap-2"><span className="min-w-0 flex-1">{label}</span><span className="kit-tag flex-none">{t('quota-reset')}</span></div>
+      <p className="m-0 text-xs text-muted">{reset ? t('quota-reset-note', { when: reset }) : t('quota-reset-unknown')} · {observed}</p>
     </li>;
   }
   const percent = b.percent ?? 0;
   const stale = b.state === 'stale';
   const fill = stale ? 'bg-unknown' : b.level === 'normal' ? 'bg-accent' : 'bg-needs-you';
-  const text = `${where}${toolName(b.tool)}, ${label}: ${t('quota-percent', { percent })}${stale ? `, ${t('quota-stale')}` : ''}`;
+  const value = t(!stale && percent === 100 ? 'quota-used-up-percent' : 'quota-percent', { percent });
+  const text = stale ? `${value}, ${t('quota-stale')}` : value;
   return <li className="grid gap-1 py-1.5" data-state={b.state} data-level={b.level}>
     <div className="flex min-w-0 items-baseline gap-2">
-      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className="min-w-0 flex-1">{label}</span>
       {stale && <span className="kit-tag flex-none">{t('quota-stale')}</span>}
-      {!stale && b.level !== 'normal' && <span className={`flex-none rounded-xs border px-1.5 text-xs text-needs-you ${b.level === 'critical' ? 'border-needs-you bg-needs-you/15 font-semibold' : 'border-needs-you/60'}`}>{t('quota-chip', { percent })}</span>}
-      {(stale || b.level === 'normal') && <span className="flex-none text-xs text-muted">{t('quota-percent', { percent })}</span>}
+      {!stale && b.level !== 'normal' && <span className={`flex-none rounded-xs border px-1.5 text-xs whitespace-nowrap text-needs-you ${b.level === 'critical' ? 'border-needs-you bg-needs-you/15 font-semibold' : 'border-needs-you/60'}`}>{percent === 100 ? value : t('quota-chip', { percent })}</span>}
+      {(stale || b.level === 'normal') && <span className="flex-none text-xs whitespace-nowrap text-muted">{value}</span>}
     </div>
     <span role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={text} aria-label={`${where}${toolName(b.tool)}, ${label}`} className="relative block h-1.5 w-full overflow-hidden rounded-full border border-line bg-surface-2">
       <span className={`absolute inset-y-0 start-0 rounded-full ${fill}`} style={{ width: `${percent === 0 ? 0 : Math.max(percent, 2)}%` }} />
     </span>
-    <p className="m-0 text-xs text-muted">{b.resetsAtMs > now ? resetsText(b.resetsAtMs, now) : t('quota-reset-unknown')} · {stale ? t('quota-stale-note') : observed}</p>
+    <p className="m-0 text-xs text-muted">{b.resetsAtMs > now ? <span title={shortReset ? resetsText(b.resetsAtMs, now) : undefined}>{shortReset
+      ? t('quota-resets-at', { when: resetShortText(b.resetsAtMs, now) }) : resetsText(b.resetsAtMs, now)}</span> : t('quota-reset-unknown')} · {stale ? t('quota-stale-note') : observed}</p>
   </li>;
 }
 
-/** Group words given to the Usage panel instead of read from the hub (the gallery's fixed ones). */
+/** Groups supplied by fixed gallery or test data in place of a hub read. */
 export const QuotaGroupWordsContext = createContext<readonly GroupWord[] | undefined>(undefined);
 
-/** ADR-0156 slice 2 (t-2155): the owner's group words, read once while the Usage panel shows (the owner of the whole hub only); none
- *  otherwise, or when they cannot be read (the panel then shows no group, never a guessed one). */
-function useGroupWords(): readonly GroupWord[] {
+const WORDS_FOR_MS = 60_000;
+let wordsRead: { access: QuotaViewAccess; at: number; words: Promise<GroupWord[]> } | undefined;
+
+export function useQuotaGroupWords(): readonly GroupWord[] {
   const given = useContext(QuotaGroupWordsContext);
   const access = useQuotaViewAccess();
-  const [words, setWords] = useState<readonly GroupWord[]>([]);
+  const [kept, setKept] = useState<{ access: QuotaViewAccess; words: readonly GroupWord[] }>();
   useEffect(() => {
-    if (given || !access?.groups) { setWords([]); return undefined; }
+    if (given || !access?.groups) return;
     let live = true;
-    access.groups().then((w) => { if (live) setWords(w); }, () => { if (live) setWords([]); });
+    const at = Date.now();
+    if (!wordsRead || wordsRead.access !== access || at - wordsRead.at > WORDS_FOR_MS) {
+      wordsRead = { access, at, words: access.groups().catch(() => []) };
+    }
+    void wordsRead.words.then((words) => { if (live) setKept({ access, words }); });
     return () => { live = false; };
   }, [access, given]);
-  return given ?? words;
+  return given ?? (kept && kept.access === access ? kept.words : NO_GROUP_WORDS);
 }
 
-/** The "Plan limits" section of the Usage panel. `hideEmpty`: drawn only when a tool reported something (the panel's own empty state already
- * says that nothing has been reported yet). */
-export function QuotaSection({ fleet, hideEmpty }: { fleet: readonly AgentTileModel[]; hideEmpty?: boolean }) {
+export function QuotaPlanCard({ plan, now, current, showAgents, shortReset }: { plan: Plan; now: number; current?: boolean; showAgents?: boolean; shortReset?: boolean }) {
+  const name = visible(planName(plan));
+  const kind = toolName(plan.tool);
+  const offline = plan.machines.every((m) => m.online === false);
+  const latestSeen = Math.max(0, ...plan.machines.map((m) => m.lastSeenMs));
+  const otherWindows = plan.windows.filter((b) => !RING_WINDOWS.some((window) => window === b.window));
+  return <article className={`grid min-w-0 content-start gap-2 rounded-m border bg-surface-1 px-3 py-2 ${current ? 'border-accent' : 'border-line'}`} data-quota-plan aria-current={current || undefined}>
+    <header className="flex min-w-0 flex-wrap items-baseline gap-2">
+      <strong className="block truncate font-medium" title={kind}>{kind}</strong>
+      {plan.group && <Tag>{t('quota-group-label', { group: name })}</Tag>}
+    </header>
+    <ul className="m-0 flex list-none flex-wrap gap-x-2 gap-y-1 p-0 text-xs text-muted" aria-label={t('shell-place-machines')}>
+      {plan.machines.map((m) => <li className="min-w-0 wrap-anywhere" key={m.id}>{visible(m.name)}</li>)}
+    </ul>
+    {offline ? <p className="m-0 text-xs text-muted">{latestSeen > 0
+      ? t('shell-usage-not-seen', { when: ago(latestSeen, now) }) : t('shell-usage-not-seen-yet')}</p>
+      : <div className="flex min-w-0 items-start gap-3">
+        <QuotaRings windows={plan.windows} />
+        <ul className="m-0 grid min-w-0 flex-1 list-none divide-y divide-line p-0">
+          {RING_WINDOWS.map((window) => {
+            const bar = plan.windows.find((b) => b.window === window);
+            return bar ? <Bar key={window} b={bar} now={now} shortReset={shortReset} /> : (
+              <li key={window} className="flex flex-wrap items-baseline justify-between gap-x-2 py-1.5">
+                <span>{windowLabel(window)}</span><span className="text-xs text-muted">{t('quota-no-reading')}</span>
+              </li>
+            );
+          })}
+          {otherWindows.map((b) => <Bar key={b.key} b={b} now={now} shortReset={shortReset} />)}
+        </ul>
+      </div>}
+    {showAgents && <div className="flex flex-wrap items-center gap-1 text-xs text-muted">
+      {plan.agents.slice(0, 4).map((a) => <AgentAvatar key={a.id} accent={a.accent} kind={agentKindOf(a)} size="s" label={a.name} />)}
+      <span>{t('usage-agents', { count: plan.agents.length })}</span>
+    </div>}
+  </article>;
+}
+
+export function AgentQuotaDetails({ agent }: { agent: AgentTileModel }) {
   const { obs, machines, now } = useQuota();
-  const words = useGroupWords();
+  const node = machineKeyOf(agent);
+  const kind = agentKindOf(agent);
+  const windows = useMemo(() => quotaView(obs.filter((o) => o.machineId === node && o.tool === kind), [], machines, now)
+    .tools[0]?.machines[0]?.bars ?? [], [obs, node, kind, machines, now]);
+  const others = windows.filter((b) => !RING_WINDOWS.some((window) => window === b.window));
+  if (windows.length === 0) return <p className="m-0 text-xs text-muted">{t('quota-no-reading')}</p>;
+  return <div className="grid gap-3">
+    <p className="m-0 text-xs text-muted">{t('quota-agent-shared', { machine: visible(machines.get(node ?? '') ?? agent.machine) })}</p>
+    <QuotaRingDetails windows={windows} now={now} />
+    {others.length > 0 && <ul className="m-0 list-none divide-y divide-line border-t border-line p-0">
+      {others.map((b) => <Bar key={b.key} b={b} now={now} />)}
+    </ul>}
+  </div>;
+}
+
+export function AgentQuotaButton({ agent, className }: { agent: AgentTileModel; className: string }) {
+  if (agent.closed) return null;
+  const title = t('usage-limits-title');
+  return <Dialog.Root key={agent.id}>
+    <Dialog.Trigger className={className} type="button" aria-label={title} title={title}>
+      <Icon name="gauge" className="size-4" />
+    </Dialog.Trigger>
+    <Dialog.Portal>
+      <Dialog.Overlay className="kit-overlay" />
+      <Dialog.Content className="kit-dialog grid-cols-1 gap-3" aria-describedby={undefined}>
+        <Dialog.Title className="kit-dialog__title">{title}</Dialog.Title>
+        <AgentQuotaDetails agent={agent} />
+        <div className="flex justify-end"><Dialog.Close asChild><Button>{t('quota-details-close')}</Button></Dialog.Close></div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}
+
+/** Plan limits in the side panel and on the phone, from the same observation and grouping model as the Usage place. */
+export function QuotaSection({ fleet, machines: known = NO_MACHINES, hideEmpty }: { fleet: readonly AgentTileModel[]; machines?: readonly MachineModel[]; hideEmpty?: boolean }) {
+  const { obs, machines, now } = useQuota();
+  const words = useQuotaGroupWords();
   const view = useMemo(() => quotaView(obs, fleet, machines, now), [obs, fleet, machines, now]);
-  const empty = view.tools.length === 0 && view.unknown.length === 0;
+  const plans = useMemo(() => plansOf(view, words, fleet, known), [view, words, fleet, known]);
+  const empty = plans.length === 0 && view.unknown.length === 0;
   if (empty && hideEmpty) return null;
-  return <section className="grid gap-1" aria-label={t('usage-limits-title')}>
+  return <section className="grid gap-2" aria-label={t('usage-limits-title')}>
     <h3 className="panel-section-title">{t('usage-limits-title')}</h3>
     {empty && <p className="muted m-0 rounded-m border border-dashed border-line px-3 py-2">{t('usage-limits-empty')}</p>}
-    {view.tools.map((tool) => {
-      const several = tool.machines.length > 1 || machines.size > 1;
-      const name = toolName(tool.tool);
-      return <div key={tool.tool} className="rounded-m border border-line bg-surface-0 px-3 py-2">
-        <strong className="block truncate font-medium" title={name}>{name}</strong>
-        {tool.machines.map((m) => {
-          // ADR-0156 slice 2: the group the owner put this machine's plan in, for each of its accounts of this kind.
-          const groups = groupsOf(words, m.machineId, tool.tool);
-          return <div key={m.machineId} className="grid">
-          {(several || groups.length > 0) && <span className="mt-1 flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted">
-            {several && <span className="truncate" title={visible(m.machine)}>{visible(m.machine)}</span>}
-            {groups.map((g) => <Tag key={g}>{t('quota-group-label', { group: g })}</Tag>)}
-          </span>}
-          <ul className="m-0 grid list-none divide-y divide-line p-0">{m.bars.map((b) => <Bar key={b.key} b={b} now={now} showMachine={several} />)}</ul>
-        </div>;
-        })}
-      </div>;
-    })}
+    {plans.map((plan) => <QuotaPlanCard key={plan.key} plan={plan} now={now} />)}
     {view.unknown.length > 0 && <p className="m-0 text-xs text-muted" data-state="unknown">{t('quota-unknown-line', { kinds: view.unknown.map(toolName).join(', ') })}</p>}
   </section>;
 }

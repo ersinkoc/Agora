@@ -6,12 +6,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { t } from '../../../i18n';
 import { Icon } from '../../../components/Icon';
 import { AgentAvatar, EmptyState, ListRow, Pill, Tag } from '../../../components/kit';
-import { useQuota } from '../../../components/Quota';
+import { QuotaPlanCard, useQuota, useQuotaGroupWords } from '../../../components/Quota';
 import { shortCount } from '../../../components/sessionChoice';
 import { visible } from '../../../net/hidden';
 import { quotaView, resetShortText, resetsText, toolName, windowLabel, WARN_PERCENT, type QuotaBar } from '../../../net/quota';
-import { routeStateKey, routeTone, useQuotaViewAccess, type GroupWord, type ProjectQuotaView, type QuotaViewAccess } from '../../../net/quotaView';
-import { ago, duration } from '../../../net/time';
+import { routeStateKey, routeTone, useQuotaViewAccess, type ProjectQuotaView } from '../../../net/quotaView';
+import { duration } from '../../../net/time';
 import { agentKindOf } from '../../../net/fleet';
 import { usageView } from '../../../net/usageView';
 import type { Place, PlaceProps } from '../../place';
@@ -19,32 +19,9 @@ import { fullestContext, matches, planName, planOffline, plansOf, planWarns, pro
 import { PlanChips } from './PlanChips';
 import './usage.css';
 
-// The second and the main area both need the group words: one read serves both, and a visit a minute later reads them again.
-const WORDS_FOR_MS = 60_000;
-let wordsRead: { access: QuotaViewAccess; at: number; words: Promise<GroupWord[]> } | undefined;
-function readWords(access: QuotaViewAccess, groups: () => Promise<GroupWord[]>): Promise<GroupWord[]> {
-  const now = Date.now();
-  if (!wordsRead || wordsRead.access !== access || now - wordsRead.at > WORDS_FOR_MS) wordsRead = { access, at: now, words: groups().catch(() => []) };
-  return wordsRead.words;
-}
-
-/** The owner's group words, read once while Usage shows (only the owner of the whole hub has them); none otherwise. */
-function useGroupWords(): readonly GroupWord[] {
-  const access = useQuotaViewAccess();
-  const [words, setWords] = useState<readonly GroupWord[]>([]);
-  useEffect(() => {
-    const groups = access?.groups;
-    if (!access || !groups) { setWords([]); return undefined; }
-    let live = true;
-    void readWords(access, () => groups.call(access)).then((w) => { if (live) setWords(w); });
-    return () => { live = false; };
-  }, [access]);
-  return words;
-}
-
 function usePlans(state: Pick<PlaceProps['state'], 'fleet' | 'machines'>) {
   const { obs, machines: names, now } = useQuota();
-  const words = useGroupWords();
+  const words = useQuotaGroupWords();
   const plans = useMemo(() => plansOf(quotaView(obs, state.fleet, names, now), words, state.fleet, state.machines), [obs, names, now, words, state.fleet, state.machines]);
   return { plans, now };
 }
@@ -104,11 +81,6 @@ function useUsage({ state }: Pick<PlaceProps, 'state'>) {
 }
 
 /** "Not seen since 9:10", or "Not seen yet" for machines never heard from. */
-const notSeen = (p: Plan, now: number): string => {
-  const last = Math.max(0, ...p.machines.map((m) => m.lastSeenMs));
-  return last > 0 ? t('shell-usage-not-seen', { when: ago(last, now) }) : t('shell-usage-not-seen-yet');
-};
-
 export const planItem = (p: Plan) => `plan:${p.key}`;
 /** t-3845: a plan's name from its key alone (`group:<tool>:<group>`, `machine:<tool>:<machine id>`), as `planName` gives it, for the
  *  breadcrumb, which has no quota readings. */
@@ -158,38 +130,14 @@ function UsageSecond(props: PlaceProps) {
   </>;
 }
 
-function WindowCell({ b, now }: { b: QuotaBar | undefined; now: number }) {
-  if (!b) return <span className="shell-meta">—</span>;
-  if (b.state === 'reset' || b.percent === undefined) return <span className="shell-meta">{t('quota-reset')}</span>;
-  const label = `${windowLabel(b.window)}: ${t('quota-percent', { percent: b.percent })}`;
-  return <span className="shell-usage__cell">
-    <span className="shell-usage__cellrow"><Meter value={b.percent} label={label} /><Percent value={b.percent} warn={b.percent >= WARN_PERCENT} /></span>
-    {/* t-4422: the reset short (its day and time) beside the sidebar, the long form in its tooltip. */}
-    {b.state === 'stale' ? <span className="shell-meta">{t('quota-stale')}</span>
-      : b.resetsAtMs > now ? <span className="shell-meta" title={resetsText(b.resetsAtMs, now)}>{t('quota-resets-at', { when: resetShortText(b.resetsAtMs, now) })}</span>
-        : <span className="shell-meta">{t('quota-reset-unknown')}</span>}
-  </span>;
-}
-
 function AllPlans({ plans, projects, v, now, chosen }: ReturnType<typeof useUsage> & { chosen?: string }) {
-  const windows = [...new Set(plans.flatMap((p) => p.windows.map((b) => b.window)))];
   const most = Math.max(1, ...projects.map((p) => p.tokens));
   const fullest = fullestContext(v);
   return <div className="shell-scroll shell-usage">
     <header className="shell-usage__head"><h2 className="shell-main__title">{t('shell-usage-all')}</h2><span className="shell-meta">{t('shell-usage-reported')}</span></header>
     {plans.length === 0 ? <EmptyState icon="gauge" title={t('shell-usage-no-plans')} line={t('usage-limits-empty')} /> : (
-      <div className="shell-usage__card shell-usage__table-card">
-        <table className="shell-usage__table">
-          <thead><tr><th>{t('shell-usage-plan')}</th>{windows.map((w) => <th key={w}>{windowLabel(w)}</th>)}<th>{t('shell-usage-agents-on')}</th><th>{t('shell-usage-signed-in-on')}</th></tr></thead>
-          <tbody>{plans.map((p) => <tr key={p.key} aria-current={chosen === planItem(p) ? 'true' : undefined}>
-            <td><b>{visible(planName(p))}</b> <Tag>{toolName(p.tool)}</Tag></td>
-            {planOffline(p) ? <td colSpan={Math.max(1, windows.length)}><span className="shell-meta">{notSeen(p, now)}</span></td>
-              : windows.map((w) => <td key={w}><WindowCell b={p.windows.find((b) => b.window === w)} now={now} /></td>)}
-            <td>{p.agents.length === 0 ? <span className="shell-meta">{t('shell-usage-none')}</span>
-              : <span className="shell-usage__avatars">{p.agents.slice(0, 4).map((a) => <AgentAvatar key={a.id} accent={a.accent} kind={agentKindOf(a)} size="s" label={a.name} />)}<span className="shell-meta">{p.agents.length}</span></span>}</td>
-            <td className="shell-meta">{p.machines.map((m, i) => <span key={m.id}>{i > 0 && ', '}<span className="shell-usage__machine">{visible(m.name)}</span></span>)}</td>
-          </tr>)}</tbody>
-        </table>
+      <div className="shell-usage__plans">
+        {plans.map((p) => <QuotaPlanCard key={p.key} plan={p} now={now} current={chosen === planItem(p)} showAgents shortReset />)}
       </div>
     )}
     <div className="shell-usage__two">

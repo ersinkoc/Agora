@@ -24,6 +24,7 @@ const words: GroupWord[] = [
   { machine: 'n1', kind: 'claude-code', account: '', group: 'team-max' },
   { machine: 'n1', kind: 'codex', account: '', group: 'other' },
   { machine: 'n2', kind: 'claude-code', account: 'acct-2', group: '' },
+  { machine: 'n2', kind: 'claude-code', account: '', group: 'team-max' },
 ];
 const flush = () => act(async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); });
 
@@ -31,20 +32,25 @@ describe('the Usage panel\'s group labels (ADR-0156 slice 2, t-2155)', () => {
   it('names each group once per machine and kind, never a cleared one', () => {
     expect(groupsOf(words, 'n1', 'claude-code')).toEqual(['team-max']);
     expect(groupsOf(words, 'n1', 'codex')).toEqual(['other']);
-    expect(groupsOf(words, 'n2', 'claude-code')).toEqual([]);
+    expect(groupsOf(words.filter((w) => w.account), 'n2', 'claude-code')).toEqual([]);
   });
 
-  it('shows the owner\'s groups on the machine rows, and none without them', async () => {
+  it('shows owner-named groups across machines while group words are available', async () => {
     const groups = vi.fn(async () => words);
     act(() => setQuotaViewAccess({ view: vi.fn(), groups }));
     act(() => root.render(<QuotaProvider obs={[obs('n1'), obs('n2')]} machines={names}><QuotaSection fleet={[]} /></QuotaProvider>));
     await flush();
     expect(groups).toHaveBeenCalledTimes(1);
-    expect(host.textContent).toContain(t('quota-group-label', { group: 'team-max' }));
+    const cards = host.querySelectorAll('[data-quota-plan]');
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.textContent).toContain('Laptop');
+    expect(cards[0]?.textContent).toContain('Build server');
+    expect(cards[0]?.textContent).toContain(t('quota-group-label', { group: 'team-max' }));
     expect(host.textContent).not.toContain('acct-');
     expect(host.textContent).not.toContain(t('quota-group-label', { group: 'other' }));
     act(() => setQuotaViewAccess({ view: vi.fn() }));
     await flush();
     expect(host.textContent).not.toContain(t('quota-group-label', { group: 'team-max' }));
+    expect(host.querySelectorAll('[data-quota-plan]')).toHaveLength(2);
   });
 });

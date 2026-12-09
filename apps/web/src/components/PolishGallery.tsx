@@ -14,7 +14,7 @@ import { BoardEditContext } from './BoardTaskDetails';
 import { AgentMenuContext } from './agentMenu';
 import type { BoardEditApi } from '../net/boardEdit';
 import { PromptBox } from './PromptBox';
-import { QuotaGroupWordsContext, QuotaProvider } from './Quota';
+import { AgentQuotaButton, AgentQuotaDetails, QuotaGroupWordsContext, QuotaProvider, QuotaSection } from './Quota';
 import { UsagePanel } from './UsagePanel';
 import { BoardNoticesContext, type BoardNoticesApi } from './BoardNotices';
 import { BoardPickupContext, type BoardPickupApi } from './BoardPickup';
@@ -108,6 +108,14 @@ const quota: QuotaObs[] = [
   { machineId: 'laptop', tool: 'codex', window: 'five_hour', usedPercent: 82, resetsAtMs: AT + 95 * 60_000, observedAtMs: AT - 4 * 60_000 },
   { machineId: 'laptop', tool: 'codex', window: 'seven_day', usedPercent: 41, resetsAtMs: AT + 3 * 86_400_000, observedAtMs: AT - 4 * 60_000 },
 ];
+
+const quotaGallery: QuotaObs[] = [
+  ...quota,
+  { ...quota[0]!, machineId: 'build', usedPercent: 95, observedAtMs: AT - 2 * 60_000 },
+  { ...quota[0]!, machineId: 'studio', tool: 'claude-code', usedPercent: 100 },
+  { ...quota[1]!, machineId: 'studio', tool: 'claude-code', observedAtMs: AT - 8 * 86_400_000 },
+];
+const quotaGalleryNames = new Map(usageMachines.map((machine) => [machine.id, machine.name]));
 
 // ADR-0130: the owner's channel choice on a Review-enabled board card (paused: the project is on one machine), and accepted-task notices
 // among the messages in Team chat.
@@ -272,6 +280,24 @@ export function PolishGallery() {
         <QuotaGroupWordsContext.Provider value={[{ machine: 'laptop', kind: 'codex', account: '', group: 'team-max' }]}>
           <QuotaProvider obs={quota} machines={new Map([['laptop', 'laptop'], ['build', 'build']])} fixedNow={AT}><UsagePanel fleet={usageFleet} now={AT} machines={usageMachines} /></QuotaProvider>
         </QuotaGroupWordsContext.Provider>
+      </div>
+      <div data-polish-quota className="grid max-w-lg gap-4">
+        <QuotaProvider obs={quotaGallery} machines={quotaGalleryNames} fixedNow={AT}>
+          <QuotaGroupWordsContext.Provider value={[
+            { machine: 'laptop', kind: 'codex', account: '', group: 'team-max' },
+            { machine: 'build', kind: 'codex', account: '', group: 'team-max' },
+          ]}>
+            <QuotaSection fleet={usageFleet} machines={usageMachines} />
+          </QuotaGroupWordsContext.Provider>
+          <div className="grid gap-3 rounded-m border border-line bg-surface-1 p-3" data-polish-agent-quota>
+            <div className="flex items-center justify-between">
+              <strong>{usageFleet[1]?.name}</strong>
+              {usageFleet[1] && <AgentQuotaButton agent={usageFleet[1]} className="phone-iconbtn" />}
+            </div>
+            {usageFleet[1] && <AgentQuotaDetails agent={usageFleet[1]} />}
+            {usageFleet[0] && <AgentQuotaDetails agent={usageFleet[0]} />}
+          </div>
+        </QuotaProvider>
       </div>
       <div data-polish-asks className="grid max-w-2xl gap-3">
         <ApprovalCard approval={waitedAsk} onResolve={() => {}} />
