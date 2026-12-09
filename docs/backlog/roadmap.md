@@ -257,7 +257,9 @@ checkpoint and retention decision.
     plugin frame is not granted): [the round's record](../reviews/2026-12-09-evidence-audit-desktop-surface.md), t-4696, t-4727; signed node builds, the
     whole-fleet update and the window's agent install and rollback (keys, namespaces, downgrade and replay, the hub alone, crafted
     archives, the put-back, checksums), no finding: [the round's record](../reviews/2026-12-09-evidence-audit-signed-updates.md),
-    t-5147)
+    t-5147; the node's file access for windows, one fix (a diff of a multi-GiB changed file outlived the hub's wait; now stopped at
+    25 s and answered as cut) and the Windows names kept as a test for every OS:
+    [the round's record](../reviews/2026-12-09-evidence-audit-node-file-access.md), t-5149)
 
 ## M2. Finish what is half built (all ADRs Accepted)
 
