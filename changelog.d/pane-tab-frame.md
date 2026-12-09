@@ -1,1 +1,0 @@
-- A pane's tab keeps its close button and its marks inside its frame, however many marks it carries; in a narrow pane the tab in front gives way one mark at a time, its number before its name is cut, keeping its avatar and its close button. (t-5159)

@@ -1,1 +1,0 @@
-- Usage stacks Fullest context below Tokens by project when the sidebar leaves too little room for the bars.

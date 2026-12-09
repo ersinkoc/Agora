@@ -1,1 +1,0 @@
-- Members can read accepted-task notices in Team chat for shared projects they can access, in the web and terminal clients.

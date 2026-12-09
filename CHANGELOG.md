@@ -6,6 +6,83 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.64
+
+- Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.63 keeps working with it.
+- The hub's database stays at store version 27, as in 0.3.63, so a hub can go back to 0.3.63 without a restore.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with
+  `install.sh --desktop` / `install.ps1 -Desktop`.
+- Stopping an agent that runs through ACP or an adapter now also ends the commands it started, such as a build a tool was running,
+  instead of leaving them running in its folder after it shows as stopped (F2590, t-5270).
+- `agora web` and `agora desktop` send you to the address your Agora listens on: after `agora --listen 192.168.2.111:7443` they give
+  `https://192.168.2.111:7443/`, not a `localhost` address where nothing answers (t-5316).
+- A Claude Code agent that asks "Make auto mode your default permission mode?" on its first run now shows **Needs you**, not
+  idle, until you answer it (t-5323).
+- The Machines page has an **Add a machine** button at the top, so a new computer can be added once agents are running, not only from
+  Home's first screen; on both, the button folds the join steps again even while new machines may join (t-5295).
+- A pane a plugin opens beside its own, or an agent a plugin brings forward, gets a fair share of the row instead of half of the plugin's pane, so a prompt a plugin prepared can be read without scrolling a narrow box; in a row too crowded for that, it opens as a tab next to the plugin's pane. (t-5282)
+- A Claude Code agent whose person keeps manual mode (auto mode declined) takes its first message again: with the status line Agora
+  sets, Claude Code 2.1.340 shows only "manual mode on" under an empty box, and Agora waited for a hint that never came, so the
+  message was refused as "still starting". (t-5271)
+- The window no longer asks you to confirm an address like `yourmac.local:7443` while your Agora listens on this computer only:
+  no other machine could reach it there. It asks once Agora listens on your network (t-5296).
+- The terminal now asks you to reread the question if you answer a machine-connection prompt too quickly (t-5256).
+- On Windows, Claude Code agents now report working, waiting for you and idle at once through Claude Code's own hooks, as they
+  already do on Linux and macOS. This needs Git for Windows, which Claude Code uses to run them. Confined agents and machines without
+  Git Bash still go by what the screen shows. (ADR-0118, t-5183)
+- `agora terminal attach` no longer lets the agent's program set your terminal's clipboard, title or links: as in the terminal
+  client, only text and drawing reach your terminal (t-5244).
+- The address shown while the pointer is over a link in a terminal is the one a click opens, whole and as the browser reads it, so a
+  link can no longer pass for another site by a long host cut off at the side or by its own spelling (t-5244).
+- Claude Code now gets its API key on a private pipe instead of its environment, on macOS and Linux (ADR-0162, t-5251).
+- An agent kind can now take its sign-in on a private pipe instead of its environment, where its manifest says it reads one
+  (`[accounts] credential_fd_env`). No shipped agent uses it yet: each is checked on a real version first (ADR-0162, t-5251).
+- Agora's folder (`~/.agora`) and the agents' workspaces in it are made yours only, and closed at the next start when an older version
+  left them open: a workspace of a project you had closed to others was readable by every user of the machine. On Linux and macOS, a
+  workspaces folder that belongs to another user now refuses the agent's start (t-5219).
+- The agent keeper can now take an agent's sign-in on a private pipe (link version 4). No agent uses it yet: until a kind reads one,
+  sign-ins still reach agents in their environment (ADR-0162, t-5136).
+- Another machine can no longer flood an agent's inbox: each machine's messages to this one are held to 300 a minute in all, whatever sender each names (each sender keeps its own limit of 30), and once an inbox is full another machine's message replaces only that machine's own oldest one, never a message from someone else (t-5208).
+- A link in a conversation shows the address it opens while the pointer is over it or it has focus, and a link whose words name another site than it opens shows the address it really opens. (t-5210)
+- A terminal shown again after a reconnect or a resize keeps the lines the program wrote past the right edge as one line, so
+  making the window wider or narrower rewraps them as the machine does, instead of cutting them into separate rows (t-5171).
+- Window and terminal messages use consistent English and Turkish language for machines, workspaces, task boards and requests that need your OK.
+- The hub uses the private no-store cache policy when it rejects an invalid or oversized body on a private HTTP endpoint.
+- `agora update` stops a download once it passes the size the release's signed manifest names (never more than 200 MB), so a release
+  host cannot fill the temporary folder, and its temporary folder is private from the moment it is made, whatever the umask (t-5184).
+- The hub applies project grants to helper links, Team roster entries and local-board route advice in member and viewer windows.
+- A pane's tab keeps its close button and its marks inside its frame, however many marks it carries; in a narrow pane the tab in front gives way one mark at a time, its number before its name is cut, keeping its avatar and its close button. (t-5159)
+- Home's agent cards say what a working agent is doing ("Editing src/auth.rs"), as the Agents list, the Office and the phone already
+  did; before, a working agent's card had no line there (t-4699).
+- A shared skill whose `SKILL.md` header has a line led by a Unicode space other than a space or a tab is no longer given to agents:
+  YAML reads that line as one more key, not as the blank line or comment the machine took it for (t-5148).
+- The left list's groups no longer run together: each machine, project, kind or state group, and Needs you, Other agents and Closed, is one card with its name in a title band above its agents. (t-5122)
+- Settings explains that a removed browser needs a new key for hub approval and that the owner can still trust the old key by hand on a machine.
+- The terminal console no longer loses a row of a terminal's history when a resize asks the machine for a fresh screen: the screen
+  now comes on the open stream, behind everything the machine sent before it (ADR-0100 Amendment A, t-4606). A hub and machine of
+  this version are needed; with an older one the console watches the terminal again as before.
+- The changes of a worktree that holds a changed file of some gigabytes now open within the window's wait, shown as cut, instead of
+  failing after 30 seconds and leaving git running on the machine with each try (t-5149).
+- On Linux, `agora update` now ends with a line when the AppArmor profile that gives confined agents namespaces of their own names
+  another program, and the node logs the same once at its start. Each line gives the command that brings namespace mode back, so an
+  update never ends it without a word.
+- A pane's tabs keep their whole names: a tab that doesn't fit goes behind "+N" instead of the others shrinking to their colour word ("teal" beside "claude · teal"), the same in Chromium and WebKit (t-4664)
+- A task a project's leader gave to an agent on another machine is open again on the board when that give is dropped (another
+  leader chosen, or the agent could not be sent it); before, the board kept it held by that agent (t-4725).
+- Members can read accepted-task notices in Team chat for shared projects they can access, in the web and terminal clients.
+- Fixed `agora down --agents` so a symbolic link in the holder's process note path cannot select a holder from another home.
+- In the desktop app a page can no longer open a burst of tabs in your browser: a new window it asks for opens in your browser at most
+  once a second, as clicked links already do (t-4696).
+- In the 3D Office an offline machine's tag is no longer see-through, so its words stay readable over the model and its dashed edge
+  stays clear of the tag above it (t-4667).
+- On the phone a request's agent icon sits on the first line of its title, so a long title wraps as text alone (t-4667).
+- Team chat draws each agent with its kind's icon, as everywhere else, instead of a letter. A room's or a conversation's name takes a
+  second line before it is cut, and a room with no messages yet says so (t-4667).
+- Usage stacks Fullest context below Tokens by project when the sidebar leaves too little room for the bars.
+- A hub with many open windows keeps them all connected while the board changes fast: a window no longer waits for the hub's lock
+  on every board event, and the hub writes each window's events in a few writes instead of one per event. In a test with 50 windows
+  and 5,000 board events a second, none was dropped, where every window was before (t-4538).
+
 ## 0.3.63
 
 - Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.62 keeps working with it.

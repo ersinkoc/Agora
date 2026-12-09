@@ -1,1 +1,0 @@
-- A link in a conversation shows the address it opens while the pointer is over it or it has focus, and a link whose words name another site than it opens shows the address it really opens. (t-5210)

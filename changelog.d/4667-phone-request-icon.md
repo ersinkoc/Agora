@@ -1,1 +1,0 @@
-- On the phone a request's agent icon sits on the first line of its title, so a long title wraps as text alone (t-4667).

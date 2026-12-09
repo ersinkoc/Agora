@@ -1,1 +1,0 @@
-- Another machine can no longer flood an agent's inbox: each machine's messages to this one are held to 300 a minute in all, whatever sender each names (each sender keeps its own limit of 30), and once an inbox is full another machine's message replaces only that machine's own oldest one, never a message from someone else (t-5208).

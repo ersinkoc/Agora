@@ -1,1 +1,0 @@
-- The left list's groups no longer run together: each machine, project, kind or state group, and Needs you, Other agents and Closed, is one card with its name in a title band above its agents. (t-5122)
