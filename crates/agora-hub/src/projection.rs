@@ -121,10 +121,12 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::TASK_TRANSFER_TARGET_V1,
     agora_protocol::handshake::TASK_DISPATCH_REF_V1,
     agora_protocol::handshake::BOARD_HISTORY_V1,
+    // ADR-0100 Amendment A (t-4606): a window asks for a fresh screen (frame kind 5) only on a terminal whose machine takes it.
+    agora_protocol::handshake::TERMINAL_REPAINT_V1,
 ];
-// ADR-0132: a node's published list is kept to 16 words (protocol.md). It is full since S8b: the next published word needs the cap in
-// protocol.md raised, or a word dropped (agora-ac).
-const _: () = assert!(PUBLISHED_CAPABILITIES.len() <= 16);
+// ADR-0132: a node's published list is kept to 32 words (protocol.md). Raised from 16 with its 17th word (t-4606): nothing reads the
+// number, the list is a `repeated string`, and dropping a word would hide a feature an older window still offers by it.
+const _: () = assert!(PUBLISHED_CAPABILITIES.len() <= 32);
 
 /// t-606: the most pending sign-ins kept per node (as the node keeps them).
 pub const SIGN_INS_PER_NODE: usize = 16;

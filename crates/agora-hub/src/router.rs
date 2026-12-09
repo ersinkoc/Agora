@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agora_protocol::v1::{self, command_request};
@@ -28,6 +28,13 @@ pub enum ToNode {
     },
     /// End a relayed stream.
     Close { stream: u32 },
+    /// ADR-0100 Amendment A: the window watching on `stream` asked for a fresh screen (frame kind 5, an empty `TerminalRepaint`).
+    /// `queued` is the relay's own flag: set while this waits on the link, cleared once it is written, so a window that sends many
+    /// queues one.
+    Repaint {
+        stream: u32,
+        queued: Arc<AtomicBool>,
+    },
 }
 
 /// A frame of a hub-originated preview connection on its way to the node (ADR-0088 Amendment A): written on the node's link only
@@ -194,6 +201,8 @@ struct Relay {
     client_stream: u32,
     /// The terminal this relay shows; `None` for a chat.
     terminal: Option<String>,
+    /// ADR-0100 Amendment A: a repaint the window asked for waits on the node's link ([`ToNode::Repaint`]).
+    repaint_queued: Arc<AtomicBool>,
     to_client: Sink,
     closed: Arc<Mutex<Vec<u32>>>,
 }
@@ -307,6 +316,13 @@ impl ClientRelays {
     pub fn close(&self, client_stream: u32) {
         self.router
             .close_client_stream(&self.id, Some(client_stream));
+    }
+
+    /// ADR-0100 Amendment A: the client asked for a fresh screen on the terminal it watches on `client_stream`. Passed on only to a
+    /// node whose link agreed `terminal.repaint.v1`, and at most one at a time per relay; a chat's stream, a stream that watches
+    /// nothing, or an older node: nothing happens.
+    pub fn repaint(&self, client_stream: u32) {
+        self.router.repaint_client_stream(&self.id, client_stream);
     }
 }
 
@@ -479,6 +495,7 @@ impl Router {
                 client: client.id.clone(),
                 client_stream,
                 terminal: terminal.map(str::to_string),
+                repaint_queued: Arc::default(),
                 to_client: Sink::Window(Arc::clone(&client.queue)),
                 closed: Arc::clone(&client.closed),
             },
@@ -752,6 +769,28 @@ impl Router {
             .get(node)
         {
             let _ = l.tx.send(msg);
+        }
+    }
+
+    /// ADR-0100 Amendment A: see [`ClientRelays::repaint`].
+    fn repaint_client_stream(&self, client: &ClientId, client_stream: u32) {
+        let found = {
+            let relays = self.relays.lock().unwrap_or_else(|e| e.into_inner());
+            relays
+                .iter()
+                .find(|(_, r)| {
+                    &r.client == client && r.client_stream == client_stream && r.terminal.is_some()
+                })
+                .map(|((node, stream), r)| (node.clone(), *stream, Arc::clone(&r.repaint_queued)))
+        };
+        let Some((node, stream, queued)) = found else {
+            return;
+        };
+        if !self.has_capability(&node, agora_protocol::handshake::TERMINAL_REPAINT_V1) {
+            return;
+        }
+        if !queued.swap(true, Ordering::AcqRel) {
+            self.tell_node(&node, ToNode::Repaint { stream, queued });
         }
     }
 
@@ -1239,6 +1278,7 @@ impl Router {
                     client: ClientId(Arc::new(())),
                     client_stream: stream,
                     terminal: None,
+                    repaint_queued: Arc::default(),
                     to_client: Sink::Preview(to_hub),
                     closed: Arc::default(),
                 },
@@ -2023,6 +2063,41 @@ mod tests {
         assert!(r.is_connected("a"));
     }
 
+    /// ADR-0100 Amendment A: a window's repaint goes to the node behind the terminal it watches on that stream, only where the node's
+    /// link agreed `terminal.repaint.v1`, and one at a time per relay until the link writes it; a chat stream, a stream that watches
+    /// nothing, and an older node get nothing.
+    #[test]
+    fn a_repaint_reaches_only_a_node_that_agreed_and_one_at_a_time() {
+        let word = agora_protocol::handshake::TERMINAL_REPAINT_V1;
+        let r = Router::new();
+        let (_new, mut new_rx) = r.register_with_capabilities("new", vec![word.into()]);
+        let (_old, mut old_rx) = r.register("old");
+        let (client, _frames) = r.client();
+        let watched = r.open_relay("new", &client, 3, Some("t1"));
+        r.open_relay("new", &client, 5, None);
+        r.open_relay("old", &client, 7, Some("t2"));
+
+        client.repaint(3);
+        client.repaint(3);
+        let Ok(ToNode::Repaint { stream, queued }) = new_rx.try_recv() else {
+            panic!("a repaint for the watched terminal");
+        };
+        assert_eq!(stream, watched);
+        assert!(new_rx.try_recv().is_err(), "one at a time");
+        // Written on the link: the next one goes.
+        queued.store(false, Ordering::Release);
+        client.repaint(3);
+        assert!(
+            matches!(new_rx.try_recv(), Ok(ToNode::Repaint { stream, .. }) if stream == watched)
+        );
+
+        client.repaint(5);
+        client.repaint(9);
+        assert!(new_rx.try_recv().is_err(), "a chat or nothing watched");
+        client.repaint(7);
+        assert!(old_rx.try_recv().is_err(), "an older node");
+    }
+
     #[test]
     fn relays_of_a_replaced_connection_end_when_the_node_reconnects() {
         let r = Router::new();
@@ -2452,12 +2527,12 @@ mod tests {
         let _first_reply = r.send("n", req("n")).unwrap();
         let first = match node_rx.try_recv().unwrap() {
             ToNode::Command { request, .. } => request.request_id,
-            ToNode::Close { .. } => panic!("unexpected close"),
+            _ => panic!("not a command"),
         };
         let _control_reply = r.send("n", req("n")).unwrap();
         let control = match node_rx.try_recv().unwrap() {
             ToNode::Command { request, .. } => request.request_id,
-            ToNode::Close { .. } => panic!("unexpected close"),
+            _ => panic!("not a command"),
         };
         assert_ne!(first, control);
         println!("CONTROL OK");
@@ -2466,7 +2541,7 @@ mod tests {
         let _baseline_reply = r.send("n", req("n")).unwrap();
         let baseline = match node_rx.try_recv().unwrap() {
             ToNode::Command { request, .. } => request.request_id,
-            ToNode::Close { .. } => panic!("unexpected close"),
+            _ => panic!("not a command"),
         };
         r.next.store(u64::MAX, Ordering::Relaxed);
         let _at_max_reply = r.send("n", req("n")).unwrap();
@@ -2474,7 +2549,7 @@ mod tests {
         let _wrapped_reply = r.send("n", req("n")).unwrap();
         let actual = match node_rx.try_recv().unwrap() {
             ToNode::Command { request, .. } => request.request_id,
-            ToNode::Close { .. } => panic!("unexpected close"),
+            _ => panic!("not a command"),
         };
         println!("EXPECTED: a request id different from {baseline}");
         println!("ACTUAL: {actual}");
@@ -2494,7 +2569,7 @@ mod tests {
             let _reply = r.send("n", req("n")).unwrap();
             match node_rx.try_recv().unwrap() {
                 ToNode::Command { request, .. } => request.request_id,
-                ToNode::Close { .. } => panic!("unexpected close"),
+                _ => panic!("not a command"),
             }
         };
 

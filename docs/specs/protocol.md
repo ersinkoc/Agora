@@ -272,7 +272,7 @@ hub or node offers yet.
 
 Published capabilities (ADR-0132): right after a link's `NodeLink { up }` the hub records `NodeCapabilitiesChanged { node_id, generation,
 capabilities }` (event arm 97, producer `hub` only; a node that sends one is refused, field `node_capabilities_changed`): the
-capabilities that link negotiated, of the hub's published list (`task.dispatch` for now), sorted, at most 16. A reader keeps it only
+capabilities that link negotiated, of the hub's published list (`task.dispatch` for now), sorted, at most 32. A reader keeps it only
 while that generation is the node's current link and the node is online; a newer `NodeLink { up }` or the current link's end makes it
 unknown again, and a word about an older generation changes nothing. `NodeSnapshot.capabilities` (19) carries the current link's list:
 present and empty means the link negotiated none of the published ones; absent means not known (offline, an older hub, or the word

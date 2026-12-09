@@ -56,6 +56,11 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
     welcome
         .capabilities
         .push(agora_protocol::handshake::AGENT_ACTIVITY_V1.to_owned());
+    // ADR-0100 Amendment A (t-4606): a window may ask for a fresh screen on a terminal it watches (frame kind 5), where the terminal's
+    // node publishes the word too (`NodeSnapshot.capabilities`); the hub passes it on to such a node only.
+    welcome
+        .capabilities
+        .push(agora_protocol::handshake::TERMINAL_REPAINT_V1.to_owned());
     // t-3741: the owner and members write in Team chat (`dispatch::route` and `hub::team_chat` decide where); a viewer cannot, so their
     // window shows no composer.
     if access.role != Role::Viewer {
@@ -1512,6 +1517,8 @@ where
     // waits in its fair queue. An older window (no `relay_credits`) is not paced.
     let paced = sub.relay_credits;
     let mut room: i64 = RELAY_BUDGET;
+    // ADR-0100 Amendment A: how often this window may have a repaint passed on, per stream ([`RepaintGate`]).
+    let mut repaints = RepaintGate::default();
     // ADR-0065: only the owner is told who is asking to join (the card carries the number); memory only, never the event log.
     let mut pair_feed = None;
     if owner && hub.pairing().enabled() {
@@ -1748,7 +1755,19 @@ where
                     )
                     .await?;
                 }
-                (stream, STREAM_CLOSE) if stream >= FIRST_DYNAMIC_STREAM => relays.close(stream),
+                (stream, STREAM_CLOSE) if stream >= FIRST_DYNAMIC_STREAM => {
+                    repaints.forget(stream);
+                    relays.close(stream);
+                }
+                // ADR-0100 Amendment A: a fresh screen on the terminal this window watches on that stream, behind what it holds. A
+                // window asking more often than `REPAINT_GAP` on a stream is not passed on: no scan of the router's relays for it.
+                (stream, kinds::TERMINAL_REPAINT) if stream >= FIRST_DYNAMIC_STREAM => {
+                    if v1::TerminalRepaint::decode(f.payload.as_slice()).is_ok()
+                        && repaints.allow(stream, std::time::Instant::now())
+                    {
+                        relays.repaint(stream);
+                    }
+                }
                 // ADR-0139: the window read that many more relayed bytes; never more room than the budget.
                 (STREAM_CONTROL, kinds::RELAY_CREDIT) if paced => {
                     if let Ok(c) = v1::RelayCredit::decode(f.payload.as_slice()) {
@@ -1774,6 +1793,41 @@ where
 
 /// ADR-0139: relayed payload bytes a window that pays with credits may have in flight, not yet read.
 pub(super) const RELAY_BUDGET: i64 = 256 * 1024;
+
+/// ADR-0100 Amendment A: a window asks for a fresh screen after a resize; asked again on the same stream sooner than this, the request
+/// is dropped where it arrives, before the router looks through its relays for it (t-4606 step 3 review: kind 5 is the window's to
+/// send as often as it likes, and the router's relays lock is the terminal fanout's too).
+pub(super) const REPAINT_GAP: Duration = Duration::from_millis(100);
+
+/// Streams one window's [`RepaintGate`] remembers within [`REPAINT_GAP`]; a request on a further stream in that time is dropped.
+const REPAINT_STREAMS: usize = 64;
+
+/// When each of one window's streams last had a repaint passed on.
+#[derive(Default)]
+pub(super) struct RepaintGate(std::collections::HashMap<u32, std::time::Instant>);
+
+impl RepaintGate {
+    /// Whether a repaint on `stream` at `now` goes on to the router; if so, it is remembered.
+    pub(super) fn allow(&mut self, stream: u32, now: std::time::Instant) -> bool {
+        let recent = |at: &std::time::Instant| now.saturating_duration_since(*at) < REPAINT_GAP;
+        if self.0.get(&stream).is_some_and(recent) {
+            return false;
+        }
+        if self.0.len() >= REPAINT_STREAMS {
+            self.0.retain(|_, at| recent(at));
+            if self.0.len() >= REPAINT_STREAMS {
+                return false;
+            }
+        }
+        self.0.insert(stream, now);
+        true
+    }
+
+    /// The window ended `stream`.
+    pub(super) fn forget(&mut self, stream: u32) {
+        self.0.remove(&stream);
+    }
+}
 
 /// Longest a client waits for a node's answer to a routed command.
 pub(super) const COMMAND_DEADLINE: Duration = Duration::from_secs(30);
@@ -2917,5 +2971,60 @@ mod board_recover_capability_tests {
         assert!(offered(Role::Owner, Some(Default::default())));
         assert!(offered(Role::Member, Some(Default::default())));
         assert!(!offered(Role::Viewer, Some(Default::default())));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod repaint_gate_tests {
+    use super::{RepaintGate, REPAINT_GAP, REPAINT_STREAMS};
+    use crate::router::{Router, ToNode};
+    use std::time::{Duration, Instant};
+
+    /// t-4606 step 3 review: a window sending kind 5 in a loop costs the router one scan and the node one request per stream per
+    /// `REPAINT_GAP`, however many frames it sends.
+    #[test]
+    fn a_thousand_repaints_on_one_stream_are_one_scan_and_one_request() {
+        let r = Router::new();
+        let word = agora_protocol::handshake::TERMINAL_REPAINT_V1;
+        let (_reg, mut node_rx) = r.register_with_capabilities("n", vec![word.into()]);
+        let (client, _frames) = r.client();
+        r.open_relay("n", &client, 3, Some("t1"));
+        let mut gate = RepaintGate::default();
+        let now = Instant::now();
+        let mut passed = 0;
+        for _ in 0..1000 {
+            if gate.allow(3, now) {
+                passed += 1;
+                client.repaint(3);
+            }
+        }
+        assert_eq!(passed, 1, "one scan of the relays");
+        let mut sent = 0;
+        while let Ok(m) = node_rx.try_recv() {
+            assert!(matches!(m, ToNode::Repaint { .. }));
+            sent += 1;
+        }
+        assert_eq!(sent, 1, "one request to the node");
+        // After the gap the window may ask again.
+        assert!(gate.allow(3, now + REPAINT_GAP));
+    }
+
+    /// The gate's memory stays small: a window asking on many streams at once has the ones past `REPAINT_STREAMS` dropped until the
+    /// gap has passed, and a closed stream is forgotten.
+    #[test]
+    fn the_gate_remembers_a_bounded_number_of_streams() {
+        let mut gate = RepaintGate::default();
+        let now = Instant::now();
+        let streams = u32::try_from(REPAINT_STREAMS).unwrap();
+        for s in 0..streams {
+            assert!(gate.allow(100 + s, now));
+        }
+        assert!(!gate.allow(5000, now), "too many at once");
+        gate.forget(100);
+        assert!(gate.allow(5000, now), "a closed stream made room");
+        let later = now + REPAINT_GAP + Duration::from_millis(1);
+        assert!(gate.allow(6000, later), "the old ones expired");
+        assert!(gate.0.len() <= 2, "{}", gate.0.len());
     }
 }

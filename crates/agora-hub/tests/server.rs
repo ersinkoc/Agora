@@ -2405,6 +2405,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
         agora_protocol::handshake::QUOTA_VIEW_V1,
         // ADR-0161 (the hub step): every window is sent the agents' activity lines it may see.
         agora_protocol::handshake::AGENT_ACTIVITY_V1,
+        // ADR-0100 Amendment A (t-4606): every window may ask for a fresh screen on a terminal it watches.
+        agora_protocol::handshake::TERMINAL_REPAINT_V1,
     ];
     // t-3741: the owner and members write in Team chat; a viewer does not.
     if w.person_role() != v1::PersonRole::Viewer {

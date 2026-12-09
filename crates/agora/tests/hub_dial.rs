@@ -106,6 +106,8 @@ fn hub_state(store: SqliteStore, ca: Ca) -> Arc<ServerState> {
             generations: vec![1],
             capabilities: vec![
                 "terminal.raw".into(),
+                // ADR-0100 Amendment A (t-4606): a window's repaint, passed on to a node that agreed, as the real hub offers.
+                agora_protocol::handshake::TERMINAL_REPAINT_V1.into(),
                 "workspace.directory".into(),
                 "directory.list".into(),
                 agora_protocol::handshake::TASK_HANDOFF_V1.into(),
@@ -1738,6 +1740,29 @@ fn a_clients_terminal_is_relayed_through_the_hub_with_input_and_close() {
             answered, sent,
             "answers in the order the keystrokes were sent"
         );
+        // ADR-0100 Amendment A (t-4606): the window offers the word, the node publishes it, and a repaint asked for on the stream
+        // comes back through the hub as the screen (with what was typed) and its size, behind the output already sent.
+        client
+            .send(&f(
+                5,
+                kinds::TERMINAL_REPAINT,
+                v1::TerminalRepaint::default().encode_to_vec(),
+            ))
+            .await
+            .unwrap();
+        let screen = loop {
+            let fr = next_frame(&mut client).await;
+            if fr.stream_id == 5 && fr.kind == 1 {
+                break fr;
+            }
+        };
+        assert!(
+            String::from_utf8_lossy(&screen.payload)
+                .contains("ordered-0123456789abcdefghijklmnopqrstuv"),
+            "the screen shows what was typed"
+        );
+        let size = next_frame(&mut client).await;
+        assert_eq!((size.stream_id, size.kind), (5, 2));
         // Closing the stream tells the node to stop writing on it.
         client.send(&f(5, STREAM_CLOSE, Vec::new())).await.unwrap();
     });

@@ -674,6 +674,12 @@ where
                     crate::router::ToNode::Close { stream } => {
                         put(conn, &frame(stream, STREAM_CLOSE, Vec::new()), silence).await?;
                     }
+                    // ADR-0100 Amendment A: only a link that agreed `terminal.repaint.v1` is sent one (`Router::repaint_client_stream`).
+                    crate::router::ToNode::Repaint { stream, queued } => {
+                        queued.store(false, std::sync::atomic::Ordering::Release);
+                        let ask = v1::TerminalRepaint::default().encode_to_vec();
+                        put(conn, &frame(stream, kinds::TERMINAL_REPAINT, ask), silence).await?;
+                    }
                 }
                 continue;
             }

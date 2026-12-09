@@ -117,7 +117,7 @@ pub const TEAM_LEADER_GIVE_V1: &str = "team.leader_give.v1";
 
 /// ADR-0100 Amendment A (t-4606): a terminal stream takes `TerminalRepaint` (frame kind [`crate::frame::kinds::TERMINAL_REPAINT`]) from
 /// the client, and the node answers with a screen queued behind what the stream holds. A node offers it on its hub link, the hub to a
-/// window. A node offers it since its node step (t-4606 step 2); the hub agrees on it and offers it with its hub step.
+/// window, and publishes it in `NodeSnapshot.capabilities` (t-4606 steps 2 and 3).
 pub const TERMINAL_REPAINT_V1: &str = "terminal.repaint.v1";
 
 /// ADR-0156 slice 3 (t-3205): a task handed on at its holder's checkpoint (`TaskTransfer`, `TaskCheckpointProbe`, a node board's

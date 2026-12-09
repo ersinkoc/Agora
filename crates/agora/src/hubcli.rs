@@ -22,11 +22,11 @@ use crate::{home, Opts, Say};
 pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 
 /// What a node offers that this hub does not agree on yet, so it refuses every command that needs it. Each one names the step that
-/// takes it out of here and adds it to `HUB_CAPABILITIES`: ADR-0100 Amendment A's `terminal.repaint.v1` with its hub step (t-4606
-/// step 3; until then no window sends the frame). Earlier: t-3741's `team_chat.post.v1` left with its hub step, ADR-0041
-/// Amendment C's `node.typing.v1` with its hub step (t-3922 step 3), ADR-0161's `agent.activity.v1` with its hub step.
+/// takes it out of here and adds it to `HUB_CAPABILITIES`. None now: ADR-0100 Amendment A's `terminal.repaint.v1` left with its hub
+/// step (t-4606 step 3), t-3741's `team_chat.post.v1` with its hub step, ADR-0041 Amendment C's `node.typing.v1` with its hub step
+/// (t-3922 step 3), ADR-0161's `agent.activity.v1` with its hub step.
 #[cfg(test)]
-const NOT_YET_ON_THE_HUB: &[&str] = &[agora_protocol::handshake::TERMINAL_REPAINT_V1];
+const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet. None now. Earlier ones left: ADR-0100 Amendment A's
 /// `terminal.repaint.v1` with its node step (t-4606), ADR-0147 Amendment B's `mesh.unread_keys.v1` with its hub step (t-3966),
@@ -59,6 +59,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     // carries the hub's head. Only standbys offer it, so `the_hub_agrees_on_the_replica_head` checks it.
     agora_protocol::handshake::HUB_REPLICA_HEAD_V1,
     "terminal.raw",
+    // ADR-0100 Amendment A (t-4606): a window's request for a fresh screen (frame kind 5) is passed on to a node that agreed.
+    agora_protocol::handshake::TERMINAL_REPAINT_V1,
     "workspace.directory",
     "directory.list",
     // ADR-0064 decision 3: the window lists and cleans the worktrees the node made (`WorkspacesList`, `WorkspacesClean`).
