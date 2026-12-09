@@ -369,7 +369,9 @@ pub fn skill_header_ok(skill: &v1::SkillDef) -> bool {
         if line == "---" {
             return keyed;
         }
-        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+        // Blank only as YAML reads it, by spaces and tabs (t-5148 F2500): a line led by another space is a key there.
+        let bare = line.trim_matches([' ', '\t']);
+        if bare.is_empty() || bare.starts_with('#') {
             continue;
         }
         if line.starts_with(' ') || line.starts_with('\t') {
@@ -3764,6 +3766,7 @@ mod tests {
         for ok in [
             "---\nname: r\ndescription: x\n---\nbody",
             "---\r\nname: r\r\ndescription: >\r\n  folded\r\n# note\r\n\r\n---\r\n",
+            "---\nname: r\n  # indented note\u{a0}too\ndescription: x\n---\n",
         ] {
             assert!(skill_header_ok(&skill(ok)), "{ok:?}");
         }
@@ -3779,6 +3782,10 @@ mod tests {
             "---\n allowed-tools: Bash\n name: x\n description: y\n---\n",
             "---\n# note\n  allowed-tools: Bash\nname: x\n---\n",
             "---\n---\n",
+            // t-5148 F2500: YAML takes only a space or a tab as blank, so a line led by another space is a key, not a comment.
+            "---\nname: r\ndescription: x\n\u{a0}#x: y\n---\n",
+            "---\nname: r\ndescription: x\n\u{2003}#allowed-tools: Bash\n---\n",
+            "---\nname: r\n\u{3000}\ndescription: x\n---\n",
         ] {
             assert!(!skill_header_ok(&skill(bad)), "{bad:?}");
         }
