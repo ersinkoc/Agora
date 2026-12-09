@@ -5,7 +5,7 @@ Date: 2026-12-09
 Proposed 2026-12-09 by mac/agent-67 for card t-4649 (agent-204: "write it as an ADR with status Proposed … The maintainer decides"),
 after the macOS confinement audit's finding F1802
 ([the round's record](../reviews/2026-12-09-evidence-audit-macos-confinement.md)). It changes how a login reaches a confined agent,
-so it waited for the maintainer's decision: option (b), accepted 2026-12-09. It is built after t-4668 has measured Linux and
+so it waited for the maintainer's decision: option (b), accepted 2026-12-09. It is built after t-4668 and t-4728 have measured Linux and
 Windows, so the start change is designed once for every system.
 
 ## Context
@@ -23,8 +23,9 @@ Windows, so the start change is designed once for every system.
   - No Seatbelt rule governs that sysctl: `(deny sysctl-read)`, `(deny process-info*)` and `(deny process*)` all leave it open.
   - Hardened runtime does not hide a process.
   - So on macOS the per-kind scrub of ADR-0084 holds only against an agent that does not look.
-- **Linux and Windows** are measured in t-4668. Landlock's ptrace scoping is expected to refuse `/proc/<pid>/environ` across domains;
-  if it does, this is a macOS gap.
+- **Linux** (measured 2026-12-09, t-4668, [its record](../reviews/2026-12-09-evidence-audit-linux-proc-environ.md)): a confined agent
+  gets `EACCES` on another confined agent's, an unconfined agent's and the node's `/proc/<pid>/environ` (and `maps`); the arguments
+  stay readable, and no login goes in them. **Windows** is measured in t-4728. So far this is a macOS gap.
 - **What the kinds read** (ADR-0084's survey; a variable not checked on a real version is not declared, per ADR-0059):
   - Claude Code has descriptor variants (`CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR`).
   - Codex reads a key from stdin only at `codex login`.
@@ -65,8 +66,8 @@ Windows, so the start change is designed once for every system.
 
 ## Recommendation
 
-- **(b)** for the kinds that read a descriptor, with **(a)** for the rest. Build it only after t-4668 has measured Linux and Windows,
-  so the spawn change is designed once for every system.
+- **(b)** for the kinds that read a descriptor, with **(a)** for the rest. Build it only after t-4668 (Linux, done) and t-4728
+  (Windows) have measured them, so the spawn change is designed once for every system.
 - On macOS, `agora doctor` should also prefer the node's secret store over its own service environment as the login's source. A
   login in the node's environment is readable from the node's process, and (b) does not change that.
 - This needs no protocol change. The manifest field is data (AGENTS.md: agents are data).
