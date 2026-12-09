@@ -11,15 +11,14 @@ use std::time::{Duration, Instant};
 
 use agora_adapters::Manifest;
 use agora_core::NodeId;
-use agora_node::sandbox::{Level, SandboxPolicy};
+use agora_node::sandbox::{agent_temp, Level, SandboxPolicy};
 use agora_node::supervisor::{
     NodeLimits, RestartPolicy, StartRequest, Supervisor, SupervisorConfig, SupervisorError,
 };
 use agora_node::terminal::TerminalOptions;
 use agora_protocol::ErrorCode;
 
-/// Removes a test's folder, and first the private temp folders of the confined agents it started there (before, every run left
-/// `agora-agent-*` folders in the temp folder).
+/// Removes a test's folder, and first the private temp folders of the confined agents it started there.
 fn remove_all(dir: impl AsRef<std::path::Path>) {
     agent_temps::remove_below(dir.as_ref());
     let _ = std::fs::remove_dir_all(dir);
@@ -216,7 +215,10 @@ fn a_confined_agent_has_a_writable_temp_folder_of_its_own_where_the_system_one_i
         inside.exists(),
         "the agent could not use its temp folder {tmpdir}: {err}"
     );
-    assert!(tmpdir.trim().contains("agora-agent-"), "{tmpdir}");
+    assert_eq!(
+        Path::new(tmpdir.trim()),
+        agent_temp(&dir.join("worktrees/a"))
+    );
     drop(sup);
     remove_all(dir);
 }
@@ -560,7 +562,7 @@ fn a_confined_agent_cannot_reach_another_agents_temp_folder() {
     );
     let b_temp = std::fs::read_to_string(b_wt.join("tmpdir")).unwrap();
     let b_temp = b_temp.trim();
-    assert!(b_temp.contains("agora-agent-"), "{b_temp}");
+    assert_eq!(Path::new(b_temp), agent_temp(&b_wt));
     std::fs::write(Path::new(b_temp).join("b-file"), "b").unwrap();
     std::fs::write(a_wt.join("target"), b_temp).unwrap();
     assert!(

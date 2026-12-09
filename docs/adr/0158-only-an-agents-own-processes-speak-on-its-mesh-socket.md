@@ -115,7 +115,12 @@ as any agent of the same user.
   start the same way from a plain `wstack` run without Agora, and hold nothing of Agora's (no mesh socket, no node pipe: their
   standard streams are `/dev/null`). Under confinement (`sandbox = worktree`) such a helper keeps the profile it was started under:
   `sandbox_check` answers sandboxed for the bridge, `wstack` and its kanban helper, which leads its own process group (the profile
-  survives `setsid`). antigravity-acp is not measured: `agy acp`
+  survives `setsid`). A short temp root let confined WrongStack reach its helper and finish the turn with `HOME` both inside and
+  outside the temp root. A longer root reproduced the warning and no model call because the resulting Unix socket pathname was
+  too long. The failed turn returned to `idle`. The compact folder name in ADR-0083 put the helper's socket at 96 bytes and the
+  turn completed under the Mac's default temp root ([the controlled run](../reviews/2026-12-09-wrongstack-kanban-socket-macos.md),
+  t-5285).
+  antigravity-acp is not measured: `agy acp`
   answers `session/new` with "Authentication required" without a login, and no machine has a test sign-in. Until it is measured
   (a follow-up), a refusal would stop its bridge if agy started its MCP server outside its own tree; the ACP client-provided servers
   are spawned by the agent, so none is expected (agent-191 decided to ship with this one open risk).

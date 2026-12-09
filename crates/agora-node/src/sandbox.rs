@@ -1,7 +1,10 @@
 //! What an agent's process may touch (ADR-0047): the owner's `sandbox` setting turned into the paths handed to
 //! `agora_platform::Sandbox`. Pure and testable; enforcement lives in `agora-platform`.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 
 /// How strictly agents are confined. The default is off; a value that is not understood is the strictest one that exists, because a
 /// typo must never widen what agents may touch (the rule `read_policy` follows).
@@ -618,12 +621,9 @@ impl SandboxPolicy {
         let temp = canonical(&std::env::temp_dir());
         let in_temp = temp.starts_with(&real)
             || real.strip_prefix(&temp).is_ok_and(|rest| {
-                rest.components().next().is_some_and(|c| {
-                    c.as_os_str()
-                        .to_string_lossy()
-                        .to_ascii_lowercase()
-                        .starts_with("agora-agent-")
-                })
+                rest.components()
+                    .next()
+                    .is_some_and(|c| is_agent_temp_name(c.as_os_str()))
             });
         if holds_profile_data || in_temp {
             return None;
@@ -638,11 +638,35 @@ impl SandboxPolicy {
     }
 }
 
-/// The private temp folder of the agent that works in `worktree`; the node points `TMPDIR`, `TEMP` and `TMP` at it where
-/// [`agora_platform::PRIVATE_TEMP`] says the system's temp folder is out of the agent's reach. The place is part of the name: two
-/// worktrees called `web` of different projects must not share one. Only the first 48 characters of the name are used (at most 192
-/// bytes; the place keeps it unique), so the folder's name stays within the 255-byte limit whatever the worktree is called.
+const AGENT_TEMP_PREFIX: char = 'a';
+const AGENT_TEMP_DIGEST_LEN: usize = 7;
+
+fn is_agent_temp_name(name: &OsStr) -> bool {
+    let name = name.to_string_lossy().to_ascii_lowercase();
+    name.starts_with("agora-agent-")
+        || name.strip_prefix(AGENT_TEMP_PREFIX).is_some_and(|digest| {
+            digest.len() == AGENT_TEMP_DIGEST_LEN
+                && digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        })
+}
+
+/// A stable private temp folder for the worktree's full path. The short name leaves room for a helper's Unix socket underneath it.
+/// The node points `TMPDIR`, `TEMP` and `TMP` at it where [`agora_platform::PRIVATE_TEMP`] is set.
 pub fn agent_temp(worktree: &Path) -> PathBuf {
+    let digest = ring::digest::digest(
+        &ring::digest::SHA256,
+        worktree.as_os_str().as_encoded_bytes(),
+    );
+    // Six digest bytes encode to eight ASCII characters. Keep the first seven, or 42 bits.
+    let encoded = URL_SAFE_NO_PAD.encode(&digest.as_ref()[..6]);
+    let name = format!("{AGENT_TEMP_PREFIX}{}", &encoded[..AGENT_TEMP_DIGEST_LEN]);
+    std::env::temp_dir().join(name)
+}
+
+/// The name a process kept through an upgrade may still be using.
+fn legacy_agent_temp(worktree: &Path) -> PathBuf {
     let name: String = worktree.file_name().map_or_else(
         || "agent".into(),
         |n| n.to_string_lossy().chars().take(48).collect(),
@@ -665,16 +689,19 @@ fn make_agent_temp(temp: &Path) -> bool {
     }
 }
 
-/// Removes the private temp folder of the agent that worked in `worktree` ([`agent_temp`]), when its worktree is removed: nothing
-/// there outlives it (follow-ups, t-598). Where there is none ([`agora_platform::PRIVATE_TEMP`] off), nothing is done. A link at its
-/// place is removed, never followed (`std::fs::remove_dir_all` does not follow links).
+/// Removes both temp names only after the worktree is removed. An agent kept across an upgrade may still use the old name.
 pub(crate) fn remove_agent_temp(worktree: &Path) {
     if !agora_platform::PRIVATE_TEMP {
         return;
     }
-    let temp = agent_temp(worktree);
-    if std::fs::symlink_metadata(&temp).is_ok() {
-        let _ = std::fs::remove_dir_all(&temp);
+    remove_agent_temp_dir(&agent_temp(worktree));
+    remove_agent_temp_dir(&legacy_agent_temp(worktree));
+}
+
+/// A link at the temp name is removed, never followed (`std::fs::remove_dir_all` does not follow links).
+fn remove_agent_temp_dir(temp: &Path) {
+    if std::fs::symlink_metadata(temp).is_ok() {
+        let _ = std::fs::remove_dir_all(temp);
     }
 }
 
@@ -682,22 +709,21 @@ pub(crate) fn remove_agent_temp(worktree: &Path) {
 /// (making one makes the folder). A start the node refuses or that fails after that takes back only a folder its own profile made
 /// ([`Self::take_back`]): the folder of an agent that ran there before (a restart, a resume, another agent in the same worktree) stays.
 pub(crate) struct TempBefore {
-    worktree: PathBuf,
+    temp: PathBuf,
     existed: bool,
 }
 
 impl TempBefore {
     pub(crate) fn of(worktree: &Path) -> Self {
-        Self {
-            worktree: worktree.to_path_buf(),
-            existed: std::fs::symlink_metadata(agent_temp(worktree)).is_ok(),
-        }
+        let temp = agent_temp(worktree);
+        let existed = std::fs::symlink_metadata(&temp).is_ok();
+        Self { temp, existed }
     }
 
-    /// Removes the agent's private temp folder if it was not there before ([`remove_agent_temp`]).
+    /// Abort takes back only the new name it might have created, never a kept process's legacy folder.
     pub(crate) fn take_back(&self) {
-        if !self.existed {
-            remove_agent_temp(&self.worktree);
+        if agora_platform::PRIVATE_TEMP && !self.existed {
+            remove_agent_temp_dir(&self.temp);
         }
     }
 }
@@ -1185,24 +1211,48 @@ mod tests {
         // Audit F841: two projects' `web` folders (a directory launch uses the folder itself as the worktree).
         let t = |p: &str| agent_temp(Path::new(p));
         assert_ne!(t("/work/client-a/web"), t("/work/client-b/web"));
-        // The same worktree keeps its folder across restarts, still named after it.
+        // The same worktree keeps its folder across restarts.
         assert_eq!(t("/work/client-a/web"), t("/work/client-a/web"));
         let name = t("/work/client-a/web");
-        assert!(name
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("agora-agent-web-"));
-        // A name at the 255-byte limit, in ASCII and in four-byte characters, still gives a folder name within it (Codex review of
-        // F841: the place made a 240-character name too long); two such names that differ only past the cut stay apart.
+        let name = name.file_name().unwrap();
+        assert!(is_agent_temp_name(name));
+        assert_eq!(name.len(), 8);
+        // t-5285: a 48-byte Mac temp root and WrongStack's own socket components fit in `sun_path` with terminator room.
+        let default_temp = PathBuf::from(format!("/{}", "t".repeat(47)));
+        let socket = default_temp
+            .join(name)
+            .join("wskb-v11")
+            .join("x".repeat(29));
+        assert!(socket.to_string_lossy().len() < 104);
+        // Long names use the entire path in their digest.
         for long in ["x".repeat(255), "𝔵".repeat(63)] {
-            assert!(t(&format!("/work/a/{long}")).file_name().unwrap().len() <= 255);
+            assert_eq!(t(&format!("/work/a/{long}")).file_name().unwrap().len(), 8);
         }
         let (a, b) = (
             t(&format!("/work/{}1", "y".repeat(100))),
             t(&format!("/work/{}2", "y".repeat(100))),
         );
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn a_failed_start_leaves_the_legacy_temp_until_the_worktree_is_removed() {
+        if !agora_platform::PRIVATE_TEMP {
+            return;
+        }
+        let worktree = std::env::temp_dir().join(format!("agora-t5285-{}", std::process::id()));
+        let old = legacy_agent_temp(&worktree);
+        let current = agent_temp(&worktree);
+        assert!(make_agent_temp(&old));
+        let before = TempBefore::of(&worktree);
+        assert!(make_agent_temp(&current));
+        before.take_back();
+        assert!(old.is_dir());
+        assert!(!current.exists());
+        assert!(make_agent_temp(&current));
+        remove_agent_temp(&worktree);
+        assert!(!old.exists());
+        assert!(!current.exists());
     }
 
     /// ADR-0047 decision 1: a project's or kind's line only raises an agent's level (never below the default), two lines for one
@@ -1808,10 +1858,13 @@ mod tests {
         // The system's temp folder, and a folder inside another agent's private temp folder: refused.
         let temp = std::env::temp_dir();
         assert_eq!(p.program_folder_opened(&temp.join("tool.exe"), home), None);
-        let other = temp.join(format!("agora-agent-other-{}", std::process::id()));
-        std::fs::create_dir_all(&other).unwrap();
-        assert_eq!(p.program_folder_opened(&other.join("tool.exe"), home), None);
-        let _ = std::fs::remove_dir_all(&other);
+        let legacy = temp.join(format!("agora-agent-other-{}", std::process::id()));
+        let current = temp.join(format!("a{:07x}", std::process::id() & 0x0fff_ffff));
+        for other in [legacy, current] {
+            std::fs::create_dir_all(&other).unwrap();
+            assert_eq!(p.program_folder_opened(&other.join("tool.exe"), home), None);
+            let _ = std::fs::remove_dir_all(&other);
+        }
         // Elsewhere: opened.
         assert_eq!(
             p.program_folder_opened(&tools.join("tool.exe"), home),

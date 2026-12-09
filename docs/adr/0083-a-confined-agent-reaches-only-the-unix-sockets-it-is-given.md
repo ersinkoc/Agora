@@ -75,6 +75,11 @@ Origin: issue #547, from the third review of #477: under `sandbox = worktree` a 
 - Whether `worktree` may one day refuse to start where the mechanism is missing (option 4).
 
 ## Consequences
+
+- The node uses a compact worktree-derived name for each private temp folder (t-5285). A 48-byte Mac `TMPDIR`, three separators
+  and Agora's eight-byte folder use 59 bytes of the 104-byte Unix socket path field before a helper's own components. The
+  folder keeps the same confinement policy. Program-directory auto-grants refuse both the current and legacy names. A failed
+  start cleans up only a new folder it created. Removing the worktree cleans up both names.
 - A confined agent can no longer sign with the owner's ssh-agent or start a program through the session bus, on macOS and on Linux
   kernels that have the rights. `git push` over ssh from a confined agent stops working if it relied on the agent; the owner's way is
   to push from their own checkout, or to list that one socket with `sandbox.sockets`, knowing that it hands over every key in the agent.

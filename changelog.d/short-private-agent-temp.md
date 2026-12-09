@@ -1,0 +1,1 @@
+- Shorter private temp paths let a confined WrongStack agent reach its kanban helper on macOS with the default temporary directory.
