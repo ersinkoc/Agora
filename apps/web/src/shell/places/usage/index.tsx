@@ -125,7 +125,9 @@ function UsageSecond(props: PlaceProps) {
         meta={planOffline(p) || p.tightest === undefined ? <span className="shell-meta">—</span> : <Percent value={p.tightest} warn={planWarns(p)} />} />)}
       {shownProjects.length > 0 && <div className="shell-group"><span>{t('shell-usage-projects')}</span></div>}
       {shownProjects.map((p) => <ListRow key={p.key} current={nav.item === projectItem(p)} onClick={() => nav.go('usage', projectItem(p))} leading={<Icon name="folder" className="size-4 text-muted" />}
-        label={<span className="shell-two"><b>{visible(p.name)}</b><span>{t('usage-agents', { count: p.agents.length })} · {shortCount(p.tokens)}</span></span>} />)}
+        label={<span className="shell-two"><b>{visible(p.name)}</b><span>{p.tokens > 0
+          ? t('shell-usage-project-line', { count: p.agents.length, tokens: shortCount(p.tokens) })
+          : t('shell-usage-project-line-none', { count: p.agents.length })}</span></span>} />)}
     </div>
   </>;
 }
@@ -143,7 +145,10 @@ function AllPlans({ plans, projects, v, now, chosen }: ReturnType<typeof useUsag
     <div className="shell-usage__two">
       <section className="shell-usage__card" aria-label={t('shell-usage-tokens')}>
         <header className="shell-usage__cardhead"><h3><Icon name="folder" className="size-4" />{t('shell-usage-tokens')}</h3><span className="shell-meta">{t('shell-usage-since')}</span></header>
-        {projects.length === 0 ? <p className="shell-meta">{t('empty-usage-hint')}</p> : <ul className="shell-usage__bars">{projects.map((p) => <li key={p.key}>
+        {/* t-5503: only the projects that used tokens; none yet says so instead of a 0 beside an empty bar. */}
+        {projects.length === 0 ? <p className="shell-meta">{t('empty-usage-hint')}</p>
+          : !projects.some((p) => p.tokens > 0) ? <p className="shell-meta">{t('shell-usage-tokens-none')}</p>
+          : <ul className="shell-usage__bars">{projects.filter((p) => p.tokens > 0).map((p) => <li key={p.key}>
           <span className="truncate">{visible(p.name)}</span>
           <span className="shell-usage__track">{p.agents.filter((a) => a.tokens > 0).map((a) => <span key={a.id} title={`${a.name} · ${shortCount(a.tokens)}`} style={{ width: `${(a.tokens / most) * 100}%`, background: a.accent }} />)}</span>
           <span className="shell-usage__num">{shortCount(p.tokens)}</span>

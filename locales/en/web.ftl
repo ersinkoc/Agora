@@ -328,7 +328,7 @@ start-program-outside-path = This machine has { $program } in { $folder }, but A
 start-program-outside-path-windows = This machine has { $program } in { $folder }, but Agora does not look in that folder. On that machine, sign out of Windows and sign back in, or restart Agora from a terminal where { $program } runs.
 start-group-installed = Installed
 start-group-missing = Not installed
-start-group-untested = Untested
+start-group-untested = Not tried in Agora yet
 start-runs-terminal = Terminal
 start-runs-chat = Chat
 # The name a new agent will have on Home and in the tabs: its kind, then a colour picked when it starts ($name is "codex · …").
@@ -3290,15 +3290,15 @@ agents-option-skips = skips permission questions
 agents-group-here = On this machine
 agents-group-add = Add an agent
 agents-group-add-desc = Not installed on this machine. Install the program there and it can start; nothing here runs or downloads anything.
-agents-untested = Untested
-agents-untested-desc = From the ACP registry. Nobody has tried it in Agora yet: it may not start, or may lack features.
+agents-untested = Not tried yet
+agents-untested-desc = From the public list of agents. Nobody has tried it in Agora yet: it may not start, or may lack features.
 agents-runs-fetch = Starting it runs { $program }, which downloads this exact version the first time.
 agents-version = Version
 agents-license = License
 agents-repository = Repository
 agents-website = Website
 agents-source = Listed by
-agents-source-registry = ACP registry
+agents-source-registry = The public agent list
 
 # The widget kit in the component gallery (visual-language.md §3). Sample text for the gallery only.
 kit-title = Widget kit
@@ -3897,7 +3897,7 @@ give-helper-line = A new agent for this task. You check the agent and the task b
 give-helper-none = { $name } is an agent you already use, signed in on a machine. No connected machine with this project has one yet. Add one, then try again.
 give-pick-hint-helper = Or give it to a running agent of { $project }.
 agents-suggested-helper = Suggested for Helper
-ready-settings-title = Helper
+ready-settings-title = Helpers
 ready-settings-desc = Agents you start in one click for chores. Each one is an agent you already use, with its own sign-in; kept in this browser.
 ready-add = Add
 ready-built-in = Built in
@@ -4520,6 +4520,16 @@ shell-usage-signed-in-on = Signed in on
 shell-usage-none = None
 shell-usage-not-seen = Not seen since { $when }
 shell-usage-tokens = Tokens by project
+# t-5503: a project's row in Usage's list, with the unit; and the card when no project has used tokens yet.
+shell-usage-project-line = { $count ->
+        [one] { $count } agent · { $tokens } tokens
+       *[other] { $count } agents · { $tokens } tokens
+    }
+shell-usage-project-line-none = { $count ->
+        [one] { $count } agent · no tokens yet
+       *[other] { $count } agents · no tokens yet
+    }
+shell-usage-tokens-none = No tokens used yet. They show here once an agent reports them.
 shell-usage-context = Fullest context
 shell-usage-context-none = No agent reports its context yet.
 shell-usage-project-tokens = { $tokens } tokens since its agents started

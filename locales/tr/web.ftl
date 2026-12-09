@@ -319,7 +319,7 @@ start-program-outside-path = Bu makinede { $program } programı { $folder } klas
 start-program-outside-path-windows = Bu makinede { $program } programı { $folder } klasöründe. Agora bu klasörde arama yapmıyor. O makinede Windows oturumunu kapatıp tekrar açın veya Agora'yı { $program } programının çalıştığı bir terminalden yeniden başlatın.
 start-group-installed = Kurulu
 start-group-missing = Kurulu değil
-start-group-untested = Denenmedi
+start-group-untested = Agora'da henüz denenmedi
 start-runs-terminal = Terminal
 start-runs-chat = Sohbet
 # Yeni ajanın Ana sayfada ve sekmelerde alacağı ad: türü, sonra başlarken seçilen bir renk ($name "codex · …" biçimindedir).
@@ -3166,15 +3166,15 @@ agents-option-skips = izin sorularını atlar
 agents-group-here = Bu makinede
 agents-group-add = Ajan ekle
 agents-group-add-desc = Bu makinede kurulu değil. Programı oraya kurun, sonra başlatılabilir; burada hiçbir şey çalışmaz ya da indirilmez.
-agents-untested = Denenmedi
-agents-untested-desc = ACP kayıt defterinden. Henüz kimse Agora'da denemedi: başlamayabilir ya da bazı özellikleri eksik olabilir.
+agents-untested = Henüz denenmedi
+agents-untested-desc = Herkese açık ajan listesinden. Henüz kimse Agora'da denemedi: başlamayabilir ya da bazı özellikleri eksik olabilir.
 agents-runs-fetch = Başlatmak { $program } çalıştırır; o da bu sürümü ilk seferde indirir.
 agents-version = Sürüm
 agents-license = Lisans
 agents-repository = Depo
 agents-website = Web sitesi
 agents-source = Listeleyen
-agents-source-registry = ACP kayıt defteri
+agents-source-registry = Herkese açık ajan listesi
 
 # Bileşen galerisindeki bileşen takımı (visual-language.md §3). Yalnızca galeri için örnek metin.
 kit-title = Bileşen takımı
@@ -3759,7 +3759,7 @@ give-helper-line = Bu görev için yeni bir ajan. Görev gönderilmeden önce aj
 give-helper-none = { $name }, bir makinede oturum açmış, zaten kullandığınız bir ajandır. Bu projenin bağlı makinelerinin hiçbirinde henüz yok. Bir ajan ekleyin, sonra yeniden deneyin.
 give-pick-hint-helper = Ya da { $project } projesinde çalışan bir ajana verin.
 agents-suggested-helper = Yardımcı için önerilir
-ready-settings-title = Yardımcı
+ready-settings-title = Yardımcılar
 ready-settings-desc = İşler için tek tıkla başlattığınız ajanlar. Her biri, kendi oturumuyla zaten kullandığınız bir ajandır; bu tarayıcıda tutulur.
 ready-add = Ekle
 ready-built-in = Yerleşik
@@ -4310,6 +4310,15 @@ shell-usage-signed-in-on = Oturum açık olduğu yer
 shell-usage-none = Yok
 shell-usage-not-seen = { $when } beri görülmedi
 shell-usage-tokens = Projeye göre token
+shell-usage-project-line = { $count ->
+        [one] { $count } ajan · { $tokens } token
+       *[other] { $count } ajan · { $tokens } token
+    }
+shell-usage-project-line-none = { $count ->
+        [one] { $count } ajan · henüz token yok
+       *[other] { $count } ajan · henüz token yok
+    }
+shell-usage-tokens-none = Henüz token kullanılmadı. Bir ajan bildirdiğinde burada görünür.
 shell-usage-context = En dolu bağlam
 shell-usage-context-none = Henüz hiçbir ajan bağlamını bildirmiyor.
 shell-usage-project-tokens = Ajanları başladığından beri { $tokens } token

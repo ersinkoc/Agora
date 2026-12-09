@@ -50,7 +50,7 @@ describe('the Settings page', () => {
     expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['This device', 'My machines']);
     for (const h of host.querySelectorAll('h2')) expect(h.className).toContain('set-group__title');
     const titles = [...host.querySelectorAll('section.set-card h3')].map((h) => h.textContent);
-    expect(titles).toEqual(['Appearance', 'Keyboard', 'Needs you', 'Sounds', 'Passkey', 'Your other devices', 'Machines', 'Helper']);
+    expect(titles).toEqual(['Appearance', 'Keyboard', 'Needs you', 'Sounds', 'Passkey', 'Your other devices', 'Machines', 'Helpers']);
     // Each card is a region named by its title.
     for (const s of host.querySelectorAll('section.set-card')) expect(document.getElementById(s.getAttribute('aria-labelledby') ?? '')?.tagName).toBe('H3');
     // No text is set in capitals: the side index's group labels are sentence case too (visual pass 2026-11, finding 12).
@@ -355,7 +355,7 @@ describe('Agents', () => {
     render(<AgentsSettings machines={machines} loadKinds={load} />);
     await flush();
     const cards = () => [...host.querySelectorAll('.set-kind')];
-    // Hand-made kinds first, the ACP registry's (untested) after them, in each group; the ones it cannot find under "Add an agent".
+    // Hand-made kinds first, the public agent list's (not tried yet) after them, in each group; the ones it cannot find under "Add an agent".
     expect(cards().map((c) => c.querySelector('.set-kind__title')?.textContent)).toEqual(['Antigravity', 'Claude Code', 'Codex', 'Fake chat agent', 'WrongStack', 'Qwen Code', 'opencode', 'goose', 'Kiro CLI']);
     const claude = cards()[1]!;
     expect(claude.querySelector('.kit-avatar__icon')).not.toBeNull(); // Claude Code's mark
@@ -364,7 +364,9 @@ describe('Agents', () => {
     expect(cards()[0]!.querySelector('[role="img"]')).toBeNull();
     const missing = cards()[6]!;
     expect(missing.className).toContain('set-kind--missing');
-    expect(missing.textContent).toContain('Not installed');
+    // Said once, by its group (t-5503): the card says how it runs, not "Not installed" again.
+    expect(missing.textContent).not.toContain('Not installed');
+    expect(missing.closest('.set-kinds-add')!.textContent).toContain('Not installed on this machine');
     // The rest is in the card, read by opening it (a native disclosure: Enter and Space open it).
     expect(claude.querySelector('summary')).not.toBeNull();
     expect(claude.querySelector('.set-kind__more')!.textContent).toContain('low, medium, high, xhigh, max');
@@ -385,7 +387,7 @@ describe('Agents', () => {
 
 describe('Add an agent (ADR-0092)', () => {
   const load = vi.fn(async () => demoSettingsKinds);
-  it('lists every kind the machine has or misses, the registry ones with version, licence, a repository link and an Untested mark', async () => {
+  it('lists every kind the machine has or misses, the registry ones with version, licence, a repository link and a "Not tried yet" mark', async () => {
     localStorage.clear();
     render(<AgentsSettings machines={machines.slice(0, 1)} loadKinds={load} />);
     await flush();
@@ -396,9 +398,9 @@ describe('Add an agent (ADR-0092)', () => {
     const card = (name: string) => [...host.querySelectorAll('.set-kind')].find((c) => c.querySelector('.set-kind__title')?.textContent === name)!;
     const goose = card('goose');
     // The mark is on the face; a hand-made kind has none.
-    expect(goose.querySelector('.set-kind__face')!.textContent).toContain('Untested');
-    expect(card('opencode').textContent).not.toContain('Untested');
-    expect(card('Codex').textContent).not.toContain('Untested');
+    expect(goose.querySelector('.set-kind__face')!.textContent).toContain('Not tried yet');
+    expect(card('opencode').textContent).not.toContain('Not tried yet');
+    expect(card('Codex').textContent).not.toContain('Not tried yet');
     // Its icon is a mask over the text colour, never markup; a kind without one keeps its letter.
     const icon = goose.querySelector<HTMLElement>('.kit-avatar__icon')!;
     expect(icon.style.getPropertyValue('--icon')).toMatch(/^url\(/);
@@ -407,7 +409,8 @@ describe('Add an agent (ADR-0092)', () => {
     // The version the compiled catalog has (it moves with every registry update, ADR-0092 step 3).
     expect(more).toContain(`Version${registryInfo('registry-goose')!.version}`);
     expect(more).toContain('LicenseApache-2.0');
-    expect(more).toContain('Listed byACP registry');
+    expect(more).toContain('Listed byThe public agent list');
+    expect(more).not.toContain('ACP registry');
     expect(more).toContain('cannot find goose');
     expect(more).toContain('Nobody has tried it in Agora yet');
     // The licence links to its text; the repository is the other link.
@@ -431,7 +434,7 @@ describe('Add an agent (ADR-0092)', () => {
     render(<AgentsSettings machines={machines.slice(0, 1)} loadKinds={load} />);
     await flush();
     expect(host.querySelector('.set-kinds-add h4')?.textContent).toBe('Ajan ekle 3');
-    expect(host.textContent).toContain('Denenmedi');
+    expect(host.textContent).toContain('Henüz denenmedi');
   });
 });
 

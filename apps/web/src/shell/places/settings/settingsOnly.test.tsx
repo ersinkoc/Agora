@@ -40,7 +40,7 @@ describe('one Settings section', () => {
     page({ only: 'devices' });
     expect(titles()).toEqual(['Your other devices']);
     page({ only: 'helpers' });
-    expect(titles()).toEqual(['Helper']);
+    expect(titles()).toEqual(['Helpers']);
   });
 
   it('leaves Machines out of every section: it is a place of its own', () => {
@@ -53,6 +53,6 @@ describe('one Settings section', () => {
   it('keeps the full page as it was', () => {
     page();
     expect(host.querySelector('h1')?.textContent).toBe('Settings');
-    expect(titles()).toEqual(['Appearance', 'Keyboard', 'Needs you', 'Sounds', 'Passkey', 'Your other devices', 'Machines', 'Helper']);
+    expect(titles()).toEqual(['Appearance', 'Keyboard', 'Needs you', 'Sounds', 'Passkey', 'Your other devices', 'Machines', 'Helpers']);
   });
 });

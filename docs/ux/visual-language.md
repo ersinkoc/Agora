@@ -21,7 +21,7 @@ Users see plain words; internal terms stay in code and docs (`glossary.md` lists
 | Internal | In the UI |
 | --- | --- |
 | Node | Machine |
-| Hub | (invisible; "Your Agora") |
+| Hub | "Your Agora" for the whole; **Hub** only as the role of the machine that runs it, in Machines (ADR-0024 Amendment A) |
 | Worktree / branch | Workspace (branch shown on hover) |
 | Integration level L0–L3 | Never shown; only "Terminal" and "Chat" views |
 | Approval | Needs your OK |

@@ -160,6 +160,23 @@ describe('the Usage place', () => {
     expect(resetShortText(at + 2 * 86_400_000, at)).not.toMatch(/ /);
   });
 
+  it('gives a project row its unit, and says when no project has used tokens yet (t-5503)', () => {
+    const Second = usagePlace.Second!;
+    expect(draw(<Second {...props()} />)).toContain('2 agents · 3M tokens');
+    const idle = fleet.map((a) => ({ ...a, tokens: 0 }));
+    const quiet = { ...props(), state: { ...state, fleet: idle } };
+    const list = draw(<Second {...quiet} />);
+    expect(list).toContain('2 agents · no tokens yet');
+    expect(list).not.toMatch(/agents? · 0</);
+    const main = draw(<usagePlace.Main {...quiet} />);
+    expect(main).toContain('No tokens used yet');
+    expect(main).not.toContain('shell-usage__bars');
+    for (const lang of ['en', 'tr'] as const) {
+      setLanguage(lang);
+      for (const k of ['shell-usage-project-line', 'shell-usage-project-line-none', 'shell-usage-tokens-none']) expect(t(k, { count: 2, tokens: '3M' }), `${lang} ${k}`).not.toBe(k);
+    }
+  });
+
   it('shows a chosen project with its agents', () => {
     const html = draw(<usagePlace.Main {...props('project:shop-api')} />);
     expect(html).toContain('Plans it may use');

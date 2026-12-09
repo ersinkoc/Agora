@@ -132,7 +132,10 @@ function KindCard({ k, os, suggested, onInstall }: { k: KindInfo; os?: string; s
   const caption = [
     // M2.9: first, so a collapsed card that is cut short at its width still says it can be installed from the list.
     ...(onInstall ? [t('agents-on-list')] : []),
-    ...(k.installed ? [t(`agents-runs-short-${how}`), ...settings.map((s) => plainText(settingName(s, t), 24))] : [t('agents-not-installed')]),
+    // How it runs, on every card; its settings once it is installed. "Not installed" is the Add group's own line, not each card's (t-5503:
+    // with it, "Not installed · Not tried yet" was cut at 1280).
+    t(`agents-runs-short-${how}`),
+    ...(k.installed ? settings.map((s) => plainText(settingName(s, t), 24)) : []),
     // ADR-0092: the mark of an ACP registry kind, on the card's face, in words.
     ...(untested ? [t('agents-untested')] : []),
     ...(suggested ? [t('agents-suggested-helper')] : []),
@@ -155,7 +158,7 @@ function KindCard({ k, os, suggested, onInstall }: { k: KindInfo; os?: string; s
       <details>
         <summary className="set-kind__face">
           <AgentAvatar accent={kindAccent(k.kind)} kind={name} icon={kindIcon(k.kind)} />
-          <span className="set-kind__name"><span className="set-kind__title">{name}</span><span className="set-kind__caption">{caption}</span></span>
+          <span className="set-kind__name"><span className="set-kind__title">{name}</span><span className={`set-kind__caption${k.installed ? '' : ' whitespace-normal'}`}>{caption}</span></span>
           {skips && (
             <Tooltip text={t('agents-offers-skip')}>
               <span role="img" aria-label={t('agents-offers-skip')} className="set-risk"><Icon name="bolt" className="size-3.5" /></span>
