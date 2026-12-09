@@ -154,14 +154,21 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   [two-node grant and dispatch test](../../crates/agora/tests/hub_dial.rs) (`36845730f`, `cfb7f29b8`). Grant expiry and queued-give
   withdrawal are covered separately (`197d75076`). Left: combine preset start, remote dispatch, independent review and a queued
   give withdrawn on leader replacement in one two-node acceptance test.
-- [ ] **M8.11 Plan limits for a project, and a task handed on at a checkpoint** ([ADR-0156](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md),
+- [x] **M8.11 Plan limits for a project, and a task handed on at a checkpoint** ([ADR-0156](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md),
   Accepted 2026-12-05). Quota settings, groups and the node's opaque routes (t-2154, `2c5c80f70`, `ca7a19ba3`), the project view,
   route advice and notices (t-2155 and t-2156), and owner and grantee checkpoint transfers (t-3205 S1–S12) are built. The
   [four-machine quota acceptance test](../reviews/2026-12-06-adr0156-slice2-acceptance.md) (`85f396f0b`), checkpoint refusal and
   replay tests (`5aeb31ebe`), and three-node leader transfer (`6bc59ea05`) cover the shipped flow. The shared transfer is available
-  in the window (`71d132cf1`, `bc9fb7427`). Left in the ADR's acceptance flow: verify that starting an agent for the task on a
-  different account requires the person's approval and is refused to the leader (step 8). Checkpoint-fetch hardening is tracked
-  separately in [follow-ups](follow-ups.md) and t-4618.
+  in the window (`71d132cf1`, `bc9fb7427`). The acceptance flow's step 8 is proven through a real hub and node by
+  `starting_on_another_account_takes_the_persons_signed_approval_and_a_leaders_grant_cannot_stand_in` in
+  [hub_dial.rs](../../crates/agora/tests/hub_dial.rs) (t-4726):
+  - a launch naming another account starts nothing unsigned, or signed by a device that is not the owner's;
+  - signed by the owner's device, it starts in that account;
+  - a leader holding a grant with every action still gets the person's start card. Refused, nothing starts; approved, the agent runs
+    in the kind's chosen account, not the one the leader named;
+  - the hub refuses a grant that would carry starting an agent.
+
+  Checkpoint-fetch hardening is tracked separately in [follow-ups](follow-ups.md) and t-4618.
 
 ---
 
