@@ -4,11 +4,12 @@
 //! a median of 30 µs, `tests/ingest_measure.rs`).
 //!
 //! Now a thread with a connection of its own runs `PASSIVE` every [`EVERY`], which never waits for a writer and never blocks one, and
-//! copies nearly all of the log. The hub's connection keeps SQLite's own checkpoint, but at [`LOG_FRAMES`]: when a commit takes the log
-//! past it, that commit copies only what came in since the thread's last pass, and the next commit starts the log over. That step stays
-//! in the writer: SQLite starts a log over only when a writer begins on a log copied whole, and under a node's steady commits one always
-//! lands during the thread's pass, so a log checkpointed by the thread alone grows without bound (agent-28 on gmktec: 764 MiB in 9 s at
-//! 5,200 events/s; `checkpoint::tests`).
+//! copies nearly all of the log. SQLite starts a log over only when a writer begins on a log copied whole, and under a node's steady
+//! commits one always lands during the thread's pass (agent-28 on gmktec: 764 MiB in 9 s at 5,200 events/s with the thread alone). So
+//! once the log is past [`LOG_FRAMES`], the thread runs one more pass with the hub's connection held: no commit lands during it, it copies
+//! only what came in since the first pass, and the hub's next commit starts the log over. The hub's commits also keep SQLite's own
+//! checkpoint at [`LOG_FRAMES`], for a thread that is starved or stopped; on its own it can lose the race with the thread's pass (CI's
+//! slow runner: 22.7 MB against an 8 MiB bound), which is why the held pass exists.
 //!
 //! Durability stays what `synchronous=NORMAL` gives, with a shorter window in time. A commit is not synced; the log is synced when it
 //! is checkpointed. An event the hub acknowledged survives a crash of the hub, and a power loss can lose what was written since the last
@@ -41,6 +42,9 @@ pub const WAL_STUCK_FRAMES: u64 = 25_600;
 pub struct WalStats {
     /// The frames the thread's last checkpoint could not copy into the database file (0 on a healthy hub).
     pub uncopied: AtomicU64,
+    /// The thread's passes, and those of them run with the hub's connection held ([`held_pass`]).
+    pub passes: AtomicU64,
+    pub held_passes: AtomicU64,
 }
 
 /// The checkpoint's thread; stopping it (dropping this) runs the last checkpoint and waits for it.
@@ -100,12 +104,14 @@ impl SqliteStore {
         // The durability window rests on this connection syncing the log at each pass.
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         let stats = self.wal_stats();
+        let hub = self.shared_connection();
+        let bound = u64::try_from(log_frames).unwrap_or(u64::MAX);
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let thread = {
             let stop = Arc::clone(&stop);
             std::thread::Builder::new()
                 .name("agora-checkpoint".into())
-                .spawn(move || run(&conn, &stop, every, &stats))
+                .spawn(move || run(&conn, &hub, bound, &stop, every, &stats))
                 .map_err(|e| StoreError(e.to_string()))?
         };
         let checkpointer = Checkpointer {
@@ -119,7 +125,22 @@ impl SqliteStore {
     }
 }
 
-fn run(conn: &Connection, stop: &(Mutex<bool>, Condvar), every: Duration, stats: &WalStats) {
+/// One more pass with the hub's connection held, so no commit lands during it: it copies only what came in since the last pass, the
+/// log is then copied whole, and the hub's next commit starts it over (SQLite does that only for a writer that begins on a log copied
+/// whole; a commit's own checkpoint can lose the race with this thread's pass). The hold covers this pass and nothing else.
+pub(crate) fn held_pass(conn: &Connection, hub: &Mutex<Connection>) -> Result<Pass, StoreError> {
+    let _held = hub.lock().unwrap_or_else(|e| e.into_inner());
+    pass(conn, "PASSIVE")
+}
+
+fn run(
+    conn: &Connection,
+    hub: &Mutex<Connection>,
+    bound: u64,
+    stop: &(Mutex<bool>, Condvar),
+    every: Duration,
+    stats: &WalStats,
+) {
     let mut warned: Option<Instant> = None;
     loop {
         let stopping = {
@@ -137,7 +158,17 @@ fn run(conn: &Connection, stop: &(Mutex<bool>, Condvar), every: Duration, stats:
         } else {
             "PASSIVE"
         };
-        match pass(conn, mode) {
+        let done = pass(conn, mode).and_then(|p| {
+            // Only while commits keep the log from being copied whole: a log the pass copied whole starts over at the hub's next
+            // commit anyway, and an idle hub's log stays past the bound until then.
+            if stopping || bound == 0 || p.frames < bound || p.uncopied() == 0 {
+                return Ok(p);
+            }
+            stats.held_passes.fetch_add(1, Ordering::Relaxed);
+            held_pass(conn, hub)
+        });
+        stats.passes.fetch_add(1, Ordering::Relaxed);
+        match done {
             Ok(p) => {
                 stats.uncopied.store(p.uncopied(), Ordering::Relaxed);
                 if p.stuck() && warned.is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {

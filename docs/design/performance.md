@@ -458,14 +458,19 @@ publishes it to a draining subscriber, with the store on disk (ext4, blackview, 
   designed and reviewed separately.
 
 **What changed.** A thread with a connection of its own (`agora-hub::checkpoint`) runs `PRAGMA wal_checkpoint(PASSIVE)` every
-250 ms, off the hub's lock. It never waits for a writer and never blocks one, and it copies nearly all of the log. The hub's own
-commits keep SQLite's checkpoint, at 8,192 frames (32 MiB) instead of 1,000. When a commit takes the log past that, it copies only what
-came in since the thread's last pass, and the next commit starts the log over.
+250 ms, off the hub's lock. It never waits for a writer and never blocks one, and it copies nearly all of the log.
 
-That last step has to stay in a writer: SQLite starts a log over only when a writer begins on a log copied whole. With the commits'
-checkpoint off entirely (the first version of this change), a node's steady commits always landed during the thread's pass, so the log
-never started over. agent-28 measured 764 MiB in 9 s at 5,200 events/s on gmktec, and `checkpoint::tests` keeps both cases: a steady
-writer whose log file stays under 8 MiB at a 256-frame bound, and the same writer past 32 MiB without it.
+SQLite starts a log over only when a writer begins on a log copied whole, and a node's steady commits always land during the thread's
+pass: with that pass alone, agent-28 measured 764 MiB in 9 s at 5,200 events/s on gmktec. So when a pass finds the log past 8,192
+frames (32 MiB) with frames it could not copy, the thread runs one more pass with the hub's store held. No commit lands during it, it
+copies only what came in since the first pass, and the hub's next commit starts the log over. An idle log copied whole is not held
+again.
+
+The hub's commits also keep SQLite's own checkpoint at 8,192 frames instead of 1,000, for a thread that is starved or stopped. That
+alone was the first version, and it lost a race: SQLite lets one checkpoint run at a time, and a commit's that found the thread's pass in
+progress did nothing. On CI's slow runner the log's file reached 22.7 MB against a test's 8 MiB bound. `checkpoint::tests` checks the
+held pass without timing (the next commit starts the log over), that an idle log is not held again, and a steady writer against the
+same writer checkpointed by the thread's unheld passes alone (under 40 MiB against past 100 MiB).
 
 A clean stop runs a last `TRUNCATE` after the runtime's last commit. A command that opens the file for a moment keeps SQLite's
 defaults. `agora_hub_wal_uncopied_frames` shows what the thread's last pass could not copy (0 when healthy). Past 25,600 frames
@@ -478,10 +483,12 @@ standby's snapshot (`replica::make_snapshot`, one read), during which a checkpoi
 |---|---|---|---|---|---|---|---|
 | SQLite's checkpoint at 1,000 pages in the commits (before) | 118–126 µs | 41 µs | 70 µs | 112 µs | 822 | 7,900–8,500 | 4 MiB |
 | the thread, and the commits' at 8,192 frames | 63–70 µs | 42 µs | 61–64 µs | 77–78 µs | 94–96 | 14,200–15,800 | 43–46 MiB |
+| the same, with the held pass (3 runs, alternating with the row above: 62.6–66.1 µs, p99 76.9–81.6, max 47–104 ms) | 62.5–63.1 µs | 42–43 µs | 60–61 µs | 74–77 µs | 92–94 | 15,850–16,000 | 43–44 MiB |
 
 The mean nearly halves, the rate nearly doubles, the p99 falls by a third, the median stays, and calls over 1 ms are about 9 times
 fewer. A few calls still take 50–660 ms in both builds: the disk's syncs, not the copy. The log's file now peaks a little above its
-8,192-frame bound, most likely because a commit's checkpoint that finds the thread's in progress waits for the next commit.
+8,192-frame bound, most likely because a commit's checkpoint that finds the thread's in progress waits for the next commit. The held pass
+costs nothing measurable here: its max per call was 42–63 ms against 47–104 ms without it.
 
 **On gmktec** (agent-28, `perf-hub-fanout.mjs`): in the t-803 rows the applied rate stayed at the offered rate or a little above it, the
 catch-up p50 fell by about a third in rows 1–4, and no window dropped. A 30-minute row-2 soak at 5,200 events/s held the log's file

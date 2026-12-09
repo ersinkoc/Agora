@@ -192,11 +192,11 @@ fn log_under_a_steady_writer(name: &str, log_frames: i64) -> u64 {
     let checkpoint = store
         .checkpoint_every(&db, Duration::from_millis(5), log_frames)
         .unwrap();
-    // ~16,000 frames, 64 MiB if the log is never started over.
-    write(&store, 4_000);
+    // ~32,000 frames, about 130 MiB if the log is never started over.
+    write(&store, 8_000);
     let len = wal_len(&db);
     drop(checkpoint);
-    assert_eq!(events_in(&db), 4_000);
+    assert_eq!(events_in(&db), 8_000);
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
     len
@@ -204,10 +204,11 @@ fn log_under_a_steady_writer(name: &str, log_frames: i64) -> u64 {
 
 #[test]
 fn under_a_writer_that_never_pauses_the_log_starts_over_and_its_file_stays_bounded() {
-    // 256 frames (1 MiB): the file stays within a few times that, whatever the thread's passes do.
+    // 256 frames (1 MiB). The file keeps its peak, which a starved thread or runner can push a few MiB past the bound; never started
+    // over it would pass 100 MiB. The mechanism itself is checked without timing (`after_the_held_pass_…`).
     let len = log_under_a_steady_writer("steady", 256);
     assert!(
-        len < 8 << 20,
+        len < 40 << 20,
         "the log grew to {len} bytes: it was never started over"
     );
 }
@@ -216,5 +217,78 @@ fn under_a_writer_that_never_pauses_the_log_starts_over_and_its_file_stays_bound
 fn checkpointed_by_the_thread_alone_the_same_writers_log_grows_without_bound() {
     // The control: what agent-28 saw on gmktec. Every pass copies the log, and nothing starts it over.
     let len = log_under_a_steady_writer("unbounded", 0);
-    assert!(len > 32 << 20, "the log stayed at {len} bytes");
+    assert!(len > 100 << 20, "the log stayed at {len} bytes");
+}
+
+/// The log's frames as SQLite counts them now (since it last started over), without copying anything: a `PASSIVE` with a writer's
+/// mutex held cannot run while this is asked, so a plain PASSIVE pass on a third connection reports them.
+fn log_frames_now(db: &Path) -> u64 {
+    pass(&Connection::open(db).unwrap(), "PASSIVE")
+        .unwrap()
+        .frames
+}
+
+#[test]
+fn after_the_held_pass_the_hubs_next_commit_starts_the_log_over() {
+    // Deterministic: no thread runs (an hour's interval) and the commits never checkpoint (a bound far past the writes).
+    let dir = temp("held");
+    let db = dir.join("hub.db");
+    let store = SqliteStore::open(&db).unwrap();
+    let checkpoint = store
+        .checkpoint_every(&db, Duration::from_secs(3600), 1_000_000)
+        .unwrap();
+    write(&store, 600);
+    let before = log_frames_now(&db);
+    assert!(before > 2_000, "600 commits left {before} frames");
+    // The held pass, as the thread runs it past the bound.
+    let own = Connection::open(&db).unwrap();
+    let p = held_pass(&own, &store.shared_connection()).unwrap();
+    assert_eq!(p.uncopied(), 0, "the held pass copied the whole log");
+    // The next commit starts the log over: a handful of frames, not 2,000 more.
+    store.append("n", 601, 601, &[7u8; 100]).unwrap();
+    let after = log_frames_now(&db);
+    assert!(after < 16, "the log did not start over: {after} frames");
+    drop(checkpoint);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_idle_hubs_log_past_the_bound_is_not_held_again_and_again() {
+    let dir = temp("idle");
+    let db = dir.join("hub.db");
+    let store = SqliteStore::open(&db).unwrap();
+    // A pass every 5 ms, a 256-frame bound, and commits that never checkpoint (their bound far past the writes).
+    let checkpoint = store
+        .checkpoint_every(&db, Duration::from_millis(5), 256)
+        .unwrap();
+    store
+        .lock()
+        .unwrap()
+        .pragma_update(None, "wal_autocheckpoint", 1_000_000)
+        .unwrap();
+    write(&store, 600);
+    // Idle now: the log stays past the bound until a commit. Wait for two passes after the writes, then for the log copied whole.
+    let stats = store.wal_stats();
+    let passes = || stats.passes.load(Ordering::Relaxed);
+    let wait = |done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "the thread made no progress");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let after_writes = passes();
+    wait(&|| passes() >= after_writes + 2);
+    wait(&|| stats.uncopied.load(Ordering::Relaxed) == 0);
+    let at_rest = stats.held_passes.load(Ordering::Relaxed);
+    // At least twenty more passes, none of them held.
+    let from = passes();
+    wait(&|| passes() >= from + 20);
+    assert_eq!(
+        stats.held_passes.load(Ordering::Relaxed),
+        at_rest,
+        "an idle log copied whole was held again"
+    );
+    drop(checkpoint);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -128,7 +128,8 @@ pub(crate) fn write_tx(conn: &mut Connection) -> rusqlite::Result<Transaction<'_
 }
 
 pub struct SqliteStore {
-    conn: Mutex<Connection>,
+    /// Shared with the hub's checkpoint thread (`crate::checkpoint`), which holds it for the pass that lets the log start over.
+    conn: std::sync::Arc<Mutex<Connection>>,
     /// K18: which signed decisions the hub routed and how their commands ended, so a decision the machine reports without one gets
     /// its marked audit row. In memory only (`crate::late_decisions`).
     late_decisions: Mutex<crate::late_decisions::Tracker<crate::audit::ReportedDecision>>,
@@ -137,6 +138,11 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
+    /// t-5140: the hub's connection, for the checkpoint thread's pass that no commit may interleave with.
+    pub(crate) fn shared_connection(&self) -> std::sync::Arc<Mutex<Connection>> {
+        std::sync::Arc::clone(&self.conn)
+    }
+
     /// t-5140: what the hub's checkpoint thread says of the write-ahead log, for `/api/metrics`.
     pub fn wal_stats(&self) -> std::sync::Arc<crate::checkpoint::WalStats> {
         std::sync::Arc::clone(&self.wal)
@@ -760,7 +766,7 @@ impl SqliteStore {
             }
         }
         Ok(Self {
-            conn: Mutex::new(conn),
+            conn: std::sync::Arc::new(Mutex::new(conn)),
             late_decisions: Mutex::new(crate::late_decisions::Tracker::default()),
             wal: std::sync::Arc::default(),
         })
