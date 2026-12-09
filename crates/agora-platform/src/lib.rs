@@ -3540,10 +3540,18 @@ pub fn try_wait_group(
 ) -> io::Result<Option<std::process::ExitStatus>> {
     #[cfg(unix)]
     if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-        if unixhold::ended_unreaped(pid)? {
-            // SAFETY: the group this child leads (`own_process_group`), whose leader has ended but is not collected: the number is
-            // still its own. An error (no member left) is the usual case.
-            let _ = unsafe { libc::killpg(pid, libc::SIGKILL) };
+        match unixhold::child_state(pid)? {
+            unixhold::ChildState::Ended => {
+                // SAFETY: the group this child leads (`own_process_group`), whose leader has ended but is not collected: the number
+                // is still its own. An error (no member left) is the usual case.
+                let _ = unsafe { libc::killpg(pid, libc::SIGKILL) };
+                return child.try_wait();
+            }
+            // t-5326 (review): not ended when looked at. A plain `try_wait` now could collect an end that came in between, without the
+            // signal to its group: it is collected at the next look instead.
+            unixhold::ChildState::Running => return Ok(None),
+            // Collected before (by this function): its kept status.
+            unixhold::ChildState::Collected => {}
         }
     }
     child.try_wait()

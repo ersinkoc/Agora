@@ -1,5 +1,5 @@
 //! ADR-0160 step 4: a program on pipes (an adapter) started through `agora start-step` (the real binary) gets what the fork path
-//! gives it: the same process group and session as its starter (no session of its own), its input and output on the pipes and its
+//! gives it: a process group and a session of its own (t-5326), its input and output on the pipes and its
 //! error on the starter's, only its three standard streams, the folder, the environment it was given and nothing else, and Landlock
 //! where it is confined. A program that is not there fails the start as the fork path's does. Linux only (elsewhere it returns).
 #![cfg(unix)]
@@ -28,7 +28,7 @@ fn scratch(tag: &str) -> PathBuf {
 /// redirection the shell holds a pipe end or a saved stream of its own while `ls` reads, and a busy CI runner listed that as an extra
 /// "3" (run 48187713427; `strace -f -e inject=clone:delay_exit=…` shows it every time). A plain command holds nothing extra.
 const FACTS: &str = r#"read -r line; echo "in=$line"
-read -r stat < /proc/$$/stat; set -- $stat; echo "pgrp=$5 session=$6"
+read -r stat < /proc/$$/stat; set -- $stat; [ "$5" = "$$" ] && echo own-group || echo "pgrp=$5"; [ "$6" = "$$" ] && echo own-session || echo "session=$6"
 printf fds=; ls -m /proc/$$/fd
 echo "err=$(readlink /proc/$$/fd/2)"
 echo "cwd=$(pwd)"
@@ -80,18 +80,6 @@ fn facts(mut child: std::process::Child) -> Vec<String> {
     out.lines().map(str::to_string).collect()
 }
 
-fn own_stat() -> (String, String) {
-    let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
-    // After the name's closing parenthesis: state, ppid, pgrp, session.
-    let rest: Vec<&str> = stat
-        .rsplit_once(')')
-        .unwrap()
-        .1
-        .split_whitespace()
-        .collect();
-    (rest[2].to_string(), rest[3].to_string())
-}
-
 #[test]
 fn a_piped_program_gets_from_the_step_what_the_fork_gives_it() {
     if !START_STEP_SUPPORTED {
@@ -103,7 +91,6 @@ fn a_piped_program_gets_from_the_step_what_the_fork_gives_it() {
     } else {
         eprintln!("this machine cannot confine: the confined case is skipped");
     }
-    let (pgrp, session) = own_stat();
     let err = std::fs::read_link("/proc/self/fd/2").unwrap();
     for confined in cases {
         let dir = scratch(if confined { "confined" } else { "open" });
@@ -114,10 +101,8 @@ fn a_piped_program_gets_from_the_step_what_the_fork_gives_it() {
         assert_eq!(stepped, forked, "confined: {confined}");
         let has = |l: &str| stepped.iter().any(|x| x == l);
         assert!(has("in=hello"), "{stepped:?}");
-        assert!(
-            has(&format!("pgrp={pgrp} session={session}")),
-            "{stepped:?}"
-        );
+        // t-5326: a program on pipes leads a process group and a session of its own, by either path.
+        assert!(has("own-group") && has("own-session"), "{stepped:?}");
         assert!(has("fds=0, 1, 2"), "{stepped:?}");
         assert!(has(&format!("err={}", err.display())), "{stepped:?}");
         assert!(

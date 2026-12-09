@@ -588,6 +588,62 @@ fn stopping_an_adapter_agent_ends_what_it_started_holding_its_output() {
     a_stop_ends_what_the_adapter_started("adp-stop-child-out", "child-output");
 }
 
+/// t-5326 (F2590's residual): what an adapter started does not run on after the adapter itself crashed and the node gave it up. The
+/// crash reparents the child before the node sees the end, so no walk of the adapter's tree finds it: the adapter leads a process group
+/// of its own (Unix), which the node ends once the adapter has ended and before it collects it.
+fn a_crash_leaves_nothing_the_adapter_started(name: &str, prompt: &str) {
+    let e = env(name);
+    let mut s = supervisor();
+    let id = start(&mut s, &e, name);
+    until(&mut s, state_is(AgentState::Idle));
+    s.adapter_prompt(&id, prompt, false).unwrap();
+    let mut child = None;
+    until(&mut s, |ev| match ev {
+        SupervisorEvent::Adapter {
+            event:
+                AdapterEvent::Chat {
+                    item: ChatItem::Text(t),
+                    ..
+                },
+            ..
+        } => {
+            child = t.strip_prefix("child:").and_then(|p| p.parse::<u32>().ok());
+            child.is_some()
+        }
+        _ => false,
+    });
+    let child = child
+        .filter(|&p| p != 0)
+        .expect("the adapter started a process");
+    assert!(agora_platform::process_name(child).is_ok(), "it runs");
+    let _ = s.adapter_prompt(&id, "crash", false);
+    until(&mut s, |e| {
+        matches!(e, SupervisorEvent::AdapterCrashed { .. })
+    });
+    let end = Instant::now() + Duration::from_secs(5);
+    while agora_platform::process_name(child).is_ok() && Instant::now() < end {
+        let _ = s.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let alive = agora_platform::process_name(child).is_ok();
+    if alive {
+        let _ = agora_platform::terminate_process(child);
+    }
+    assert!(!alive, "a process the adapter started outlived its crash");
+}
+
+#[test]
+fn a_crashed_adapter_leaves_nothing_it_started_running() {
+    a_crash_leaves_nothing_the_adapter_started("adp-crash-child", "child");
+}
+
+/// t-5326, review: a process that keeps the crashed adapter's output open (a shell tool's command that is not detached) holds back
+/// the end of that output, by which the crash is noticed: the node's own look at the adapter ends the group, and so the crash too.
+#[test]
+fn a_crashed_adapter_leaves_nothing_it_started_running_holding_its_output() {
+    a_crash_leaves_nothing_the_adapter_started("adp-crash-child-out", "child-output");
+}
+
 #[test]
 fn a_manifest_needs_a_real_adapter_command() {
     let bad = Manifest::parse("kind = \"x\"\ndisplay_name = \"X\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = []\n");

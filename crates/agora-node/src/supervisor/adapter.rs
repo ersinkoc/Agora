@@ -84,6 +84,14 @@ impl Supervisor {
             {
                 e.git_config = None;
             }
+            // t-5326 (review): an adapter whose output a process it started keeps open never reaches the end of its output, which is
+            // how its end is noticed. A look that never waits ends what is left in its group (Unix) once it has ended, and so closes the
+            // output; the end then comes in as usual.
+            if e.running {
+                if let Some(adapter) = e.adapter.as_mut() {
+                    let _ = adapter.exit_status(Duration::ZERO);
+                }
+            }
             let polled = match &e.adapter {
                 Some(adapter) if e.running => {
                     // A resumed session's replay first: its chat as one event, the rest as if it had just arrived.

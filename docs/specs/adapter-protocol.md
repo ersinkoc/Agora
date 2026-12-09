@@ -172,7 +172,10 @@ own notice `adapter.restarting`, param `attempt`); giving up records `AgentExite
 the last adapter process's own non-zero exit code, a signal as a shell reports it (128 + the signal, so SIGKILL is 137: a window reads
 only crash signals as failures, and an agent given up on always failed), or exit code 1 when that is not known or was 0, so a window
 shows the agent ended with an error and takes no more prompts; the conversation, and the window's summary of the closed agent, say so
-(notice `adapter.gave_up`, params `restarts` and, only when the node knows it, `exit_code`). A user stop cancels a pending restart and ends the adapter process (`session/stop`, then `shutdown`, then kill) and, as a terminal agent's stop ends its process group, every process found below it (read before `session/stop` and again before the kill; F2590), so a tool command the agent started does not run on after the stop. An agent the node stops on its own (a refused option) ends the same way. Not yet: the
+(notice `adapter.gave_up`, params `restarts` and, only when the node knows it, `exit_code`). A user stop cancels a pending restart and ends the adapter process (`session/stop`, then `shutdown`, then kill) and, as a terminal agent's stop ends its process group, every process found below it (read before `session/stop` and again before the kill; F2590), so a tool command the agent started does not run on after the stop. On Unix the adapter leads a process group and session of its own (t-5326): what is left in it ends when the adapter ends (a
+crash, a give-up, noticed by the node's own look at the process even while a process it started keeps its output open) and at the
+kill, wherever its parent is by then. Having a session of its own, it has no controlling terminal: a Ctrl-C or hangup of the terminal
+a node runs in does not reach it, and it cannot open `/dev/tty` (`ENXIO`). An agent the node stops on its own (a refused option) ends the same way. Not yet: the
 registry of installed adapters.
 
 ## L2: ACP agents through the bridge (`agora-adapters::acp`)

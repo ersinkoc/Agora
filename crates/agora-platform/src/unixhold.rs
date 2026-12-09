@@ -1771,8 +1771,24 @@ const CLD_DUMPED: libc::c_int = 3;
 /// Whether the child `pid` has ended, without collecting it (`waitid` with `WEXITED | WNOHANG | WNOWAIT`): an ended child stays a
 /// zombie, so its pid (and the group and session it led) stay its own until it is collected.
 pub(crate) fn ended_unreaped(pid: libc::pid_t) -> io::Result<bool> {
+    Ok(child_state(pid)? == ChildState::Ended)
+}
+
+/// What one `waitid` (`WEXITED | WNOHANG | WNOWAIT`) says of the child `pid`, collecting nothing (t-5326: one call where
+/// [`ended_unreaped`] and [`collected`] would make two).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChildState {
+    /// It has not ended (or was only stopped).
+    Running,
+    /// It has ended and is not collected: its pid, group and session are still its own.
+    Ended,
+    /// It was collected already (`ECHILD`), or its number is not a pid: nothing of it may be signalled.
+    Collected,
+}
+
+pub(crate) fn child_state(pid: libc::pid_t) -> io::Result<ChildState> {
     let Ok(id) = libc::id_t::try_from(pid) else {
-        return Ok(false);
+        return Ok(ChildState::Collected);
     };
     loop {
         // SAFETY: an all-zero siginfo_t is a valid out-buffer.
@@ -1791,13 +1807,19 @@ pub(crate) fn ended_unreaped(pid: libc::pid_t) -> io::Result<bool> {
             let pid = unsafe { info.si_pid() };
             // Only an end counts: a child that was stopped (`SIGSTOP`, a debugger) is never taken for ended, whatever a system's
             // `waitid` reports (with only `WEXITED` neither Linux nor macOS reports another state: a defence, which costs nothing).
-            return Ok(pid != 0 && [CLD_EXITED, CLD_KILLED, CLD_DUMPED].contains(&info.si_code));
+            return Ok(
+                if pid != 0 && [CLD_EXITED, CLD_KILLED, CLD_DUMPED].contains(&info.si_code) {
+                    ChildState::Ended
+                } else {
+                    ChildState::Running
+                },
+            );
         }
         let e = io::Error::last_os_error();
         match e.raw_os_error() {
             Some(libc::EINTR) => continue,
             // Already collected (only `Child::try_wait` below does that): there is nothing left to signal safely.
-            Some(libc::ECHILD) => return Ok(false),
+            Some(libc::ECHILD) => return Ok(ChildState::Collected),
             _ => return Err(e),
         }
     }

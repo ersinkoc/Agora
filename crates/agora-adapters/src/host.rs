@@ -1345,8 +1345,9 @@ impl Adapter {
     pub fn exit_status(&mut self, wait: Duration) -> Option<agora_platform::ExitStatus> {
         let end = std::time::Instant::now().checked_add(wait);
         match &mut self.proc {
+            // t-5326: once the adapter has ended, what is left in its process group (Unix) ends with it, before it is collected.
             Proc::Child(c) => loop {
-                let read = c.try_wait().map(|s| {
+                let read = agora_platform::try_wait_group(c).map(|s| {
                     s.map(|s| agora_platform::ExitStatus {
                         code: s.code(),
                         signal: agora_platform::exit_signal(&s),
@@ -1804,10 +1805,8 @@ impl Adapter {
         // and its pipe is gone; it is not waited for (a descendant still holding the pipe must not hang the caller).
         self.writer = None;
         match &mut self.proc {
-            Proc::Child(child) => {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+            // t-5326: the adapter's whole process group (Unix), what it started included, wherever its parent is now.
+            Proc::Child(child) => agora_platform::kill_process_tree(child),
             Proc::Held {
                 control,
                 stop,

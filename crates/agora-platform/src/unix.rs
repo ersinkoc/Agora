@@ -787,6 +787,11 @@ pub(crate) unsafe fn apply_command_steps(
     if let Some(r) = ruleset {
         r.enforce()?;
     }
+    // t-5326: a program on pipes (an adapter) leads a session and a process group of its own, so what it starts stays in that group
+    // when the adapter ends and its children are reparented, and the node ends the group as one ([`crate::try_wait_group`],
+    // [`crate::kill_process_tree`]).
+    // SAFETY: the caller's contract: a process about to `exec` (a fresh fork, never a group leader); `setsid` is async-signal-safe.
+    cvt(unsafe { libc::setsid() })?;
     cloexec_from(3);
     if let Some(fd) = pass {
         // SAFETY: the caller's contract: a process about to `exec`.
@@ -830,6 +835,11 @@ pub(crate) fn start_piped(
             .transpose()?
             .flatten();
         keep_standard_streams_and(&mut cmd, pass_fd);
+        // t-5326: a session and a process group of its own, as on Linux (`apply_command_steps`).
+        // SAFETY: `setsid` is async-signal-safe and touches no memory of the parent; the child is a fresh fork, never a group leader.
+        unsafe {
+            cmd.pre_exec(|| cvt(libc::setsid()).map(|_| ()));
+        }
         git_config
     };
     cmd.stdin(Stdio::piped())
