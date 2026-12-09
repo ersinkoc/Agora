@@ -24,6 +24,12 @@ const RECEIPT_QUERY: &str = r#"query Receipt($id: ID!, $last: Int!) {
 /// How long a delivered attempt is kept once it can no longer be replayed (its prepared record lasts [`KEEP_MS`]): long enough that the
 /// same draft is not sent twice while a person may still be looking at it, after which only a fresh plan and signature send it again.
 const DELIVERED_KEPT_MS: u64 = 30 * 24 * 3_600_000;
+/// F2580 (t-5261): at most the bytes one attempt takes in the journal once its provider id is known. Its fields are bounded where they
+/// enter (project 512 bytes, device 256, draft 64, item and provider id 128 each, every byte at worst escaped as `\u00XX`; action and
+/// nonce 16 bytes), which comes to under 6 KiB; a test checks the bound.
+const ATTEMPT_MAX_BYTES: usize = 8 * 1024;
+/// F2580: at most what a provider id adds to an attempt that has none yet (128 bytes, escaped, in quotes, in place of `null`).
+const PROVIDER_ID_MAX_BYTES: usize = 128 * 6 + 2;
 
 #[derive(serde::Serialize, Deserialize)]
 struct Attempt {
@@ -221,10 +227,10 @@ impl Preparer {
         {
             return Err(invalid("nonce"));
         }
-        if attempts.len() >= MAX_ATTEMPTS {
+        if let Some(limit) = full(&attempts) {
             return Err(Error::new(ErrorCode::NodeResourceLimit)
                 .with("resource", "github.action_attempts")
-                .with("limit", MAX_ATTEMPTS as i64));
+                .with("limit", limit));
         }
         let permission = match input.kind() {
             agora_protocol::v1::GitHubItemKind::PullRequest => "pull_requests",
@@ -498,9 +504,13 @@ fn observe_transition(
 /// observed) older than [`DELIVERED_KEPT_MS`] goes; then, while the journal is still full, the oldest delivered ones. An attempt whose
 /// outcome is unknown is never dropped here: it is what keeps the same item from being sent twice ([`forget_unknown`] is the owner's way
 /// out).
+///
+/// F2580 (t-5261): full also by bytes. The file holds at most `MAX_FILE`, which ids of a realistic length reach before `MAX_ATTEMPTS`, so
+/// the oldest delivered ones go while the journal would not take one more attempt with every provider id still to come ([`has_room`]).
 fn prune(attempts: &mut Vec<Attempt>, now: u64) {
     attempts.retain(|a| a.provider_id.is_none() || now.saturating_sub(a.at_ms) < DELIVERED_KEPT_MS);
-    while attempts.len() >= MAX_ATTEMPTS {
+    let mut cost: usize = attempts.iter().map(attempt_cost).sum();
+    while attempts.len() >= MAX_ATTEMPTS || !has_room(cost) {
         let Some(oldest) = attempts
             .iter()
             .enumerate()
@@ -510,7 +520,36 @@ fn prune(attempts: &mut Vec<Attempt>, now: u64) {
         else {
             break;
         };
+        cost = cost.saturating_sub(attempt_cost(&attempts[oldest]));
         attempts.remove(oldest);
+    }
+}
+
+/// F2580: the bytes an attempt can take in the journal once its outcome is known, with the comma before it.
+fn attempt_cost(attempt: &Attempt) -> usize {
+    let to_come = if attempt.provider_id.is_none() {
+        PROVIDER_ID_MAX_BYTES
+    } else {
+        0
+    };
+    serde_json::to_vec(attempt).map_or(ATTEMPT_MAX_BYTES, |bytes| bytes.len() + 1 + to_come)
+}
+
+/// F2580: whether a journal whose attempts cost `cost` bytes ([`attempt_cost`]) takes one more within `MAX_FILE`: the intent and then
+/// its provider id are each written whole, and an unknown attempt's id may be observed later.
+fn has_room(cost: usize) -> bool {
+    (cost + 2 + ATTEMPT_MAX_BYTES) as u64 <= MAX_FILE
+}
+
+/// F2580: no room for another attempt, by count or by bytes, once [`prune`] has dropped every delivered attempt it may: the limit the
+/// refusal names, `MAX_ATTEMPTS` or, full by bytes, the number of attempts the journal holds.
+fn full(attempts: &[Attempt]) -> Option<i64> {
+    if attempts.len() >= MAX_ATTEMPTS {
+        Some(MAX_ATTEMPTS as i64)
+    } else if !has_room(attempts.iter().map(attempt_cost).sum()) {
+        Some(attempts.len() as i64)
+    } else {
+        None
     }
 }
 
@@ -1522,5 +1561,188 @@ mod tests {
             internal("github.action_provider")
         );
         std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    /// F2580 (t-5261): an attempt shaped as the node writes one for an issue comment, with ids of realistic length.
+    fn f2580_attempt(n: usize, delivered: bool, at_ms: u64) -> Attempt {
+        Attempt {
+            project: "github.com/example-organization/example-repository#0123456789abcdef0123456789abcdef01234567"
+                .into(),
+            repository: 812_345_678,
+            draft: format!("draft-{n:026}"),
+            kind: GitHubItemKind::Issue.into(),
+            number: 1000 + n as u32,
+            operation: GitHubActionOperation::IssueComment.into(),
+            device: "3f2c9a1e-5b7d-4c8e-9a0b-1c2d3e4f5a6b".into(),
+            nonce: (n as u128).to_be_bytes().to_vec(),
+            provider_id: delivered.then(|| format!("IC_kwDOMx1yZs6{n:07}")),
+            item_id: format!("I_kwDOMx1yZs6{n:07}"),
+            at_ms,
+            text_sha256: text_sha256(&format!("comment {n}")),
+            revision: "OPEN@2026-12-06T10:00:00Z".into(),
+            ..attempt(n, false, at_ms)
+        }
+    }
+
+    /// F2580: the bytes `write_attempts` writes for `seeded` with `one` after it.
+    fn f2580_bytes(seeded: &[Attempt], one: &Attempt) -> usize {
+        serde_json::to_vec(seeded).unwrap().len()
+            + serde_json::to_vec(one).unwrap().len()
+            + usize::from(!seeded.is_empty())
+    }
+
+    /// F2580: what `execute_with` does after its checks, on the journal at `path`: read, prune, then the intent and the provider's id.
+    fn f2580_send(
+        path: &Path,
+        now: u64,
+        next: Attempt,
+        called: &Cell<bool>,
+    ) -> GitHubActionDelivery {
+        let mut attempts = read_attempts(path).unwrap();
+        prune(&mut attempts, now);
+        send_once(
+            attempts,
+            next,
+            |a| write_attempts(path, a),
+            || {
+                called.set(true);
+                Some("IC_kwDOMx1yZs6next".into())
+            },
+        )
+        .unwrap()
+    }
+
+    /// F2580 (t-5261): a journal full by bytes long before `MAX_ATTEMPTS` (recent delivered attempts only) makes room for the next
+    /// attempt, as F1 promises: the intent is written, the provider called and its id kept on disk.
+    #[test]
+    fn a_journal_full_by_bytes_makes_room_for_the_next_attempt() {
+        let data = std::env::temp_dir().join(format!("gh-f2580-room-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let path = data.join("github-action-attempts.json");
+        let now = DELIVERED_KEPT_MS * 2;
+        let mut seeded = Vec::new();
+        while f2580_bytes(&seeded, &f2580_attempt(seeded.len(), true, 1)) <= MAX_FILE as usize {
+            seeded.push(f2580_attempt(seeded.len(), true, now - 10_000));
+        }
+        let next = f2580_attempt(seeded.len(), false, now);
+        assert!(
+            f2580_bytes(&seeded, &next) > MAX_FILE as usize && seeded.len() < MAX_ATTEMPTS,
+            "full by bytes, not by count"
+        );
+        write_attempts(&path, &seeded).unwrap();
+        let called = Cell::new(false);
+        let receipt = f2580_send(&path, now, next, &called);
+        assert!(called.get(), "the provider is called");
+        assert_eq!(
+            (receipt.state(), receipt.provider_id.as_str()),
+            (GitHubDeliveryState::Completed, "IC_kwDOMx1yZs6next")
+        );
+        let kept = read_attempts(&path).unwrap();
+        assert_eq!(
+            kept.last().unwrap().provider_id.as_deref(),
+            Some("IC_kwDOMx1yZs6next")
+        );
+        assert!(kept.iter().all(|a| a.provider_id.is_some()));
+        std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    /// F2580 (t-5261): the intent fits by a few bytes but the provider's id would not. The attempt `send_once` writes second is larger
+    /// than its first, so the journal makes room for both: a delivered action is never left recorded as unknown, which would block its
+    /// item as `unknown_previous_attempt`.
+    #[test]
+    fn a_delivered_attempt_is_kept_as_delivered_when_the_intent_fit_by_a_few_bytes() {
+        let data = std::env::temp_dir().join(format!("gh-f2580-edge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let path = data.join("github-action-attempts.json");
+        let now = DELIVERED_KEPT_MS * 2;
+        let next = |n| f2580_attempt(n, false, now);
+        let size = |seeded: &[Attempt]| f2580_bytes(seeded, &next(seeded.len()));
+        let mut seeded = Vec::new();
+        while size(&seeded) <= MAX_FILE as usize {
+            seeded.push(f2580_attempt(seeded.len(), true, now - 10_000));
+        }
+        while size(&seeded) > MAX_FILE as usize - 2 {
+            seeded.pop();
+        }
+        // Two bytes of slack: the intent fits, `"IC_kwDOMx1yZs6next"` in place of `null` does not.
+        let slack = MAX_FILE as usize - size(&seeded);
+        seeded[0].draft.push_str(&"x".repeat(slack - 2));
+        assert_eq!(size(&seeded), MAX_FILE as usize - 2);
+        write_attempts(&path, &seeded).unwrap();
+        let called = Cell::new(false);
+        let receipt = f2580_send(&path, now, next(seeded.len()), &called);
+        assert!(called.get(), "the provider is called");
+        assert_eq!(
+            (receipt.state(), receipt.provider_id.as_str()),
+            (GitHubDeliveryState::Completed, "IC_kwDOMx1yZs6next")
+        );
+        assert_eq!(
+            read_attempts(&path)
+                .unwrap()
+                .last()
+                .unwrap()
+                .provider_id
+                .as_deref(),
+            Some("IC_kwDOMx1yZs6next"),
+            "the provider's id is on disk"
+        );
+        std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    /// F2580 (t-5261): the bounds [`prune`] makes room by hold for the largest attempt its fields allow, with control bytes everywhere
+    /// they could be escaped as `\u00XX`.
+    #[test]
+    fn the_largest_attempt_fits_the_room_the_journal_keeps() {
+        let worst = |provider_id: Option<String>| Attempt {
+            action: vec![255; 16],
+            project: "\"".repeat(512),
+            repository: u64::MAX,
+            draft: "\u{1}".repeat(64),
+            kind: i32::MIN,
+            number: u32::MAX,
+            operation: i32::MIN,
+            device: "\u{1}".repeat(256),
+            nonce: vec![255; 16],
+            provider_id,
+            item_id: "\u{1}".repeat(128),
+            observed: true,
+            at_ms: u64::MAX,
+            text_sha256: "f".repeat(64),
+            revision: "\u{1}".repeat(64),
+        };
+        let known = serde_json::to_vec(&worst(Some("\u{1}".repeat(128))))
+            .unwrap()
+            .len();
+        let unknown = serde_json::to_vec(&worst(None)).unwrap().len();
+        assert!(known <= ATTEMPT_MAX_BYTES, "{known}");
+        assert!(
+            known - unknown <= PROVIDER_ID_MAX_BYTES,
+            "{known} {unknown}"
+        );
+    }
+
+    /// F2580 (t-5261): a journal full by bytes of attempts whose outcome is unknown keeps them all and is full, so `execute_with`
+    /// refuses with the named `node.resource_limit` before it asks the provider anything, not with an internal error.
+    #[test]
+    fn a_journal_full_of_unknown_outcomes_is_full_before_max_attempts() {
+        let now = DELIVERED_KEPT_MS * 2;
+        let mut stuck = Vec::new();
+        while has_room(stuck.iter().map(attempt_cost).sum()) {
+            stuck.push(f2580_attempt(stuck.len(), false, now - 10_000));
+        }
+        let held = stuck.len();
+        assert!(held < MAX_ATTEMPTS);
+        prune(&mut stuck, now);
+        assert_eq!(stuck.len(), held, "no unknown outcome is dropped");
+        // The refusal names the number held, not `MAX_ATTEMPTS`, which a journal full by bytes never reaches.
+        assert_eq!(full(&stuck), Some(held as i64));
+        stuck.pop();
+        assert_eq!(full(&stuck), None);
+        // Full by count first: the limit is `MAX_ATTEMPTS`.
+        let counted: Vec<Attempt> = (0..MAX_ATTEMPTS).map(|n| attempt(n, true, now)).collect();
+        assert!(has_room(counted.iter().map(attempt_cost).sum()));
+        assert_eq!(full(&counted), Some(MAX_ATTEMPTS as i64));
     }
 }

@@ -273,7 +273,10 @@ checkpoint and retention decision.
     [the round's record](../reviews/2026-12-09-evidence-audit-mesh-tools.md), t-5208; the escape sequences an agent writes (replies to
     queries, links, titles, the clipboard, paste, the repaint, both attaches), three fixes (a terminal link's address shown whole and
     as a click opens it, and `agora terminal attach` keeping a program's control strings from the person's terminal):
-    [the round's record](../reviews/2026-12-09-evidence-audit-terminal-escapes.md), t-5244)
+    [the round's record](../reviews/2026-12-09-evidence-audit-terminal-escapes.md), t-5244; the GitHub path on a node (the webhook,
+    the poll, prepared actions and their delivery), one fix (the record of sent actions now makes room by size, so it no longer
+    refuses every action after about 850, nor keeps a sent one as unknown):
+    [the round's record](../reviews/2026-12-09-evidence-audit-github.md), t-5261)
   - [x] Hub pairing, sign-in and device trust, one fix to the removed-browser message. [The round’s record](../reviews/2026-12-09-evidence-audit-front-door.md), t-5169.
     Its Part 2 ran live against a disposable hub: sign-in codes, sessions ended while a window is open, a member's and a viewer's
     reach, and codes or tokens in what the hub and node write, no finding, t-5187.
