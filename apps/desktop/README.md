@@ -104,7 +104,7 @@ shell), anything else (`javascript:`, `data:`, `file:`, `blob:`, `about:blank`) 
 
 **Previews open in the browser** (ADR-0048 Amendment B, t-2321). The app reaches the hub through its own loopback tunnel, and the hub
 lets a preview in only on its own address and port, so the app's Preview pane shows no preview. It says previews open in the person's
-browser instead, with a button that asks the shell (`open_hub_in_browser`, the page's second command in `capabilities/hub-page.json`)
+browser instead, with a button that asks the shell (`open_hub_in_browser`, the page's second command in `hub_page_grant`)
 to open the remembered hub's own address, `https://<hub>/` from `hub.json`, in that browser. The page passes nothing, so it cannot
 send the browser anywhere else. The person signs in there as that browser's device and opens the preview from its pane, as the
 preview's opener. No entry ticket ever leaves the page.
@@ -134,7 +134,7 @@ for a development run):
 - **Approvals waiting:** when the number in the page's title (`(N) Agora`) grows while the window is hidden, minimized or not focused,
   one notification gives the count only. This is always on, as before, and now on macOS too.
 - **An agent finished or needs you:** off until the person turns on **App notifications** in the page's Settings (shown only inside the
-  app). The page asks the shell through its command `notify_agents` (`capabilities/hub-page.json`). It sends only the kind, the
+  app). The page asks the shell through its command `notify_agents` (`hub_page_grant` in `src/main.rs`). It sends only the kind, the
   agent's id and its name. The shell writes the words itself from fixed phrases (`locales/<lang>/desktop.ftl`) and shows the name
   only when it is plain (at most 24 letters, digits, spaces and `. _ @ · -`). It keeps the id to open that agent when the notification
   is clicked. It never shows a notification the page asked for in safe mode.

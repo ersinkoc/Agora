@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The shell's own screens only (local, never a remote page): its connect screen's commands. The hub's page is a remote origin and gets none of these (ADR-0048 decision 2); what it may call is in hub-page.json.",
+  "description": "The shell's own screens only (local, never a remote page): its connect screen's commands. The hub's page is a remote origin and gets none of these (ADR-0048 decision 2); what it may call is granted at run time for the tunnel's page only (hub_page_grant in src/main.rs).",
   "windows": ["main"],
   "local": true,
   "permissions": [

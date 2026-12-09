@@ -1,9 +1,0 @@
-{
-  "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "hub-page",
-  "description": "The hub's page, loaded through the loopback tunnel (http://127.0.0.1:<port>/), may ask for three things. A notification that an agent finished or needs you (ADR-0048 Amendment A): the shell builds the words itself from a fixed phrase and a checked name, keeps the agent's id, limits the rate and refuses in safe mode. And opening the remembered hub's own address in the person's browser, where previews open (ADR-0048 Amendment B): the page passes nothing, the shell opens only https://<hub>/ from hub.json. And a zoom step, in, out or reset (ADR-0048 Amendment C): the shell takes the View menu's own steps within 50-300 % and limits the rate. All three commands check that the page is the current tunnel's. No file system, no shell, no other command, no plugin's command. A plugin's frame is an opaque origin and cannot reach it.",
-  "windows": ["main"],
-  "local": false,
-  "remote": { "urls": ["http://127.0.0.1:*"] },
-  "permissions": ["allow-notify-agents", "allow-open-hub-in-browser", "allow-page-zoom"]
-}

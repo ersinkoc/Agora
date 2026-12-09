@@ -387,3 +387,9 @@ Without the option nothing changes. `agora update` stays as Amendment F says: it
 
 **Proof.** CI's release-install job (t-4509) runs the scripts with `--desktop` / `-Desktop` into scratch folders on Linux, macOS and
 Windows and checks the app's version where the system lets it be read.
+
+**Note (2026-12-09, t-4727).** The hub page's commands are no longer granted by `capabilities/hub-page.json` (`http://127.0.0.1:*`), as
+Amendments A to E say. When a tunnel opens, the shell grants them at run time for that tunnel's page only,
+`http://127.0.0.1:{port}/{index.html}?` (`nav::page_pattern`, `hub_page_grant`), and the window grants of Amendments D and E use the same
+pattern. This narrows how the grant is made, not what it grants: a plugin's frame page from the same origin is not granted
+([the round's record](../reviews/2026-12-09-evidence-audit-desktop-surface.md), F1804).

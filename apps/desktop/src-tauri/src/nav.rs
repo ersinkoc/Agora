@@ -10,6 +10,14 @@
 
 use tauri::Url;
 
+/// The address a grant for the hub's page names (t-4727): the tunnel's exact origin and the page's own path, `/` (or `/index.html`).
+/// Tauri checks a call by the address of the frame that sent it, and a plugin's frame page (`/plugin-frame.html`) comes from the same
+/// origin, so the origin alone would let a frame that held the invoke key call what the page may. The path cannot be written as `/`:
+/// Tauri's `RemoteUrlPattern` reads an empty or `/` path as any path. Any query and fragment match (the page keeps state in its hash).
+pub fn page_pattern(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/{{index.html}}?")
+}
+
 /// What becomes of an address the window was asked to go to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Nav {

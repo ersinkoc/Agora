@@ -30,14 +30,14 @@ pub fn here() -> bool {
     agora_platform::platform_key().is_some_and(|k| k.starts_with("windows-"))
 }
 
-/// The grant for the page of the tunnel on `port`, made when that tunnel opens: the main window, the tunnel's exact origin, Windows only
+/// The grant for the page of the tunnel on `port`, made when that tunnel opens: the main window, the tunnel's page (`nav::page_pattern`), Windows only
 /// (as `titlebar::grant` pins the Mac's).
 pub fn grant(port: u16) -> tauri::ipc::CapabilityBuilder {
     WINDOW_GRANTS.iter().chain([&FRAME_GRANT]).fold(
         tauri::ipc::CapabilityBuilder::new(format!("hub-page-frame-{port}"))
             .local(false)
             .window("main")
-            .remote(format!("http://127.0.0.1:{port}"))
+            .remote(crate::nav::page_pattern(port))
             .platform(tauri::utils::platform::Target::Windows),
         |c, p| c.permission(*p),
     )

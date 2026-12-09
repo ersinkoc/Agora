@@ -33,13 +33,13 @@ pub const WINDOW_GRANTS: [&str; 2] = [
 
 /// The grant for the page of the tunnel on `port`, made when that tunnel opens: the main window, the tunnel's exact origin, macOS only.
 /// The commands are Tauri's own and cannot ask which tunnel is current, as the shell's own commands do (`on_hub_page`), so the origin
-/// is pinned here instead of `capabilities/hub-page.json`'s port pattern.
+/// is pinned here to the tunnel's page (`nav::page_pattern`), never a plugin's frame.
 pub fn grant(port: u16) -> tauri::ipc::CapabilityBuilder {
     WINDOW_GRANTS.iter().fold(
         tauri::ipc::CapabilityBuilder::new(format!("hub-page-window-{port}"))
             .local(false)
             .window("main")
-            .remote(format!("http://127.0.0.1:{port}"))
+            .remote(crate::nav::page_pattern(port))
             .platform(tauri::utils::platform::Target::MacOS),
         |c, p| c.permission(*p),
     )

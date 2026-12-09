@@ -1,7 +1,7 @@
 //! The desktop shell (ADR-0048): a window that remembers one hub, carries its connections through a loopback tunnel that trusts only
 //! the CA the user confirmed, and shows the hub's own page. The shell's commands are for its own local screen (`capabilities/default.json`);
 //! the hub's page, loaded from `http://127.0.0.1:<port>/`, is a remote origin and may call three only: `notify_agents`, which asks for a
-//! notification the shell words itself (`capabilities/hub-page.json`, ADR-0048 Amendment A, `notify.rs`), `open_hub_in_browser`,
+//! notification the shell words itself (`hub_page_grant`, ADR-0048 Amendment A, `notify.rs`), `open_hub_in_browser`,
 //! which opens the remembered hub's own address in the person's browser, where previews open (ADR-0048 Amendment B), and `page_zoom`,
 //! one of the View menu's zoom steps for the keys a native accelerator cannot carry (ADR-0048 Amendment C, `zoom.rs`). On a Mac the
 //! page may also drag and zoom its own window from its drag area, under the title bar drawn over it (ADR-0048 Amendment D, `titlebar.rs`).
@@ -72,9 +72,31 @@ struct SafeStart(AtomicBool);
 #[derive(Default)]
 struct PageZoom(Mutex<zoom::Level>);
 
-/// The tunnels' ports whose page has been granted the window's drag and zoom this run (`titlebar::grant`, ADR-0048 Amendment D).
+/// The tunnels' ports whose page has been granted its commands this run (`hub_page_grant`) and, on a Mac or Windows, its window's
+/// (`titlebar::grant`, `winframe::grant`; ADR-0048 Amendments D and E).
 #[derive(Default)]
 struct FrameGrants(Mutex<Vec<u16>>);
+
+/// The shell commands the hub's page may call (ADR-0048 Amendments A, B and C): a notification, the hub in the person's browser, a zoom
+/// step. No file system, no shell, no other command, no plugin's command; each command also checks the page is the current tunnel's.
+const HUB_PAGE_COMMANDS: [&str; 3] = [
+    "allow-notify-agents",
+    "allow-open-hub-in-browser",
+    "allow-page-zoom",
+];
+
+/// The grant of those commands to the page of the tunnel on `port`, made when the tunnel opens (t-4727; it was a capability file for
+/// `http://127.0.0.1:*`): the main window, the tunnel's page only (`nav::page_pattern`), so neither another port nor a plugin's frame
+/// from the same origin, never local.
+fn hub_page_grant(port: u16) -> tauri::ipc::CapabilityBuilder {
+    HUB_PAGE_COMMANDS.iter().fold(
+        tauri::ipc::CapabilityBuilder::new(format!("hub-page-{port}"))
+            .local(false)
+            .window("main")
+            .remote(nav::page_pattern(port)),
+        |c, p| c.permission(*p),
+    )
+}
 
 /// The menu items' ids.
 const SAFE_ITEM: &str = "open-safe-mode";
@@ -505,26 +527,28 @@ fn title_bar_values<R: Runtime>(window: &tauri::WebviewWindow<R>) {
     let _ = window.eval(titlebar::update(zoom, full));
 }
 
-/// ADR-0048 Amendments D and E: the page of the tunnel on `port` may drag and zoom the main window on a Mac (`titlebar::grant`), and
-/// claim its frame and use its three buttons on Windows (`winframe::grant`), once per port this run. A grant cannot be taken back while
-/// the app runs; the window still goes only to the current tunnel's page (`place`).
-fn grant_window_frame<R: Runtime>(app: &tauri::AppHandle<R>, port: u16) {
-    let grant = if on_a_mac() {
-        titlebar::grant(port)
-    } else if winframe::here() {
-        winframe::grant(port)
-    } else {
-        return;
-    };
+/// The page of the tunnel on `port` gets its commands (`hub_page_grant`) and, by ADR-0048 Amendments D and E, may drag and zoom the main
+/// window on a Mac (`titlebar::grant`), and claim its frame and use its three buttons on Windows (`winframe::grant`), once per port this
+/// run. A grant cannot be taken back while the app runs; the window still goes only to the current tunnel's page (`place`).
+fn grant_hub_page<R: Runtime>(app: &tauri::AppHandle<R>, port: u16) {
     let Some(state) = app.try_state::<FrameGrants>() else {
         return;
     };
     let Ok(mut granted) = state.0.lock() else {
         return;
     };
-    if !granted.contains(&port) && app.add_capability(grant).is_ok() {
-        granted.push(port);
+    if granted.contains(&port) || app.add_capability(hub_page_grant(port)).is_err() {
+        return;
     }
+    granted.push(port);
+    let frame = if on_a_mac() {
+        titlebar::grant(port)
+    } else if winframe::here() {
+        winframe::grant(port)
+    } else {
+        return;
+    };
+    let _ = app.add_capability(frame);
 }
 
 /// ADR-0048 Amendment E (`winframe`): the page claims the window's frame (`own`), so the system's title bar goes and the page draws
@@ -790,7 +814,7 @@ struct PageEvent {
     name: Option<String>,
 }
 
-/// The one command the hub's page may call (`capabilities/hub-page.json`): the page asks for a notification that agents finished or
+/// The first command the hub's page may call (`hub_page_grant`): the page asks for a notification that agents finished or
 /// need you. Taken only from the main window's page while it is the current tunnel's, outside safe mode; each event is checked
 /// (`notify::page_event`), at most `notify::BATCH_MAX` are read, and the rest is the shell's own (`offer`). Answers nothing either way.
 #[tauri::command]
@@ -1209,7 +1233,7 @@ async fn connect_to(
         tunnel.record_in(&dir);
     }
     let local = tunnel.local;
-    grant_window_frame(app, local.port());
+    grant_hub_page(app, local.port());
     let saved = Saved::for_connection(hub, ca_pem, port, local.port());
     // The saved hub holds the CA this app trusts for it, so only its owner may write it: 0600, a protected ACL on Windows (it replaces
     // a file an older version wrote with the umask's mode).
@@ -1840,36 +1864,39 @@ mod tests {
         }
     }
 
-    /// The page's grants, read from the capability file the build embeds: its three commands, the main window, the loopback tunnel's
-    /// address only (each command checks the tunnel's own port too, `on_hub_page`), never local.
+    /// The page's grants (`hub_page_grant`): its three commands, the main window, the tunnel's page only (each command checks the
+    /// tunnel's own port too, `on_hub_page`), never local. Its address pattern as Tauri reads it: the page's path with any query and
+    /// fragment, never the plugin frame page of the same origin (t-4727 F1804), another path, port, scheme or host.
     #[test]
     fn the_hub_page_may_call_its_three_commands_from_the_loopback_tunnel_only() {
         use std::str::FromStr;
-        let cap: serde_json::Value =
-            serde_json::from_str(include_str!("../capabilities/hub-page.json")).unwrap();
         assert_eq!(
-            cap["permissions"],
-            serde_json::json!([
+            super::HUB_PAGE_COMMANDS,
+            [
                 "allow-notify-agents",
                 "allow-open-hub-in-browser",
                 "allow-page-zoom"
-            ])
+            ]
         );
-        assert_eq!(cap["windows"], serde_json::json!(["main"]));
-        assert_eq!(cap["local"], serde_json::json!(false));
-        let urls = cap["remote"]["urls"].as_array().unwrap();
-        assert_eq!(urls.len(), 1);
         let pattern =
-            tauri::utils::acl::RemoteUrlPattern::from_str(urls[0].as_str().unwrap()).unwrap();
+            tauri::utils::acl::RemoteUrlPattern::from_str(&super::nav::page_pattern(4100)).unwrap();
         for ok in [
             "http://127.0.0.1:4100/",
             "http://127.0.0.1:4100",
-            "http://127.0.0.1:61234/?safe#/agent/n%2F1",
-            "http://127.0.0.1:4100/plugin-frame.html",
+            "http://127.0.0.1:4100/index.html",
+            "http://127.0.0.1:4100/?safe#/agent/n%2F1",
+            "http://127.0.0.1:4100/#code=AB12-CD34",
         ] {
-            assert!(pattern.test(&url(ok)), "{ok} is the tunnel's address");
+            assert!(pattern.test(&url(ok)), "{ok} is the tunnel's page");
         }
         for no in [
+            "http://127.0.0.1:4100/plugin-frame.html",
+            "http://127.0.0.1:4100/plugin-frame.html?x#y",
+            "http://127.0.0.1:4100/a/",
+            "http://127.0.0.1:4100/index.htm",
+            "http://127.0.0.1:4100/assets/index.html",
+            "http://127.0.0.1:4101/",
+            "http://127.0.0.1:41000/",
             "https://127.0.0.1:4100/",
             "http://localhost:4100/",
             "http://127.0.0.2:4100/",
@@ -1893,7 +1920,7 @@ mod tests {
                 || p == "allow-page-zoom"));
     }
 
-    /// The grants as Tauri applies them, from the capability files this build embeds: a page at the tunnel's address reaches
+    /// The grants as Tauri applies them, the page's as the shell adds it (`hub_page_grant`): a page at the tunnel's address reaches
     /// `notify_agents` and `open_hub_in_browser` and none of the shell's other commands; the shell's own screen reaches its commands; no
     /// other origin reaches any.
     #[test]
@@ -1916,6 +1943,25 @@ mod tests {
         let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .unwrap();
+        // Nothing for the page before its tunnel's grant; the grant as the shell adds it when that tunnel opens.
+        assert!(tauri::test::get_ipc_response(
+            &main,
+            InvokeRequest {
+                cmd: "page_zoom".into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: url("http://127.0.0.1:4100/"),
+                body: InvokeBody::Json(serde_json::json!({ "step": "in" })),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.into(),
+            },
+        )
+        .err()
+        .is_some_and(|e| e.to_string().contains("not allowed")));
+        {
+            use tauri::Manager;
+            app.add_capability(super::hub_page_grant(4100)).unwrap();
+        }
         let other = tauri::WebviewWindowBuilder::new(&app, "other", Default::default())
             .build()
             .unwrap();
@@ -1994,12 +2040,17 @@ mod tests {
                 "{cmd} is open to the page"
             );
         }
-        // Any other page, or the right page in another window: nothing.
+        // Any other page, or the right page in another window: nothing. A plugin's frame is checked by its own address (wry hands
+        // Tauri the sending frame's URL; t-4727 F1804), the tunnel's origin with the frame page's path, so the grant is the page's path.
         for from in [
             "http://localhost:4100/",
             "https://127.0.0.1:4100/",
             "http://evil.example/",
             "null",
+            "http://127.0.0.1:4100/plugin-frame.html",
+            "http://127.0.0.1:4100/plugin-frame.html?x#y",
+            "http://127.0.0.1:4100/a/",
+            "http://127.0.0.1:4101/",
         ] {
             if let Ok(u) = from.parse::<super::Url>() {
                 assert!(
@@ -2142,7 +2193,6 @@ mod tests {
             for from in [
                 "http://127.0.0.1:4100/",
                 "http://127.0.0.1:4100/?safe#/agent/n%2F1",
-                "http://127.0.0.1:4100/plugin-frame.html",
             ] {
                 assert_eq!(
                     !refused(call(&main, cmd, url(from))),
@@ -2158,7 +2208,8 @@ mod tests {
                 "http://127.0.0.2:4100/",
                 "http://127.0.0.1.evil.example:4100/",
                 "http://evil.example/",
-                // A plugin's frame is sandboxed without allow-same-origin: its origin is opaque, sent as `null`.
+                // A plugin's frame: on a Mac it is checked by its own address (t-4727 F1804), elsewhere it may be sent as `null`.
+                "http://127.0.0.1:4100/plugin-frame.html",
                 "null:",
             ] {
                 if let Ok(u) = from.parse::<super::Url>() {
@@ -2293,7 +2344,8 @@ mod tests {
                 "http://127.0.0.2:4100/",
                 "http://127.0.0.1.evil.example:4100/",
                 "http://evil.example/",
-                // A plugin's frame is sandboxed without allow-same-origin: its origin is opaque, sent as `null`.
+                // A plugin's frame: on a Mac it is checked by its own address (t-4727 F1804), elsewhere it may be sent as `null`.
+                "http://127.0.0.1:4100/plugin-frame.html",
                 "null:",
             ] {
                 if let Ok(u) = from.parse::<super::Url>() {

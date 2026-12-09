@@ -92,15 +92,43 @@ passed three times in a row (`FIX VERIFIED`). It checks:
   - `http://127.0.0.1:{port}/{index.html}?` keeps its pathname. In URLPattern (Node, the same spec as the `urlpattern` crate) it matches
     `/` and `/?a=1#code=x`, and refuses `/plugin-frame.html` and another port.
   - The window only ever rewrites its hash (`App.tsx`, `net/session.ts` keep `pathname`).
-  - Follow-up:
-    - Build `hub-page` at runtime for the tunnel's port, with that root-only path, in place of the static `http://127.0.0.1:*`.
-    - Prove it in a kit build: a plugin frame that is handed the invoke key is still refused.
-    - Correct the description.
-    - This is not done in this round. Changing the capability is an auth-surface change and needs its own review.
-- **Preview frames** are framed from `https://127.0.0.1:17970–17985`, which is https, so `hub-page.json`'s `http://` pattern does not
-  match them.
+  - Done in t-4727: F1804 below.
 
-## Checks
+## F1804. A plugin frame that holds the invoke key reaches the hub page's commands (t-4727)
+
+**What happens.** This is the first observation above, proven.
+- The proof captures the hub page's own `page_zoom` message, key included. `window.ipc` is frozen, so it wraps the `JSON.stringify`
+  that Tauri's ipc script serialises the message with.
+- The real plugin frame posts that exact string, and the hub page zooms.
+- Severity: low, because the frame must first get the key, which Tauri never gives it. The capability alone did not keep the frame out.
+
+`prove_F1804_plugin_frame_with_key_reaches_command.py`, on the t-4696 build, three runs:
+
+```
+control 1, the captured message from the main page zooms it: True
+control 2, the frame with a wrong key changes nothing: True
+EXPECTED: the plugin frame posting the keyed message leaves innerWidth at 1200
+ACTUAL:   innerWidth 1090
+PROBLEM CONFIRMED
+```
+
+**Fix.** `capabilities/hub-page.json` (`http://127.0.0.1:*`) is gone.
+- When a tunnel opens, the shell adds `hub_page_grant(port)` for that tunnel's page only: `nav::page_pattern`,
+  `http://127.0.0.1:{port}/{index.html}?`, with any query and fragment.
+- The titlebar and winframe window grants use the same pattern.
+- The mock-app test now refuses `/plugin-frame.html` and another port. It was red first, with `http://127.0.0.1:4100/plugin-frame.html
+  reached the command`.
+- The pattern test lists what must and must not match, as Tauri's `RemoteUrlPattern` reads it.
+
+**After the fix.** The same proof gave `ACTUAL: innerWidth 1200`, then `PROBLEM NOT REPRODUCED`, three times, with both controls
+passing. `verify_F1804_*` passed three times in a row (`FIX VERIFIED`). It checks each grant from the main page (it acts) and from the
+frame holding the key (refused):
+- `page_zoom`;
+- `open_hub_in_browser` (a line in the logging `open`, or none);
+- the titlebar's `internal_toggle_maximize` (the window's frame).
+
+The F1803 verifier still passes on this build.
+
 
 - `cargo test` in `apps/desktop/src-tauri`: 75 passed (74 before, plus the new test).
 - `cargo clippy --all-targets -- -D warnings`: clean.
@@ -108,3 +136,7 @@ passed three times in a row (`FIX VERIFIED`). It checks:
 - Kit build `cargo tauri build --bundles app`: OK.
 - Windows (WHITE, x86_64-pc-windows-msvc, the patch on `5a1a2c2bb`): `cargo build` finished with no warnings; `cargo test` 75 passed.
 - Linux build: not run (no cfg-gated code was added; blackview has no desktop toolchain).
+- t-4727: `cargo test` in `apps/desktop/src-tauri`, 75 passed (the command and grant tests changed in place, none added). `cargo clippy
+  --all-targets -- -D warnings` and `cargo fmt --check` are clean. The kit build is `dev.agora.desktop.t4727a`. Linux (gmktec, Ubuntu, webkit2gtk-4.1
+  2.52.6, both patches on `e820eecdb`): `cargo build` with no warnings, `cargo test` 75 passed, clippy clean. Windows: a by-hand
+  `desktop.yml` run after the push.
