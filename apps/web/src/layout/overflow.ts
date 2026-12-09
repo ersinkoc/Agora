@@ -19,6 +19,18 @@ export function hiddenTabs(view: { left: number; right: number }, tabs: readonly
   return tabs.filter((x) => x.left < view.left - 1 || x.right > view.right + 1).map((x) => x.id);
 }
 
+// What the strip draws from one measurement: the tabs out of view (each cut, and listed in the "more" menu with its count) and
+// whether the "more" button shows, with the edges to fade. Both are read from the same rectangles, in fractions of a pixel: the
+// browser's `scrollWidth` is rounded, so a tab that reached a pixel and a fraction past the strip was cut while the row was said to
+// overflow by one pixel only, and the button stayed away (CI run 48301579219, a 784 px strip). `reserve` as in `scrollEdges`.
+export function stripOverflow(s: Scroll, view: { left: number; right: number }, tabs: readonly Span[], reserve = 0) {
+  const reach = tabs.length === 0 ? 0
+    : Math.max(0, view.left - Math.min(...tabs.map((x) => x.left))) + Math.max(0, Math.max(...tabs.map((x) => x.right)) - view.right);
+  const overflowing = reach - reserve > 1;
+  const at = Math.abs(s.scrollLeft);
+  return { hidden: hiddenTabs(view, tabs), overflowing, start: overflowing && at > 1, end: overflowing && at + s.clientWidth < s.scrollWidth - 1 };
+}
+
 export type TabSignal = 'needs-you' | 'failed' | 'working';
 // The one thing worth showing on the "more" button about the tabs that are out of sight: a tab that needs you first, then one that ended in
 // an error, then one that works. Nothing for the rest.

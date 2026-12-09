@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hiddenTabs, scrollEdges, squeezeLevel, tabSignal } from './overflow';
+import { hiddenTabs, scrollEdges, squeezeLevel, stripOverflow, tabSignal } from './overflow';
 
 describe('scrollEdges', () => {
   it('has nothing to scroll when the tabs fit', () => {
@@ -30,6 +30,32 @@ describe('hiddenTabs', () => {
   });
   it('lists none when every tab is inside', () => {
     expect(hiddenTabs(view, [{ id: 'a', left: 100, right: 250 }, { id: 'b', left: 250.5, right: 400.4 }])).toEqual([]);
+  });
+});
+
+// CI run 48301579219: at 1540 px the strip was 784 px and its fourth tab reached past it by a pixel and a fraction. That tab was cut
+// (it is out of view by more than a pixel), while the "more" button stayed away, because the browser's rounded `scrollWidth` said the
+// row overflowed by one pixel only: a tab out of reach and an empty "+N".
+describe('stripOverflow (t-5159 follow-up)', () => {
+  const view = { left: 100, right: 884 };
+  const row = (spill: number) => [{ id: 'a', left: 100, right: 279 }, { id: 'b', left: 279, right: 491 }, { id: 'c', left: 491, right: 688 }, { id: 'd', left: 688, right: 884 + spill }];
+  // What the page reports: rectangles in fractions of a pixel, `scrollWidth` rounded.
+  const scroll = (spill: number, width = 784) => ({ scrollLeft: 0, clientWidth: width, scrollWidth: width + Math.max(0, Math.round(spill)) });
+  it('shows the "more" button whenever a tab is out of view, at every fraction of a pixel', () => {
+    for (let tenth = 0; tenth <= 30; tenth++) {
+      const spill = tenth / 10;
+      const o = stripOverflow(scroll(spill), view, row(spill));
+      expect(o.overflowing, `${spill} px past the strip`).toBe(o.hidden.length > 0);
+    }
+  });
+  it('with the button in the row, keeps it exactly when the tabs would not fit the row without it', () => {
+    const more = 44;
+    const narrow = { left: 100, right: 884 - more };
+    for (let tenth = 0; tenth <= 30; tenth++) {
+      const spill = tenth / 10;
+      const o = stripOverflow(scroll(spill + more, 784 - more), narrow, row(spill), more);
+      expect(o.overflowing, `${spill} px past the row without the button`).toBe(hiddenTabs(view, row(spill)).length > 0);
+    }
   });
 });
 

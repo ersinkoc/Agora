@@ -4,7 +4,7 @@ import { Icon } from '../components/Icon';
 import { Menu, type MenuItem } from './Menu';
 import { StateMark } from '../components/StateBadge';
 import type { UiState } from '../model';
-import { hiddenTabs, scrollEdges, squeezeLevel, tabSignal } from './overflow';
+import { squeezeLevel, stripOverflow, tabSignal } from './overflow';
 
 // `word`: the state's own words where they differ from its name (an agent stopped with its machine, `shownState`).
 export interface StripTab { id: string; label: string; active: boolean; state?: UiState; word?: string; failed?: boolean }
@@ -41,12 +41,11 @@ export function TabStrip({ tabs, onPick, children, trailing }: { tabs: readonly 
     }
     const box = el.getBoundingClientRect();
     const spans = tabsRef.current.map((x) => { const r = document.getElementById(`tab-${x.id}`)?.getBoundingClientRect(); return { id: x.id, left: r?.left ?? 0, right: r?.right ?? 0 }; });
-    const ids = hiddenTabs(box, spans);
+    // The "more" button's own width counts as room: measured on the strip it narrows, it would keep itself after the row got wider (t-4664).
+    const { hidden: ids, ...next } = stripOverflow(el, box, spans, moreBox.current?.getBoundingClientRect().width ?? 0);
     setHiddenIds((cur) => (cur.join('\n') === ids.join('\n') ? cur : ids));
     // A tab that is only partly in view would show a fragment of its title: it is not drawn (the "more" menu lists it) until scrolled whole into view.
     for (const x of tabsRef.current) { const n = document.getElementById(`tab-${x.id}`); if (n) n.toggleAttribute('data-cut', ids.includes(x.id) && !x.active); }
-    // The "more" button's own width counts as room: measured on the strip it narrows, it would keep itself after the row got wider (t-4664).
-    const next = scrollEdges(el, moreBox.current?.getBoundingClientRect().width ?? 0);
     setEdges((cur) => (cur.start === next.start && cur.end === next.end && cur.overflowing === next.overflowing ? cur : next));
   }, []);
   useLayoutEffect(measure);
