@@ -5196,33 +5196,73 @@ pub fn start_piped(s: &PipedStart) -> io::Result<std::process::Child> {
     }
     #[cfg(not(unix))]
     {
-        // ADR-0162 (b): none passed on Windows (t-4728), as in `check_start`.
-        if s.pass.is_some() {
-            return Err(PassRefused::Unsupported.into());
-        }
-        let mut cmd = std::process::Command::new(&s.program);
-        cmd.args(&s.args);
-        let git_config = s
-            .sandbox
-            .as_ref()
-            .map(|sb| confine_command(&mut cmd, sb))
-            .transpose()?
-            .flatten();
-        no_console_window(&mut cmd);
-        keep_only_standard_streams(&mut cmd);
-        cmd.stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::inherit())
-            .env_clear()
-            .envs(s.env.iter().map(|(k, v)| (k, v)));
-        if let Some(file) = git_config {
-            cmd.envs(git_config_env(&file));
-        }
-        if let Some(dir) = &s.cwd {
-            cmd.current_dir(dir);
-        }
-        cmd.spawn()
+        piped_command(s)?.spawn()
     }
+}
+
+/// [`start_piped`] with what the child starts kept with it: on Windows the child is in a kill-on-close job from its first
+/// instruction (it starts suspended and is resumed once assigned), so [`try_wait_tree`] and [`kill_tree`] end everything it started,
+/// wherever its parent is by then (t-5326). Unix: [`start_piped`] as it is (its steps make the child lead a process group of its own),
+/// with an empty [`ChildTree`].
+pub fn start_piped_tree(s: &PipedStart) -> io::Result<(std::process::Child, ChildTree)> {
+    #[cfg(unix)]
+    {
+        Ok((start_piped(s)?, ChildTree {}))
+    }
+    #[cfg(not(unix))]
+    {
+        spawn_bounded_child(&mut piped_command(s)?)
+    }
+}
+
+/// [`try_wait_group`] for a child of [`start_piped_tree`]: once it has ended, what is left of its tree is ended too (Windows: the
+/// job; Unix: its process group, before it is collected).
+pub fn try_wait_tree(
+    child: &mut std::process::Child,
+    tree: &ChildTree,
+) -> io::Result<Option<std::process::ExitStatus>> {
+    let status = try_wait_group(child)?;
+    if status.is_some() {
+        tree.end();
+    }
+    Ok(status)
+}
+
+/// [`kill_process_tree`] for a child of [`start_piped_tree`]: ends its whole tree (Windows: the job, then the child) and reaps it.
+pub fn kill_tree(child: &mut std::process::Child, tree: &ChildTree) {
+    tree.end();
+    kill_process_tree(child);
+}
+
+/// The command [`start_piped`] runs on Windows.
+#[cfg(not(unix))]
+fn piped_command(s: &PipedStart) -> io::Result<std::process::Command> {
+    // ADR-0162 (b): none passed on Windows (t-4728), as in `check_start`.
+    if s.pass.is_some() {
+        return Err(PassRefused::Unsupported.into());
+    }
+    let mut cmd = std::process::Command::new(&s.program);
+    cmd.args(&s.args);
+    let git_config = s
+        .sandbox
+        .as_ref()
+        .map(|sb| confine_command(&mut cmd, sb))
+        .transpose()?
+        .flatten();
+    no_console_window(&mut cmd);
+    keep_only_standard_streams(&mut cmd);
+    cmd.stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .env_clear()
+        .envs(s.env.iter().map(|(k, v)| (k, v)));
+    if let Some(file) = git_config {
+        cmd.envs(git_config_env(&file));
+    }
+    if let Some(dir) = &s.cwd {
+        cmd.current_dir(dir);
+    }
+    Ok(cmd)
 }
 
 /// [`start_piped`] through the start step `step` (the agora binary), for the tests of the agora crate. `Unsupported` where

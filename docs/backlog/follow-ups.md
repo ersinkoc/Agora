@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A held ConPTY program sometimes outlasts its Interrupt on Windows** (t-5326 gate, white/agent-85, 2026-12-09; flake).
+  `conpty::held_tests::each_signal_ends_the_program_and_none_reaches_an_ended_one` failed once on WHITE in a full `agora-platform`
+  run ("Interrupt did not end it", conpty.rs:2352; 191 passed, 1 failed), then passed 5 of 5 alone and 192 of 192 in a full rerun.
+  Likely the Ctrl-C's wait is too short under load; if it fails again, widen that wait or say how long the end took.
 - **Changes lists changed files from a names-only source (numstat)** (t-5389, UI round 9 finding 1, 2026-12-09). The Changes place
   shows one row per folder and nothing under it, so a person clicks again to see what changed (shot:
   `docs/screenshots/ui-round9-2026-12-09/changes-chromium-1440-dark.png`; frame 1 in `docs/ux/mockups/2026-12-round9/`). Listing the

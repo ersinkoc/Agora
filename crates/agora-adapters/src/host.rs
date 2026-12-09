@@ -406,8 +406,8 @@ const WRITE_QUEUE: usize = 64;
 
 /// ADR-0093: how the process behind an [`Adapter`] is held and ended.
 enum Proc {
-    /// The node's own child, on pipes the node holds.
-    Child(Child),
+    /// The node's own child, on pipes the node holds, with what it starts (t-5326: its job on Windows, its process group on Unix).
+    Child(Child, agora_platform::ChildTree),
     /// A process the terminal holder runs (Unix): the node talks to it through the holder, and the holder ends it.
     Held {
         pid: u32,
@@ -1331,7 +1331,7 @@ impl Adapter {
     /// The adapter process's id (the agent it hosts runs below it).
     pub fn pid(&self) -> u32 {
         match &self.proc {
-            Proc::Child(c) => c.id(),
+            Proc::Child(c, _) => c.id(),
             Proc::Held { pid, .. } => *pid,
         }
     }
@@ -1345,9 +1345,10 @@ impl Adapter {
     pub fn exit_status(&mut self, wait: Duration) -> Option<agora_platform::ExitStatus> {
         let end = std::time::Instant::now().checked_add(wait);
         match &mut self.proc {
-            // t-5326: once the adapter has ended, what is left in its process group (Unix) ends with it, before it is collected.
-            Proc::Child(c) => loop {
-                let read = agora_platform::try_wait_group(c).map(|s| {
+            // t-5326: once the adapter has ended, what is left of its tree (its job on Windows, its process group on Unix, before it
+            // is collected) ends with it.
+            Proc::Child(c, tree) => loop {
+                let read = agora_platform::try_wait_tree(c, tree).map(|s| {
                     s.map(|s| agora_platform::ExitStatus {
                         code: s.code(),
                         signal: agora_platform::exit_signal(&s),
@@ -1378,7 +1379,7 @@ impl Adapter {
                 dropped.swap(0, Ordering::AcqRel)
             }
             Proc::Held { .. } => 0,
-            Proc::Child(_) => 0,
+            Proc::Child(..) => 0,
         }
     }
 
@@ -1540,7 +1541,7 @@ impl Adapter {
         // Confined (ADR-0047) or not, with its own pipes, the node's stderr (its diagnostics for whoever runs the node, not parsed),
         // only its standard streams (#1011) and no console window; on Linux through the node's start step once the node uses it
         // (ADR-0160 step 4), so the node forks nothing for it.
-        let child = agora_platform::start_piped(&agora_platform::PipedStart {
+        let child = agora_platform::start_piped_tree(&agora_platform::PipedStart {
             program,
             args: cfg.args.iter().map(Into::into).collect(),
             env,
@@ -1556,7 +1557,7 @@ impl Adapter {
     }
 
     fn attach_child(
-        child: Child,
+        (child, tree): (Child, agora_platform::ChildTree),
         start_reader: impl FnOnce(
             ChildStdout,
             Pending,
@@ -1570,7 +1571,7 @@ impl Adapter {
         let tx = Arc::clone(&events);
         // Own the child before starting workers so early errors use the same cleanup as a normal drop.
         let mut adapter = Self {
-            proc: Proc::Child(child),
+            proc: Proc::Child(child, tree),
             writer: None,
             pending: Arc::default(),
             events,
@@ -1579,7 +1580,7 @@ impl Adapter {
             read: Arc::new(AtomicUsize::new(0)),
             reader: None,
         };
-        let Proc::Child(child) = &mut adapter.proc else {
+        let Proc::Child(child, _) = &mut adapter.proc else {
             return Err(io::Error::other("adapter pipes missing"));
         };
         let (stdin, stdout) = child
@@ -1805,8 +1806,9 @@ impl Adapter {
         // and its pipe is gone; it is not waited for (a descendant still holding the pipe must not hang the caller).
         self.writer = None;
         match &mut self.proc {
-            // t-5326: the adapter's whole process group (Unix), what it started included, wherever its parent is now.
-            Proc::Child(child) => agora_platform::kill_process_tree(child),
+            // t-5326: the adapter's whole tree (its job on Windows, its process group on Unix), what it started included, wherever its
+            // parent is now.
+            Proc::Child(child, tree) => agora_platform::kill_tree(child, tree),
             Proc::Held {
                 control,
                 stop,
@@ -2579,17 +2581,18 @@ mod tests {
     /// promptly, every event waits in order for the tick (a resume's replay, ADR-0104 B1), and the queue is bounded from then on.
     #[test]
     fn a_flood_before_the_session_starts_does_not_hold_up_the_start() {
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "host::tests::flood_before_session_start_child",
-                "--nocapture",
-            ])
-            .env("AGORA_TEST_FLOOD_START_CHILD", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let child = agora_platform::spawn_bounded_child(
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "host::tests::flood_before_session_start_child",
+                    "--nocapture",
+                ])
+                .env("AGORA_TEST_FLOOD_START_CHILD", "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped()),
+        )
+        .unwrap();
         let adapter = Adapter::attach_child(child, |stdout, pending, ignored, read, tx| {
             std::thread::Builder::new()
                 .spawn(move || read_loop(stdout, &pending, &ignored, &read, &tx))
@@ -2619,17 +2622,18 @@ mod tests {
     /// answer: before, all 70 MiB were held and the start succeeded.
     #[test]
     fn a_flood_past_the_start_cap_fails_the_start() {
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "host::tests::flood_before_session_start_child",
-                "--nocapture",
-            ])
-            .env("AGORA_TEST_FLOOD_START_CHILD", "big")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let child = agora_platform::spawn_bounded_child(
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "host::tests::flood_before_session_start_child",
+                    "--nocapture",
+                ])
+                .env("AGORA_TEST_FLOOD_START_CHILD", "big")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped()),
+        )
+        .unwrap();
         let adapter = Adapter::attach_child(child, |stdout, pending, ignored, read, tx| {
             std::thread::Builder::new()
                 .spawn(move || read_loop(stdout, &pending, &ignored, &read, &tx))
@@ -2656,14 +2660,15 @@ mod tests {
         {
             return;
         }
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "host::tests::startup_cleanup_child"])
-            .env("AGORA_TEST_STARTUP_CLEANUP_CHILD", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let identity = agora_platform::process_identity(child.id()).unwrap();
+        let child = agora_platform::spawn_bounded_child(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "host::tests::startup_cleanup_child"])
+                .env("AGORA_TEST_STARTUP_CLEANUP_CHILD", "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped()),
+        )
+        .unwrap();
+        let identity = agora_platform::process_identity(child.0.id()).unwrap();
         let result = Adapter::attach_child(child, |_, _, _, _, _| {
             assert!(agora_platform::process_still_running(&identity));
             Err(io::Error::from(io::ErrorKind::WouldBlock))
@@ -2687,14 +2692,15 @@ mod tests {
         {
             return;
         }
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "host::tests::startup_cleanup_child"])
-            .env("AGORA_TEST_STARTUP_CLEANUP_CHILD", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let identity = agora_platform::process_identity(child.id()).unwrap();
+        let child = agora_platform::spawn_bounded_child(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "host::tests::startup_cleanup_child"])
+                .env("AGORA_TEST_STARTUP_CLEANUP_CHILD", "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped()),
+        )
+        .unwrap();
+        let identity = agora_platform::process_identity(child.0.id()).unwrap();
         let (release, open) = channel::<()>();
         let adapter = Adapter::attach_child(child, |stdout, _, _, _, _| {
             Ok(std::thread::spawn(move || {
