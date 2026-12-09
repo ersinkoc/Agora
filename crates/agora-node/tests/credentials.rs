@@ -330,7 +330,7 @@ fn a_resumed_agent_gets_its_secret_again() {
 fn fd_manifest(kind: &str, name: &str, var: &str) -> Manifest {
     let script = format!(
         "env > probe.tmp && mv probe.tmp probe.txt; \
-         eval \"cat <&${var}\" > fd.tmp 2> fd.err; mv fd.tmp fd.txt; sleep 60"
+         cat \"/dev/fd/${var}\" > fd.tmp 2> fd.err; mv fd.tmp fd.txt; sleep 60"
     );
     let launch = serde_json::to_string(&["/bin/sh", "-c", &script]).unwrap();
     Manifest::parse(&format!(
@@ -340,13 +340,31 @@ fn fd_manifest(kind: &str, name: &str, var: &str) -> Manifest {
     .unwrap()
 }
 
+/// t-5405: every descriptor below 10 held open, so the pipe a start makes next has a number of two digits, as it has whenever many
+/// descriptors are open (tests run side by side, a busy node). The agent must read such a number too; dash, Ubuntu's `/bin/sh`, takes
+/// only one digit in `<&N`. Each open takes the lowest free number, so once one returns 10 or more, none below it is free.
+fn hold_single_digit_descriptors() -> Vec<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    let mut held = Vec::new();
+    loop {
+        let file = std::fs::File::open("/dev/null").unwrap();
+        let fd = file.as_raw_fd();
+        held.push(file);
+        if fd >= 10 {
+            return held;
+        }
+    }
+}
+
 /// ADR-0162 (b): the login reaches the agent on a pipe; its own name is in the agent's environment nowhere, not even from what the
 /// node inherited, and the descriptor's variable holds a number only.
 fn assert_login_on_a_descriptor(s: &Setup, policy: &str, name: &str) {
     std::env::set_var("CRD_KEY", "node-env-value");
     let mut sup = s.supervisor(policy, &[]);
     sup.register(fd_manifest("crd", "CRD_KEY", "CRD_KEY_FD"));
+    let low = hold_single_digit_descriptors();
     sup.start(&s.request("crd", name), Instant::now()).unwrap();
+    drop(low);
     let env = s.probe(name);
     assert!(!names(&env, "CRD_KEY"), "{env:?}");
     let fd = env

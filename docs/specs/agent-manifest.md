@@ -749,7 +749,9 @@ A fault in the field (too many or malformed names, a reserved name) refuses the 
 `credential_fd_env` (engine 25) maps one name of `credential_env` to the variable the kind reads that login's descriptor number from.
 For a terminal start with no account chosen, where the policy lists the name for the kind and a value exists, the node writes the value
 into a pipe and passes its read end as an inherited descriptor (`agora_platform::pass_bytes`): the variable holds the number, which is
-no secret, and the name itself is set nowhere in the agent's environment, not even from what the node inherited. That happens where
+no secret, and the name itself is set nowhere in the agent's environment, not even from what the node inherited. The number is
+whichever is free, often more than one digit: a shell launch line reads `/dev/fd/$VAR`, as dash (Ubuntu's `/bin/sh`) takes only one
+digit in `<&N` (t-5405). That happens where
 the start can pass a descriptor (Unix; for an agent the holder starts, a holder of link version 4,
 [the holder link](holder-link.md#passing-a-login-adr-0162-b-link-version-4)); elsewhere (Windows, a holder below version 4, a start
 with an account) the login goes in the environment as above. A pipe that cannot be made fails the start. A kind an adapter starts
