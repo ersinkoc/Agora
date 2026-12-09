@@ -62,8 +62,10 @@ four groups, and on [round 10's sweep](2026-12-09-ui-round10-sweep.md) findings 
 
 1. **The phone still shows the old Settings (L).** At 390 px the window draws `pages/DevicePage.tsx`: one page of 614 lines, every
    card one under the other, with the old cards (Needs you and Sounds apart, a Machines card, "Helper") and without Terminal, Plugins
-   and Advanced. Its tabs are the old cards and run off the screen (round 10, 4). 210 targets under 44 px on it (round 10, 5). Two
-   Settings to keep the same, and the phone's is the one the regroup retired.
+   and Advanced. Its tabs are the old cards and run off the screen (round 10, 4). Two Settings to keep the same, and the phone's is
+   the one the regroup retired. (This run had no touch pointer, so its count of phone targets under 44 px is not one: on a touch
+   screen the window's `pointer: coarse` rule grows buttons, fields and switches to 44 px. Step 6 measures the phone with touch, as
+   `scripts/e2e-phone-frame.mjs` does.)
 2. **No way to find a setting (M).** Eleven sections and about 45 rows; nothing searches them. The command palette finds commands,
    not settings. Keyboard has its own search for its list only.
 3. **No defaults to go back to (M).** Only Keyboard has Reset all. Nothing shows which rows differ from the default, and no row or
@@ -83,11 +85,12 @@ four groups, and on [round 10's sweep](2026-12-09-ui-round10-sweep.md) findings 
    public list, with no search and no fold. At 1024 "Antigravity (structur…" is cut. Each card's links (licence, home page) are 16 px
    tall when opened.
 6. **The window around Settings (S).**
-   - The icon bar highlights Agents as well as Settings while Settings is open (both shots, both widths).
+   - The icon bar highlighted Agents as well as Settings while Settings was open, in this run's shots; a later run on 132944551 did
+     not show it. Step 2 checks it again before changing anything.
    - The right panel (Needs you) stays open beside Settings and takes 320 px from a place that needs none of it.
 7. **Small things (S).**
-   - Every switch is 36 × 20 (Appearance, Notifications, Terminal, Advanced): under 24 px tall.
-   - In WebKit (the desktop app on macOS) the drop-downs are 20–21 px tall: Language, and Lock this window when idle.
+   - (Measured, not counted: every switch is drawn 36 × 20 and, in WebKit, the drop-downs 20–21 px tall. Each stands alone in its
+     row, so WCAG 2.2's 24 px rule holds by its spacing exception, and on a touch screen they grow to 44 px.)
    - Sign-in and lock: the password fields are always open (the regroup put them behind **Set password…** / **Change password…**, not
      built); "You're signed in only here." sits outside the card's padding, and says what "1 session" beside it says.
    - Helpers' header says "Helper", its section "Helpers".
@@ -95,8 +98,9 @@ four groups, and on [round 10's sweep](2026-12-09-ui-round10-sweep.md) findings 
 
 t-5503's two items outside Settings, in the same plan:
 
-8. **Machines' "Hub" pill (S):** the machine that runs the hub carries `shell-machine-hub = Hub`; the UI keeps the hub invisible
-   ("Your Agora", visual-language.md).
+8. **Machines' "Hub" pill (S):** the machine that runs the hub carries `shell-machine-hub = Hub`. Not a fault: ADR-0024 Amendment
+   A (Accepted) makes Hub and Standby visible as machine roles; only visual-language.md's vocabulary row still said "invisible", which
+   is why the sweep counted it. Step 1 corrects that row and keeps the pill.
 9. **Usage's bare numbers (S):** a project row reads "3 agents · 0" and "Tokens by project" shows "0 —" with an empty bar.
 
 ## The plan
@@ -161,8 +165,7 @@ belong to no section (sharper drawing, "Show command names"), and moves to the e
 
 ### H. The frame and small things (findings 6, 7)
 
-The icon bar marks only Settings; the right panel starts closed in Settings (a person's own choice to open it is kept); switches and drop-downs get a
-24 px tall hit area (44 on the phone) without changing their look; the password fields go behind Set / Change password…; the stray
+If it still happens, the icon bar marks only Settings. The right panel starts closed in Settings (a person's own choice to open it is kept); the password fields go behind Set / Change password…; the stray
 session line goes; Advanced gets "Show command names".
 
 ### H2. Saved, Undo, Ctrl+F, links out (the card's points 2, 4, 6)
@@ -174,7 +177,7 @@ session line goes; Advanced gets "Show command names".
 
 ### I. t-5503 outside Settings (findings 8, 9)
 
-- Machines: no "Hub" pill. The machine's own details say, in one quiet line, "Keeps your Agora running" (the hub is never named).
+- Machines: the "Hub" pill stays (ADR-0024 Amendment A); visual-language.md's vocabulary row says so.
 - Usage: "3 agents · 0" becomes "3 agents · no tokens yet" (or the count with its unit); an empty "Tokens by project" says "No usage
   yet" instead of a 0 and an empty bar.
 
