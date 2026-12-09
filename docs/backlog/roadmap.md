@@ -268,7 +268,9 @@ checkpoint and retention decision.
     [the round's record](../reviews/2026-12-09-evidence-audit-update.md), t-5184; untrusted text in the web window (replies, names,
     paths, task text, Team chat, the file and diff views' HTML, links and routes, sizes), one fix (a conversation's link named one
     address and opened another; it now shows where it goes): [the round's record](../reviews/2026-12-09-evidence-audit-untrusted-text.md),
-    t-5210)
+    t-5210; the mesh tools an agent calls (identity, project bounds, lease paths, sizes, helpers), one fix (another machine's posts
+    held to a budget per machine, and kept from pushing others out of a full inbox):
+    [the round's record](../reviews/2026-12-09-evidence-audit-mesh-tools.md), t-5208)
   - [x] Hub pairing, sign-in and device trust, one fix to the removed-browser message. [The round’s record](../reviews/2026-12-09-evidence-audit-front-door.md), t-5169.
     Its Part 2 ran live against a disposable hub: sign-in codes, sessions ended while a window is open, a member's and a viewer's
     reach, and codes or tokens in what the hub and node write, no finding, t-5187.
