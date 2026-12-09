@@ -1,0 +1,1 @@
+- The hub applies project grants to helper links, Team roster entries and local-board route advice in member and viewer windows.
