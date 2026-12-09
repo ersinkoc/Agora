@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { binaryBytes, inputBytes, snapshotAfterSize } from './frames';
 import { TerminalFloat } from './TerminalFloat';
+import { ClipboardShare, fitsClipboardText } from '../components/clipboardShare';
 import { FindBar } from './FindBar';
 import { OfferGate } from './clipboard';
 import { writeClipboardText } from '../net/clipboard';
@@ -62,7 +63,12 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
   const setCtrlBoth = (v: boolean) => { ctrlRef.current = v; setCtrl(v); };
   // Scrolled up: new output is below the view, so a button takes you back. A program offered clipboard text (it needs your say-so).
   const [atBottom, setAtBottom] = useState(true);
-  const [offer, setOffer] = useState<string | undefined>(undefined);
+  const [pendingCopy, setPendingCopy] = useState<{ text: string; source: TerminalSource; agent?: string }>();
+  const offer = pendingCopy?.source === source ? pendingCopy : undefined;
+  const share = useContext(ClipboardShare);
+  const canShare = useMemo(() => !!share && !!offer && fitsClipboardText(offer.text), [share, offer]);
+  const offerAgent = useRef(agent);
+  offerAgent.current = agent;
   const [offerCopyFailed, setOfferCopyFailed] = useState(false);
   const offerVersion = useRef(0);
   const [finding, setFinding] = useState(false);
@@ -73,7 +79,7 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
   const offerRef = (v: string | undefined) => {
     offerVersion.current++;
     pendingOffer.current = v !== undefined;
-    setOffer(v);
+    setPendingCopy(v === undefined ? undefined : { text: v, source, agent: offerAgent.current });
     setOfferCopyFailed(false);
   };
   const [dropNote, setDropNote] = useState<DropNote | undefined>(undefined);
@@ -105,7 +111,10 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
     r.setPrefs(terminalPrefs());
     r.mount(el);
     r.onScrollState(setAtBottom);
-    r.onClipboardOffer((text) => { if (gate.current.accept(Date.now(), pendingOffer.current)) offerRef(text); });
+    r.onClipboardOffer((text) => {
+      if (renderer.current === r && sourceNow.current === source && touchNow.current === touch &&
+          gate.current.accept(Date.now(), pendingOffer.current)) offerRef(text);
+    });
     r.onLinkHover(setLink);
     r.onFindRequest(() => setFinding(true));
     // The bell is a brief ring round the terminal (and nothing else: no sound, no title change).
@@ -202,7 +211,7 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
     if (offer === undefined) return;
     const version = offerVersion.current;
     setOfferCopyFailed(false);
-    void writeClipboardText(offer).then(() => {
+    void writeClipboardText(offer.text).then(() => {
       if (offerVersion.current !== version) return;
       offerRef(undefined);
       renderer.current?.focus();
@@ -219,7 +228,10 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
           // A dismissed question returns typing to its terminal, unless a newer question or a different terminal owns focus now.
           if (!pendingPaste.current && renderer.current === pasteQuestion.renderer && sourceNow.current === pasteQuestion.source && touchNow.current === pasteQuestion.touch) pasteQuestion.renderer.focus();
         }} />}
-      <TerminalFloat atBottom={atBottom} onJump={() => renderer.current?.scrollToBottom()} link={link} offer={offer}
+      <TerminalFloat atBottom={atBottom} onJump={() => renderer.current?.scrollToBottom()} link={link} offer={offer?.text}
+        onShare={canShare && offer ? () => {
+          if (sourceNow.current === offer.source) share?.({ text: offer.text, source: offer.agent ? { agent: offer.agent } : undefined });
+        } : undefined}
         onCopy={copyOffer} offerCopyFailed={offerCopyFailed}
         onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} note={dropNote && t(dropNoteKey(dropNote))} />
     </div>

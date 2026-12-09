@@ -4,12 +4,13 @@ import type { agora } from '../gen/agora.js';
 import { t } from '../i18n';
 import { toHex } from '../net/approval';
 import { writeClipboardText } from '../net/clipboard';
-import { generateClipboardDeviceKey, openClipboardBody, openClipboardPreview, sealClipboardItem, type ClipboardSealedPart } from '../net/clipboardCrypto';
+import { generateClipboardDeviceKey, openClipboardBody, openClipboardPreview, sealClipboardItem, type ClipboardSealedPart, type ClipboardText } from '../net/clipboardCrypto';
 import { clipboardPin, keepClipboardDeviceKey, readClipboardDeviceKey, type StoredClipboardDeviceKey } from '../net/clipboardDevice';
 import { clipboardTransport } from '../net/clipboardTransport';
 import type { ClipboardPaste } from '../net/clipboardTarget';
 import { hubNow } from '../net/hubClock';
 import { Button } from './kit';
+import { fitsClipboardText } from './clipboardShare';
 
 type Transport = ReturnType<typeof clipboardTransport>;
 type Directory = agora.v1.IClipboardDevicesResult;
@@ -32,7 +33,15 @@ async function keyFingerprint(key: Uint8Array): Promise<string> {
   return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(key)))).slice(0, 24);
 }
 
-export function ClipboardDialog({ deviceId, send, paste, onRefused, denied, close }: { deviceId: string; send: Transport; paste?: ClipboardPaste; onRefused: () => void; denied: boolean; close: () => void }) {
+function recipientsOf(directory: Directory) {
+  return (directory.devices ?? []).flatMap((device) => device.enrolled && device.deviceId && device.encryptionPublicKey
+    ? [{ deviceId: device.deviceId, publicKeySpki: device.encryptionPublicKey }] : []);
+}
+
+export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused, denied, close, onEnrollment }: {
+  deviceId: string; send: Transport; initialDraft?: ClipboardText; paste?: ClipboardPaste; onRefused: () => void;
+  denied: boolean; close: () => void; onEnrollment: (enrolled: boolean) => void;
+}) {
   const [key, setKey] = useState<StoredClipboardDeviceKey>();
   const [directory, setDirectory] = useState<Directory>();
   const [fingerprints, setFingerprints] = useState<ReadonlyMap<string, string>>(new Map());
@@ -40,6 +49,7 @@ export function ClipboardDialog({ deviceId, send, paste, onRefused, denied, clos
   const [listing, setListing] = useState<Listing>();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [text, setText] = useState('');
+  const [draft, setDraft] = useState(initialDraft);
   const [opened, setOpened] = useState<{ text: string; entry: Entry }>();
   const [notice, setNotice] = useState<string | undefined>(() => denied ? 'clipboard-window-target-unavailable' : undefined);
   const [loading, setLoading] = useState(true);
@@ -53,8 +63,7 @@ export function ClipboardDialog({ deviceId, send, paste, onRefused, denied, clos
     || (device.deviceId && matched.has(device.deviceId)));
   const valid = (turn: number) => generation.current === turn;
   const fits = (value: string) => {
-    const limit = 64 * 1024;
-    if (value.length <= limit && new TextEncoder().encode(value).length <= limit) return true;
+    if (fitsClipboardText(value)) return true;
     setNotice('clipboard-window-too-large');
     return false;
   };
@@ -67,7 +76,7 @@ export function ClipboardDialog({ deviceId, send, paste, onRefused, denied, clos
       if (!item.itemId || !item.sealedKey) return undefined;
       try {
         const preview = await openClipboardPreview(toHex(item.itemId), reader, fromEnvelope(item.sealedPreview), item.sealedKey);
-        return { id: item.itemId, at: Number(item.createdAtMs), expires: Number(item.expiresAtMs), preview: preview.text, source: preview.source?.device };
+        return { id: item.itemId, at: Number(item.createdAtMs), expires: Number(item.expiresAtMs), preview: preview.text, source: preview.source?.agent ?? preview.source?.device };
       } catch { return undefined; }
     }));
     if (!valid(turn)) return;
@@ -89,6 +98,7 @@ export function ClipboardDialog({ deviceId, send, paste, onRefused, denied, clos
     }));
     if (!valid(turn)) return;
     setDirectory(response);
+    onEnrollment(!!mine.enrolled);
     setFingerprints(new Map(marks.map(({ id, fingerprint }) => [id, fingerprint])));
     setMatched(new Set(marks.filter((mark) => mark.matched).map((mark) => mark.id)));
     if (mine.enrolled) await loadEntries(local, turn);
@@ -97,11 +107,17 @@ export function ClipboardDialog({ deviceId, send, paste, onRefused, denied, clos
   useEffect(() => {
     const turn = ++generation.current;
     void readClipboardDeviceKey(deviceId).then(async (local) => {
-      if (!valid(turn) || !local) return;
+      if (!valid(turn)) return;
+      if (!local) {
+        onEnrollment(false);
+        if (initialDraft) setNotice('clipboard-window-local-only');
+        return;
+      }
       setKey(local);
       await loadDirectory(local, turn, false);
-    }).catch(() => { if (valid(turn)) setNotice('clipboard-window-error'); })
-      .finally(() => { if (valid(turn)) setLoading(false); });
+    }).catch(() => {
+      if (valid(turn)) { onEnrollment(false); setNotice('clipboard-window-error'); }
+    }).finally(() => { if (valid(turn)) setLoading(false); });
     return () => { generation.current++; };
   // The dialog is scoped to the mounted device and transport. A sign-out unmounts it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -138,16 +154,30 @@ export function ClipboardDialog({ deviceId, send, paste, onRefused, denied, clos
     await loadDirectory(local, turn, true);
   });
 
-  async function addText(value: string, turn: number) {
-    if (!key || !directory || !listing || !enrolled || !recipientsMatched || !fits(value)) return;
-    if (!value) {
+  async function addText(item: ClipboardText, turn: number) {
+    if (!key || !directory || !listing || !enrolled || !recipientsMatched || !fits(item.text)) return;
+    if (!item.text) {
       setNotice('clipboard-window-no-text');
       return;
     }
+    const recipients = recipientsOf(directory);
+    if (draft) {
+      // The confirmed offer must have the same audience the dialog showed. The signed put also
+      // carries this revision, so a change between verification and storage is refused at the hub.
+      const current = (await send({ devices: {} }))?.devices;
+      if (!valid(turn)) return;
+      const currentRecipients = current ? recipientsOf(current) : [];
+      const currentKeys = new Map(currentRecipients.map((recipient) => [recipient.deviceId, toHex(recipient.publicKeySpki)]));
+      if (currentKeys.get(deviceId) !== toHex(key.publicKeySpki)) onEnrollment(false);
+      if (!current || String(current.membershipRevision) !== String(directory.membershipRevision) ||
+          currentRecipients.length !== recipients.length ||
+          recipients.some((recipient) => currentKeys.get(recipient.deviceId) !== toHex(recipient.publicKeySpki))) {
+        setNotice('clipboard-window-error');
+        return;
+      }
+    }
     const itemId = crypto.getRandomValues(new Uint8Array(16));
-    const recipients = (directory.devices ?? []).flatMap((device) => device.enrolled && device.deviceId && device.encryptionPublicKey
-      ? [{ deviceId: device.deviceId, publicKeySpki: device.encryptionPublicKey }] : []);
-    const sealed = await sealClipboardItem(toHex(itemId), { text: value }, recipients);
+    const sealed = await sealClipboardItem(toHex(itemId), item, recipients);
     if (!valid(turn)) return;
     await send({ put: {
       itemId, expectedMembershipRevision: directory.membershipRevision, expectedClearGeneration: listing.clearGeneration,
@@ -156,6 +186,7 @@ export function ClipboardDialog({ deviceId, send, paste, onRefused, denied, clos
     } });
     if (!valid(turn)) return;
     setText('');
+    setDraft(undefined);
     await loadEntries(key, turn);
   }
 
@@ -179,7 +210,7 @@ export function ClipboardDialog({ deviceId, send, paste, onRefused, denied, clos
           </div>
           <Dialog.Description className="m-0 text-sm text-muted">{t('clipboard-window-description')}</Dialog.Description>
           {loading && <p role="status">{t('clipboard-window-loading')}</p>}
-          {!loading && !directory && <Button variant="primary" disabled={busy} onClick={enable}>{t('clipboard-window-enable')}</Button>}
+          {!loading && !directory && !draft && <Button variant="primary" disabled={busy} onClick={enable}>{t('clipboard-window-enable')}</Button>}
           {directory && !enrolled && <>
             <p className="m-0 text-sm">{t('clipboard-window-pending')}</p>
             <code>{fingerprints.get(deviceId)}</code>
@@ -212,13 +243,14 @@ export function ClipboardDialog({ deviceId, send, paste, onRefused, denied, clos
                 })}>{t('clipboard-window-remove-device')}</Button>
               </div>)}
             </details>
-            <label className="grid gap-1 text-sm">{t('clipboard-window-add-label')}
-              <textarea ref={input} rows={3} value={text} onChange={(event) => {
+            {draft?.source?.agent && <p className="m-0 text-sm text-muted" dir="auto">{t('clipboard-window-share-source', { agent: draft.source.agent })}</p>}
+            <label className="grid gap-1 text-sm">{t(draft ? 'clipboard-window-share-preview' : 'clipboard-window-add-label')}
+              <textarea ref={input} rows={3} value={draft?.text ?? text} readOnly={!!draft} onChange={(event) => {
                 if (fits(event.target.value)) { setText(event.target.value); setNotice(undefined); }
               }} className="rounded-s border border-line bg-surface-0 p-2" />
             </label>
             <div className="flex flex-wrap gap-2">
-              <Button disabled={busy || !listing || !recipientsMatched} onClick={() => run(async (turn) => {
+              {!draft && <Button disabled={busy || !listing || !recipientsMatched} onClick={() => run(async (turn) => {
                 let copied: string;
                 try { copied = await navigator.clipboard.readText(); }
                 catch {
@@ -228,10 +260,11 @@ export function ClipboardDialog({ deviceId, send, paste, onRefused, denied, clos
                   }
                   return;
                 }
-                if (valid(turn)) await addText(copied, turn);
-              })}>{t('clipboard-window-read')}</Button>
-              <Button variant="primary" disabled={busy || !text || !listing || !recipientsMatched}
-                onClick={() => run((turn) => addText(text, turn))}>{t('clipboard-window-add')}</Button>
+                if (valid(turn)) await addText({ text: copied }, turn);
+              })}>{t('clipboard-window-read')}</Button>}
+              <Button variant="primary" className={draft ? 'max-md:min-h-[var(--tap)]' : undefined}
+                disabled={busy || !(draft?.text ?? text) || !listing || !recipientsMatched}
+                onClick={() => run((turn) => addText(draft ?? { text }, turn))}>{t('clipboard-window-add')}</Button>
               <Button disabled={busy} onClick={() => run(async (turn) => { if (key) await loadDirectory(key, turn, false); })}>{t('clipboard-window-refresh')}</Button>
               <Button disabled={busy || !entries.length} onClick={() => run(async (turn) => {
                 if (!key) return;

@@ -766,3 +766,7 @@ Use **Add copied text**. If the window cannot read your clipboard, paste into th
 focus its terminal or draft before opening the command palette (Ctrl+Shift+K from a terminal), then use **Paste here**. A draft stays
 unsent, and terminals use the same confirmation as ordinary paste. Use **Clear clipboard** to remove
 the shared items.
+
+After enabling Clipboard on this device, use **Copy to your devices** on a Last Reply preview or a terminal's Copy offer.
+Review the offered text in Clipboard and confirm with **Add to clipboard**. The selected agent's name travels encrypted with
+the preview. **Copy** in the original offer still copies to this device.

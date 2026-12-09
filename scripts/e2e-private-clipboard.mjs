@@ -18,14 +18,37 @@ const close = (page) => clipboardButton(page, 'Close').click();
 const click = (page, name) => clipboardButton(page, name).click();
 const refresh = (page) => click(page, 'Refresh');
 
+const screenshots = process.env.AGORA_SCREENSHOTS;
+async function captureClipboard(page, stem, widths = [1440, 1024, 390]) {
+  if (!screenshots) return;
+  mkdirSync(screenshots, { recursive: true });
+  for (const width of widths) {
+    const height = width === 390 ? 844 : 900;
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((wanted) => document.documentElement.dataset.theme === wanted, theme);
+      await page.screenshot({ path: join(screenshots, `${stem}-${width}-${theme}.png`), animations: 'disabled' });
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+
 const fixture = mkdtempSync(join(tmpdir(), 'agora-clipboard-'));
 const trace = join(fixture, 'terminal');
 const logger = join(fixture, 'terminal.mjs');
+const offerText = 'Reviewed terminal clipboard fixture';
 writeFileSync(trace, '');
 writeFileSync(logger, `
   import { appendFileSync } from 'node:fs';
   process.stdin.setRawMode(true);
-  process.stdin.on('data', (data) => appendFileSync(process.argv[2], data));
+  process.stdin.on('data', (data) => {
+    if (data.length === 1 && data[0] === 126) {
+      process.stdout.write(String.fromCharCode(27) + ']52;c;' + '${Buffer.from(offerText).toString('base64')}' + String.fromCharCode(7));
+      return;
+    }
+    appendFileSync(process.argv[2], data);
+  });
   process.stdout.write('Clipboard fixture ready');
 `);
 
@@ -55,6 +78,8 @@ try {
   await click(sender, 'The codes match');
   await refresh(receiver);
   await clipboard(receiver).getByText('Your shared clipboard is empty.').waitFor();
+  // Pin the first device on the second one before sharing in the reverse direction.
+  await click(receiver, 'The codes match');
 
   const text = 'From the other profile…\nİkinci satır 🌍';
   await clipboard(sender).getByRole('textbox', { name: 'Paste text to share' }).fill(text);
@@ -124,27 +149,40 @@ try {
   for (let attempt = 0; attempt < 50 && !readFileSync(trace).length; attempt++) await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(readFileSync(trace, 'utf8'), text.replaceAll('\n', '\r'), 'only the selected remote PTY receives the text');
 
-  const screenshots = process.env.AGORA_SCREENSHOTS;
-  if (screenshots) {
-    mkdirSync(screenshots, { recursive: true });
-    await openClipboard(receiver);
-    for (const width of [1440, 1024, 390]) {
-      await receiver.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      for (const theme of ['light', 'dark']) {
-        await receiver.emulateMedia({ colorScheme: theme });
-        await receiver.waitForFunction((wanted) => document.documentElement.dataset.theme === wanted, theme);
-        await receiver.screenshot({ path: join(screenshots, `clipboard-${width}-${theme}.png`), animations: 'disabled' });
-      }
-    }
-    await close(receiver);
-  }
+  await terminal.focus();
+  await receiver.keyboard.type('~');
+  const share = receiver.getByRole('button', { name: 'Copy to your devices', exact: true });
+  await share.waitFor();
+  await captureClipboard(receiver, 'terminal-copy-offer', [1440, 1024]);
+  await share.click();
+  const stagedText = clipboard(receiver).getByRole('textbox', { name: 'Text to share' });
+  assert.equal(await stagedText.inputValue(), offerText);
+  assert.equal(await stagedText.getAttribute('readonly'), '');
+  const sourceLabel = (await clipboard(receiver).locator('p').filter({ hasText: /^From / }).innerText()).slice(5);
+  assert.ok(sourceLabel);
+  await close(receiver);
+  await refresh(sender);
+  assert.equal(await clipboard(sender).getByText(offerText, { exact: true }).count(), 0, 'dismissing the preview did not send an item');
+
+  await share.click();
+  await stagedText.waitFor();
+  await captureClipboard(receiver, 'clipboard-offer');
+  await click(receiver, 'Add to clipboard');
+  await clipboard(receiver).getByRole('listitem').filter({ hasText: offerText }).waitFor();
+  const senderOffer = clipboard(sender).getByRole('listitem').filter({ hasText: offerText });
+  await refresh(sender);
+  await senderOffer.getByText(sourceLabel, { exact: true }).waitFor();
+  await senderOffer.getByRole('button', { name: 'Open item', exact: true }).click();
+  assert.equal(await clipboard(sender).getByRole('textbox', { name: 'Open item' }).inputValue(), offerText);
+
+  if (screenshots) await captureClipboard(sender, 'clipboard');
 
   await click(sender, 'Clear clipboard');
   await clipboard(sender).getByText('Your shared clipboard is empty.').waitFor();
   await openClipboard(receiver);
   await clipboard(receiver).getByText('Your shared clipboard is empty.').waitFor();
   assert.deepEqual(errors, []);
-  console.log('PASS: independent profiles, matched enrollment, encrypted transfer, draft and remote terminal paste, and clear.');
+  console.log('PASS: independent profiles, matched enrollment, encrypted transfer, draft and remote terminal paste, confirmed terminal offer with source, and clear.');
 } finally {
   await stack?.close();
   rmSync(fixture, { recursive: true, force: true });

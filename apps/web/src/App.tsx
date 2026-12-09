@@ -6,6 +6,9 @@ import { ShowAcceptedTasks } from './components/SharedBoards';
 import { AcknowledgeHandoffContext } from './components/BoardHandoffs';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import { ClipboardDialog } from './components/ClipboardDialog';
+import { ClipboardShare, fitsClipboardText } from './components/clipboardShare';
+import type { ClipboardText } from './net/clipboardCrypto';
+import { readClipboardDeviceKey } from './net/clipboardDevice';
 import { focusedClipboardTarget } from './net/clipboardTarget';
 import { clipboardTransport } from './net/clipboardTransport';
 import { useOwnFrame, WindowFrame } from './net/desktopFrame';
@@ -45,7 +48,7 @@ import { leftTyped, notSent, readyStarted, settleInstruction, takeDue, type Firs
 import { quotaObs, approvalList, boards, costByProject, projectChoices, projectChannels, projectLocations, recentMessages, HELD_MESSAGES, machines, machinesOnline, shown, tiles, type ApprovalModel, type View } from './net/view';
 import { signUpdate, type UpdateActions } from './net/nodeUpdate';
 import { demoUpdate, demoUpdateActions, withDemoUpdates } from './demoUpdate';
-import { approvalFailureKey, indexedDbStore, remoteStartFailureKey, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, type Device, type RemoteGrantChoice } from './net/approval';
+import { approvalFailureKey, indexedDbStore, remoteStartFailureKey, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, toHex, type Device, type RemoteGrantChoice } from './net/approval';
 import { answerFields, answerPlan } from './net/always';
 import type { StartChoice } from './components/StartApproval';
 import { forgetSkipAnswer, forgetSkipCapable, isSkipCapable, recordSkipAnswer, signSkip, SKIP_ACTION } from './net/skipApproval';
@@ -187,7 +190,8 @@ export function App() {
   // The shell is drawn only by the window (Console) on a larger screen: pages without it (This device, My machines, …) keep every surface.
   const shellDrawn = shellOn && !phone;
   const [palette, setPalette] = useState(false);
-  const [clipboardOpen, setClipboardOpen] = useState(false);
+  const [clipboardOpening, setClipboardOpening] = useState<{ owner: ReturnType<typeof clipboardTransport>; draft?: ClipboardText }>();
+  const [clipboardEnrollment, setClipboardEnrollment] = useState<{ owner: ReturnType<typeof clipboardTransport> }>();
   const clipboardOwner = useRef<ReturnType<typeof clipboardTransport>>(undefined);
   const [clipboardDenied, setClipboardDenied] = useState(false);
   const clipboardTarget = useRef<ReturnType<typeof focusedClipboardTarget>>(undefined);
@@ -250,8 +254,30 @@ export function App() {
   const clipboard = useMemo(() => hub && api && device && link === 'live' && window.isSecureContext
     && hubCapabilities.includes('clipboard.v1') ? clipboardTransport((command) => api.command('', command), device) : undefined,
   [hub, api, device, link, hubCapabilities]);
-  clipboardOwner.current = locked ? undefined : clipboard;
-  useEffect(() => { if (!clipboard) setClipboardOpen(false); }, [clipboard]);
+  const clipboardOwnerNow = locked ? undefined : clipboard;
+  clipboardOwner.current = clipboardOwnerNow;
+  useEffect(() => {
+    setClipboardOpening((opening) => opening?.owner === clipboardOwnerNow ? opening : undefined);
+    setClipboardEnrollment((enrollment) => enrollment?.owner === clipboardOwnerNow ? enrollment : undefined);
+    if (!clipboardOwnerNow || !device) return;
+    let active = true;
+    void readClipboardDeviceKey(device.id).then(async (local) => {
+      if (!active || !local) return;
+      const directory = (await clipboardOwnerNow({ devices: {} }))?.devices;
+      const mine = directory?.devices?.find((candidate) => candidate.deviceId === device.id && candidate.enrolled);
+      if (active && clipboardOwner.current === clipboardOwnerNow && mine?.encryptionPublicKey &&
+          toHex(mine.encryptionPublicKey) === toHex(local.publicKeySpki)) setClipboardEnrollment({ owner: clipboardOwnerNow });
+    }).catch(() => { /* An unavailable shared clipboard leaves the local Copy actions available. */ });
+    return () => { active = false; };
+  }, [clipboardOwnerNow, device]);
+  const offerClipboard = useCallback((draft: ClipboardText) => {
+    const owner = clipboardOwner.current;
+    if (!owner || clipboardEnrollment?.owner !== owner || !draft.text || !fitsClipboardText(draft.text)) return false;
+    clipboardTarget.current = undefined;
+    setClipboardDenied(false);
+    setClipboardOpening({ owner, draft });
+    return true;
+  }, [clipboardEnrollment]);
   // ADR-0061: this person's registered devices as the hub lists them, their fingerprints, and the requests put off for now.
   const [mine, setMine] = useState<DeviceInfo[]>([]);
   const [prints, setPrints] = useState<Map<string, string>>(new Map());
@@ -808,7 +834,7 @@ export function App() {
     if (!hub) return;
     setLocked(true);
     forgetToken(hub.token);
-    setClipboardOpen(false);
+    setClipboardOpening(undefined);
     clipboardTarget.current = undefined;
     let finished = false;
     const finish = () => {
@@ -1286,7 +1312,7 @@ export function App() {
       clipboardTarget.current = palette ? paletteOrigin.current : focusedClipboardTarget();
       paletteOrigin.current = undefined;
       setClipboardDenied(false);
-      setClipboardOpen(true);
+      setClipboardOpening({ owner: clipboard });
     } } : false,
     'attention.next': { run: next },
     'go.home': { run: () => { go('#/'); if (shellDrawn) requestPlace('home'); else if (!phone) requestPanel('fleet'); } },
@@ -1431,6 +1457,7 @@ export function App() {
     <QuotaProvider obs={quotaList} machines={quotaMachines}>
     <CloseAgentContext.Provider value={hub && api && changes ? closeAgent : undefined}>
     <RestartAgentContext.Provider value={restartAgent}>
+    <ClipboardShare.Provider value={clipboardOwnerNow && clipboardEnrollment?.owner === clipboardOwnerNow ? offerClipboard : undefined}>
     <LastReplyContext.Provider value={lastReplyAccess}>
     <ChatActionsContext.Provider value={chatActions}>
     <AcknowledgeHandoffContext.Provider value={api && ownsMachines(role) ? async (deliveryId) => {
@@ -1522,12 +1549,15 @@ export function App() {
           onAnswer={async (approve, replace) => { const result = await pairing.ui!.onAnswer(request, approve, replace); if (result === 'ok') done(true); return result; }} /> }))}
         after={recordOwner && changes && !waiting[0] && !shownSignIn && recordToConfirm ? { key: `address:${recordDraftKey}`, render: (more, done) => <HubRecordCard draft={recordToConfirm} current={recordInForce ?? undefined} moreWaiting={more}
           onConfirm={async () => { const result = await confirmRecord(); if (result === undefined) done(true); return result; }} onLater={() => { setRecordLater((l) => new Set(l).add(recordDraftKey)); done(); }} /> } : undefined} />
-      {!locked && clipboardOpen && clipboard && device && <ClipboardDialog key={device.id} deviceId={device.id} send={clipboard}
-        paste={clipboardTarget.current} denied={clipboardDenied} onRefused={() => {
-          if (clipboardOwner.current !== clipboard) return;
+      {clipboardOwnerNow && clipboardOpening?.owner === clipboardOwnerNow && device && <ClipboardDialog
+        key={`${device.id}:${clipboardOpening.draft ? 'offer' : 'clipboard'}`} deviceId={device.id} send={clipboardOwnerNow}
+        initialDraft={clipboardOpening.draft} paste={clipboardTarget.current} denied={clipboardDenied} onEnrollment={(enrolled) => {
+          if (clipboardOwner.current === clipboardOwnerNow) setClipboardEnrollment(enrolled ? { owner: clipboardOwnerNow } : undefined);
+        }} onRefused={() => {
+          if (clipboardOwner.current !== clipboardOwnerNow) return;
           setClipboardDenied(true);
-          setClipboardOpen(true);
-        }} close={() => { clipboardTarget.current = undefined; setClipboardOpen(false); }} />}
+          setClipboardOpening({ owner: clipboardOwnerNow });
+        }} close={() => { clipboardTarget.current = undefined; setClipboardOpening(undefined); }} />}
       {palette && <CommandPalette items={items} onClose={(chosen) => {
         if (chosen?.id !== 'clipboard.open') paletteOrigin.current = undefined;
         setPalette(false);
@@ -1568,6 +1598,7 @@ export function App() {
     </AcknowledgeHandoffContext.Provider>
     </ChatActionsContext.Provider>
     </LastReplyContext.Provider>
+    </ClipboardShare.Provider>
     </RestartAgentContext.Provider>
     </CloseAgentContext.Provider>
     </QuotaProvider>

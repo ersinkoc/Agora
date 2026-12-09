@@ -7,6 +7,7 @@ import type { AgentTileModel } from '../model';
 import { LAST_REPLY_CAPABILITY, lastReplyAsk, lastReplyReasonKey, offersLastReply, type LastReplyAnswer } from '../net/lastReply';
 import { MAX_OFFER, showableText } from '../terminal/clipboard';
 import { CloseAgentMenu } from './CloseAgent';
+import { ClipboardShare } from './clipboardShare';
 import { LastReplyContext, LastReplyDialog, type LastReplyAccess } from './LastReply';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -69,9 +70,11 @@ describe('Copy last reply: when it is offered', () => {
 });
 
 describe('Copy last reply: the dialog', () => {
-  const show = async (answer: LastReplyAnswer, agents = [agent()]) => {
+  const show = async (answer: LastReplyAnswer, agents = [agent()], share?: React.ContextType<typeof ClipboardShare>) => {
     const a = access(answer);
-    act(() => root.render(<LastReplyDialog agents={agents} access={a} />));
+    act(() => root.render(<ClipboardShare.Provider value={share}>
+      <LastReplyDialog agents={agents} access={a} />
+    </ClipboardShare.Provider>));
     expect(dialog()).toBeNull();
     act(() => lastReplyAsk.ask('n1/a-1'));
     await flush();
@@ -97,6 +100,45 @@ describe('Copy last reply: the dialog', () => {
     await flush();
     expect(writeText).toHaveBeenCalledWith(normal);
     expect(dialog()).toBeNull();
+  });
+
+  it('stages the reviewed reply and its agent only when Copy to your devices is pressed', async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const share = vi.fn(() => true);
+    await show({ text: 'one\r\ntwo', cut: false }, [agent()], share);
+    expect(share).not.toHaveBeenCalled();
+    click(byText(t('clipboard-window-copy-devices'), dialog()!));
+    expect(share).toHaveBeenCalledWith({ text: 'one\ntwo', source: { agent: 'WrongStack' } });
+    expect(writeText).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+
+    await show({ text: 'one line', cut: false }, [agent()], share);
+    click(byText(t('last-reply-copy-button'), dialog()!));
+    await flush();
+    expect(writeText).toHaveBeenCalledWith('one line');
+    expect(share).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps sharing unavailable without enrollment or for refused or oversized text', async () => {
+    const action = () => byText(t('clipboard-window-copy-devices'), dialog()!);
+    const share = vi.fn(() => true);
+    await show({ text: 'local only', cut: false });
+    expect(action()).toBeUndefined();
+    act(() => lastReplyAsk.cancel());
+
+    await show({ text: 'bad\u202e', cut: false }, [agent()], share);
+    expect(action()).toBeUndefined();
+    act(() => lastReplyAsk.cancel());
+
+    await show({ text: '🧪'.repeat(16_384) + 'x', cut: false }, [agent()], share);
+    expect(action()).toBeUndefined();
+    expect(byText(t('last-reply-copy-button'), dialog()!)).toBeDefined();
+    act(() => lastReplyAsk.cancel());
+
+    await show({ text: '🧪'.repeat(16_384), cut: false }, [agent()], share);
+    expect(action()).toBeDefined();
+    expect(share).not.toHaveBeenCalled();
   });
 
   it('Close copies nothing, and a reply that was cut says so', async () => {

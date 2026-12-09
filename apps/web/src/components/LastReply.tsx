@@ -1,6 +1,6 @@
 import { writeClipboardText } from '../net/clipboard';
 import * as Dialog from '@radix-ui/react-dialog';
-import { createContext, useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
@@ -9,6 +9,7 @@ import { MAX_OFFER, showableText } from '../terminal/clipboard';
 import { OfferPreview, OfferSize } from '../terminal/TerminalFloat';
 import { Icon } from './Icon';
 import { Button } from './kit';
+import { ClipboardShare, fitsClipboardText } from './clipboardShare';
 
 /** ADR-0150: what the window can do for an agent's last reply: whether to offer it for an agent, and asking its machine for it. Absent
  * without a hub (the gallery and the demo). A context, so the agent's menu reads it wherever it is drawn. */
@@ -51,18 +52,21 @@ const shownOf = (answer: LastReplyAnswer): Shown => {
 export function LastReplyDialog({ agents, access }: { agents: readonly AgentTileModel[]; access: LastReplyAccess | undefined }) {
   const asked = useLastReplyAsk();
   const agent = asked === undefined ? undefined : agents.find((a) => a.id === asked);
-  const [shown, setShown] = useState<Shown>({ at: 'loading' });
+  const share = useContext(ClipboardShare);
+  const [loaded, setLoaded] = useState<{ forAgent: string; shown: Shown }>();
+  const shown: Shown = loaded && loaded.forAgent === asked ? loaded.shown : { at: 'loading' };
+  const canShare = useMemo(() => !!share && shown.at === 'reply' && fitsClipboardText(shown.text), [share, shown]);
   const [copyFailed, setCopyFailed] = useState(false);
   const gen = useRef(0);
   const open = !!agent && !!access;
   useEffect(() => {
     const mine = ++gen.current;
-    setShown({ at: 'loading' });
+    setLoaded(undefined);
     setCopyFailed(false);
     if (!open || !agent || !access) return;
     access.read(agent).then(
-      (answer) => { if (gen.current === mine) setShown(shownOf(answer)); },
-      () => { if (gen.current === mine) setShown({ at: 'failed', code: 'hub.unreachable' }); },
+      (answer) => { if (gen.current === mine) setLoaded({ forAgent: agent.id, shown: shownOf(answer) }); },
+      () => { if (gen.current === mine) setLoaded({ forAgent: agent.id, shown: { at: 'failed', code: 'hub.unreachable' } }); },
     );
     return () => { gen.current++; };
   }, [open, asked]); // eslint-disable-line react-hooks/exhaustive-deps -- asked again only for another agent, not for each new view
@@ -103,6 +107,10 @@ export function LastReplyDialog({ agents, access }: { agents: readonly AgentTile
           {copyFailed && <p role="alert" className="m-0 text-danger">{t('last-reply-copy-failed')}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <Button onClick={() => lastReplyAsk.cancel()}>{t('last-reply-close')}</Button>
+            {canShare && shown.at === 'reply' && <Button className="max-md:min-h-[var(--tap)]" onClick={() => {
+              if (lastReplyAsk.get() !== agent.id) return;
+              if (share?.({ text: shown.text, source: name ? { agent: name } : undefined })) lastReplyAsk.cancel();
+            }}>{t('clipboard-window-copy-devices')}</Button>}
             {shown.at === 'reply' && <Button variant="primary" onClick={() => copy(shown.text)}><Icon name="copy" className="size-3.5" />{t('last-reply-copy-button')}</Button>}
           </div>
         </Dialog.Content>
