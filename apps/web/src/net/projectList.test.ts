@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import {
   MAX_FOLDERS, MAX_PROJECTS, STORAGE_KEY, addProject, mergeProjectLists, pinProject, projectListSnapshot, projectListValue, readProjectList,
-  removeProject, resetProjectList, type ProjectEntry,
+  putBackProject, removeProject, resetProjectList, restoreProject, type ProjectEntry,
 } from './projectList';
 import { sidebarProjects } from './sidebarProjects';
 
@@ -87,6 +87,33 @@ describe('ADR-0157 the person\'s project list', () => {
     expect([...merged].map(([id, e]) => [id, e.name, e.removed ?? false, e.at])).toEqual([
       ['a', '', true, 20], ['b', 'hub', false, 30], ['c', 'future', false, 1000], ['d', 'hub only', false, 5],
     ]);
+  });
+
+  it('undoes the removal of a project only shown for its agents with an entry newer than the mark, so a mark the hub already has does not come back (t-5494)', () => {
+    removeProject('p-3', kv, 40);
+    const hub = projectListSnapshot(kv); // the mark reached the hub
+    restoreProject('p-3', undefined, kv, 50);
+    expect(projectListSnapshot(kv).get('p-3')).toEqual({ name: '', folders: [], pinned: false, at: 50 });
+    expect(mergeProjectLists(projectListSnapshot(kv), hub).get('p-3')?.removed).toBeUndefined();
+    // An entry the person kept comes back as it was.
+    addProject('p-4', 'docs', { node: 'laptop', path: '/home/a/docs' }, true, kv, 60);
+    const before = projectListSnapshot(kv).get('p-4');
+    removeProject('p-4', kv, 70);
+    restoreProject('p-4', before, kv, 80);
+    expect(projectListSnapshot(kv).get('p-4')).toEqual({ ...before, at: 80 });
+  });
+
+  it('puts a removed project back as an entry newer than the mark, so the hub\'s copy of the mark does not bring the removal back (t-5494)', () => {
+    removeProject('p-1', kv, 40);
+    const hub = projectListSnapshot(kv);
+    putBackProject('p-1', 'auth-service', kv, 50);
+    expect(projectListSnapshot(kv).get('p-1')).toEqual({ name: 'auth-service', folders: [], pinned: false, at: 50 });
+    const merged = mergeProjectLists(projectListSnapshot(kv), hub);
+    expect(merged.get('p-1')?.removed).toBeUndefined();
+    // A project in the list is left as it is.
+    addProject('p-2', 'docs', { node: 'laptop', path: '/home/a/docs' }, true, kv, 60);
+    putBackProject('p-2', 'other', kv, 70);
+    expect(projectListSnapshot(kv).get('p-2')).toMatchObject({ name: 'docs', pinned: true, at: 60 });
   });
 });
 

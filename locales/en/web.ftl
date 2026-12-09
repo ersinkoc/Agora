@@ -2438,6 +2438,9 @@ project-remove-body = { $count ->
 project-remove-keep = Keep it
 project-removed = Removed { $name }
 project-removed-undo = Undo
+# t-5494: puts a project the person removed from their list back in it (Board's Removed group, a removed project's board).
+project-put-back = Put back
+project-put-back-named = Put { $name } back in your list
 project-add = Add a project
 project-add-folder = Folder
 project-pin-on-add = Pin it to the top
@@ -4352,6 +4355,10 @@ shell-board-workspaces-line = { $count ->
    *[other] { $machines } machines
 }
 shell-board-show = Show
+# t-5494: Board's group of the projects the person removed from their list; folded at first.
+shell-board-removed = Removed
+# t-5494: above a board whose project the person removed from their list, opened by a link.
+shell-board-not-listed = Not in your list
 shell-board-show-active = { $count ->
     [one] 1 filter in force
    *[other] { $count } filters in force

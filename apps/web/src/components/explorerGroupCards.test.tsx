@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { MachineModel } from '../net/view';
-import { removeProject, restoreProject } from '../net/projectList';
+import { removeProject, resetProjectList } from '../net/projectList';
 import { Explorer } from './Explorer';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -73,7 +73,7 @@ describe('the left list (t-5122)', () => {
       expect(other.classList.contains('ide-group')).toBe(true);
       expect(other.firstElementChild?.classList.contains('ide-group__head')).toBe(true);
       expect(other.querySelector('.ide-group__body [data-agent-row="build/a3"]')).not.toBeNull();
-    } finally { act(() => restoreProject('id:api', undefined)); }
+    } finally { act(() => { localStorage.clear(); resetProjectList(); }); }
   });
 
   it('a folded group is its title band alone', () => {

@@ -92,6 +92,15 @@ As built (the development page's demo machines):
   - With agents running, it asks first, with **Keep it** as the focused answer. The project's agents stay listed under **Other
     agents** until they end.
   - An agent that needs you always shows in Needs you, whatever the list says.
+- **The window shell's other project lists follow the same list** (t-5494). Board's projects and Home's Projects show no removed
+  project, put pinned ones first, and give each row the same ⋯ (Pin or Unpin, Colour, Plan limits…, Remove from list, with the same
+  question and Undo). The Agents list's project picker offers no removed project. "All projects" on Board leaves removed ones out.
+  - **Putting a project back:** Undo while its line shows; **Add a project** on its folder; Board's **Removed** group, folded at
+    first and shown only while one of the person's removed projects has a board, with **Put back** on each; or the board itself
+    while it is the one shown (a project removed while its board was open), which says "Not in your list" with **Put back**. Put
+    back is a change of its own, newer than the removal, so the person's other devices take it back too.
+  - **Usage and Changes still list every project.** They report the tokens agents used and the files they changed, and hiding a
+    removed project's changes would hide work nobody has reviewed yet. Usage also groups projects by name, not by id.
 
 ## Narrow windows
 

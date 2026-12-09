@@ -9,7 +9,7 @@ import { Menu, type MenuItem } from '../layout/Menu';
 import { childPath, directoryReasonKey, knownFolders, type DirectoryInfo, type DirectoryListing } from '../net/directory';
 import { visible } from '../net/hidden';
 import type { MachineColour } from '../net/machineColour';
-import { addProject, pinProject, projectIdOk } from '../net/projectList';
+import { addProject, pinProject, projectIdOk, projectListSnapshot, removeProject, restoreProject, type ProjectEntry, type ProjectList } from '../net/projectList';
 import { useProjectQuotaAccess } from '../net/projectQuota';
 import type { SidebarProject } from '../net/sidebarProjects';
 import { refusalCode } from '../net/startRefusal';
@@ -35,11 +35,10 @@ export const useProjectAdding = () => useContext(ProjectAddContext);
 /** Only a project id the machine gave can be kept in the list; a group of agents whose machine gave none is shown, not kept. */
 export const keepable = (key: string) => projectIdOk(key) && !key.startsWith('local:');
 
-/** A project row's menu: pin or unpin, its colour, and Remove from list. */
 /** A project row's ⋯: its start entries first when this window may start agents (`start`, read when the menu opens; ProjectStart.tsx),
  * then Pin or Unpin, Colour, Plan limits… (ADR-0156: the owner of the whole hub changes its settings and sees what the project sees;
  * anyone else whose hub answers sees what the project sees) and Remove from list. */
-export function ProjectMenu({ row, colour, onRemove, start, className }: { row: SidebarProject; colour?: MachineColour; onRemove: () => void; start?: () => MenuItem[]; className?: string }) {
+export function ProjectMenu({ row, colour, onRemove, start, className }: { row: Pick<SidebarProject, 'key' | 'name' | 'pinned'>; colour?: MachineColour; onRemove: () => void; start?: () => MenuItem[]; className?: string }) {
   const quota = useProjectQuotaAccess();
   const quotaView = useQuotaViewAccess();
   const [quotaOpen, setQuotaOpen] = useState(false);
@@ -56,6 +55,45 @@ export function ProjectMenu({ row, colour, onRemove, start, className }: { row: 
     {quotaOpen && quota && <ProjectQuotaDialog access={quota} view={quotaView} projectId={row.key} name={row.name} onClose={() => setQuotaOpen(false)} />}
     {quotaOpen && !quota && quotaView && <ProjectQuotaViewDialog access={quotaView} projectId={row.key} name={row.name} onClose={() => setQuotaOpen(false)} />}
   </>;
+}
+
+/** Where a row's ⋯ (and +) sit: at the row's end, shown on hover or focus, always where there is no hover. */
+export const projectRowActions = 'absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-inherit opacity-0 focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100';
+
+/**
+ * Remove from list as every project list does it (t-5494): at once when no agent runs in the project, else after the question; then a
+ * short "Removed web-shop · Undo" line. `runningIn` counts the agents running in a project. Render `dialog` once and `line` at the
+ * list's top.
+ */
+export function useProjectRemoval(runningIn: (key: string) => number, lineClassName = 'm-0 mx-1 mb-1.5') {
+  const [removing, setRemoving] = useState<{ key: string; name: string }>();
+  const [removed, setRemoved] = useState<{ key: string; name: string; before?: ProjectEntry }>();
+  useEffect(() => {
+    if (!removed) return;
+    const timer = setTimeout(() => setRemoved(undefined), 8000);
+    return () => clearTimeout(timer);
+  }, [removed]);
+  const remove = (row: { key: string; name: string }) => {
+    const before = projectListSnapshot().get(row.key);
+    removeProject(row.key);
+    setRemoving(undefined);
+    setRemoved({ key: row.key, name: row.name, before });
+  };
+  const ask = (row: { key: string; name: string }) => { if (runningIn(row.key) > 0) setRemoving(row); else remove(row); };
+  const dialog = removing ? <RemoveProjectDialog name={removing.name} agents={runningIn(removing.key)} onKeep={() => setRemoving(undefined)} onRemove={() => remove(removing)} /> : null;
+  const line = removed ? <p role="status" data-project-removed className={`${lineClassName} flex items-center gap-2 rounded-s border border-line bg-surface-1 px-2 py-1 text-xs`}>
+    <span className="min-w-0 flex-1 truncate">{t('project-removed', { name: visible(removed.name) })}</span>
+    <button type="button" className="ide-chip flex-none text-ink" onClick={() => { restoreProject(removed.key, removed.before); setRemoved(undefined); }}>{t('project-removed-undo')}</button>
+  </p> : null;
+  return { ask, dialog, line };
+}
+
+/** Pinned projects first, by name, as the Agents list puts them (t-5494); the others keep the order they came in. */
+export function pinnedFirst<T>(rows: readonly T[], list: ProjectList, key: (r: T) => string, name: (r: T) => string): T[] {
+  const isPinned = (r: T) => { const e = list.get(key(r)); return !!e?.pinned && !e.removed; };
+  const pinned = rows.filter(isPinned)
+    .sort((a, b) => name(a).localeCompare(name(b), undefined, { sensitivity: 'base', numeric: true }) || (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+  return [...pinned, ...rows.filter((r) => !isPinned(r))];
 }
 
 /** The question before removing a project that agents still run in: Keep it is the answer in focus. */

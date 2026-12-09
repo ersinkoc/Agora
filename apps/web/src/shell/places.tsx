@@ -27,6 +27,9 @@ import type { Crumb, Place, PlaceProps } from './place';
 import { visible } from '../net/hidden';
 import { BoardAddTask, BoardProjectPage, BoardProjectRows, BoardShowRows, Two, openBoardPage, useBoardPage } from './boardProject';
 import { boardKey } from '../net/view';
+import { putBackProject, useProjectList } from '../net/projectList';
+import { useProjectColourOf } from '../net/projectColour';
+import { ProjectMenu, pinnedFirst, projectRowActions, useProjectRemoval } from '../components/SidebarProjects';
 
 // What needs you: every request, and every agent that waits without one (the same count as the window's status line).
 export function needsCount(s: Pick<PanelState, 'approvals' | 'fleet'>): number {
@@ -49,6 +52,20 @@ function SideCalm({ line, hint }: { line: string; hint: string }) {
 function Group({ label, count }: { label: string; count?: React.ReactNode }) {
   return <div className="shell-group"><span>{label}</span>{count !== undefined && <span className="shell-group__count">{count}</span>}</div>;
 }
+
+/** A project row with its ⋯ at the end (t-5494): the menu the Agents list gives a project (Pin, Colour, Plan limits…, Remove from list). */
+function ProjectRow({ id, name, colourOf, onRemove, children }: { id: string; name: string; colourOf: (id: string) => ReturnType<ReturnType<typeof useProjectColourOf>>; onRemove: (row: { key: string; name: string }) => void; children: ReactNode }) {
+  const list = useProjectList();
+  const pinned = !!list.get(id)?.pinned;
+  return <div className="group relative" data-shell-project={id}>
+    {children}
+    <span className={projectRowActions} data-group-actions>
+      <ProjectMenu row={{ key: id, name, pinned }} colour={colourOf(id)} onRemove={() => onRemove({ key: id, name })} className="ide-iconbtn size-6" />
+    </span>
+  </div>;
+}
+/** How many agents run in a project, for Remove from list's question. */
+const runningIn = (fleet: PanelState['fleet']) => (id: string) => fleet.filter((a) => !a.closed && a.projectId === id).length;
 
 /** A project's name as Home shows it (t-3963): the name its first open agent gives it. A project's folder can be named differently on each
  *  machine ("webshop", "desk-webshop"), so the Board takes this name too, and a project without an open agent keeps its board's. */
@@ -81,7 +98,12 @@ function useProjects(state: PanelState) {
 }
 
 function HomeSecond({ state, nav }: PlaceProps) {
-  const projects = useProjects(state);
+  // t-5494: a project the person removed from their list is not listed (its agents still are, on Home and in Agents); pinned ones first.
+  const list = useProjectList();
+  const all = useProjects(state);
+  const projects = pinnedFirst(all.filter((p) => !list.get(p.id)?.removed), list, (p) => p.id, (p) => p.name);
+  const colourOf = useProjectColourOf(state.fleet);
+  const removal = useProjectRemoval(runningIn(state.fleet), 'm-0 mb-1.5');
   // t-5390: a machine's dot follows the link too; while it is down, none is known to be online.
   const live = state.link === 'live';
   const online = live ? state.machines.filter((m) => m.online).length : 0;
@@ -90,13 +112,17 @@ function HomeSecond({ state, nav }: PlaceProps) {
     <div className="shell-list">
       {/* t-5434: no Projects heading with nothing under it (the first run), as Board's list. */}
       {projects.length > 0 && <Group label={t('shell-projects')} />}
-      {projects.map((p) => <ListRow key={p.id} leading={<Icon name="folder" className="size-4 text-muted" />} onClick={() => nav.go('board', p.id)}
-        label={<span className="shell-two"><b>{p.name}</b><span>{t('shell-project-line', { count: p.agents, machines: [...p.machines].join(', ') })}</span></span>}
-        meta={p.needs > 0 ? <span className="shell-count shell-count--needs">{p.needs}</span> : undefined} />)}
+      {removal.line}
+      {projects.map((p) => <ProjectRow key={p.id} id={p.id} name={p.name} colourOf={colourOf} onRemove={removal.ask}>
+        <ListRow leading={<Icon name="folder" className="size-4 text-muted" />} onClick={() => nav.go('board', p.id)}
+          label={<span className="shell-two"><b>{p.name}</b><span>{t('shell-project-line', { count: p.agents, machines: [...p.machines].join(', ') })}</span></span>}
+          meta={p.needs > 0 ? <span className="shell-count shell-count--needs">{p.needs}</span> : undefined} />
+      </ProjectRow>)}
       <Group label={t('shell-machines')} count={`${online}/${state.machines.length}`} />
       {state.machines.map((m) => <ListRow key={m.id} href={`#/machines/${encodeURIComponent(m.id)}`} leading={<span aria-hidden className={`shell-dot ${live && m.online ? 'shell-dot--on' : ''}`} />}
         label={<span className="shell-two"><b>{m.name}</b><span>{m.online ? t('ide-status-agents', { count: state.fleet.filter((a) => !a.closed && a.machineId === m.id).length }) : t('shell-machine-offline')}</span></span>} />)}
     </div>
+    {removal.dialog}
   </>;
 }
 
@@ -209,24 +235,69 @@ const boardLine = (tasks: readonly { status: string }[]) =>
 // Board: the projects with a board, how many tasks each has and how many are being done; then All projects, every board at once (t-4270).
 // Its head's one primary action is Add task (t-4357).
 function BoardSecond({ state, nav }: PlaceProps) {
-  const boards = namedBoards(state).filter((b) => !b.writer);
-  const shown = shownBoard(boards, nav.item);
-  const shownOne = boards.find((b) => b.projectId === shown);
+  const { listed: boards, removed } = useListedBoards(state);
+  const shown = shownBoardOf(boards, removed, nav.item);
+  const shownOne = boards.find((b) => b.projectId === shown) ?? removed.find((b) => b.projectId === shown);
+  const colourOf = useProjectColourOf(state.fleet);
+  const removal = useProjectRemoval(runningIn(state.fleet), 'm-0 mb-1.5');
   return <>
     <SideTitle labelKey="shell-place-board">{shownOne && <BoardAddTask board={shownOne} />}</SideTitle>
     {boards.length > 0 && <Group label={t('shell-group-projects')} />}
     <div className="shell-list" data-board-projects="">
-      {boards.map((b) => <ListRow key={b.projectId} current={shown === b.projectId} onClick={() => { openBoardPage(b.projectId, 'columns'); nav.go('board', b.projectId); }} leading={<Icon name="folder" className="size-4 text-muted" />}
-        label={<Two name={b.project} line={boardLine(b.tasks)} strong />} />)}
+      {removal.line}
+      {boards.map((b) => <ProjectRow key={b.projectId} id={b.projectId} name={b.project} colourOf={colourOf} onRemove={removal.ask}>
+        <ListRow current={shown === b.projectId} onClick={() => { openBoardPage(b.projectId, 'columns'); nav.go('board', b.projectId); }} leading={<Icon name="folder" className="size-4 text-muted" />}
+          label={<Two name={b.project} line={boardLine(b.tasks)} strong />} />
+      </ProjectRow>)}
       {boards.length > 0 && <ListRow current={nav.item === ALL_BOARDS} onClick={() => nav.go('board', ALL_BOARDS)} leading={<Icon name="board" className="size-4 text-muted" />}
         label={<Two name={t('shell-all-projects')} line={boardLine(boards.flatMap((b) => b.tasks))} />} />}
       {boards.length === 0 && <SideCalm line={t('board-view-empty-title')} hint={t('board-view-empty-hint')} />}
     </div>
+    <BoardRemovedRows boards={removed} />
+    {removal.dialog}
     {/* t-4304: the shown board's filters (Show, folded at first), then the project's Team and Workspaces, which open in the main area. */}
     {shownOne && <BoardShowRows board={shownOne} />}
     {shownOne && <BoardProjectRows board={shownOne} group={(label) => <Group label={label} />} />}
   </>;
 }
+/** The person's boards (not the ones others write), as Board lists them (t-5494): the ones in their list, pinned first, and apart the ones
+ *  they removed from it. */
+function useListedBoards(state: Pick<PanelState, 'fleet' | 'boards'>) {
+  const list = useProjectList();
+  return useMemo(() => {
+    const own = namedBoards(state).filter((b) => !b.writer);
+    const listed = pinnedFirst(own.filter((b) => !list.get(b.projectId)?.removed), list, (b) => b.projectId, (b) => b.project);
+    const removed = own.filter((b) => list.get(b.projectId)?.removed);
+    return { listed, removed };
+  }, [state, list]);
+}
+/** The board Board shows: a removed project's board too while it is the one chosen (it was open when the person removed it), else as
+ *  shownBoard. */
+function shownBoardOf(listed: readonly { projectId: string }[], removed: readonly { projectId: string }[], item: string | undefined) {
+  return item && removed.some((b) => b.projectId === item) ? item : shownBoard(listed, item);
+}
+
+/** Board's Removed group (t-5494): the projects the person took out of their list that still have a board, folded at first, each with
+ *  Put back. Only there while there is one. */
+function BoardRemovedRows({ boards }: { boards: readonly { projectId: string; project: string }[] }) {
+  const [open, setOpen] = useState(false);
+  if (boards.length === 0) return null;
+  return <>
+    <button type="button" className="shell-group w-full cursor-pointer text-start hover:text-ink" aria-expanded={open} data-board-removed-toggle=""
+      onClick={() => setOpen(!open)}>
+      <Icon name="chevron" className={`size-3.5 transition-transform duration-150 ${open ? 'rotate-90' : 'rtl:rotate-180'}`} />
+      <span>{t('shell-board-removed')}</span>
+      <span className="shell-group__count">{boards.length}</span>
+    </button>
+    {open && <div className="shell-list" data-board-removed="">
+      {boards.map((b) => <ListRow key={b.projectId} leading={<Icon name="folder" className="size-4 text-muted" />}
+        label={<span className="truncate text-muted">{visible(b.project)}</span>}
+        meta={<button type="button" className="ide-chip text-ink" onClick={() => putBackProject(b.projectId, b.project)}
+          aria-label={t('project-put-back-named', { name: visible(b.project) })}>{t('project-put-back')}</button>} />)}
+    </div>}
+  </>;
+}
+
 /** Board's item for All projects: every board, the boards other people write included, as the side panel lists them. */
 export const ALL_BOARDS = '*';
 const BOARD_LAST = 'agora.shell.board.last';
@@ -249,8 +320,9 @@ export function shownBoard(boards: readonly { projectId: string }[], item: strin
 // All projects, or no board at all, shows every project's board as the side panel listed them.
 function BoardMain(p: PlaceProps) {
   const boards = namedBoards(p.state);
-  const own = boards.filter((b) => !b.writer);
-  const id = shownBoard(own, p.nav.item);
+  const { listed, removed } = useListedBoards(p.state);
+  const own = [...listed, ...removed];
+  const id = shownBoardOf(listed, removed, p.nav.item);
   const { item, go } = p.nav;
   useEffect(() => {
     if (!id) return;
@@ -259,12 +331,17 @@ function BoardMain(p: PlaceProps) {
   }, [id, item, go]);
   const page = useBoardPage(id);
   const board = id ? own.find((b) => b.projectId === id) : undefined;
-  if (!board) return <DetailsMain {...p} state={{ ...p.state, boards }} tab="board" />;
+  // All projects (or no board): every board but the ones the person removed from their list (t-5494).
+  if (!board) return <DetailsMain {...p} state={{ ...p.state, boards: boards.filter((b) => !removed.some((r) => r.projectId === b.projectId)) }} tab="board" />;
   return <div className="shell-scroll">
     <div className="flex min-w-0 items-baseline gap-3">
       <h2 className="shell-main__title">{board.project}</h2>
       <span className="text-sm text-muted" data-board-task-count="">{t('projects-task-count', { count: board.tasks.length })}</span>
     </div>
+    {removed.some((b) => b.projectId === board.projectId) && <p role="status" data-board-not-listed="" className="m-0 mt-1 flex items-center gap-2 text-sm text-muted">
+      <span>{t('shell-board-not-listed')}</span>
+      <button type="button" className="ide-chip text-ink" onClick={() => putBackProject(board.projectId, board.project)}>{t('project-put-back')}</button>
+    </p>}
     {page === 'columns' ? <BoardColumns board={board} queryKey={boardKey(board)} onNavigate={() => p.nav.go('agents')} />
       : <BoardProjectPage board={board} page={page} machines={p.state.machines} />}
   </div>;

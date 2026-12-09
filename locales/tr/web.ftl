@@ -2357,6 +2357,9 @@ project-remove-body = { $count ->
 project-remove-keep = Kalsın
 project-removed = { $name } çıkarıldı
 project-removed-undo = Geri al
+# t-5494: kişinin listesinden çıkardığı bir projeyi listeye geri koyar.
+project-put-back = Geri koy
+project-put-back-named = { $name } projesini listene geri koy
 project-add = Proje ekle
 project-add-folder = Klasör
 project-pin-on-add = En üste sabitle
@@ -4185,6 +4188,10 @@ shell-board-team-roles = { $count } rol
 shell-board-team-none = Henüz rol yok
 shell-board-workspaces-line = { $machines } makinede { $count } kopya
 shell-board-show = Göster
+# t-5494: Pano'da kişinin listesinden çıkardığı projelerin grubu; önce kapalı.
+shell-board-removed = Çıkarılanlar
+# t-5494: listeden çıkarılmış bir projenin panosu bir bağlantıyla açıldığında üstünde.
+shell-board-not-listed = Listende değil
 shell-board-show-active = { $count } filtre uygulanıyor
 shell-board-every-agent = Tüm ajanlar
 shell-board-every-machine = Tüm makineler

@@ -20,9 +20,9 @@ import { useProjectColourOf } from '../net/projectColour';
 import { modelWords } from './ModelChip';
 import { cleanAgentName, MAX_AGENT_NAME, setAgentName } from '../net/agentNames';
 import { groupFleet, projectKeyOf, sharedAcross, sortByUrgency, type GroupBy, type ProjectSpread } from '../net/fleet';
-import { projectListSnapshot, removeProject, restoreProject, useProjectList, type ProjectEntry } from '../net/projectList';
+import { useProjectList } from '../net/projectList';
 import { sidebarProjects, type SidebarProject } from '../net/sidebarProjects';
-import { AddProjectDialog, ProjectMenu, RemoveProjectDialog, useProjectAdding } from './SidebarProjects';
+import { AddProjectDialog, ProjectMenu, projectRowActions, useProjectAdding, useProjectRemoval } from './SidebarProjects';
 import { useCommands } from '../keys/registry';
 import { ProjectPlus, ProjectStartNotes, startMenuItems, useProjectStarterOfWindow } from './ProjectStart';
 import { agentNumberLabels, matchesAgentNumber } from '../net/agentNumber';
@@ -196,6 +196,8 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   // docs/ux/sidebar-projects.md (ADR-0157): grouped by project, the list is the person's projects (added, pinned) and every project an
   // agent runs in; a project they removed shows no row and its agents are listed under Other agents.
   const kept = useProjectList();
+  // t-5494: the project picker offers no project the person removed from their list, unless it is the one chosen now.
+  const pickable = useMemo(() => projects.filter(([id]) => id === project || !kept.get(id)?.removed), [projects, project, kept]);
   const rows = useMemo(() => {
     if (by !== 'project') return undefined;
     return sidebarProjects(fleet.filter((a) => !a.closed || !!a.interrupted), kept, filter);
@@ -216,21 +218,9 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     } : false,
   });
   const [addOpen, setAddOpen] = useState(false);
-  const [removing, setRemoving] = useState<SidebarProject>();
-  const [removed, setRemoved] = useState<{ key: string; name: string; before?: ProjectEntry }>();
-  useEffect(() => {
-    if (!removed) return;
-    const timer = setTimeout(() => setRemoved(undefined), 8000);
-    return () => clearTimeout(timer);
-  }, [removed]);
   const runningIn = (key: string) => fleet.filter((a) => !a.closed && projectKeyOf(a) === key).length;
-  const remove = (row: SidebarProject) => {
-    const before = projectListSnapshot().get(row.key);
-    removeProject(row.key);
-    setRemoving(undefined);
-    setRemoved({ key: row.key, name: row.name, before });
-  };
-  const askRemove = (row: SidebarProject) => { if (runningIn(row.key) > 0) setRemoving(row); else remove(row); };
+  const removal = useProjectRemoval(runningIn);
+  const askRemove = removal.ask;
   const now = Date.now();
   // ADR-0060: an agent its machine's restart interrupted, with Resume or Start again; shown in every grouping.
   const stoppedRow = (a: AgentTileModel) => <li key={a.id}>
@@ -315,7 +305,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   const groupName = (title: string) => <span className="min-w-0 flex-1 truncate" style={{ minWidth: `${Math.min(12, [...title].length)}ch` }} data-group-name>{title}</span>;
   // A group head's + and ⋯ take no room while hidden: they lie over the head's end on hover or focus, as an agent card's do; on a touch
   // screen, where they always show, they have room of their own.
-  const groupActions = 'absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-inherit opacity-0 focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100';
+  const groupActions = projectRowActions;
 
   const projectSection = (row: SidebarProject) => {
     const key = `~project:${row.key}`;
@@ -378,11 +368,11 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         <input type="search" value={filter} onChange={e => setFilter(e.target.value)} placeholder={t('filter-short')} aria-label={t('filter-placeholder')}
           className="min-w-0 flex-1 border-0 bg-transparent px-0 py-1.5 text-[0.8125rem] focus-visible:outline-none" />
       </label>
-      {embedded && projects.length > 0 && <ProjectPicker projects={projects} project={project} onProject={onProject} onAdd={adding && !watching ? () => setAddOpen(true) : undefined} />}
+      {embedded && pickable.length > 0 && <ProjectPicker projects={pickable} project={project} onProject={onProject} onAdd={adding && !watching ? () => setAddOpen(true) : undefined} />}
     </div>
     {embedded && <GroupTabs by={by} onChange={onBy} />}
-    {!embedded && projects.length > 0 && <label className="flex-none px-2 pb-2 text-xs text-muted"><span className="sr-only">{t('filter-project')}</span>
-      <select value={project} onChange={e => onProject(e.target.value)} className="w-full rounded-xs py-1 text-[0.8125rem]"><option value="">{t('filter-all-projects')}</option>{projects.map(([id, p]) => <option key={id} value={id}>{t('filter-project-machines', { name: visible(p.name), count: p.machines.size })}</option>)}</select>
+    {!embedded && pickable.length > 0 && <label className="flex-none px-2 pb-2 text-xs text-muted"><span className="sr-only">{t('filter-project')}</span>
+      <select value={project} onChange={e => onProject(e.target.value)} className="w-full rounded-xs py-1 text-[0.8125rem]"><option value="">{t('filter-all-projects')}</option>{pickable.map(([id, p]) => <option key={id} value={id}>{t('filter-project-machines', { name: visible(p.name), count: p.machines.size })}</option>)}</select>
     </label>}
     {!embedded && <div className="@container flex-none px-2 pb-2"><GroupByControl by={by} onChange={onBy} /></div>}
     {/* The list scrolls only up and down (the maintainer, 2026-12-07: a sideways scrollbar under it in the window shell). Its rows cut
@@ -391,10 +381,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         (a helper's name below its floor, t-4097). */}
     <nav ref={setViewport} data-agent-count={fleet.length} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-1.5 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
       {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t('machines-empty')}</p>}
-      {removed && <p role="status" data-project-removed className="m-0 mx-1 mb-1.5 flex items-center gap-2 rounded-s border border-line bg-surface-1 px-2 py-1 text-xs">
-        <span className="min-w-0 flex-1 truncate">{t('project-removed', { name: visible(removed.name) })}</span>
-        <button type="button" className="ide-chip flex-none text-ink" onClick={() => { restoreProject(removed.key, removed.before); setRemoved(undefined); }}>{t('project-removed-undo')}</button>
-      </p>}
+      {removal.line}
       {waiting.length > 0 && <section data-needs-you className="ide-group" aria-label={t('state-needs-you')}>
         <div className="ide-group__head flex items-center gap-2 px-2 py-1 font-medium"><StatusMark state="needs-you" /><span className="flex-1">{t('state-needs-you')}</span><span className="text-xs font-normal text-muted">{waiting.length}</span></div>
         <div className="ide-group__body"><ExplorerRows {...rowWindow} items={waiting} idOf={agentId} renderRow={a => agentRow(a, 0, 'waiting')} /></div>
@@ -496,6 +483,6 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
       <button type="button" className="ide-row text-muted hover:text-ink" onClick={() => setAddOpen(true)} data-project-add-open="foot"><Icon name="plus" className="size-3.5" />{t('project-add')}</button>
     </div>}
     {addOpen && adding && <AddProjectDialog adding={adding} onClose={() => setAddOpen(false)} />}
-    {removing && <RemoveProjectDialog name={removing.name} agents={runningIn(removing.key)} onKeep={() => setRemoving(undefined)} onRemove={() => remove(removing)} />}
+    {removal.dialog}
   </aside>;
 }

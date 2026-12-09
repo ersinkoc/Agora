@@ -213,9 +213,25 @@ export function restoreProject(id: string, entry: ProjectEntry | undefined, kv: 
   const next = new Map(load(kv).projects);
   next.delete(id);
   if (entry && !entry.removed) next.set(id, { ...entry, at: now });
+  // An Undo of a project that was only shown because an agent runs in it puts it in the list (t-5494): an entry newer than the mark.
+  // Leaving no entry would not undo it once the mark reached the hub, whose copy would come back with the next sync. Its name stays
+  // the one its agents give it.
+  else if (!entry) next.set(id, { name: '', folders: [], pinned: false, at: now });
   else next.set(id, { name: '', folders: [], pinned: false, at: now, removed: true });
-  // An Undo of a project that was only shown because an agent runs in it leaves no entry behind.
-  if (!entry) next.delete(id);
+  save(next, kv);
+}
+
+/**
+ * Puts a removed project back in the list (t-5494, Board's Removed group): an entry of its own, newer than the mark, so the person's
+ * other devices take it back too. Deleting the mark would not: the hub's copy of the mark would come back with the next sync.
+ */
+export function putBackProject(id: string, name: string, kv: KV | undefined = storage(), now = Date.now()) {
+  if (!idOk(id)) return;
+  const had = load(kv).projects.get(id);
+  if (had && !had.removed) return;
+  const next = new Map(load(kv).projects);
+  next.delete(id);
+  next.set(id, { name: cleanProjectName(name), folders: [], pinned: false, at: now, ...(had?.extra ? { extra: had.extra } : {}) });
   save(next, kv);
 }
 
