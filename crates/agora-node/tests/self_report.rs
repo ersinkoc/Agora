@@ -558,6 +558,132 @@ fn powershell_hooks_reach_a_program_and_a_cmd_shim_unchanged() {
     sup.stop(&b).unwrap();
 }
 
+/// t-5183: on Windows, a kind whose tool runs its hooks file in Git Bash (`windows_shell = "git_bash"`, as Claude Code 2.1.340 does)
+/// gets its hooks file when the node finds Git Bash for the status line, each command in POSIX quoting with the node's program written
+/// with `/`. Run through that Git Bash as the tool runs it (`bash -c`, the event's JSON on standard input), the command reaches the
+/// node's program, here a stand-in script in a folder whose name has a space, an apostrophe and a `ü`, with every word unchanged. A
+/// kind without the key still gets its status line in the file, and no hooks. Elsewhere, nothing to check.
+#[test]
+fn git_bash_hooks_file_reaches_the_program_through_git_bash_unchanged() {
+    let bash = match agora_platform::status_line_shell(true, None) {
+        Some(agora_platform::StatusLineShell::GitBash(bash))
+            if !agora_platform::HOOK_COMMANDS_POSIX =>
+        {
+            bash
+        }
+        _ => return,
+    };
+    let e = env("gitbashhooks");
+    let program = e.dir.join("Program O'Brien \u{fc}").join("agora");
+    let out = e.dir.join("program.args");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    let slashed = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\ncat > '{}.stdin'\n",
+            slashed(&out),
+            slashed(&out)
+        ),
+    )
+    .unwrap();
+    let socket = e.dir.join("mesh.sock");
+    let mut sup = Supervisor::new(SupervisorConfig {
+        node: NodeId::new("node-1"),
+        restart: RestartPolicy::default(),
+        terminal: TerminalOptions::default(),
+        limits: NodeLimits::default(),
+    });
+    let endpoint_program = program.clone();
+    sup.set_launch_hook(Box::new(move |_| {
+        Some(agora_adapters::inject::Endpoint {
+            command: endpoint_program.clone(),
+            socket: socket.clone(),
+        })
+    }));
+    let root = e.dir.join("hooks");
+    sup.set_hooks_root(root.clone());
+    let fake = fake_agent_bin::path();
+    let toml = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\"));
+    let kind = |name: &str, shell: &str| {
+        Manifest::parse(&format!(
+            "kind = \"{name}\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {}\n[process]\n\
+             launch = [{}, \"--write-args\", {}]\n\
+             [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{{hooks_file}}\"]\n{shell}session = \"session_id\"\n\
+             [[hooks.event]]\nname = \"UserPromptSubmit\"\nstate = \"working\"\n\
+             [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n\
+             [status_line]\nwindows_bash_env = \"T5183_NO_SUCH_BASH\"\nformat = \"claude_settings_json\"\n\
+             flag = [\"--settings\", \"{{settings_file}}\"]\n\
+             [[status_line.window]]\npercent = \"a\"\nresets = \"b\"\nminutes = 300\n",
+            agora_adapters::manifest::ENGINE_VERSION,
+            toml(&fake),
+            toml(&e.dir.join(format!("{name}.launch")).to_string_lossy()),
+        ))
+        .unwrap()
+    };
+    sup.register(kind("claudey", "windows_shell = \"git_bash\"\n"));
+    sup.register(kind("claudex", ""));
+    let a = sup
+        .start(&request(&e, "claudey", "a"), Instant::now())
+        .unwrap();
+    let b = sup
+        .start(&request(&e, "claudex", "b"), Instant::now())
+        .unwrap();
+    let read = |id: &agora_core::AgentId| -> serde_json::Value {
+        let file = root.join(format!("{}.json", id.as_str()));
+        serde_json::from_str(&std::fs::read_to_string(&file).expect("a settings file")).unwrap()
+    };
+    let with = read(&a);
+    let without = read(&b);
+    assert!(
+        without.get("hooks").is_none(),
+        "no hooks without the key: {without}"
+    );
+    assert!(without.get("statusLine").is_some(), "its status line stays");
+    let command = with["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap_or_else(|| panic!("hooks in the file: {with}"));
+    assert_eq!(
+        command,
+        format!(
+            "'{}' agent report --state working --event 'UserPromptSubmit' --session-from 'session_id'",
+            slashed(&program).replace('\'', "'\\''")
+        )
+    );
+    // As the tool runs it: Git Bash, the command as one argument, the event's JSON on standard input.
+    let mut child = Command::new(&bash)
+        .args(["-c", command])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write;
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(br#"{"session_id":"s-1"}"#).unwrap();
+    }
+    assert!(child.wait().unwrap().success());
+    let got = std::fs::read_to_string(&out).expect("the program ran");
+    assert_eq!(
+        got.lines().collect::<Vec<_>>(),
+        [
+            "agent",
+            "report",
+            "--state",
+            "working",
+            "--event",
+            "UserPromptSubmit",
+            "--session-from",
+            "session_id"
+        ]
+    );
+    assert_eq!(
+        std::fs::read_to_string(format!("{}.stdin", out.display())).unwrap(),
+        r#"{"session_id":"s-1"}"#
+    );
+    sup.stop(&a).unwrap();
+    sup.stop(&b).unwrap();
+}
+
 /// ADR-0118 verification: a token is good for its own run only. After the program ends and the node starts it again, the token of the
 /// run before is refused (`token`) and the new one taken; another agent's token is refused on this agent's endpoint, and this one's on
 /// another's.

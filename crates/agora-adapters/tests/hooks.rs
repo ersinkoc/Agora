@@ -238,3 +238,45 @@ fn the_codex_powershell_arguments_match_their_golden_copy() {
         codex_config_flags(h, Path::new("/opt/agora"))
     );
 }
+
+/// t-5183: on Windows Claude Code runs a hook in Git Bash (checked on 2.1.340), so the hooks file's commands keep the POSIX quoting
+/// with the node's program written with `/` and without its `\\?\` prefix, the same however the node found its path. Unix is
+/// unchanged: the POSIX form is `claude_settings_json`'s.
+#[test]
+fn the_claude_settings_file_for_git_bash_writes_the_program_with_slashes_and_posix_quotes() {
+    use agora_adapters::inject::claude_settings;
+    let m = Manifest::parse(MANIFEST).unwrap();
+    let h = m.hooks.as_ref().unwrap();
+    let agora = Path::new(r"\\?\C:\Program Files\O'Brien ü\agora.exe");
+    let written = claude_settings(Some((h, HookShell::GitBash)), None, agora);
+    let v: serde_json::Value = serde_json::from_str(&written).unwrap();
+    let command = v["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        command,
+        r"'C:/Program Files/O'\''Brien ü/agora.exe' agent report --state working --event 'UserPromptSubmit' --session-from 'session_id'"
+    );
+    assert_eq!(
+        claude_settings(
+            Some((h, HookShell::GitBash)),
+            None,
+            Path::new(r"C:\Program Files\O'Brien ü\agora.exe")
+        ),
+        written,
+        "without the prefix the file is the same"
+    );
+    let unc = claude_settings(
+        Some((h, HookShell::GitBash)),
+        None,
+        Path::new(r"\\?\UNC\srv\s\agora.exe"),
+    );
+    assert!(
+        unc.contains(r#""command": "'//srv/s/agora.exe' agent report"#),
+        "{unc}"
+    );
+    assert_eq!(
+        claude_settings(Some((h, HookShell::Posix)), None, Path::new("/opt/agora")),
+        claude_settings_json(h, Path::new("/opt/agora"))
+    );
+}

@@ -390,7 +390,7 @@ pub fn status_line_args(
 /// `<agora> agent report --state STATE --event NAME [--session-from PATH]`, every word quoted for a POSIX shell. The command prints
 /// nothing and always exits 0, so a hook can never block or allow a tool. Events of one name are kept in the manifest's order.
 pub fn claude_settings_json(spec: &crate::manifest::HooksSpec, agora: &Path) -> String {
-    claude_settings(Some(spec), None, agora)
+    claude_settings(Some((spec, HookShell::Posix)), None, agora)
 }
 
 /// The longest status line command of the person's own that is chained (bytes).
@@ -442,15 +442,10 @@ pub fn status_line_command(
     shell: &StatusLineShell,
 ) -> String {
     let path = |p: &Path| {
-        let path = p.to_string_lossy();
         if matches!(shell, StatusLineShell::Posix) {
-            return path.into_owned();
+            return p.to_string_lossy().into_owned();
         }
-        let path = path.replace('\\', "/");
-        if let Some(unc) = path.strip_prefix("//?/UNC/") {
-            return format!("//{unc}");
-        }
-        path.strip_prefix("//?/").unwrap_or(&path).to_string()
+        git_bash_path(p)
     };
     let quote = |word: &str| {
         if matches!(shell, StatusLineShell::PowerShell(_)) {
@@ -497,10 +492,20 @@ pub fn status_line_command(
     }
 }
 
+/// A Windows path as Git Bash and PowerShell both take it: `/` for `\`, without the `\\?\` prefix (a `\\?\UNC\` share as `//share`).
+fn git_bash_path(p: &Path) -> String {
+    let path = p.to_string_lossy().replace('\\', "/");
+    if let Some(unc) = path.strip_prefix("//?/UNC/") {
+        return format!("//{unc}");
+    }
+    path.strip_prefix("//?/").unwrap_or(&path).to_string()
+}
+
 /// The settings file of `format = "claude_settings_json"`: `hooks` (ADR-0118) and `statusLine` (ADR-0091 step 4), each when given, and
-/// nothing else, so the file can change no permission, environment or other setting of the tool.
+/// nothing else, so the file can change no permission, environment or other setting of the tool. The hooks' commands are quoted for the
+/// shell given with them: [`HookShell::Posix`] on Unix, [`HookShell::GitBash`] on Windows (t-5183).
 pub fn claude_settings(
-    hooks: Option<&crate::manifest::HooksSpec>,
+    hooks: Option<(&crate::manifest::HooksSpec, HookShell)>,
     status: Option<(
         &crate::manifest::StatusLineSpec,
         Option<&OwnStatusLine>,
@@ -509,8 +514,8 @@ pub fn claude_settings(
     agora: &Path,
 ) -> String {
     let mut top = serde_json::Map::new();
-    if let Some(spec) = hooks {
-        top.insert("hooks".into(), hooks_value(spec, agora));
+    if let Some((spec, shell)) = hooks {
+        top.insert("hooks".into(), hooks_value(spec, agora, shell));
     }
     if let Some((spec, own, shell)) = status {
         let mut line = serde_json::Map::new();
@@ -530,19 +535,11 @@ pub fn claude_settings(
     serde_json::to_string_pretty(&serde_json::Value::Object(top)).unwrap_or_default()
 }
 
-/// ADR-0118 decision 9: the report command one `[[hooks.event]]` runs, every word quoted for a POSIX shell. It holds no socket, token or
-/// agent id (those come from the environment), so it is the same for every agent of a kind.
-fn hook_command(
-    spec: &crate::manifest::HooksSpec,
-    e: &crate::manifest::HookEvent,
-    agora: &Path,
-) -> String {
-    hook_command_in(spec, e, agora, HookShell::Posix)
-}
-
-/// [`hook_command`] for the shell the tool runs it in (ADR-0118 step 5, t-2569): in PowerShell the node's program is started with `&`,
-/// every word in single quotes with each quote doubled (the curly ones too), and the program's path without a `\\?\` prefix, so the
-/// words are the same however the node found its own path.
+/// ADR-0118 decision 9: the report command one `[[hooks.event]]` runs, every word quoted for the shell the tool runs it in. It holds no
+/// socket, token or agent id (those come from the environment), so it is the same for every agent of a kind. In PowerShell (ADR-0118
+/// step 5, t-2569) the node's program is started with `&`, every word in single quotes with each quote doubled (the curly ones too). In
+/// Git Bash (t-5183) the words are quoted as for any POSIX shell and the program's path is written with `/`. In both the path has no
+/// `\\?\` prefix, so the words are the same however the node found its own path.
 fn hook_command_in(
     spec: &crate::manifest::HooksSpec,
     e: &crate::manifest::HookEvent,
@@ -550,11 +547,12 @@ fn hook_command_in(
     shell: HookShell,
 ) -> String {
     let quote = |w: &str| match shell {
-        HookShell::Posix => sh_quote(w),
+        HookShell::Posix | HookShell::GitBash => sh_quote(w),
         HookShell::PowerShell => ps_quote(w),
     };
     let program = match shell {
         HookShell::Posix => quote(&agora.to_string_lossy()),
+        HookShell::GitBash => quote(&git_bash_path(agora)),
         HookShell::PowerShell => {
             let path = agora.to_string_lossy();
             let path = match path.strip_prefix(r"\\?\UNC\") {
@@ -599,14 +597,18 @@ fn events_by_name(
     events
 }
 
-fn hooks_value(spec: &crate::manifest::HooksSpec, agora: &Path) -> serde_json::Value {
+fn hooks_value(
+    spec: &crate::manifest::HooksSpec,
+    agora: &Path,
+    shell: HookShell,
+) -> serde_json::Value {
     let hooks: serde_json::Map<String, serde_json::Value> = events_by_name(spec)
         .into_iter()
         .map(|(name, list)| {
             let list = list
                 .into_iter()
                 .map(|e| {
-                    let hook = json!({"type": "command", "command": hook_command(spec, e, agora), "timeout": 5});
+                    let hook = json!({"type": "command", "command": hook_command_in(spec, e, agora, shell), "timeout": 5});
                     let mut entry = serde_json::Map::new();
                     if let Some(m) = &e.matcher {
                         entry.insert("matcher".into(), json!(m));

@@ -53,7 +53,7 @@ fn the_file_holds_the_status_line_and_the_hooks_and_nothing_else() {
         refresh_interval: Some(5),
     };
     let both: serde_json::Value = serde_json::from_str(&claude_settings(
-        Some(hooks),
+        Some((hooks, agora_platform::HookShell::Posix)),
         Some((status, Some(&own), &agora_platform::StatusLineShell::Posix)),
         agora,
     ))

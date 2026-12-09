@@ -21,7 +21,8 @@ use serde::Deserialize;
 /// 22: `[mcp] shared_in_config`, the mesh server and the shared servers in one file outside the worktree (ADR-0122 Amendment C, t-2318).
 /// 24: `[skills] env = "WRONGSTACK_SKILLS_DIRS"`, a variable that names the `skills/` folder below the node's folder (M8.4, t-4539).
 /// 25: `[accounts] credential_fd_env`, a login given on a pipe the agent inherits (ADR-0162 (b), t-5251).
-pub const ENGINE_VERSION: u32 = 25;
+/// 26: `[hooks] windows_shell = "git_bash"`, a hooks file on Windows whose commands the tool runs in Git Bash (ADR-0118, t-5183).
+pub const ENGINE_VERSION: u32 = 26;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -826,8 +827,10 @@ pub struct HooksSpec {
     /// Added to the launch command; holds `{hooks_file}`. Empty for a format of [`HOOK_FLAG_FORMATS`].
     #[serde(default)]
     pub flag: Vec<String>,
-    /// ADR-0118 step 5 (engine 21, t-2569): on Windows the tool runs a hook given as an argument in this shell when it finds one
-    /// (only `"powershell"`, only beside a format of [`HOOK_FLAG_FORMATS`]); without it Windows gets no hooks. Unix ignores it.
+    /// ADR-0118 step 5: the shell the tool runs its hooks in on Windows; without it Windows gets no hooks. Unix ignores it.
+    /// `"powershell"` (engine 21, t-2569): hooks given as arguments ([`HOOK_FLAG_FORMATS`]), run in PowerShell when the tool finds one.
+    /// `"git_bash"` (engine 26, t-5183): a hooks file ([`HOOK_FORMATS`]) run in the Git Bash the tool finds, which the node finds the
+    /// same way as for the status line, so the manifest also needs `[status_line] windows_bash_env`.
     pub windows_shell: Option<String>,
     /// A dotted path in the hook's standard input JSON that holds the session id.
     pub session: Option<String>,
@@ -1914,10 +1917,16 @@ impl Manifest {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || extra.contains(&b))
         };
         let at = |f: &str| invalid(format!("hooks.{f}"));
-        if h.windows_shell.as_deref().is_some_and(|s| {
-            s != "powershell"
-                || self.min_engine < 21
-                || !HOOK_FLAG_FORMATS.contains(&h.format.as_str())
+        let bash_env = self
+            .status_line
+            .as_ref()
+            .is_some_and(|s| s.windows_bash_env.is_some());
+        if h.windows_shell.as_deref().is_some_and(|s| match s {
+            "powershell" => self.min_engine < 21 || !HOOK_FLAG_FORMATS.contains(&h.format.as_str()),
+            "git_bash" => {
+                self.min_engine < 26 || !HOOK_FORMATS.contains(&h.format.as_str()) || !bash_env
+            }
+            _ => true,
         }) {
             return Err(at("windows_shell"));
         }
@@ -4408,6 +4417,34 @@ mod hooks_tests {
                 .windows_shell
                 .is_none()
         );
+    }
+
+    /// t-5183: `windows_shell = "git_bash"` needs engine 26, a hooks file format, and `[status_line] windows_bash_env` (the node finds
+    /// the tool's Git Bash as it does for the status line).
+    #[test]
+    fn a_windows_hook_shell_is_git_bash_beside_a_hooks_file_at_engine_26() {
+        let hooks = "[hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\nwindows_shell = \"git_bash\"\nsession = \"session_id\"\n[[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n";
+        let status = "[status_line]\nwindows_bash_env = \"CLAUDE_CODE_GIT_BASH_PATH\"\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{settings_file}\"]\n[[status_line.window]]\npercent = \"a\"\nresets = \"b\"\nminutes = 300\n";
+        let at = |engine: u32, tail: &str| {
+            Manifest::parse(&format!(
+                "{}{tail}",
+                BASE.replace("min_engine = 1", &format!("min_engine = {engine}"))
+            ))
+        };
+        let h = at(26, &format!("{hooks}{status}")).unwrap().hooks.unwrap();
+        assert_eq!(h.windows_shell.as_deref(), Some("git_bash"));
+        assert!(
+            at(25, &format!("{hooks}{status}")).is_err(),
+            "an engine-25 manifest cannot ask for it"
+        );
+        assert!(
+            at(26, hooks).is_err(),
+            "without the status line's bash variable"
+        );
+        let no_env = status.replace("windows_bash_env = \"CLAUDE_CODE_GIT_BASH_PATH\"\n", "");
+        assert!(at(26, &format!("{hooks}{no_env}")).is_err());
+        let flags = "[hooks]\nformat = \"codex_config_flags\"\nwindows_shell = \"git_bash\"\n[[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n";
+        assert!(at(26, flags).is_err(), "not beside an argument format");
     }
 
     #[test]

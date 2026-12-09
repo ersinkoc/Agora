@@ -24,20 +24,6 @@ impl Supervisor {
         endpoint: Option<&agora_adapters::inject::Endpoint>,
     ) -> Result<(Vec<String>, Vec<PathBuf>), SupervisorError> {
         let manifest = self.kinds.get(kind).map(|k| &k.manifest);
-        // ADR-0118 step 5 (t-2569): hooks given as arguments go where the platform knows the shell the tool runs them in (on Windows,
-        // PowerShell when the manifest says so and one is there); a hooks file only where its POSIX quoting is read.
-        let (hooks, hook_shell) = match manifest.and_then(|m| m.hooks.as_ref()) {
-            Some(h) if agora_adapters::manifest::HOOK_FLAG_FORMATS.contains(&h.format.as_str()) => {
-                match agora_platform::hook_shell(h.windows_shell.as_deref() == Some("powershell")) {
-                    Some(shell) => (Some(h), shell),
-                    None => (None, agora_platform::HookShell::Posix),
-                }
-            }
-            Some(h) if agora_platform::HOOK_COMMANDS_POSIX => {
-                (Some(h), agora_platform::HookShell::Posix)
-            }
-            _ => (None, agora_platform::HookShell::Posix),
-        };
         let status = manifest.and_then(|m| {
             m.status_line.as_ref().and_then(|spec| {
                 let from_env = |name| {
@@ -55,6 +41,31 @@ impl Supervisor {
                 Some((spec, shell))
             })
         });
+        // ADR-0118 step 5 (t-2569): hooks given as arguments go where the platform knows the shell the tool runs them in (on Windows,
+        // PowerShell when the manifest says so and one is there). A hooks file goes where its POSIX quoting is read: Unix, and on
+        // Windows (t-5183) a kind whose tool runs its hooks in Git Bash, when the node finds that Git Bash for the status line too (the
+        // file holds both, quoted for one shell). Without Git Bash there the tool's own choice is unknown, so no hooks.
+        let (hooks, hook_shell) = match manifest.and_then(|m| m.hooks.as_ref()) {
+            Some(h) if agora_adapters::manifest::HOOK_FLAG_FORMATS.contains(&h.format.as_str()) => {
+                match agora_platform::hook_shell(h.windows_shell.as_deref() == Some("powershell")) {
+                    Some(shell) => (Some(h), shell),
+                    None => (None, agora_platform::HookShell::Posix),
+                }
+            }
+            Some(h) if agora_platform::HOOK_COMMANDS_POSIX => {
+                (Some(h), agora_platform::HookShell::Posix)
+            }
+            Some(h)
+                if h.windows_shell.as_deref() == Some("git_bash")
+                    && matches!(
+                        status,
+                        Some((_, agora_platform::StatusLineShell::GitBash(_)))
+                    ) =>
+            {
+                (Some(h), agora_platform::HookShell::GitBash)
+            }
+            _ => (None, agora_platform::HookShell::Posix),
+        };
         let confined = self.sandbox.level_for(project, kind) != crate::sandbox::Level::Off
             && !agora_platform::NODE_FILE_GRANT_WHEN_CONFINED;
         let (Some(endpoint), Some(root), false, false, true) = (
@@ -86,7 +97,7 @@ impl Supervisor {
             Some("claude_settings_json") => {
                 let own = status.as_ref().and_then(|(spec, _)| own_status_line(spec));
                 agora_adapters::inject::claude_settings(
-                    hooks,
+                    hooks.map(|h| (h, hook_shell)),
                     status
                         .as_ref()
                         .map(|(spec, shell)| (*spec, own.as_ref(), shell)),

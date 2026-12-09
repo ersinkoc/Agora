@@ -296,7 +296,8 @@ The maintainer resolved these questions on 2026-11-27.
    else), where the system opens one file below the node's folders (`agora_platform::NODE_FILE_GRANT_WHEN_CONFINED`): Linux, whose Landlock
    grant below a closed folder opens just that file (the node refuses only a grant at or above its folders, #1114), and macOS, whose
    Seatbelt profile reopens the node's own grants (`Sandbox::node_reads`) for reading after the deny on its folders, never through a
-   link (measured on macOS 27.2.1 by the macOS session, 2f885182). Windows writes no hooks file yet. Test: `crates/agora/tests/self_report.rs`
+   link (measured on macOS 27.2.1 by the macOS session, 2f885182). Windows wrote no hooks file then (since t-5183, item 9: Claude
+   Code's, unconfined, in Git Bash). Test: `crates/agora/tests/self_report.rs`
    `a_confined_agents_hooks_file_drives_its_reports_too` (both confined levels, the agent's program in a folder of its own; it fails
    without the file's grant or the program's). The
    fake agent takes `--settings FILE` and runs a frame's `hook` event's commands through `sh` with the event's JSON on standard input,
@@ -356,3 +357,15 @@ The maintainer resolved these questions on 2026-11-27.
    `the_report_command_is_silent_and_succeeds_on_no_socket_a_dead_one_and_a_refusal`). "A verified holder reattachment keeps the last
    accepted sequence" is not built as written: a process taken up from the holder gets no token and stays on screen detection until
    its next launch (step 2).
+9. Step 5 on Windows, Claude Code (t-5183, 2026-12-09, `docs/reviews/2026-12-09-claude-code-hooks-windows.md`). Claude Code 2.1.340
+   runs a command hook on Windows in Git Bash, the same shell the node already finds for its status line (t-823); checked with no
+   account against a fake endpoint, the POSIX-quoted `/` path ran from a folder named `Program O'Brien ü`. Manifest engine 26:
+   `[hooks] windows_shell = "git_bash"`, allowed only beside a hooks file format and with `[status_line] windows_bash_env`;
+   `claude-code.toml` sets it. On Windows the node writes the hooks file only when `agora_platform::status_line_shell` finds Git
+   Bash (one file holds both, quoted for one shell), as `agora_platform::HookShell::GitBash`: POSIX quoting, the program's path with
+   `/` and without `\\?\`. Without Git Bash, no hooks; a confined Windows agent still gets none (`NODE_FILE_GRANT_WHEN_CONFINED`).
+   Unix is unchanged byte for byte. Tests: `crates/agora-node/tests/self_report.rs`
+   `git_bash_hooks_file_reaches_the_program_through_git_bash_unchanged` (WHITE), `crates/agora-adapters/tests/hooks.rs`. A real run
+   through a scratch node showed all seven events of `claude-code.toml`, `PermissionRequest` and `Notification` among them, run
+   in Git Bash, the node's state following. Not checked: a `"shell": "powershell"` form for machines without Git Bash (a hook field
+   2.1.340 has; an older version would run such a command in bash).

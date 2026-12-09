@@ -256,9 +256,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **ADR-0118: hooks on Windows, and Codex's hooks unchecked parts.** Claude Code's shipped manifest has `[hooks]` since 2026-11-30
   ([the note](../reviews/2026-11-30-claude-code-hooks-macos.md)) and Codex's since t-2321 (2026-12-05, `-c` arguments, one review per
-  machine; ADR-0118 step 6). On Windows, Codex gets its hooks through PowerShell since 1695ac852 (t-2569, unconfined agents only);
-  every other agent, and every confined one, gets none there until a check of how each tool runs a hook command. For Codex, all six
-  names in `codex.toml`, `PostToolUse` included, ran on 0.174.0 on macOS against a fake model endpoint with no login
+  machine; ADR-0118 step 6). On Windows, Codex gets its hooks through PowerShell since 1695ac852 (t-2569), and Claude Code through Git
+  Bash since t-5183 ([the note](../reviews/2026-12-09-claude-code-hooks-windows.md), 2.1.340); both for unconfined agents only, and
+  Claude Code only where the node finds Git Bash. Still none there: a confined agent (no grant of one exact file below the node's
+  folders on Windows), a Claude Code agent on a machine without Git Bash (a `"shell": "powershell"` form is possible, gated on a checked
+  minimum version, since an older one would run it in bash), and every other kind until a check of how its tool runs a hook command.
+  For Codex, all six names in `codex.toml`, `PostToolUse` included, ran on 0.174.0 on macOS against a fake model endpoint with no login
   ([the note](../reviews/2026-12-06-codex-hooks-macos.md)); not checked: a login run on macOS or Windows, and a confined agent's hooks.
   Codex ignores an unknown hook event name without an error, so recheck the six names when Codex changes its hooks.
 - **Agent names beyond the person's windows** (kept per person by K21, 2026-12-03). ADR-0140 keeps a name given from the agent list the same on the person's

@@ -63,7 +63,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 25 with `[accounts] credential_fd_env` (ADR-0162, t-5251), 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 26 with `[hooks] windows_shell = "git_bash"` (t-5183), 25 with `[accounts] credential_fd_env` (ADR-0162, t-5251), 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
 
 [process]
@@ -184,10 +184,12 @@ format = "json"                         # only json for now
 # ADR-0118 (optional; older engines ignore it): the agent's hooks report its state through `agora agent report`. A kind with it is
 # given AGORA_AGENT_SOCKET and AGORA_REPORT_TOKEN at each launch (docs/specs/mesh-tools.md). The node writes the hooks file
 # ({hooks_file}, `<data>/hooks/<agent>.json`, owner-only, removed when the agent ends) and appends `flag`; not for a confined agent
-# and, on Windows, only for "codex_config_flags" with `windows_shell`.
+# and, on Windows, only with `windows_shell`.
 format = "claude_settings_json"         # the writer of the hooks file
 flag = ["--settings", "{hooks_file}"]   # added to the launch command (none for "codex_config_flags")
 # windows_shell = "powershell"          # "codex_config_flags" only: on Windows the tool runs hooks in PowerShell (min_engine 21)
+# windows_shell = "git_bash"            # a hooks file: on Windows the tool runs hooks in Git Bash (min_engine 26, needs
+#                                       # `[status_line] windows_bash_env`)
 session = "session_id"                  # optional: dotted path in the hook's input JSON that holds the session id
 trust_ms = 5000                         # 1000..=60000: how long the screen must read another state before it replaces a report
 
@@ -768,7 +770,11 @@ when it finds one, so each command is `& '<node program>' agent report …`, eve
 curly ones too) and the program's path without a `\\?\` prefix. The node gives them only when PowerShell is where Codex 0.174.0 looks
 (`pwsh.exe`, then `powershell.exe`, each on `PATH` and then in its standard folder): without one Codex falls back to `cmd.exe`, which
 reads neither quoting. The arguments are the same for every agent of the node, as on Unix, and a confined Windows agent still gets
-none. Unix ignores the key. Then:
+none. Unix ignores the key. A hooks file (`claude_settings_json`) is given on Windows only with `windows_shell = "git_bash"`
+(`min_engine = 26`, t-5183, [the check](../reviews/2026-12-09-claude-code-hooks-windows.md)): the tool runs a command hook in Git
+Bash, so each command keeps the POSIX quoting, with the program's path written with `/` and without the long-path prefix. The node
+writes the file only when it finds Git Bash the way it does for the status line, so the manifest also needs `[status_line]
+windows_bash_env`; without Git Bash there are no hooks (the screen rules alone), and a confined Windows agent gets none. Then:
 each event's `name` is at most 64 of `A-Za-z0-9_`, `session` at most 64 of `A-Za-z0-9_.` (both go into a shell command), and a
 `matcher` at most 64 printable characters (JSON only); `trust_ms` is 1000..=60000 (default 5000); at
 most 16 `[[hooks.event]]`, each with `state` one of `working`, `blocked`, `idle`, `done` (never `unknown`); unknown keys refuse the

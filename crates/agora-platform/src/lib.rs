@@ -2688,12 +2688,13 @@ pub fn system_env() -> Vec<(String, String)> {
 /// ADR-0118 decision 8: whether a confined agent can be given one exact file the node wrote below its own folders, read only (its hooks
 /// file): Linux, where a Landlock grant below a closed folder opens just that file (the node refuses only a grant at or above one of its
 /// folders, #1114), and macOS, where the Seatbelt profile reopens the node's own grants ([`Sandbox::node_reads`]) after the deny on its
-/// folders (measured on macOS 27.2.1 with a confined agent's hooks file). Windows writes no hooks file yet ([`HOOK_COMMANDS_POSIX`]).
+/// folders (measured on macOS 27.2.1 with a confined agent's hooks file). Windows gives a confined agent no hooks file.
 /// Callers use this instead of a `cfg`.
 pub const NODE_FILE_GRANT_WHEN_CONFINED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 
-/// ADR-0118 step 4: whether a hooks file's commands, quoted for a POSIX shell, are run by one here: Unix. On Windows how the tool runs
-/// a command hook is not checked yet (cmd.exe or PowerShell would not read the quoting), so no hooks file is written there.
+/// ADR-0118 step 4: whether a hooks file's commands, quoted for a POSIX shell, are run by one here: Unix. On Windows a hooks file is
+/// written only for a kind whose manifest says the tool runs its hooks in Git Bash (`[hooks] windows_shell = "git_bash"`, t-5183),
+/// and only when the node finds that Git Bash as it does for the status line ([`status_line_shell`]).
 pub const HOOK_COMMANDS_POSIX: bool = cfg!(unix);
 
 /// t-2847: the TLS library a confined agent's git is told to use (`http.sslBackend` in the configuration the node writes for it,
@@ -2705,11 +2706,13 @@ pub const HOOK_COMMANDS_POSIX: bool = cfg!(unix);
 pub const CONFINED_GIT_SSL_BACKEND: Option<&str> =
     if cfg!(windows) { Some("openssl") } else { None };
 
-/// ADR-0118 step 5 (t-2569): the shell a tool runs a command hook given as an argument in, so the node quotes the hook's command for
-/// it: a POSIX shell, or PowerShell (single quotes, started with `&`).
+/// ADR-0118 step 5 (t-2569): the shell a tool runs a command hook in, so the node quotes the hook's command for it: a POSIX shell,
+/// Git Bash on Windows (POSIX quoting, the program's path written with `/` and without `\\?\`; t-5183), or PowerShell (single quotes,
+/// started with `&`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HookShell {
     Posix,
+    GitBash,
     PowerShell,
 }
 

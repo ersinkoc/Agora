@@ -2,8 +2,8 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.09.1"
-min_engine = 25
+version = "2026.12.09.2"
+min_engine = 26
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{20,}\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 # t-3219: a text of more than 800 UTF-16 code units typed at once shows in the box as one `[Pasted text #N]` (no `+K lines` for a
@@ -111,8 +111,12 @@ id_args = ["--session-id", "{session_id}"]
 # for this run only; each event's standard input is one JSON object with `session_id`. A permission question runs `PermissionRequest`
 # at once and `Notification` (`permission_prompt`) about 6 s later, so both say blocked. A turn the person interrupts runs no `Stop`
 # (the screen then gives way, decision 4). A start with `--bare` runs no hooks and keeps to the screen.
+# t-5183: on Windows Claude Code runs a command hook in Git Bash (checked on 2.1.340,
+# docs/reviews/2026-12-09-claude-code-hooks-windows.md); the node writes the file only when it finds that Git Bash, as for the status
+# line (`[status_line] windows_bash_env`).
 format = "claude_settings_json"
 flag = ["--settings", "{hooks_file}"]
+windows_shell = "git_bash"
 session = "session_id"
 trust_ms = 5000
 
