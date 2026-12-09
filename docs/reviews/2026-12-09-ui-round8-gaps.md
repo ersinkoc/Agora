@@ -63,6 +63,9 @@ Ranked by what a person notices first. Size: S ≤ 1 h, M 1–2 h, L more (split
    - **Card:** a line that is only a prompt is not shown (the state's word stands alone, as for an agent with no line), and an
      agent's key hint at the line's end comes off where the agent's manifest names it (agents are data: the hint pattern goes in the
      manifest, not in the window). `components/AgentTile.tsx` (`lastLine`).
+   - **Decided (t-5158, the maintainer's option B):** the live window never shows a terminal's last line on Home (`net/view.ts` sets
+     `preview` empty), so only the demo had these lines. Its two lines are fixed in `fixtures.ts` (wrongstack · rose has no line;
+     claude-code · sky says "Reading src/auth.rs…"), and the manifest hints that t-4666 added (ee93ae5ff) are taken out again.
 4. **Team chat names agents by a letter** (S). Shots: `chat-chromium-1440-dark`, `chat-webkit-1440-light`, `frame-chat-dark`.
    - **Today:** each message starts with a "C" in a box; Home, Agents, the Board and the pane head show the same agent with its
      kind's icon (claude's asterisk, codex's mark). The room row "claude · amber and wrongstack · rose" is cut by 11 px ("… · r…")

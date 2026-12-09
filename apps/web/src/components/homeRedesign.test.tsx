@@ -52,20 +52,6 @@ describe('a tile without a stripe', () => {
     expect(html(<AgentTile agent={agent('a')} />)).not.toContain('--tile-accent');
     expect(html(<AgentTile agent={agent('a')} />)).toContain('kit-avatar');
   });
-  it('lets the state stand alone on Home when the preview ends at a bare prompt', () => {
-    const tile = agent('a', { kind: 'shell', state: 'idle', preview: 'finished command\n  $ \n' });
-    expect(html(<AgentTile agent={tile} context={{ ...ctx, short: true }} />)).not.toContain('tile__line');
-    expect(html(<AgentTile agent={{ ...tile, preview: '$ git status' }} context={{ ...ctx, short: true }} />)).toContain('$ git status');
-  });
-
-  it.each([['claude-code', '· Pouncing…'], ['codex', '• Working (0s)']])('trims the %s fixture using its preview manifest', (kind, expected) => {
-    const preview = readFileSync(`../../manifests/agents/fixtures/preview/${kind}/working.screen`, 'utf8');
-    const tile = agent('a', { kind, preview });
-    expect(html(<AgentTile agent={tile} context={{ ...ctx, short: true }} />)).toContain(`dir="auto">${expected}</span>`);
-    expect(html(<AgentTile agent={tile} context={ctx} />)).toContain('esc to interrupt');
-    expect(html(<AgentTile agent={{ ...tile, kind: 'shell' }} context={{ ...ctx, short: true }} />)).toContain('esc to interrupt');
-  });
-
   it('puts where it is, its changed files and the time in the foot as grey tags', () => {
     const out = html(<AgentTile agent={agent('a', { branch: 'fix/token', filesChanged: 6, since: NOW - 60_000 })} context={ctx} />);
     const foot = out.slice(out.indexOf('tile__foot'));

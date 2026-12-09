@@ -1,1 +1,0 @@
-- Home cards hide bare shell prompts and trim the keyboard hints listed for the agent kind.
