@@ -72,6 +72,13 @@ describe('the terminal\'s bottom area', () => {
     const view = readFileSync(new URL('./terminal/TerminalView.tsx', import.meta.url), 'utf8');
     expect(view).not.toContain('className="terminal-link"'); // only TerminalFloat draws it
   });
+  it('shows the address whole, wrapped and never cut at the side, so a long host shows the site it is (t-5244 F2570)', () => {
+    const css = readFileSync(new URL('./design/app.css', import.meta.url), 'utf8');
+    const rule = css.split('\n').find((l) => l.trim().startsWith('.terminal-link {')) ?? '';
+    expect(rule).not.toMatch(/\b(?:truncate|whitespace-nowrap|text-ellipsis|overflow-x-hidden)\b/);
+    expect(rule).toMatch(/\[overflow-wrap:anywhere\]/);
+    expect(rule).toMatch(/\bwhitespace-normal\b/);
+  });
 });
 
 describe('command palette extras', () => {

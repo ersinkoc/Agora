@@ -1959,6 +1959,10 @@ fn terminal_attach(say: &Say, o: &Opts) -> ExitCode {
     let mut stdout = std::io::stdout();
     let _ = stdout.write_all(ATTACH_START).and_then(|()| stdout.flush());
     let mut keyboard = HostKeyboard::default();
+    // t-5244 F2572, the rule of t-832 F2250: the program's control strings (the clipboard, OSC 52; the title; links; DCS, APC, PM,
+    // SOS) never reach the person's terminal, whichever client attaches; text and CSI pass, so it still draws.
+    let mut strings = agora_tui::passthrough::StringFilter::new();
+    let mut shown = Vec::new();
     loop {
         let now = agora_platform::terminal_size();
         if now != last_size {
@@ -1974,13 +1978,16 @@ fn terminal_attach(say: &Say, o: &Opts) -> ExitCode {
         match c.read_frame(Some(Duration::from_millis(100))) {
             Ok(Some(f)) if f.stream_id == TERMINAL_STREAM => match f.kind {
                 KIND_TERM_SNAPSHOT => {
-                    let repaint = repaint_for_host(&f.payload);
-                    keyboard.feed(&repaint);
-                    let _ = stdout.write_all(&repaint).and_then(|()| stdout.flush());
+                    shown.clear();
+                    strings.feed(&repaint_for_host(&f.payload), &mut shown);
+                    keyboard.feed(&shown);
+                    let _ = stdout.write_all(&shown).and_then(|()| stdout.flush());
                 }
                 KIND_TERM_DATA => {
-                    keyboard.feed(&f.payload);
-                    let _ = stdout.write_all(&f.payload).and_then(|()| stdout.flush());
+                    shown.clear();
+                    strings.feed(&f.payload, &mut shown);
+                    keyboard.feed(&shown);
+                    let _ = stdout.write_all(&shown).and_then(|()| stdout.flush());
                 }
                 KIND_TERM_EXIT => break,
                 _ => {}

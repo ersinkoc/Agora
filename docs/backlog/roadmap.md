@@ -270,7 +270,10 @@ checkpoint and retention decision.
     address and opened another; it now shows where it goes): [the round's record](../reviews/2026-12-09-evidence-audit-untrusted-text.md),
     t-5210; the mesh tools an agent calls (identity, project bounds, lease paths, sizes, helpers), one fix (another machine's posts
     held to a budget per machine, and kept from pushing others out of a full inbox):
-    [the round's record](../reviews/2026-12-09-evidence-audit-mesh-tools.md), t-5208)
+    [the round's record](../reviews/2026-12-09-evidence-audit-mesh-tools.md), t-5208; the escape sequences an agent writes (replies to
+    queries, links, titles, the clipboard, paste, the repaint, both attaches), three fixes (a terminal link's address shown whole and
+    as a click opens it, and `agora terminal attach` keeping a program's control strings from the person's terminal):
+    [the round's record](../reviews/2026-12-09-evidence-audit-terminal-escapes.md), t-5244)
   - [x] Hub pairing, sign-in and device trust, one fix to the removed-browser message. [The round’s record](../reviews/2026-12-09-evidence-audit-front-door.md), t-5169.
     Its Part 2 ran live against a disposable hub: sign-in codes, sessions ended while a window is open, a member's and a viewer's
     reach, and codes or tokens in what the hub and node write, no finding, t-5187.

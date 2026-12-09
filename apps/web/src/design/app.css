@@ -593,7 +593,9 @@
   .terminal-offer__preview--tall { @apply max-h-[min(28rem,55dvh)]; }
   .terminal-offer__warn { @apply m-0 text-xs text-ink; }
   .terminal-jump { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-line bg-surface-1 px-3 py-1 text-xs text-ink hover:bg-surface-2; box-shadow: var(--shadow); }
-  .terminal-link { @apply pointer-events-none m-0 max-w-full self-start truncate rounded-xs border border-line bg-surface-1 px-2 py-0.5 font-mono text-xs text-ink; }
+  /* t-5244 F2570: the address is wrapped, never cut at the side, so a long host's end (the site it really is) is always in sight; only
+     a very long path's end is clamped, below its host. */
+  .terminal-link { @apply pointer-events-none m-0 max-w-full self-start line-clamp-8 whitespace-normal [overflow-wrap:anywhere] rounded-xs border border-line bg-surface-1 px-2 py-0.5 font-mono text-xs text-ink; }
   /* F2540 (t-5210): a conversation's link hint is the terminal's, at the conversation's bottom edge, above its text. */
   .chat-link-hint { @apply absolute bottom-3 start-3 z-10 max-w-[calc(100%-1.5rem)]; }
   .terminal-menu { @apply relative; }

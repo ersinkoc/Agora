@@ -183,7 +183,9 @@ export class XtermRenderer implements TerminalRenderer {
   private hoverLink = (_e: MouseEvent, uri: string, range: IBufferRange) => {
     const { type, viewportY } = this.term.buffer.active;
     this.hoveredLink = { uri, range, viewportY, buffer: type };
-    this.hoverCb?.(uri);
+    // t-5244 F2571: the address shown is the one a Ctrl+click opens (`openLink`), as the browser reads it (a `\` is a `/`, a host is
+    // in its punycode form), never the program's own spelling of it; a link that opens nothing shows nothing.
+    this.hoverCb?.(safeLink(uri));
   };
 
   private leaveLink = () => {

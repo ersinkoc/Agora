@@ -33,6 +33,9 @@ with open(sys.argv[1], 'wb', buffering=0) as out:
         out.write(data)
         if b'!' in data:
             os.write(1, b'\x1b[2J\x1b[Hhttps://example.test/plain\r\n\x1b]8;;https://example.test/osc\x1b\\Label OSC\x1b]8;;\x1b\\\r\nordinary text\r\nREADY')
+        if b'^' in data:
+            # t-5244 F2570/F2571: links whose spelling is not the address they open, and a host too long for one line.
+            os.write(1, ('\x1b[2J\x1b[H\x1b]8;;https://evil.test\\@bank.example/login\x1b\\Bank login\x1b]8;;\x1b\\\r\n\x1b]8;;https://bаnk.example/login\x1b\\Bank two\x1b]8;;\x1b\\\r\n\x1b]8;;https://login.bank.example.secure-session-verification-step-0001.account-review-and-confirmation.evil.test/\x1b\\Bank three\x1b]8;;\x1b\\\r\n\x1b]8;;https://bank.example.' + 'a' * 1500 + '@evil.test/\x1b\\Bank four\x1b]8;;\x1b\\\r\nSPOOFS').encode('utf-8'))
         if b'~' in data:
             os.write(1, b'\x1b[?1000h\x1b[?1006h\x1b[5;1HTRACKED')
 `);
@@ -168,6 +171,39 @@ try {
   assert.deepEqual(disabledTracking.opens, [], 'a remote press stays remote after tracking is disabled');
   assert.match(disabledTracking.hex, /^1b5b3c/);
   assert.deepEqual(await measure(0, 'Control'), one('https://example.test/plain'), 'fresh press after disabling tracking');
+  // t-5244 F2570/F2571: the address shown while the pointer is over a link is the one a Ctrl+click opens, whole, never the program's
+  // own spelling of it.
+  await page.locator('.xterm-helper-textarea').focus();
+  writeFileSync(update, 'untrack');
+  await until(async () => (await rows.first().innerText()).includes('UNTRACKED'), 'mouse mode off for the spoofs');
+  // A window of a narrow laptop's width, where a long address no longer fits on one line.
+  await page.setViewportSize({ width: 760, height: 900 });
+  await mark('^');
+  await until(async () => (await rows.first().innerText()).includes('SPOOFS'), 'spoofing links drawn');
+  const box = page.locator('.terminal-link');
+  const shownAt = async (row) => {
+    await page.mouse.move(...await point(row === 0 ? 1 : 0, 30));
+    await until(async () => (await box.count()) === 0, `no address before row ${row}`);
+    await page.mouse.move(...await point(row, 3));
+    await until(() => page.locator('.xterm-cursor-pointer').count(), `link hover ${row}`);
+    return box.count().then(n => n ? box.evaluate(e => ({ text: e.textContent, cut: e.scrollWidth > e.clientWidth })) : undefined);
+  };
+  for (const [row, href] of [
+    [0, 'https://evil.test/@bank.example/login'],
+    [1, 'https://xn--bnk-6cd.example/login'],
+    [2, 'https://login.bank.example.secure-session-verification-step-0001.account-review-and-confirmation.evil.test/'],
+  ]) {
+    assert.deepEqual(await until(() => shownAt(row), `address ${row}`), { text: href, cut: false }, `the address shown for row ${row}`);
+    assert.deepEqual(await measure(row, 'Control'), one(href), `the address opened for row ${row}`);
+  }
+  // An address with a user name in front of its host (long enough to push the host out of sight) is no link to open: no address is
+  // shown for it and a click opens nothing.
+  await page.mouse.move(...await point(0, 30));
+  await until(async () => (await box.count()) === 0, 'no address before the user name link');
+  await page.mouse.move(...await point(3, 3));
+  await until(() => page.locator('.xterm-cursor-pointer').count(), 'user name link hover');
+  assert.equal(await box.count(), 0, 'no address shown for a link with a user name');
+  assert.deepEqual(await measure(3, 'Control'), { opens: [], hex: '' }, 'a link with a user name opens nothing');
   console.log('terminal link gesture checks passed');
 } finally {
   await stack?.close();

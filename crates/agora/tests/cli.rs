@@ -2484,3 +2484,57 @@ fn typing_says_why_it_asks_and_leaves_a_policy_it_must_not_write() {
     assert_eq!(std::fs::read_to_string(&other).unwrap(), kept);
     let _ = std::fs::remove_dir_all(&s.home);
 }
+
+/// t-5244 F2572: a program's control strings never reach the person's terminal, whichever client attaches (the rule of t-832 F2250,
+/// docs/ux/terminal-fidelity.md). `agora terminal attach` wrote the program's output as it came: a clipboard write (OSC 52), a window
+/// title (OSC 0) and a link (OSC 8), here printed by the agent's shell, reached the person's own terminal. Text and CSI still pass.
+#[test]
+fn attach_keeps_a_programs_control_strings_from_the_users_terminal() {
+    if !shell_agents_supported() {
+        return;
+    }
+    let s = setup("attach-strings");
+    let _node = start_node(&s);
+    let (code, _, err) = cli(&s, &["agent", "start", "shell", "--project", "demo"]);
+    assert_eq!(code, 0, "stderr: {err}");
+    let seen = attach_session(
+        &s,
+        concat!(
+            "printf '\\033[31mred\\033[0m \\033]52;c;aGk=\\007\\033]0;TITLE-X\\007",
+            "\\033]8;;https://evil.test/\\033\\\\LINK\\033]8;;\\033\\\\ ",
+            "\\033P+q544e\\033\\\\ \\302\\235 2;C1-TITLE\\302\\234 done-%d\\n' $((6*7))\r"
+        )
+        .as_bytes(),
+        "done-42",
+    );
+    let has = |needle: &[u8]| seen.windows(needle.len()).any(|w| w == needle);
+    // Control: text and CSI still reach the person's terminal.
+    assert!(
+        has(b"\x1b[31mred\x1b[0m") && has(b"LINK"),
+        "{}",
+        shown(&seen, 4000)
+    );
+    println!("CONTROL OK");
+    let leaked: Vec<&str> = [
+        ("OSC 52", &b"\x1b]52;"[..]),
+        ("OSC 0", b"\x1b]0;TITLE-X"),
+        ("OSC 8", b"\x1b]8;;https://evil.test/"),
+        ("DCS", b"\x1bP+q"),
+        ("C1 OSC", "\u{9d}2;C1-TITLE".as_bytes()),
+    ]
+    .iter()
+    .filter(|(_, b)| has(b))
+    .map(|(n, _)| *n)
+    .collect();
+    println!("EXPECTED: no control string reaches the user's terminal");
+    println!("ACTUAL:   {leaked:?} reached it");
+    println!(
+        "{}",
+        if leaked.is_empty() {
+            "PROBLEM NOT REPRODUCED"
+        } else {
+            "PROBLEM CONFIRMED"
+        }
+    );
+    assert!(leaked.is_empty(), "{leaked:?}: {}", shown(&seen, 4000));
+}
