@@ -59,6 +59,7 @@ try {
   stack = await startStack({ shellLaunch: ['python3', '-c', program], nodePolicy: 'signed_commands = terminal.input\n' });
   const { page, start, errors } = stack;
   const responses = [];
+  const grantLists = [];
   const signals = new EventEmitter();
   page.on('websocket', (socket) => {
     const requests = new Map();
@@ -74,6 +75,13 @@ try {
       const frame = decodeFrame(payload);
       if (frame?.streamId !== STREAM_COMMANDS || frame.kind !== 1) return;
       const reply = agora.v1.CommandResponse.decode(frame.payload);
+      // t-5452: the machine's grant lists, to compare with what the window wrote down as signed.
+      const listed = reply.ok?.grantList?.grants;
+      if (listed) {
+        grantLists.push(listed.filter((g) => Number(g.expiresAtMs) > 0).map((g) => ({ id: g.grantId, scope: g.scope, commands: [...g.commands],
+          end: Number(g.expiresAtMs), signer: g.signerDeviceId })));
+        signals.emit('response');
+      }
       const input = requests.get(reply.requestId);
       if (input === undefined) return;
       requests.delete(reply.requestId);
@@ -92,6 +100,22 @@ try {
     }
   };
   const denied = 'approval.grant_required';
+  // t-5452: the grant the bar's Allow signed is written down in this browser exactly as the machine then lists it: the same signer,
+  // reach and end, and its typing commands as the machine spells them out (ADR-0041 Amendment A), so Extend and the restore card offer
+  // it again; one this window ended is no longer written down.
+  const TYPING = ['terminal.input', 'agent.prompt', 'task.dispatch'];
+  const records = () => page.evaluate(() => JSON.parse(localStorage.getItem('agora.typing.signed.v1') ?? '[]'));
+  const listedAsSigned = async (reach) => {
+    await until(() => grantLists.at(-1)?.some((g) => reach.test(g.scope)));
+    const listed = grantLists.at(-1).find((g) => reach.test(g.scope));
+    const record = (await records()).find((r) => r.i === listed.id);
+    assert.ok(record, `no record of the grant just signed: ${JSON.stringify({ listed, records: await records() })}`);
+    assert.deepEqual({ signer: record.d, scope: record.s, end: record.e }, { signer: listed.signer, scope: listed.scope, end: listed.end },
+      'the record is not the grant the machine lists');
+    assert.ok(record.c.length > 0 && record.c.every((c) => TYPING.includes(c)), `the bar signed more than typing: ${record.c}`);
+    assert.deepEqual([...listed.commands].sort(), [...new Set([...record.c, ...TYPING])].sort(), 'the machine lists other commands than signed');
+    return listed;
+  };
   const refused = (pattern) => responses.some(({ input, code }) => code === denied && pattern.test(input));
   // Capture the websocket opened by the reload, including the input command responses from the node.
   await page.reload();
@@ -133,6 +157,7 @@ try {
   const grantLine = page.locator('[data-pane-typing] [data-typing-grant]');
   await grantLine.waitFor();
   assert.match(await grantLine.innerText(), /You can type/);
+  const agentGrant = await listedAsSigned(/^agent:/);
   const term = await page.locator('.xterm').first().boundingBox();
   const line = await grantLine.boundingBox();
   assert.ok(term && line && line.y >= term.y + term.height - 1, `the typing grant is not under the terminal: ${JSON.stringify({ term, line })}`);
@@ -181,6 +206,7 @@ try {
   // back in the window, in its status bar and in no pane.
   await grantLine.locator('.typing-grant__end').last().click();
   await grantLine.waitFor({ state: 'detached' });
+  assert.ok(!(await records()).some((r) => r.i === agentGrant.id), 'the grant this window ended is still written down as signed here');
   await page.evaluate(() => localStorage.setItem('agora.typingOk.v1', JSON.stringify({ minutes: 60, scope: 'machine', messages: false })));
   await page.focus('.xterm-helper-textarea');
   await page.keyboard.type('d');
@@ -209,6 +235,7 @@ try {
   await grantLine.waitFor();
   assert.ok(!responses.some(({ input }) => input === 'e'), 'a key typed on the typing bar reached the program');
   assert.match(await grantLine.innerText(), /You can type .* all on /);
+  await listedAsSigned(/^node$/);
   assert.equal(await page.locator('[data-typing-grant]').count(), 1, 'the machine\'s grant is shown more than once in the full-size view');
   await page.evaluate(() => { location.hash = '#/'; });
   const statusGrant = page.locator('[data-region="status-line"] [data-typing-grant]');
@@ -224,7 +251,7 @@ try {
   });
   assert.ok(responses.some(({ input, code }) => /\x1b\[\d+;\d+R/.test(input) && !code), 'the subsequent CPR reached the program');
   assert.deepEqual(errors, []);
-  console.log('Typing asked in the terminal\'s bar. After Allow, every key typed before it and the next automatic reply reached the program, the grant shows under the terminal, and a grant for the machine once in the status bar.');
+  console.log('Typing asked in the terminal\'s bar. After Allow, every key typed before it and the next automatic reply reached the program, the grant shows under the terminal, and a grant for the machine once in the status bar. Each grant signed is written down as the machine lists it, and one ended is forgotten (t-5452).');
 } finally {
   await stack?.close();
 }

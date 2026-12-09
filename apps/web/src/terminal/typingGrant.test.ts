@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { GrantReads, extendable, foldProjectId, grantsChanged, lostOnReturn, machineReturned, minutesLeft, onGrantsChanged, ownLost, stillLost, typingGrantFor, type ListedGrant } from './typingGrant';
+import { GrantReads, extendable, foldProjectId, grantsChanged, lostOnReturn, machineReturned, minutesLeft, onGrantsChanged, ownLost, shownCommands, stillLost, typingGrantFor, type ListedGrant } from './typingGrant';
 
 const NOW = 1_000_000;
 const MIN = 60_000;
@@ -167,8 +168,22 @@ describe('the typing grants a machine lost while it was away (t-3818, ADR-0041 A
     const mine = { ...lost, signer: 'web-me' };
     const theirs = { ...lost, signer: 'web-member' };
     const nobody = { ...lost, signer: '' };
-    expect(ownLost([{ machine: 'n1', lost: [theirs, nobody] }, { machine: 'n2', lost: [theirs, mine] }], new Set(['web-me', '']))).toEqual({ machine: 'n2', lost: [mine] });
-    expect(ownLost([{ machine: 'n1', lost: [theirs] }], new Set(['web-me']))).toBeUndefined();
+    const any = (_m: string, g: { commands: readonly string[] }) => g.commands;
+    expect(ownLost([{ machine: 'n1', lost: [theirs, nobody] }, { machine: 'n2', lost: [theirs, mine] }], new Set(['web-me', '']), any)).toEqual({ machine: 'n2', lost: [mine] });
+    expect(ownLost([{ machine: 'n1', lost: [theirs] }], new Set(['web-me']), any)).toBeUndefined();
+    // t-5452: of the person's own devices' grants, only one this device signed itself, exactly so, is offered: a grant the hub lists under
+    // one of the person's device ids that this device never signed is not, and the next machine's is then the card's.
+    const here = (machine: string, g: { scope: string; commands: readonly string[] }) => (machine === 'n2' && g.scope === 'project:p-9' ? g.commands : undefined);
+    expect(ownLost([{ machine: 'n1', lost: [mine] }, { machine: 'n2', lost: [mine] }], new Set(['web-me']), here)).toEqual({ machine: 'n2', lost: [mine] });
+    expect(ownLost([{ machine: 'n1', lost: [mine] }], new Set(['web-me']), () => undefined)).toBeUndefined();
+    // agent-205's F1: the card signs again the commands this device signed, not the ones the machine lists (the typing class spelled
+    // out, `agent.prompt` among it, which signed by name would also reach chat agents).
+    const listedWide = { ...mine, commands: ['terminal.input', 'agent.prompt', 'task.dispatch'] };
+    expect(ownLost([{ machine: 'n1', lost: [listedWide] }], new Set(['web-me']), () => ['terminal.input'])).toEqual({ machine: 'n1', lost: [{ ...listedWide, commands: ['terminal.input'] }] });
+    // Once given again, the machine lists it spelled out: not still lost, so not signed twice.
+    const narrow = { ...listedWide, commands: ['terminal.input'] };
+    expect(stillLost(narrow, [g('n9', 'project:p-9', ['terminal.input', 'agent.prompt', 'task.dispatch'], 60)])).toBe(false);
+    expect(stillLost(narrow, [g('n9', 'project:p-9', ['terminal.input', 'agent.prompt'], 60)])).toBe(true);
   });
 
   it('compares the list before the return with the first read after it, once, and reads a machine no pane shows', async () => {
@@ -244,5 +259,34 @@ describe('the typing grants a machine lost while it was away (t-3818, ADR-0041 A
     await new Promise((r) => setTimeout(r, 0));
     expect(heard).toEqual([]);
     reads.close();
+  });
+});
+
+describe('the commands a machine lists a grant with (t-5452)', () => {
+  it('spells out the typing class as the node does (SignedCommands::shown), and nothing for a grant without typing', () => {
+    expect(shownCommands(['terminal.input'])).toEqual(['terminal.input', 'agent.prompt', 'task.dispatch']);
+    expect(shownCommands(['agent.prompt', 'terminal.input'])).toEqual(['agent.prompt', 'terminal.input', 'task.dispatch']);
+    expect(shownCommands(['terminal.*'])).toEqual(['terminal.*', 'agent.prompt', 'task.dispatch']);
+    expect(shownCommands(['files.write'])).toEqual(['files.write']);
+    expect(shownCommands([])).toEqual([]);
+  });
+
+  it('mirrors the node\'s rule as it is: a change to it in grants.rs breaks here, not silently in Extend and the restore card', () => {
+    // signedHere (t-5452) matches a listed grant against what this device signed through this expansion; if the node's ever differs,
+    // the offer disappears (safe, but silent). These are the node's lines the web's copy follows: change both together.
+    const rust = readFileSync(new URL('../../../../crates/agora-node/src/grants.rs', import.meta.url), 'utf8');
+    const fn = (head: string) => {
+      const at = rust.indexOf(head);
+      expect(at, head).toBeGreaterThanOrEqual(0);
+      return rust.slice(at, rust.indexOf('\n}\n', rust.indexOf('{', at)) + 2).replace(/\s+/g, ' ');
+    };
+    expect(rust).toContain('pub const TERMINAL_INPUT: [&str; 3] = ["terminal.input", "agent.prompt", "task.dispatch"];');
+    expect(fn('pub(crate) fn matches(pattern: &str, name: &str) -> bool {')).toBe(
+      'pub(crate) fn matches(pattern: &str, name: &str) -> bool { match pattern.strip_suffix(\'*\') { Some(prefix) => name.starts_with(prefix), None => pattern == name, } }');
+    expect(fn('fn covers(pattern: &str, name: &str, typing: bool) -> bool {')).toBe(
+      'fn covers(pattern: &str, name: &str, typing: bool) -> bool { matches(pattern, name) || if typing { TERMINAL_INPUT.iter().any(|m| matches(pattern, m)) } else { name == BOUND_PROMPT && matches(pattern, "agent.prompt") } }');
+    const shown = rust.slice(rust.indexOf('    pub fn shown(&self) -> Vec<String> {'), rust.indexOf('\n    }\n', rust.indexOf('    pub fn shown(&self)')) + 6).replace(/\s+/g, ' ').trim();
+    expect(shown).toBe('pub fn shown(&self) -> Vec<String> { let mut out = self.0.clone(); if TERMINAL_INPUT.iter().any(|m| self.requires_as(m, true)) { for m in TERMINAL_INPUT { if !self.0.iter().any(|p| matches(p, m)) { out.push(m.to_string()); } } } out }');
+    expect(rust).toContain('commands: SignedCommands(x.info.commands.clone()).shown(),');
   });
 });

@@ -59,10 +59,12 @@ a stretch of use.
    grant; only a grant of typing alone is extended. The chip reads the grants again after the window's link or the machine comes back.
    Since t-3777 the chip prefers a grant one of the person's own devices signed, and Extend is offered only for such a grant: one a
    member signed, seen in the owner's window, shows End and runs out, so the owner never takes over a member's grant, which its signer
-   could then no longer end.
+   could then no longer end. Since t-5452 (agora-ac's N1 on slice 5), only a grant this device signed itself: one a compromised hub lists
+   under the person's device id is never signed again with one press (`terminal/signedHere.ts`).
    *Slice 5 (t-3818):* when a machine or the window's link comes back and none of the grants the window had listed there is still
    running (a restart ends them all; when some remain, the others were ended by someone), one card asks once to allow again the typing
-   grants among them that the person's own devices signed, each as it was (reach, messages, time left); one Allow reads the machine's
+   grants among them that the person's own devices signed (since t-5452, this device itself, exactly so), each as it was (reach,
+   messages, time left); one Allow reads the machine's
    grants again and signs each still missing with the same scope and commands and the same end, never a later one. Not now drops it.
    With it, option C is built.
 

@@ -30,6 +30,16 @@ export interface TypingGrant {
 
 const TYPING_CLASS = ['terminal.input', 'agent.prompt', 'task.dispatch'];
 
+/** The commands a grant signed with `signed` is listed with (crates/agora-node/src/grants.rs `SignedCommands::shown`, ADR-0041
+ *  Amendment A): its own, then, when one of them covers typing, each member of the typing class none of them names. */
+export function shownCommands(signed: readonly string[]): string[] {
+  const out = [...signed];
+  if (TYPING_CLASS.some((m) => signed.some((p) => matches(p, m)))) {
+    for (const m of TYPING_CLASS) if (!signed.some((p) => matches(p, m))) out.push(m);
+  }
+  return out;
+}
+
 function matches(pattern: string, name: string): boolean {
   return pattern.endsWith('*') ? name.startsWith(pattern.slice(0, -1)) : pattern === name;
 }
@@ -207,15 +217,25 @@ export function lostOnReturn(before: readonly ListedGrant[], after: readonly Lis
 /** Whether `lost` is still not given again in `listed` (another window, or the bar's Allow, may have given it meanwhile): no grant of
  *  the same scope and commands that lasts about as long. */
 export function stillLost(lost: LostGrant, listed: readonly ListedGrant[]): boolean {
-  const same = (c: readonly string[]) => c.length === lost.commands.length && lost.commands.every((x) => c.includes(x));
+  // As signed, or as the machine lists it (the typing class spelled out, t-5452).
+  const shown = shownCommands(lost.commands);
+  const same = (c: readonly string[]) => (c.length === lost.commands.length && lost.commands.every((x) => c.includes(x)))
+    || (c.length === shown.length && shown.every((x) => c.includes(x)));
   return !listed.some((g) => g.scope === lost.scope && same(g.commands ?? []) && ms(g.expiresAtMs) >= lost.expiresAtMs - MIN_RESTORE_MS);
 }
 
-/** The first machine whose lost grants include some that `own` devices signed, with only those: the card offers no other device's
- *  grant (another person's is theirs to give again), and a grant without a signer is nobody's. */
-export function ownLost(entries: readonly { machine: string; lost: readonly LostGrant[] }[], own: ReadonlySet<string>): { machine: string; lost: LostGrant[] } | undefined {
+/** The first machine whose lost grants include some that `own` devices signed and that `here` says this device signed itself, exactly
+ *  so (t-5452, terminal/signedHere.ts `signedAs`), with only those, each with the commands this device signed (what the card signs
+ *  again; the machine lists the typing class spelled out): the card offers no other device's grant (another person's is theirs to give
+ *  again; the person's other devices offer their own), a grant without a signer is nobody's, and one the hub only lists is never
+ *  signed again with one press. */
+export function ownLost(entries: readonly { machine: string; lost: readonly LostGrant[] }[], own: ReadonlySet<string>,
+  here: (machine: string, g: LostGrant) => readonly string[] | undefined): { machine: string; lost: LostGrant[] } | undefined {
   for (const e of entries) {
-    const lost = e.lost.filter((g) => g.signer !== '' && own.has(g.signer));
+    const lost = e.lost.flatMap((g) => {
+      const commands = g.signer !== '' && own.has(g.signer) ? here(e.machine, g) : undefined;
+      return commands ? [{ ...g, commands: [...commands] }] : [];
+    });
     if (lost.length > 0) return { machine: e.machine, lost };
   }
   return undefined;

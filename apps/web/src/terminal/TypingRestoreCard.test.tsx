@@ -68,6 +68,27 @@ describe('the card that offers again the typing a restart ended (t-3818)', () =>
     off();
   });
 
+  it('a grant given again stays given when the window hands the card new objects for it (t-5452, agent-205\'s D1)', async () => {
+    // The window builds the card's grants afresh on each render (App's `ownLost`): one it re-rendered while signing is the same grant.
+    let release = () => {};
+    const give = vi.fn(async () => { await new Promise<void>((r) => { release = r; }); });
+    const list = vi.fn(async () => []);
+    const onDone = vi.fn();
+    const show = () => act(() => root.render(<TypingRestoreCard machine="n1" machineName="laptop" lost={[{ ...agent, commands: [...agent.commands] }]}
+      give={give} list={list} onDone={onDone} onLater={() => {}} nameOf={() => 'claude · a-1'} />));
+    show();
+    await act(async () => { button('Allow again')!.click(); });
+    await flush();
+    show();
+    await act(async () => { release(); });
+    await flush();
+    show();
+    await flush();
+    expect(give).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalled();
+    expect(card()).toBeNull();
+  });
+
   it('signs nothing given again meanwhile (another window, a bar\'s Allow), and one press in a double press', async () => {
     const o = open([agent, project], { listed: [{ grantId: 'x', scope: 'agent:a-1', commands: ['terminal.input'], expiresAtMs: NOW + 42 * MIN }] });
     await act(async () => { button('Allow again')!.click(); button('Allow again')!.click(); });

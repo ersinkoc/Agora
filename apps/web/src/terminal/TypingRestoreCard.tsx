@@ -12,6 +12,12 @@ import type { GiveTypingOk } from './typingOk';
 // not, the time it had left), and one Allow signs them again with the same scope and commands and the same end, never a later one.
 // Not now drops the card for good; it asks once. It floats in a corner and takes no keyboard: a press leaves it where it is, so typing
 // into a terminal goes on, and a bar holding keys there types them once the grants are back.
+
+/** One lost grant, by value: its scope, commands and end. */
+function lostKey(g: LostGrant): string {
+  return `${g.scope}\n${g.expiresAtMs}\n${[...g.commands].sort().join(',')}`;
+}
+
 export function TypingRestoreCard({ machine, machineName, lost, nameOf, give, list, onDone, onLater }: {
   /** The machine's id, and its name for the words. */
   machine: string; machineName: string;
@@ -29,8 +35,9 @@ export function TypingRestoreCard({ machine, machineName, lost, nameOf, give, li
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | undefined>();
-  // The grants given again so far (by their scope, commands and end): a press after a failure signs only the rest.
-  const [given, setGiven] = useState<ReadonlySet<LostGrant>>(new Set());
+  // The grants given again so far (by their scope, commands and end): a press after a failure signs only the rest. By value, not by
+  // object: the window hands the card new objects for the same grants on each render (t-5452, `ownLost`; agent-205's D1).
+  const [given, setGiven] = useState<ReadonlySet<string>>(new Set());
   const inFlight = useRef(false);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -38,7 +45,7 @@ export function TypingRestoreCard({ machine, machineName, lost, nameOf, give, li
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
-  const rows = lost.filter((g) => !given.has(g) && g.expiresAtMs - now >= MIN_RESTORE_MS);
+  const rows = lost.filter((g) => !given.has(lostKey(g)) && g.expiresAtMs - now >= MIN_RESTORE_MS);
   const empty = rows.length === 0;
   useEffect(() => { if (empty && !inFlight.current) onDone(); }, [empty, onDone]);
   if (empty) return null;
@@ -57,7 +64,7 @@ export function TypingRestoreCard({ machine, machineName, lost, nameOf, give, li
         // Its end as before, never later: the length is what is left of it, less a second for the time signing takes.
         const ttlMs = g.expiresAtMs - Date.now() - 1000;
         if (stillLost(g, listed) && ttlMs >= MIN_RESTORE_MS) await give(machine, { scope: g.scope, commands: g.commands, kind: 'typing', ttlMs });
-        done.add(g);
+        done.add(lostKey(g));
       }
     } catch (e) {
       if (live.current) setFailed(grantFailureKey(e));

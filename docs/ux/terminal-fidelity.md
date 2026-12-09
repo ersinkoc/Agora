@@ -385,6 +385,11 @@ seen in the owner's window, shows End and runs out rather than becoming the owne
 When a machine comes back without any of the grants the window had listed there (a restart ends them all), one card (t-3818,
 `terminal/TypingRestoreCard.tsx`) offers again the typing grants your own devices signed, each with its reach and time left; Allow
 signs them again with the same end, and a bar still holding keys on that machine types them once they are back.
+Extend and that card sign again only a grant this device signed itself, exactly as the machine lists it (t-5452,
+`terminal/signedHere.ts`): each grant the window signs is written down in the browser (machine, signer, reach, commands, end) before it
+is sent, and forgotten when the window ends it. They sign again the commands this device signed, not the listed ones: the machine
+lists the typing class spelled out, and `agent.prompt` signed by name would also reach chat agents. A grant listed through the hub that this device never signed so, even one under the
+person's own device id, shows End and runs out; a grant another of the person's devices signed is that device's to extend.
 The owner's window and a member's give the OK and show the chip (t-3777): a member's bar offers this agent or its project, never the
 machine, since the hub lets a member grant only inside its own projects and shows it only the grants it signed itself; for a terminal
 that names no agent a member's bar says only the owner can allow typing there and offers Try again. A viewer's window gives no OK.

@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { grantFailureKey } from '../net/useGrantFlow';
+import { signedAs } from './signedHere';
 import { EXTEND_BEFORE_MS, extendable, grantsChanged, machineReturned, minutesLeft, onGrantsChanged, sameProject, typingGrantFor, wideTypingGrants,
   type ListedGrant, type TypingGrant } from './typingGrant';
 import { visible } from '../net/hidden';
@@ -48,7 +49,12 @@ function TypingGrantShown({ machine, grant, project, machineName }: { machine: s
   const length = readTypingChoice().minutes;
   // t-3777: only a grant this person's own devices signed: re-signing one a member signed (the owner's window lists those too) would
   // make it the owner's, and the member could no longer end it. Such a grant shows End and runs out; the bar asks again then.
-  const offerExtend = !!give && endingSoon && extendable(grant) && !!grants?.mine?.has(grant.signer);
+  // t-5452: and only one this device signed itself, exactly as listed (terminal/signedHere.ts): a grant the hub lists under one of the
+  // person's device ids is not signed again with one press unless this device wrote it down when it signed it. Extend signs the commands
+  // this device signed, not the listed ones (the machine spells the typing class out; agent-205's F1).
+  const signed = !!give && endingSoon && extendable(grant) && !!grants?.mine?.has(grant.signer)
+    ? signedAs({ machine, signer: grant.signer, scope: grant.scope, commands: grant.commands, expiresAtMs: grant.expiresAtMs }) : undefined;
+  const offerExtend = !!signed;
   const stop = async () => {
     if (!end || inFlight.current) return;
     inFlight.current = true;
@@ -65,13 +71,13 @@ function TypingGrantShown({ machine, grant, project, machineName }: { machine: s
     }
   };
   const extend = async () => {
-    if (!give || inFlight.current) return;
+    if (!give || !signed || inFlight.current) return;
     inFlight.current = true;
     const old = grant;
     setEnding(true);
     setFailed(undefined);
     try {
-      await give(machine, { scope: old.scope, commands: old.commands, kind: 'typing', ttlMs: length * 60_000 });
+      await give(machine, { scope: old.scope, commands: signed, kind: 'typing', ttlMs: length * 60_000 });
       // The new grant holds; the old one is ended so the chip's End ends typing there (a failure leaves it to run out, minutes away).
       if (end) await end(machine, old.id).catch(() => undefined);
       grantsChanged(machine);
