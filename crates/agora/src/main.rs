@@ -1264,6 +1264,11 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
         let _ = std::fs::create_dir_all(parent);
     }
     agora_node::git::trusted_alternates::configure(&cfg.data_dir);
+    // t-5157: once per start, the line `agora doctor` would give when the namespace profile names another program (each confined
+    // start alone says only `userns_restricted`).
+    if let Some(m) = confinementcmd::ProfileMoved::here() {
+        agora_node::log_line!("{}", m.log_line());
+    }
     // ADR-0079: agents start through the terminal holder where there is one, so they outlive this node.
     let node = match Node::start_with_holder(&cfg, hold::setup_for_node(&h)) {
         Ok(n) => n,

@@ -366,6 +366,36 @@ pub fn namespaces_profile_program(name: &str) -> Option<std::path::PathBuf> {
     }
 }
 
+/// [`namespaces_profile_program`] read from `dir` instead of the system's profile folder (t-5157: tests use a temporary one).
+pub fn namespaces_profile_program_in(
+    dir: &std::path::Path,
+    name: &str,
+) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::profile_program_in(dir, name)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (dir, name);
+        None
+    }
+}
+
+/// The text of the profile [`enable_agent_namespaces`] writes for `program` under `name` (t-5157: tests write one in a temporary
+/// folder); `None` where there is no such profile (not Linux) or for a program it refuses.
+pub fn namespaces_profile_text(name: &str, program: &std::path::Path) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::namespaces_profile(name, program)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (name, program);
+        None
+    }
+}
+
 /// ADR-0048 Amendment F: the Agora desktop app installed on this machine, as `agora --ui desktop` finds it ([`find_desktop_app`]):
 /// the program to start (on macOS, the `.app` bundle).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -396,13 +396,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   unconfined process of the user already reads the agent's `environ`, its login included. What it undoes is Yama's protection of the
   agent's memory. Fix directions, each an ADR: a user namespace owned by another uid than the user's, or `PR_SET_DUMPABLE=0` in the
   agent after its setup (T16; [the record](../reviews/2026-12-09-evidence-audit-linux-proc-environ.md)).
-- **An install that moves `agora` silently ends namespace mode** (t-5130, gmktec/agent-28, 2026-12-09). The profile ADR-0151 point 4
-  writes names the program by path. On gmktec it names `/usr/libexec/agora-step/agora` (0.3.58), while the node runs
-  `~/.local/bin/agora`, so every confined agent starts in the fallback, sharing `/dev/shm` and the user namespace. `agora doctor` says
-  why and what to run (`confined-namespaces-profile-moved`); the node's log says only `confinement: agents' own namespaces:
-  userns_restricted` at each start; the machine's card and the window say nothing. ADR-0151 accepts the doctor line; the gap is that
-  nobody runs the doctor after an update. Owed: `agora update` says the root step is needed again when the profile names another
-  program, or the window shows it where the machine's confinement is shown.
+- **The window does not say when namespace mode ended because the profile names another program** (t-5130, gmktec/agent-28,
+  2026-12-09). The profile ADR-0151 point 4 writes names the program by path, so an install that moves `agora` (on gmktec the profile
+  names `/usr/libexec/agora-step/agora`, 0.3.58, while the node runs `~/.local/bin/agora`) starts every confined agent in the
+  fallback. Since t-5157, `agora doctor`, the last line of `agora update` and the node's log at its start say so, with the command;
+  the machine's card and the window still say nothing. Owed (schema): show it where the window shows the machine's confinement.
 - **A confined agent reads every process's arguments on Linux** (t-4668, agent-207, 2026-12-09). `/proc/<pid>/cmdline` has no ptrace
   check, so Landlock cannot refuse it. What the node puts there today (read from the manifests and the launch code, not measured):
   - a kind's flags and paths (`--mcp-config <file>`, `--plugin-dir <path>`, a model);

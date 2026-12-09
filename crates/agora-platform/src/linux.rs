@@ -6003,7 +6003,7 @@ pub(crate) fn namespaces_profile(name: &str, program: &std::path::Path) -> Optio
 /// The program a profile written by [`namespaces_profile`] names, read from `dir/name`; `None` when there is none or it is not one. A file
 /// is one only when it is, byte for byte, the profile [`namespaces_profile`] writes for the program it names (F2427): a profile someone
 /// else wrote under that name, for the same program or not, is never taken for this command's.
-fn profile_program_in(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
+pub(crate) fn profile_program_in(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
     let text = crate::read_small_regular_file_no_follow(&dir.join(name), 64 * 1024).ok()?;
     let text = String::from_utf8(text).ok()?;
     let head = format!("profile {name} \"");

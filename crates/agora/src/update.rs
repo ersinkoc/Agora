@@ -611,6 +611,11 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
                     );
                 }
             }
+            // t-5157: an update that leaves the namespace profile naming another program ends namespace mode for confined agents;
+            // said last, with the command that gives it back.
+            if let Some(m) = crate::confinementcmd::ProfileMoved::here() {
+                m.say(say);
+            }
             ExitCode::SUCCESS
         }
         Err((id, reason)) => {

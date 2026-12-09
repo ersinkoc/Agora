@@ -86,14 +86,14 @@ pub(crate) fn doctor() -> Vec<agora_node::doctor::Check> {
     let Ok(own) = agora_platform::own_program() else {
         return out;
     };
-    let same = std::fs::canonicalize(&named)
-        .is_ok_and(|n| std::fs::canonicalize(&own).is_ok_and(|o| n == o));
-    if !same {
+    let moved = ProfileMoved::find(Some(named), &own, agora_platform::root_owned_program);
+    let same = moved.is_none();
+    if let Some(m) = moved {
         out.push(agora_node::doctor::Check {
-            id: "confined-namespaces-profile-moved",
+            id: MOVED,
             status: agora_node::doctor::Status::Warn,
-            detail: named.display().to_string(),
-            args: vec![("program", own.display().to_string())],
+            detail: m.named.display().to_string(),
+            args: vec![("program", m.program.display().to_string())],
         });
     }
     out.extend(node_replaced_check(
@@ -102,6 +102,92 @@ pub(crate) fn doctor() -> Vec<agora_node::doctor::Check> {
         agora_platform::program_replaced,
     ));
     out
+}
+
+/// The doctor's code for a profile that names another program than this one.
+const MOVED: &str = "confined-namespaces-profile-moved";
+
+/// t-5157: the profile `enable-namespaces` wrote names another program than the one running (an update or an install moved it), so
+/// confined agents start without namespaces of their own until the root step is run again. The doctor says so
+/// ([`MOVED`]); `agora update` ends its output with [`ProfileMoved::say`] and the node logs [`ProfileMoved::log_line`] at its start,
+/// since nobody runs the doctor after an update.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ProfileMoved {
+    /// The program the profile names.
+    named: PathBuf,
+    /// This program.
+    program: PathBuf,
+    /// Whether this program is a root-owned install, which `enable-namespaces` takes; a program its user owns it refuses
+    /// (`program_writable`), so the step is then a root-owned copy at the path the profile names, and the node run from it.
+    root_owned: bool,
+}
+
+impl ProfileMoved {
+    /// Whether the profile, naming `named` (`None`: there is no profile of this command's), names another program than `own`.
+    pub(crate) fn find(
+        named: Option<PathBuf>,
+        own: &Path,
+        root_owned: impl Fn(&Path) -> bool,
+    ) -> Option<Self> {
+        let named = named?;
+        let same = std::fs::canonicalize(&named)
+            .is_ok_and(|n| std::fs::canonicalize(own).is_ok_and(|o| n == o));
+        (!same).then(|| Self {
+            root_owned: root_owned(own),
+            named,
+            program: own.to_path_buf(),
+        })
+    }
+
+    /// The check for this machine: the system's profile and the running program.
+    pub(crate) fn here() -> Option<Self> {
+        let own = agora_platform::own_program().ok()?;
+        Self::find(
+            agora_platform::namespaces_profile_program(NAME),
+            &own,
+            agora_platform::root_owned_program,
+        )
+    }
+
+    /// The exact command that gives confined agents their namespaces again.
+    fn command(&self) -> String {
+        let (named, program) = (self.named.display(), self.program.display());
+        if self.root_owned {
+            format!("sudo {program} confinement enable-namespaces {program}")
+        } else {
+            format!("sudo install -o root -g root -m 0755 {program} {named}")
+        }
+    }
+
+    /// The line `agora update` ends with.
+    pub(crate) fn say(&self, say: &Say) {
+        crate::out_line(&self.text(say));
+    }
+
+    fn text(&self, say: &Say) -> String {
+        say.text(
+            if self.root_owned {
+                key!("cli-update-namespaces-profile-moved")
+            } else {
+                key!("cli-update-namespaces-profile-copy")
+            },
+            &[
+                ("named", self.named.display().to_string().into()),
+                ("program", self.program.display().to_string().into()),
+                ("command", self.command().into()),
+            ],
+        )
+    }
+
+    /// The node's log line at its start: the doctor's code, the two programs, and the command.
+    pub(crate) fn log_line(&self) -> String {
+        format!(
+            "confinement: {MOVED}: profile={} program={} run: {}",
+            self.named.display(),
+            self.program.display(),
+            self.command()
+        )
+    }
 }
 
 /// t-4575: the line for a running node whose program file was replaced since it started, when the profile names this program (a
@@ -314,6 +400,87 @@ fn undo_folder(say: &Say, path: &Path) -> Result<ExitCode, PrepareRefusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// t-5157: a profile in a temporary folder (never `/etc`) naming another program makes `agora update`'s last line and the node's
+    /// start line; one naming this program, or none at all, makes neither.
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    fn a_profile_naming_another_program_is_said_after_an_update_and_at_the_node_start() {
+        let dir = std::env::temp_dir().join(format!("agora-t5157-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("profiles")).unwrap();
+        let own = dir.join("agora");
+        let other = dir.join("agora-step");
+        std::fs::write(&own, b"new").unwrap();
+        std::fs::write(&other, b"old").unwrap();
+        let (own, other) = (
+            std::fs::canonicalize(&own).unwrap(),
+            std::fs::canonicalize(&other).unwrap(),
+        );
+        let profiles = dir.join("profiles");
+        let write = |program: &Path| match agora_platform::namespaces_profile_text(NAME, program) {
+            Some(text) => {
+                std::fs::write(profiles.join(NAME), text).unwrap();
+                true
+            }
+            None => false,
+        };
+        let find = |root_owned: bool| {
+            ProfileMoved::find(
+                agora_platform::namespaces_profile_program_in(&profiles, NAME),
+                &own,
+                |_| root_owned,
+            )
+        };
+        // No profile: nothing to say.
+        assert_eq!(find(true), None);
+        // No such profile on this system (not Linux): nothing more to check.
+        if !write(&other) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let en = Say(agora_i18n::Catalog::english());
+        // A root-owned program: the root step again, for it.
+        let moved = find(true).expect("the profile names another program");
+        let step = format!(
+            "sudo {} confinement enable-namespaces {}",
+            own.display(),
+            own.display()
+        );
+        let text = moved.text(&en);
+        assert!(text.contains(&step), "{text}");
+        assert!(text.contains(&other.display().to_string()), "{text}");
+        assert!(!text.contains("cli-update-"), "{text}");
+        assert_eq!(
+            moved.log_line(),
+            format!(
+                "confinement: confined-namespaces-profile-moved: profile={} program={} run: {step}",
+                other.display(),
+                own.display()
+            )
+        );
+        // A program its user owns, which no profile may name: a root-owned copy at the path the profile names.
+        let copy = format!(
+            "sudo install -o root -g root -m 0755 {} {}",
+            own.display(),
+            other.display()
+        );
+        let moved = find(false).expect("the profile names another program");
+        let text = moved.text(&en);
+        assert!(text.contains(&copy), "{text}");
+        assert!(
+            text.contains(&format!("{} service install", other.display())),
+            "{text}"
+        );
+        assert!(moved.log_line().ends_with(&format!("run: {copy}")));
+        let tr = moved.text(&Say(agora_i18n::Catalog::turkish()));
+        assert!(tr.contains(&copy) && !tr.contains("cli-update-"), "{tr}");
+        // A profile naming this program: nothing to say.
+        assert!(write(&own));
+        assert_eq!(find(true), None);
+        assert_eq!(find(false), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// t-4575: the doctor asks for the node's restart only when the profile names this program, a node runs, and its program was
     /// replaced since it started.
