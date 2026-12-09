@@ -1,3 +1,4 @@
+import { writeClipboardText } from '../net/clipboard';
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { CallStatus, ChatLine } from '../net/chat';
@@ -33,29 +34,31 @@ function Inlines({ parts }: { parts: Inline[] }) {
 
 // What a person copies: the text as written. Always reachable by keyboard (it shows on focus even where it hides until hover).
 export function CopyButton({ text, label, className = '' }: { text: string; label?: string; className?: string }) {
-  const [done, setDone] = useState(false);
+  const [feedback, setFeedback] = useState<'copied' | 'failed'>();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const copyGen = useRef(0);
   useEffect(() => {
     copyGen.current++;
     if (timer.current !== undefined) { clearTimeout(timer.current); timer.current = undefined; }
-    setDone(false);
+    setFeedback(undefined);
   }, [text]);
   useEffect(() => () => { copyGen.current++; if (timer.current !== undefined) clearTimeout(timer.current); }, []);
-  if (typeof navigator === 'undefined' || !navigator.clipboard) return null;
-  const name = t(done ? 'chat-copied' : label ?? 'chat-copy');
+  if (typeof navigator === 'undefined') return null;
+  const name = t(feedback === 'copied' ? 'chat-copied' : label ?? 'chat-copy');
+  const show = (gen: number, result: typeof feedback) => {
+    if (copyGen.current !== gen) return;
+    setFeedback(result);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => { timer.current = undefined; setFeedback(undefined); }, 1500);
+  };
   return (
-    <button type="button" className={`ide-iconbtn size-6 ${className}`} aria-label={name} title={name}
+    <button type="button" className={`ide-iconbtn size-6 ${className}`} aria-label={name} title={feedback === 'failed' ? t('fm-copy-failed') : name}
       onClick={() => {
         const gen = ++copyGen.current;
-        void navigator.clipboard.writeText(text).then(() => {
-          if (copyGen.current !== gen) return;
-          setDone(true);
-          if (timer.current !== undefined) clearTimeout(timer.current);
-          timer.current = setTimeout(() => { timer.current = undefined; setDone(false); }, 1500);
-        }, () => {});
+        void writeClipboardText(text).then(() => show(gen, 'copied'), () => show(gen, 'failed'));
       }}>
-      <Icon name={done ? 'check' : 'copy'} className="size-3.5" />
+      <Icon name={feedback === 'copied' ? 'check' : 'copy'} className="size-3.5" />
+      <span className="sr-only" role="status">{feedback === 'failed' ? t('fm-copy-failed') : ''}</span>
     </button>
   );
 }

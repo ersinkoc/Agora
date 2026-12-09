@@ -3,6 +3,7 @@ import { binaryBytes, inputBytes, snapshotAfterSize } from './frames';
 import { TerminalFloat } from './TerminalFloat';
 import { FindBar } from './FindBar';
 import { OfferGate } from './clipboard';
+import { writeClipboardText } from '../net/clipboard';
 import { type TerminalRenderer, XtermRenderer } from './renderer';
 import type { TerminalSession, TerminalSource } from './source';
 import { terminalPrefs, terminalSize } from './prefs';
@@ -61,12 +62,19 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
   // Scrolled up: new output is below the view, so a button takes you back. A program offered clipboard text (it needs your say-so).
   const [atBottom, setAtBottom] = useState(true);
   const [offer, setOffer] = useState<string | undefined>(undefined);
+  const [offerCopyFailed, setOfferCopyFailed] = useState(false);
+  const offerVersion = useRef(0);
   const [finding, setFinding] = useState(false);
   const bell = useRef<number | undefined>(undefined);
   const gate = useRef(new OfferGate());
   const pendingOffer = useRef(false);
   const [link, setLink] = useState<string | undefined>(undefined);
-  const offerRef = (v: string | undefined) => { pendingOffer.current = v !== undefined; setOffer(v); };
+  const offerRef = (v: string | undefined) => {
+    offerVersion.current++;
+    pendingOffer.current = v !== undefined;
+    setOffer(v);
+    setOfferCopyFailed(false);
+  };
   const [dropNote, setDropNote] = useState<DropNote | undefined>(undefined);
   // t-3728: the session's hold of keys its machine refused for want of the owner's OK (TypingBar.tsx shows it).
   const [typing, setTyping] = useState<TerminalSession['typing']>(undefined);
@@ -178,6 +186,16 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
   }, [source, touch]);
 
   const closeFind = () => { setFinding(false); renderer.current?.clearFind(); renderer.current?.focus(); };
+  const copyOffer = () => {
+    if (offer === undefined) return;
+    const version = offerVersion.current;
+    setOfferCopyFailed(false);
+    void writeClipboardText(offer).then(() => {
+      if (offerVersion.current !== version) return;
+      offerRef(undefined);
+      renderer.current?.focus();
+    }, () => { if (offerVersion.current === version) setOfferCopyFailed(true); });
+  };
   const view = (
     <div className="terminal-frame">
       <div ref={host} className="terminal-host" role="region" aria-label={label} dir="ltr" />
@@ -190,7 +208,7 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
           if (!pendingPaste.current && renderer.current === pasteQuestion.renderer && sourceNow.current === pasteQuestion.source && touchNow.current === pasteQuestion.touch) pasteQuestion.renderer.focus();
         }} />}
       <TerminalFloat atBottom={atBottom} onJump={() => renderer.current?.scrollToBottom()} link={link} offer={offer}
-        onCopy={() => { if (offer !== undefined) void navigator.clipboard?.writeText(offer).catch(() => undefined); offerRef(undefined); renderer.current?.focus(); }}
+        onCopy={copyOffer} offerCopyFailed={offerCopyFailed}
         onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} note={dropNote && t(dropNoteKey(dropNote))} />
     </div>
   );

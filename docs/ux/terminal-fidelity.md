@@ -401,3 +401,22 @@ back to the terminal, and the keys still wait. The window only says this: it nev
 (the machine does not report it; ADR-0041 Amendment C, Proposed). A member's or viewer's bar does not offer it.
 Tested in `scripts/e2e-terminal-typing-grant.mjs` (Chromium, a program asking DA and CPR with focus reports on: no question until a
 key; three keys typed at once wait in the bar, and after Allow all three and the next reply reach it, in order).
+## Copy and paste on the window's device (t-5567)
+
+Window Copy actions use the system clipboard of the device running the window. If the browser's Clipboard API is absent or
+refuses a write, an explicit Copy can use the browser's ordinary copy command on a temporary text selection. The original
+focus is restored. The terminal, conversation and file views use the same path. A terminal clipboard offer still needs the
+person to choose Copy, and a failed copy leaves its preview available for manual selection.
+
+Native Paste delivers a browser event even where script-based clipboard reads are unavailable. The destination terminal
+handles that event with the same sanitizing and confirmation rules as a paste from the touch key bar. Neither action asks
+the machine running the agent to read the clipboard.
+
+| Window engine and origin | Copy and native paste | Terminal paste gate |
+| --- | --- | --- |
+| Chromium, non-loopback HTTP and HTTPS | `scripts/e2e-window-clipboard.mjs` verifies exact text across both paths | `scripts/e2e-terminal-paste.mjs` tests xterm with an in-memory source |
+| WebKit, non-loopback HTTP and HTTPS | `scripts/e2e-window-clipboard.mjs` with `E2E_ENGINE=webkit` | Same terminal fixture with `E2E_ENGINE=webkit` |
+| Desktop WebView2, WKWebView and WebKitGTK | The web page uses the same browser copy path. Native desktop verification is still pending. | Paste uses the window's terminal gate. |
+
+The browser fixture checks the device clipboard without connecting to an agent. The terminal fixture checks routing into its
+selected source without requiring a second physical machine. The separate cross-device clipboard is specified by [ADR-0164](../adr/0164-a-private-clipboard-across-devices.md).

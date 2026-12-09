@@ -1,0 +1,1 @@
+- Copy from terminals, conversations and file views when the window is open over a local network address. Failed copies from terminal offers leave the text available to select (t-5567).

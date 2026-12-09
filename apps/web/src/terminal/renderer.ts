@@ -1,5 +1,6 @@
 // The renderer behind an interface (ADR-0017): xterm.js today, swappable for a WebAssembly emulator once the
 // choice is measured against the budgets in ADR-0022. Nothing outside this folder imports xterm.
+import { writeClipboardText } from '../net/clipboard';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
@@ -268,7 +269,7 @@ export class XtermRenderer implements TerminalRenderer {
   private async copy(): Promise<boolean> {
     const text = this.term.getSelection();
     if (!text) return false;
-    try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
+    try { await writeClipboardText(text); return true; } catch { return false; }
   }
 
   private scrollState() {

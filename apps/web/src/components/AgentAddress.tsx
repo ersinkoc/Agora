@@ -1,3 +1,4 @@
+import { writeClipboardText } from '../net/clipboard';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
@@ -18,7 +19,7 @@ export function AgentAddress({ agent }: { agent: AgentTileModel }) {
   const copy = async () => {
     const gen = ++copyGen.current;
     try {
-      await navigator.clipboard.writeText(address);
+      await writeClipboardText(address);
       if (copyGen.current === gen) setState('copied');
     } catch {
       if (copyGen.current === gen) setState('failed');

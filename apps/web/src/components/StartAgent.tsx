@@ -1,3 +1,4 @@
+import { writeClipboardText } from '../net/clipboard';
 import { StartLimitHint } from './Quota';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
@@ -42,7 +43,7 @@ function TrustCommand({ command }: { command: string }) {
   useEffect(() => () => { cmdGen.current++; }, []);
   return <div className="flex items-center gap-2 rounded-s border border-line bg-surface-0 px-3 py-2">
     <code className="min-w-0 flex-1 break-all font-mono text-caption">{command}</code>
-    <Button size="sm" onClick={() => { const gen = cmdGen.current; void navigator.clipboard?.writeText(command).then(() => { if (cmdGen.current === gen) setCopied(true); }, () => undefined); }}><Icon name="copy" className="size-3.5" />{copied ? t('trust-copied') : t('trust-copy')}</Button>
+    <Button size="sm" onClick={() => { const gen = cmdGen.current; void writeClipboardText(command).then(() => { if (cmdGen.current === gen) setCopied(true); }, () => undefined); }}><Icon name="copy" className="size-3.5" />{copied ? t('trust-copied') : t('trust-copy')}</Button>
   </div>;
 }
 

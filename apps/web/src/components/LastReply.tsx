@@ -1,3 +1,4 @@
+import { writeClipboardText } from '../net/clipboard';
 import * as Dialog from '@radix-ui/react-dialog';
 import { createContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
@@ -71,9 +72,7 @@ export function LastReplyDialog({ agents, access }: { agents: readonly AgentTile
   const copy = (text: string) => {
     const mine = gen.current;
     setCopyFailed(false);
-    const write = navigator.clipboard?.writeText(text);
-    if (!write) { setCopyFailed(true); return; }
-    write.then(() => { if (gen.current === mine) lastReplyAsk.cancel(); }, () => { if (gen.current === mine) setCopyFailed(true); });
+    writeClipboardText(text).then(() => { if (gen.current === mine) lastReplyAsk.cancel(); }, () => { if (gen.current === mine) setCopyFailed(true); });
   };
   const name = visible(agent.name);
   return (

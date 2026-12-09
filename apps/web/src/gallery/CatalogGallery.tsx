@@ -2,6 +2,7 @@
 // and previews. Themes are drawn from their own files (fetched from the hub a few at a time, checked by the window's rules) and install
 // in one step for the person; plugins show the screenshots the hub kept and the command the hub's owner runs (nothing installs a plugin
 // from here). Every text from a catalog is shown as text. Popularity is the number the catalog publishes; Agora counts nothing.
+import { writeClipboardText } from '../net/clipboard';
 import { PublicReach } from '../components/SignedIn';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
@@ -284,7 +285,7 @@ function PluginDetails({ entry, have, onClose }: { entry: CatalogPlugin; have: s
         <code className="break-all rounded-xs bg-surface-2 p-2 font-mono text-caption text-muted select-all" data-catalog-command="">{command}</code>
         <Button size="sm" className="w-fit" onClick={() => {
           const gen = ++copyGen.current;
-          void navigator.clipboard?.writeText(command).then(() => { if (copyGen.current === gen) setCopied(true); }, () => {});
+          void writeClipboardText(command).then(() => { if (copyGen.current === gen) setCopied(true); }, () => {});
         }}>{t(copied ? 'catalog-gallery-copied' : 'catalog-gallery-copy-command')}</Button>
       </>}
     </aside>

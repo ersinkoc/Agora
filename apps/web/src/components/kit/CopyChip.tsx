@@ -1,3 +1,4 @@
+import { writeClipboardText } from '../../net/clipboard';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../../i18n';
 import { Icon } from '../Icon';
@@ -22,8 +23,7 @@ export function CopyChip({ text, label }: { text: string; label?: string }) {
   const copy = async () => {
     const gen = ++copyGen.current;
     try {
-      if (!navigator.clipboard?.writeText) throw new Error('no clipboard');
-      await navigator.clipboard.writeText(text);
+      await writeClipboardText(text);
       if (copyGen.current !== gen) return;
       setState('copied');
       clearTimeout(timer.current);

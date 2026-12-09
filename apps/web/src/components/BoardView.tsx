@@ -1,3 +1,4 @@
+import { writeClipboardText } from '../net/clipboard';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
@@ -175,7 +176,7 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
       label: t(CONTEXT_LABEL[action]), run: () => { if (navigate[action]?.({ projectId, taskId: task.id, agentId: context.agentId })) onNavigate?.(); } })) : []),
     ...(give ? [{ label: t('give-action'), divider: true, run: () => giveAsk.ask(giveTaskOf(give, task)) }] : []),
     ...(moves.length ? [{ label: t('board-menu-move-to'), divider: !give, items: moves }] : []),
-    ...(task.taskId ? [{ label: t('board-menu-copy-id'), divider: !give && !moves.length, hint: task.taskId, run: () => { void navigator.clipboard?.writeText(task.taskId as string).catch(() => undefined); } }] : []),
+    ...(task.taskId ? [{ label: t('board-menu-copy-id'), divider: !give && !moves.length, hint: task.taskId, run: () => { void writeClipboardText(task.taskId as string).catch(() => undefined); } }] : []),
   ];
   // t-4142: the holder opens in one click, and the board makes way for it.
   const holder = agentMenu.open && openableHolder(task);

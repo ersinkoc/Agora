@@ -5,7 +5,7 @@ import { offerLines } from './clipboard';
 // What floats over the bottom of a terminal, in one column so nothing can lie on another: a clipboard offer, "Jump to latest", a note
 // about a file dropped on it that was not pasted (net/desktopDrop.ts), and the address of the link under the pointer (last, nearest the
 // edge). It never reaches into the text above: the column is only as tall as what it holds.
-export function TerminalFloat({ atBottom, onJump, offer, onCopy, onIgnore, link, note }: {
+export function TerminalFloat({ atBottom, onJump, offer, onCopy, onIgnore, link, note, offerCopyFailed }: {
   atBottom: boolean;
   onJump: () => void;
   offer?: string;
@@ -13,6 +13,7 @@ export function TerminalFloat({ atBottom, onJump, offer, onCopy, onIgnore, link,
   onIgnore: () => void;
   link?: string;
   note?: string;
+  offerCopyFailed?: boolean;
 }) {
   return (
     <div className="terminal-float">
@@ -22,7 +23,7 @@ export function TerminalFloat({ atBottom, onJump, offer, onCopy, onIgnore, link,
         </button>
       )}
       {offer !== undefined && (
-        <OfferCard offer={offer} onCopy={onCopy} onIgnore={onIgnore} />
+        <OfferCard offer={offer} onCopy={onCopy} onIgnore={onIgnore} copyFailed={offerCopyFailed} />
       )}
       {note !== undefined && <p className="terminal-offer m-0 pointer-events-none" role="status" data-drop-note="">{note}</p>}
       {link !== undefined && <p className="terminal-link" dir="ltr">{link}</p>}
@@ -32,12 +33,13 @@ export function TerminalFloat({ atBottom, onJump, offer, onCopy, onIgnore, link,
 
 // #1263: an offer of several lines (a whole agent reply) is shown whole in a scrolling preview, with its line count and what a pasted
 // line does in a shell; it is copied only on Copy.
-function OfferCard({ offer, onCopy, onIgnore }: { offer: string; onCopy: () => void; onIgnore: () => void }) {
+function OfferCard({ offer, onCopy, onIgnore, copyFailed }: { offer: string; onCopy: () => void; onIgnore: () => void; copyFailed?: boolean }) {
   return (
     <div className="terminal-offer">
       {/* Only the question is announced: a screen reader would otherwise read out the whole offer, up to 256 KiB. */}
       <p role="status" className="terminal-offer__text">{t('terminal-copy-offer')}{' '}<OfferSize text={offer} /></p>
       <OfferPreview text={offer} label={t('terminal-copy-offer-preview')} />
+      {copyFailed && <p role="status" className="terminal-offer__warn">{t('last-reply-copy-failed')}</p>}
       <div className="flex gap-2">
         <button type="button" className="button" onClick={onCopy}>{t('terminal-copy-offer-copy')}</button>
         <button type="button" className="button" onClick={onIgnore}>{t('terminal-copy-offer-ignore')}</button>

@@ -1,5 +1,6 @@
 // A file's or a changed file's right-click menu (t-3729), in Files and in Changes: Open (or Open diff), Reveal in Files, Copy path. Each is
 // also the row's own click or the file view's own buttons; Copy path copies the path as the row shows it, relative to the workspace.
+import { writeClipboardText } from '../net/clipboard';
 import { t } from '../i18n';
 import { contextMenu } from '../layout/ContextMenu';
 import type { MenuItem } from '../layout/Menu';
@@ -15,7 +16,7 @@ export function pathMenuItems(path: string, a: PathActions): MenuItem[] {
   return [
     ...(a.open ? [{ label: t(a.openLabel ?? 'files-menu-open'), run: a.open }] : []),
     ...(a.reveal ? [{ label: t('files-menu-reveal'), run: a.reveal }] : []),
-    { label: t('files-menu-copy-path'), divider: !!(a.open || a.reveal), run: () => { void navigator.clipboard?.writeText(path).catch(() => undefined); } },
+    { label: t('files-menu-copy-path'), divider: !!(a.open || a.reveal), run: () => { void writeClipboardText(path).catch(() => undefined); } },
   ];
 }
 

@@ -1,3 +1,4 @@
+import { writeClipboardText } from '../net/clipboard';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { t } from '../i18n';
 import { crumbs } from '../net/fileview';
@@ -240,7 +241,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
 
   const copyPath = async () => {
     const gen = generation.current;
-    try { await navigator.clipboard.writeText(focusPath ?? (dir || '.')); if (generation.current === gen) say('fm-copied'); } catch { if (generation.current === gen) say('fm-copy-failed'); }
+    try { await writeClipboardText(focusPath ?? (dir || '.')); if (generation.current === gen) say('fm-copied'); } catch { if (generation.current === gen) say('fm-copy-failed'); }
   };
   const download = async (item: FileItem) => {
     const gen = generation.current;

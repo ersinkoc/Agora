@@ -1,3 +1,4 @@
+import { writeClipboardText } from '../net/clipboard';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { baseName, diffCut, namesAll, readDiff, type DiffFile, type DiffSource, type DiffStatus } from '../net/diff';
@@ -51,7 +52,7 @@ export function FilesView({ files, load, changed, compact = false, held }: {
   const [finding, setFinding] = useState(false);
   const [needle, setNeedle] = useState('');
   const [hit, setHit] = useState(0);
-  const [copied, setCopied] = useState(false);
+  const [copyResult, setCopyResult] = useState<'files-copied' | 'fm-copy-failed'>();
   const [round, setRound] = useState(0);
   const filterRef = useRef<HTMLInputElement>(null);
   const findRef = useRef<HTMLInputElement>(null);
@@ -283,19 +284,21 @@ export function FilesView({ files, load, changed, compact = false, held }: {
     copyGen.current++;
     clearTimeout(copyTimer.current);
     copyTimer.current = undefined;
-    setCopied(false);
+    setCopyResult(undefined);
   }, [active, files]);
   useEffect(() => () => { copyGen.current++; clearTimeout(copyTimer.current); }, []);
   const copy = async () => {
     if (typeof content !== 'object') return;
     const gen = ++copyGen.current;
+    let result: NonNullable<typeof copyResult>;
     try {
-      await navigator.clipboard.writeText(content.text);
-      if (copyGen.current !== gen) return;
-      setCopied(true);
-      clearTimeout(copyTimer.current);
-      copyTimer.current = setTimeout(() => { copyTimer.current = undefined; setCopied(false); }, 1500);
-    } catch { /* no clipboard (an insecure origin or a denied permission): the button just does nothing */ }
+      await writeClipboardText(content.text);
+      result = 'files-copied';
+    } catch { result = 'fm-copy-failed'; }
+    if (copyGen.current !== gen) return;
+    setCopyResult(result);
+    clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => { copyTimer.current = undefined; setCopyResult(undefined); }, 1500);
   };
 
   const activeStatus = active !== undefined ? status.get(active) : undefined;
@@ -385,7 +388,8 @@ export function FilesView({ files, load, changed, compact = false, held }: {
                 </span>
                 <button type="button" className="ide-iconbtn" aria-pressed={finding} disabled={!lines} onClick={() => { setFinding((f) => !f); requestAnimationFrame(() => findRef.current?.select()); }}
                   aria-label={t('files-find')} title={`${t('files-find')} (Ctrl F)`}><Icon name="search" /></button>
-                <button type="button" className="ide-iconbtn" disabled={!lines} onClick={copy} aria-label={t('files-copy')} title={copied ? t('files-copied') : t('files-copy')}><Icon name="copy" /></button>
+                <button type="button" className="ide-iconbtn" disabled={!lines} onClick={copy} aria-label={t('files-copy')} title={t(copyResult ?? 'files-copy')}><Icon name="copy" /></button>
+                <span className="sr-only" role="status">{copyResult ? t(copyResult) : ''}</span>
                 <button type="button" className="ide-iconbtn" onClick={() => read(active)} aria-label={t('files-reload')} title={t('files-reload')}><Icon name="restore" /></button>
               </div>
             )}

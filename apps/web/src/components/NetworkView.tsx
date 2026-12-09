@@ -1,3 +1,4 @@
+import { writeClipboardText } from '../net/clipboard';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { StandbyFollowingLine, StandbyWarning, takeOverItems, TakeOverConfirm, TakeOverLine, type TakeOverAsk } from './StandbyGrant';
 import { useTakeOverAccess } from '../net/standbyGrant';
@@ -207,7 +208,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
   const percent = share === undefined ? 0 : Math.max(1, Math.round(share * 100));
   // The card's ⋯ menu; its right-click menu (t-3729) adds the card's own buttons before it.
   const more: MenuItem[] = [
-    { label: t('machine-copy-id'), run: () => { void navigator.clipboard?.writeText(m.id).catch(() => {}); } },
+    { label: t('machine-copy-id'), run: () => { void writeClipboardText(m.id).catch(() => {}); } },
     { label: t('machine-agent-settings'), run: () => { window.location.hash = '#/device/agents'; } },
     ...(onCleanUp ? [{ label: t('machine-clean-up'), run: onCleanUp }] : []),
     ...(onUpdate && updateTo ? [{ label: t('machine-update-menu', { version: updateTo }), run: onUpdate }] : []),

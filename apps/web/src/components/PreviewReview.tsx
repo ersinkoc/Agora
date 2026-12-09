@@ -1,3 +1,4 @@
+import { writeClipboardText } from '../net/clipboard';
 import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
@@ -45,7 +46,7 @@ export function PreviewReview({ review, session, machineName, isCurrent, cancel,
   const copyText = async () => {
     if (!reviewedText || !review || !isCurrent(review.target)) return;
     try {
-      await navigator.clipboard.writeText(reviewedText);
+      await writeClipboardText(reviewedText);
       if (currentText.current === reviewedText && isCurrent(review.target)) setCopy('copied');
     } catch {
       if (currentText.current === reviewedText && isCurrent(review.target)) setCopy('failed');
