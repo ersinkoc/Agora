@@ -159,6 +159,27 @@ const click = async (el: Element | null) => {
   await settle();
 };
 
+it('keeps the Windows title bar through standalone and narrow app routes', async () => {
+  const invoke = vi.fn(async (command: string) => command === 'window_frame');
+  vi.stubGlobal('isTauri', true);
+  vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
+  await windowAs(OWNER, '#/machines');
+  const caption = () => expect(host.querySelectorAll('header[data-own-frame] .shell-window button')).toHaveLength(3);
+  await until(caption);
+
+  for (const hash of ['#/audit', '#/agent/n1%2Fa1', '#/agent/n1%2Fmissing', '#/']) {
+    await act(async () => { window.location.hash = hash; });
+    await settle();
+    caption();
+  }
+  phone = true;
+  await act(async () => { window.location.hash = '#/agent/n1%2Fa1'; });
+  await until(() => expect(host.querySelector('.phone__top[data-own-frame]')).not.toBeNull());
+  caption();
+
+  expect(invoke.mock.calls.filter(([command]) => command === 'window_frame')).toHaveLength(1);
+});
+
 describe('a viewer\'s window shows each request with no answers (ADR-0106, #1140)', () => {
   it('Home\'s list of what needs you', async () => {
     await windowAs(MEMBER);

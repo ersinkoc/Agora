@@ -155,6 +155,9 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   16-unit grid (t-3703).
 
 ## 3. Design system in code
+
+The Windows desktop window uses the current work screen's header as its title bar. The three window buttons stay at the end of the bar
+across navigation and narrow layouts, and the empty parts of the bar can move the window. Sign-in and standalone demos use the system frame.
 - **Tokens first:** colors, type, spacing, radius, motion, and state colors defined once in `design/tokens`
   and generated for the web client (CSS variables), desktop, and TUI (truecolor/256-color mapping).
 - **Themes are token files** (ADR-0068, `themes.md`): built-in Dark, Light, High contrast, Large text, Slate and Sand, plus

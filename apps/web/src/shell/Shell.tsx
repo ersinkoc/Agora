@@ -1,6 +1,6 @@
 // The window shell (t-3703): the top bar (search, Tools, the theme and Lock), the icon bar of places, the place's second area and its
 // main area. Everything comes in as props; the shell keeps no state of its own beyond what nav.ts remembers.
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { badgeText } from '../components/rail';
@@ -10,7 +10,7 @@ import { SideFold } from './sideHead';
 import { Resizer } from '../components/Resizer';
 import { inDesktopApp } from '../net/desktopNotify';
 import { IS_MAC } from '../keys/strokes';
-import { useOwnFrame } from '../net/desktopFrame';
+import { WindowFrame } from '../net/desktopFrame';
 import { WindowButtons } from './WindowButtons';
 import { TopFold, useTopFit } from './topFit';
 import { WorkStatus } from './WorkStatus';
@@ -25,7 +25,7 @@ import './shell.css';
 // The bar and each of its three boxes carry it, as the script only takes a press on the element that has it. Nowhere else: a browser
 // has no such script, and the app on other systems keeps its own title bar.
 const topDrag = (): { 'data-tauri-drag-region'?: '' } => (IS_MAC && inDesktopApp() ? { 'data-tauri-drag-region': '' } : {});
-// ADR-0048 Amendment E: in the Windows desktop app the top bar is the window's title bar once the app gave the page the frame (`useOwnFrame`):
+// ADR-0048 Amendment E: in the Windows desktop app the top bar is the window's title bar once the app gave the page the frame:
 // its empty parts are the system's caption (CSS `app-region`, shell.css), and the window's own three buttons follow Lock.
 
 // `aside`: the right sidebar (t-3974 part 1), beside the main area and never over it; the window draws it in the `shell-end` column.
@@ -33,7 +33,7 @@ const topDrag = (): { 'data-tauri-drag-region'?: '' } => (IS_MAC && inDesktopApp
 // `sideCap`); without it, its own cap.
 export function Shell({ places, props, start, search, end, status, side = true, onSide, aside, sideRoom }: { places: readonly Place[]; props: PlaceProps; start: ReactNode; search?: ReactNode; end: ReactNode; status?: ReactNode; side?: boolean; onSide?: (open: boolean) => void; aside?: ReactNode; sideRoom?: number }) {
   const variant = useBarVariant();
-  const ownFrame = useOwnFrame();
+  const ownFrame = useContext(WindowFrame);
   // The top bar's right side folds into More by fit (topFit.ts), whatever it holds: never two of its controls on each other.
   const [endRef, fold] = useTopFit(props.state.link !== 'live');
   const dragged = useSideWidth();

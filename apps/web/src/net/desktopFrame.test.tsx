@@ -25,7 +25,7 @@ describe('the window frame (Amendment E)', () => {
     expect(calls).toEqual([['window_frame', { own: false }]]);
   });
 
-  it('is claimed while the shell is shown, and given back when it goes', async () => {
+  it('is claimed once for the App and given back when it goes', async () => {
     const calls: unknown[] = [];
     const w = app(async (cmd, args) => { calls.push([cmd, args]); return true; });
     const seen: boolean[] = [];

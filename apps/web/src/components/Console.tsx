@@ -35,6 +35,7 @@ import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
 import { projectSpread } from '../net/fleet';
 import { loadRailTab, saveRailTab, type RailTab } from './rail';
 import { ThemePicker } from './ThemePicker';
+import { WindowHeader } from '../shell/WindowButtons';
 import { TopFold, type FoldLevel } from '../shell/topFit';
 import { dismiss, dismissedIds, subscribeDismissed } from '../net/dismissed';
 import { loadLayout, saveLayout } from '../net/layout';
@@ -681,7 +682,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     <Arrangement.Provider value={arrangement}>
     <AgentMenuContext.Provider value={agentMenu}>
     <div className="ide">
-      <header className="ide-bar min-h-10 flex-wrap border-b py-1 sm:h-10 sm:flex-nowrap sm:py-0">
+      <WindowHeader className="ide-bar min-h-10 flex-wrap border-b py-1 sm:h-10 sm:flex-nowrap sm:py-0">
         <span aria-hidden className="grid size-6 flex-none place-items-center rounded-xs bg-accent text-xs font-bold text-on-accent">A</span>
         <h1 className="m-0 me-2 hidden text-[0.8125rem] font-semibold tracking-normal sm:block">{t('home-title')}</h1>
         {!showAgents && <button type="button" className="ide-iconbtn" onClick={() => setShowAgents(true)} aria-label={t('ide-show-agents')} title={t('ide-show-agents')}><Icon name="panelLeft" /></button>}
@@ -698,7 +699,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
         <ThemePicker />
         <HeaderLinks />
         {onLock && <button type="button" className="ide-chip whitespace-nowrap hover:text-ink" onClick={onLock} title={t('lock-now-hint')}><Icon name="lock" className="size-3.5" />{t('lock-now')}</button>}
-      </header>
+      </WindowHeader>
 
       <div className="relative grid min-h-0 grid-cols-[minmax(0,1fr)_auto] overflow-hidden lg:[grid-template-columns:var(--cols)]" style={{ ['--cols' as string]: cols }}>
         {showAgents && <div className="absolute inset-y-0 z-10 hidden lg:block" style={{ insetInlineStart: leftWidth }}><Resizer side="start" value={leftWidth} min={200} max={480} onChange={setLeftWidth} /></div>}

@@ -3,6 +3,7 @@ import { ApprovalBanners } from '../components/ApprovalBanner';
 import { requestShown, useAnswerGuard, type AnswerResult } from '../components/useAnswerGuard';
 import { AgentAddress } from '../components/AgentAddress';
 import { ThemePicker } from '../components/ThemePicker';
+import { WindowFrameStrip, WindowHeader } from '../shell/WindowButtons';
 import { PublicReach } from '../components/SignedIn';
 import { PromptBox } from '../components/PromptBox';
 import type { PromptSend } from '../components/chatActions';
@@ -55,10 +56,10 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   const guard = useAnswerGuard(mine.map((x) => x.id), (status) => JSON.stringify([agent?.terminal !== false, notice ?? '', mine.map((x) => [requestShown(x, agent), status(x.id)])]), stale);
   if (!agent) {
     return (
-      <main className="page">
+      <><WindowFrameStrip /><main className="page">
         <p>{t('focus-not-found')}</p>
         <button type="button" className="link" onClick={onBack}>{t('focus-back')}</button>
-      </main>
+      </main></>
     );
   }
   const why = agent.reportedBy === 'agent' ? t('focus-why-agent') : t('focus-why-screen');
@@ -67,7 +68,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   // Full size: the terminal takes the whole window under one slim bar, like a maximized editor tab.
   return (
     <div className="ide" style={{ gridTemplateRows: 'auto minmax(0, 1fr)' }}>
-      <header className="ide-bar min-h-10 flex-wrap border-b py-1">
+      <WindowHeader className="ide-bar min-h-10 flex-wrap border-b py-1">
         <button type="button" className="ide-row w-auto flex-none text-[0.8125rem] text-muted hover:text-ink" onClick={onBack}><Icon name="chevron" className="size-3.5 rotate-180 rtl:rotate-0" />{t('focus-back')}</button>
         <h1 className="m-0 truncate text-[0.8125rem] font-semibold tracking-normal">{visible(agent.name)}</h1>
         {/* A live chat agent's state and tokens are said once, in its session bar (`PromptBox`); a terminal or a closed agent keeps them here. */}
@@ -83,7 +84,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         <PublicReach variant="bar" />
         <CloseAgentMenu agent={agent} />
         <ThemePicker />
-      </header>
+      </WindowHeader>
       <main className="flex min-h-0 min-w-0 flex-col">
         <CloseConfirm agent={agent} where="pane" />
         {notice && <div className="border-b border-line px-3 py-2"><Callout tone="danger" icon="warn" title={notice} alert /></div>}

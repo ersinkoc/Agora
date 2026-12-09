@@ -24,6 +24,7 @@ import { FinishedMark } from '../components/FinishedMark';
 import { AlwaysNote, AlwaysOnly, AsksLessChip, alwaysNoteId } from '../components/AllowAlways';
 import { RunsInsideChip } from '../components/RunsInside';
 import { ThemePicker } from '../components/ThemePicker';
+import { WindowHeader } from '../shell/WindowButtons';
 import { inDesktopApp } from '../net/desktopNotify';
 import { IS_MAC } from '../keys/strokes';
 import { PromptBox } from '../components/PromptBox';
@@ -105,7 +106,7 @@ function PhoneShell({ top, bottom, dock, children, label }: { top: ReactNode; bo
   const { height, top: offset } = useVisibleHeight();
   return (
     <div className="phone" style={height ? { height, top: offset } : undefined}>
-      <header className="phone__top" {...topDrag()}>{top}</header>
+      <WindowHeader className="phone__top" {...topDrag()}>{top}</WindowHeader>
       <main className="phone__main" aria-label={label}><PublicReach variant="row" />
         {/* Safe mode's note, in the flow at the top: floating at the bottom it lay over the cards' buttons and the bar (t-395). */}
         {SAFE && <div className="border-b border-line bg-surface-1 px-3 py-1.5 text-xs text-muted"><SafeModeNote bar /></div>}

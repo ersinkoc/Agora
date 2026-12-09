@@ -5,6 +5,7 @@ import { ProjectGitHubContext } from './components/ProjectGitHub';
 import { ShowAcceptedTasks } from './components/SharedBoards';
 import { AcknowledgeHandoffContext } from './components/BoardHandoffs';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
+import { useOwnFrame, WindowFrame } from './net/desktopFrame';
 import { approvalName } from './net/approvalText';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
 import { ContextMenuHost } from './layout/ContextMenu';
@@ -1330,7 +1331,10 @@ export function App() {
     askApproval={device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined} projects={projectChoices(live)} machines={machines(live)} inspect={inspectDirectory} list={listDirectory} loadKinds={loadKinds} loadAccounts={loadAccounts} loadSessions={loadAgentSessions} onOpenAgent={openStartedAgent} onStart={startAgent} onClose={() => setStarting(false)} /> : undefined;
 
   // Served by the hub (a production build) and not signed in: ask for the code. Development keeps the demo data.
-  if (!hub && !import.meta.env.DEV && hash !== '#/gallery' && hash !== '#/demo' && !settingsDemo) {
+  const needsSignIn = !hub && !import.meta.env.DEV && hash !== '#/gallery' && hash !== '#/demo' && !settingsDemo;
+  // Keep the claim across routes with app headers. Sign-in and standalone demos keep the system frame.
+  const ownsFrame = useOwnFrame(window, !needsSignIn && hash !== '#/gallery' && !catalogTab && !settingsDemo);
+  if (needsSignIn) {
     return <SignInPage onSubmit={trySignIn} onPasskey={passkeysSupported() ? trySignInPasskey : undefined} notice={signInNotice ? t(signInNotice) : undefined} passwordRequired={info.passwordRequired} key={linkCode ?? ''} initialCode={linkCode} locked={locked} />;
   }
 
@@ -1366,6 +1370,7 @@ export function App() {
   };
 
   return (
+    <WindowFrame.Provider value={ownsFrame}>
     <TypingOkContext.Provider value={giveTypingOk}>
     <TypingOwnerContext.Provider value={owner}>
     <TypingGrantsContext.Provider value={typingGrants}>
@@ -1512,6 +1517,7 @@ export function App() {
     </TypingGrantsContext.Provider>
     </TypingOwnerContext.Provider>
     </TypingOkContext.Provider>
+    </WindowFrame.Provider>
   );
 }
 

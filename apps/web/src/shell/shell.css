@@ -25,9 +25,14 @@
 /* ADR-0048 Amendment E: in the Windows desktop app, once the app gave the page the frame, the top bar is the window's title bar. Its empty
    parts are the system's caption (WebView2 hands 'app-region: drag' to the system: move, double-click, snap, the system menu on a
    right-click); every control in it stays the page's. The window's three buttons sit at the end, flush with the window's edge. */
-.shell-top[data-own-frame] { app-region: drag; padding-right: 0; }
-.shell-top[data-own-frame] :is(button, a, input, select, textarea, [role='search'], [tabindex]) { app-region: no-drag; }
+.shell-top[data-own-frame], .ide-bar[data-own-frame], .phone__top[data-own-frame] { app-region: drag; padding-inline-end: 0; }
+[data-own-frame] :is(button, a, input, select, textarea, [role='search'], [tabindex]) { app-region: no-drag; }
 .shell-window { display: flex; align-self: stretch; margin-inline-start: var(--space-2); }
+.ide-bar > .shell-window, .phone__top > .shell-window { flex: none; margin-inline-start: auto; }
+@media (width < 640px) {
+  .ide-bar[data-own-frame], .phone__top[data-own-frame] { height: auto; min-height: var(--tap); flex-wrap: wrap; }
+  :is(.ide-bar, .phone__top)[data-own-frame] > .shell-window { min-height: var(--tap); }
+}
 .shell-window__btn {
   width: 46px; display: grid; place-items: center; border: 0; background: transparent; color: var(--text);
   font: 10px 'Segoe Fluent Icons', 'Segoe MDL2 Assets'; cursor: default; app-region: no-drag;
