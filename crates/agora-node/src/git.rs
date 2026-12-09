@@ -10,6 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use agora_core::{ProjectId, Worktree, WorktreeError};
 
 mod checkpoint_fetch;
+mod private_ref;
 mod ref_paths;
 pub mod trusted_alternates;
 mod utf16;
@@ -35,6 +36,23 @@ pub enum GitError {
         stderr: String,
     },
     Io(String),
+    /// t-5325: the node refused to write one of its own private refs (`refs/agora/...`).
+    PrivateRef(PrivateRefRefusal),
+}
+
+/// t-5325: why the node refused to write one of its private refs ([`private_ref`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrivateRefRefusal {
+    /// A link (or something that is not a folder or a plain file) stood on the ref's path.
+    Link,
+    /// Not one of the node's own ref names, or not plain components.
+    Name,
+    /// Not a full lower-case object id.
+    Oid,
+    /// `<ref>.lock` stayed taken (by a git that is writing it, or left by one that crashed: the person removes it).
+    Locked,
+    /// The checkout keeps its refs in reftable, not files.
+    Reftable,
 }
 
 impl GitError {
@@ -53,7 +71,7 @@ impl GitError {
             Self::InvalidBranch(_) => {
                 Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "branch")
             }
-            Self::LinksMoved(_) | Self::Command { .. } | Self::Io(_) => {
+            Self::LinksMoved(_) | Self::Command { .. } | Self::Io(_) | Self::PrivateRef(_) => {
                 Error::new(ErrorCode::Internal).with("incident_id", "unassigned")
             }
         }

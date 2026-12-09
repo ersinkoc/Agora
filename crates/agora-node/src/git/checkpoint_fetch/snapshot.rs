@@ -1,14 +1,12 @@
 //! A private repository for the network half of a checkpoint fetch (t-4618).
 
 use super::{fetch_remote_name, git_in, git_pinned, GitError, RUNS_PROGRAMS};
-use crate::git::ref_paths::Unlinked;
-use crate::git::{bounded, bounded_io, bounded_output, GitCommand, Pin, MAX_REF_ENTRIES};
+use crate::git::{bounded, bounded_output, GitCommand, Pin, MAX_REF_ENTRIES};
 use agora_platform::{ConfinedDir, EntryKind};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Instant;
 
 const CONFIG_LIMIT: u64 = 1024 * 1024;
@@ -195,40 +193,33 @@ impl Snapshot {
                     .ok_or_else(|| refused("refspec"))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        self.check_reflogs(&names)?;
-        let transaction = self.ref_transaction(checkout, &names, deadline)?;
+        let tips = self.fetched_tips(checkout, &names, deadline)?;
         self.publish_packs(&command, deadline)?;
         command.verify()?;
         self.verify_shallow()?;
-        self.check_reflogs(&names)?;
-        let mut update = self.checkout_command(checkout);
-        update
-            .command
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .env("GIT_ALLOW_PROTOCOL", "")
-            .env("GIT_COMMITTER_NAME", "Agora checkpoint")
-            .env("GIT_COMMITTER_EMAIL", "checkpoint@localhost");
-        let (status, _) = bounded_io(
-            update,
-            &["-c", "core.logAllRefUpdates=false", "update-ref", "--stdin"],
-            deadline,
-            File::open(transaction).map_err(io_error)?.into(),
-            Stdio::null(),
-            0,
-        )?;
-        self.check_reflogs(&names)?;
-        if !status.success() {
-            return Err(refused("publish ref"));
+        #[cfg(test)]
+        super::BEFORE_PUBLISH.with(|hook| {
+            if let Some(hook) = hook.borrow().as_ref() {
+                hook(checkout);
+            }
+        });
+        // t-5325: the node writes the private refs itself, below the held shared Git folder, never through git's ref backend, which
+        // appends to a reflog that already exists at the name (a link planted there after any check). One ref at a time: the
+        // `commit-<n>` names first and `branch` last, so a failure midway never leaves the branch without the refs before it; the
+        // publish fails unless every write succeeded.
+        for (name, oid) in &tips {
+            crate::git::private_ref::write_ref(&self.common_dir, name, oid)?;
         }
         Ok(())
     }
 
-    fn ref_transaction(
+    /// The fetched tips of `names` in the private repository, in the order they are written to the checkout: `branch` last.
+    fn fetched_tips(
         &self,
         checkout: &Path,
         names: &[&str],
         deadline: Instant,
-    ) -> Result<PathBuf, GitError> {
+    ) -> Result<Vec<(String, String)>, GitError> {
         let refs = self.dir.join("fetched-refs");
         let mut args = vec!["for-each-ref", "--format=%(objectname) %(refname)"];
         args.extend_from_slice(names);
@@ -249,22 +240,16 @@ impl Snapshot {
             .lines()
             .filter_map(|line| line.split_once(' ').map(|(oid, name)| (name, oid)))
             .collect();
-        let path = self.dir.join("update-refs");
-        let mut transaction = File::create(&path).map_err(io_error)?;
-        for name in names {
-            let oid = refs
-                .get(name)
-                .filter(|oid| {
-                    matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit())
-                })
-                .ok_or_else(|| refused("fetched ref"))?;
-            writeln!(transaction, "option no-deref\nupdate {name} {oid}").map_err(io_error)?;
-        }
-        Ok(path)
-    }
-
-    fn check_reflogs(&self, names: &[&str]) -> Result<(), GitError> {
-        check_reflogs(&self.common_dir, names)
+        let mut tips = names
+            .iter()
+            .map(|name| {
+                refs.get(name)
+                    .map(|oid| (name.to_string(), oid.to_string()))
+                    .ok_or_else(|| refused("fetched ref"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        tips.sort_by_key(|(name, _)| name.ends_with("/branch"));
+        Ok(tips)
     }
 
     fn verify_shallow(&self) -> Result<(), GitError> {
@@ -349,19 +334,6 @@ fn copy_pack_file(
     result
 }
 
-/// The reflogs of `names` in the held shared Git folder `common`: never reached through a link on their way, and a plain file with
-/// one name or nothing (t-4618 r4, through the node's one walk for this, [`crate::git::ref_paths`]).
-fn check_reflogs(common: &ConfinedDir, names: &[&str]) -> Result<(), GitError> {
-    if names.iter().any(|name| !name.contains('/')) {
-        return Err(refused("reflog name"));
-    }
-    let paths: Vec<String> = names.iter().map(|name| format!("logs/{name}")).collect();
-    crate::git::ref_paths::refuse_linked_in(common, &paths).map_err(|error| match error {
-        Unlinked::Linked => refused("reflog is not a regular file"),
-        Unlinked::Io(error) => io_error(error),
-    })
-}
-
 fn held_dir(path: &Path) -> Result<ConfinedDir, GitError> {
     let held = ConfinedDir::open_root(path).map_err(io_error)?;
     // The kernel's spelling (`\\?\` on Windows) against the pin's plain one, as `ref_paths::refuse_linked` compares.
@@ -420,7 +392,7 @@ fn checked_config(
     let path = input.to_str().ok_or_else(|| refused("config copy path"))?;
     fs::write(input, bytes).map_err(io_error)?;
     let keys = format!(
-        r"({RUNS_PROGRAMS})|^(include\.|includeif\.|remote\..*\.promisor$|core\.repositoryformatversion$|extensions\.(partialclone|objectformat|compatobjectformat|worktreeconfig)$)"
+        r"({RUNS_PROGRAMS})|^(include\.|includeif\.|remote\..*\.promisor$|core\.repositoryformatversion$|extensions\.(partialclone|objectformat|compatobjectformat|worktreeconfig|refstorage)$)"
     );
     let (status, out) = bounded(
         command,
@@ -466,6 +438,13 @@ fn checked_config(
             "extensions.objectformat" => settings.object_format = Some(object_format(text)?),
             "extensions.compatobjectformat" => settings.compat_format = Some(object_format(text)?),
             "extensions.worktreeconfig" => settings.worktree_config = enabled(value),
+            // t-5325: the node writes its private refs as files; a reftable checkout would not see them.
+            "extensions.refstorage" if !crate::git::private_ref::refs_are_files(text) => {
+                return Err(GitError::PrivateRef(
+                    crate::git::PrivateRefRefusal::Reftable,
+                ))
+            }
+            "extensions.refstorage" => {}
             _ => return Err(refused("checkout config")),
         }
     }
@@ -495,48 +474,4 @@ fn io_error(error: io::Error) -> GitError {
 
 fn refused(reason: &str) -> GitError {
     GitError::Io(format!("checkpoint fetch refused: {reason}"))
-}
-
-#[cfg(all(test, unix))]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-
-    /// t-4618 r4: a reflog with a second name (hard-linked to a file elsewhere) is refused, and that file is unchanged; a plain one with
-    /// one name, or none, passes.
-    #[test]
-    fn reflog_validation_refuses_a_hard_linked_log() {
-        let root = std::env::temp_dir().join(fetch_remote_name().unwrap());
-        let logs = root.join("logs");
-        let name = "refs/agora/checkpoint/74/branch";
-        fs::create_dir_all(logs.join("refs/agora/checkpoint/74")).unwrap();
-        let held = ConfinedDir::open_root(&root).unwrap();
-        assert!(check_reflogs(&held, &[name]).is_ok(), "no log yet");
-        fs::write(logs.join(name), b"own\n").unwrap();
-        assert!(check_reflogs(&held, &[name]).is_ok(), "a log with one name");
-        let canary = root.join("canary");
-        fs::write(&canary, b"unchanged").unwrap();
-        fs::remove_file(logs.join(name)).unwrap();
-        fs::hard_link(&canary, logs.join(name)).unwrap();
-        assert!(check_reflogs(&held, &[name]).is_err());
-        assert_eq!(fs::read(&canary).unwrap(), b"unchanged");
-        drop(held);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn reflog_validation_refuses_a_link_without_touching_its_target() {
-        let root = std::env::temp_dir().join(fetch_remote_name().unwrap());
-        let logs = root.join("logs");
-        let name = "refs/agora/checkpoint/74/branch";
-        fs::create_dir_all(logs.join("refs/agora/checkpoint/74")).unwrap();
-        let canary = root.join("canary");
-        fs::write(&canary, b"unchanged").unwrap();
-        std::os::unix::fs::symlink(&canary, logs.join(name)).unwrap();
-        let held = ConfinedDir::open_root(&root).unwrap();
-        assert!(check_reflogs(&held, &[name]).is_err());
-        assert_eq!(fs::read(&canary).unwrap(), b"unchanged");
-        drop(held);
-        fs::remove_dir_all(root).unwrap();
-    }
 }

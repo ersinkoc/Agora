@@ -1,0 +1,1 @@
+- A checkpoint fetch writes its private refs itself, so a link an agent plants at their Git logs is never written through; a checkout whose refs are in reftable is refused (t-5325).

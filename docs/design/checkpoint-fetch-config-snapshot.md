@@ -57,12 +57,20 @@ steps follow, and neither touches the network:
 - The node copies the pack and its index through a held handle to the checkout's `objects/pack`. It publishes the pack first
   and then its index, with a temporary file and atomic rename for each. The checkout pin and shallow boundary are checked
   before publication.
-- The node reads the fetched object names in one pass and publishes only the checkpoint refs in a single hardened
-  `update-ref --stdin` transaction. It requests no symbolic-ref dereference, disables transports and reflog creation, and uses a
-  fixed committer identity. Before and after the write it walks each checkpoint ref's reflog path from the held shared Git folder
-  with the node's one no-follow walk (`git/ref_paths.rs`, t-5315): a link on the way, or a log that is not a plain file with one
-  name, refuses the fetch. A link put there between that look and git's own write is still followed (t-5325); the line then holds
-  only commit IDs and the fixed identity.
+- The node reads the fetched object names in one pass and writes only the checkpoint refs itself (`git/private_ref.rs`, t-5325),
+  never through git's ref backend, which appends to a reflog that already exists at the ref's name whatever
+  `core.logAllRefUpdates` says. Each ref's folders are opened from the held shared Git folder without following a link (made when
+  missing); `<ref>.lock` is created exclusively, as git does; the object name is written, synced and renamed over the ref, and the
+  folder is synced. Nothing under `logs/` is opened, so a link planted there at any moment is never written through. The writes go
+  one at a time, the `commit-<n>` names first and `branch` last, so a failure midway never leaves the branch without the refs
+  before it; the fetch fails unless every write succeeded. A checkout whose refs are in reftable (`extensions.refStorage`) is
+  refused before the fetch. A lock left by a crashed writer blocks that ref, as it does for git: the write waits 2 s, then is
+  refused, and the person removes the lock. On Windows a rename over a ref another process holds open is retried for 2 s.
+- No private ref is ever deleted by the node. A cleanup added later must not run `update-ref -d` alone: it unlinks the ref's log
+  by path, so a folder link planted at the log's place would delete a file elsewhere. It removes the loose ref and the log name
+  through held folders (a link anywhere on the way refuses the whole removal), and runs `update-ref -d` only for a `packed-refs`
+  entry, after the same check; its red test plants a folder link at `logs/refs/agora/checkpoint/<hex>` over a canary that must
+  survive.
 
 Then `checkpoint_reach_at` looks as it does now, and the node's directory is deleted. Node startup removes checkpoint directories
 left by an interrupted run after acquiring the node data lock.
@@ -70,7 +78,7 @@ left by an interrupted run after acquiring the node data lock.
 ## What it costs
 
 - **Disk:** fetched pack data exists in the private directory and the checkout while publication is in progress.
-- **Time:** one `for-each-ref` seeds negotiation before the fetch. One `for-each-ref` and one `update-ref` publish the refs
+- **Time:** one `for-each-ref` seeds negotiation before the fetch. One `for-each-ref` and one small file write per ref publish the refs
   afterward, with the pack and its index copied under the existing 3 s deadline.
 - **Code:** a module of about 200 lines plus tests, in place of the per-key overrides. These parts of the fetch stay as they are:
   `GIT_ALLOW_PROTOCOL`, `GIT_SSH_COMMAND`, the credential reset, the fetch's own remote and the command-line flags. They cost nothing,
@@ -138,6 +146,7 @@ Red first, as t-3596 was:
   Git command reads none of the checkout's HTTP options from its local config.
 - The shallow regression fetches a real missing commit from a local fixture and checks the checkout's boundary bytes.
 - The include and promisor regressions verify that the unsupported configuration is refused before a fetch.
-- The reflog path regressions check that a link (at the log or a folder on its way) and a hard-linked log are refused, and that
-  the file or folder they lead to is unchanged.
+- The planted-log regression (t-5325) hard-links the private ref's log name to a canary right before the refs are written, after
+  every check: the canary is unchanged and the ref is written. Before t-5325 git appended a line to it. The private-ref writer's own
+  tests cover a hard link at the ref, a folder link or junction on its way, a held lock, a packed entry and a reftable checkout.
 - The existing t-3596 tests cover the transport's command, credential and ref restrictions.

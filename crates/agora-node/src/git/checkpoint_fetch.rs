@@ -539,6 +539,12 @@ thread_local! {
     static BEFORE_FETCH: std::cell::RefCell<BeforeFetch> = const { std::cell::RefCell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// t-5325's seam: what a test runs on the checkout right before the private refs are written, after every check of the publish.
+    static BEFORE_PUBLISH: std::cell::RefCell<BeforeFetch> = const { std::cell::RefCell::new(None) };
+}
+
 fn hex(text: &str) -> String {
     use std::fmt::Write;
     text.bytes().fold(String::new(), |mut out, b| {
@@ -791,6 +797,80 @@ mod tests {
         assert_eq!(
             checkpoint_look(&down, "p", "t-1", &[], "feat", None, 0).unwrap(),
             CheckpointReach::Missing("feat".into())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-5325: a hard link to a file the node may write, planted at the private ref's log name after the publish's last check and right
+    /// before the ref is written, is never written through: the node writes the ref itself and opens nothing under `logs/`.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_planted_at_the_reflog_before_the_ref_write_is_never_written_through() {
+        let (root, tip) = remote_and_clone("planted-log");
+        let down = root.join("down");
+        let canary = root.join("canary");
+        std::fs::write(&canary, "keep\n").unwrap();
+        let private = format!("refs/agora/checkpoint/{}/branch", hex("t-1"));
+        let log = down.join(".git/logs").join(&private);
+        let (planted, at) = (canary.clone(), log.clone());
+        BEFORE_PUBLISH.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |_: &Path| {
+                std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                std::fs::hard_link(&planted, &at).unwrap();
+            }))
+        });
+        let fetch = CheckpointFetch::with_transports("file");
+        let reach = look(&down, Some(&fetch), &tip, 0);
+        BEFORE_PUBLISH.with(|hook| *hook.borrow_mut() = None);
+        assert_eq!(
+            std::fs::read_to_string(&canary).unwrap(),
+            "keep\n",
+            "nothing appended through the planted link"
+        );
+        assert_eq!(reach, CheckpointReach::Fetched(private.clone()));
+        assert!(refs(&down).contains(&format!("{tip} {private}")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-5325: a checkout whose refs are in reftable is refused before anything is fetched (the node writes its refs as files); one
+    /// that says `files` outright is fetched.
+    #[test]
+    fn a_reftable_checkout_is_refused_and_files_is_fetched() {
+        let (root, tip) = remote_and_clone("reftable");
+        let upstream = slash(&root.join("up"));
+        let separator = if upstream.starts_with('/') { "" } else { "/" };
+        let url = format!("file://{separator}{upstream}");
+        git(
+            &root,
+            &[
+                "clone",
+                "-q",
+                "--ref-format=reftable",
+                "--branch=main",
+                &url,
+                "rt",
+            ],
+        );
+        let rt = root.join("rt");
+        let before = refs(&rt);
+        assert!(matches!(
+            Snapshot::prepare(&rt, None, Instant::now() + DEADLINE),
+            Err(GitError::PrivateRef(
+                crate::git::PrivateRefRefusal::Reftable
+            ))
+        ));
+        let fetch = CheckpointFetch::with_transports("file");
+        assert_ne!(
+            look(&rt, Some(&fetch), &tip, 0),
+            CheckpointReach::Fetched(format!("refs/agora/checkpoint/{}/branch", hex("t-1")))
+        );
+        assert_eq!(refs(&rt), before, "nothing written");
+        let down = root.join("down");
+        git(&down, &["config", "core.repositoryFormatVersion", "1"]);
+        git(&down, &["config", "extensions.refStorage", "files"]);
+        assert_eq!(
+            look(&down, Some(&fetch), &tip, 0),
+            CheckpointReach::Fetched(format!("refs/agora/checkpoint/{}/branch", hex("t-1")))
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1923,13 +2003,14 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// t-5306 (for t-4618 r3): a link in place of a folder on the private ref's reflog path (`logs/refs/agora/checkpoint/<task in hex>`,
-    /// a middle component, not the file) refuses the fetch, and the file where it leads is not written: git appends to a reflog that
-    /// exists, so a planted link would have the node write into a file of the agent's choosing. Without the link the same fetch brings
-    /// the checkpoint in (the control).
+    /// t-5306 (for t-4618 r3), t-5325: a link in place of a folder on the private ref's reflog path
+    /// (`logs/refs/agora/checkpoint/<task in hex>`, a middle component, not the file) is never written through: git appends to a
+    /// reflog that exists, so a planted link once had the node write into a file of the agent's choosing. Since t-5325 the node writes
+    /// the private ref itself and opens nothing under `logs/`, so the fetch goes on and brings the checkpoint in, and the file where
+    /// the link leads stays as it was.
     #[cfg(unix)]
     #[test]
-    fn a_linked_reflog_folder_refuses_the_fetch_and_leaves_its_target_unchanged() {
+    fn a_linked_reflog_folder_is_never_written_through() {
         let (root, tip) = remote_and_clone("reflog-link");
         let down = root.join("down");
         let fetch = CheckpointFetch::with_transports("file");
@@ -1939,28 +2020,30 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         let logs = down.join(".git/logs/refs/agora/checkpoint");
         std::fs::create_dir_all(&logs).unwrap();
         std::os::unix::fs::symlink(&outside, logs.join(hex("t-1"))).unwrap();
-        // Every effect is collected before the test fails, so a red run says which of them the code allowed.
-        let mut allowed = Vec::new();
-        let reach = look(&down, Some(&fetch), &tip, 0);
-        if reach != CheckpointReach::Missing(tip.clone()) {
-            allowed.push(format!("the fetch was not refused: {reach:?}"));
-        }
-        let target = std::fs::read(outside.join("branch")).unwrap();
-        if target != b"unchanged" {
-            allowed.push(format!(
-                "the fetch wrote where the link leads: {:?}",
-                String::from_utf8_lossy(&target)
-            ));
-        }
-        if refs(&down).contains("refs/agora/checkpoint/") {
-            allowed.push("a private ref was published".into());
-        }
-        assert!(allowed.is_empty(), "{allowed:#?}");
-        // Control: with the link gone, the same fetch brings the checkpoint in.
-        std::fs::remove_file(logs.join(hex("t-1"))).unwrap();
+        // git would log every ref update with this (agent-207): the node's own write must still log nothing.
+        git(&down, &["config", "core.logAllRefUpdates", "always"]);
+        let private = format!("refs/agora/checkpoint/{}/branch", hex("t-1"));
         assert_eq!(
             look(&down, Some(&fetch), &tip, 0),
-            CheckpointReach::Fetched(format!("refs/agora/checkpoint/{}/branch", hex("t-1")))
+            CheckpointReach::Fetched(private.clone())
+        );
+        assert_eq!(
+            std::fs::read(outside.join("branch")).unwrap(),
+            b"unchanged",
+            "nothing written where the link leads"
+        );
+        assert_eq!(
+            std::fs::read_dir(&outside).unwrap().count(),
+            1,
+            "nothing added where the link leads"
+        );
+        assert!(refs(&down).contains(&format!("{tip} {private}")));
+        assert!(
+            std::fs::symlink_metadata(logs.join(hex("t-1")))
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the planted link is left as it was, not replaced"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -54,6 +54,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `hub.json` stayed the saved hub. Not reproduced. At the next sighting, read `connect.log`: a `connected` line for the asked hub says
   which pid saved it and with which cause (`submit` is a Connect or an Enter in the form; `other` is a caller this list does not know).
 
+- **The checkpoint fetch's private-ref write: its lock wait and a stale lock** (t-5325 review, agent-205, 2026-12-09). `write_ref`
+  waits up to 2 s for `<ref>.lock` (and on Windows retries the rename for 2 s) without looking at the fetch's deadline, so a publish
+  can end up to 2 s a name past it: bound both waits by the deadline. A stale lock (left by a crash, or planted by the agent) blocks
+  that checkpoint's fetch until the person removes it, but `PrivateRefRefusal::Locked` reaches only the node's log as an internal
+  error: give it a code and a Fluent line that names the file.
+- **A cleanup of the checkpoint fetch's private refs must remove them through held folders** (t-5325, 2026-12-09): nothing deletes
+  `refs/agora/checkpoint/...` today; they keep the fetched objects until the person deletes them. Any cleanup of `refs/agora/*`
+  goes through `git/private_ref.rs` (a ConfinedDir unlink), never `git update-ref -d`, `branch -D`, prune or gc, which unlink the
+  ref's log by path and so delete through a folder link planted at the log's place. [The design](../design/checkpoint-fetch-config-snapshot.md)
+  says how, with its red test.
 - **A machine refuses a shared team's statements after the hub lost versions** (t-2128 S7b, 2026-12-06): a node keeps the highest
   team version of a shared project in `hub-teams.json` and refuses a lower statement (`team.grant_refused` `reason` `version`), so a
   hub restored from an older store, or a takeover that lost the last changes, gets refusals until a change moves its version past the
