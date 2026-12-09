@@ -293,11 +293,84 @@ fn a_confined_start_reads_its_bytes() {
     assert!(got.ends_with(&format!("hex={}", hex(&bytes))), "{got}");
 }
 
-/// The holder carries no descriptor yet: a held start that passes one is refused, never started without it.
+/// Step 1b: a held start (the holder's own) passes the descriptor as a node start does.
 #[test]
-fn a_held_start_that_passes_is_refused() {
+fn a_held_start_reads_its_bytes() {
     let _l = lock();
-    let cfg = terminal("reader", Some(pass_bytes(VAR, b"x".to_vec()).unwrap()));
-    let e = agora_platform::HeldTerminal::start(&cfg).err().unwrap();
-    assert_eq!(refused(&e), Some(PassRefused::Held));
+    let bytes = payloads()[0].clone();
+    let cfg = terminal("reader", Some(pass_bytes(VAR, bytes.clone()).unwrap()));
+    let t = agora_platform::HeldTerminal::start(&cfg).unwrap();
+    let r = t.start_reader().unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < end && !r.ended() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let text = String::from_utf8_lossy(&r.end().buffer.into_vec()).into_owned();
+    let got = text
+        .lines()
+        .find_map(|l| {
+            l.trim_end_matches('\r')
+                .split_once("RESULT ")
+                .map(|(_, r)| r.to_string())
+        })
+        .unwrap_or_else(|| panic!("no result in {text:?}"));
+    assert!(got.ends_with(&format!("hex={}", hex(&bytes))), "{got}");
+    drop(t);
+}
+
+/// What the node sends the holder is a copy; its own stays until it closes it, and a start after `close` is `Spent`.
+#[test]
+fn a_shared_copy_leaves_the_bytes_for_the_next_start() {
+    let _l = lock();
+    let pass = pass_bytes(VAR, b"shared".to_vec()).unwrap();
+    // A start that never read (what a holder's refusal is): the copy is dropped, the bytes are all still there.
+    drop(pass.share().unwrap());
+    let got = piped_result(&piped("reader", Some(pass.clone()))).unwrap();
+    assert!(got.ends_with(&format!("hex={}", hex(b"shared"))), "{got}");
+    let other = pass_bytes(VAR, b"x".to_vec()).unwrap();
+    other.close();
+    assert_eq!(
+        refused(&other.share().err().unwrap()),
+        Some(PassRefused::Spent)
+    );
+    let e = start_piped(&piped("reader", Some(other))).unwrap_err();
+    assert_eq!(refused(&e), Some(PassRefused::Spent));
+}
+
+/// The holder takes only the read end of a pipe, under a variable's name; anything else is refused and closed.
+#[test]
+fn only_a_pipes_read_end_is_received() {
+    let _l = lock();
+    let base = open_fds();
+    let handle = |pass: &PassedFd| pass.share().unwrap();
+    let good = pass_bytes(VAR, b"ok".to_vec()).unwrap();
+    let taken = agora_platform::pass_received("LOGIN_FD", handle(&good)).unwrap();
+    assert_eq!(taken.env(), "LOGIN_FD");
+    drop((good, taken));
+    let bad_name = pass_bytes(VAR, b"ok".to_vec()).unwrap();
+    let e = agora_platform::pass_received("A=B", handle(&bad_name))
+        .err()
+        .unwrap();
+    assert_eq!(refused(&e), Some(PassRefused::Name));
+    drop(bad_name);
+    // A write end, a file and a socket, sent the way the link sends them.
+    for wrong in wrong_kinds() {
+        let e = agora_platform::pass_received("LOGIN_FD", wrong)
+            .err()
+            .unwrap();
+        assert_eq!(refused(&e), Some(PassRefused::Kind));
+    }
+    assert_eq!(open_fds(), base);
+}
+
+/// A pipe's write end, a file and a unix socket, each as the handle a frame brings.
+fn wrong_kinds() -> Vec<agora_platform::TerminalHandle> {
+    let (r, w) = std::io::pipe().unwrap();
+    drop(r);
+    let file = std::fs::File::open("/dev/null").unwrap();
+    let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+    [std::os::fd::OwnedFd::from(w), file.into(), a.into()]
+        .into_iter()
+        .map(agora_platform::TerminalHandle::from_owned_fd)
+        .collect()
 }

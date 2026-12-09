@@ -536,7 +536,7 @@ pub(crate) fn status(s: std::process::ExitStatus) -> ExitStatus {
 /// has closed its copy of the slave, a process started meanwhile would inherit them and keep this terminal open forever (its output
 /// would never reach end-of-file). A start with std's `Command` alone does not take it; on Linux a terminal pair is made with the flag
 /// in one step ([`crate::linux::open_pty`]) and needs it no more (t-3337).
-static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Marks every open descriptor from `first` up close-on-exec. Async-signal-safe (system calls only): it runs between fork and exec.
 pub(crate) fn cloexec_from(first: libc::c_int) {

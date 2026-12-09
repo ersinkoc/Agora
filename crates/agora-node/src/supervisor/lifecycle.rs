@@ -283,11 +283,45 @@ impl Supervisor {
             cpu_seconds: cfg.limits.cpu_seconds,
             memory_bytes: cfg.limits.memory_bytes,
         };
+        // ADR-0162 (b): a login on a descriptor. The holder is sent a copy; the node's own stays until the agent runs, so a start the
+        // holder refuses can still pass it on the node's own start.
+        let pass = cfg.pass.as_ref();
         // A second try with a fresh session: the holder may have ended between the check and the start (it ends with its last agent).
         for _ in 0..2 {
             let session = hub.session()?;
-            let (pid, master) = match session.start(&request) {
-                Ok(started) => started,
+            let attempt = match pass {
+                None => session.start(&request),
+                Some(p) if session.passing => session.start_passing(&request, p),
+                // The route is chosen from the holder's link version before a pipe is made (`holder::login_route`): a login for an older
+                // holder goes in the environment and makes none. One that meets such a holder all the same (it was replaced between the
+                // choice and here) fails the start: never run without its login, never moved out of the holder for it.
+                Some(p) => {
+                    p.close();
+                    return Some(Err(SupervisorError::Spawn(
+                        agora_platform::PassRefused::Unsupported.to_string(),
+                    )));
+                }
+            };
+            let (pid, master) = match attempt {
+                Ok(started) => {
+                    // The agent runs with its login: the node's copy is closed, and no other start passes it.
+                    if let Some(p) = pass {
+                        p.close();
+                    }
+                    started
+                }
+                // ADR-0162 (b): a login is passed once at most. Whether the holder may have started the agent decides what follows.
+                Err(e) if pass.is_some() => match after_passing_try(&e) {
+                    PassingTry::Again => continue,
+                    PassingTry::Node => return None,
+                    PassingTry::Fail => {
+                        let _ = session.end_agent(id.as_str());
+                        if let Some(p) = pass {
+                            p.close();
+                        }
+                        return Some(Err(SupervisorError::Spawn("holder link failed".into())));
+                    }
+                },
                 // It does not know how to start this (a program that is not there, an id in use) or keeps all the agents it can
                 // (`MAX_HELD_AGENTS`, #983): the node's own start runs it or says why.
                 Err(LinkError::Refused(HolderRefusal::Failed | HolderRefusal::AgentExists, _)) => {
@@ -311,6 +345,12 @@ impl Supervisor {
             let terminal = match made {
                 Ok(t) => t,
                 Err(_) => {
+                    // ADR-0162 (b): one that was passed a login may have read it, and the node's copy is closed already (above). It is
+                    // ended for good (stopped, waited for and released, so the holder keeps nothing of it) and the start fails.
+                    if pass.is_some() {
+                        let _ = session.end_agent(id.as_str());
+                        return Some(Err(SupervisorError::Spawn("holder terminal failed".into())));
+                    }
                     // The agent runs in the holder but the node cannot hold its terminal: ended, and the node runs it itself.
                     let _ = session.stop(id.as_str(), true);
                     return None;
@@ -1352,5 +1392,72 @@ mod restart_needed_tests {
         ));
         let wire = SupervisorError::NodeRestartNeeded("shell".into()).to_protocol();
         assert_eq!(wire.code, agora_protocol::ErrorCode::AgentNodeRestartNeeded);
+    }
+}
+
+/// ADR-0162 (b): what a held start that passes a login does after a try the holder answered with an error. The login is passed once
+/// at most: only a try that provably started nothing leaves the pipe for another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PassingTry {
+    /// Nothing reached the holder whole (`NotSent`), or it refused the request before starting anything (any refusal but the two
+    /// below): try again with a fresh session; after the last try the node's own start passes the same pipe.
+    Again,
+    /// The holder refused to start it (`Failed`, `AgentExists`) before anything ran (a holder that fails after the spawn of a start
+    /// with a login ends the link instead): the node's own start passes the same pipe.
+    Node,
+    /// The holder may have started it, so it may have read the login: whatever the holder has is ended and the start fails.
+    Fail,
+}
+
+fn after_passing_try(e: &LinkError) -> PassingTry {
+    match e {
+        LinkError::NotSent(_) => PassingTry::Again,
+        LinkError::Refused(HolderRefusal::Failed | HolderRefusal::AgentExists, _) => {
+            PassingTry::Node
+        }
+        LinkError::Refused(..) => PassingTry::Again,
+        LinkError::Io(_) | LinkError::Closed | LinkError::Malformed(_) | LinkError::NotHolder => {
+            PassingTry::Fail
+        }
+    }
+}
+
+#[cfg(test)]
+mod passing_try_tests {
+    use super::*;
+
+    /// agent-204's review of t-5136 1b: a passing start that never reached the holder is tried again with the pipe untouched; one the
+    /// holder refused before its spawn is the node's; every answer that leaves the start unknown fails it.
+    #[test]
+    fn a_passing_start_is_tried_again_only_when_nothing_can_have_started() {
+        use std::io;
+        let not_sent = LinkError::NotSent(io::Error::from(io::ErrorKind::BrokenPipe));
+        assert_eq!(after_passing_try(&not_sent), PassingTry::Again);
+        for code in [
+            HolderRefusal::BadRequest,
+            HolderRefusal::Busy,
+            HolderRefusal::NotAttached,
+        ] {
+            assert_eq!(
+                after_passing_try(&LinkError::Refused(code, 4)),
+                PassingTry::Again,
+                "{code:?}"
+            );
+        }
+        for code in [HolderRefusal::Failed, HolderRefusal::AgentExists] {
+            assert_eq!(
+                after_passing_try(&LinkError::Refused(code, 4)),
+                PassingTry::Node,
+                "{code:?}"
+            );
+        }
+        for e in [
+            LinkError::Io(io::Error::from(io::ErrorKind::TimedOut)),
+            LinkError::Closed,
+            LinkError::Malformed("x"),
+            LinkError::NotHolder,
+        ] {
+            assert_eq!(after_passing_try(&e), PassingTry::Fail, "{e}");
+        }
     }
 }

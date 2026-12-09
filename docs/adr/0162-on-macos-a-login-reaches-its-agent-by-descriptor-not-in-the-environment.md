@@ -95,9 +95,21 @@ Windows, so the start change is designed once for every system.
   in the child (3 or more) and keeps that one descriptor open across the `exec` that closes every other from 3 (an `F_SETFD` right
   after `cloexec_from(3)`, by the fork path and by the Linux start step alike, ADR-0160's plan version 2). The start takes this
   process's copy before anything else, so it is closed when the start returns, started or failed; a second start with the same value
-  is refused. Every refusal is a typed `PassRefused` inside the `io::Error` (`Size`, `Full`, `Name`, `Spent`, `Held`, `Unsupported`) and starts
-  nothing; no start falls back to the environment. A start through the holder that passes one is refused (`Held`) until the holder
-  link carries a descriptor, and Windows passes none (`Unsupported`, t-4728). `crates/agora-platform/tests/pass_bytes.rs` checks the
+  is refused. Every refusal is a typed `PassRefused` inside the `io::Error` (`Size`, `Full`, `Name`, `Spent`, `Unsupported`, and since step 1b `Kind`) and starts
+  nothing; no start falls back to the environment. Windows passes none (`Unsupported`, t-4728); a start through the holder carries it
+  since step 1b. `crates/agora-platform/tests/pass_bytes.rs` checks the
   bytes then the end, that the descriptor is the only one from 3 in the child, that no other start inherits it, that this process's
   descriptors are as before after started, failed, refused and unused starts, and a Seatbelt- or Landlock-confined child;
   `crates/agora/tests/start_step.rs` compares the step with the fork.
+- **Step 1b, the holder** (t-5136, 2026-12-09). The holder link's version 4 carries the descriptor beside a start frame
+  (`StartPassing` 14, `StartPipePassing` 15; [the holder link](../specs/holder-link.md#passing-a-login-adr-0162-b-link-version-4)); the
+  holder takes only a pipe's read end under a variable's name and starts the agent as the node does. The node sends a copy and closes
+  its own once the agent runs; an ambiguous start fails rather than pass the login twice. The route is chosen from the holder's link
+  version before a pipe is made (`holder::login_route`): a holder below version 4 keeps the agent with the login in its environment, as
+  before (T29; `agora doctor`'s `holder-link-legacy` line for such a holder and the node's `holder.pass_by_env` line come with step 2,
+  which takes the route). On Windows, where no descriptor travels to the holder (`agora_platform::PASSES_DESCRIPTORS`), the route is the
+  environment whatever the version. A held start that passes one is no longer refused (`Held` is gone). Only a try that provably
+  started nothing is repeated with the same pipe: a frame not sent whole (`NotSent`), a refusal before the spawn; a holder whose start
+  with a login fails after its spawn ends the link instead of answering `Failed`, so that start fails too (agent-204's review).
+  **Step 2 must** give `launch_held_adapter` (adapters through the holder, `StartPipePassing`, which nothing sends yet) the same
+  branches as `launch_held` (`after_passing_try`, and a failure once the agent runs fails the start).

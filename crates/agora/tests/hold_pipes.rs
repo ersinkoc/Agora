@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use agora_node::holder_link::{
     read_frame, socket_path, write_frame, AgentState, Client, LinkError, PipeData, Refusal, Reply,
-    Request, StartPipeRequest, LINK_VERSION, LINK_VERSION_PIPES, LINK_VERSION_PROOF, MAX_AGENT_ID,
-    MAX_FRAME,
+    Request, StartPipeRequest, LINK_VERSION, LINK_VERSION_PASS, LINK_VERSION_PIPES,
+    LINK_VERSION_PROOF, MAX_AGENT_ID, MAX_FRAME,
 };
 
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
@@ -227,7 +227,7 @@ fn read_until(c: &mut Client, agent: &str, want: &str) -> Vec<String> {
 fn a_pipe_agent_reads_the_lines_it_is_written_and_its_output_comes_back_as_lines() {
     let rig = Rig::new("lines");
     let mut c = rig.connect();
-    assert_eq!(c.version, LINK_VERSION_PROOF);
+    assert_eq!(c.version, LINK_VERSION_PASS);
     assert!(c.attach().expect("attach").is_empty());
     assert!(c.attach_pipes().expect("attach pipes").is_empty());
     let pid = rig
@@ -393,7 +393,7 @@ fn a_node_of_link_version_one_is_refused_pipes_and_keeps_everything_else() {
     // A version nobody speaks is still refused, with the holder's own version.
     drop(c);
     std::thread::sleep(Duration::from_millis(300));
-    match Client::connect_with_version(&socket_path(&rig.home), LINK_VERSION_PROOF + 1) {
+    match Client::connect_with_version(&socket_path(&rig.home), LINK_VERSION_PASS + 1) {
         Err(LinkError::Refused(Refusal::VersionMismatch, v)) => assert_eq!(v, LINK_VERSION),
         other => panic!("expected a version refusal, got {:?}", other.map(|_| ())),
     }
@@ -698,9 +698,9 @@ fn read_until_any(c: &mut Client, agent: &str) -> Vec<String> {
     }
 }
 
-/// A node that speaks the newest version meets a holder built before pipe agents (it answers `Hello(3)` and `Hello(2)` with
-/// `VersionMismatch` and its own version 1): it says `Hello(2)`, then `Hello(1)` again on new connections and works at version 1 (Unix
-/// only: ADR-0137 takes a holder without the proof here for one release).
+/// A node that speaks the newest version meets a holder built before pipe agents (it answers `Hello(4)`, `Hello(3)` and `Hello(2)`
+/// with `VersionMismatch` and its own version 1): it says `Hello(3)`, `Hello(2)`, then `Hello(1)` again on new connections and works at
+/// version 1 (Unix only: ADR-0137 takes a holder without the proof here for one release).
 #[test]
 fn a_new_node_falls_back_to_version_one_against_a_holder_that_only_speaks_it() {
     let home = temp_home("v1holder");
@@ -712,7 +712,7 @@ fn a_new_node_falls_back_to_version_one_against_a_holder_that_only_speaks_it() {
     let server = std::thread::spawn(move || {
         let mut seen = Vec::new();
         let mut last = None;
-        for _ in 0..3 {
+        for _ in 0..4 {
             let mut s = listener.accept().expect("accept");
             s.set_read_timeout(Some(Duration::from_secs(5))).expect("t");
             let (payload, _) = read_frame(&mut s, Duration::from_secs(5))
@@ -748,7 +748,12 @@ fn a_new_node_falls_back_to_version_one_against_a_holder_that_only_speaks_it() {
     assert_eq!(c.version, LINK_VERSION);
     assert_eq!(
         server.join().expect("server"),
-        [LINK_VERSION_PROOF, LINK_VERSION_PIPES, LINK_VERSION]
+        [
+            LINK_VERSION_PASS,
+            LINK_VERSION_PROOF,
+            LINK_VERSION_PIPES,
+            LINK_VERSION
+        ]
     );
     let _ = std::fs::remove_dir_all(home);
 }
@@ -770,19 +775,17 @@ fn doctor_warns_about_a_running_version_two_holder() {
                 .expect("holder request");
             Request::decode(&payload).expect("decode holder request")
         };
-        let mut newer = listener.accept().expect("v3 connection");
-        assert_eq!(
-            request(&mut newer),
-            Request::Hello {
-                version: LINK_VERSION_PROOF
-            }
-        );
         let refusal = Reply::Refused {
             code: Refusal::VersionMismatch,
             holder_version: LINK_VERSION,
         };
-        write_frame(&mut newer, &refusal.encode(), None).expect("refuse v3");
-        drop(newer);
+        // ADR-0162 (b): the node says `Hello(4)` first, then `Hello(3)`.
+        for version in [LINK_VERSION_PASS, LINK_VERSION_PROOF] {
+            let mut newer = listener.accept().expect("newer connection");
+            assert_eq!(request(&mut newer), Request::Hello { version });
+            write_frame(&mut newer, &refusal.encode(), None).expect("refuse");
+            drop(newer);
+        }
 
         let mut older = listener.accept().expect("v2 connection");
         assert_eq!(
@@ -832,11 +835,102 @@ fn doctor_warns_about_a_running_version_two_holder() {
         agora_node::doctor::holder_checks(&home).is_empty(),
         "stale note"
     );
+    // ADR-0162 (b): a version 3 holder is legacy only once some kind gets its login by descriptor (step 2); version 4 never is.
     agora_node::holder_note::write(&home, LINK_VERSION_PROOF, pid, start);
     assert!(
         agora_node::doctor::holder_checks(&home).is_empty(),
-        "v3 holder"
+        "v3 holder, no kind passes"
     );
+    let v3 = agora_node::doctor::holder_checks_with(&home, true);
+    assert_eq!(
+        v3.iter().map(|c| c.id).collect::<Vec<_>>(),
+        ["holder-link-legacy"],
+        "v3 holder, a kind passes"
+    );
+    agora_node::holder_note::write(&home, LINK_VERSION_PASS, pid, start);
+    for descriptor_logins in [false, true] {
+        assert!(
+            agora_node::doctor::holder_checks_with(&home, descriptor_logins).is_empty(),
+            "v4 holder"
+        );
+    }
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// agent-204's review of t-5136 1b: every deployment's first run after the release that brings link version 4 meets a running holder of
+/// version 3. It refuses `Hello(4)` with `VersionMismatch` and its oldest version, leaving the `Challenge` unread, and closes; the node
+/// greets it again with `Hello(3)` and its proof, takes it, and passes it no login on a descriptor (the environment route).
+#[test]
+fn a_node_of_link_version_4_takes_a_running_version_3_holder_without_passing() {
+    use agora_node::holder::{login_route, HolderHub, HolderSetup, LoginRoute};
+    use agora_node::holder_link::{holder_proof, key_path, PROOF_KEY_LEN};
+
+    let home = temp_home("v3holder");
+    agora_platform::ensure_private_dir(&home.join("run")).expect("run folder");
+    let socket = socket_path(&home);
+    let key = [5u8; PROOF_KEY_LEN];
+    agora_platform::write_private(&key_path(&socket), &key).expect("key");
+    let listener = agora_platform::local_listen(&socket).expect("listen");
+    let pid = std::process::id();
+    let start = agora_platform::process_start_time(pid).expect("holder start");
+    let holder = std::thread::spawn(move || {
+        let request = |stream: &mut _| {
+            let (payload, _) = read_frame(stream, Duration::from_secs(5))
+                .expect("read holder request")
+                .expect("holder request");
+            Request::decode(&payload).expect("decode holder request")
+        };
+        let mut newer = listener.accept().expect("v4 connection");
+        assert_eq!(
+            request(&mut newer),
+            Request::Hello {
+                version: LINK_VERSION_PASS
+            }
+        );
+        let refusal = Reply::Refused {
+            code: Refusal::VersionMismatch,
+            holder_version: LINK_VERSION,
+        };
+        write_frame(&mut newer, &refusal.encode(), None).expect("refuse v4");
+        drop(newer);
+
+        let mut v3 = listener.accept().expect("v3 connection");
+        assert_eq!(
+            request(&mut v3),
+            Request::Hello {
+                version: LINK_VERSION_PROOF
+            }
+        );
+        let Request::Challenge { nonce } = request(&mut v3) else {
+            panic!("no challenge");
+        };
+        let hello = Reply::HelloOkProof {
+            version: LINK_VERSION_PROOF,
+            holder_pid: pid,
+            holder_start: start,
+            proof: holder_proof(&key, &nonce, pid, start),
+        };
+        write_frame(&mut v3, &hello.encode(), None).expect("v3 hello");
+        for attach in [Request::Attach, Request::AttachPipes] {
+            assert_eq!(request(&mut v3), attach);
+            write_frame(&mut v3, &Reply::AttachDone { count: 0 }.encode(), None)
+                .expect("attach done");
+        }
+        // Held until the node is done with it.
+        let _ = read_frame(&mut v3, Duration::from_secs(5));
+    });
+    let node = HolderHub::new(HolderSetup {
+        home: home.clone(),
+        exe: AGORA.into(),
+    });
+    let (session, held, pipes) = node.attach_existing().expect("the v3 holder is taken");
+    assert!(held.is_empty() && pipes.is_empty());
+    assert_eq!(session.link_version, LINK_VERSION_PROOF);
+    assert!(!session.passing);
+    assert_eq!(login_route(session.link_version), LoginRoute::Environment);
+    drop(session);
+    drop(node);
+    holder.join().expect("fake holder");
     let _ = std::fs::remove_dir_all(home);
 }
 

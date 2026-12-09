@@ -78,6 +78,12 @@ pub struct TerminalHandle {
 }
 
 impl TerminalHandle {
+    /// Any descriptor as the handle a frame brings beside it, for tests of what a receiver does with the wrong kind.
+    #[doc(hidden)]
+    pub fn from_owned_fd(fd: OwnedFd) -> Self {
+        Self { fd }
+    }
+
     /// The master as a file: blocking reads and writes, as the node uses it.
     pub fn into_file(self) -> io::Result<File> {
         Ok(File::from(self.fd))
@@ -118,10 +124,6 @@ impl HeldTerminal {
     /// with no node attached): call this from a thread that lives as long as the holder, for the kernel ties the signal to the
     /// thread that forked.
     pub fn start(config: &PtyConfig) -> io::Result<Self> {
-        // ADR-0162 (b): the holder link carries no descriptor yet; a start that passes one is refused, never started without it.
-        if config.pass.is_some() {
-            return Err(crate::PassRefused::Held.into());
-        }
         let (child, master) = crate::unix::start_child(config, None, true, true, None)?;
         Ok(Self {
             master,
@@ -697,8 +699,31 @@ pub(crate) fn recv_with_fd(sock: RawFd, buf: &mut [u8]) -> io::Result<(usize, Op
     msg.msg_controllen = std::mem::size_of_val(&control) as _;
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let flags = libc::MSG_CMSG_CLOEXEC;
+    // No MSG_CMSG_CLOEXEC here: a descriptor that comes is marked close-on-exec just after `recvmsg` installs it. A start of this
+    // process in between would inherit it (ADR-0162 (b): a login's pipe). In the holder none can: it receives and starts on one
+    // thread, and every program it starts marks every descriptor from 3 close-on-exec before its `exec` (`cloexec_from(3)`). The
+    // receive and the mark also run under [`SPAWN_LOCK`], which keeps out a terminal start of another thread of a caller that has
+    // one. A blocking wait under that lock would hold every such start back, so first wait for a byte by peeking with no room for
+    // descriptors (nothing is installed by it), then take the lock and receive without waiting.
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    let flags = 0;
+    let (flags, _guard) = {
+        let mut one = [0u8; 1];
+        loop {
+            // SAFETY: a one-byte peek into a live buffer; no control buffer, so no descriptor is installed.
+            let r = unsafe { libc::recv(sock, one.as_mut_ptr().cast(), 1, libc::MSG_PEEK) };
+            if r >= 0 {
+                break;
+            }
+            let e = io::Error::last_os_error();
+            if e.kind() != io::ErrorKind::Interrupted {
+                return Err(e);
+            }
+        }
+        let guard = crate::unix::SPAWN_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        (libc::MSG_DONTWAIT, guard)
+    };
     let n = loop {
         // SAFETY: `msg` and everything it points at live through the call.
         let r = unsafe { libc::recvmsg(sock, &mut msg, flags) };
@@ -1608,6 +1633,19 @@ impl HeldProcess {
         cwd: Option<&std::path::Path>,
         env: &[(String, String)],
     ) -> io::Result<Self> {
+        Self::start_with(argv, cwd, env, None)
+    }
+
+    /// [`Self::start`] whose program reads `pass` from the one descriptor from 3 it keeps (ADR-0162 (b), as
+    /// [`crate::PipedStart::pass`]): taken first, so the holder's copy closes when this returns.
+    pub fn start_with(
+        argv: &[String],
+        cwd: Option<&std::path::Path>,
+        env: &[(String, String)],
+        pass: Option<&crate::PassedFd>,
+    ) -> io::Result<Self> {
+        let passed = pass.map(crate::PassedFd::take).transpose()?;
+        let pass_fd = passed.as_ref().map(std::os::fd::AsRawFd::as_raw_fd);
         let Some((program, args)) = argv.split_first() else {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "argv is empty"));
         };
@@ -1618,18 +1656,26 @@ impl HeldProcess {
         }
         cmd.env_clear();
         cmd.envs(env.iter().map(|(k, v)| (k, v)));
+        if let (Some(p), Some(fd)) = (pass, pass_fd) {
+            cmd.env(p.env(), fd.to_string());
+        }
         cmd.stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::inherit());
-        // SAFETY: runs between fork and exec and only calls async-signal-safe functions (the descriptor marking, setsid).
+        // SAFETY: runs between fork and exec and only calls async-signal-safe functions (the descriptor marking, fcntl, setsid).
         unsafe {
-            std::os::unix::process::CommandExt::pre_exec(&mut cmd, || {
+            std::os::unix::process::CommandExt::pre_exec(&mut cmd, move || {
                 crate::unix::cloexec_from(3);
+                if let Some(fd) = pass_fd {
+                    crate::unix::keep_passed(fd)?;
+                }
                 cvt(libc::setsid())?;
                 Ok(())
             });
         }
-        let mut child = cmd.spawn()?;
+        let child = cmd.spawn();
+        drop(passed);
+        let mut child = child?;
         let io = child.stdin.take().zip(child.stdout.take());
         let Some(io) = io else {
             let _ = child.kill();

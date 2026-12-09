@@ -420,7 +420,7 @@ what its own `Hello` agreed to `<home>/run/hold.link` (`version pid start`, owne
 The reader checks that the process ID in the note still has that start time. For version 1, the number of agents it keeps comes from
 the holder's own `run/hold.pid`. `agora doctor` prints a warning about how structured agents resume (exit status unchanged), and
 `agora status` prints a line under the node. The node logs `holder.link_v1: ...` once, the first time it starts a structured agent itself
-for this reason. On Unix `agora doctor` also prints `holder-link-legacy` for version 1 or 2, with the process ID, version and upgrade
+for this reason. On Unix `agora doctor` also prints `holder-link-legacy` for version 1 or 2 (and 3 too once a kind gets its login by descriptor, "Passing a login" below), with the process ID, version and upgrade
 instructions (ADR-0137). These checks only read the notes.
 
 ## Terminals inside the frame (Windows, M2.6)
@@ -501,3 +501,65 @@ unrestricted process of this user could pass them (ADR-0137 Context). Version 3 
 - **Limits, plainly:** an unconfined process of this user can read the key and so pass, as it can already do anything the user can (T79). The
   key is read from disk on every connect; a holder that loses its file (deleted by hand) can no longer be taken, and the node runs agents
   itself, as when the holder cannot be used, until that holder ends.
+
+## Passing a login (ADR-0162 (b), link version 4)
+
+A login a kind reads from an inherited descriptor (ADR-0162 (b)) travels to the holder **beside** a start frame (`SCM_RIGHTS`), as a
+terminal travels back beside `Started`; it never travels inside a frame, and the holder never reads it.
+
+### Version negotiation
+Version 4 is version 3 plus the two tags below; nothing of 1 to 3 changes, and a holder speaks all four. A node says `Hello(4)` with its
+`Challenge` (the proof is asked as for 3); a holder of 1 to 3 answers `Refused(VersionMismatch, 1)` without reading the `Challenge`, and the
+node greets it again as before (`Hello(3)`, then 2 and 1 on Unix). A new tag from a node that said less than 4 is `Refused(BadRequest)`.
+
+### New frames
+Node to holder: `StartPassing`(14: the fields of `Start`, then `pass_env: text`) and `StartPipePassing`(15: the fields of `StartPipe`, then
+`pass_env: text`). Each is the version 3 frame's bytes under its own tag with the name at the end. Golden fixtures: `hello-v4`,
+`start-passing`, `start-pipe-passing`. Answers as for `Start` and `StartPipe`.
+
+### The holder's checks
+All of them run before anything starts, and a refusal (`Refused(BadRequest)`) closes the descriptor and starts nothing:
+- a descriptor came with the frame (none is a refusal; the read keeps the first and closes any others);
+- `pass_env` is a variable's name (not empty, no `=`, no NUL);
+- the descriptor is the read end of a pipe: `fstat` says a FIFO and its access mode is read-only (`agora_platform::pass_received`; a write
+  end, a file or a socket is refused).
+The agent is then started as the node's own start does it (ADR-0162 (b) step 1): the variable names the descriptor's number in the agent,
+that one descriptor from 3 stays open across its `exec`, and the holder's copy is closed when the start returns. A descriptor beside any
+other frame is closed once the frame has been handled (a plain `Start` with one starts as before). A refusal is logged on the holder's
+stderr by its code only (`pass_kind`, `pass_name`, no descriptor), never with a byte of what the pipe holds. On macOS `recvmsg` cannot
+make the descriptor close-on-exec itself, so it is marked just after the receive. No start of the holder's inherits it meanwhile: the
+holder receives and starts on one thread, and every program it starts marks every descriptor from 3 close-on-exec before its `exec`
+(`cloexec_from(3)`).
+A start whose program already ran and then fails at a later step (its terminal cannot be handed over, its pipes cannot be wired) is
+`Refused(Failed)` only without a login. With one, the program may have read it, so the holder ends the link instead of answering, and
+the node fails the start as for an ambiguous one (below).
+
+### How the node uses it
+- The node sends a **copy** of its read end (`PassedFd::share`) and keeps its own until the agent runs: a start the holder refuses never
+  touched the pipe, so the node's own start (`Failed`, `AgentExists`) still passes every byte, and a retry sends another copy. A start
+  whose copy could not be made or whose frame could not be written whole never reached the holder (`NotSent`): it is tried again, and
+  after the last try the node's own start passes the pipe. Once a held agent runs, the node closes its copy; one whose terminal the node
+  then cannot take is ended and the start fails.
+- A link that fails after the frame was sent (an ambiguous start) ends whatever the holder has under that id and **fails the start**: the
+  agent may have read the login, which is never passed twice.
+- **The route is chosen first.** The node knows the agreed version from the hello, so it picks how the login goes before it makes a pipe
+  (`holder::login_route`): version 4 or later on a descriptor where one can travel (`agora_platform::PASSES_DESCRIPTORS`: Unix),
+  anything older, and every version on Windows, in the environment. No pipe is made only to be read back.
+- **A holder below version 4** (one kept alive by its agents across an update) is still used, as before ADR-0162: the start is a plain
+  `Start` with the login in the environment under the kind's own variable, and the agent stays held (never moved onto the node, which
+  would end it at the node's next restart, ADR-0079). The start that takes this route logs `holder.pass_by_env` (no value; with the
+  kinds that use a descriptor, ADR-0162 step 2), and `agora doctor` says it (`holder-link-legacy`, from step 2 on: before it no kind
+  uses a descriptor, so a version 3 holder loses nothing). T29 names this window. A pass that
+  meets such a holder all the same (replaced between the choice and the start) fails the start: the agent never runs without its login.
+- Windows passes no descriptor (t-4728): its holder answers 14 and 15 `Refused(BadRequest)`, and the node never sends them there (the
+  route is the environment whatever version the holder speaks).
+
+### Tested
+The frames keep their form (and are version 3's bytes plus the name); a passing start, terminal and pipe, hands the agent exactly its bytes
+and leaves no descriptor of that pipe in the holder or the node; a write end, a bad name, no descriptor and a link below 4 are refused with
+nothing started and nothing kept; a plain `Start` with a descriptor beside it starts and closes it; through the real holder a version 4
+holder hands the login on the descriptor, and a holder at version 3 is never sent a passing start and keeps the agent with the login in
+its environment; the route follows the version and the platform (`login_route`); a node of version 4 takes a running holder of version
+3 (refused `Hello(4)`, then `Hello(3)` with its proof) and passes it nothing; a start with a login that fails after its spawn ends the
+link and one without stays `Failed`; a passing start that never reached the holder is `NotSent` and leaves the pipe whole; and every
+answer to a passing start maps to try again, the node's own start or fail (`after_passing_try`).

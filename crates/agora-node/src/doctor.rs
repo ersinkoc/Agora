@@ -1181,9 +1181,25 @@ fn version_older(a: &str, b: &str) -> bool {
     }
 }
 
+/// ADR-0162 (b): whether some kind gets its login by descriptor. Step 2 turns this on with the first such kind; until then a holder of
+/// link version 3 loses nothing, so `agora doctor` does not call it legacy.
+pub const DESCRIPTOR_LOGINS_IN_USE: bool = false;
+
 /// ADR-0093 and ADR-0137: warn about the holder's negotiated link version using the node's note. The check never contacts it.
 pub fn holder_checks(home: &Path) -> Vec<Check> {
-    use crate::holder_link::{LINK_VERSION, LINK_VERSION_PIPES};
+    holder_checks_with(home, DESCRIPTOR_LOGINS_IN_USE)
+}
+
+/// [`holder_checks`] with the ADR-0162 (b) switch given: with `descriptor_logins` a holder below link version 4 is legacy too (the
+/// agents it keeps get their login in their environment until it restarts).
+pub fn holder_checks_with(home: &Path, descriptor_logins: bool) -> Vec<Check> {
+    use crate::holder_link::{LINK_VERSION_PASS, LINK_VERSION_PROOF};
+
+    let legacy_below = if descriptor_logins {
+        LINK_VERSION_PASS
+    } else {
+        LINK_VERSION_PROOF
+    };
 
     let Some(holder) = crate::holder_note::running_holder(home) else {
         return Vec::new();
@@ -1192,9 +1208,7 @@ pub fn holder_checks(home: &Path) -> Vec<Check> {
     if let Some(old) = holder.as_version_one(home) {
         checks.push(check("holder-old", Status::Warn, old.kept.to_string()));
     }
-    if !agora_platform::HOLDER_PROOF_REQUIRED
-        && matches!(holder.version, LINK_VERSION | LINK_VERSION_PIPES)
-    {
+    if !agora_platform::HOLDER_PROOF_REQUIRED && holder.version < legacy_below {
         let mut legacy = check(
             "holder-link-legacy",
             Status::Warn,

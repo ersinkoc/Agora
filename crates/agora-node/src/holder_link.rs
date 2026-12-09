@@ -28,9 +28,22 @@ pub const LINK_VERSION_PIPES: u16 = 2;
 /// an older version refuses `Hello` with `VersionMismatch` and never reads the `Challenge`.
 pub const LINK_VERSION_PROOF: u16 = 3;
 
+/// ADR-0162 (b) step 1b: version 3 plus `StartPassing` (14) and `StartPipePassing` (15), a start whose agent reads a login from a pipe
+/// descriptor that travels beside the frame (`SCM_RIGHTS`, Unix) instead of from its environment. Nothing of version 3 changes; the
+/// proof (ADR-0137) is asked as for 3.
+pub const LINK_VERSION_PASS: u16 = 4;
+
 /// Whether this build speaks link version `v`.
 pub fn version_spoken(v: u16) -> bool {
-    v == LINK_VERSION || v == LINK_VERSION_PIPES || v == LINK_VERSION_PROOF
+    v == LINK_VERSION
+        || v == LINK_VERSION_PIPES
+        || v == LINK_VERSION_PROOF
+        || v == LINK_VERSION_PASS
+}
+
+/// Whether a link of version `v` asks the holder's proof (ADR-0137): 3 and every later version.
+pub fn proof_asked(v: u16) -> bool {
+    v >= LINK_VERSION_PROOF
 }
 
 /// ADR-0137: the length of the holder's key and of the node's nonce.
@@ -142,6 +155,10 @@ pub enum LinkError {
     /// What answered is not this user's holder (M2.6): the process serving the endpoint is not the one its `HelloOk` named, or runs as
     /// someone else.
     NotHolder,
+    /// ADR-0162 (b): a passing start that provably never reached the holder whole: its descriptor could not be copied, or its frame
+    /// was not all written (a frame cut short is never served). Nothing can have started, so the caller may try again with the same
+    /// login. The link itself may be left with a part of a frame: it is not used again.
+    NotSent(io::Error),
 }
 
 impl From<io::Error> for LinkError {
@@ -158,6 +175,7 @@ impl std::fmt::Display for LinkError {
             Self::Malformed(w) => write!(f, "holder link: malformed {w}"),
             Self::Closed => write!(f, "holder link: closed"),
             Self::NotHolder => write!(f, "holder link: not this user's holder"),
+            Self::NotSent(e) => write!(f, "holder link: not sent: {e}"),
         }
     }
 }
@@ -294,6 +312,16 @@ pub enum Request {
     },
     /// ADR-0093: start a program on pipes. Answered `PipeStarted`.
     StartPipe(StartPipeRequest),
+    /// ADR-0162 (b), link version 4: `Start`, with the pipe descriptor beside the frame and the variable that names it in the agent.
+    StartPassing {
+        start: StartRequest,
+        pass_env: String,
+    },
+    /// ADR-0162 (b), link version 4: `StartPipe`, with the pipe descriptor beside the frame and the variable that names it.
+    StartPipePassing {
+        start: StartPipeRequest,
+        pass_env: String,
+    },
     /// ADR-0093: hand over every pipe agent with everything kept of its output (a replay); one `PipeData` each, then `AttachDone`.
     AttachPipes,
     /// ADR-0093: the pipe agent's output no node had yet. Answered `PipeData`.
@@ -379,6 +407,8 @@ const T_ATTACH_PIPES: u8 = 10;
 const T_PIPE_READ: u8 = 11;
 const T_PIPE_WRITE: u8 = 12;
 const T_CHALLENGE: u8 = 13;
+const T_START_PASSING: u8 = 14;
+const T_START_PIPE_PASSING: u8 = 15;
 const T_HELLO_OK: u8 = 64;
 const T_REFUSED: u8 = 65;
 const T_OK: u8 = 66;
@@ -618,25 +648,17 @@ impl Request {
             Self::Attach => e.u8(T_ATTACH),
             Self::Start(s) => {
                 e.u8(T_START);
-                e.str(&s.agent);
-                e.u32(u32::try_from(s.argv.len()).unwrap_or(u32::MAX));
-                for a in &s.argv {
-                    e.str(a);
-                }
-                e.opt_str(&s.cwd);
-                e.u32(u32::try_from(s.env.len()).unwrap_or(u32::MAX));
-                for (k, v) in &s.env {
-                    e.str(k);
-                    e.str(v);
-                }
-                e.u32(u32::try_from(s.env_remove.len()).unwrap_or(u32::MAX));
-                for r in &s.env_remove {
-                    e.str(r);
-                }
-                e.u16(s.cols);
-                e.u16(s.rows);
-                e.opt_u64(s.cpu_seconds);
-                e.opt_u64(s.memory_bytes);
+                encode_start(&mut e, s);
+            }
+            Self::StartPassing { start, pass_env } => {
+                e.u8(T_START_PASSING);
+                encode_start(&mut e, start);
+                e.str(pass_env);
+            }
+            Self::StartPipePassing { start, pass_env } => {
+                e.u8(T_START_PIPE_PASSING);
+                encode_start_pipe(&mut e, start);
+                e.str(pass_env);
             }
             Self::Resize { agent, cols, rows } => {
                 e.u8(T_RESIZE);
@@ -661,17 +683,7 @@ impl Request {
             }
             Self::StartPipe(s) => {
                 e.u8(T_START_PIPE);
-                e.str(&s.agent);
-                e.u32(u32::try_from(s.argv.len()).unwrap_or(u32::MAX));
-                for a in &s.argv {
-                    e.str(a);
-                }
-                e.opt_str(&s.cwd);
-                e.u32(u32::try_from(s.env.len()).unwrap_or(u32::MAX));
-                for (k, v) in &s.env {
-                    e.str(k);
-                    e.str(v);
-                }
+                encode_start_pipe(&mut e, s);
             }
             Self::AttachPipes => e.u8(T_ATTACH_PIPES),
             Self::PipeRead { agent } => {
@@ -696,33 +708,15 @@ impl Request {
         let r = match d.u8()? {
             T_HELLO => Self::Hello { version: d.u16()? },
             T_ATTACH => Self::Attach,
-            T_START => {
-                let agent = d.str()?;
-                let mut argv = Vec::new();
-                for _ in 0..d.count()? {
-                    argv.push(d.str()?);
-                }
-                let cwd = d.opt_str()?;
-                let mut env = Vec::new();
-                for _ in 0..d.count()? {
-                    env.push((d.str()?, d.str()?));
-                }
-                let mut env_remove = Vec::new();
-                for _ in 0..d.count()? {
-                    env_remove.push(d.str()?);
-                }
-                Self::Start(StartRequest {
-                    agent,
-                    argv,
-                    cwd,
-                    env,
-                    env_remove,
-                    cols: d.u16()?,
-                    rows: d.u16()?,
-                    cpu_seconds: d.opt_u64()?,
-                    memory_bytes: d.opt_u64()?,
-                })
-            }
+            T_START => Self::Start(decode_start(&mut d)?),
+            T_START_PASSING => Self::StartPassing {
+                start: decode_start(&mut d)?,
+                pass_env: d.str()?,
+            },
+            T_START_PIPE_PASSING => Self::StartPipePassing {
+                start: decode_start_pipe(&mut d)?,
+                pass_env: d.str()?,
+            },
             T_RESIZE => Self::Resize {
                 agent: d.str()?,
                 cols: d.u16()?,
@@ -738,24 +732,7 @@ impl Request {
             },
             T_LIST => Self::List,
             T_RELEASE => Self::Release { agent: d.str()? },
-            T_START_PIPE => {
-                let agent = d.str()?;
-                let mut argv = Vec::new();
-                for _ in 0..d.count()? {
-                    argv.push(d.str()?);
-                }
-                let cwd = d.opt_str()?;
-                let mut env = Vec::new();
-                for _ in 0..d.count()? {
-                    env.push((d.str()?, d.str()?));
-                }
-                Self::StartPipe(StartPipeRequest {
-                    agent,
-                    argv,
-                    cwd,
-                    env,
-                })
-            }
+            T_START_PIPE => Self::StartPipe(decode_start_pipe(&mut d)?),
             T_ATTACH_PIPES => Self::AttachPipes,
             T_PIPE_READ => Self::PipeRead { agent: d.str()? },
             T_PIPE_WRITE => Self::PipeWrite {
@@ -768,6 +745,89 @@ impl Request {
         d.done()?;
         Ok(r)
     }
+}
+
+fn encode_start(e: &mut Enc, s: &StartRequest) {
+    e.str(&s.agent);
+    e.u32(u32::try_from(s.argv.len()).unwrap_or(u32::MAX));
+    for a in &s.argv {
+        e.str(a);
+    }
+    e.opt_str(&s.cwd);
+    e.u32(u32::try_from(s.env.len()).unwrap_or(u32::MAX));
+    for (k, v) in &s.env {
+        e.str(k);
+        e.str(v);
+    }
+    e.u32(u32::try_from(s.env_remove.len()).unwrap_or(u32::MAX));
+    for r in &s.env_remove {
+        e.str(r);
+    }
+    e.u16(s.cols);
+    e.u16(s.rows);
+    e.opt_u64(s.cpu_seconds);
+    e.opt_u64(s.memory_bytes);
+}
+
+fn encode_start_pipe(e: &mut Enc, s: &StartPipeRequest) {
+    e.str(&s.agent);
+    e.u32(u32::try_from(s.argv.len()).unwrap_or(u32::MAX));
+    for a in &s.argv {
+        e.str(a);
+    }
+    e.opt_str(&s.cwd);
+    e.u32(u32::try_from(s.env.len()).unwrap_or(u32::MAX));
+    for (k, v) in &s.env {
+        e.str(k);
+        e.str(v);
+    }
+}
+
+fn decode_start(d: &mut Dec<'_>) -> Result<StartRequest, LinkError> {
+    let agent = d.str()?;
+    let mut argv = Vec::new();
+    for _ in 0..d.count()? {
+        argv.push(d.str()?);
+    }
+    let cwd = d.opt_str()?;
+    let mut env = Vec::new();
+    for _ in 0..d.count()? {
+        env.push((d.str()?, d.str()?));
+    }
+    let mut env_remove = Vec::new();
+    for _ in 0..d.count()? {
+        env_remove.push(d.str()?);
+    }
+    Ok(StartRequest {
+        agent,
+        argv,
+        cwd,
+        env,
+        env_remove,
+        cols: d.u16()?,
+        rows: d.u16()?,
+        cpu_seconds: d.opt_u64()?,
+        memory_bytes: d.opt_u64()?,
+    })
+}
+
+fn decode_start_pipe(d: &mut Dec<'_>) -> Result<StartPipeRequest, LinkError> {
+    let agent = d.str()?;
+    let mut argv = Vec::new();
+    for _ in 0..d.count()? {
+        argv.push(d.str()?);
+    }
+    let cwd = d.opt_str()?;
+    let mut env = Vec::new();
+    for _ in 0..d.count()? {
+        env.push((d.str()?, d.str()?));
+    }
+    Ok(StartPipeRequest {
+        agent,
+        argv,
+        cwd,
+        env,
+    })
 }
 
 impl Reply {
@@ -1237,6 +1297,18 @@ impl Client {
     /// Connects and says hello with the newest version this build speaks; a holder that answers `VersionMismatch` with an older
     /// version of its own (one built before ADR-0093) is greeted again with that one.
     pub fn connect(socket: &Path) -> Result<Self, LinkError> {
+        // ADR-0162 (b): a holder of version 3 answers `Hello(4)` with `VersionMismatch` and is greeted again as before.
+        match Self::connect_with_version(socket, LINK_VERSION_PASS) {
+            Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_PASS => {
+                Self::connect_below_passing(socket)
+            }
+            other => other,
+        }
+    }
+
+    /// [`Self::connect`] at link version 3 at most: what a node meets at a holder from before ADR-0162 (b) (tests).
+    #[doc(hidden)]
+    pub fn connect_below_passing(socket: &Path) -> Result<Self, LinkError> {
         match Self::connect_with_version(socket, LINK_VERSION_PROOF) {
             // ADR-0137: a holder of an older version cannot prove it holds the key. Where nothing else proves who serves the endpoint
             // (Windows) it is not taken; on Unix it is, for one release, greeted with the newest version it speaks.
@@ -1264,7 +1336,7 @@ impl Client {
         // ADR-0137: the nonce the holder's proof must cover, sent at once. An older holder refuses the `Hello` and never reads it, and
         // may have closed the link by now: the write may then fail, and the answer is read all the same (its refusal is what tells the
         // node to say an older hello).
-        let nonce = if version == LINK_VERSION_PROOF {
+        let nonce = if proof_asked(version) {
             let mut nonce = [0u8; PROOF_KEY_LEN];
             getrandom::getrandom(&mut nonce).map_err(|e| LinkError::Io(io::Error::other(e)))?;
             let _ = write_frame(&mut stream, &Request::Challenge { nonce }.encode(), None);
@@ -1424,6 +1496,69 @@ impl Client {
             agent: agent.into(),
             force,
         })
+    }
+
+    /// ADR-0162 (b), link version 4: [`Self::start`] whose agent reads `pass` from a descriptor. What goes beside the frame is a copy
+    /// ([`agora_platform::PassedFd::share`]), closed here once sent; the caller's own stays open, for its own start should the holder
+    /// refuse, until it closes it. A link below version 4 is never sent one (`Refused(BadRequest)` without a frame).
+    pub fn start_passing(
+        &mut self,
+        request: &StartRequest,
+        pass: &agora_platform::PassedFd,
+    ) -> Result<(u32, TerminalHandle), LinkError> {
+        let frame = Request::StartPassing {
+            start: request.clone(),
+            pass_env: pass.env().to_string(),
+        };
+        match self.call_passing(&frame, pass)? {
+            (Reply::Started { pid, .. }, Some(t)) => Ok((pid, t)),
+            _ => Err(LinkError::Malformed("answer to start")),
+        }
+    }
+
+    /// ADR-0162 (b), link version 4: [`Self::start_pipe`] whose program reads `pass` from a descriptor, as [`Self::start_passing`].
+    pub fn start_pipe_passing(
+        &mut self,
+        request: &StartPipeRequest,
+        pass: &agora_platform::PassedFd,
+    ) -> Result<u32, LinkError> {
+        let frame = Request::StartPipePassing {
+            start: request.clone(),
+            pass_env: pass.env().to_string(),
+        };
+        match self.call_passing(&frame, pass)?.0 {
+            Reply::PipeStarted { pid, .. } => Ok(pid),
+            _ => Err(LinkError::Malformed("answer to start (pipe)")),
+        }
+    }
+
+    fn call_passing(
+        &mut self,
+        request: &Request,
+        pass: &agora_platform::PassedFd,
+    ) -> Result<(Reply, Option<TerminalHandle>), LinkError> {
+        if self.version < LINK_VERSION_PASS {
+            return Err(LinkError::Refused(Refusal::BadRequest, self.version));
+        }
+        // Until the whole frame is written nothing can have started: such a failure is `NotSent`, never an ambiguous start.
+        let copy = pass.share().map_err(LinkError::NotSent)?;
+        let sent = write_frame(&mut self.stream, &request.encode(), Some(&copy));
+        drop(copy);
+        sent.map_err(|e| {
+            LinkError::NotSent(match e {
+                LinkError::Io(e) => e,
+                other => io::Error::other(other.to_string()),
+            })
+        })?;
+        let (reply, terminal) = Self::read_reply(&mut self.stream)?;
+        if let Reply::Refused {
+            code,
+            holder_version,
+        } = reply
+        {
+            return Err(LinkError::Refused(code, holder_version));
+        }
+        Ok((reply, terminal))
     }
 
     /// ADR-0093: starts a program on pipes; returns its pid.
@@ -1633,6 +1768,90 @@ mod holder_identity_tests {
         (path, serve)
     }
 
+    /// ADR-0137 and ADR-0162 (b): a holder at a fresh endpoint that proves it holds the key and speaks link version 4. It answers the
+    /// node's `Hello(4)` and `Challenge` with `HelloOkProof`, then reads frames until the node closes the link and returns how many
+    /// came after the hello.
+    #[cfg(unix)]
+    fn proving_holder(name: &str) -> (std::path::PathBuf, std::thread::JoinHandle<usize>) {
+        let me = std::process::id();
+        let dir = std::env::temp_dir().join(format!("agora-hl-pf-{me}-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        agora_platform::ensure_private_dir(&dir).unwrap();
+        let path = dir.join("hold.sock");
+        let key = [9u8; PROOF_KEY_LEN];
+        agora_platform::write_private(&key_path(&path), &key).unwrap();
+        let listener = agora_platform::local_listen(&path).unwrap();
+        let serve = std::thread::spawn(move || {
+            let mut s = listener.accept().unwrap();
+            let next = |s: &mut LocalStream| {
+                read_frame(s, Duration::from_secs(10))
+                    .ok()
+                    .flatten()
+                    .map(|(p, _)| Request::decode(&p).unwrap())
+            };
+            assert_eq!(
+                next(&mut s),
+                Some(Request::Hello {
+                    version: LINK_VERSION_PASS
+                })
+            );
+            let Some(Request::Challenge { nonce }) = next(&mut s) else {
+                panic!("no challenge");
+            };
+            let start = agora_platform::process_start_time(me).unwrap_or(1);
+            let ok = Reply::HelloOkProof {
+                version: LINK_VERSION_PASS,
+                holder_pid: me,
+                holder_start: start,
+                proof: holder_proof(&key, &nonce, me, start),
+            };
+            write_frame(&mut s, &ok.encode(), None).unwrap();
+            let mut after = 0;
+            while next(&mut s).is_some() {
+                after += 1;
+            }
+            after
+        });
+        (path, serve)
+    }
+
+    /// agent-204's review of t-5136 1b: a passing start that provably never reached the holder whole is `NotSent` (the caller may try
+    /// again with the same login), whether its descriptor could not be copied or its frame could not be written, and the caller's
+    /// pipe is left as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_passing_start_that_never_reached_the_holder_is_not_sent() {
+        let request = StartRequest {
+            agent: "a".into(),
+            argv: vec!["true".into()],
+            ..StartRequest::default()
+        };
+        // A login already spent: nothing goes out.
+        let (path, serve) = proving_holder("spent");
+        let mut c = Client::connect_with_version(&path, LINK_VERSION_PASS).unwrap();
+        let spent = agora_platform::pass_bytes("LOGIN_FD", b"x".to_vec()).unwrap();
+        spent.close();
+        let got = c.start_passing(&request, &spent);
+        assert!(matches!(got, Err(LinkError::NotSent(_))), "{:?}", got.err());
+        drop(c);
+        assert_eq!(serve.join().unwrap(), 0, "a frame went out");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+
+        // A link that can no longer send (shut down on the node's own side, so the outcome does not hang on when the peer's end goes:
+        // a child forked by another test can hold a copy of it for a moment): the frame cannot be written, and the login stays whole.
+        let (path, serve) = proving_holder("broken");
+        let mut c = Client::connect_with_version(&path, LINK_VERSION_PASS).unwrap();
+        c.stream.shutdown().unwrap();
+        let pass = agora_platform::pass_bytes("LOGIN_FD", b"x".to_vec()).unwrap();
+        let got = c.start_passing(&request, &pass);
+        assert!(matches!(got, Err(LinkError::NotSent(_))), "{:?}", got.err());
+        assert!(pass.share().is_ok(), "the caller's pipe was taken");
+        pass.close();
+        drop(c);
+        assert_eq!(serve.join().unwrap(), 0, "a frame went out");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
     #[test]
     fn an_endpoint_whose_server_is_not_the_holder_it_names_is_refused() {
         let me = std::process::id();
@@ -1702,10 +1921,11 @@ mod holder_identity_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("hold.sock");
         let listener = agora_platform::local_listen(&path).unwrap();
+        // ADR-0162 (b): the node says `Hello(4)` first, then 3, as to any holder below version 4.
         let hellos = if agora_platform::HOLDER_PROOF_REQUIRED {
-            1
-        } else {
             2
+        } else {
+            3
         };
         let serve = std::thread::spawn(move || {
             let mut seen = Vec::new();
@@ -1753,7 +1973,7 @@ mod holder_identity_tests {
         drop(got);
         let seen = serve.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        let mut expected = vec![LINK_VERSION_PROOF];
+        let mut expected = vec![LINK_VERSION_PASS, LINK_VERSION_PROOF];
         if !agora_platform::HOLDER_PROOF_REQUIRED {
             expected.push(LINK_VERSION_PIPES);
         }

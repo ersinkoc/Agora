@@ -241,6 +241,19 @@ impl HeldProcess {
     /// Starts `argv` with exactly `env` (the holder's own environment is a stale snapshot of whoever started it and is never passed
     /// on), in `cwd` when given. A bare name installed as a `.cmd` shim (`npx`) is found on `env`'s `PATH` as the terminal start does;
     /// a batch file is run as the standard library runs one (its arguments quoted for `cmd.exe`, CVE-2024-24576).
+    /// ADR-0162 (b): no descriptor is passed on Windows (t-4728), so a start given one is refused and nothing starts.
+    pub fn start_with(
+        argv: &[String],
+        cwd: Option<&std::path::Path>,
+        env: &[(String, String)],
+        pass: Option<&crate::PassedFd>,
+    ) -> io::Result<Self> {
+        if pass.is_some() {
+            return Err(crate::PassRefused::Unsupported.into());
+        }
+        Self::start(argv, cwd, env)
+    }
+
     pub fn start(
         argv: &[String],
         cwd: Option<&std::path::Path>,

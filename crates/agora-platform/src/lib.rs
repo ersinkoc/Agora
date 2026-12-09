@@ -2338,6 +2338,73 @@ impl PassedFd {
             .take()
             .ok_or_else(|| PassRefused::Spent.into())
     }
+
+    /// A copy of the descriptor to send to the holder (ADR-0162 (b) step 1b), close-on-exec; this value keeps its own. A start the
+    /// holder refuses never touched the pipe, so the node's own start can still pass it; once one has started, [`PassedFd::close`].
+    pub fn share(&self) -> io::Result<TerminalHandle> {
+        #[cfg(unix)]
+        {
+            let guard = self.fd.lock().unwrap_or_else(|e| e.into_inner());
+            let fd = guard.as_ref().ok_or(PassRefused::Spent)?;
+            Ok(TerminalHandle {
+                fd: fd.try_clone()?,
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Err(PassRefused::Unsupported.into())
+        }
+    }
+
+    /// Closes this process's copy: a start used it, or no start may (an ambiguous one). Later starts with it are `Spent`.
+    pub fn close(&self) {
+        #[cfg(unix)]
+        drop(self.fd.lock().unwrap_or_else(|e| e.into_inner()).take());
+    }
+}
+
+/// A variable's name: not empty, no `=`, no NUL.
+fn variable_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains('=') && !name.contains('\0')
+}
+
+/// Overwrites `bytes` with zeros (best effort: copies made before are not reached).
+fn zero(bytes: &mut [u8]) {
+    for b in bytes.iter_mut() {
+        // SAFETY: a write of one byte of `bytes` in place; volatile so it is not dropped as dead.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+}
+
+/// ADR-0162 (b) step 1b, the holder's side: the descriptor that came beside a node's passing start, as a [`PassedFd`] for its start.
+/// Only the read end of a pipe is taken (`fstat` says a FIFO, the access mode read-only); anything else is `Kind`, and the name must
+/// be a variable's (`Name`). A refused descriptor is closed when this returns.
+pub fn pass_received(env: &str, handle: TerminalHandle) -> io::Result<PassedFd> {
+    if !variable_name(env) {
+        return Err(PassRefused::Name.into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let fd = handle.fd;
+        // SAFETY: fstat fills the struct it is given; fcntl(F_GETFL) only reads flags.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        let fifo = unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } == 0
+            && st.st_mode & libc::S_IFMT == libc::S_IFIFO;
+        let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
+        if !fifo || flags < 0 || flags & libc::O_ACCMODE != libc::O_RDONLY {
+            return Err(PassRefused::Kind.into());
+        }
+        Ok(PassedFd {
+            env: env.to_string(),
+            fd: std::sync::Arc::new(std::sync::Mutex::new(Some(fd))),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = handle;
+        Err(PassRefused::Unsupported.into())
+    }
 }
 
 /// Why bytes were not passed, the error inside an [`io::Error`] from [`pass_bytes`] or a start given [`PassedFd`]. A start refused
@@ -2353,8 +2420,8 @@ pub enum PassRefused {
     Name,
     /// A start already took this descriptor.
     Spent,
-    /// This kind of start cannot pass a descriptor: a start through the holder (ADR-0079), until it carries one.
-    Held,
+    /// What came beside a passing start is not the read end of a pipe (the holder's check, step 1b).
+    Kind,
     /// This system passes none: Windows, where a confined agent is refused `OpenProcess` on the others and so cannot read their
     /// environment (t-4728); a login stays in the environment there.
     Unsupported,
@@ -2367,7 +2434,7 @@ impl std::fmt::Display for PassRefused {
             Self::Full => "pass_full",
             Self::Name => "pass_name",
             Self::Spent => "pass_spent",
-            Self::Held => "pass_held",
+            Self::Kind => "pass_kind",
             Self::Unsupported => "pass_unsupported",
         })
     }
@@ -2391,15 +2458,12 @@ impl From<PassRefused> for io::Error {
 /// are not reached). Refused, never truncated, over [`MAX_PASSED`].
 pub fn pass_bytes(env: &str, mut bytes: Vec<u8>) -> io::Result<PassedFd> {
     let made = pass_checked(env, &bytes);
-    // SAFETY: each pointer is to a byte of `bytes`, written in place; volatile so the write is not dropped as dead.
-    for b in bytes.iter_mut() {
-        unsafe { std::ptr::write_volatile(b, 0) };
-    }
+    zero(&mut bytes);
     made
 }
 
 fn pass_checked(env: &str, bytes: &[u8]) -> io::Result<PassedFd> {
-    if env.is_empty() || env.contains('=') || env.contains('\0') {
+    if !variable_name(env) {
         return Err(PassRefused::Name.into());
     }
     if bytes.is_empty() || bytes.len() > MAX_PASSED {
@@ -2740,6 +2804,11 @@ pub const HOLDER_BUILT: bool = cfg!(any(unix, windows));
 /// as a reference to handles the holder duplicated into the node ([`TerminalHandle::export_to`], [`TerminalHandle::import`]). On Unix
 /// the master travels beside the frame (`SCM_RIGHTS`) and those tags are never sent.
 pub const TERMINAL_IN_BAND: bool = cfg!(windows);
+
+/// ADR-0162 (b): whether a descriptor can travel to the holder beside a holder-link frame (`SCM_RIGHTS`), so a held start can pass a
+/// login on one ([`PassedFd::share`]). Unix: yes. Windows: no (t-4728), so a held start there keeps the login in the environment
+/// whatever link version the holder speaks.
+pub const PASSES_DESCRIPTORS: bool = cfg!(unix);
 
 /// ADR-0137: whether the node takes only a holder that proves it holds the key in the owner-only `run` folder (holder link version 3).
 /// Windows: yes, since a pipe name is global and nothing else proves who serves it. Unix: a holder of an older version is still taken

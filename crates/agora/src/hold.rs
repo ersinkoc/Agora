@@ -17,16 +17,17 @@ use std::time::{Duration, Instant};
 
 use agora_i18n::key;
 use agora_node::holder_link::{
-    agent_id_fits, holder_proof, key_path, read_frame, socket_path, write_frame, AgentInfo,
-    AgentState, PipeData, Refusal, Reply, Request, StartPipeRequest, StartRequest, TerminalInfo,
-    LINK_VERSION, LINK_VERSION_PIPES, LINK_VERSION_PROOF, MAX_FRAME, MAX_HELD_AGENTS,
+    agent_id_fits, holder_proof, key_path, proof_asked, read_frame, socket_path, write_frame,
+    AgentInfo, AgentState, PipeData, Refusal, Reply, Request, StartPipeRequest, StartRequest,
+    TerminalInfo, LINK_VERSION, LINK_VERSION_PASS, LINK_VERSION_PIPES, MAX_FRAME, MAX_HELD_AGENTS,
     PROOF_KEY_LEN, WRITE_SLICE,
 };
 use agora_node::holder_note::info_path;
 pub(crate) use agora_node::holder_note::read_identity;
 use agora_platform::{
     ExitStatus, HeldBuffer, HeldProcess, HeldSignal, HeldTerminal, LineWriter, LocalListener,
-    LocalStream, Peer, PipeLines, ProcessWatch, PtyConfig, QueueError, TerminalReader,
+    LocalStream, PassedFd, Peer, PipeLines, ProcessWatch, PtyConfig, QueueError, TerminalHandle,
+    TerminalReader,
 };
 
 use crate::frontdoor::{read_lock, Role};
@@ -266,6 +267,9 @@ pub(crate) struct Holder {
     published: Option<usize>,
     /// The most agents it keeps (#983): [`MAX_HELD_AGENTS`], as many as one `List` reply can name; lower only in tests.
     capacity: usize,
+    /// Test hook: the step after the spawn of every start fails (the terminal cannot be handed over, the pipes cannot be wired).
+    #[cfg(test)]
+    fail_after_spawn: bool,
     /// ADR-0137: the key this holder proves it holds; also in `run/hold.key`, where only this user's unconfined processes can read it.
     key: [u8; PROOF_KEY_LEN],
 }
@@ -300,6 +304,8 @@ impl Holder {
             home: home.to_path_buf(),
             published: None,
             capacity: MAX_HELD_AGENTS,
+            #[cfg(test)]
+            fail_after_spawn: false,
             key,
         })
     }
@@ -434,8 +440,8 @@ impl Holder {
         let Ok(Request::Hello { version }) = Request::decode(&payload) else {
             return;
         };
-        // ADR-0137: a node of version 3 sends its nonce right after `Hello`.
-        let nonce = if version == LINK_VERSION_PROOF {
+        // ADR-0137: a node of version 3 or later sends its nonce right after `Hello`.
+        let nonce = if proof_asked(version) {
             let Ok(Some((payload, _))) = read_frame(&mut stream, HELLO_WAIT) else {
                 return;
             };
@@ -499,7 +505,9 @@ impl Holder {
             self.detach();
             return Some(false);
         }
-        let (payload, _) = match read_frame(&mut node.stream, TICK) {
+        // A descriptor beside the frame is taken only by a passing start (ADR-0162 (b)); with any other frame it is closed when the
+        // request has been handled.
+        let (payload, beside) = match read_frame(&mut node.stream, TICK) {
             Ok(Some(f)) => f,
             Ok(None) => return Some(false),
             Err(_) => {
@@ -512,7 +520,7 @@ impl Holder {
             self.detach();
             return Some(false);
         };
-        Some(self.handle(request))
+        Some(self.handle(request, beside))
     }
 
     /// The node's link is gone. If its process ended too, every terminal is read into its buffer, so no agent blocks on a full
@@ -576,6 +584,30 @@ impl Holder {
         );
     }
 
+    /// A start whose program already ran failed at a later step, and the program was ended. Without a login it is `Failed`, and the
+    /// node runs the agent itself. With one (ADR-0162 (b)) the program may have read it, and the node's own start would pass what is
+    /// left of the pipe: the link is ended instead, which the node takes as a start it cannot settle, so it fails the start and never
+    /// passes that login again. Before the spawn every refusal still means nothing touched the pipe.
+    fn failed_after_spawn(&mut self, passed: bool) {
+        if passed {
+            eprintln!("hold: a start with a login failed after its program ran: the link is ended");
+            self.detach();
+        } else {
+            self.refuse(Refusal::Failed);
+        }
+    }
+
+    /// `step`, the step after a spawn, or its failure in a test that asks for one ([`Holder::fail_after_spawn`]).
+    fn after_spawn<T>(&self, step: T) -> std::io::Result<T> {
+        #[cfg(test)]
+        if self.fail_after_spawn {
+            return Err(std::io::Error::other(
+                "test: the step after the spawn fails",
+            ));
+        }
+        Ok(step)
+    }
+
     /// Whether one more agent may be kept (#983): every agent it keeps, terminal or pipe, running or ended and not yet released, is an
     /// entry of the one `List` reply, which must fit a frame. A start past it is `Failed`, and the node runs that agent itself.
     fn has_room(&self) -> bool {
@@ -595,7 +627,7 @@ impl Holder {
     }
 
     /// Answers one request; `true` when the holder is done.
-    fn handle(&mut self, request: Request) -> bool {
+    fn handle(&mut self, request: Request, beside: Option<TerminalHandle>) -> bool {
         let attached = self.node.as_ref().is_some_and(|n| n.attached);
         match request {
             Request::Hello { .. } | Request::Challenge { .. } => self.refuse(Refusal::BadRequest),
@@ -613,7 +645,29 @@ impl Holder {
             }
             Request::Attach if attached => self.refuse(Refusal::BadRequest),
             Request::Attach => return self.attach(),
-            Request::Start(s) => self.start(&s),
+            Request::Start(s) => self.start(&s, None),
+            // ADR-0162 (b): only on a link of version 4, and only with the read end of a pipe beside the frame under a variable's name.
+            // Every refusal closes the descriptor (it is dropped with `beside`) and starts nothing.
+            Request::StartPassing { .. } | Request::StartPipePassing { .. }
+                if self
+                    .node
+                    .as_ref()
+                    .is_none_or(|n| n.version < LINK_VERSION_PASS) =>
+            {
+                self.refuse(Refusal::BadRequest);
+            }
+            Request::StartPassing { start, pass_env } => {
+                match received(&start.agent, &pass_env, beside) {
+                    Some(pass) => self.start(&start, Some(&pass)),
+                    None => self.refuse(Refusal::BadRequest),
+                }
+            }
+            Request::StartPipePassing { start, pass_env } => {
+                match received(&start.agent, &pass_env, beside) {
+                    Some(pass) => self.start_pipe(&start, Some(&pass)),
+                    None => self.refuse(Refusal::BadRequest),
+                }
+            }
             Request::StartPipe(_)
             | Request::AttachPipes
             | Request::PipeRead { .. }
@@ -625,7 +679,7 @@ impl Holder {
             {
                 self.refuse(Refusal::BadRequest);
             }
-            Request::StartPipe(s) => self.start_pipe(&s),
+            Request::StartPipe(s) => self.start_pipe(&s, None),
             Request::AttachPipes => return self.attach_pipes(),
             Request::PipeRead { agent } => self.pipe_read(&agent),
             Request::PipeWrite { agent, line } => self.pipe_write(&agent, line),
@@ -687,7 +741,7 @@ impl Holder {
         }
     }
 
-    fn start(&mut self, s: &StartRequest) {
+    fn start(&mut self, s: &StartRequest, pass: Option<&PassedFd>) {
         // An id longer than `MAX_AGENT_ID` would make every later reply that names it (`Attach`, `List`) larger than a frame (#929).
         if !agent_id_fits(&s.agent) || s.argv.is_empty() {
             return self.refuse(Refusal::BadRequest);
@@ -712,7 +766,7 @@ impl Holder {
             sandbox: None,
             identity: None,
             env_remove: s.env_remove.clone(),
-            pass: None,
+            pass: pass.cloned(),
         };
         let term = match HeldTerminal::start(&config) {
             Ok(t) => t,
@@ -732,7 +786,7 @@ impl Holder {
             }
         };
         let mut term = term;
-        let handle = match term.handle() {
+        let handle = match term.handle().and_then(|h| self.after_spawn(h)) {
             Ok(h) => h,
             Err(e) => {
                 eprintln!(
@@ -748,7 +802,7 @@ impl Holder {
                 );
                 // Never handed to the node: ended and reaped, so no process and no zombie is left behind.
                 term.kill_and_reap();
-                return self.refuse(Refusal::Failed);
+                return self.failed_after_spawn(pass.is_some());
             }
         };
         let pid = term.pid();
@@ -816,7 +870,7 @@ impl Holder {
     }
 
     /// ADR-0093: starts a program on pipes. Its output is read from now on, by a thread of its own, into a bounded buffer.
-    fn start_pipe(&mut self, s: &StartPipeRequest) {
+    fn start_pipe(&mut self, s: &StartPipeRequest, pass: Option<&PassedFd>) {
         if !agent_id_fits(&s.agent) || s.argv.is_empty() {
             return self.refuse(Refusal::BadRequest);
         }
@@ -828,7 +882,7 @@ impl Holder {
             return self.refuse(Refusal::Failed);
         }
         let cwd = s.cwd.as_ref().map(PathBuf::from);
-        let mut proc = match HeldProcess::start(&s.argv, cwd.as_deref(), &s.env) {
+        let mut proc = match HeldProcess::start_with(&s.argv, cwd.as_deref(), &s.env, pass) {
             Ok(p) => p,
             Err(e) => {
                 eprintln!(
@@ -846,10 +900,13 @@ impl Holder {
             }
         };
         let lines = PipeLines::default();
-        let wired = proc.take_io().and_then(|(stdin, stdout)| {
-            lines.spawn_reader(stdout).ok()?;
-            LineWriter::spawn(stdin).ok()
-        });
+        let wired = proc
+            .take_io()
+            .and_then(|(stdin, stdout)| {
+                lines.spawn_reader(stdout).ok()?;
+                LineWriter::spawn(stdin).ok()
+            })
+            .and_then(|w| self.after_spawn(w).ok());
         let Some(input) = wired else {
             eprintln!(
                 "hold: start-pipe {:?} refused (Failed): its output reader or input writer did not start",
@@ -857,7 +914,7 @@ impl Holder {
             );
             // Never handed to the node: ended and reaped, so no process and no zombie is left behind.
             proc.kill_and_reap();
-            return self.refuse(Refusal::Failed);
+            return self.failed_after_spawn(pass.is_some());
         };
         let pid = proc.pid();
         self.had_agents = true;
@@ -994,6 +1051,22 @@ fn start_failure(
     line
 }
 
+/// ADR-0162 (b): the descriptor beside a passing start, when it is the read end of a pipe and `env` a variable's name. A refusal is
+/// logged by its code only (never a byte of what the pipe holds) and closes the descriptor.
+fn received(agent: &str, env: &str, beside: Option<TerminalHandle>) -> Option<PassedFd> {
+    let Some(handle) = beside else {
+        eprintln!("hold: start-passing {agent:?} refused (BadRequest): no descriptor came with it");
+        return None;
+    };
+    match agora_platform::pass_received(env, handle) {
+        Ok(pass) => Some(pass),
+        Err(e) => {
+            eprintln!("hold: start-passing {agent:?} refused (BadRequest): {e}");
+            None
+        }
+    }
+}
+
 fn refuse(stream: &mut LocalStream, code: Refusal) {
     let reply = Reply::Refused {
         code,
@@ -1006,6 +1079,7 @@ fn refuse(stream: &mut LocalStream, code: Refusal) {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use agora_node::holder_link::LINK_VERSION_PROOF;
 
     fn agent_with_output() -> Agent {
         let config = PtyConfig {
@@ -1072,7 +1146,12 @@ mod tests {
     fn a_holder_takes_up_a_node_of_every_older_link_version() {
         let me = std::process::id();
         let mine = agora_platform::process_start_time(me).unwrap();
-        for version in [LINK_VERSION, LINK_VERSION_PIPES, LINK_VERSION_PROOF] {
+        for version in [
+            LINK_VERSION,
+            LINK_VERSION_PIPES,
+            LINK_VERSION_PROOF,
+            LINK_VERSION_PASS,
+        ] {
             let home = std::env::temp_dir().join(format!("agora-hold-v{version}-{me}"));
             let _ = std::fs::remove_dir_all(&home);
             std::fs::create_dir_all(&home).unwrap();
@@ -1132,12 +1211,12 @@ mod tests {
                 env: Vec::new(),
             })
         };
-        holder.handle(start("t1"));
+        holder.handle(start("t1"), None);
         assert!(matches!(reply(&mut node), Reply::Started { .. }));
-        holder.handle(start_pipe("p1"));
+        holder.handle(start_pipe("p1"), None);
         assert!(matches!(reply(&mut node), Reply::PipeStarted { .. }));
         for full in [start("t2"), start_pipe("p2")] {
-            holder.handle(full);
+            holder.handle(full, None);
             assert!(
                 matches!(
                     reply(&mut node),
@@ -1150,14 +1229,14 @@ mod tests {
             );
         }
         assert_eq!((holder.agents.len(), holder.pipes.len()), (1, 1));
-        holder.handle(Request::List);
+        holder.handle(Request::List, None);
         let Reply::Agents(list) = reply(&mut node) else {
             panic!("no list")
         };
         let ids: Vec<&str> = list.iter().map(|a| a.agent.as_str()).collect();
         assert_eq!(ids, ["t1", "p1"]);
         // An id already held is still `AgentExists`, not "full": the node ends that earlier run and starts again.
-        holder.handle(start("t1"));
+        holder.handle(start("t1"), None);
         assert!(matches!(
             reply(&mut node),
             Reply::Refused {
@@ -1289,5 +1368,302 @@ mod tests {
             let _ = child.wait();
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// ADR-0162 (b) step 1b: a holder at link version 4 attached to a node that is this test, as `a_full_holder…` builds one.
+    #[cfg(unix)]
+    fn passing_holder(tag: &str, version: u16) -> (Holder, LocalStream, PathBuf) {
+        let me = std::process::id();
+        let home = std::env::temp_dir().join(format!("agora-pass-{tag}-{me}"));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let mut holder = Holder::open(&home, Box::new(|_| None)).unwrap();
+        let node = agora_platform::local_connect(&socket_path(&home)).unwrap();
+        let stream = holder.listener.accept().unwrap();
+        holder.node = Some(Node {
+            stream,
+            version,
+            watch: ProcessWatch::open(me, agora_platform::process_start_time(me).unwrap()).unwrap(),
+            attached: true,
+        });
+        (holder, node, home)
+    }
+
+    /// Sends `request` with `beside` next to it, lets the holder serve it, and returns its answer.
+    #[cfg(unix)]
+    fn served(
+        holder: &mut Holder,
+        node: &mut LocalStream,
+        request: &Request,
+        beside: Option<TerminalHandle>,
+    ) -> Reply {
+        write_frame(node, &request.encode(), beside.as_ref()).unwrap();
+        drop(beside);
+        assert_eq!(holder.serve_node(), Some(false));
+        let (payload, _) = read_frame(node, Duration::from_secs(10)).unwrap().unwrap();
+        Reply::decode(&payload).unwrap()
+    }
+
+    /// The pipe a `PassedFd` holds, by its device and inode: what tells every descriptor of it in this process from any other.
+    #[cfg(unix)]
+    fn pipe_of(pass: &PassedFd) -> (u64, u64) {
+        use std::os::unix::fs::MetadataExt;
+        let m = pass
+            .share()
+            .unwrap()
+            .into_file()
+            .unwrap()
+            .metadata()
+            .unwrap();
+        (m.dev(), m.ino())
+    }
+
+    /// This process's descriptors on `pipe`: what is left of it on the holder's side and the node's (both are this test).
+    #[cfg(unix)]
+    fn open_on(pipe: (u64, u64)) -> Vec<String> {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::read_dir("/dev/fd")
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| {
+                std::fs::metadata(format!("/dev/fd/{n}")).is_ok_and(|m| (m.dev(), m.ino()) == pipe)
+            })
+            .collect()
+    }
+
+    #[cfg(unix)]
+    fn wait_for(path: &Path) -> String {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let got = std::fs::read_to_string(path).unwrap_or_default();
+            if got.ends_with(".\n") || Instant::now() > end {
+                return got;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A passing start, terminal and pipe: the agent reads exactly the bytes from the descriptor its variable names, and once the node
+    /// has closed its own copy no descriptor of that pipe is left in the holder.
+    #[cfg(unix)]
+    #[test]
+    fn a_passing_start_hands_the_agent_its_bytes_and_keeps_no_copy() {
+        let (mut holder, mut node, home) = passing_holder("ok", LINK_VERSION_PASS);
+        let script = |out: &Path| {
+            vec![
+                "sh".to_string(),
+                "-c".to_string(),
+                format!(
+                    "cat /dev/fd/$LOGIN_FD > {o}.tmp; echo . >> {o}.tmp; mv {o}.tmp {o}",
+                    o = out.display()
+                ),
+            ]
+        };
+        let path = vec![("PATH".to_string(), "/usr/bin:/bin".to_string())];
+        let (term_out, pipe_out) = (home.join("term"), home.join("pipe"));
+        let pass = agora_platform::pass_bytes("LOGIN_FD", b"login-123".to_vec()).unwrap();
+        let pipe = pipe_of(&pass);
+        let request = Request::StartPassing {
+            start: StartRequest {
+                agent: "t1".into(),
+                argv: script(&term_out),
+                env: path.clone(),
+                cols: 80,
+                rows: 24,
+                ..StartRequest::default()
+            },
+            pass_env: "LOGIN_FD".into(),
+        };
+        let reply = served(
+            &mut holder,
+            &mut node,
+            &request,
+            Some(pass.share().unwrap()),
+        );
+        assert!(matches!(reply, Reply::Started { .. }), "{reply:?}");
+        pass.close();
+        assert_eq!(wait_for(&term_out), "login-123.\n");
+        assert_eq!(open_on(pipe), Vec::<String>::new());
+
+        let pass = agora_platform::pass_bytes("LOGIN_FD", b"pipe-456".to_vec()).unwrap();
+        let pipe = pipe_of(&pass);
+        let request = Request::StartPipePassing {
+            start: StartPipeRequest {
+                agent: "p1".into(),
+                argv: script(&pipe_out),
+                cwd: None,
+                env: path,
+            },
+            pass_env: "LOGIN_FD".into(),
+        };
+        let reply = served(
+            &mut holder,
+            &mut node,
+            &request,
+            Some(pass.share().unwrap()),
+        );
+        assert!(matches!(reply, Reply::PipeStarted { .. }), "{reply:?}");
+        pass.close();
+        assert_eq!(wait_for(&pipe_out), "pipe-456.\n");
+        assert_eq!(open_on(pipe), Vec::<String>::new());
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Every passing start the holder refuses starts nothing and leaves no descriptor of the pipe: a write end, a name that is no
+    /// variable's, no descriptor at all, a link below version 4. A plain `Start` that comes with a descriptor starts as before and
+    /// closes the descriptor.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_passing_start_starts_nothing_and_keeps_no_copy() {
+        let start = |agent: &str| StartRequest {
+            agent: agent.into(),
+            argv: vec!["sleep".into(), "600".into()],
+            cols: 80,
+            rows: 24,
+            ..StartRequest::default()
+        };
+        let passing = |agent: &str, name: &str| Request::StartPassing {
+            start: start(agent),
+            pass_env: name.into(),
+        };
+        let write_end = |pass: &PassedFd| {
+            // The pipe's other end, reopened by its name: the write end of the same pipe.
+            let n = pass.share().unwrap().into_file().unwrap();
+            use std::os::fd::AsRawFd;
+            let w = std::fs::OpenOptions::new()
+                .write(true)
+                .open(format!("/dev/fd/{}", n.as_raw_fd()));
+            w.ok().map(|f| TerminalHandle::from_owned_fd(f.into()))
+        };
+        for (version, case) in [
+            (LINK_VERSION_PASS, "write-end"),
+            (LINK_VERSION_PASS, "name"),
+            (LINK_VERSION_PASS, "none"),
+            (LINK_VERSION_PROOF, "old-link"),
+        ] {
+            let (mut holder, mut node, home) = passing_holder(case, version);
+            let pass = agora_platform::pass_bytes("LOGIN_FD", b"x".to_vec()).unwrap();
+            let pipe = pipe_of(&pass);
+            let (request, beside) = match case {
+                "write-end" => match write_end(&pass) {
+                    Some(w) => (passing("a", "LOGIN_FD"), Some(w)),
+                    // A system that cannot reopen a pipe by its name: the case is the name one's.
+                    None => (passing("a", "A=B"), Some(pass.share().unwrap())),
+                },
+                "name" => (passing("a", "A=B"), Some(pass.share().unwrap())),
+                "none" => (passing("a", "LOGIN_FD"), None),
+                _ => (passing("a", "LOGIN_FD"), Some(pass.share().unwrap())),
+            };
+            let reply = served(&mut holder, &mut node, &request, beside);
+            assert!(
+                matches!(
+                    reply,
+                    Reply::Refused {
+                        code: Refusal::BadRequest,
+                        ..
+                    }
+                ),
+                "{case}: {reply:?}"
+            );
+            assert!(holder.agents.is_empty(), "{case}: an agent was started");
+            pass.close();
+            assert_eq!(open_on(pipe), Vec::<String>::new(), "{case}");
+            drop(holder);
+            let _ = std::fs::remove_dir_all(&home);
+        }
+        let (mut holder, mut node, home) = passing_holder("plain", LINK_VERSION_PASS);
+        let pass = agora_platform::pass_bytes("LOGIN_FD", b"x".to_vec()).unwrap();
+        let pipe = pipe_of(&pass);
+        let reply = served(
+            &mut holder,
+            &mut node,
+            &Request::Start(start("b")),
+            Some(pass.share().unwrap()),
+        );
+        assert!(matches!(reply, Reply::Started { .. }), "{reply:?}");
+        pass.close();
+        assert_eq!(open_on(pipe), Vec::<String>::new());
+        for a in &holder.agents {
+            let _ = a.term.signal(HeldSignal::Kill);
+        }
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// agent-204's review of t-5136 1b: a start whose program ran and then failed (its terminal could not be handed over, its pipes not
+    /// wired) is `Failed` without a login, and the node runs that agent itself. With a login the program may have read it, so the holder
+    /// ends the link instead of answering: the node then cannot tell whether one ran, fails the start and never passes that pipe on.
+    #[cfg(unix)]
+    #[test]
+    fn a_start_with_a_login_that_fails_after_its_spawn_ends_the_link() {
+        let start = StartRequest {
+            agent: "a".into(),
+            argv: vec!["sleep".into(), "600".into()],
+            cols: 80,
+            rows: 24,
+            ..StartRequest::default()
+        };
+        let pipe_start = StartPipeRequest {
+            agent: "p".into(),
+            argv: vec!["sleep".into(), "600".into()],
+            cwd: None,
+            env: Vec::new(),
+        };
+        for (tag, request) in [
+            ("plain-term", Request::Start(start.clone())),
+            ("plain-pipe", Request::StartPipe(pipe_start.clone())),
+        ] {
+            let (mut holder, mut node, home) = passing_holder(tag, LINK_VERSION_PASS);
+            holder.fail_after_spawn = true;
+            let reply = served(&mut holder, &mut node, &request, None);
+            assert!(
+                matches!(
+                    reply,
+                    Reply::Refused {
+                        code: Refusal::Failed,
+                        ..
+                    }
+                ),
+                "{tag}: {reply:?}"
+            );
+            assert!(holder.node.is_some(), "{tag}: the link stays");
+            assert!(holder.agents.is_empty() && holder.pipes.is_empty(), "{tag}");
+            drop(holder);
+            let _ = std::fs::remove_dir_all(&home);
+        }
+        for (tag, request) in [
+            (
+                "pass-term",
+                Request::StartPassing {
+                    start,
+                    pass_env: "LOGIN_FD".into(),
+                },
+            ),
+            (
+                "pass-pipe",
+                Request::StartPipePassing {
+                    start: pipe_start,
+                    pass_env: "LOGIN_FD".into(),
+                },
+            ),
+        ] {
+            let (mut holder, mut node, home) = passing_holder(tag, LINK_VERSION_PASS);
+            holder.fail_after_spawn = true;
+            let pass = agora_platform::pass_bytes("LOGIN_FD", b"x".to_vec()).unwrap();
+            let pipe = pipe_of(&pass);
+            write_frame(&mut node, &request.encode(), Some(&pass.share().unwrap())).unwrap();
+            assert_eq!(holder.serve_node(), Some(false));
+            assert!(holder.node.is_none(), "{tag}: the link is ended");
+            assert!(holder.agents.is_empty() && holder.pipes.is_empty(), "{tag}");
+            // The node reads the end of the link, never an answer it could take as "start it yourself".
+            let got = read_frame(&mut node, Duration::from_secs(10));
+            assert!(!matches!(got, Ok(Some(_))), "{tag}: an answer came");
+            pass.close();
+            assert_eq!(open_on(pipe), Vec::<String>::new(), "{tag}");
+            drop(holder);
+            let _ = std::fs::remove_dir_all(&home);
+        }
     }
 }

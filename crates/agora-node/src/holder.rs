@@ -59,6 +59,34 @@ pub struct HolderSession {
     /// ADR-0093: the holder keeps structured agents on pipes (it spoke link version 2 or later). An older holder does not, and is
     /// never sent what it cannot read.
     pub pipes: bool,
+    /// ADR-0162 (b): the holder takes a login on a descriptor (it spoke link version 4 or later; [`login_route`]). An older one is
+    /// sent a plain `Start` with the login in the environment instead.
+    pub passing: bool,
+    /// The link version agreed with the holder.
+    pub link_version: u16,
+}
+
+/// ADR-0162 (b): how a login reaches an agent the holder starts, chosen from the link version agreed with the holder before any pipe
+/// is made, so none is made only to be read back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginRoute {
+    /// On an inherited descriptor ([`agora_platform::pass_bytes`] with the kind's descriptor variable, [`HolderSession::start_passing`]).
+    Descriptor,
+    /// In the agent's environment under the kind's own variable, as before ADR-0162: a holder from before link version 4 (one an update
+    /// left running for its agents) takes no descriptor, and the agent stays held rather than move onto the node (ADR-0079). The start
+    /// that takes this route logs `holder.pass_by_env` (step 2, no value), and `agora doctor` says it (`holder-link-legacy`) until
+    /// that holder restarts (T29).
+    Environment,
+}
+
+/// [`LoginRoute`] for a holder that agreed on `link_version`: a descriptor only where one can travel to the holder
+/// ([`agora_platform::PASSES_DESCRIPTORS`]; a Windows holder of this build speaks version 4 too) and the holder takes one.
+pub fn login_route(link_version: u16) -> LoginRoute {
+    if agora_platform::PASSES_DESCRIPTORS && link_version >= crate::holder_link::LINK_VERSION_PASS {
+        LoginRoute::Descriptor
+    } else {
+        LoginRoute::Environment
+    }
 }
 
 fn to_io(e: LinkError) -> io::Error {
@@ -85,7 +113,10 @@ impl HolderSession {
         let r = f(&mut self.client());
         if matches!(
             r,
-            Err(LinkError::Io(_) | LinkError::Closed | LinkError::Malformed(_))
+            Err(LinkError::Io(_)
+                | LinkError::Closed
+                | LinkError::Malformed(_)
+                | LinkError::NotSent(_))
         ) {
             self.broken.store(true, Ordering::Release);
         }
@@ -100,6 +131,35 @@ impl HolderSession {
             return Err(LinkError::Io(io::Error::from(io::ErrorKind::TimedOut)));
         }
         started
+    }
+
+    /// ADR-0162 (b): [`Self::start`] whose agent reads `pass` from a descriptor. A copy goes to the holder; `pass` keeps its own for the
+    /// caller to close once the agent runs, or to pass to its own start when the holder refuses.
+    pub fn start_passing(
+        &self,
+        request: &StartRequest,
+        pass: &agora_platform::PassedFd,
+    ) -> Result<(u32, TerminalHandle), LinkError> {
+        if !self.passing {
+            return Err(LinkError::Refused(Refusal::BadRequest, 0));
+        }
+        let started = self.call(|c| c.start_passing(request, pass));
+        if started.is_ok() && self.lose_reply.swap(false, Ordering::AcqRel) {
+            return Err(LinkError::Io(io::Error::from(io::ErrorKind::TimedOut)));
+        }
+        started
+    }
+
+    /// ADR-0162 (b): [`Self::start_pipe`] whose program reads `pass` from a descriptor, as [`Self::start_passing`].
+    pub fn start_pipe_passing(
+        &self,
+        request: &StartPipeRequest,
+        pass: &agora_platform::PassedFd,
+    ) -> Result<u32, LinkError> {
+        if !self.pipes || !self.passing {
+            return Err(LinkError::Refused(Refusal::BadRequest, 0));
+        }
+        self.call(|c| c.start_pipe_passing(request, pass))
     }
 
     /// ADR-0093: starts a program on pipes in the holder; its pid.
@@ -520,12 +580,21 @@ struct Opened {
     pipes: Vec<HeldPipe>,
 }
 
-fn open(setup: &HolderSetup, lose_reply: &Arc<AtomicBool>) -> Result<Opened, Why> {
+fn open(
+    setup: &HolderSetup,
+    lose_reply: &Arc<AtomicBool>,
+    below_passing: bool,
+) -> Result<Opened, Why> {
     let socket = socket_path(&setup.home);
     let end = Instant::now() + BUSY_WAIT;
     // `Busy` is "try again" (the holder has not noticed that the node before this one is gone yet), never "a second node exists".
     let mut client = loop {
-        match Client::connect(&socket) {
+        let connected = if below_passing {
+            Client::connect_below_passing(&socket)
+        } else {
+            Client::connect(&socket)
+        };
+        match connected {
             Ok(c) => break c,
             Err(LinkError::Refused(Refusal::Busy, _)) if Instant::now() < end => {
                 std::thread::sleep(Duration::from_millis(100));
@@ -547,6 +616,8 @@ fn open(setup: &HolderSetup, lose_reply: &Arc<AtomicBool>) -> Result<Opened, Why
     let held = client.attach().map_err(|_| Why::Other)?;
     // An older holder is never sent what it cannot read (it would close the link): it has no pipe agents either.
     let pipes_ok = client.version >= LINK_VERSION_PIPES;
+    let link_version = client.version;
+    let client_passing = login_route(link_version) == LoginRoute::Descriptor;
     // What `agora doctor` and `agora status` cannot ask (the holder admits only the node): the version agreed, as a note.
     crate::holder_note::write(&setup.home, client.version, pid, start);
     let pipes = if pipes_ok {
@@ -562,6 +633,8 @@ fn open(setup: &HolderSetup, lose_reply: &Arc<AtomicBool>) -> Result<Opened, Why
         pid,
         start,
         pipes: pipes_ok,
+        passing: client_passing,
+        link_version,
     });
     Ok(Opened {
         session,
@@ -595,6 +668,8 @@ pub struct HolderHub {
     /// The session in use, readable without waiting for a start in progress (the supervision tick asks which holder agents are in).
     current: Mutex<Option<Arc<HolderSession>>>,
     lose_reply: Arc<AtomicBool>,
+    /// Test hook ([`HolderHub::speak_below_passing`]): connect as a node of link version 3 at most.
+    below_passing: AtomicBool,
 }
 
 impl HolderHub {
@@ -604,7 +679,14 @@ impl HolderHub {
             state: Mutex::new(HubState::default()),
             current: Mutex::new(None),
             lose_reply: Arc::new(AtomicBool::new(false)),
+            below_passing: AtomicBool::new(false),
         }
+    }
+
+    /// Test hook: the next connections speak link version 3 at most, as a holder from before ADR-0162 (b) would make them.
+    #[doc(hidden)]
+    pub fn speak_below_passing(&self) {
+        self.below_passing.store(true, Ordering::Release);
     }
 
     /// The session is not to be used any more (an agent it handed over could not be settled): the next start tries again after
@@ -671,7 +753,11 @@ impl HolderHub {
             return None;
         }
         let mut st = self.st();
-        match open(&self.setup, &self.lose_reply) {
+        match open(
+            &self.setup,
+            &self.lose_reply,
+            self.below_passing.load(Ordering::Acquire),
+        ) {
             Ok(Opened {
                 session,
                 held,
@@ -700,7 +786,11 @@ impl HolderHub {
         if st.unavailable_until.is_some_and(|t| Instant::now() < t) {
             return None;
         }
-        let session = match open(&self.setup, &self.lose_reply) {
+        let session = match open(
+            &self.setup,
+            &self.lose_reply,
+            self.below_passing.load(Ordering::Acquire),
+        ) {
             Ok(Opened {
                 session: s,
                 held,
@@ -735,7 +825,11 @@ impl HolderHub {
         let pid = start_holder(&self.setup).ok()?;
         let end = Instant::now() + START_WAIT;
         loop {
-            match open(&self.setup, &self.lose_reply) {
+            match open(
+                &self.setup,
+                &self.lose_reply,
+                self.below_passing.load(Ordering::Acquire),
+            ) {
                 Ok(Opened {
                     session: s,
                     held,
@@ -768,6 +862,25 @@ impl HolderHub {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// ADR-0162 (b) step 1b: a holder of link version 4 or later takes the login on a descriptor; every older one in the environment.
+    /// Where no descriptor travels to the holder (Windows, agent-204's review) every version is the environment.
+    #[test]
+    fn the_login_route_follows_the_holders_link_version() {
+        use crate::holder_link::{
+            LINK_VERSION, LINK_VERSION_PASS, LINK_VERSION_PIPES, LINK_VERSION_PROOF,
+        };
+        for v in [LINK_VERSION, LINK_VERSION_PIPES, LINK_VERSION_PROOF] {
+            assert_eq!(login_route(v), LoginRoute::Environment, "v{v}");
+        }
+        let newer = if agora_platform::PASSES_DESCRIPTORS {
+            LoginRoute::Descriptor
+        } else {
+            LoginRoute::Environment
+        };
+        assert_eq!(login_route(LINK_VERSION_PASS), newer);
+        assert_eq!(login_route(LINK_VERSION_PASS + 1), newer);
+    }
 
     /// Waits (up to 10 s) until `end.check` gives something other than "still out", asking with `ask` each time it is idle.
     fn settled(

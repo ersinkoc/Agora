@@ -256,6 +256,14 @@ impl HeldProcess {
     ) -> io::Result<Self> {
         Err(unsupported())
     }
+    pub fn start_with(
+        _argv: &[String],
+        _cwd: Option<&std::path::Path>,
+        _env: &[(String, String)],
+        _pass: Option<&crate::PassedFd>,
+    ) -> io::Result<Self> {
+        Err(unsupported())
+    }
     pub fn take_io(&mut self) -> Option<(std::process::ChildStdin, std::process::ChildStdout)> {
         None
     }
