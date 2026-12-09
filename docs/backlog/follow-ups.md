@@ -121,9 +121,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - Legacy windows (no `local_review_boards`) reach the edge of the 100 ms catch-up budget, with a p95 of 91–112 ms against 54–84 ms
     for modern ones. Each also gets its whole board again, at most once a second. The legacy rows' hub RSS rose by 19–56 MiB, not
     measured apart.
-  - Ingest holds the hub's lock for about 0.14 ms per event, mostly the store's per-event WAL commit. That caps ingest near 7,000
-    events/s on gmktec. Under heavy load from other work (load 14–21), the legacy 10 ms row applied only 3,450 events/s, with a 7.5 s
-    p95. Batching the WAL commits is the next lever, if it keeps durability and order.
+  - Ingest holds the hub's lock per event, mostly for the store's per-event commit: about 0.055–0.07 ms on blackview since the WAL
+    checkpoint left the lock (t-5140, 08f8827be, [numbers](../design/performance.md#the-hubs-wal-checkpoint-off-its-lock-t-5140-2026-12-09)), from
+    0.10–0.14; on gmktec the t-803 rows' catch-up p50 fell by about a third.
+    Next: group commit of a node's batch (t-5140 A), designed and reviewed, about 16 µs per event in the store at 16.
   - Not measured yet: a longer soak, and clients with limited bandwidth.
 
 - **The direct terminal path, once a hub is used across a WAN** (M3.8, ADR-0023, 2026-12-03): measure the hairpin (window and node on
