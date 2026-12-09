@@ -269,6 +269,7 @@ checkpoint and retention decision.
   - [x] Hub pairing, sign-in and device trust, one fix to the removed-browser message. [The round’s record](../reviews/2026-12-09-evidence-audit-front-door.md), t-5169.
     Its Part 2 ran live against a disposable hub: sign-in codes, sessions ended while a window is open, a member's and a viewer's
     reach, and codes or tokens in what the hub and node write, no finding, t-5187.
+  - [x] Hub HTTP and WebSocket surface, one fix to the cache policy on private POST refusals. [The round's record](../reviews/2026-12-09-evidence-audit-hub-http.md), t-5216.
 
 ## M2. Finish what is half built (all ADRs Accepted)
 
