@@ -652,13 +652,12 @@ runs.
   so it had a profile and settings of its own and opened no saved hub, started with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=
   "--remote-debugging-port=<port> --remote-debugging-address=127.0.0.1 --disable-features=CalculateNativeWinOcclusion"`; the script
   attached with `--cdp http://127.0.0.1:<port>`, took over the window's page and gave its input through the DevTools protocol, the path
-  Playwright's Chromium is driven by in CI, not the operating system's (unlike the Mac run). A native-pointer run (`SendInput`) is
-  not done: it takes over the desk's pointer. One condition: without that last flag, WebView2 treats the window as hidden whenever other
+  Playwright's Chromium is driven by in CI, not the operating system's (unlike the Mac run). The actions script was later run here with
+  the operating system's own input (t-5302, below); this check's own native run is not established. One condition: without that last flag, WebView2 treats the window as hidden whenever other
   windows cover it, and slows the frame's timer (in the one run without it, activation seemed to last 11.9 s, the key's then never ran
   out, and the app's window closed during the run, for a reason not known); with it, the messages printed said the page was visible. The two runs that failed were the first two after the app first started, on one check (a click
   elsewhere giving the window activation while the frame is inert and unfocused); the 14 runs after, three with a freshly started app,
-  passed every check, and the failure was not seen again, so its cause is not known. Not run yet: `scripts/e2e-plugin-actions.mjs` in
-  this webview.
+  passed every check, and the failure was not seen again, so its cause is not known. The actions script in this webview: t-5302, below.
 - The gesture proof in the desktop app's own webview, Linux (2026-12-01, t-318): the 15 checks of `scripts/e2e-plugin-gesture.mjs`
   inside `apps/desktop` (Tauri 2, the system WebKitGTK 2.52.6 on Ubuntu 26.04, `Version/60.5 Safari/605.1.15`) passed in three runs out
   of three under the hub's frame policy, activation about 5.04–5.10 s. That policy names the page's own origin beside `'self'` in
@@ -713,6 +712,44 @@ runs.
   | Open a panel already shown | Taken with no extra pane |
   | Prepared slash command and a window that cannot type | `bad-text` and `unavailable` |
   | Plugin command from the palette | Taken with the main frame inert |
+- The actions script in the desktop app's own webview, Windows (2026-12-09, t-5302): every check of `scripts/e2e-plugin-actions.mjs`
+  (25 assertions: its plugin, grants and layout, read from the script itself) inside `apps/desktop` (Tauri 2, WebView2 158.0.4370.61 on
+  Windows 11 Pro 10.0.26300) passed in three runs out of three on main `67581ab72`'s window under the hub's page policies, one of them the
+  first start of a fresh profile. The driver was local and not committed:
+  - **The app.** A debug build under its own identifier (`TAURI_CONFIG={"identifier":"dev.agora.desktop.t5302"}`) opened the test page
+    (`AGORA_E2E_URL`), with the window's navigation gate lifted for that origin only. It started with the remote-debugging and
+    `--disable-features=CalculateNativeWinOcclusion` arguments of t-560.
+  - **The input.** Every click and key went through the operating system's own input (`SendInput`), not the DevTools protocol, to the
+    window found by the process the driver started.
+  - **The DevTools connection.** It only read the page's and its frames' console and the window's state (`Runtime.evaluate` with no
+    user gesture), and added the script's stand-in dialog where the script does.
+  - **The window's state.** A same-origin script the test server put first in the window's page seeded storage, as the script's init
+    script does, and reported the trusted pointer-downs the window saw. The server held the page until the console was read, so the
+    timer's answer was not missed.
+  - **Outside input.** A system-wide mouse hook marked any run with a hardware click as not counting. Runs on WHITE's desk saw the
+    person's own clicks and are not in the table. Such runs belong on a machine nobody is using.
+
+  Two lessons for a native driver, both on the driver's side, not the window's:
+  - Click the palette's row only once it stops moving. The palette opens with a transition; a row measured too early is clicked where
+    it is no longer, and the command never runs. Playwright's click waits for that itself.
+  - Give each click its position inside the event (absolute coordinates), not with a cursor move before it. A mouse moved in between
+    then shifts the click.
+
+  Red: with the window's activation check removed (`windowActivated()` out of `inTurn`, checked in the served bundle's
+  compiled `inTurn`), the expired-activation case failed in this webview: the action was taken. Not established with the operating system's input:
+  the gesture script's "click elsewhere" check. It passed in three runs, but the person's clicks reached the window in each of them.
+
+  | Case | Expected | WebView2 (app, 3/3, SendInput) |
+  |---|---|---|
+  | An action from a timer, no input | `no-gesture`, nothing moves | as expected |
+  | A click in the frame | taken: a pane beside, keyboard on it, frame inert | as expected |
+  | A second action in the same click | `no-gesture` | as expected |
+  | Not allowed; an id over its bound | `not-granted`; `too-long`, frame not stopped | as expected |
+  | In use and focused, activation run out (7 s, no input) | `no-gesture`, nothing moves | as expected; red: taken |
+  | A dialog of the window open | `busy`, nothing moves | as expected |
+  | Open of a panel already shown | taken, brought to the front, none added | as expected |
+  | A prepared slash command; a window that cannot type | `bad-text`; `unavailable` | as expected |
+  | The plugin's command from the palette | one action, frame not put in use | as expected |
 - Reload on save in a real browser (`scripts/screenshots-plugin-reload.mjs`, headless Chromium under the hub's headers per path, the
   file picker stood in for): a plugin loaded through the picker is listed as watched, a changed package that passes starts a new frame
   that draws the new version and is inert, and one that fails keeps the running frame with the reason above it; screenshots

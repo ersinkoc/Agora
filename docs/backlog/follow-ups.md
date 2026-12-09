@@ -327,16 +327,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   master key, error -60008`, so the key may not be kept and the next start may ask again.
 - **Title rules** (#1204): the stale title after a denied or escaped approval and after Esc mid-turn is not captured (**human**: real
   captures).
-- Plugin actions (ADR-0114 Amendment B, T82) rest on `navigator.userActivation` in the engine. Before the release that ships them, run
-  `scripts/e2e-plugin-gesture.mjs` and `scripts/e2e-plugin-actions.mjs` once in the desktop app's own webviews (WKWebView on macOS,
-  WebView2 on Windows, WebKitGTK on Linux), not only in Playwright's builds (agora-ac's review of 7b0292c4). Done: the gesture
-  proof in WKWebView (2026-11-30) and in WebView2 (2026-12-01, 14 runs of 16: the first two after the app first started failed the
-  "click elsewhere" check, not seen again; `docs/ux/plugins.md`. That check then clicked through a locator, whose checks run script
-  in the page first and gave Chrome's window activation before the click; since 2026-12-04 it clicks with the mouse only, which may
-  have been the cause there too), and in WebKitGTK (2026-12-01, under the hub's frame policy once it
-  named the page's own origin); the actions script in WebKitGTK (2026-12-09, t-5274) and the standard WKWebView desktop build
-  (2026-12-09, t-5301, two runs, 25 checks each, `docs/ux/plugins.md`). Left: the WKWebView negative control with the window's
-  activation check removed, the actions script in WebView2, and a WebView2 run with the operating system's own input.
+- Plugin actions (ADR-0114 Amendment B, T82) rest on `navigator.userActivation` in the engine. Both scripts have run in the desktop
+  app's own webviews (`docs/ux/plugins.md`): the gesture proof in WKWebView, WebView2 and WebKitGTK; the actions script in WebKitGTK
+  (t-5274), WKWebView (t-5301) and WebView2 with the operating system's own input (t-5302, three runs, with its red). Left: the WKWebView
+  negative control (the actions script with the window's activation check removed, which t-5301 did not run), and the gesture
+  script's "click elsewhere" check with native input on Windows, on a machine nobody is using (t-5302's runs had the person's clicks).
 - **Plugin notices in the foreground macOS desktop window** (t-2322, 2026-12-05). Chromium confirmed that the notice appears without
   taking focus. The native WKWebView fixture drew three of four status segments and hid notices while the window reported itself
   hidden and unfocused. The foreground fixture timed out before it could verify the notice. Repeat the check in an active macOS
