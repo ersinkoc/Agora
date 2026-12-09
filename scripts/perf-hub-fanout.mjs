@@ -15,11 +15,15 @@
 // Also: AGORA_FANOUT_TRACE=1 samples where the hub's threads are (state and wchan, every 2 ms); AGORA_FANOUT_WINDOWS and
 // AGORA_FANOUT_OFFERED change the window count and the events offered (diagnosis and smoke runs); AGORA_FANOUT_WORK is the parent of
 // the run's temporary folder (default the system's), AGORA_FANOUT_KEEP=1 keeps it.
+// t-5189: AGORA_FANOUT_SECONDS offers the rate for that long instead (a soak); AGORA_FANOUT_TIMELINE_S (default 10) is how often the
+// hub's RSS, drops, WAL frames and file sizes are sampled during the load, and the span of each catch-up bucket; AGORA_FANOUT_SLOW
+// windows (the first ones) read at most AGORA_FANOUT_SLOW_KIBPS (default 256) KiB/s, their socket paused in between, and are
+// reported apart.
 
 import { spawn, execFileSync } from 'node:child_process';
 import { X509Certificate, createHash, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import https from 'node:https';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -38,8 +42,12 @@ const CONTROL = { HELLO: 0, WELCOME: 1, RESUME: 2, RESUME_OK: 3, SNAPSHOT_REQUIR
 const EVENTS = { EVENT: 0, EVENT_ACK: 1, SUBSCRIBE: 2, SNAPSHOT: 3, POSITIONED_EVENT: 4 };
 
 const LAST_TITLE = 'The final retained card';
-const OFFERED = Number(process.env.AGORA_FANOUT_OFFERED ?? 78_000);
 const RATE = 5_200;
+const SECONDS = Number(process.env.AGORA_FANOUT_SECONDS ?? 0);
+const OFFERED = SECONDS > 0 ? RATE * SECONDS : Number(process.env.AGORA_FANOUT_OFFERED ?? 78_000);
+const TIMELINE_MS = Number(process.env.AGORA_FANOUT_TIMELINE_S ?? 10) * 1000;
+const SLOW = Number(process.env.AGORA_FANOUT_SLOW ?? 0);
+const SLOW_KIBPS = Number(process.env.AGORA_FANOUT_SLOW_KIBPS ?? 256);
 // The rows use 50; AGORA_FANOUT_WINDOWS (0 to 50) is for telling the hub's ingest apart from its delivery.
 const WINDOWS = Number(process.env.AGORA_FANOUT_WINDOWS ?? 50);
 const READER_PROCESSES = 10;
@@ -412,7 +420,7 @@ async function producer(config) {
 // --- reader process: windows ---
 
 function windowState(index, mode) {
-  return { index, mode, cards: new Map(), pos: 0, seen: 0, transitions: [], frames: 0, bytes: 0, snapshots: 0, largestSnapshot: 0, closed: null, closedAt: null, firstSnapshotPos: 0 };
+  return { index, mode, cards: new Map(), pos: 0, seen: 0, tb: [], tat: [], frames: 0, bytes: 0, snapshots: 0, largestSnapshot: 0, closed: null, closedAt: null, firstSnapshotPos: 0 };
 }
 
 function applySnapshot(w, payload) {
@@ -443,9 +451,75 @@ function applyEvent(w, payload, at) {
     const b = batchOf(title);
     if (b > w.seen) {
       w.seen = b;
-      w.transitions.push([b, at]);
+      seenAt(w, b, at);
     }
   }
+}
+
+// When a window first showed each batch: two flat arrays, so a 30-minute soak keeps millions of them cheaply (t-5189).
+function seenAt(w, batch, at) {
+  w.tb.push(batch);
+  w.tat.push(at);
+}
+
+// Catch-up delays as a histogram (t-5189): 0.1 ms bins below 1 s, 1 ms bins above, so readers send counts, not every delay.
+const delayBin = (d) => (d < 1000 ? Math.max(0, Math.floor(d * 10)) : 10_000 + Math.min(3_600_000, Math.floor(d - 1000)));
+const binValue = (bin) => (bin < 10_000 ? bin / 10 : bin - 10_000 + 1000);
+
+function addDelay(acc, kind, bucket, d) {
+  const bin = delayBin(d);
+  acc[kind][bin] = (acc[kind][bin] ?? 0) + 1;
+  acc.max[kind] = Math.max(acc.max[kind] ?? -Infinity, d);
+  const into = (acc.buckets[bucket] ??= { normal: {}, slow: {} })[kind];
+  into[bin] = (into[bin] ?? 0) + 1;
+}
+
+// Each batch's delay to the first moment the window showed it (or a later batch), from when the producer sent it.
+function foldDelays(acc, w, sentAt, start, bucketMs) {
+  const kind = w.slow ? 'slow' : 'normal';
+  let k = 0;
+  for (let b = 1; b <= sentAt.length; b++) {
+    while (k < w.tb.length && w.tb[k] < b) k++;
+    if (k >= w.tb.length) break;
+    addDelay(acc, kind, Math.floor((sentAt[b - 1] - start) / bucketMs), w.tat[k] - sentAt[b - 1]);
+  }
+}
+
+function mergeHist(into, from) {
+  for (const [bin, n] of Object.entries(from)) into[bin] = (into[bin] ?? 0) + n;
+}
+
+function histStats(h, max) {
+  const bins = Object.keys(h).map(Number).sort((a, b) => a - b);
+  const total = bins.reduce((a, b) => a + h[b], 0);
+  if (!total) return null;
+  const at = (p) => {
+    const want = Math.max(1, Math.ceil((total * p) / 100));
+    let seen = 0;
+    for (const b of bins) {
+      seen += h[b];
+      if (seen >= want) return +binValue(b).toFixed(1);
+    }
+    return null;
+  };
+  return { p50: at(50), p95: at(95), max: max === null || max === undefined ? null : +max.toFixed(1), samples: total };
+}
+
+// t-5189: a window on a slow link. The reader takes at most `bytesPerSecond` off the socket, in 100 ms steps, and pauses it in
+// between, so the TCP window fills and the hub's sends to it back up as they would over the link.
+function throttle(socket, bytesPerSecond) {
+  const step = bytesPerSecond / 10;
+  let budget = step;
+  const tick = setInterval(() => {
+    budget = Math.min(step, budget + step);
+    if (budget > 0 && socket.isPaused()) socket.resume();
+  }, 100);
+  tick.unref();
+  socket.on('data', (d) => {
+    budget -= d.length;
+    if (budget <= 0) socket.pause();
+  });
+  socket.once('close', () => clearInterval(tick));
 }
 
 // A raw reader skips bodies: only the position (field 1 of `PositionedEvent`, a varint written first).
@@ -516,7 +590,7 @@ function follow(w, ws) {
       }
       const before = w.seen;
       applySnapshot(w, fr.payload);
-      if (w.seen > before) w.transitions.push([w.seen, at]);
+      if (w.seen > before) seenAt(w, w.seen, at);
     } else if (fr.kind === EVENTS.POSITIONED_EVENT) {
       if (w.mode === 'raw') {
         const p = rawPos(fr.payload);
@@ -527,11 +601,13 @@ function follow(w, ws) {
 }
 
 async function readers(config) {
-  const { hub, mode, indices, cards } = config;
+  const { hub, mode, indices, cards, slow, slowBytesPerSecond } = config;
   const windows = [];
   await Promise.all(indices.map(async (index) => {
     const w = windowState(index, mode);
     const ws = await openWindow(hub, mode);
+    w.slow = slow.includes(index);
+    if (w.slow) throttle(ws.socket, slowBytesPerSecond);
     follow(w, ws);
     ws.on('close', (reason) => {
       if (w.closed === null) {
@@ -556,13 +632,15 @@ async function readers(config) {
   await tell({ type: 'ready', short: short.map((w) => [w.index, w.cards.size]) });
 
   const final = await new Promise((r) => process.once('message', r));
+  const delays = { normal: {}, slow: {}, max: { normal: null, slow: null }, buckets: {} };
+  for (const w of windows) foldDelays(delays, w, final.sentAt, final.start, final.bucketMs);
   // Windows still open: wait until they reach the final position.
   const reach = async (w, end) => {
     while (w.pos < final.pos && !w.ws.closed && now() < end) await sleep(5);
     return w.pos >= final.pos;
   };
   const results = await Promise.all(windows.map(async (w) => {
-    const out = { index: w.index, frames: w.frames, bytes: w.bytes, snapshots: w.snapshots, largestSnapshot: w.largestSnapshot, transitions: w.transitions, closed: w.closed, closedAt: w.closedAt, posAtClose: w.closed ? w.pos : null };
+    const out = { index: w.index, slow: w.slow, frames: w.frames, bytes: w.bytes, snapshots: w.snapshots, largestSnapshot: w.largestSnapshot, closed: w.closed, closedAt: w.closedAt, posAtClose: w.closed ? w.pos : null };
     if (!w.closed) {
       out.reached = await reach(w, now() + 30_000);
       out.endedAt = now();
@@ -593,7 +671,7 @@ async function readers(config) {
     ws.end('done');
     return out;
   }));
-  await tell({ type: 'results', results });
+  await tell({ type: 'results', results, delays });
 }
 
 // --- trace process: where the hub's threads are, sampled from /proc (perf needs privileges this harness does not ask for): running,
@@ -754,8 +832,6 @@ function child(cpus, role) {
 // Where a run is, on stderr (a run that stalls says at which step).
 const say = (line) => console.error(`${new Date().toISOString().slice(11, 23)} ${line}`);
 
-const percentile = (sorted, p) => (sorted.length ? sorted[Math.max(0, Math.ceil((sorted.length * p) / 100) - 1)] : null);
-
 async function runRow(bin, number, row) {
   const hubCpus = process.env.AGORA_FANOUT_HUB_CPUS ?? '2,4';
   const producerCpus = process.env.AGORA_FANOUT_PRODUCER_CPUS ?? '6';
@@ -821,7 +897,7 @@ async function runRow(bin, number, row) {
       const c = child(String(readerCpus[r % readerCpus.length]), 'readers');
       children.push(c.p);
       const indices = Array.from({ length: WINDOWS }, (_, i) => i).filter((i) => i % processes === r);
-      c.p.send({ hub: hubInfo, mode: row.mode, indices, cards: row.cards });
+      c.p.send({ hub: hubInfo, mode: row.mode, indices, cards: row.cards, slow: Array.from({ length: SLOW }, (_, i) => i), slowBytesPerSecond: SLOW_KIBPS * 1024 });
       readerProcs.push(c);
     }
     const ready = await Promise.all(readerProcs.map((c) => c.next('ready')));
@@ -860,6 +936,36 @@ async function runRow(bin, number, row) {
         await sleep(100);
       }
     })();
+    // t-5189: what grows over the load, every TIMELINE_MS: the hub's RSS, windows dropped, the WAL (`agora_hub_wal_frames`, from
+    // t-5140's checkpoint; absent before it) and the store's files.
+    const timeline = [];
+    const gauge = (text, name) => {
+      const v = new RegExp(`^${name} (\\S+)`, 'm').exec(text)?.[1];
+      return v === undefined ? null : Number(v);
+    };
+    const mib = (f) => {
+      try {
+        return +(statSync(join(hubDir, f)).size / 1048576).toFixed(1);
+      } catch {
+        return null;
+      }
+    };
+    const timelineSampler = (async () => {
+      while (sampling) {
+        const text = await metrics().catch(() => '');
+        timeline.push({
+          s: +((now() - t0) / 1000).toFixed(1),
+          rssMiB: +(procStat(hub.pid).rssKb / 1024).toFixed(1),
+          drops: gauge(text, 'agora_hub_subscribers_dropped_total'),
+          walFrames: gauge(text, 'agora_hub_wal_frames'),
+          dbMiB: mib('hub.db'),
+          walMiB: mib('hub.db-wal'),
+          load: load1(),
+        });
+        const next = now() + TIMELINE_MS;
+        while (sampling && now() < next) await sleep(100);
+      }
+    })();
     const tracer = process.env.AGORA_FANOUT_TRACE ? child(process.env.AGORA_FANOUT_MAIN_CPUS ?? '14', 'trace') : null;
     if (tracer) {
       children.push(tracer.p);
@@ -873,6 +979,7 @@ async function runRow(bin, number, row) {
     const cpuEnd = cpuTimes();
     sampling = false;
     await sampler;
+    await timelineSampler;
     const hub1 = procStat(hub.pid);
     const threads1 = threadTicks(hub.pid);
     const io1 = procIo(hub.pid);
@@ -892,23 +999,27 @@ async function runRow(bin, number, row) {
     const per = (k) => (timings1[`${k}_sum`] - timings0[`${k}_sum`]) / Math.max(1, timings1[`${k}_count`] - timings0[`${k}_count`]);
 
     const reference = await freshBoard(hubInfo, 'modern');
-    for (const c of readerProcs) c.p.send({ type: 'final', pos: reference.pos, digest: reference.digest });
+    for (const c of readerProcs) c.p.send({ type: 'final', pos: reference.pos, digest: reference.digest, sentAt: done.sentAt, start: done.start, bucketMs: TIMELINE_MS });
     say('final board read');
-    const results = (await Promise.all(readerProcs.map((c) => c.next('results')))).flatMap((r) => r.results);
+    const answers = await Promise.all(readerProcs.map((c) => c.next('results')));
+    const results = answers.flatMap((r) => r.results);
+    const delays = { normal: {}, slow: {}, max: { normal: null, slow: null }, buckets: {} };
+    for (const { delays: d } of answers) {
+      for (const kind of ['normal', 'slow']) {
+        mergeHist(delays[kind], d[kind]);
+        if (d.max[kind] !== null) delays.max[kind] = Math.max(delays.max[kind] ?? -Infinity, d.max[kind]);
+      }
+      for (const [bucket, b] of Object.entries(d.buckets)) {
+        const into = (delays.buckets[bucket] ??= { normal: {}, slow: {} });
+        mergeHist(into.normal, b.normal);
+        mergeHist(into.slow, b.slow);
+      }
+    }
     say('windows checked');
     const metricDrops = await drops();
     prod.p.send({ type: 'end' });
 
     const dropped = results.filter((r) => r.closed);
-    const delays = [];
-    for (const r of results) {
-      let k = 0;
-      for (let b = 1; b <= batches; b++) {
-        while (k < r.transitions.length && r.transitions[k][0] < b) k++;
-        if (k < r.transitions.length) delays.push(r.transitions[k][1] - done.sentAt[b - 1]);
-      }
-    }
-    delays.sort((a, b) => a - b);
     const harnessCpus = new Set([...cpuList(hubCpus), ...cpuList(producerCpus), ...readerCpus, ...cpuList(process.env.AGORA_FANOUT_MAIN_CPUS ?? '14')]);
     const otherBusy = (u) => {
       const others = Object.entries(u).filter(([k]) => !harnessCpus.has(Number(k)));
@@ -933,8 +1044,12 @@ async function runRow(bin, number, row) {
       recovery: Object.entries(results.reduce((a, r) => ({ ...a, [r.recovery ?? 'open']: (a[r.recovery ?? 'open'] ?? 0) + 1 }), {})),
       agree: results.filter((r) => r.digest === reference.digest).length,
       finalCards: reference.cards,
-      delayMs: delays.length ? { p50: +percentile(delays, 50).toFixed(1), p95: +percentile(delays, 95).toFixed(1), max: +delays[delays.length - 1].toFixed(1), samples: delays.length } : null,
+      // The windows that read at full speed; with AGORA_FANOUT_SLOW, the slow ones apart (t-5189).
+      delayMs: histStats(delays.normal, delays.max.normal),
+      ...(SLOW ? { slow: { windows: SLOW, kibps: SLOW_KIBPS, dropped: dropped.filter((r) => r.slow).length, droppedOthers: dropped.filter((r) => !r.slow).length, delayMs: histStats(delays.slow, delays.max.slow) } } : {}),
       eventFrames: results.reduce((a, r) => a + r.frames, 0),
+      // t-5189: the whole-board snapshots the load brought (a legacy window gets one at most once a second).
+      snapshots: { perWindowMean: +(results.reduce((a, r) => a + r.snapshots, 0) / Math.max(1, results.length)).toFixed(1), largestKiB: +(Math.max(0, ...results.map((r) => r.largestSnapshot)) / 1024).toFixed(1) },
       // Where the time went: the hub's threads (share of one core over the load), its write calls, and the sockets' queues.
       hubThreads: Object.entries(threads1)
         .map(([tid, t]) => [t.name, +((t.ticks - (threads0[tid]?.ticks ?? 0)) / 100 / loadSeconds).toFixed(2)])
@@ -948,6 +1063,12 @@ async function runRow(bin, number, row) {
       readerCoreShareMax: +Math.max(0, ...readers1.map((t, i) => (t - readers0[i]) / 100 / loadSeconds)).toFixed(2),
       load: { before: loadBefore, duringMax: Math.max(0, ...loads), duringMean: +(loads.reduce((a, b) => a + b, 0) / loads.length).toFixed(2) },
       otherCpusBusy: { before: +otherBusy(before).toFixed(3), during: +otherBusy(during).toFixed(3) },
+      ...(SECONDS || process.env.AGORA_FANOUT_TIMELINE_S ? {
+        timeline,
+        catchUp: Object.entries(delays.buckets)
+          .map(([bucket, b]) => ({ s: (Number(bucket) * TIMELINE_MS) / 1000, ...histStats(b.normal, null), ...(SLOW ? { slow: histStats(b.slow, null) } : {}) }))
+          .sort((a, b) => a.s - b.s),
+      } : {}),
     };
   } finally {
     stop();

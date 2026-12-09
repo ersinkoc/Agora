@@ -333,6 +333,67 @@ The harness was fixed in the same change. A child's last message could be lost w
 run then hung. Now each child waits until its message has left, a child that ends fails the run instead of hanging it, and the run
 logs its steps on stderr.
 
+### What t-4538 left: the legacy windows' memory and slow windows (t-5189, 2026-12-09)
+
+**Harness.** `scripts/perf-hub-fanout.mjs` now also does three things:
+- **Soak.** `AGORA_FANOUT_SECONDS` offers the rate for that long.
+- **Timeline.** Every `AGORA_FANOUT_TIMELINE_S` it samples the hub's RSS, windows dropped, `agora_hub_wal_frames`, and the sizes of
+  `hub.db` and its WAL. The readers keep catch-up delays as histograms per time bucket, so a soak's millions of delays stay cheap.
+- **Slow windows.** `AGORA_FANOUT_SLOW` windows read through a token bucket in the reader, at most `AGORA_FANOUT_SLOW_KIBPS`. The
+  socket is paused in between, so the TCP window fills and the hub's sends back up, as over a slow link. This is not `tc netem`, which
+  needs root. Slow windows are reported apart.
+
+**Build and conditions.** Release `agora` of `f8c4d2e5c`; agora-hub, -protocol and -core are unchanged through `12241499e`. Measured on
+gmktec. The machine was not quiet: non-Agora jobs (a Go `-race` test run, a Kubernetes cluster, Docker) kept the load at 3.7–10.
+**The catch-up delays below are not usable** for that reason: the 60 s control row itself fell to 3,604 events/s. Memory and drops are
+less sensitive to load. The delays and the soak wait for a quiet run.
+
+**The legacy windows' memory.** Hub RSS by window count; the 0-window row is the hub alone. In each cell, the peak and the last
+sample after the load are within 5 MiB of each other: glibc keeps what it freed.
+
+| Row (cards, windows' kind) | 0 | 10 | 25 | 50 | 50, two more runs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2,000, legacy, 50 ms | 41.0 | 66.0 | 65.4 | 90.5 | 87.1, 79.9 MiB |
+| 2,000, modern, 50 ms | 41.0 | 48.6 | 52.6 | 59.3 | 59.4, 59.4 MiB |
+| 4,095, legacy, 10 ms | 44.1 | 88.8 | 112.0 | 133.0 | 141.9, 138.0 MiB |
+| 4,095, modern, 10 ms | 44.2 | 59.2 | 66.6 | 79.6 | 79.5, 79.2 MiB |
+
+The legacy rows' extra over modern at 50 windows:
+- **Size.** 20–31 MiB at 2,000 cards and 53–62 MiB at 4,095. That is about 1.2 MiB per legacy window at 4,095 cards, against
+  0.7 MiB for a modern one.
+- **It scales with the board.** The extra roughly doubles with the cards.
+
+**Where the extra goes**, read from `server/client.rs` and sized where it can be:
+- **Each legacy window's own `LegacyTasks.review`** (client.rs:859): the id of every local-board card the window was shown, in
+  `BTreeMap`/`BTreeSet`. Measured with a counting allocator over the same std types and the rows' ids: **53.5 bytes per card** requested,
+  before malloc's rounding. That is 0.21 MiB per window at 4,095 cards, and 10.5 MiB for 50 windows: about a fifth of the extra.
+- **The once-a-second refresh, copied per window.** The refresh is built once and shared (`Hub::keep_legacy_refresh`), but each window
+  sends `refresh.snapshot.clone()`. The snapshot was 114 KiB at 2,000 cards and 237–256 KiB at 4,095, and a legacy window got 15–18 of
+  them during the load. That is 5.6 and 12 MiB of copies per round of 50 windows; they are freed, but the peak stays in the process.
+- **The rest is not attributed**: about 30–40 MiB at 4,095 cards. It is probably send queues of windows behind on those snapshots,
+  and the allocator's fragmentation. The two measured parts are bounded per window and per card. Nothing grew after the load.
+
+Still far under the 300 MB budget.
+
+**Slow windows.** Row 4 (4,095 cards, modern, 10 ms batches) for 60 s at 5,200 events/s.
+
+| Slow windows | Applied events/s | Dropped: slow / others | First drop | Slow windows' recovery | Hub peak RSS |
+| --- | ---: | ---: | ---: | --- | ---: |
+| none (control) | 3,604 | — / 0 | — | — | 78.8 MiB |
+| 5 at 256 KiB/s | 5,036 | 5 / 0 | 29.8 s | 5 by cursor and snapshot; all 50 end on the final board | 83.1 MiB |
+| 10 at 256 KiB/s | 4,463 | 10 / 0 | 27.8 s | 10 by cursor and snapshot; all 50 end on the final board | 84.9 MiB |
+| 5 at 1 MiB/s | 3,853 | 0 / 0 | — | kept up | 79.9 MiB |
+
+- **Only the slow windows are dropped.** No full-speed window was dropped, and every window ended on the final board.
+- **The hub's memory stays bounded per slow window:** +0.6–0.9 MiB each, flat after the drops.
+- **A window at 1 MiB/s keeps up.** A full-speed window took about 2.3 MB/s in these rows.
+- **Not judged:** whether the other windows stay on the 100 ms budget, under this load.
+
+**Soak: not run yet.** The first build of t-5140 step C (the WAL checkpoint off the hub's lock) was measured with this timeline at
+5,200 events/s. Its WAL grew about 85 MiB/s and never restarted: 764 MiB after 9 s, against a flat 4 MiB before the change. A
+30-minute soak would have written about 150 GB. The soak runs on a fixed step C; a flat WAL under sustained load is one of its pass
+marks.
+
 ### Measured on macOS and Windows (2026-11-25, `0b7295d1`)
 
 Release `agora-bench` (`footprint`, `history`, `run --secs 2`) run on two real machines: Apple M4 (10 cores, 24 GB, macOS 27.2.1,
