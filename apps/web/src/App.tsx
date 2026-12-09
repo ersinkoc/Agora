@@ -64,7 +64,7 @@ import { DeviceRequest } from './components/DeviceRequest';
 import { SignInRequest } from './components/SignInRequest';
 import { hubNow } from './net/hubClock';
 import { HubRecordCard } from './components/HubRecordCard';
-import { hubRecordFailureKey, sameRecord, signHubRecord, type HubRecord } from './net/hubRecord';
+import { hubRecordFailureKey, recordToOffer, signHubRecord, type HubRecord } from './net/hubRecord';
 import { useRegisterTakeOver } from './net/standbyGrant';
 import { QUOTA_SHARE_CAPABILITY, useRegisterProjectQuota } from './net/projectQuota';
 import { QUOTA_VIEW_CAPABILITY, useRegisterQuotaView } from './net/quotaView';
@@ -664,7 +664,7 @@ export function App() {
     return () => { stop = true; clearInterval(timer); };
   }, [api, recordOwner, recordInForceKey]);
   const recordDraftKey = recordDraft ? [recordDraft.groupId, String(recordDraft.epoch ?? 0), recordDraft.hubName, ...(recordDraft.addresses ?? []), recordDraft.caFingerprint].join('\u0000') : '';
-  const recordToConfirm = recordDraft && !sameRecord(recordDraft, recordInForce) && !recordLater.has(recordDraftKey) ? recordDraft : undefined;
+  const recordToConfirm = recordToOffer(recordDraft, recordInForce, recordLater.has(recordDraftKey));
   const confirmRecord = async (): Promise<string | undefined> => {
     if (!api || !device || !recordDraft) return 'hub-record-failed';
     try {

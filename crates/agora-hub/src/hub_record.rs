@@ -130,11 +130,12 @@ pub fn check_publish(
     if r.group_id != group_id {
         return Err(Error::new(ErrorCode::HubRecordOtherGroup));
     }
-    // This hub's own: its CA, and only addresses it serves on (names in its certificate).
+    // This hub's own: its CA, and only addresses it serves on (names in its certificate), at least one: a record that names nowhere to
+    // find the hub (the draft of a hub on loopback only, t-5296) is never published.
     if ca_fingerprint(&facts.ca_pem).as_deref() != Some(r.ca_fingerprint.as_str()) {
         return Err(invalid("ca_fingerprint"));
     }
-    if r.addresses.iter().any(|a| !facts.addresses.contains(a)) {
+    if r.addresses.is_empty() || r.addresses.iter().any(|a| !facts.addresses.contains(a)) {
         return Err(invalid("addresses"));
     }
     signed_by(r, signer_key)?;
@@ -682,6 +683,30 @@ mod tests {
         assert_eq!(
             code(check_publish(&ctl, &group, &f, None, Some(&pk))),
             ErrorCode::HubRecordInvalid
+        );
+    }
+
+    /// t-5296: a hub that listens on loopback only drafts a record with no address (a record never carries a loopback one). Signed
+    /// all the same (a window from before the change, or any owner client), it names nowhere to find the hub, so it is refused
+    /// before the signature is looked at, as a record with an address this hub does not serve on is.
+    #[test]
+    fn a_record_with_no_address_is_never_published() {
+        let mut loopback = facts();
+        loopback.addresses.clear();
+        let group = new_group_id().unwrap();
+        let k = key();
+        let pk = k.public_key().as_ref().to_vec();
+        let empty = sign(&k, draft(&group, &loopback, None, 5).unwrap(), "browser-1");
+        assert!(empty.addresses.is_empty());
+        let refused = check_publish(&empty, &group, &loopback, None, Some(&pk)).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::HubRecordInvalid);
+        assert_eq!(refused.to_string(), invalid("addresses").to_string());
+        // The same hub on the network: its record is published.
+        let f = facts();
+        let lan = sign(&k, draft(&group, &f, None, 6).unwrap(), "browser-1");
+        assert_eq!(
+            check_publish(&lan, &group, &f, None, Some(&pk)),
+            Ok(Publish::New)
         );
     }
 

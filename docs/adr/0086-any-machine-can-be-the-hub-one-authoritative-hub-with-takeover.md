@@ -300,7 +300,9 @@ with agent-113 under the maintainer's approval of 2026-12-02, within this ADR's 
   owner's full window only, offers on publish and on connect, fencing that records a machine's claim of a newer epoch); the owner mark on
   machines (36b1fb35a); the machine's side (checks an offered record, keeps it in `<data>/hub-record`, states its epoch in its `Hello`,
   dials the record's addresses after its link's, `agora status`); the window's card that drafts and signs the record (25f5cc661);
-  `agora hub record` (416e6339a). Step 2 is done.
+  `agora hub record` (416e6339a). Step 2 is done. A hub that listens on loopback only drafts a record with no address (a record never
+  carries a loopback address, and its host name is not reachable there), and the window offers no card until it listens on the
+  network; a record already in force stays as it is (t-5296).
 
 Step 3 (manual takeover), built (a6d071aef..879125d95, 2026-12-03; ea90af470 closes the old CA after its window): the design agreed with agent-113 on 2026-12-02 is `docs/design/hub-takeover.md`. It keeps this
 ADR's choices (option E, fencing by epoch, manual only), and adds:

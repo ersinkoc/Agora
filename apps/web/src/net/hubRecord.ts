@@ -53,6 +53,15 @@ export function sameRecord(draft: HubRecord, current: HubRecord | null | undefin
     && a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
+/**
+ * The draft the window asks the owner to confirm, if any: one that names an address (t-5296: an Agora that listens on this computer
+ * only drafts none, as a record never carries a loopback address, so there is nothing to confirm), says something the record in
+ * force does not, and was not put off. On loopback with a record in force, nothing is offered and that record stays as it is.
+ */
+export function recordToOffer(draft: HubRecord | undefined, current: HubRecord | null | undefined, putOff: boolean): HubRecord | undefined {
+  return draft && (draft.addresses ?? []).length > 0 && !sameRecord(draft, current) && !putOff ? draft : undefined;
+}
+
 /** Whether the hub's CA fingerprint is what the machines compare: SHA-256, 64 lowercase hex digits. Any other is never signed. */
 export function validCaFingerprint(hex: string | null | undefined): hex is string {
   return /^[0-9a-f]{64}$/.test(hex ?? '');

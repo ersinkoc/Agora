@@ -558,15 +558,15 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                 .provision_names(Arc::clone(&leaf) as Arc<dyn agora_hub::leaf::Provision>);
             let _discovery = start_discovery(&state, &leaf, addr.port());
             // ADR-0086 step 2: what the hub's record names: this machine's name, the names in its certificate a machine can dial
-            // (not `localhost`, not a loopback or link-local address) with the port it listens on, and its CA. Read again at each
-            // draft, so a certificate made again at `pair open` is followed. The group id is made now if this hub has none.
+            // (not `localhost`, not a loopback or link-local address) with the port it listens on, and its CA; a hub listening on
+            // loopback only names none (t-5296). Read again at each draft, so a certificate made again at `pair
+            // open` is followed. The group id is made now if this hub has none.
             if let Some(ca_pem) = state.ca.as_ref().map(|c| c.cert_pem().to_string()) {
                 let record_leaf = Arc::clone(&leaf);
-                let port = addr.port();
                 state.hub.set_record_facts(Box::new(move || {
                     Some(agora_hub::hub_record::Facts {
                         name: agora_platform::hostname().unwrap_or_else(|| "agora".to_string()),
-                        addresses: record_addresses(&record_leaf.names(), port),
+                        addresses: hub_record_addresses(&record_leaf.names(), addr),
                         ca_pem: ca_pem.clone(),
                     })
                 }));
@@ -657,6 +657,16 @@ async fn stop_request() {
 /// ADR-0086 step 2: the `host:port` a hub record names, from its certificate's names in their order: a name or an address a machine on
 /// another host can dial, so not `localhost`, a loopback, unspecified or link-local address (a link-local IPv6 one needs a zone a
 /// certificate cannot hold); an IPv6 address in brackets. At most 8.
+/// ADR-0086 step 2 (t-5296): the addresses the record of a hub listening on `listen` names. On a loopback address no other machine
+/// reaches it and a record never carries a loopback address, so it names none (and the window offers no record to confirm); on any
+/// other address, [`record_addresses`] (the names in its certificate another machine can dial).
+pub(crate) fn hub_record_addresses(names: &[String], listen: std::net::SocketAddr) -> Vec<String> {
+    if listen.ip().is_loopback() {
+        return Vec::new();
+    }
+    record_addresses(names, listen.port())
+}
+
 pub(crate) fn record_addresses(names: &[String], port: u16) -> Vec<String> {
     use std::net::IpAddr;
     names
@@ -5448,5 +5458,37 @@ mod record_address_tests {
         );
         let many: Vec<String> = (0..12).map(|i| format!("h{i}.lan")).collect();
         assert_eq!(super::record_addresses(&many, 1).len(), 8);
+    }
+
+    /// t-5296: a hub that listens on loopback only is reached by this computer only, so its record names no address (the window
+    /// offered `<name>.local:7443`, which nothing could reach). Once it listens on the network, it names what its certificate holds.
+    #[test]
+    #[allow(clippy::unwrap_used)] // Test: the addresses are literals.
+    fn a_hub_on_loopback_names_no_address_and_one_on_the_network_its_dialable_names() {
+        let names: Vec<String> = [
+            "blackview.local",
+            "localhost",
+            "127.0.0.1",
+            "::1",
+            "192.168.1.20",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let at = |a: &str| a.parse::<std::net::SocketAddr>().unwrap();
+        for listen in ["127.0.0.1:7443", "[::1]:7443", "127.0.0.2:7443"] {
+            assert!(
+                super::hub_record_addresses(&names, at(listen)).is_empty(),
+                "{listen}"
+            );
+        }
+        // The same hub moved to the network: its dialable names.
+        for listen in ["192.168.1.20:7443", "0.0.0.0:7443"] {
+            assert_eq!(
+                super::hub_record_addresses(&names, at(listen)),
+                ["blackview.local:7443", "192.168.1.20:7443"],
+                "{listen}"
+            );
+        }
     }
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import vectors from '../../../../schema/fixtures/signing/hub-record-v1.json';
 import { thisDevice, toHex, type KeyStore } from './approval';
 import { applyEvent, emptyView, fromSnapshot } from './view';
-import { caFingerprintText, hubRecordFailureKey, hubRecordHash, hubRecordMessage, sameRecord, signHubRecord, type HubRecord } from './hubRecord';
+import { caFingerprintText, hubRecordFailureKey, hubRecordHash, hubRecordMessage, recordToOffer, sameRecord, signHubRecord, type HubRecord } from './hubRecord';
 
 function memoryStore(): KeyStore {
   let saved: Awaited<ReturnType<KeyStore['load']>>;
@@ -49,6 +49,21 @@ describe('the hub record (ADR-0086 step 2)', () => {
     expect(sameRecord({ ...next, hubName: 'mac' }, now)).toBe(false);
     expect(sameRecord({ ...next, caFingerprint: 'ab' }, now)).toBe(false);
     expect(sameRecord({ ...next, epoch: 2 }, now)).toBe(false);
+  });
+
+  // t-5296: an Agora that listens on this computer only drafts a record with no address (a record never carries a loopback one):
+  // there is nothing to confirm, so no card. Once it listens on the network, the draft names its addresses and the card comes.
+  it('offers a draft only when it names an address, and only one not confirmed or put off', () => {
+    const now = record(vectors.cases[0]!);
+    const loopback = { ...now, addresses: [] };
+    expect(recordToOffer(loopback, undefined, false)).toBeUndefined();
+    expect(recordToOffer({ ...now, addresses: undefined }, undefined, false)).toBeUndefined();
+    const lan = { ...now, addresses: ['blackview.local:7443', '192.168.1.20:7443'] };
+    expect(recordToOffer(lan, undefined, false)).toBe(lan);
+    expect(recordToOffer(lan, lan, false)).toBeUndefined();
+    expect(recordToOffer(lan, undefined, true)).toBeUndefined();
+    // Back on loopback with a record in force: nothing is offered, and the record in force stays as it was.
+    expect(recordToOffer(loopback, lan, false)).toBeUndefined();
   });
 
   it('shows the CA fingerprint as `agora hub fingerprint` prints it, and names each refusal', () => {
