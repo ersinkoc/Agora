@@ -78,7 +78,7 @@ function ChatSecond(p: PlaceProps) {
         // t-4476: the room's own unread (its channel and person posts), never its agents' direct messages, which are a conversation's.
         const count = unreadIn.rooms.get(r.key) ?? 0;
         return <ListRow key={r.key} current={c?.room?.key === r.key} onClick={() => pick(r.key)} leading={<Icon name="chat" className="size-4 text-muted" />}
-          label={<span className="shell-two" data-chat-room><b>{roomLabel(r)}</b>{count > 0 ? <span>{t('agent-unread', { count })}</span> : r.lastMs ? <span><When atMs={r.lastMs} now={state.now} className="" /></span> : null}</span>} />;
+          label={<span className="shell-two" data-chat-room><b>{roomLabel(r)}</b>{count > 0 ? <span>{t('agent-unread', { count })}</span> : r.lastMs ? <span><When atMs={r.lastMs} now={state.now} className="" /></span> : <span>{t('team-chat-room-empty')}</span>}</span>} />;
       })}
       {talks.map((x) => {
         const count = unreadIn.talks.get(x.key) ?? 0;

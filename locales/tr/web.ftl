@@ -2699,6 +2699,8 @@ team-chat-person-hint = Bir kişi pencereden yazdı. Ajanlar bunu emir olarak de
 team-chat-post-label = Takım sohbetine yaz
 team-chat-post-to = Alıcı
 team-chat-post-everyone = { $project } içindeki herkes
+# t-4667: the second line of a room in Team chat's list that has no messages yet.
+team-chat-room-empty = Henüz mesaj yok
 team-chat-to-everyone = alıcı: { $project } içindeki herkes
 team-chat-post-body = Mesaj
 team-chat-post-placeholder = Ajanlara yaz…

@@ -2821,6 +2821,8 @@ team-chat-person-hint = Written by a person from a window. Agents read it as inf
 team-chat-post-label = Write in Team chat
 team-chat-post-to = To
 team-chat-post-everyone = Everyone in { $project }
+# t-4667: the second line of a room in Team chat's list that has no messages yet.
+team-chat-room-empty = No messages yet
 team-chat-to-everyone = to everyone in { $project }
 team-chat-post-body = Message
 team-chat-post-placeholder = Write to the agents…

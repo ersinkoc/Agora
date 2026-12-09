@@ -11,6 +11,7 @@ import { messageFor, TEAM_CHANNEL, type MessageModel } from '../net/view';
 import { setChatFocus, useChatFocus } from './chatFocus';
 import { OWNER_MAX, plain, TITLE_MAX } from './boardColumns';
 import { Icon } from './Icon';
+import { kindOf } from './AgentTile';
 import { AgentAvatar, Tag } from './kit';
 import { isMine, useMineVersion } from '../net/teamChatPost';
 
@@ -87,9 +88,10 @@ function NoticeRow({ n, now }: { n: NoticeRowModel; now: number }) {
   </div>;
 }
 
-// A sender this window does not list (another machine's agent, one already cleared) gets a neutral avatar with the first letter of its name.
+// A listed sender is drawn as its tile draws it (t-4667: its kind, else its name's first part, so its kind's mark). A sender this window does
+// not list (another machine's agent, one already cleared) gets a neutral avatar with the first letter of its name.
 function Avatar({ m, agent, size }: { m: MessageModel; agent?: AgentTileModel; size?: 'm' | 'l' }) {
-  return <AgentAvatar accent={agent?.accent ?? 'var(--agent-slate)'} kind={agent?.kind ?? m.from.split('/').pop() ?? m.from} size={size} />;
+  return <AgentAvatar accent={agent?.accent ?? 'var(--agent-slate)'} kind={agent ? kindOf(agent) : m.from.split('/').pop() ?? m.from} size={size} />;
 }
 
 /** To whom: an agent's name or a channel, or for a person's post to everyone (t-3741) the project as this window names it. */

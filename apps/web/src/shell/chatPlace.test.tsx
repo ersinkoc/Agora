@@ -2,6 +2,7 @@
 // t-4360 (R4-4, the round 3 close audit's gap 4): Team chat's second area lists All messages, then the rooms (a project's Everyone, with
 // how many messages its agents have not read), then the conversations between two agents (with when the last came). A row chooses what
 // the main area shows, and the crumb names it. The place sees every message the window holds, not only the sidebar's 5 newest.
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -62,6 +63,19 @@ describe('Team chat’s second area', () => {
     const lastRoom = text.map((s) => s.includes('Everyone in')).lastIndexOf(true);
     expect(text.findIndex((s) => s.includes(' and '))).toBeGreaterThan(lastRoom);
     expect(rows()[0]?.getAttribute('aria-current')).toBeTruthy();
+  });
+
+  it('says a room has no messages yet on its second line, as the others say when (t-4667)', () => {
+    draw(undefined);
+    const empty = rows().find((r) => r.textContent?.includes('Everyone in ui-polish'));
+    expect(empty?.querySelector('[data-chat-room] span')?.textContent).toBe('No messages yet');
+  });
+
+  it('lets a room’s or a conversation’s name take a second line before it is cut (t-4667)', () => {
+    const css = readFileSync('src/shell/shell.css', 'utf8').replace(/\s+/g, ' ');
+    const rule = /\[data-chat-room\] b, \[data-chat-talk\] b \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toContain('white-space: normal');
+    expect(rule).toContain('-webkit-line-clamp: 2');
   });
 
   it('chooses a room for the main area, which shows only its project’s messages, and the crumb names it', () => {

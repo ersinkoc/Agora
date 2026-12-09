@@ -72,6 +72,15 @@ describe('team chat rows', () => {
     } finally { restore(); }
   });
 
+  it('a listed agent whose model names no kind still shows its kind’s mark, as its tile does (t-4667)', () => {
+    const amber: AgentTileModel = { ...teal, id: 'n1/a1', name: 'claude · amber', kind: '', accent: 'var(--agent-amber)' };
+    act(() => root.render(<TeamChat messages={[msg({ from: 'claude · amber', fromId: 'n1/a1' })]} fleet={[amber]} now={NOW} />));
+    const avatar = rows()[0]?.querySelector('.kit-avatar');
+    expect(avatar?.getAttribute('style')).toContain('var(--agent-amber)');
+    expect(avatar?.querySelector('.kit-avatar__icon')).not.toBeNull();
+    expect(avatar?.textContent).toBe('');
+  });
+
   it('a sender this window does not list gets a neutral avatar with the first letter of its name', () => {
     act(() => root.render(<TeamChat messages={[msg({ from: 'desktop/gemini · rose', fromId: 'desktop/x' })]} fleet={[teal]} now={NOW} />));
     const avatar = rows()[0]?.querySelector('.kit-avatar');
