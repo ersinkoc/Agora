@@ -248,7 +248,10 @@ fn after_the_held_pass_the_hubs_next_commit_starts_the_log_over() {
     store.append("n", 601, 601, &[7u8; 100]).unwrap();
     let after = log_frames_now(&db);
     assert!(after < 16, "the log did not start over: {after} frames");
+    // Every connection closed before the folder goes (Windows refuses to remove an open file).
+    drop(own);
     drop(checkpoint);
+    drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -290,5 +293,6 @@ fn an_idle_hubs_log_past_the_bound_is_not_held_again_and_again() {
         "an idle log copied whole was held again"
     );
     drop(checkpoint);
+    drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }
