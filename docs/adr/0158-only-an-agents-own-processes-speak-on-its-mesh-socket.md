@@ -103,7 +103,17 @@ as any agent of the same user.
   its first prompt (not at `session/new`: until then no connection exists to judge), so the bridge is two levels below the
   adapter process (`agora acp-bridge` → `wstack` → `agora mesh stdio`). macOS (agent-40, Homebrew opencode): `opencode acp` starts
   its MCP servers as direct children at `session/new`, depth 2 under the bridge; such a connection comes while the node's start or
-  restart holds the supervisor, so it waits and is judged against the adapter's new pid. antigravity-acp is not measured: `agy acp`
+  restart holds the supervisor, so it waits and is judged against the adapter's new pid. macOS (agent-67, 2026-12-09, t-5277;
+  WrongStack 1.8.5 (apiVersion 0.1.10, bun 1.4.5), agora at 4a5e7d411, macOS 27.2; a scratch node with no hub, a scratch `HOME`, a
+  stand-in model on 127.0.0.1): wrongstack-acp's chain is the Linux one, `agora node run` → `agora acp-bridge -- wstack acp serve` →
+  `wstack acp serve` → `agora mesh stdio --socket <data>/m/agent-N.sock`, the bridge two levels below the adapter process and
+  started at the first prompt (none before it). Its tool list carried the mesh tools, and one `workspace_status` call came back as
+  the agent's own view (`"id":"agent-2"`, `"you":true`; with `serve --yolo` in a folder manifest, as the window, which answers the
+  permission question, was not there). `agora agent stop` ended the bridge, `wstack` and `agora mesh stdio`; nothing of the chain
+  was left. wstack's own per-project helpers (`wstack __wstack_daemon kanban|sage|mailbox`) outlive it by design: they leave the
+  group themselves (each leads its own process group, their parent becomes launchd), are shared by later wstack runs in the project,
+  start the same way from a plain `wstack` run without Agora, and hold nothing of Agora's (no mesh socket, no node pipe: their
+  standard streams are `/dev/null`). antigravity-acp is not measured: `agy acp`
   answers `session/new` with "Authentication required" without a login, and no machine has a test sign-in. Until it is measured
   (a follow-up), a refusal would stop its bridge if agy started its MCP server outside its own tree; the ACP client-provided servers
   are spawned by the agent, so none is expected (agent-191 decided to ship with this one open risk).

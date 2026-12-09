@@ -66,10 +66,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `LocalReviewBoardSnapshot` carry no Review flag), so it cannot fold them into one. Needs a field (schema, the maintainer's OK) or a
   hub-side rule.
 - **Measure antigravity-acp's MCP chain once a signed-in agy is available** (ADR-0158 step 2, t-2797). Adapter and ACP agents are
-  rooted at their adapter process, so an agent's MCP server must start below it. wrongstack-acp (Linux) and opencode-acp (macOS) were
-  measured; `agy acp` answers `session/new` with "Authentication required" without a login, so its chain is not. Check it from
-  `agora mesh stdio` up to `agora acp-bridge` on Linux, macOS and Windows, and wrongstack-acp and opencode-acp on the systems not yet
-  measured.
+  rooted at their adapter process, so an agent's MCP server must start below it. wrongstack-acp (Linux, macOS: t-5277) and
+  opencode-acp (macOS) were measured; `agy acp` answers `session/new` with "Authentication required" without a login, so its chain is
+  not. Left: antigravity-acp from `agora mesh stdio` up to `agora acp-bridge` on Linux, macOS and Windows, and on Windows any ACP
+  kind (none measured there), opencode-acp on Linux.
 
 - **`agora hub takeover --accept-unknown-lag` goes once every supported hub sends its head** (ADR-0086 Amendment D item 5, t-2320,
   2026-12-05): F2403 is fixed for a standby following a hub of this build (the head comes on the stream, the lag is known); a copy
