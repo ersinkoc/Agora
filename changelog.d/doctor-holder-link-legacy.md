@@ -1,1 +1,0 @@
-- `agora doctor` warns about a running Unix agent keeper using link version 1 or 2 and explains how to stop it before updating (t-4583).

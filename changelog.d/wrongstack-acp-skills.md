@@ -1,1 +1,0 @@
-- WrongStack's structured kind (wrongstack-acp) gets the skills shared with agents too, as its terminal kind does (t-4539).

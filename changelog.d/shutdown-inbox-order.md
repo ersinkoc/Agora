@@ -1,1 +1,0 @@
-- The node keeps unread inbox records for its shutdown checkpoint when it sees an agent exit after a stop request. These exits no longer show an automatic restart. (t-4639)

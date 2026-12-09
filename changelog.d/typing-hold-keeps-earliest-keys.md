@@ -1,1 +1,0 @@
-- The typing confirmation keeps the earliest keys when a later paste fills its buffer before an earlier refusal arrives (ADR-0041).

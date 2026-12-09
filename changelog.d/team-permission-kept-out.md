@@ -1,1 +1,0 @@
-- The Team tab names the machines that keep the leader's permission out because they do not trust the device that gave it (t-2128).

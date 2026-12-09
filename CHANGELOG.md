@@ -6,6 +6,83 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.63
+
+- Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.62 keeps working with it.
+- The hub's database stays at store version 27, as in 0.3.62, so a hub can go back to 0.3.62 without a restore.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or now with
+  `install.sh --desktop` / `install.ps1 -Desktop`.
+- The install scripts can install the desktop app too: `install.sh --desktop` (the AppImage on Linux, `Agora.app` on a Mac with Apple
+  silicon) and `install.ps1 -Desktop` (the setup, for you only), checked like the program by its checksum, its release signature and
+  its version before anything changes; an app that is running is left alone (ADR-0048 Amendment G).
+- Each release now also publishes a signed list of its desktop installers, `agora-desktop-manifest.json`, and `install.sh --desktop`
+  and `install.ps1 -Desktop` check the installer against it before anything changes, so an older installer can no longer be passed
+  off as this release's, on Linux too (ADR-0019 Amendment B).
+- The node keeps unread inbox records for its shutdown checkpoint when it sees an agent exit after a stop request. These exits no longer show an automatic restart. (t-4639)
+- The typing confirmation keeps the earliest keys when a later paste fills its buffer before an earlier refusal arrives (ADR-0041).
+- The desktop app writes `connect.log` beside its saved hub: one line for each start and each hub connect, with its cause (Connect
+  pressed or the saved hub opened at start) and the process id, so a hub saved with nobody pressing Connect can be traced (t-4542).
+- On Linux, `agora doctor` asks you to restart the node when an update replaced its program after it started and an AppArmor profile gives
+  confined agents their namespaces: until the restart, its confined agents may fail to start (t-4575).
+- `agora doctor` warns about a running Unix agent keeper using link version 1 or 2 and explains how to stop it before updating (t-4583).
+- On Windows, a Git lookup that reaches its deadline also stops the helper processes Git started immediately on launch (t-4569).
+  If Windows cannot assign Git a job, the lookup returns an error before Git runs.
+- In a narrow pane, the Terminal, Files and Changes buttons at the top stay inside their frame: the agent's name gives way instead, and
+  a pane on its own keeps its avatar, state mark, these buttons, ⋯ and Close whole down to about 208 px. In the desktop app on macOS
+  and Linux the buttons used to run past the card's edge (t-4585).
+- On Linux, a confined agent that cannot start because Agora was updated while it was running now says to restart Agora, instead of
+  a general failure (t-4575).
+- When a task board kept on two machines is merged, a review's link to the card it reviewed, and that history, are kept even when the
+  card itself is already gone (ADR-0155, t-4544).
+- In the Team tab, a role preset's agent that is still waiting to start drops out after ten minutes, even while the tab stays open
+  (ADR-0155, t-4544).
+- The typing OK bar over a terminal can be reached from the keyboard: Ctrl+Shift+X (⇧⌘X on a Mac) moves the keyboard from the
+  terminal to the bar, Tab goes round its choices, Not now and Allow, and Esc goes back to the terminal with the keys still waiting
+  (t-4565).
+- The node no longer types a reminder of waiting mesh messages into an agent you started: `mesh.tell_idle` is off by default, and
+  turned on it reaches only helper agents another agent started and agents working on a task given to them through the board, after
+  their first turn. For your own agents the window's unread count is the signal (ADR-0147 Amendment C, t-4524).
+- `install.sh --dir` with a relative folder now installs into that folder under the current directory and writes it whole into PATH, so
+  `agora` is found from every directory (F2461).
+- The start window is wide on a desktop, with three columns side by side: where (machine and folder), the agent and its conversation,
+  and how it acts (account, settings, and the choice to act without asking, with its confirmation). Nothing is scrolled out of view at
+  1280×800, and a narrow window keeps one column (t-4533).
+- WrongStack's structured kind (wrongstack-acp) gets the skills shared with agents too, as its terminal kind does (t-4539).
+- The Team tab names the machines that keep the leader's permission out because they do not trust the device that gave it (t-2128).
+- On Windows, `agora desktop` and `agora doctor` no longer take the command-line program installed by install.ps1
+  (`%LOCALAPPDATA%\Programs\agora\agora.exe`) for the desktop app on a machine without the app; only a program with a version
+  resource, as the app's installer writes, counts as the app.
+- A checkpoint fetch (`task.checkpoint_fetch = on`) can no longer be sent to another repository by a `remote.<url>.*` key or a
+  `url.<base>.insteadOf` rule an agent writes into its checkout's config while the fetch starts: the fetch uses a remote of its own
+  that only it knows, and applies the person's own URL rewrites itself (t-3596).
+- In a narrow pane the head card turns Restart and Stop into their icons first (their tooltips stay), so the views' words and the
+  agent's name keep their room (t-4420).
+- On Windows, a hub reads its kept releases folder by folder from each folder's own handle and refuses a junction or link anywhere
+  beneath the releases folder, as it already did on Linux and macOS; the folders on the way cannot be renamed while a file is opened.
+- On the Board, the columns go two by two before a holder's name would be cut, so two holders never both read "claude · …"
+  (at 1440 px beside the sidebar, and at 1280 px without it) (t-4499).
+- 3D Office: "idle" means the same on a building's or floor's tag as in Campus: an agent on a break, with no task in progress.
+  Finished agents get their own count on the tag instead of being counted as idle (t-4502).
+- Team chat says when a message came as the rest of the window does, "6 min ago" (it said "6 min. ago" on a message and "4 minutes
+  ago" in the room list), with the exact time in the tooltip (t-4500).
+- On a phone the Board tab has the same top bar as the other tabs, with Search and the theme button (t-4501).
+- A request says how long it waited the same way everywhere: Home's card, the side panel's and the phone's now say "asked 8 min ago"
+  as Needs you does, and Home's card gives an edit's size on its ask line ("Edit · src/auth.rs +1 −1"). The phone's Home starts with
+  the request card, with no "Needs you" heading over it, and the status bar says a plan's reset short ("resets 8:14 PM"), the long
+  form in its tooltip (t-4479).
+- Needs you draws the chosen request's change as one card across the main area: the file and its counts as its head, the lines in one box,
+  the answers, then the full request under them (t-4478).
+- The 3D Office no longer lists a request the open sidebar already shows: its Needs you says how many are in the sidebar and opens it.
+  Working is drawn in its blue in the Office's Just now and on its building tags (t-4478).
+- On the Board, a card's holder keeps the agent's name in narrow columns (four columns beside the sidebar at 1440 px): the state
+  becomes its mark, with its word in the tooltip (t-4477).
+- A Team chat room counts only the messages written to the room as unread, and a conversation between two agents shows its own unread
+  count, so "Everyone in shop-api · 2 unread" no longer opens on "No messages yet"; Team chat opens on the first room with unread
+  messages, else the first such conversation. A project in differently named folders on two machines now has one name for its room in
+  every window: the one most of its agents' machines use (t-4476).
+- The right sidebar's request card asks for Review before Allow, as Home does, when it can't show the request whole (an edit's change,
+  a long or cut ask): Review opens the request on Needs you, and Deny stays on the card (t-4475).
+
 ## 0.3.62
 
 - Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.61 keeps working with it.
