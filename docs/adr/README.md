@@ -36,7 +36,7 @@ Date: YYYY-MM-DD
 | 0016 | License | Accepted |
 | 0017 | Web client framework | Accepted |
 | 0018 | Adapter registry and signing | Accepted |
-| 0019 | Updates and version skew | Accepted; Amendment C Accepted 2026-12-09 |
+| 0019 | Updates and version skew | Accepted |
 | 0020 | Nodes enforce policy; approvals are signed by the user | Accepted |
 | 0021 | models.dev as the model and price catalog | Accepted |
 | 0022 | Performance budgets are requirements | Accepted |
@@ -161,7 +161,7 @@ Date: YYYY-MM-DD
 | 0143 | GitHub actions need a signed project decision | Accepted |
 | 0144 | Observe GitHub deliveries and confirm published commits | Accepted |
 | 0145 | A first message for a terminal agent waits for its ready screen | Accepted |
-| 0146 | Attribute unconfirmed GitHub reviews and comments | Accepted 2026-12-09 |
+| 0146 | Attribute unconfirmed GitHub reviews and comments | Accepted |
 | 0147 | An idle agent is told when messages wait for it | Accepted |
 | 0148 | People shape the board, and an agent can give a task back | Accepted |
 | 0149 | Show the default subscription account on its machine | Accepted |
@@ -178,6 +178,6 @@ Date: YYYY-MM-DD
 | 0160 | A confined agent starts without forking the node | Accepted |
 | 0161 | An agent says in one line what it is doing | Accepted |
 | 0162 | On macOS a login reaches its agent by descriptor, not in the environment | Accepted |
-| 0163 | The Board's cards move by dragging, and the Board has six columns | Accepted 2026-12-09 |
+| 0163 | The Board's cards move by dragging, and the Board has six columns | Accepted |
 | 0164 | A private clipboard across devices | Accepted |
 | 0165 | Match subscription accounts across machines | Proposed |
