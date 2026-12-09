@@ -122,4 +122,8 @@ Windows, so the start change is designed once for every system.
   once; `agora doctor`'s `holder-link-legacy` covers version 3 as soon as a loaded manifest declares the field
   (`doctor::descriptor_logins_in_use`). Adapter (ACP) starts keep the environment: whether an adapter hands an inherited descriptor on
   to the agent it starts needs its own check on a real version, so the note above moves to step 3 (t-5253) with them. No shipped
-  manifest declares the field until its variable is checked on a real version (ADR-0059), first Claude Code's.
+  manifest declares the field until its variable is checked on a real version (ADR-0059). Claude Code's is: version 2.1.337 on Linux
+  (a made-up key, a loopback endpoint that logged only whether the key matched) sends the key it reads from
+  `CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR`, sends none when that descriptor is closed, and prefers `ANTHROPIC_API_KEY` when both are set;
+  it keeps the descriptor open without close-on-exec, which leaves its children a pipe already at its end. Its manifest declares
+  `ANTHROPIC_API_KEY` (engine 25). Its OAuth token (`CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`) is a follow-up: one entry per kind.

@@ -1066,6 +1066,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("credential-unlisted", _) => key!("doctor-credential-unlisted"),
         ("credential-refused", _) => key!("doctor-credential-refused"),
         ("credential-malformed", _) => key!("doctor-credential-malformed"),
+        ("credential-environment", _) => key!("doctor-credential-environment"),
         ("manifest-parse", _) => key!("doctor-manifest-parse"),
         ("manifest-field", _) => key!("doctor-manifest-field"),
         ("manifest-engine", _) => key!("doctor-manifest-engine"),

@@ -511,6 +511,8 @@ pub(crate) fn output_within(
 /// - `credential-unlisted` (detail: the kind; `$names`): a value exists for its declared names but no policy line lets it receive them.
 /// - `credential-refused` (detail: the kind; `$names`): the policy lists names the manifest does not declare; they are not passed.
 /// - `credential-malformed` (detail: the kind): the `credentials.<kind>` line is malformed and passes nothing.
+/// - `credential-environment` (detail: the kind; `$names`): ADR-0162 (b): names it is given that its shipped manifest takes on a
+///   descriptor go in its environment, because a manifest in the folder replaced the kind without `credential_fd_env`.
 fn credential_checks(
     manifests_dir: &Path,
     store: &crate::credentials::SecretStore,
@@ -566,6 +568,26 @@ fn credential_checks(
             .collect();
         if !given.is_empty() {
             push("credential", Status::Ok, given.join(", "), &own[0]);
+            let fd_now = l
+                .manifest
+                .accounts
+                .as_ref()
+                .map(|a| a.credential_fd_env.clone())
+                .unwrap_or_default();
+            let shipped = shipped_fd_names(&kind);
+            let in_env: Vec<String> = given
+                .iter()
+                .filter(|n| shipped.contains(n) && !fd_now.contains_key(*n))
+                .cloned()
+                .collect();
+            if agora_platform::PASSES_DESCRIPTORS && !in_env.is_empty() {
+                push(
+                    "credential-environment",
+                    Status::Warn,
+                    in_env.join(", "),
+                    &own[0],
+                );
+            }
             continue;
         }
         let unlisted: Vec<String> = own.iter().filter(|n| has(n)).cloned().collect();
@@ -1179,6 +1201,17 @@ fn version_older(a: &str, b: &str) -> bool {
         (Some(a), Some(b)) => a < b,
         _ => false,
     }
+}
+
+/// ADR-0162 (b): the login names the shipped manifest of `kind` takes on a descriptor (none for a kind not shipped).
+fn shipped_fd_names(kind: &str) -> Vec<String> {
+    crate::manifests::BUILT_IN
+        .iter()
+        .filter_map(|(_, text)| agora_adapters::Manifest::parse(text).ok())
+        .find(|m| m.kind == kind)
+        .and_then(|m| m.accounts)
+        .map(|a| a.credential_fd_env.into_keys().collect())
+        .unwrap_or_default()
 }
 
 /// ADR-0162 (b): whether some kind may get its login by descriptor here: this system passes one and a manifest the node loads from
@@ -2679,7 +2712,18 @@ mod tests {
         let d = tmp("descriptor-logins");
         let m = d.join("m");
         std::fs::create_dir_all(&m).unwrap();
-        // The kinds shipped with this build declare none yet.
+        // Claude Code's shipped manifest passes its API key on a descriptor.
+        assert_eq!(
+            descriptor_logins_in_use(&m),
+            agora_platform::PASSES_DESCRIPTORS
+        );
+        // A folder file of the same kind replaces it whole: without the field, no kind uses a descriptor.
+        std::fs::write(
+            m.join("claude-code.toml"),
+            "kind = \"claude-code\"\ndisplay_name = \"C\"\nversion = \"9999\"\nmin_engine = 4\n[process]\nlaunch = [\"claude\"]\n\
+             [accounts]\ncredential_env = [\"ANTHROPIC_API_KEY\"]\n",
+        )
+        .unwrap();
         assert!(!descriptor_logins_in_use(&m));
         std::fs::write(
             m.join("fdkind.toml"),
@@ -2692,6 +2736,50 @@ mod tests {
             agora_platform::PASSES_DESCRIPTORS
         );
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// agent-204 (t-5251): a person's own manifest that drops `credential_fd_env` from a shipped kind is said in words, not silent.
+    #[test]
+    fn a_folder_manifest_that_drops_the_descriptor_login_is_named() {
+        let d = tmp("credential-environment");
+        let m = d.join("m");
+        std::fs::create_dir_all(&m).unwrap();
+        let store = crate::credentials::SecretStore::in_data(&d);
+        store
+            .set(
+                "ANTHROPIC_API_KEY",
+                &crate::credentials::Secret::new("sk-hidden-456").unwrap(),
+            )
+            .unwrap();
+        std::fs::write(
+            d.join("policy"),
+            "credentials.claude-code = ANTHROPIC_API_KEY\n",
+        )
+        .unwrap();
+        let policy = crate::daemon::read_policy(&d.join("policy"));
+        let named = |c: &[Check]| {
+            c.iter()
+                .any(|c| c.id == "credential-environment" && c.detail == "claude-code")
+        };
+        // The shipped manifest takes it on a descriptor: nothing to say.
+        let c = credential_checks(&m, &store, &policy, false, |_| None);
+        assert!(c.iter().any(|c| c.id == "credential"), "{c:?}");
+        assert!(!named(&c), "{c:?}");
+        // A folder file of the kind without the field: the key goes in the environment, and the check says so (names only).
+        std::fs::write(
+            m.join("claude-code.toml"),
+            "kind = \"claude-code\"\ndisplay_name = \"C\"\nversion = \"9999\"\nmin_engine = 4\n[process]\nlaunch = [\"claude\"]\n\
+             [accounts]\ncredential_env = [\"ANTHROPIC_API_KEY\"]\n",
+        )
+        .unwrap();
+        let c = credential_checks(&m, &store, &policy, false, |_| None);
+        assert_eq!(named(&c), agora_platform::PASSES_DESCRIPTORS, "{c:?}");
+        if let Some(e) = c.iter().find(|c| c.id == "credential-environment") {
+            assert_eq!(e.status, Status::Warn);
+            assert!(e.args.contains(&("names", "ANTHROPIC_API_KEY".to_string())));
+        }
+        assert!(!format!("{c:?}").contains("sk-hidden-456"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -1094,6 +1094,7 @@ doctor-credential = { $detail } receives { $names } from the local service when 
 doctor-credential-none = No credential found for { $detail }: the local service has nothing to give it. If it says it is not logged in (a confined agent cannot see a login kept in a Keychain), make a token for it and run: agora node secret set { $name }, then add the line "credentials.{ $detail } = { $name }" to this machine’s policy.
 doctor-credential-unlisted = A value for { $names } exists on this machine, but no "credentials.{ $detail }" line in the policy lets { $detail } receive it, so it is not passed. Other agents never get it either.
 doctor-credential-refused = The policy lists { $names } for { $detail }, which its description does not declare: they are not passed.
+doctor-credential-environment = { $detail } gets { $names } in its environment, not on a private pipe, because a description of { $detail } in this machine's manifests folder replaces the shipped one and does not say it reads one. Other programs of this user can read an environment: remove that file, or add its credential_fd_env line, to pass it on a pipe again.
 doctor-credential-malformed = The "credentials.{ $detail }" line in the policy is malformed (plain names, separated by commas, no values): nothing is passed to { $detail }.
 cli-account-none = No agent account is made on this machine.
 cli-account-line = { $id }  { $kind }  { $label }{ $chosen ->

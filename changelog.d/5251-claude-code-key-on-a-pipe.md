@@ -1,0 +1,1 @@
+- Claude Code now gets its API key on a private pipe instead of its environment, on macOS and Linux (ADR-0162, t-5251).
