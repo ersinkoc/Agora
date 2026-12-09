@@ -1,5 +1,6 @@
 # 0019. Updates and version skew
-Status: Accepted; Amendment B Accepted 2026-12-08 (option (a), the desktop installers' own signed manifest)
+Status: Accepted; Amendment B Accepted 2026-12-08 (option (a), the desktop installers' own signed manifest); Amendment C Proposed
+2026-12-09 (t-5509)
 Date: 2026-11-06
 Accepted: 2026-11-07
 
@@ -276,3 +277,67 @@ fails, saying to quit the app, when the install script left a running app as it 
 **Threat model (rows to add when accepted).** A release host can no longer serve an older signed installer under a newer release, on any
 system, once that release ships the desktop manifest. Residual, as for the program: it can withhold a release; the release key stays
 the root of trust.
+
+## Amendment C: the hub finds releases, says so, and updates itself (Proposed 2026-12-09, t-5509)
+
+Status: **Proposed** 2026-12-09 by gmktec/agent-28 for agent-204, from the maintainer's request (t-5509). Not final: nothing is built on
+it until the maintainer decides. The findings and the build plan are in
+[the plan](../reviews/2026-12-09-one-click-updates-plan.md).
+
+**Why.** Today the window can update machines, but it offers nothing.
+- The hub keeps a release only when its owner runs `agora hub releases add` (decision 3).
+- The window offers only kept releases not newer than the hub (decision 9).
+- The hub updates only by `agora update` typed on its machine.
+- There is no notice that a release exists.
+
+**Decisions proposed** (each marked where it changes an Accepted decision):
+- **C0 (no change to a decision).** `agora update` on a machine whose `machine.toml` runs the hub also keeps the verified release under
+  `<hub>/releases/` for its nodes. This is the same check as `releases add`, by the same owner on the same machine, and the newest 3 per
+  channel are kept as now.
+- **C1 (changes decision 3, "the hub never fetches on its own").** The hub checks the release host:
+  - every 6 h with up to 30 min of jitter, and when the owner asks;
+  - it follows `releases/latest`, reads only `agora-manifest.json` and its signature, and verifies them under the hub's pin as a node
+    would (namespace `agora-release-manifest`, the channel it serves);
+  - a verified manifest newer than every kept release is a **known release**, kept in `<hub>/releases/known/<version>/` (manifest and
+    signature only, the newest per channel);
+  - programs are downloaded only on C3, or by the hub itself when the owner sets `hub.releases.fetch = auto` in the hub's config;
+  - `hub.releases.check = off | on` (default `on`) turns the check off for a hub that must not reach the internet.
+  - The release host learns the hub's address and when it checks; it already learns that on every `agora update`.
+- **C2 (new).** `ReleaseListResult.available` (field 3, `repeated ReleaseEntry`): the known releases newer than every kept one, owner
+  only as the rest of the answer.
+  - The window shows the owner "Agora X is available" in Machines, and a toast once per version on each device.
+  - A device of a person limited to projects sees nothing (it cannot update machines).
+- **C3 (changes decision 9's "the hub's own update stays local").** One "Update everything":
+  1. `ReleaseKeep { version }` (owner only, audited, no device signature; Q2 of the plan) makes the hub download and keep a known release
+     with the same checks as `releases add`.
+  2. The node of the hub's own home (`hub_local`) is updated by its signed `agora-node-update-v1` decision, as now. This swaps the
+     program the hub shares.
+  3. `HubRestart {}` (owner only, audited) makes the hub exit with the update code 75, but only when the program on disk is a release
+     its node just applied (that node's `update-pending` record names it, and its SHA-256 matches). Otherwise it refuses with
+     `update.hub_not_newer`.
+     - `supervise hub` gets an updater: it starts the new hub at once, and puts `<program>.previous` back unless the new hub writes
+       `run/hub.version` within 60 s (`update.hub_put_back`).
+     - The node of that home goes back with it (Q4).
+     - Windows resume as after any hub restart.
+  4. Then every other machine, one at a time, as decision 8.
+  - The cap (no node ahead of the hub) stays. That is why the hub goes before the nodes (Q5).
+  - A hub whose own machine is not `hub_local` gets steps 1 and 4 only. The window says to run `agora update` on the hub's machine.
+- **C4 (new, no schema).** The desktop app compares its version with the newest known or kept release from `ReleaseList`, and says that
+  a new app is available, with a link to the release page. A verified in-app download (against `agora-desktop-manifest.json`, Amendment
+  B) is a later step under its own review.
+
+**Schema (needs the maintainer's explicit OK; additive):**
+- `ReleaseListResult.available = 3`;
+- `ReleaseKeep { string version = 1; }` and `ReleaseKeepResult { ReleaseEntry release = 1; }`;
+- `HubRestart {}` and `HubRestartResult { string version = 1; }`;
+- capabilities `hub.releases.check.v1` and `hub.restart.v1`;
+- codes `update.feed_unreachable`, `update.hub_not_newer` and `update.hub_put_back`.
+
+A window without these keeps today's behaviour.
+
+**Threat model (rows to add when accepted).**
+- A compromised release host can show a notice only for a manifest the release key signed.
+- A compromised hub can still not make any node apply anything: each node's own pin and its signed decision still decide.
+- `HubRestart` lets an owner's session restart the hub (a short outage it could already cause by `agora down` on that machine). It never
+  changes which program runs: that was the node's signed and verified swap.
+- The scheduled check is one outbound HTTPS request every 6 h. Residual: the host sees the hub's address.
