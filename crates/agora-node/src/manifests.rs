@@ -20,6 +20,10 @@ pub mod rule_updates;
 /// in `manifests/agents/` is missing here, so a new shipped manifest cannot be forgotten.
 pub const BUILT_IN: &[(&str, &str)] = &[
     (
+        "antigravity.toml",
+        include_str!("../../../manifests/agents/antigravity.toml"),
+    ),
+    (
         "antigravity-acp.toml",
         include_str!("../../../manifests/agents/antigravity-acp.toml"),
     ),

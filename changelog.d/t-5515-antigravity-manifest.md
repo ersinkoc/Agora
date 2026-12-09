@@ -1,0 +1,1 @@
+- Add the `antigravity` L1 terminal agent manifest (`agy`) beside `antigravity-acp`, with launch options, model/effort settings, resume command, and fixture screens (t-5515).

@@ -1,0 +1,97 @@
+kind = "antigravity"
+display_name = "Antigravity"
+# ADR-0123: who serves its models.
+provider = "google"
+version = "2026.12.09.1"
+min_engine = 3
+
+# ADR-0057: before Enter, the input box between its two rules must hold the typed prompt (and only it).
+input_box = '^─{20,}\n>[^\S\n]?((?s:.*?))\n─{20,}$'
+
+[process]
+names = ["agy", "agy.exe"]
+launch = ["agy"]
+
+# ADR-0059: chosen in the start window, never preselected; the node's `skip_permissions` policy decides whether it may be used.
+# `--dangerously-skip-permissions` ("Auto-approve all tool permission requests without prompting") checked with `agy --help` on agy 1.5.27.
+[[launch.option]]
+id = "skip-permissions"
+label = "option-skip-permissions"
+args = ["--dangerously-skip-permissions"]
+skips_permissions = true
+
+# ADR-0066: chosen when an agent starts; checked with `agy --help` on agy 1.5.27:
+# `--model` ("Model for the current CLI session") and `--effort` ("Reasoning effort ... (none|low|medium|high|xhigh|max)").
+[[launch.setting]]
+id = "model"
+label = "setting-model"
+args = ["--model", "{value}"]
+
+[[launch.setting]]
+id = "effort"
+label = "setting-effort"
+args = ["--effort", "{value}"]
+values = ["none", "low", "medium", "high", "xhigh", "max"]
+
+# `--resume` (alias for `--conversation`, "Resume a previous conversation by ID") checked with `agy --help` on agy 1.5.27.
+# Conversations are stored as SQLite `.db` files under `~/.gemini/antigravity-cli/conversations/`, not JSONL, so `[sessions]`,
+# `[usage.file]` and `[reply]` are omitted.
+[resume]
+argv = ["agy", "--resume", "{session_id}"]
+
+# Screen rules, from screens captured on agy 1.5.27 (manifests/agents/fixtures/antigravity/).
+# `blocked` rules (priority 900) sit above `working` (`esc to cancel`, priority 800) because permission prompts also render
+# `esc to cancel` on the bottom footer line.
+[[rules]]
+id = "trust_prompt"
+state = "blocked"
+priority = 900
+region = "bottom_non_empty_lines(14)"
+all = [{ contains = "Do you trust the contents of this project?" }, { contains = "enter Confirm" }]
+
+[[rules]]
+id = "permission_prompt"
+state = "blocked"
+priority = 900
+region = "bottom_non_empty_lines(14)"
+all = [{ contains = "Requesting permission for:" }, { contains = "↑/↓ Navigate" }]
+
+[[rules]]
+id = "confirm_dialog"
+state = "blocked"
+priority = 900
+region = "bottom_non_empty_lines(14)"
+all = [{ contains = "↑/↓ Navigate" }, { contains = "enter Confirm" }]
+
+[[rules]]
+id = "esc_to_cancel"
+state = "working"
+priority = 800
+region = "bottom_non_empty_lines(12)"
+contains = "esc to cancel"
+
+[[rules]]
+id = "prompt_box"
+state = "idle"
+priority = 100
+region = "bottom_non_empty_lines(12)"
+all = [{ regex = '^─{20,}$' }, { regex = '^\s*>' }]
+not = [{ contains = "Resume with -c" }]
+
+# ADR-0057: the input box is empty between its two rules, with `? for shortcuts` below: only then does the node type a helper's first prompt.
+[[ready]]
+id = "empty_prompt_box"
+state = "idle"
+priority = 100
+region = "bottom_non_empty_lines(12)"
+regex = '^─{20,}\n>[^\S\n]*\n─{20,}$'
+all = [{ contains = "? for shortcuts" }]
+not = [{ contains = "esc to cancel" }, { contains = "enter Confirm" }]
+
+[[typed]]
+id = "typed_prompt_box"
+state = "idle"
+priority = 100
+region = "bottom_non_empty_lines(12)"
+regex = '^─{20,}\n>[^\S\n]+\S(?s:.*?)\n─{20,}$'
+not = [{ contains = "esc to cancel" }, { contains = "enter Confirm" }, { contains = "Resume with -c" }]
