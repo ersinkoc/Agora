@@ -645,7 +645,7 @@ runs.
   real input on, so WebKit took them as the person's; the page reported what it observed to the test's server, as the webview has no
   console to read. Two conditions on a Mac: the screen must be unlocked (a locked screen hides every window, and WebKit then slows the
   frame's timer to once a second and stops it), and the first click shows where the webview starts in the window (32 points below the
-  content's top). Not run yet: `scripts/e2e-plugin-actions.mjs` in this webview.
+  content's top). The later actions run in this webview is recorded below (t-5301).
 - The gesture proof in the desktop app's own webview, Windows (2026-12-01, t-560): the 15 checks of `scripts/e2e-plugin-gesture.mjs`
   inside `apps/desktop` (Tauri 2, WebView2 runtime 158.0.4370.45 on Windows 11 Pro 10.0.26300), passed in 14 of 16 runs; activation
   lasted 5.07–5.10 s. The app was a local debug build under its own identifier (`TAURI_CONFIG={"identifier":"dev.agora.desktop.t560"}`),
@@ -694,6 +694,25 @@ runs.
   | Open of a panel already shown | taken, brought to the front, none added | as expected | as expected |
   | A prepared slash command; a window that cannot type | `bad-text`; `unavailable` | as expected | as expected |
   | The plugin's command from the palette | one action, frame not put in use | as expected | as expected |
+- The actions script in the desktop app's own webview, macOS (2026-12-09, t-5301): 25 assertions passed in each of two runs on
+  `a5486e597`, using Tauri 2 and WKWebView 22625.2.8.11.9 on macOS 27.2.1 (arm64). The scratch app had its own identifier and
+  connected to a loopback fixture through the app's pinned TLS tunnel and normal navigation policy. It gave the test window
+  mouse-down and mouse-up events through `NSWindow sendEvent:`. A separate input control observed a trusted active pointer event
+  in the desktop page. The driver opened the palette with the visible search button. The fixture seeded the script's plugin and
+  layout, reported panel and focus state, and supplied the script's stand-in dialog. The run kept the display awake while the
+  screen was unlocked. The native run with the activation check removed remains open.
+
+  | Case | WKWebView (desktop app, 2/2 runs) |
+  |---|---|
+  | Timer without input | `no-gesture`, one pane |
+  | First action from a frame click | Taken, second pane drawn and focused, frame inert |
+  | Second action from the same click | `no-gesture` |
+  | Missing grant and oversized id | `not-granted` and `too-long`, frame still running |
+  | Activation expired after 7 s with the frame focused | `no-gesture`, two panes, frame still in use |
+  | Window dialog open | `busy`, same layout |
+  | Open a panel already shown | Taken with no extra pane |
+  | Prepared slash command and a window that cannot type | `bad-text` and `unavailable` |
+  | Plugin command from the palette | Taken with the main frame inert |
 - Reload on save in a real browser (`scripts/screenshots-plugin-reload.mjs`, headless Chromium under the hub's headers per path, the
   file picker stood in for): a plugin loaded through the picker is listed as watched, a changed package that passes starts a new frame
   that draws the new version and is inert, and one that fails keeps the running frame with the reason above it; screenshots
