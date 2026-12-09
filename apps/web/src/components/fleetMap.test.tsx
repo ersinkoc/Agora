@@ -18,7 +18,7 @@ const msg = (body: string, atMs: number): MessageModel => ({ from: 'mac · a1', 
 
 let root: Root;
 let host: HTMLDivElement;
-beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+beforeEach(() => { localStorage.clear(); setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe('the fleet map', () => {
@@ -34,6 +34,38 @@ describe('the fleet map', () => {
     act(() => { a1.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     act(() => { a1.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
     expect(onOpen).toHaveBeenCalledTimes(2);
+    expect(onOpen).toHaveBeenCalledWith('mac/a1');
+  });
+
+  it('defaults to Projects for multiple projects, opens its Board, and remembers a keyboard change', () => {
+    const boards = ['Docs', 'Search'].map((project) => ({ projectId: project, project, folders: [], leases: [], tasks: [] }));
+    const props = { machines, fleet: [agent('mac/a1', { projectId: 'Docs' }), agent('win/w1', { projectId: 'Search' })], boards, messages: [], onOpen: vi.fn() };
+    act(() => root.render(<FleetMap {...props} />));
+    expect(host.querySelector('[role=radio][aria-checked=true]')?.textContent).toBe('Projects');
+    expect(host.querySelector('.fleet-map__agent')?.getAttribute('aria-label')).toContain('mac');
+    const project = host.querySelector('.fleet-map__project[role=button]')!;
+    act(() => { project.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    expect(document.querySelector('[role=dialog] h2')?.textContent).toBe('Docs');
+    act(() => root.render(null));
+    act(() => root.render(<FleetMap {...props} />));
+    const selected = host.querySelector('[role=radio][aria-checked=true]')!;
+    act(() => { selected.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); });
+    expect(host.querySelector('[role=radio][aria-checked=true]')?.textContent).toBe('Machines');
+    act(() => root.render(null));
+    act(() => root.render(<FleetMap {...props} />));
+    expect(host.querySelector('[role=radio][aria-checked=true]')?.textContent).toBe('Machines');
+  });
+
+  it('opens the project’s agents when that project has no Board', () => {
+    const onOpen = vi.fn();
+    localStorage.setItem('agora.map.grouping', 'projects');
+    act(() => root.render(<FleetMap machines={machines} fleet={[agent('mac/a1', { projectId: 'p', project: 'Docs' })]} messages={[]} onOpen={onOpen} />));
+    const project = host.querySelector('.fleet-map__project[role=button]')!;
+    act(() => { project.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    const dialog = document.querySelector('[role=dialog]')!;
+    expect(dialog.querySelector('h2')?.textContent).toBe('Docs');
+    const button = [...dialog.querySelectorAll('button')].find((item) => item.textContent?.includes('mac · a1'));
+    act(() => { button?.click(); });
     expect(onOpen).toHaveBeenCalledWith('mac/a1');
   });
 

@@ -1,3 +1,5 @@
+import { FleetMap } from '../components/FleetMap';
+import { SegmentedControl } from '../components/kit/SegmentedControl';
 import { PublicNames, PublicReach } from '../components/SignedIn';
 import { shownState } from '../components/StateBadge';
 import { BoardTaskNavigation, currentTaskTarget, type TaskContextActions } from '../components/boardTaskNavigation';
@@ -706,7 +708,8 @@ const Office = lazyPart(() => import('../office/Office'));
 // The 3D Office on a phone (the maintainer's option (b), 2026-12-06): a screen with Back, from Tools. It shows where agents work and who
 // needs you; its Answer opens that agent's own screen, whose cards and bar answer with the phone's guard. It answers nothing itself.
 export function PhoneOffice({ state, onBack, loadHistory }: { state: OfficeState; onBack: () => void; loadHistory?: PanelSources['loadHistory'] }) {
-  const title = t('office-view');
+  const title = t('shell-place-office');
+  const [view, setView] = useState<'office' | 'map'>('office');
   const toAgent = (id: string) => { window.location.hash = agentHash(id); };
   return (
     <PhoneShell label={title}
@@ -715,9 +718,14 @@ export function PhoneOffice({ state, onBack, loadHistory }: { state: OfficeState
         <h1 className="phone-title">{title}</h1>
       </>}>
       <div className="phone-office">
-        <PartBoundary><Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
+        <div className="shrink-0 border-b border-line bg-surface-1 px-2 py-1">
+          <SegmentedControl label={title} value={view} onChange={setView}
+            items={[{ value: 'office', label: title }, { value: 'map', label: t('map-panel') }]} />
+        </div>
+        {view === 'map' ? <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages}
+          boards={state.boards} locations={state.locations} onOpen={toAgent} /> : <PartBoundary><Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
           <Office state={state} onOpen={toAgent} onHandOff={toAgent} loadHistory={loadHistory} />
-        </Suspense></PartBoundary>
+        </Suspense></PartBoundary>}
       </div>
     </PhoneShell>
   );

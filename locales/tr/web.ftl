@@ -1373,10 +1373,16 @@ provider-deepseek = DeepSeek
 provider-alibaba = Alibaba
 provider-moonshot = Moonshot
 map-panel = Harita
+map-other = Diğer
+map-labels-more = +{ $count }
+map-labels-more-title = { $count } ajan daha
+map-labels-busiest = En meşgul
+map-legend = Harita nasıl okunur
+map-legend-line = Bağlı olduğu yer
+map-legend-message = Yoldaki mesaj
 map-label = { $machines } makine ve { $agents } ajanın haritası
 # t-935: changed with the English text; needs a native read.
 map-hub = Agora'nız
-map-you = siz
 map-machine-offline = { $name } (çevrim dışı)
 map-agent = { $name }, { $state }
 map-message = { $from } → { $to }: { $text }

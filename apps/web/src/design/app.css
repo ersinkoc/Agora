@@ -372,29 +372,49 @@
   .fleet-groups { @apply grid gap-5; }
   .fleet-tools { @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-1; }
   .fleet-tools__pick select { @apply py-1; font-size: var(--text-caption); }
-  /* ADR-0129: the live map: the hub, machines, agents and helpers as a radial picture; mesh messages move along the lines. */
-  .fleet-map { @apply relative min-h-0 flex-1 overflow-hidden bg-surface-0; }
-  /* The title bar's map button: the map over the whole window, under dialogs (z-40/50) so an agent's request still shows above it. */
+  /* ADR-0129: the Map reserves separate space for the controls, chart and legend. */
+  .fleet-map-frame { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-surface-0; }
+  .fleet-map__tools { @apply flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2; }
+  .fleet-map__labels { @apply flex items-center gap-2 text-sm text-muted; }
+  .fleet-map__labels select { @apply rounded-m border border-line bg-surface-1 px-2 py-1 text-ink; }
+  .fleet-map { @apply relative min-h-48 flex-1 overflow-hidden bg-surface-0; }
   .map-window { @apply fixed inset-0 z-30 flex min-h-0 flex-col bg-surface-0; }
   .fleet-map--empty { @apply grid place-items-center; }
-  .fleet-map svg { @apply absolute inset-0 h-full w-full; }
+  .fleet-map > svg { @apply absolute inset-0 h-full w-full text-sm; stroke-width: 1.5; }
   .fleet-map text { fill: var(--color-ink); }
-  .fleet-map .fleet-map__note { fill: var(--color-muted); }
   .fleet-map__edge { stroke: var(--color-line-strong); }
   .fleet-map__edge--helper { stroke-dasharray: 0.4em 0.4em; }
   .fleet-map__edge--dim { opacity: 0.4; }
   .fleet-map__hub circle { fill: var(--color-surface-2); stroke: var(--color-accent); }
-  .fleet-map__machine rect { fill: var(--color-surface-1); stroke: var(--color-line-strong); }
-  .fleet-map__machine:hover rect, .fleet-map__machine:focus-visible rect { stroke: var(--color-accent); }
-  .fleet-map__machine--off { opacity: 0.45; }
-  .fleet-map .fleet-map__more { fill: var(--color-muted); }
-  .fleet-map__agent { cursor: pointer; outline: none; }
-  .fleet-map__agent .fleet-map__ring { fill: none; stroke: transparent; }
-  .fleet-map__agent:hover .fleet-map__ring, .fleet-map__agent:focus-visible .fleet-map__ring { stroke: var(--color-accent); }
-  .fleet-map__agent--needs-you .fleet-map__ring { stroke: var(--color-needs-you); }
-  .fleet-map__agent--flash .fleet-map__ring { stroke: var(--color-accent); }
+  .fleet-map__machine rect, .fleet-map__project rect { fill: var(--color-surface-1); stroke: var(--color-line-strong); }
+  .fleet-map__project[role="button"], .fleet-map__agent { cursor: pointer; }
+  .fleet-map__machine:hover rect, .fleet-map__machine:focus-visible rect,
+  .fleet-map__project[role="button"]:hover rect, .fleet-map__project:focus-visible rect { stroke: var(--color-accent); }
+  .fleet-map__machine--off rect { opacity: 0.45; }
+  .fleet-map__agent--working { --map-state: var(--color-working); }
+  .fleet-map__agent--needs-you { --map-state: var(--color-needs-you); }
+  .fleet-map__agent--idle { --map-state: var(--color-idle); }
+  .fleet-map__agent--finished { --map-state: var(--color-finished); }
+  .fleet-map__agent--unknown { --map-state: var(--color-unknown); }
+  .fleet-map__agent .fleet-map__ring { fill: none; stroke: var(--map-state); stroke-width: 2; }
+  .fleet-map__agent:hover .fleet-map__ring, .fleet-map__agent:focus-visible .fleet-map__ring,
+  .fleet-map__agent--flash .fleet-map__ring { stroke: var(--color-accent); stroke-width: 3; }
   .fleet-map__dot { fill: var(--color-accent); }
   .fleet-map__card { fill: var(--color-surface-1); stroke: var(--color-accent); }
+  .fleet-map__tag { @apply flex h-full flex-col justify-center overflow-hidden rounded-m border border-line bg-surface-1 px-1.5 text-ink; font-size: var(--text-caption); }
+  .fleet-map__tag > div { @apply flex min-w-0 items-center justify-center gap-1; }
+  .fleet-map__tag span, .fleet-map__tag-machine { @apply truncate; }
+  .fleet-map__tag small { @apply shrink-0 text-muted; font-size: var(--text-caption); }
+  .fleet-map__tag-machine { @apply text-center; }
+  .fleet-map__group-key { @apply flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 border-t border-line px-3 py-2 text-ink; font-size: var(--text-caption); }
+  .fleet-map__legend { @apply flex shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 border-t border-line px-3 py-2 text-muted; font-size: var(--text-caption); }
+  .fleet-map__legend span { @apply inline-flex items-center gap-1.5 whitespace-nowrap; }
+  .fleet-map__legend-line { @apply h-px w-3 bg-[var(--color-line-strong)]; }
+  .fleet-map__legend-dot { @apply size-2 rounded-full bg-accent; }
+  .fleet-map__legend-ring { @apply size-2.5 shrink-0 rounded-full border-2; border-color: var(--map-state); }
+  @media (max-width: 699px) {
+    .fleet-map__tools .kit-seg__item, .fleet-map__labels select, .phone-office .kit-seg__item { @apply min-h-11; }
+  }
   /* ADR-0088: the Preview pane: a bar (which preview, its address, reload, new tab, size, until, close), the frame on its own origin. */
   .preview-pane { @apply flex min-h-0 flex-1 flex-col; }
   .preview-chooser { @apply min-h-0 flex-1; grid-template-columns: minmax(0, 1fr); }

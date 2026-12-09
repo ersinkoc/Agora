@@ -66,3 +66,10 @@ between them, in the web window and the desktop app"; **decision**: an ADR and a
    traffic. Its Three.js dependency is confined to the optional view. Machines are buildings with project floors, and confirmed
    direct messages use paper planes on one machine or pneumatic capsules via the hub between machines. See
    [3D Office controls](../manual/layouts.md#3d-office).
+
+## Amendment (t-5505, 2026-12-09)
+
+The web Map groups by machine or project. Both views keep the fixed radial tree, with a sector per group and a narrower sector per
+branch. Project groups link agents across machines in the same project and take agents without a project under Other. The window
+remembers the grouping and label settings. Screen-space placement uses the Office label clearance and folds crowded agent names into
+a count by group. The TUI keeps the machine tree. See [Fleet map](../ux/fleet-map.md).

@@ -513,7 +513,7 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
   board: BoardModel;
   machines?: readonly { id: string; name: string }[];
   onClose: () => void;
-  returnFocus?: HTMLElement;
+  returnFocus?: HTMLElement | SVGElement;
   onNavigate?: () => void;
 }) {
   const content = useRef<HTMLDivElement>(null);

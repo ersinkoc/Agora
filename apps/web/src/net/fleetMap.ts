@@ -1,90 +1,169 @@
-// ADR-0129: the live map of the fleet, as plain data. A fixed radial layout: the hub in the middle, the machines on a ring around it
-// (sorted by name, so the same fleet always draws the same way), each machine's agents on an arc beyond it, a helper one step further
-// out from its parent. Pure: the same machines and agents give the same picture; render reads it and never changes it.
+// ADR-0129. The same fleet always produces the same radial tree.
 import type { AgentTileModel, UiState } from '../model';
+import { meets, type Box } from '../office/labelPlace';
 import type { MachineModel } from './view';
 
-/** Coordinates are in a square from -EXTENT to EXTENT, the hub at 0,0. */
 export const EXTENT = 520;
-const MACHINE_RING = 230;
+const GROUP_RING = 230;
 const AGENT_RING = 360;
 const HELPER_STEP = 70;
-/** Agents drawn per machine; the rest are counted on the machine ("+N"). */
 export const AGENTS_PER_MACHINE = 24;
+const MAX_DEPTH = 3;
 
+export type MapGrouping = 'machines' | 'projects';
+export type MapLabelMode = 'all' | 'busiest' | 'none';
 export interface MapPoint { x: number; y: number }
-export interface MapMachine extends MapPoint { id: string; name: string; online: boolean; angle: number; hidden: number }
-export interface MapAgent extends MapPoint { id: string; name: string; machine: string; state: UiState; accent: string; kind?: string; parent?: string; closed?: boolean }
+export interface MapProject { id: string; name: string }
+export interface MapGroup extends MapPoint { id: string; name: string; online: boolean; angle: number; hidden: number }
+export interface MapAgent extends MapPoint {
+  id: string; name: string; machine: string; machineName: string; group: string;
+  state: UiState; accent: string; parent?: string;
+}
 export interface MapEdge { from: MapPoint; to: MapPoint; kind: 'link' | 'runs' | 'helper'; dim: boolean }
-export interface FleetMap { hub: MapPoint; machines: MapMachine[]; agents: MapAgent[]; edges: MapEdge[] }
+export interface FleetMap { hub: MapPoint; groups: MapGroup[]; agents: MapAgent[]; edges: MapEdge[] }
 
 const polar = (angle: number, r: number): MapPoint => ({ x: Math.round(Math.cos(angle) * r * 10) / 10, y: Math.round(Math.sin(angle) * r * 10) / 10 });
-const byName = (a: { name: string; id: string }, b: { name: string; id: string }) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const byName = (a: MapProject, b: MapProject) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const priority: Record<UiState, number> = { 'needs-you': 0, working: 1, idle: 2, finished: 3, unknown: 4 };
 
-/** The machine an agent runs on: its enrolled id, else the machine named as it is (an older hub). */
-function machineOf(a: Pick<AgentTileModel, 'machineId' | 'machine' | 'id'>, machines: readonly MachineModel[]): string | undefined {
-  if (a.machineId && machines.some((m) => m.id === a.machineId)) return a.machineId;
-  const byLabel = machines.find((m) => m.name === a.machine);
-  if (byLabel) return byLabel.id;
-  const prefix = a.id.split('/')[0];
-  return machines.some((m) => m.id === prefix) ? prefix : undefined;
+export function mapProjects(sources: readonly MapProject[], fleet: readonly AgentTileModel[]): MapProject[] {
+  const projects = new Map<string, MapProject>();
+  for (const project of sources) if (project.id && !projects.has(project.id)) projects.set(project.id, project);
+  for (const agent of fleet) {
+    if (!agent.closed && agent.projectId && !projects.has(agent.projectId)) {
+      projects.set(agent.projectId, { id: agent.projectId, name: agent.project ?? '' });
+    }
+  }
+  return [...projects.values()];
 }
 
-export function fleetMap(machines: readonly MachineModel[], agents: readonly AgentTileModel[]): FleetMap {
+export function fleetMap(
+  machines: readonly MachineModel[], agents: readonly AgentTileModel[],
+  grouping: MapGrouping = 'machines', projects: readonly MapProject[] = [],
+): FleetMap {
   const hub = { x: 0, y: 0 };
-  const sorted = [...machines].sort(byName);
-  const n = Math.max(1, sorted.length);
-  const slice = (2 * Math.PI) / n;
-  const out: FleetMap = { hub, machines: [], agents: [], edges: [] };
-  const live = agents.filter((a) => !a.closed);
-  sorted.forEach((m, i) => {
-    const angle = -Math.PI / 2 + i * slice;
-    const mine = live.filter((a) => machineOf(a, machines) === m.id);
-    const ids = new Set(mine.map((a) => a.id));
-    // Top-level agents (no parent here) on an arc centred on the machine; helpers follow their parent outwards.
-    const tops = mine.filter((a) => !a.parentId || !ids.has(a.parentId)).sort(byName);
-    const shown = tops.slice(0, AGENTS_PER_MACHINE);
-    const point = polar(angle, MACHINE_RING);
-    const machine: MapMachine = { id: m.id, name: m.name, online: m.online, angle, hidden: 0, ...point };
-    out.machines.push(machine);
-    out.edges.push({ from: hub, to: point, kind: 'link', dim: !m.online });
-    const arc = Math.min(slice * 0.8, Math.PI * 0.9);
-    const step = shown.length > 1 ? arc / (shown.length - 1) : 0;
-    const place = (a: AgentTileModel, ang: number, r: number, parent: MapPoint, parentId: string | undefined, depth: number) => {
-      const p = polar(ang, r);
-      out.agents.push({ id: a.id, name: a.name, machine: m.id, state: a.state, accent: a.accent, kind: a.kind, parent: parentId, ...p });
-      out.edges.push({ from: parent, to: p, kind: parentId ? 'helper' : 'runs', dim: !m.online });
-      if (depth >= 3) return; // deeper helpers are counted with their parent, not drawn
-      const kids = mine.filter((c) => c.parentId === a.id).sort(byName);
-      const spread = Math.min(step || arc / 3, 0.3);
-      kids.forEach((c, k) => place(c, ang + (k - (kids.length - 1) / 2) * (spread / Math.max(1, kids.length)), r + HELPER_STEP, p, a.id, depth + 1));
-    };
+  const out: FleetMap = { hub, groups: [], agents: [], edges: [] };
+  const byId = new Map(machines.map((machine) => [machine.id, machine]));
+  const byLabel = new Map([...machines].reverse().map((machine) => [machine.name, machine]));
+  const machineOf = (agent: AgentTileModel) => byId.get(agent.machineId ?? '') ?? byLabel.get(agent.machine) ?? byId.get(agent.id.split('/')[0] ?? '');
+  const members = new Map<string, AgentTileModel[]>();
+  for (const agent of agents) {
+    if (agent.closed) continue;
+    const id = grouping === 'projects' ? agent.projectId ?? '' : machineOf(agent)?.id;
+    if (id === undefined) continue;
+    const list = members.get(id) ?? [];
+    list.push(agent);
+    members.set(id, list);
+  }
+  const groups = grouping === 'machines' ? machines : mapProjects(projects, agents);
+  const sorted = [...groups].sort(byName);
+  if (grouping === 'projects' && members.has('')) sorted.push({ id: '', name: '' });
+  const slice = (2 * Math.PI) / Math.max(1, sorted.length);
+
+  sorted.forEach(({ id, name }, index) => {
+    const angle = -Math.PI / 2 + index * slice;
+    const online = grouping === 'projects' || !!byId.get(id)?.online;
+    const group: MapGroup = { id, name, online, angle, hidden: 0, ...polar(angle, GROUP_RING) };
+    out.groups.push(group);
+    out.edges.push({ from: hub, to: group, kind: 'link', dim: !online });
+    const mine = (members.get(id) ?? []).sort(byName);
+    const ids = new Set(mine.map((agent) => agent.id));
+    const children = new Map<string, AgentTileModel[]>();
+    const roots: AgentTileModel[] = [];
+    for (const agent of mine) {
+      if (grouping === 'machines' && agent.parentId && agent.parentId !== agent.id && ids.has(agent.parentId)) {
+        const list = children.get(agent.parentId) ?? [];
+        list.push(agent);
+        children.set(agent.parentId, list);
+      } else {
+        roots.push(agent);
+      }
+    }
     const before = out.agents.length;
-    shown.forEach((a, k) => place(a, angle - (shown.length > 1 ? arc / 2 : 0) + k * step, AGENT_RING, point, undefined, 1));
-    // Every live agent this machine has but did not draw is counted, including helpers of a hidden top and helpers past the depth cap.
-    machine.hidden = Math.max(0, mine.length - (out.agents.length - before));
+    const place = (branch: AgentTileModel[], parent: MapGroup | MapAgent, center: number, width: number, depth: number) => {
+      const shown = branch.slice(0, AGENTS_PER_MACHINE - (out.agents.length - before));
+      const step = width / Math.max(1, shown.length);
+      shown.forEach((agent, i) => {
+        if (out.agents.length - before >= AGENTS_PER_MACHINE) return;
+        const direction = center + (i - (shown.length - 1) / 2) * step;
+        const machine = machineOf(agent);
+        const point: MapAgent = {
+          ...polar(direction, AGENT_RING + (depth - 1) * HELPER_STEP),
+          id: agent.id, name: agent.name, group: id, machine: machine?.id ?? agent.machineId ?? agent.machine,
+          machineName: machine?.name ?? agent.machine, state: agent.state, accent: agent.accent,
+          parent: depth > 1 ? parent.id : undefined,
+        };
+        out.agents.push(point);
+        out.edges.push({ from: parent, to: point, kind: depth > 1 ? 'helper' : 'runs', dim: machine?.online === false });
+        const kids = children.get(agent.id);
+        if (kids && depth < MAX_DEPTH) place(kids, point, direction, step * 0.8, depth + 1);
+      });
+    };
+    place(roots, group, angle, Math.min(slice * 0.8, Math.PI * 0.9), 1);
+    group.hidden = mine.length - (out.agents.length - before);
   });
   return out;
 }
 
-/** The way a moving item travels between two agents: straight on one machine, through the hub between two. */
+export interface MapLabel extends Box { key: string; kind: 'group' | 'agent' | 'hub'; state?: UiState; direction: number }
+
+/** Place labels in screen pixels, with the Office's label clearance. The caller supplies the node marks as obstacles. */
+export function mapLabels(
+  candidates: readonly MapLabel[], obstacles: readonly Box[], width: number, height: number, mode: MapLabelMode,
+): MapLabel[] {
+  const occupied = [...obstacles];
+  const labels: MapLabel[] = [];
+  const sorted = [...candidates].sort((a, b) =>
+    Number(a.kind === 'agent') - Number(b.kind === 'agent') ||
+    priority[a.state ?? 'unknown'] - priority[b.state ?? 'unknown']);
+  for (const label of sorted) {
+    if (label.kind === 'agent' && (mode === 'none' || (mode === 'busiest' && priority[label.state ?? 'unknown'] > 1))) continue;
+    const fits = (box: Box) => box.x - box.w / 2 >= 4 && box.x + box.w / 2 <= width - 4 &&
+      box.y - box.h / 2 >= 4 && box.y + box.h / 2 <= height - 4 &&
+      !occupied.some((item) => meets(item, box));
+    const turns = label.kind === 'agent' ? [0, -1, 1, -2, 2, 4] : [0, -1, 1, -2, 2, -3, 3, 4];
+    const limits = label.kind === 'agent' ? [21] : [21, 33, 46, 59, 72, 85];
+    let placed: MapLabel | undefined;
+    for (const offset of limits) {
+      for (const turn of turns) {
+        const angle = label.direction + turn * Math.PI / 4;
+        const dx = Math.cos(angle);
+        const dy = Math.sin(angle);
+        const distance = Math.min((label.w / 2 + offset) / Math.abs(dx), (label.h / 2 + offset) / Math.abs(dy));
+        const box = { ...label, x: label.x + dx * distance, y: label.y + dy * distance };
+        if (fits(box)) { placed = box; break; }
+      }
+      if (placed) break;
+    }
+    if (placed) {
+      labels.push(placed);
+      occupied.push(placed);
+    }
+  }
+  return labels;
+}
+
+function groupOf(map: FleetMap, agent: MapAgent): MapGroup | undefined {
+  return map.groups.find((group) => group.id === agent.group);
+}
+
+/** Same group: straight. Between groups: through their nodes and the hub. */
 export function route(map: FleetMap, fromId: string, toId: string): MapPoint[] | undefined {
-  const from = map.agents.find((a) => a.id === fromId);
-  const to = map.agents.find((a) => a.id === toId);
+  const from = map.agents.find((agent) => agent.id === fromId);
+  const to = map.agents.find((agent) => agent.id === toId);
   if (!from || !to) return undefined;
-  if (from.machine === to.machine) return [from, to];
-  const fm = map.machines.find((m) => m.id === from.machine);
-  const tm = map.machines.find((m) => m.id === to.machine);
+  if (from.group === to.group) return [from, to];
+  const fm = groupOf(map, from);
+  const tm = groupOf(map, to);
   return fm && tm ? [from, fm, map.hub, tm, to] : [from, map.hub, to];
 }
 
-/** The way from the hub to an agent (a task or a handoff the hub gives it); `undefined` when the agent is not drawn. `id` may be the
- *  hub-wide key or a machine's own agent id. */
+/** The way from the hub to an agent, whose ID may be hub-wide or local. */
 export function fromHub(map: FleetMap, id: string): MapPoint[] | undefined {
-  const to = map.agents.find((a) => a.id === id || a.id.endsWith(`/${id}`));
+  const to = map.agents.find((agent) => agent.id === id) ?? map.agents.find((agent) => agent.id.endsWith(`/${id}`));
   if (!to) return undefined;
-  const m = map.machines.find((x) => x.id === to.machine);
-  return m ? [map.hub, m, to] : [map.hub, to];
+  const group = groupOf(map, to);
+  return group ? [map.hub, group, to] : [map.hub, to];
 }
 
 /** A task given to an agent, or a handoff delivered to one, as the map moves it: a stable key and where it goes. */

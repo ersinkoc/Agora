@@ -192,7 +192,7 @@ function Topology({ state, onOpen, onResolve, onChanges, showMessages, loadHisto
         <Office state={state} onBoardNavigate={() => setWhole(false)} onOpen={(id) => { setWhole(false); onOpen(id); }} onResolve={onResolve} whole={whole} loadHistory={loadHistory}
           onOpenChanges={onChanges && ((id) => { setWhole(false); onChanges(id); })}
           onMessages={showMessages ? (id) => { setWhole(false); showMessages(id); } : undefined} />
-      </Suspense></PartBoundary> : <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages} boards={state.boards} onOpen={(id) => { setWhole(false); onOpen(id); }} />}
+      </Suspense></PartBoundary> : <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages} boards={state.boards} locations={state.locations} onNavigate={() => setWhole(false)} onOpen={(id) => { setWhole(false); onOpen(id); }} />}
     </div>
   );
 }

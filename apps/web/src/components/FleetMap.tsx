@@ -1,9 +1,14 @@
+import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
-import type { AgentTileModel } from '../model';
-import { along, fleetMap, fromHub, route, taskSignals, type MapPoint } from '../net/fleetMap';
-import type { BoardModel, MachineModel, MessageModel } from '../net/view';
-import { visible } from '../net/view';
+import { sortFleet, type AgentTileModel } from '../model';
+import { along, fleetMap, fromHub, mapLabels, mapProjects, route, taskSignals, type FleetMap as MapLayout, type MapGrouping, type MapLabel, type MapLabelMode, type MapPoint } from '../net/fleetMap';
+import { SegmentedControl } from './kit/SegmentedControl';
+import { BoardView } from './BoardView';
+import { StateBadge } from './StateBadge';
+import { Icon } from './Icon';
+import type { BoardModel, MachineModel, MessageModel, ProjectLocation } from '../net/view';
+import { boardKey, visible } from '../net/view';
 
 /** How long a moving item takes, and how many move at once (the oldest arrives at once beyond that). */
 const FLIGHT_MS = 1100;
@@ -14,14 +19,54 @@ interface Flight { key: string; path: MapPoint[]; start: number; words: string; 
 const reduced = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const messageKey = (m: MessageModel) => `${m.atMs}\u0000${m.fromId ?? m.from}\u0000${m.toId ?? m.to}\u0000${m.body.slice(0, 40)}`;
 
-// ADR-0129: the live map of the fleet. The hub in the middle, the machines around it, each machine's agents beyond it, a helper further
-// out from its parent; a mesh message travels as a dot from its sender to its recipient (through the hub between two machines). Clicking
-// an agent opens it, a machine opens its page. Everything drawn is plain text from the view; nothing here changes state, and the frame
-// loop runs only while something moves.
-export function FleetMap({ machines, fleet, messages, boards = [], onOpen }: {
-  machines: readonly MachineModel[]; fleet: readonly AgentTileModel[]; messages: readonly MessageModel[]; boards?: readonly BoardModel[]; onOpen: (agentId: string) => void;
+const GROUPING_KEY = 'agora.map.grouping';
+const LABELS_KEY = 'agora.map.labels';
+const NO_BOARDS: readonly BoardModel[] = [];
+const NO_LOCATIONS: readonly ProjectLocation[] = [];
+
+function preference<T extends string>(key: string, choices: readonly T[]): T | undefined {
+  try { return choices.find((value) => localStorage.getItem(key) === value); } catch { return undefined; }
+}
+
+function remember(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* holds for this visit */ }
+}
+
+function fitMap(map: MapLayout, w: number, h: number) {
+  const points = [map.hub, ...map.groups, ...map.agents];
+  const xs = points.map((point) => point.x);
+  const ys = points.map((point) => point.y);
+  const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const narrow = w < 520;
+  const scaleX = Math.min(Math.max(80, w - Math.min(196, w * (narrow ? 0.30 : 0.39))) / (right - left || 1), 1.15);
+  const scaleY = Math.min(Math.max(70, h - 110) / (bottom - top || 1), narrow ? scaleX * 1.8 : 1.15);
+  const x = Math.min(scaleX, scaleY);
+  const y = narrow ? scaleY : x;
+  return (point: MapPoint): MapPoint => ({
+    x: w / 2 + (point.x - (right + left) / 2) * x,
+    y: h / 2 + (point.y - (bottom + top) / 2) * y,
+  });
+}
+
+function labelWidth(text: string, max: number) {
+  return Math.min(max, 16 + Array.from(text).length * 8);
+}
+
+export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locations = NO_LOCATIONS, onOpen, onNavigate }: {
+  machines: readonly MachineModel[]; fleet: readonly AgentTileModel[]; messages: readonly MessageModel[];
+  boards?: readonly BoardModel[]; locations?: readonly ProjectLocation[]; onOpen: (agentId: string) => void; onNavigate?: () => void;
 }) {
-  const map = useMemo(() => fleetMap(machines, fleet), [machines, fleet]);
+  const projects = useMemo(() => mapProjects([
+    ...boards.map((board) => ({ id: board.projectId, name: board.project })),
+    ...locations.map((location) => ({ id: location.projectId, name: location.name })),
+  ], fleet), [boards, fleet, locations]);
+  const [chosen, setChosen] = useState(() => preference<MapGrouping>(GROUPING_KEY, ['machines', 'projects']));
+  const grouping = chosen ?? (projects.length > 1 ? 'projects' : 'machines');
+  const [labelMode, setLabelMode] = useState(() => preference<MapLabelMode>(LABELS_KEY, ['all', 'busiest', 'none']) ?? 'all');
+  const [opened, setOpened] = useState<{ project: string; trigger: SVGElement }>();
+  const board = opened?.project ? boards.find((board) => board.projectId === opened.project && !board.writer)
+    ?? boards.find((board) => board.projectId === opened.project) : undefined;
+  const map = useMemo(() => fleetMap(machines, fleet, grouping, projects), [machines, fleet, grouping, projects]);
   const [flights, setFlights] = useState<Flight[]>([]);
   const [now, setNow] = useState(() => performance.now());
   const [flash, setFlash] = useState<string | undefined>();
@@ -95,56 +140,203 @@ export function FleetMap({ machines, fleet, messages, boards = [], onOpen }: {
     return () => window.clearTimeout(timer);
   }, [flash]);
 
-  // The picture's extent, fitted to the pane with room for the labels; `u` is how many picture units one screen pixel is.
-  const xs = [0, ...map.machines.map((m) => m.x), ...map.agents.map((a) => a.x)];
-  const ys = [0, ...map.machines.map((m) => m.y), ...map.agents.map((a) => a.y)];
-  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const margin = 48; // pixels kept around the picture for marks and labels
-  const u = Math.max((maxX - minX || 1) / Math.max(40, size.w - 2 * margin), (maxY - minY || 1) / Math.max(40, size.h - 2 * margin), 0.05);
-  const pad = margin * u;
-  const view = `${minX - pad} ${minY - pad} ${maxX - minX + 2 * pad} ${maxY - minY + 2 * pad}`;
-  const px = (n: number) => n * u;
-  if (machines.length === 0) return <div className="fleet-map fleet-map--empty"><p className="muted m-0">{t('machines-empty')}</p></div>;
+  const point = useMemo(() => fitMap(map, size.w, size.h), [map, size]);
+  const hubName = t('map-hub');
+  const otherName = t('map-other');
+  const namesCount = t('map-label', { machines: machines.length, agents: map.agents.length });
+  const { labels, hidden, names, unplaced } = useMemo(() => {
+    const names = new Map(map.groups.map((group) => [group.id, visible(group.name) || otherName]));
+    const groupLabels = map.groups.map((group): MapLabel => ({
+      ...point(group), w: labelWidth(names.get(group.id) ?? '', 130) + 32, h: 24,
+      key: `group:${group.id}`, kind: 'group', direction: group.angle + Math.PI / 2,
+    }));
+    const agentLabels = map.agents.map((agent): MapLabel => ({
+      ...point(agent), w: labelWidth(grouping === 'projects'
+        ? (agent.name.length >= agent.machineName.length ? visible(agent.name) : visible(agent.machineName))
+        : visible(agent.name), 136),
+      h: grouping === 'projects' ? 39 : 24, key: `agent:${agent.id}`, kind: 'agent',
+      state: agent.state, direction: Math.atan2(agent.y, agent.x),
+    }));
+    const labels = mapLabels([
+      { ...point(map.hub), w: labelWidth(hubName, 152), h: 24, key: 'hub', kind: 'hub', direction: 0 },
+      ...groupLabels, ...agentLabels,
+    ], [
+      { ...point(map.hub), w: 30, h: 30 },
+      ...map.groups.map((group) => ({ ...point(group), w: 26, h: 26 })),
+      ...map.agents.map((agent) => ({ ...point(agent), w: 22, h: 22 })),
+    ], size.w, size.h, labelMode);
+    const byKey = new Map(labels.map((label) => [label.key, label]));
+    const hidden = new Map(map.groups.map((group) => [group.id, group.hidden]));
+    if (labelMode !== 'none') for (const agent of map.agents) {
+      if (!byKey.has(`agent:${agent.id}`)) hidden.set(agent.group, (hidden.get(agent.group) ?? 0) + 1);
+    }
+    const unplaced = new Map(map.groups.filter((group) => !byKey.has(`group:${group.id}`))
+      .map((group, index) => [group.id, index + 1]));
+    return { labels: byKey, hidden, names, unplaced };
+  }, [grouping, hubName, labelMode, map, otherName, point, size]);
+  // The graph changes with its data and dimensions. Animation updates only the flight markers.
+  const scene = useMemo(() => <>
+    <g aria-hidden="true">
+      {map.edges.map((edge, index) => {
+        const from = point(edge.from);
+        const to = point(edge.to);
+        return <line key={index} x1={from.x} y1={from.y} x2={to.x} y2={to.y}
+          className={`fleet-map__edge fleet-map__edge--${edge.kind}${edge.dim ? ' fleet-map__edge--dim' : ''}`} />;
+      })}
+    </g>
+    <g className="fleet-map__hub">
+      <title>{hubName}</title>
+      <circle cx={point(map.hub).x} cy={point(map.hub).y} r={15} />
+      <Tag label={labels.get('hub')} name={hubName} />
+    </g>
+    {map.groups.map((group) => {
+      const { x, y } = point(group);
+      const name = names.get(group.id) ?? '';
+      const count = hidden.get(group.id) ?? 0;
+      const hosts = grouping === 'projects' ? [...new Set([
+        ...locations.filter((location) => location.projectId === group.id)
+          .map((location) => visible(machines.find((machine) => machine.id === location.node)?.name ?? '')),
+        ...map.agents.filter((agent) => agent.group === group.id).map((agent) => visible(agent.machineName)),
+      ].filter(Boolean))] : [];
+      const title = [
+        group.online ? name : t('map-machine-offline', { name }),
+        ...hosts, count > 0 ? t('map-labels-more-title', { count }) : '',
+      ].filter(Boolean).join(' · ');
+      const contents = <>
+        <title>{title}</title>
+        <rect x={x - 13} y={y - 13} width={26} height={26} rx={grouping === 'machines' ? 6 : 13} />
+        <Tag label={labels.get(`group:${group.id}`)} name={name} count={count} />
+        {unplaced.has(group.id) && <text x={x} y={y + 4} textAnchor="middle" aria-hidden="true">{unplaced.get(group.id)}</text>}
+      </>;
+      if (grouping === 'machines') return <a key={group.id} href={`#/machines/${encodeURIComponent(group.id)}`}
+        className={`fleet-map__machine${group.online ? '' : ' fleet-map__machine--off'}`} aria-label={title} onClick={onNavigate}>{contents}</a>;
+      return <g key={group.id} className="fleet-map__project" role="button" tabIndex={0} aria-label={title}
+        onClick={(event) => setOpened({ project: group.id, trigger: event.currentTarget })}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          setOpened({ project: group.id, trigger: event.currentTarget });
+        }}>{contents}</g>;
+    })}
+    {map.agents.map((agent) => {
+      const { x, y } = point(agent);
+      const name = visible(agent.name);
+      const state = t(`state-${agent.state}`);
+      const machine = grouping === 'projects' ? visible(agent.machineName) : undefined;
+      return <g key={agent.id} className={`fleet-map__agent fleet-map__agent--${agent.state}${flash === agent.id ? ' fleet-map__agent--flash' : ''}`}
+        role="button" tabIndex={0} aria-label={[t('map-agent', { name, state }), machine].filter(Boolean).join(' · ')}
+        onClick={() => onOpen(agent.id)} onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(agent.id); }
+        }}>
+        <title>{[name, state, machine].filter(Boolean).join(' · ')}</title>
+        <circle cx={x} cy={y} r={7} style={{ fill: agent.accent }} />
+        <circle cx={x} cy={y} r={10.5} className="fleet-map__ring" />
+        <Tag label={labels.get(`agent:${agent.id}`)} name={name} detail={machine} />
+      </g>;
+    })}
+  </>, [flash, grouping, hidden, hubName, labels, locations, machines, map, names, onNavigate, onOpen, point, unplaced]);
+  const empty = machines.length === 0;
   return (
-    <div className="fleet-map" ref={box}>
-      <svg viewBox={view} style={{ fontSize: px(12.5), strokeWidth: px(1.5) }} role="img" aria-label={t('map-label', { machines: machines.length, agents: map.agents.length })} preserveAspectRatio="xMidYMid meet">
-        <g className="fleet-map__edges">
-          {map.edges.map((e, i) => (
-            <line key={i} x1={e.from.x} y1={e.from.y} x2={e.to.x} y2={e.to.y} className={`fleet-map__edge fleet-map__edge--${e.kind}${e.dim ? ' fleet-map__edge--dim' : ''}`} />
-          ))}
-        </g>
-        <g className="fleet-map__hub">
-          <circle cx={0} cy={0} r={px(20)} />
-          {/* Beside the circle, not in it: "Your Agora" (and its translations) is wider than the circle (t-935). */}
-          <text x={px(26)} y={px(4)} textAnchor="start">{t('map-hub')}</text>
-          <text x={0} y={px(36)} textAnchor="middle" className="fleet-map__note">{t('map-you')}</text>
-        </g>
-        {map.machines.map((m) => (
-          <a key={m.id} href={`#/machines/${encodeURIComponent(m.id)}`} className={`fleet-map__machine${m.online ? '' : ' fleet-map__machine--off'}`}>
-            <title>{m.online ? visible(m.name) : t('map-machine-offline', { name: visible(m.name) })}</title>
-            <rect x={m.x - px(13)} y={m.y - px(13)} width={px(26)} height={px(26)} rx={px(6)} />
-            <text x={m.x} y={m.y + px(28)} textAnchor="middle">{visible(m.name).slice(0, 20)}</text>
-            {m.hidden > 0 && <text x={m.x} y={m.y + px(4)} textAnchor="middle" className="fleet-map__more">+{m.hidden}</text>}
-          </a>
-        ))}
-        {map.agents.map((a) => (
-          <g key={a.id} className={`fleet-map__agent fleet-map__agent--${a.state}${flash === a.id ? ' fleet-map__agent--flash' : ''}`} role="button" tabIndex={0}
-            aria-label={t('map-agent', { name: visible(a.name), state: t(`state-${a.state}`) })}
-            onClick={() => onOpen(a.id)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(a.id); } }}>
-            <title>{`${visible(a.name)} · ${t(`state-${a.state}`)}`}</title>
-            <circle cx={a.x} cy={a.y} r={px(8)} style={{ fill: a.accent }} />
-            <circle cx={a.x} cy={a.y} r={px(11.5)} className="fleet-map__ring" style={{ strokeWidth: px(2.5) }} />
-          </g>
-        ))}
-        <g className="fleet-map__flights" aria-hidden>
-          {flights.map((f) => {
-            const p = along(f.path, (now - f.start) / FLIGHT_MS);
-            return f.card
-              ? <rect key={f.key} x={p.x - px(6)} y={p.y - px(4.5)} width={px(12)} height={px(9)} rx={px(1.5)} className="fleet-map__card"><title>{f.words}</title></rect>
-              : <circle key={f.key} cx={p.x} cy={p.y} r={px(4.5)} className="fleet-map__dot"><title>{f.words}</title></circle>;
-          })}
-        </g>
-      </svg>
+    <div className="fleet-map-frame">
+      {!empty && <div className="fleet-map__tools">
+        <SegmentedControl<MapGrouping> label={t('fleet-group-by')} value={grouping}
+          items={[{ value: 'machines', label: t('shell-group-machines') }, { value: 'projects', label: t('shell-group-projects') }]}
+          onChange={(next) => {
+            if (next !== grouping) { setFlights([]); setFlash(undefined); }
+            setChosen(next);
+            remember(GROUPING_KEY, next);
+          }} />
+        <label className="fleet-map__labels">{t('office-labels')}
+          <select value={labelMode} onChange={(event) => {
+            const next = event.currentTarget.value as MapLabelMode;
+            setLabelMode(next);
+            remember(LABELS_KEY, next);
+          }}>
+            <option value="all">{t('office-labels-all')}</option>
+            <option value="busiest">{t('map-labels-busiest')}</option>
+            <option value="none">{t('office-labels-none')}</option>
+          </select>
+        </label>
+      </div>}
+      <div className={`fleet-map${empty ? ' fleet-map--empty' : ''}`} ref={box}>
+        {empty ? <p className="muted m-0">{t('machines-empty')}</p> :
+          <svg aria-label={grouping === 'machines' ? namesCount : t('map-panel')} viewBox={`0 0 ${size.w} ${size.h}`} role="group">
+            {scene}
+            <g className="fleet-map__flights" aria-hidden="true">
+              {flights.map((flight) => {
+                const p = point(along(flight.path, (now - flight.start) / FLIGHT_MS));
+                return flight.card
+                  ? <rect key={flight.key} x={p.x - 6} y={p.y - 4.5} width={12} height={9} rx={1.5} className="fleet-map__card"><title>{flight.words}</title></rect>
+                  : <circle key={flight.key} cx={p.x} cy={p.y} r={4.5} className="fleet-map__dot"><title>{flight.words}</title></circle>;
+              })}
+            </g>
+          </svg>}
+      </div>
+      {!empty && (unplaced.size > 0 || !labels.has('hub')) && <div className="fleet-map__group-key">
+        {!labels.has('hub') && <span>{hubName}</span>}
+        {[...unplaced].map(([id, index]) => {
+          const count = hidden.get(id) ?? 0;
+          return <span key={id}>{index}. {names.get(id)} {count > 0 && t('map-labels-more', { count })}</span>;
+        })}
+      </div>}
+      {!empty && <MapLegend />}
+      {opened && (board
+        ? <BoardView key={boardKey(board)} board={board} onClose={() => setOpened(undefined)} returnFocus={opened.trigger} onNavigate={onNavigate} />
+        : <ProjectAgents name={names.get(opened.project) ?? otherName} trigger={opened.trigger}
+          agents={fleet.filter((agent) => !agent.closed && (agent.projectId ?? '') === opened.project)}
+          onClose={() => setOpened(undefined)} onOpen={(id) => { setOpened(undefined); onOpen(id); }} />)}
     </div>
   );
+}
+
+function ProjectAgents({ name, agents, trigger, onClose, onOpen }: {
+  name: string; agents: AgentTileModel[]; trigger: SVGElement; onClose: () => void; onOpen: (id: string) => void;
+}) {
+  const openingAgent = useRef(false);
+  return <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="kit-overlay" />
+      <Dialog.Content className="kit-dialog" aria-describedby={undefined} onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        if (!openingAgent.current && trigger.isConnected) trigger.focus();
+      }}>
+        <div className="col-span-2 flex min-w-0 items-center justify-between gap-3">
+          <Dialog.Title className="kit-dialog__title truncate">{name}</Dialog.Title>
+          <Dialog.Close className="ide-iconbtn" aria-label={t('diff-close')}><Icon name="close" /></Dialog.Close>
+        </div>
+        <div className="col-span-2 grid gap-2">
+          {agents.length === 0 && <p className="m-0 text-muted">{t('fleet-no-agents-here')}</p>}
+          {sortFleet(agents).map((agent) => <button key={agent.id} type="button" className="kit-btn min-h-11 justify-between"
+            onClick={() => { openingAgent.current = true; onOpen(agent.id); }}>
+            <span className="min-w-0 truncate">{visible(agent.name)} · {visible(agent.machine)}</span>
+            <StateBadge state={agent.state} />
+          </button>)}
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}
+
+function Tag({ label, name, detail, count = 0 }: { label?: MapLabel; name: string; detail?: string; count?: number }) {
+  if (!label) return null;
+  return <foreignObject x={label.x - label.w / 2} y={label.y - label.h / 2} width={label.w} height={label.h} aria-hidden="true">
+    <div className="fleet-map__tag">
+      <div>
+        {label.kind === 'agent' && <i className="fleet-map__legend-ring" />}
+        <span>{name}</span>
+        {count > 0 && <small title={t('map-labels-more-title', { count })}>{t('map-labels-more', { count })}</small>}
+      </div>
+      {detail && <small className="fleet-map__tag-machine">{detail}</small>}
+    </div>
+  </foreignObject>;
+}
+
+function MapLegend() {
+  return <div className="fleet-map__legend" aria-label={t('map-legend')} role="group">
+    <span><i className="fleet-map__legend-line" aria-hidden="true" />{t('map-legend-line')}</span>
+    <span><i className="fleet-map__legend-dot" aria-hidden="true" />{t('map-legend-message')}</span>
+    {(['working', 'needs-you', 'idle', 'finished', 'unknown'] as const).map((state) => (
+      <span key={state} className={`fleet-map__agent--${state}`}><i className="fleet-map__legend-ring" aria-hidden="true" />{t(`state-${state}`)}</span>
+    ))}
+  </div>;
 }
