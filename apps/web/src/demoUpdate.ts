@@ -5,6 +5,8 @@ import type { UpdateActions } from './net/nodeUpdate';
 import type { MachineModel } from './net/view';
 
 export const demoUpdate = () => { try { return new URLSearchParams(location.search).has('demo-update'); } catch { return false; } };
+/** ADR-0019 Amendment C, C0 (t-5509): `?demo-update=none`, a hub that keeps no release (Machines says so, and offers nothing). */
+const demoNoneKept = () => { try { return new URLSearchParams(location.search).get('demo-update') === 'none'; } catch { return false; } };
 /** t-601, with `?demo-lan` as well: one more Mac, out of reach for two and a half minutes since its update said `restarting`. */
 const demoLan = () => { try { return new URLSearchParams(location.search).has('demo-lan'); } catch { return false; } };
 
@@ -31,7 +33,7 @@ function lanMac(now: number): MachineModel {
 
 const enc = new TextEncoder();
 export const demoUpdateActions: UpdateActions = {
-  releases: async () => ({
+  releases: async () => (demoNoneKept() ? { hubVersion: '0.3.50', releases: [] } : {
     hubVersion: '0.3.50',
     releases: [{
       version: '0.3.50',

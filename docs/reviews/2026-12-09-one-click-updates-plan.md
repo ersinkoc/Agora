@@ -27,8 +27,10 @@ hub; the desktop apps are told of theirs.
    itself: Amendment A decision 3 took this as the "safer choice", built in `crates/agora/src/releasescmd.rs`, with storage under
    `<hub>/releases/<version>/`. Every update tonight used `agora update` on each machine, and that command does not keep anything for
    the hub.
-   - On blackview's real hub: not yet checked when this was written. A read-only `agora hub releases list` was asked of agent-113
-     (2026-12-09); its answer is added here when it comes.
+   - On blackview's real hub (agent-113, read-only, 2026-12-09): it keeps **0.3.50 and 0.3.55**, added by hand on 2 and 5 December,
+     in its data folder `~/.agora/hub-lan`, and it runs 0.3.64. Nothing it keeps is newer than any machine, so the window has nothing
+     to offer. The data folder is not `~/.agora/hub`, so `agora hub releases add` there needs `--hub-dir`; step 0 reads the folder from
+     `machine.toml`.
 2. **The window offers only what the hub keeps.** `NetworkView` asks `ReleaseList`, which is answered only for the owner
    (`server/settings.rs`). `offerFor` (`net/nodeUpdate.ts`) offers a machine the newest kept release of its channel that is newer than
    the machine and **not newer than the hub**. With nothing kept there is no offer, so neither "Update to X" nor "Update machines…" shows.

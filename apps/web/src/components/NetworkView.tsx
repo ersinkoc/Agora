@@ -58,7 +58,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   // The release each machine can be updated to (from the hub's list, never newer than the hub), and the update opened from a machine's
   // menu: frozen when it is opened (the machine, the release and the hub's version), so the dialog outlives the machine's restart, a new
   // list and a put-back, and closes only when the person closes it.
-  const [offers, setOffers] = useState<{ hubVersion: string; byMachine: Map<string, UpdateOffer> }>();
+  // `noneKept` (ADR-0019 Amendment C, C0): the hub answered and keeps no release, so no machine can be updated from here.
+  const [offers, setOffers] = useState<{ hubVersion: string; byMachine: Map<string, UpdateOffer>; noneKept: boolean }>();
   const [opened, setOpened] = useState<{ machine: MachineModel; offer: UpdateOffer; hubVersion: string }>();
   // ADR-0086 Amendment B (t-947): a machine's permission to take over this Agora, being changed (the owner's window with this device's key).
   const takeOver = useTakeOverAccess();
@@ -75,7 +76,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
         const o = await offerFor(releases, m.build ?? '', m.releaseTarget ?? '', m.updateChannel ?? '', hubVersion);
         if (o) byMachine.set(m.id, o);
       }
-      if (live) setOffers({ hubVersion, byMachine });
+      if (live) setOffers({ hubVersion, byMachine, noneKept: releases.length === 0 });
     }, () => { if (live) setOffers(undefined); });
     return () => { live = false; };
   }, [updates, updateKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -114,6 +115,11 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
       })}><Icon name="download" />{t('fleet-update-open')}</Button>}
       <Button variant="primary" aria-expanded={adding} aria-controls="machines-add" onClick={() => (adding ? setAdding(false) : add())}><Icon name="plus" />{t('machines-add')}</Button>
     </div>
+
+    {/* ADR-0019 Amendment C, C0 (t-5509): with no release kept the update items never show; this says why and what gives one. */}
+    {offers?.noneKept && <p className="muted m-0 machines-updates-none">
+      {t('machines-updates-none')} <code dir="ltr" className="machines-cmd whitespace-nowrap">{t('machines-updates-none-command')}</code>
+    </p>}
 
     {adding && <section id="machines-add" ref={addPanel} tabIndex={-1} aria-labelledby="machines-add-title" className="kit-card machines-add">
       <h2 id="machines-add-title" className="machines-add__title">{t('machines-add')}</h2>

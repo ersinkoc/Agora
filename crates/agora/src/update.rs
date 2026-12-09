@@ -598,6 +598,10 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         if !o.check {
             keep_release_agent_list(say, o, &base, &wanted, true);
             keep_release_rules_list(say, o, &base, &wanted, true);
+            // A hub updated before C0 keeps nothing for its nodes: this program's own release is kept now.
+            if wanted == current {
+                keep_for_hub(say, o, &wanted);
+            }
         }
         return ExitCode::SUCCESS;
     }
@@ -650,6 +654,10 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             );
             keep_release_agent_list(say, o, &base, &wanted, false);
             keep_release_rules_list(say, o, &base, &wanted, false);
+            // An older release asked for by name stays this machine's alone: its nodes are offered only newer ones.
+            if !newer(current, &wanted) {
+                keep_for_hub(say, o, &wanted);
+            }
             // macOS asks again whether the new program may use the local network; until then a node started by the login service
             // cannot reach a hub on another machine.
             if agora_platform::SERVICES_NEED_NETWORK_PERMISSION_AFTER_UPDATE
@@ -691,6 +699,53 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             say.err(id, &[("reason", reason.into())]);
             ExitCode::from(1)
         }
+    }
+}
+
+/// ADR-0019 Amendment C, C0 (t-5509): on the machine that runs the hub (its data folder is there), the release `agora update` installed
+/// is kept for the hub's nodes too, exactly as `agora hub releases add` keeps it (every program of the manifest downloaded and checked,
+/// the newest three of each channel kept), under the key this update checked it with. So the window can offer it to the other machines
+/// without a second command. Never with `--unsigned`, never again for a release kept already, and never fails the command: a release
+/// that cannot be kept is reported, with the command that keeps it by hand.
+fn keep_for_hub(say: &Say, o: &Opts, version: &str) {
+    if o.unsigned {
+        return;
+    }
+    // The hub's data folder: `--hub-dir`, else the one `machine.toml` names for this machine's hub (a hub set up by `agora` may keep
+    // it elsewhere than `<home>/hub`, as `hub-lan`), else `<home>/hub`.
+    let hub = match (&o.hub_dir, crate::frontdoor::load(&home())) {
+        (Some(dir), _) => dir.clone(),
+        (None, Some(m)) if m.has("hub") => m.hub_dir.clone(),
+        _ => crate::hubcli::hub_dir(o),
+    };
+    if !hub.is_dir() || agora_hub::releases::dir_in(&hub).join(version).exists() {
+        return;
+    }
+    let key_file = o
+        .release_key
+        .clone()
+        .unwrap_or_else(|| home().join("release-key"));
+    match crate::releasescmd::add(o, &hub, version, &key_file) {
+        Ok(m) => {
+            // What it took on this disk, rounded up to whole megabytes (a hub's machine keeps up to three per channel).
+            let bytes: u64 = m.targets.iter().map(|t| t.size).sum();
+            let megabytes = bytes.div_ceil(1_000_000);
+            say.out(
+                key!("cli-update-hub-kept"),
+                &[
+                    ("version", m.version.clone().into()),
+                    ("count", i64::try_from(m.targets.len()).unwrap_or(0).into()),
+                    (
+                        "megabytes",
+                        i64::try_from(megabytes).unwrap_or(i64::MAX).into(),
+                    ),
+                ],
+            );
+        }
+        Err((_, reason)) => say.err(
+            key!("cli-update-hub-keep-failed"),
+            &[("version", version.into()), ("reason", reason.into())],
+        ),
     }
 }
 

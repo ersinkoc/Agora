@@ -2161,6 +2161,9 @@ forget-machine-reason-other = Unutulamadı. Yeniden deneyin.
 
 # My machines as cards (the redesign's PR 9): the page's header, the steps to add a machine, the strip of counts, a machine's card.
 machines-intro = Agora'nıza bağlı her makine. Bir makine uzaktayken ajanları orada çalışmaya devam eder.
+# ADR-0019 Amendment C, C0 (t-5509): Machines, when your Agora keeps no release for its machines.
+machines-updates-none = Makineler buradan güncellenemez: Agora'nız hiçbir sürüm tutmuyor. Bir sürüm tutması için Agora'nızın çalıştığı makinede şunu girin:
+machines-updates-none-command = agora update
 machines-add = Makine ekle
 machines-add-step-allow = Yeni bir makinenin katılmasına izin verin. 10 dakika açık kalır.
 machines-add-step-run = Yeni makinede şu komutu çalıştırın:

@@ -335,6 +335,18 @@ it until the maintainer decides. The findings and the build plan are in
 
 A window without these keeps today's behaviour.
 
+Built (2026-12-09, t-5509 step 0, C0 only; agent-204 OK'd it before the rest is decided, since it changes no Accepted decision):
+- `agora update` on a machine with a hub data folder (`--hub-dir`, else the one `machine.toml` names for its hub, as `hub-lan`, else
+  `<home>/hub`) keeps the release it installed for the hub's nodes, through the same function as `agora hub releases add`
+  (`releasescmd::add`), under the key that update checked it with. That downloads every program the manifest lists, not only this
+  machine's: five programs of 33 to 44 MB, 185 MB for 0.3.64. The newest three of each channel are kept, so about 560 MB per channel.
+  The message says how many megabytes it kept.
+- It does so also when this program is already the newest release and the hub lacks it, so a hub updated before this gets it on its next
+  `agora update`.
+- It never keeps anything with `--unsigned`, for an older release asked for by name, for one kept already, or for `--check`.
+- A release that cannot be kept is reported with the command that keeps it, and the update stays done.
+- With no release kept, Machines says so, and that `agora update` on the hub's machine keeps one.
+
 **Threat model (rows to add when accepted).**
 - A compromised release host can show a notice only for a manifest the release key signed.
 - A compromised hub can still not make any node apply anything: each node's own pin and its signed decision still decide.

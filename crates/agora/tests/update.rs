@@ -1502,3 +1502,207 @@ fn the_staging_folder_is_made_private_by_the_call_that_makes_it() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// ADR-0019 Amendment C, C0 (t-5509): `agora update` on the machine that runs the hub (its data folder is there, where `machine.toml`
+/// names it) also keeps the release for the hub's nodes, as `agora hub releases add` would, so the window can offer it. A machine
+/// without a hub folder keeps nothing; a release kept already is not fetched again; an older one asked for by name is not kept; a release
+/// this program already is gets kept when the hub lacks it (a hub updated before this); a release whose other programs do not check out
+/// is reported, the update itself done, and nothing is kept.
+#[test]
+fn update_on_the_hubs_machine_keeps_the_release_for_its_nodes() {
+    let Some((triple, ext)) = triple_and_ext() else {
+        return;
+    };
+    if Command::new("curl").arg("--version").output().is_err()
+        || Command::new("ssh-keygen").arg("-?").output().is_err()
+    {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("agora-update-hub-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let release_key = keygen(&dir, "release");
+    let name = format!("agora-{triple}{ext}");
+    let current = env!("CARGO_PKG_VERSION");
+    // Another target, sorted with this one as the manifest's canonical form wants.
+    let other = if triple == "aarch64-apple-darwin" {
+        ("x86_64-unknown-linux-gnu", "agora-x86_64-unknown-linux-gnu")
+    } else {
+        ("aarch64-apple-darwin", "agora-aarch64-apple-darwin")
+    };
+    let program_of = |v: &str| format!("#!/bin/sh\necho 'Agora {v}'\n").into_bytes();
+    let two_targets = |version: &str, program: &[u8], other_program: &[u8]| {
+        let mut rows = [
+            (triple, name.as_str(), program),
+            (other.0, other.1, other_program),
+        ];
+        rows.sort_by(|a, b| a.0.cmp(b.0));
+        let rows: Vec<String> = rows
+            .iter()
+            .map(|(t, f, p)| {
+                format!(
+                    "{{\"target\":\"{t}\",\"file\":\"{f}\",\"size\":{},\"sha256\":\"{}\"}}",
+                    p.len(),
+                    sha256_hex(p)
+                )
+            })
+            .collect();
+        format!(
+            "{{\"format\":1,\"version\":\"{version}\",\"channel\":\"stable\",\"published_ms\":1,\"targets\":[{}]}}\n",
+            rows.join(",")
+        )
+        .into_bytes()
+    };
+    let other_program = b"another system's program".to_vec();
+    let mut files = HashMap::new();
+    // 9.9.9: both programs served. 9.9.7: the other program served with other bytes than its entry. 0.0.1: older than this program.
+    for (version, other_served) in [
+        ("9.9.9", other_program.clone()),
+        ("9.9.7", b"not what the manifest names".to_vec()),
+        (current, other_program.clone()),
+        ("0.0.1", other_program.clone()),
+    ] {
+        let program = program_of(version);
+        let m = two_targets(version, &program, &other_program);
+        files.insert(
+            format!("/releases/download/v{version}/agora-manifest.json.sig"),
+            sign_manifest(&dir, &m, &release_key),
+        );
+        files.insert(
+            format!("/releases/download/v{version}/agora-manifest.json"),
+            m,
+        );
+        files.insert(format!("/releases/download/v{version}/{name}"), program);
+        files.insert(
+            format!("/releases/download/v{version}/{}", other.1),
+            other_served,
+        );
+        files.insert(
+            format!("/releases/tag/v{version}"),
+            b"release page".to_vec(),
+        );
+        // A release before 0.3.50 is checked by its checksum and signature files, as it was published.
+        if version == "0.0.1" {
+            let asset = dir.join("old-asset");
+            std::fs::write(&asset, program_of(version)).unwrap();
+            files.insert(
+                format!("/releases/download/v{version}/{name}.sha256"),
+                format!("{}  {name}\n", sha256_hex(&program_of(version))).into_bytes(),
+            );
+            files.insert(
+                format!("/releases/download/v{version}/{name}.sig"),
+                sign(&asset, &release_key),
+            );
+        }
+    }
+    let port = serve(files, current);
+    let base = format!("http://127.0.0.1:{port}/releases/download");
+    let key = allowed(&dir, &release_key, "release-key");
+
+    let program = dir.join("agora-under-test");
+    let run = |args: &[&str], home: &Path| {
+        std::fs::copy(AGORA, &program).unwrap();
+        let out = Command::new(&program)
+            .arg("update")
+            .args(args)
+            .args(["--release-url", &base])
+            .env("AGORA_HOME", home)
+            .env("LC_ALL", "en_US.UTF-8")
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let hub_home = dir.join("hub-home");
+    let releases = hub_home.join("hub").join("releases");
+    std::fs::create_dir_all(hub_home.join("hub")).unwrap();
+    std::fs::copy(&key, hub_home.join("release-key")).unwrap();
+    let node_home = dir.join("node-home");
+    std::fs::create_dir_all(&node_home).unwrap();
+    std::fs::copy(&key, node_home.join("release-key")).unwrap();
+
+    // A machine with no hub folder: updated, nothing kept, no hub folder made.
+    let (ok, out, err) = run(&["--version", "9.9.9"], &node_home);
+    assert!(ok && !out.contains("keeps release"), "{out} {err}");
+    assert!(!node_home.join("hub").exists());
+
+    // The hub's machine: updated, and the release kept with every program of its manifest.
+    let (ok, out, err) = run(&["--version", "9.9.9"], &hub_home);
+    assert!(
+        ok && out.contains("also keeps release 9.9.9") && out.contains("1 MB on this disk"),
+        "{out} {err}"
+    );
+    let kept = releases.join("9.9.9");
+    assert_eq!(
+        std::fs::read(kept.join(&name)).unwrap(),
+        program_of("9.9.9")
+    );
+    assert_eq!(std::fs::read(kept.join(other.1)).unwrap(), other_program);
+    assert!(kept.join("agora-manifest.json.sig").is_file());
+
+    // Kept already: not fetched or said again.
+    let (ok, out, err) = run(&["--version", "9.9.9"], &hub_home);
+    assert!(ok && !out.contains("keeps release"), "{out} {err}");
+
+    // Another program that does not check out: the update is done, the keeping is reported with its command, nothing is left.
+    let (ok, out, err) = run(&["--version", "9.9.7"], &hub_home);
+    assert!(
+        ok && err.contains("could not be kept") && err.contains("agora hub releases add 9.9.7"),
+        "{out} {err}"
+    );
+    assert!(!releases.join("9.9.7").exists());
+    let left: Vec<String> = std::fs::read_dir(&releases)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(left, ["9.9.9"], "a staging folder was left: {left:?}");
+
+    // An older release asked for by name: installed, not kept for the nodes.
+    let (ok, out, err) = run(&["--version", "0.0.1"], &hub_home);
+    assert!(
+        ok && out.contains("older") && !out.contains("keeps release"),
+        "{out} {err}"
+    );
+    assert!(!releases.join("0.0.1").exists());
+
+    // This program is the newest release already, and the hub lacks it: kept now; then not again.
+    let (ok, out, err) = run(&[], &hub_home);
+    assert!(
+        ok && out.contains(&format!("also keeps release {current}")),
+        "{out} {err}"
+    );
+    assert!(releases.join(current).join("agora-manifest.json").is_file());
+    let (ok, out, err) = run(&[], &hub_home);
+    assert!(ok && !out.contains("keeps release"), "{out} {err}");
+    // A hub whose data folder `machine.toml` names elsewhere than `<home>/hub` (as `agora` sets up `hub-lan`): kept there.
+    let lan_home = dir.join("lan-home");
+    let lan = lan_home.join("hub-lan");
+    std::fs::create_dir_all(&lan).unwrap();
+    std::fs::copy(&key, lan_home.join("release-key")).unwrap();
+    std::fs::write(
+        lan_home.join("machine.toml"),
+        format!(
+            "roles = [\"hub\", \"node\"]\nui = \"none\"\nhub_listen = \"127.0.0.1:7444\"\nhub_names = []\nhub_dir = \"{}\"\nnode_projects = []\n",
+            lan.display()
+        ),
+    )
+    .unwrap();
+    let (ok, out, err) = run(&["--version", "9.9.9"], &lan_home);
+    assert!(
+        ok && out.contains("also keeps release 9.9.9"),
+        "{out} {err}"
+    );
+    assert!(lan.join("releases").join("9.9.9").join(&name).is_file());
+    assert!(!lan_home.join("hub").exists());
+
+    // `--check` changes nothing, also on the hub's machine.
+    std::fs::remove_dir_all(releases.join(current)).unwrap();
+    let (ok, out, err) = run(&["--check"], &hub_home);
+    assert!(ok && !out.contains("keeps release"), "{out} {err}");
+    assert!(!releases.join(current).exists());
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

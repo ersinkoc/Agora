@@ -307,6 +307,22 @@ describe('updating a machine from its menu', () => {
     expect(dialog()).toBeNull();
   });
 
+  // ADR-0019 Amendment C, C0 (t-5509): a hub that keeps no release offers nothing, and Machines says why and what to enter.
+  it('says when your Agora keeps no release, and not when it keeps one', async () => {
+    const note = () => host.querySelector('.machines-updates-none');
+    show(mac(), { releases: async () => ({ releases: [], hubVersion: '0.3.50' }), update: async () => {} });
+    for (let i = 0; i < 100 && !note(); i++) await settle();
+    expect(strip(note()?.textContent)).toContain("Machines can't be updated from here");
+    expect(note()?.querySelector('code')?.textContent).toBe('agora update');
+    show(mac({ build: '0.3.48' }), { releases: async () => ({ releases: [release('0.3.50')], hubVersion: '0.3.50' }), update: async () => {} });
+    for (let i = 0; i < 100 && note(); i++) await settle();
+    expect(note()).toBeNull();
+    // A window the hub does not answer (not its owner) says nothing.
+    show(mac({ build: '0.3.47' }), { releases: async () => { throw { code: 'auth.forbidden' }; }, update: async () => {} });
+    await settle();
+    expect(note()).toBeNull();
+  });
+
   it('after a put-back it says so and never offers a fresh confirm by itself', async () => {
     const updates: UpdateActions = { releases: async () => ({ releases: [release('0.3.50')], hubVersion: '0.3.50' }), update: async () => {} };
     show(mac(), updates);

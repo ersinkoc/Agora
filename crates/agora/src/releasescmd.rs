@@ -25,8 +25,15 @@ fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
-/// `add`: everything checked in a private folder of its own, then put in place in one rename.
-fn add(o: &Opts, hub: &Path, version: &str) -> Result<release::Manifest, (&'static str, String)> {
+/// `add`: everything checked in a private folder of its own, then put in place in one rename. `key_file` is the pin: for `releases
+/// add`, `--release-key` or `<hub dir>/release-key`; for `agora update` on the hub's machine (ADR-0019 Amendment C, C0), the key that
+/// update checked the release with. Either falls back to the release key this program carries when it is absent.
+pub(crate) fn add(
+    o: &Opts,
+    hub: &Path,
+    version: &str,
+    key_file: &Path,
+) -> Result<release::Manifest, (&'static str, String)> {
     let fail = |e: String| (key!("cli-hub-releases-failed"), e);
     let refused = |e: agora_protocol::Error| {
         let detail = e
@@ -55,11 +62,7 @@ fn add(o: &Opts, hub: &Path, version: &str) -> Result<release::Manifest, (&'stat
     )
     .map_err(fail)?;
     let sig = String::from_utf8(sig).map_err(|_| fail("the signature is not text".into()))?;
-    let key_file = o
-        .release_key
-        .clone()
-        .unwrap_or_else(|| hub.join("release-key"));
-    let key = release::pinned_key(&key_file).map_err(refused)?;
+    let key = release::pinned_key(key_file).map_err(refused)?;
     let manifest = release::verify_manifest(&bytes, &sig, &key).map_err(refused)?;
     let channel = release::channel_of(version);
     // The version and channel it was asked for; every target is checked below.
@@ -209,7 +212,11 @@ pub fn hub_releases(say: &Say, o: &Opts) -> ExitCode {
             if let Some(code) = crate::update::typed_key_missing(say, o) {
                 return code;
             }
-            match add(o, &hub, version) {
+            let key_file = o
+                .release_key
+                .clone()
+                .unwrap_or_else(|| hub.join("release-key"));
+            match add(o, &hub, version, &key_file) {
                 Ok(m) => {
                     say.out(
                         key!("cli-hub-releases-added"),

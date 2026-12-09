@@ -1,0 +1,1 @@
+- `agora update` on the machine that runs your Agora also keeps the release for your other machines, so they can be updated to it from the window; Machines says when your Agora keeps no release, and what to enter to keep one (t-5509).

@@ -2233,6 +2233,9 @@ forget-machine-reason-other = It could not be forgotten. Try again.
 
 # My machines as cards (the redesign's PR 9): the page's header, the steps to add a machine, the strip of counts, a machine's card.
 machines-intro = Every machine connected to your Agora. Agents keep running on a machine while it is away.
+# ADR-0019 Amendment C, C0 (t-5509): Machines, when your Agora keeps no release for its machines.
+machines-updates-none = Machines can't be updated from here: your Agora keeps no release. To keep one, enter this on its machine:
+machines-updates-none-command = agora update
 machines-add = Add a machine
 machines-add-step-allow = Allow a new machine to join. It stays open for 10 minutes.
 machines-add-step-run = On the new machine, run this command:
