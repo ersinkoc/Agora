@@ -323,6 +323,8 @@ describe('Screen password', () => {
   it('is a form whose labels name their fields, and keeps the password rules', async () => {
     const onSet = vi.fn(async () => ({ ok: true as const }));
     render(<ScreenPasswordSettings passwordSet={false} onSet={onSet} idle={0} onIdle={() => {}} />);
+    expect(host.querySelector('input[type="password"]')).toBeNull();
+    click(byName('button', t('password-open-set'))!);
     const field = (name: string) => host.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
     for (const [name, label] of [['new', 'New password'], ['again', 'Type it again']] as const) {
       expect(host.querySelector(`label[for="${field(name).id}"]`)?.textContent).toBe(label);

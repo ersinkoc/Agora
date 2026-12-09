@@ -6,7 +6,7 @@ import { IDLE_CHOICES, type IdleMinutes } from '../net/idle';
 import { MIN_PASSWORD, type PasswordResult } from '../net/session';
 import { Icon } from './Icon';
 import { Button, Pill, SettingRow } from './kit';
-import { SettingsCard } from './SettingsCard';
+import { SettingsBlock, SettingsCard } from './SettingsCard';
 
 const notice = (r: PasswordResult) => (r.ok ? undefined : `password-${r.reason}`);
 
@@ -17,6 +17,7 @@ export function ScreenPasswordSettings({ passwordSet, onSet, idle, onIdle }: {
   idle: IdleMinutes;
   onIdle: (minutes: IdleMinutes) => void;
 }) {
+  const [editing, setEditing] = useState(false);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [again, setAgain] = useState('');
@@ -28,6 +29,13 @@ export function ScreenPasswordSettings({ passwordSet, onSet, idle, onIdle }: {
   const busyRef = useRef(false);
   useEffect(() => () => { setGen.current++; busyRef.current = false; }, []);
   const id = useId();
+  const opener = useRef<HTMLButtonElement>(null);
+  const started = useRef(false);
+  useEffect(() => {
+    if (!editing && started.current) opener.current?.focus();
+    started.current = editing;
+  }, [editing]);
+  const clearFields = () => { setCurrent(''); setNext(''); setAgain(''); };
   const submit = () => {
     if (busyRef.current) return;
     if (next.length < MIN_PASSWORD) { setResult('password-too-short'); return; }
@@ -41,21 +49,30 @@ export function ScreenPasswordSettings({ passwordSet, onSet, idle, onIdle }: {
         busyRef.current = false;
         setBusy(false);
         setResult(r.ok ? 'password-saved' : notice(r));
-        if (r.ok) { setCurrent(''); setNext(''); setAgain(''); }
+        if (r.ok) { clearFields(); setEditing(false); }
       },
-      () => { if (setGen.current === gen) { busyRef.current = false; setBusy(false); } },
+      () => { if (setGen.current === gen) { busyRef.current = false; setBusy(false); setResult('password-failed'); } },
     );
   };
   const field = (name: 'current' | 'new' | 'again', label: string, value: string, set: (v: string) => void, auto: string) => (
     <div className="set-form__row">
       <label htmlFor={`${id}-${name}`} className="set-form__label">{label}</label>
-      <input id={`${id}-${name}`} type="password" name={name} value={value} onChange={(e) => set(e.target.value)} autoComplete={auto} minLength={name === 'new' ? MIN_PASSWORD : undefined} />
+      <input id={`${id}-${name}`} type="password" name={name} value={value} onChange={(e) => set(e.target.value)} autoComplete={auto}
+        autoFocus={name === (passwordSet ? 'current' : 'new')} minLength={name === 'new' ? MIN_PASSWORD : undefined} />
     </div>
   );
   return (
     <SettingsCard icon="lock" title={t('password-title')} description={t(passwordSet ? 'password-desc-set' : 'password-desc')}
       end={<Pill tone={passwordSet ? 'finished' : 'plain'} icon={passwordSet ? <Icon name="check" className="size-3" /> : undefined}>{t(passwordSet ? 'password-state-set' : 'password-state-unset')}</Pill>}>
-      <form className="set-form" onSubmit={(e) => { e.preventDefault(); if (!busy) submit(); }}>
+      {!editing && <SettingsBlock>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="kit-btn" data-variant="secondary" ref={opener} onClick={() => { setResult(undefined); setEditing(true); }}>
+            {t(passwordSet ? 'password-open-change' : 'password-open-set')}
+          </button>
+          {result === 'password-saved' && <p role="status" className="m-0 text-finished">{t(result)}</p>}
+        </div>
+      </SettingsBlock>}
+      {editing && <form className="set-form" onSubmit={(e) => { e.preventDefault(); if (!busy) submit(); }}>
         {passwordSet && field('current', t('password-current'), current, setCurrent, 'current-password')}
         {field('new', t('password-new'), next, setNext, 'new-password')}
         {field('again', t('password-again'), again, setAgain, 'new-password')}
@@ -63,10 +80,11 @@ export function ScreenPasswordSettings({ passwordSet, onSet, idle, onIdle }: {
           <span aria-hidden className="set-form__label" />
           <div className="set-form__actions">
             <Button type="submit" variant="primary" disabled={busy}>{t(passwordSet ? 'password-change' : 'password-set')}</Button>
-            {result && <p role={result === 'password-saved' ? 'status' : 'alert'} className={`m-0 ${result === 'password-saved' ? 'text-finished' : 'text-danger'}`}>{t(result, { min: MIN_PASSWORD })}</p>}
+            <Button disabled={busy} onClick={() => { clearFields(); setResult(undefined); setEditing(false); }}>{t('password-cancel')}</Button>
+            {result && <p role="alert" className="m-0 text-danger">{t(result, { min: MIN_PASSWORD })}</p>}
           </div>
         </div>
-      </form>
+      </form>}
       <SettingRow label={t('idle-lock')} hint={t(passwordSet ? 'idle-lock-hint' : 'idle-lock-hint-no-password')}>
         {(labelId, hintId) => (
           <select aria-labelledby={labelId} aria-describedby={hintId} value={idle} onChange={(e) => onIdle(Number(e.target.value) as IdleMinutes)}>

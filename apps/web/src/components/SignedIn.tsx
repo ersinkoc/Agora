@@ -68,7 +68,6 @@ export function SignedInSettings({ load, end, now: fixedNow }: {
     );
   };
   const now = fixedNow ?? Date.now();
-  const others = sessions?.filter((s) => !s.current).length ?? 0;
   return (
     <SettingsCard id="sessions" icon="globe" title={t('sessions-title')} description={t('sessions-desc')}
       end={sessions ? <Pill>{t('sessions-count', { count: sessions.length })}</Pill> : undefined}>
@@ -104,7 +103,6 @@ export function SignedInSettings({ load, end, now: fixedNow }: {
           })}
         </ul>
       )}
-      {sessions && others === 0 && <p className="set-card__desc m-0">{t('sessions-only-here')}</p>}
     </SettingsCard>
   );
 }

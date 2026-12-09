@@ -8,6 +8,8 @@ import { CHORD_MS } from './registry';
 import { KeyboardSettings } from './KeyboardSettings';
 import { KEYS_KEY, createKeyStore, loadKeys, type KeyStore } from './store';
 import { writeKeys } from './file';
+import { setShowCommandNames } from './commandNames';
+import { AdvancedSection } from '../shell/places/settings/SelfSections';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -19,6 +21,7 @@ let store: KeyStore;
 let mem: ReturnType<typeof memory>;
 beforeEach(() => {
   setLanguage('en');
+  setShowCommandNames(false);
   mem = memory();
   store = createKeyStore({ kv: mem.kv });
   host = document.createElement('div');
@@ -35,14 +38,29 @@ const press = (el: Element, init: KeyboardEventInit) => act(() => { el.dispatchE
 const record = (id: string) => { act(() => button(row(id), t('keys-change')).click()); return button(row(id), t('keys-recording')); };
 
 describe('Settings > Keyboard', () => {
-  it('lists every command with its keys, where it acts, and its id for the file', () => {
+  it('lists every command and shows its identifier in a tooltip by default', () => {
     draw();
     expect(host.querySelectorAll('.keys-row')).toHaveLength(COMMANDS.length);
     expect(caps('palette.open')).toEqual(['Ctrl+K', 'Meta+K', 'Ctrl+Shift+K']);
     expect(caps('attention.next')).toEqual(['N']);
     expect(row('go.home').textContent).toContain(t('keys-no-keys'));
-    expect(row('pane.tab-1').textContent).toContain('pane.tab-1');
+    expect(row('pane.tab-1').textContent).not.toContain('pane.tab-1');
+    expect(row('pane.tab-1').title).toBe('pane.tab-1');
     expect(row('pane.tab-1').textContent).toContain(t('keys-context-tabs'));
+  });
+
+  it('shows command names after opting in through Advanced and remembers the choice', () => {
+    act(() => root.render(<AdvancedSection />));
+    const label = [...host.querySelectorAll('span')].find((item) => item.textContent === t('shell-settings-command-names'));
+    const control = host.querySelector<HTMLButtonElement>(`[role="switch"][aria-labelledby="${label?.id}"]`)!;
+    expect(control.getAttribute('aria-checked')).toBe('false');
+    act(() => control.click());
+    draw();
+    expect(row('pane.tab-1').textContent).toContain('pane.tab-1');
+    expect(row('pane.tab-1').hasAttribute('title')).toBe(false);
+    act(() => root.render(null));
+    draw();
+    expect(row('pane.tab-1').textContent).toContain('pane.tab-1');
   });
 
   it('a new key is recorded by pressing it, kept in this browser, and the row says it changed', () => {

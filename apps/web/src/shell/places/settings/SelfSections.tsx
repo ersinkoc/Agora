@@ -12,6 +12,7 @@ import { isReadCapability } from '../../../plugins/capabilities';
 import { LINE_HEIGHTS, SCROLLBACKS, setTerminalPrefs, terminalPrefs, type TerminalPrefs } from '../../../terminal/prefs';
 import type { SettingsSection } from './sections';
 import { NotificationsSection } from './NotificationsSection';
+import { setShowCommandNames, useShowCommandNames } from '../../../keys/commandNames';
 
 const subscribe = (cb: () => void) => { window.addEventListener('agora-terminal-prefs', cb); return () => window.removeEventListener('agora-terminal-prefs', cb); };
 const usePrefs = (): TerminalPrefs => useSyncExternalStore(subscribe, terminalPrefs, terminalPrefs);
@@ -45,10 +46,14 @@ export function TerminalSection() {
 
 export function AdvancedSection() {
   const p = usePrefs();
+  const showCommandNames = useShowCommandNames();
   return (
     <SettingsCard id="advanced" icon="settings" title={t('shell-settings-advanced')} description={t('shell-settings-advanced-line')}>
       <SettingRow label={t('shell-settings-gpu')} hint={t('shell-settings-gpu-hint')}>
         {(labelId, hintId) => <Toggle labelledBy={labelId} describedBy={hintId} checked={p.gpu} onChange={(v) => setTerminalPrefs({ gpu: v })} />}
+      </SettingRow>
+      <SettingRow label={t('shell-settings-command-names')} hint={t('shell-settings-command-names-hint')}>
+        {(labelId, hintId) => <Toggle labelledBy={labelId} describedBy={hintId} checked={showCommandNames} onChange={setShowCommandNames} />}
       </SettingRow>
       {/* Your packs (regroup §2): the imported theme packs, here and on your devices; nothing is drawn while there are none. */}
       <div className="set-card__block shell-settings__packs"><SyncedItems /></div>

@@ -1,5 +1,12 @@
 # Settings
 
+In the desktop window, **Settings** is the active place while a settings section is open. The right sidebar starts folded there.
+If you open it in Settings, the window remembers that choice for Settings.
+
+In **Sign-in and lock**, use **Set password…** or **Change password…** to open the form. Cancel clears its fields.
+In **Keyboard**, the command's tooltip contains its identifier for the keybindings file. Turn on **Show command names** in
+**Advanced** to show these identifiers in the rows too. The choice is kept on this device.
+
 - **This device, removed.** The hub refuses to register the removed browser with its old key. The owner can still trust that key
   by hand on an individual machine. **Start again with a new key** lets the browser ask for approval again. Other open tabs of the
   same browser keep the old key until they are reloaded. Screens are in `screens/settings-device-removed-{dark,light}.png`.

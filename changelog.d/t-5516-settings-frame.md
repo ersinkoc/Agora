@@ -1,0 +1,1 @@
+- Settings starts with the right sidebar folded, gives switches and selects a larger target, and keeps password fields and keyboard command names out of the way until needed (t-5516).

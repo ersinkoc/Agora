@@ -275,6 +275,9 @@ password-new = Yeni parola
 password-again = Bir kez daha yazın
 password-set = Parolayı ayarla
 password-change = Parolayı değiştir
+password-open-set = Parolayı ayarla…
+password-open-change = Parolayı değiştir…
+password-cancel = İptal
 password-saved = Kaydedildi. Diğer tüm pencerelerden çıkış yapıldı.
 password-refused = Bu parola doğru değil.
 password-too-many = Çok fazla yanlış deneme. Bir süre bekleyip yeniden deneyin.
@@ -3834,7 +3837,6 @@ sessions-way-passkey = geçiş anahtarıyla
 sessions-browser-on = { $system } üzerinde { $browser }
 sessions-unknown-browser = Bir tarayıcı
 sessions-other-browser = Başka bir tarayıcı
-sessions-only-here = Yalnızca burada oturum açtınız.
 public-reachable = İnternetten erişilebilir: { $names }
 # t-935: changed with the English text; needs a native read.
 public-reachable-hint = Bu adresi bulan herkes ekran parolasıyla karşılaşır. Agora'nızın çalıştığı makinede agora remote off ile kapatın.
@@ -4277,6 +4279,8 @@ shell-settings-row-height-hint = 1.0 = standart
 shell-settings-history-hint = Fazlası bölme başına daha çok bellek kullanır
 shell-settings-readable-hint = Programın arka plana çok yakın çizdiği yazıyı belirginleştirir
 shell-settings-advanced-line = Çoğu kişinin hiç gerekmeyeceği seçenekler. Bu tarayıcıda saklanır.
+shell-settings-command-names = Komut adlarını göster
+shell-settings-command-names-hint = Tuş atama dosyasındaki komut adlarını gösterir.
 shell-settings-gpu = Daha keskin blok ve çizgi çizimi
 shell-settings-gpu-hint = Deneyin; yazı bozuk görünürse kapatın
 shell-settings-plugins-manage = Eklentileri yönet…

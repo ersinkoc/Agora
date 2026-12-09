@@ -41,7 +41,8 @@ describe('where you are signed in', () => {
     await act(async () => { button('Sign out Firefox on Android')?.click(); });
     expect(end).toHaveBeenCalledWith(phone.id);
     expect(host.querySelectorAll('[data-session]')).toHaveLength(1);
-    expect(host.textContent).toContain("You're signed in only here.");
+    expect(host.textContent).toContain('1 session');
+    expect(host.textContent).not.toContain("You're signed in only here.");
 
     const again = vi.fn(async (): Promise<SignedIn> => ({ sessions: [phone, here], publicNames: [] }));
     const failing = vi.fn(async () => 'failed' as const);

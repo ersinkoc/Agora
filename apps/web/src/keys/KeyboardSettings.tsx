@@ -15,6 +15,7 @@ import { CHORD_MS } from './registry';
 import { type KeyStore, keyStore } from './store';
 import { IS_MAC, type Stroke, bindingLabel, bindingText, parseBinding, strokeLabel, strokeOf } from './strokes';
 import { commandLabel } from './view';
+import { useShowCommandNames } from './commandNames';
 
 const FIXED_REASONS: readonly FixedReason[] = ['safe-mode', 'navigation', 'terminal', 'editing'];
 // The fixed keys this system has: ⌘ ones on a Mac, Ctrl ones elsewhere (each is fixed everywhere; this only keeps the list short).
@@ -49,6 +50,7 @@ const Keys = ({ labels }: { labels: readonly string[] }) => <span className="key
 export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: KeyStore; mac?: boolean }) {
   const state = useSyncExternalStore(store.subscribe, store.state, store.state);
   const [query, setQuery] = useState('');
+  const showCommandNames = useShowCommandNames();
   const [recording, setRecording] = useState<{ id: string; first?: Stroke } | undefined>();
   const [refused, setRefused] = useState<{ id: string; text: string } | undefined>();
   const [importing, setImporting] = useState(false);
@@ -165,10 +167,10 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
     const others = clashesOf(def.id);
     const live = recording?.id === def.id;
     return (
-      <li key={def.id} className="set-item keys-row" data-command={def.id} data-conflict={others.length > 0 || undefined}>
+      <li key={def.id} className="set-item keys-row" data-command={def.id} title={showCommandNames ? undefined : def.id} data-conflict={others.length > 0 || undefined}>
         <span className="set-item__main">
           <span className="set-item__name">{commandLabel(def)}{def.plugin && <>{' '}<PluginMark dev={def.plugin.dev} /></>}</span>
-          <span className="set-item__meta"><code>{def.id}</code><span>{t(`keys-context-${def.context}`)}</span>{mine && <span className="set-item__flag">{t('keys-changed')}</span>}</span>
+          <span className="set-item__meta">{showCommandNames && <code>{def.id}</code>}<span>{t(`keys-context-${def.context}`)}</span>{mine && <span className="set-item__flag">{t('keys-changed')}</span>}</span>
         </span>
         <span className="set-item__end">
           {live ? <span className="keys-live" aria-live="polite">{recording?.first ? t('keys-press-second', { key: strokeLabel(recording.first, mac) }) : t('keys-press')}</span>

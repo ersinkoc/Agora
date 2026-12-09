@@ -81,6 +81,20 @@ describe('the right sidebar in the window shell (t-3974)', () => {
     expect(end()?.dataset.open).toBe('true');
   });
 
+  it('marks only Settings and folds the right sidebar until it is opened there', () => {
+    draw();
+    const settings = () => host.querySelector<HTMLButtonElement>('.shell-bar button[title="Settings"]');
+    act(() => settings()?.click());
+    expect([...host.querySelectorAll('.shell-bar [aria-current]')].map((item) => item.getAttribute('title'))).toEqual(['Settings']);
+    expect(end()?.dataset.open).toBe('false');
+    act(() => host.querySelector<HTMLButtonElement>('.shell-top [data-sidebar-switch]')?.click());
+    expect(end()?.dataset.open).toBe('true');
+    act(() => root.unmount());
+    root = createRoot(host);
+    draw();
+    expect(end()?.dataset.open).toBe('true');
+  });
+
   it('opens and closes from the top bar\'s switch, which is pressed while it is open', () => {
     draw();
     const sw = () => host.querySelector<HTMLButtonElement>('.shell-top [data-sidebar-switch]');

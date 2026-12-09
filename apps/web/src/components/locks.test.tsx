@@ -1,10 +1,15 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLanguage } from '../i18n';
 import { DevicePage, SignInPage } from '../screens';
 import { Console } from './Console';
 import { ScreenPasswordSettings } from './Locks';
 import { demoSource } from '../terminal/source';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe('screen password in the window', () => {
   beforeEach(() => setLanguage('en'));
@@ -48,14 +53,51 @@ describe('screen password in the window', () => {
     expect(away).toMatch(/<button[^>]*disabled=""[^>]*>(?:<svg.*?<\/svg>)?Add a passkey/);
   });
 
-  it('asks for the current password only when one is set, and offers the idle lock off by default', () => {
+  it('keeps password fields closed and still offers the idle lock', () => {
     const set = async () => ({ ok: true as const });
     const first = renderToStaticMarkup(<ScreenPasswordSettings passwordSet={false} onSet={set} idle={0} onIdle={() => {}} />);
-    expect(first).not.toContain('name="current"');
+    expect(first).not.toContain('type="password"');
     expect(first).toContain('Set password');
     expect(first).toMatch(/<option value="0" selected="">Never<\/option>/);
     const change = renderToStaticMarkup(<ScreenPasswordSettings passwordSet onSet={set} idle={10} onIdle={() => {}} />);
-    expect(change).toContain('name="current"');
+    expect(change).not.toContain('type="password"');
+    expect(change).toContain('Change password');
     expect(change).toMatch(/<option value="10" selected="">After 10 minutes<\/option>/);
   });
+  it('asks deliberately to edit, clears cancelled values, and reports a successful save', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const onSet = vi.fn(async () => ({ ok: true as const }));
+    const button = (text: string) => [...host.querySelectorAll('button')].find((item) => item.textContent === text)!;
+    const field = (name: string) => host.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+    const fill = (name: string, value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field(name), value);
+      field(name).dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    try {
+      act(() => root.render(<ScreenPasswordSettings passwordSet onSet={onSet} idle={0} onIdle={() => {}} />));
+      act(() => button('Change password…').click());
+      expect(document.activeElement).toBe(field('current'));
+      fill('current', 'current fixture');
+      act(() => button('Cancel').click());
+      expect(host.querySelector('input[type=password]')).toBeNull();
+      expect(onSet).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(button('Change password…'));
+
+      act(() => button('Change password…').click());
+      expect(field('current').value).toBe('');
+      fill('current', 'current fixture');
+      fill('new', 'new fixture password');
+      fill('again', 'new fixture password');
+      await act(async () => { button('Change password').click(); });
+      expect(onSet).toHaveBeenCalledWith('new fixture password', 'current fixture');
+      expect(host.querySelector('input[type=password]')).toBeNull();
+      expect(host.querySelector('[role=status]')?.textContent).toContain('Saved.');
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
 });
