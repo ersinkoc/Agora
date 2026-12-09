@@ -410,7 +410,7 @@ cli-trust-revocation-overridden = { $id } cihazı { $revoker } tarafından kald�
 cli-devices-offer = Agora, bu makinenin henüz güvenmediği { $count ->
         [one] bir cihaz
        *[other] { $count } cihaz
-    } listeliyor. Her parmak izini, pencerede "Bu cihaz" altında gösterilenle karşılaştırın:
+    } listeliyor. Her parmak izini, pencerede Ayarlar > Cihazlar ve güven altında gösterilenle karşılaştırın:
 cli-devices-endorsed = { $count ->
         [one] Bir cihaz
        *[other] { $count } cihaz

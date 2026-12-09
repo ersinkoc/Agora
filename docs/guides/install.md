@@ -18,12 +18,13 @@ You see:
 ```
 Downloading agora 0.3.52 for x86_64-unknown-linux-gnu
 Checksum and release signature verified
-Installed /home/you/.local/bin/agora (agora 0.3.52)
+Installed /home/you/.local/bin/agora (Agora 0.3.52)
 Added /home/you/.local/bin to PATH in /home/you/.bashrc
 Next: run 'agora' to set this machine up (it asks whether to start agora when you log in).
 Open a new terminal (or run: export PATH="/home/you/.local/bin:$PATH") to use agora.
 ```
-On Windows the program goes to `%LOCALAPPDATA%\Programs\agora`, and the line says `Added ... to your user PATH`.
+On macOS the `Added ... to PATH` line comes twice, for `~/.zshrc` and `~/.profile`. On Windows the program goes to
+`%LOCALAPPDATA%\Programs\agora`, and the line says `Added ... to your user PATH`.
 The installer checks the download's checksum and the release signature before it changes anything. It never stops an Agora that is
 already running.
 
@@ -50,8 +51,8 @@ Type `1` and press Enter. Then two questions:
   add another computer on your network soon; you can also change it later (see [Add a machine](add-a-machine.md)).
 - `Bring agents back by themselves after a restart? [Y/n]`: Enter (yes) is right for most people.
 
-It says `Saved in /home/you/.agora/machine.toml.`, `Starting the hub…` and `Starting the node…`, and asks one last question (on
-Windows, macOS, and Linux with systemd):
+It says `Saved in /home/you/.agora/machine.toml.`, `Starting the Agora service…` and `Starting the local service…`, and asks one
+last question (on Windows, macOS, and Linux with systemd):
 
 - `Start Agora when you log in? [Y/n]`: Enter (yes) starts Agora at every login, for you only, and says what it registers. Answer
   `n` to start it yourself with `agora` each time (`agora service install` sets it up later).
@@ -75,7 +76,8 @@ machines cannot reach it.
    Your machines use the confirmed address to find your Agora again if its address changes. Keep Agora's CA out of your system's
    trusted certificates.
 3. **Home** says "Your machines are ready. Start the first agent." with **Start an agent** and **Add a machine**. Your
-   computer is listed on the left under **Agents** with a green dot.
+   computer is listed on the left under **Machines** with a green dot. (The card of step 2 sits at the bottom right, with **Not now** and
+   **Confirm**.)
 
 Next: [Start an agent](add-an-agent.md).
 

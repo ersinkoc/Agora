@@ -21,7 +21,7 @@ its own copy.
 from it", with the command to run there and a **Copy** button (the reason it gives reads differently in some versions):
 ```
 blackview has to trust this browser once before it starts agents from it, ... In a terminal on blackview, run this command,
-check that the fingerprint it shows matches "This device", and answer y. Then press Start again:
+check that the fingerprint it shows matches the one in Settings > Devices and trust, and answer y. Then choose the folder again:
 agora node trust --from-hub
 ```
 When Agora on that machine is not on its `PATH`, the command reads `./agora node trust --from-hub`, to run in the folder the window
@@ -33,13 +33,13 @@ agora node trust --from-hub
 ```
 It lists the browsers signed in to your Agora that this machine does not trust yet:
 ```
-The hub lists a device this machine does not trust yet. Compare each fingerprint with the one the window shows under "This device":
+Your Agora lists a device this machine does not trust yet. Compare each fingerprint with the one the window shows in Settings > Devices and trust:
 Chrome · Linux (web-927d644ffa65f886) · registered 2026-12-03 16:44 UTC
 fingerprint 3056-9be6-7dda-831b-e490-dd0e
 Trust these devices on this machine? [y/N]
 ```
-In the window, open **Settings** (the gear at the top right): **This device**, **Name and fingerprint** shows this browser's
-**Fingerprint**, such as `3056-9be6-7dda-831b-e490-dd0e`. If it is the same,
+In the window, open **Settings** (at the bottom of the bar on the left), then **Devices and trust** under **Security**: **Name and
+fingerprint** shows this browser's **Fingerprint**, such as `3056-9be6-7dda-831b-e490-dd0e`. If it is the same,
 type `y` and press Enter. You see `Trusted Chrome · Linux (...) on this machine.`
 
 Back in the window, choose the folder again. Each machine asks once per browser. (If another device of yours is already trusted,
@@ -60,13 +60,16 @@ Choose one. **How it acts** appears only for agents that offer those options; **
 **Don't ask** are offered, **Ask before acting** is the default (the agent asks you before it changes things). Choose **Start**.
 
 The window opens the agent in a tab of its own: its name (such as `shell · amber`), its state (**Idle**, **Working**, **Needs you**),
-the machine, folder and branch, and the agent's terminal or chat. On the left, the agent is listed under its machine.
+the machine, folder and branch, and the agent's terminal or chat. In **Agents** (on the bar on the left) it is listed under its
+project; **Machine** above that list groups the agents by machine instead. On **Home** it has a card of its own.
 
 ## While it runs
 
 - When the agent waits for you (a question, an approval), it shows **Needs you** and appears in the **Needs you** panel on the right.
 - **Back to Home** returns to all your agents; the agent keeps running.
-- To end an agent, choose **Close agent** in its menu (`...` beside it on the left). Its conversation stays in the closed list.
+- To end an agent, choose **Close agent** in its menu (`...` beside it in **Agents**, or a right click on its card on **Home**). It
+  asks "Close fake-acp · sky? Ends this agent. …" with **Keep it running** and **Close agent**. Its conversation stays in the closed
+  list.
 - To copy what an agent in a terminal last answered, choose **Copy last reply** in the same menu: you see the whole reply first, and
   **Copy** puts it on the clipboard. It is there for agents whose machine can read their replies (WrongStack for now).
 - From a terminal on that machine, the same is possible: `agora agent start KIND --cwd FOLDER`, `agora agent list`, `agora agent
@@ -77,9 +80,9 @@ the machine, folder and branch, and the agent's terminal or chat. On the left, t
 | You see | Do |
 | --- | --- |
 | The agent you want is under **Not installed** | Install its program on that machine and sign in to it there. If you installed it and it is still missing, the machine's Agora was started from somewhere that does not have it on its `PATH` (a login service, an SSH session): run `agora doctor` on that machine, which says where it looked; then `agora down` and `agora` from a terminal where the program runs |
-| "... has to trust this browser once ..." again after you trusted it | You trusted a different browser or device. Compare the fingerprint in **Settings** > **This device** and run `agora node trust --from-hub` again |
-| `No device is registered on the hub yet.` | Sign in to the window in this browser first, then run `agora node trust --from-hub` again |
-| `Every device registered on the hub is already trusted on this machine.` | This browser is trusted; choose the folder again. If the window still asks, reload it |
+| "... has to trust this browser once ..." again after you trusted it | You trusted a different browser or device. Compare the fingerprint in **Settings** > **Devices and trust** and run `agora node trust --from-hub` again |
+| `No device is registered on your Agora yet.` | Sign in to the window in this browser first, then run `agora node trust --from-hub` again |
+| `Every device registered on your Agora is already trusted on this machine.` | This browser is trusted; choose the folder again. If the window still asks, reload it |
 | `Nothing was trusted: this is not an interactive terminal.` | Run it in a terminal you type in, not from a script or a pipe |
 | "Your role does not let you choose this folder. Ask the owner." | You are signed in as a team member; the owner gives you projects ([Work as a team](team.md)) |
 | A new Codex agent shows **Needs you** at once, with "Hooks need review" in its terminal | Agora gives Codex hooks that tell it the agent's state; each runs Agora's own program as `agent report`. Codex asks once on each machine (and again after Agora moved to another folder). Choose **Review hooks** to see them, then trust them. **Trust all and continue** also trusts any other new hook of yours. If you choose **Continue without trusting**, the agent works as before and Agora reads its state from the screen |

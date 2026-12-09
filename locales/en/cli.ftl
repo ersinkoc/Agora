@@ -438,7 +438,7 @@ cli-trust-revocation-overridden = Device { $id } was revoked by { $revoker }. It
 cli-devices-offer = Your Agora lists { $count ->
         [one] a device
        *[other] { $count } devices
-    } this machine does not trust yet. Compare each fingerprint with the one the window shows under "This device":
+    } this machine does not trust yet. Compare each fingerprint with the one the window shows in Settings > Devices and trust:
 cli-devices-endorsed = { $count ->
         [one] A device is
        *[other] { $count } devices are

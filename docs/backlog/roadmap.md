@@ -412,7 +412,9 @@ checkpoint and retention decision.
 - [ ] **M4.5 Remote access**: Cloudflare Tunnel tried with a real tunnel (**human**, `docs/guides/remote-hub.md` part C); a phone over mobile data
 - [ ] **M4.6 Guides**: install, add a machine, add an agent, the board, team mode, remote access; each tried by someone who did not write it
   (written 2026-12-03 in `docs/guides/`, each step run on Linux against main; the trials by others wait: t-932 Linux, t-933 macOS,
-  t-934 Windows)
+  t-934 Windows). macOS newcomer walk of install, add a machine and add an agent at 0.3.63 (t-5281,
+  [record](../reviews/2026-12-09-guides-macos.md)): every step works, the guides fixed; 4 min 23 s from an empty home to an agent
+  in the window
 
 ## M5. Community: themes and plugins (ADR-0113, ADR-0114; gap review sections 3 and 4)
 

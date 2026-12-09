@@ -62,7 +62,7 @@ Chrome · Linux (web-b0f8493fef61aaee) · of ayla · registered 2026-12-03 16:58
 fingerprint 777f-5056-43aa-0a31-83fe-785b
 ```
 Answer `n` to the question (it covers only your own devices). Ask the person to read you the fingerprint their window shows in
-**Settings** > **This device**. If it is the same, trust it by that fingerprint:
+**Settings** > **Devices and trust**. If it is the same, trust it by that fingerprint:
 ```
 agora node trust --from-hub --include-others --yes --fingerprint 777f-5056-43aa-0a31-83fe-785b
 ```

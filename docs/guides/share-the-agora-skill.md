@@ -9,7 +9,7 @@ owner, in a browser that is one of your devices ([Start an agent](add-an-agent.m
 
 ## 1. Share it
 
-In the window, open **Settings** (the gear at the top right), then **Shared with agents**. While the guide is not shared, the card
+In the window, open **Settings** (at the bottom of the bar on the left), then **Shared with agents**. While the guide is not shared, the card
 offers **Share the Agora guide**: one click signs and shares the text this release ships, for every project. A project's **Team** tab
 offers the same button, and says whether that project's agents get the guide.
 
