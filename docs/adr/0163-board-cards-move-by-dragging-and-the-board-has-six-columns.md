@@ -1,0 +1,195 @@
+# 0163. The Board's cards move by dragging, and the Board has six columns
+Status: Proposed
+Date: 2026-12-09
+
+Proposed 2026-12-09 by agent-202 (t-5512), after the maintainer asked, through the lead agent-204, for drag and drop on the Board and
+more columns: Backlog, To do, Doing, Review, Blocked and Done. Two of the six need an append-only schema field and one needs a new
+`BoardEdit` arm, so it waits for the maintainer's decision. Its first step (dragging between today's columns) adds nothing new and
+can be built before the rest (Build order).
+
+Builds on ADR-0095 (the kanban board, Give), ADR-0125 (Review: only a person accepts or returns), ADR-0126 (subtasks), ADR-0148 (people
+shape the board: `BoardEdit`, `TaskTakeBack`, the task history; its "Not decided here" names this: "Moves keep their meaning: only an
+agent claims, only a person accepts. A drag would map onto those actions and nothing new"), t-3918 (the card's **Move to**, which maps
+each column to an action the board already has), t-3078 (panes move by pointer events, not HTML5 drag and drop) and t-5499 (each
+column scrolls by itself).
+
+## Context
+
+A task has four states: open, claimed, review and done. The Board shows them as Backlog, Doing, Review (when the board's review is on)
+and Done. A person moves a task only through actions with a meaning:
+
+- **Give** (`TaskDispatch`): an open task goes to an agent, which claims it.
+- **Take back** (`TaskTakeBack`): the owner takes a claimed task back to open, from the claim's revision it read.
+- **Accept** or **Return** (`TaskReviewDecide`): a reviewed task goes to Done, or back to open with no holder.
+- **Place** (`BoardTaskPlace`): an open task is put just before another in the Backlog.
+- **Archive** (`BoardTaskArchive`): an open or done task leaves the board.
+
+Since t-3918 the card's **Move to** menu offers the columns these actions reach. Nothing else moves a task: an agent claims and
+completes, and a person accepts. Three things the maintainer asked for are missing:
+
+1. **A card cannot be dragged.** Move to is a menu inside a menu.
+2. **There is no To do.** Nothing tells "next" from "someday": both are open tasks in one Backlog, ordered by `rank`, then priority,
+   then age.
+3. **Blocked is invisible.** An open task that depends on an unfinished task cannot be claimed (the mesh refuses with `task.blocked`),
+   but it sits in the Backlog like any other, with only a "waits on" line on its card.
+
+A person also cannot reopen a done task. This was recorded in follow-ups at t-3918 as "needs a new `BoardEdit` arm and a decision".
+
+## What each column is
+
+| Column | What puts a task there | Stored as |
+| --- | --- | --- |
+| Backlog | An open task not marked To do | the state `open` (today) |
+| To do | An open task a person marked as next | **new:** `TaskFields.stage` = To do (option T2) |
+| Doing | An agent's claim (Give, or the agent's own `task_claim`) | the state `claimed` (today) |
+| Review | The holder's `task_complete` on a board with review on | the state `review` (today) |
+| Blocked | An open task that waits on an unfinished task | **nothing new:** a view over `depends_on` (option B1) |
+| Done | Accept, or `task_complete` on a board without review | the state `done` (today) |
+
+Blocked is a view, so a waiting task shows in Blocked whatever its stage. Its stage is kept, and when what it waits on is done it shows
+in Backlog or To do again. Review shows only where the board's review is on, as today. Blocked always shows; empty, it says that
+nothing waits on another task.
+
+### To do: the options
+
+- **T1, a view over `rank`.** To do is a placed task (rank > 0), Backlog an unplaced one. No schema change. But `rank` already means
+  "a person ordered the Backlog". Moving a task back to the Backlog would need an "unplace" that `BoardTaskPlace` does not have (a
+  schema step anyway), and every board that was ever ordered would wake up with its ordered tasks in To do.
+- **T2, a stored stage (recommended).** Add an append-only `TaskFields.stage` (unset means Backlog; To do), which a person sets with an
+  optional field on `BoardTaskChange` (it already changes only an open task) and on `BoardTaskCreate` (Add task inside To do). `rank`
+  keeps ordering within each column. `task_list` rows gain the stage, and the agents' workflow text gains one line: "take To do before
+  Backlog". Agents do not set the stage: people shape the board (ADR-0148).
+- **T3, a label.** A reserved label such as "todo". Labels are untrusted free text for filters (ADR-0148). One that moved tasks would
+  be a hidden command. Rejected.
+
+### Blocked: the options
+
+- **B1, a view over dependencies (recommended).** Blocked holds exactly what `task_claim` refuses as `task.blocked`: an open task with
+  an unfinished dependency, or with an archived one (`waits_on_archived`). The same rule the mesh keeps, shown. No schema change.
+- **B2, a mark.** A person or an agent marks a task blocked, with a reason (a new field, a `BoardTaskChange` field and an agent tool).
+  It says why a claimed task is stuck. But a claimed task already shows its holder's state: a holder that waits on a person is under
+  Needs you, and a stuck holder can give the task back with a reason (`task_release`). B2 is left for a later ADR if B1 proves too
+  narrow.
+
+## What a drop means
+
+A drop is the same request as the matching **Move to** item. One table in the window maps a card's state and the target column to an
+action, and the menu and the drag both read it, so they can never differ. A drop that has a dialog opens it: Give's agent choice, the
+take-back question, or the review with Accept or Return focused (the person still presses it; a held Enter never decides, t-3918).
+Nothing moves until that action succeeds.
+
+| From → to | Action | Schema |
+| --- | --- | --- |
+| Within Backlog or To do | Place, before the card it is dropped above | — |
+| Backlog ↔ To do | Change the stage | T2 |
+| Backlog, To do → Doing | Give: the Give dialog opens on this task | — |
+| Doing → Backlog, To do | Take back (its question), then the stage for To do | — (T2 for To do) |
+| Review → Done | Accept, through the review | — |
+| Review → Backlog, To do | Return, through the review (then the stage for To do) | — (T2 for To do) |
+| Done → Backlog, To do | Reopen: open again, with no holder, in that column | **new `BoardEdit` arm** |
+| Anything → Review | Refused: only the holder's `task_complete` puts a task there | — |
+| Backlog, To do, Doing → Done | Refused: only a person's Accept, or an agent's completion without review, makes a task done | — |
+| Anything → Blocked, and Blocked → Doing | Refused: a task is blocked by what it waits on, not by a move; the line says so | — |
+| Blocked → Backlog, To do | Change the stage (it still shows in Blocked until what it waits on is done) | T2 |
+| Within Doing, Review or Done | Not offered: their order is the agents' | — |
+
+A refused drop is never sent. While dragging, a column that would refuse shows no drop outline, and letting go over it says why in one
+line, in the words of the table. A drop needs the same rights as its action: Give needs the dispatch capability, take back and reopen
+need the owner's rights, and Place and stage need the edit rights of ADR-0148. Where the person lacks them, the column refuses the drop.
+
+**Reopen** (Done → Backlog or To do) is a new `BoardEdit` arm, `BoardTaskReopen`. It puts a done task back to open, with no holder,
+in the chosen stage. Its report and history stay, and the history gains "reopened by". Reopening a subtask makes its parent's count
+one fewer accepted (ADR-0126). It needs the owner's rights, as take back does.
+
+## How a card is dragged
+
+- **By pointer events, not HTML5 drag and drop**, for the reason t-3078 gave for panes: the desktop app's native drop handler on Windows
+  stops HTML5 drag and drop inside the page. A press on a card (not on one of its buttons or its title's text selection) becomes a drag
+  after 4 px (`paneDrag.ts`'s `DRAG_START_PX`), with a mouse or a pen. A finger scrolls the column, as t-5499 made it.
+- **While dragging:** the card follows the pointer as a lifted copy. Its place in its column stays as a dashed gap. The column under the
+  pointer is outlined if it accepts the drop, and a line shows where it would land within Backlog or To do. Near the top or bottom of
+  a column the column scrolls, and near the side of the row the row scrolls. Escape, or letting go outside any column, puts the card
+  back.
+- **Keyboard and phone: Move to.** The card's menu (right click, the menu key, or the card's ⋯ on a phone) lists the columns this card
+  may go to, from the same table. In Backlog and To do it also offers **Move up** and **Move down** (Place). A screen reader hears the
+  drop's result as it hears the menu's.
+- **Motion:** the lifted copy and the gap use the motion tokens. With reduced motion the card moves without animating.
+
+## Six columns on one screen
+
+Six columns of at least 200 px (t-4499) need about 78rem. The Board at 1440 px beside both sidebars is about 44rem (t-5499's
+measurement). So the columns become **one row of columns at least 15rem wide, which scrolls sideways when they do not all fit**. Each
+column scrolls down by itself, as in t-5499. Tabs remain only where two columns do not fit side by side (a phone). This replaces t-5499's
+"tabs below 41rem" for the six-column board. The four-column board keeps t-5499's rule until step 3.
+
+## Options
+
+- **A. All of it (recommended):** step 1 now, then T2 and B1, reopen, the six columns in a sideways row.
+- **B. Drag only:** step 1, and the columns stay as today. No schema change, but none of the asked columns.
+- **C. Columns as views only:** T1 and B1, no schema change, no reopen. To do then overloads `rank`, and nothing moves a task back to
+  the Backlog.
+
+## Recommendation
+
+A, in three steps (Build order). T2 for To do, because only a stored stage moves both ways and keeps `rank` meaning order. B1 for
+Blocked, because it shows the rule the mesh already keeps and needs nothing stored. Reopen as its own `BoardEdit` arm.
+
+## Schema (for the maintainer's OK; field numbers are reserved in the schema step, not by this text)
+
+All additions are append-only; no published message changes meaning.
+
+- `enum TaskStage { TASK_STAGE_UNSPECIFIED = 0; TASK_STAGE_TODO = 1; }`. Unspecified is the Backlog, so every task stored before is
+  where it was.
+- `TaskFields.stage` (`TaskStage`).
+- `BoardTaskChange.stage` (`optional TaskStage`) and `BoardTaskCreate.stage` (`TaskStage`).
+- `BoardEdit` gains `BoardTaskReopen reopen`, with `task_id` and `stage`.
+- `TaskHistoryKind` gains `STAGED` and `REOPENED`.
+- The mesh tool `task_list`'s rows gain `stage`.
+- A capability, `board.stage.v1`, that a hub sends and a window checks before it offers To do or Reopen. An older hub's window shows
+  five columns (no To do) and offers no Reopen.
+- A machine's own board (ADR-0095 Amendment A, `local_board_node_id`) gets the stage and reopen in a later step. Until then it shows
+  Backlog, Doing, Review, Blocked and Done, and offers neither.
+
+## Security
+
+- **No new authority.** Every drop is an existing request with its existing checks (the hub's owner and member rights, Give's dispatch
+  capability, the review's report revision, take back's claim revision), or one of the two new edits, which take the rights ADR-0148
+  gives `BoardEdit` (stage) and take back (reopen). The hub refuses a drop the person may not make. The window's refusing a column is a
+  convenience, not the check.
+- **No agent text decides a move.** A card's title and labels are untrusted text (ADR-0148). The drop table reads only the task's state,
+  stage and dependencies, never its words.
+- **Reopen cannot widen a claim.** A reopened task has no holder, and an agent must claim it again. A task that depends on it and is
+  still open is blocked again; one already claimed keeps its claim (the schema step tests both).
+- **Stage is not a command to agents.** "Take To do first" is a line in the workflow text, as advice, like priority. An agent that
+  ignores it gains nothing it could not do before.
+
+## Consequences
+
+- The Board says where each task is in the words the maintainer asked for, and a person moves cards the way every kanban moves them.
+  The menu, the drag and the hub agree on one table of meanings.
+- Two new edits, one field and one capability. Older windows and agents keep working: they see To do tasks as Backlog tasks.
+- Reopen closes the follow-up recorded at t-3918 (a person cannot reopen a done task). A person still cannot mark a task done or under
+  review without its agent.
+- The six-column row scrolls sideways at common widths. With both sidebars at 1440 px about three columns show at once. A person who
+  wants all six closes a sidebar or uses the column tabs' counts.
+
+## Build order
+
+1. **Drag on today's columns, and Blocked as a view (no schema).** Built on ADR-0148 and t-3918 as they stand:
+   - pointer-event dragging, with the drop table shared with Move to (Give, take back, Accept and Return, Place within Backlog);
+   - Move up and Move down;
+   - the Blocked column (B1);
+   - e2e: a drag for each allowed pair, each refused pair sending nothing, Escape, the keyboard path, and 1440, 1024 and phone in both
+     themes.
+2. **The schema step**, after the maintainer's OK: the fields and arm above, the capability, golden fixtures and the hub's handling,
+   with tests for a stale stage change, reopen's rights, reopen of a subtask, and an older window.
+3. **To do and Reopen in the window**, and the six-column row. The agents' workflow line, `task_list`'s stage, and docs/ux/task-board.md.
+
+## Open questions for the maintainer
+
+1. To do as a stored stage (T2, recommended), or as placed tasks (T1, no schema)?
+2. Blocked as the tasks that wait on another (B1, recommended), or a mark with a reason that people and agents set (B2)?
+3. Reopen: may the owner put a done task back to Backlog or To do (recommended), and is that enough rights, as for take back?
+4. Should a person ever move a task to Done without its agent and a review (recommended: no, as ADR-0148 keeps it)?
+5. Six columns in one sideways row of at least 15rem (recommended), or tabs as soon as they do not all fit?
+6. Should agents take To do before Backlog when they look for work (recommended: yes, as advice in their workflow text)?
