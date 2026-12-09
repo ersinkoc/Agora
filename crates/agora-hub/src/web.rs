@@ -748,12 +748,12 @@ where
             Ok(Some(length)) => length,
             Ok(None) => usize::MAX,
             Err(()) => {
-                respond(&mut stream, 400, "text/plain", b"", false).await?;
+                respond_as(&mut stream, 400, "text/plain", b"", false, Page::Private).await?;
                 return Ok(First::Answered);
             }
         };
         if length > MAX_BODY {
-            respond(&mut stream, 413, "text/plain", b"", false).await?;
+            respond_as(&mut stream, 413, "text/plain", b"", false, Page::Private).await?;
             return Ok(First::Answered);
         }
         let mut body = head[end..].to_vec();
@@ -1911,6 +1911,39 @@ mod tests {
             "POST {path} HTTP/1.1\r\nHost: h\r\nUser-Agent: curl/8.5\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
+    }
+
+    #[tokio::test]
+    async fn private_post_body_refusals_keep_the_no_store_policy() {
+        const PRIVATE: &str = "Cache-Control: private, no-store\r\n";
+        let (control, _) = ask(
+            &SignInSessions,
+            "127.0.0.1",
+            post("/api/session", &serde_json::json!({"code": "ok"})),
+        )
+        .await;
+        assert!(control.starts_with("HTTP/1.1 200"), "{control}");
+        assert!(control.contains(PRIVATE), "{control}");
+
+        for path in [
+            "/api/preview/enter",
+            "/api/password",
+            "/api/passkey/register-begin",
+        ] {
+            for (length, status) in [
+                ("invalid".to_string(), 400),
+                ((MAX_BODY + 1).to_string(), 413),
+            ] {
+                let request =
+                    format!("POST {path} HTTP/1.1\r\nHost: h\r\nContent-Length: {length}\r\n\r\n");
+                let (response, _) = ask(&SignInSessions, "127.0.0.1", request).await;
+                assert!(
+                    response.starts_with(&format!("HTTP/1.1 {status}")),
+                    "{response}"
+                );
+                assert!(response.contains(PRIVATE), "{path}: {response}");
+            }
+        }
     }
 
     #[tokio::test]
