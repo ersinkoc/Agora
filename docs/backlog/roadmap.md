@@ -264,6 +264,8 @@ checkpoint and retention decision.
     grant, the hub's serving and the catalog's addresses, grants in an open window), no finding:
     [the round's record](../reviews/2026-12-09-evidence-audit-plugins.md), t-5146)
   - [x] Hub pairing, sign-in and device trust, one fix to the removed-browser message. [The round’s record](../reviews/2026-12-09-evidence-audit-front-door.md), t-5169.
+    Its Part 2 ran live against a disposable hub: sign-in codes, sessions ended while a window is open, a member's and a viewer's
+    reach, and codes or tokens in what the hub and node write, no finding, t-5187.
 
 ## M2. Finish what is half built (all ADRs Accepted)
 

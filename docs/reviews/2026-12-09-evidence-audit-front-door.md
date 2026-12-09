@@ -63,3 +63,122 @@ In a disposable Chromium stack, a fresh sign-in link completed and the new sessi
 Chromium’s navigable history, request URLs, and captured hub and node stdout and stderr. It found neither test credential in
 those surfaces. The runner was `node scripts/evidence-front-door-signin.mjs` in the audit export, using the repository’s browser
 harness with local diagnostic capture. External proxy logs and other browser engines were outside this check.
+
+## Part 2: live proofs against a disposable hub (t-5187)
+
+Four live checks that Part 1 left to static review and unit tests. Each ran against one disposable hub (`agora hub run --listen
+127.0.0.1:0` with its own `AGORA_HOME` and hub folder, never the machine's real hub), built from main `12241499e` in an export with
+its own target. All devices, people, codes and tokens were made for the run. Each proof prints `CONTROL OK` first, then one
+expected-against-actual line per case. Proof scripts stay in the export's `.temp_files/` and are not committed.
+
+| ID | Check | Result |
+| --- | --- | --- |
+| F2520 | Sign-in codes: reuse, a second device, expiry, wrong-code limits | NOT REPRODUCED |
+| F2521 | Codes and tokens in what the hub and the node write | NOT REPRODUCED |
+| F2522 | A session that ended (from another session, by removing the person, by signing out) while its window is live | NOT REPRODUCED |
+| F2523 | A member's and a viewer's session against owner-only commands and endpoints | NOT REPRODUCED |
+
+### F2520: sign-in codes
+
+Contract: `crates/agora-hub/src/signin.rs` (a code is single use and lasts 10 minutes, `enroll::CODE_TTL_MS`) and
+`crates/agora-hub/src/password.rs` (5 free failures per address, then a lockout of 60 s that doubles up to 1 h; loopback is never
+locked longer than 60 s and never by the global cap). `web.rs` treats a loopback request with forwarded headers as an unknown
+address.
+
+Command: `python3 -I .temp_files/prove_F2520_codes.py <agora> <dir>`, run twice, each time with a fresh hub per section. The expiry
+case is `… <dir> expiry`, run detached twice.
+
+| Case | Expected | Both runs |
+| --- | --- | --- |
+| A code used once | 200 | 200 |
+| The same code again, same client | 401 | 401 |
+| The same code from a second client (another user agent, forwarded) | 401 | 401 |
+| A code used 10 min 20 s after it was made | 401 | 401 |
+| Wrong codes from loopback in a row | 5 × 401, then 429 | `[401 ×5, 429, 429]` |
+| Loopback lockout, measured with the owner's right code (which a lockout refuses before it is read, so the polls neither count nor spend it) | at most about a minute, then 200 | 200 after about 61 s |
+| 20 wrong codes at once from an unknown (forwarded) address | at most 5 answered 401 | `[401 ×5, 429 ×15]` |
+| The owner on loopback during that lockout | 200 | 200 |
+| A right code from the locked unknown address | 429 | 429 |
+| The unknown address's first lockout | about a minute | about 61 s |
+
+The parallel burst got exactly the 5 free answers, so concurrent guesses did not get past the count. A first draft of the proof
+shared one hub between sections. Its leftover failures made the loopback row read 4 and the owner's row 429. That was the proof's
+own carry-over, not the hub's, and the per-section hubs above replaced it.
+
+### F2521: codes and tokens in what the hub and node write
+
+Contract: `signin.rs` header ("stored only as hashes, so a leaked database or log does not hold a usable credential"); Part 1's
+check on Chromium's history and request URLs; `enroll.rs` (enrollment codes are hashed).
+
+Command: `python3 -I .temp_files/prove_F2521_logs.py <agora> <dir>`, run twice. One run:
+- one enrollment (`hub code`, `node enroll`), then `node run` connected to the hub;
+- one sign-in (`hub login`, `POST /api/session`), then the token used for `GET /api/sessions` (200) and for the window's WebSocket
+  upgrade, sent as the `agora.bearer.` subprotocol (`101 Switching Protocols`);
+- `hub audit export`.
+
+The search covered every file in the run's folder, 31 files: the hub folder with `hub.db` and its WAL, both homes with the node's
+data and event log, the stdout and stderr of `hub run` and `node run`, and the audit export. It looked for the enrollment code, the
+sign-in code and the token in these forms: as printed, without the hyphen, in lower case and URL-encoded, plus the token in upper
+case. Control: the same search finds the sign-in code in the saved output of `hub login`. Both runs found none of the three in any
+file.
+
+Not covered: `connect.log` is the desktop app's (`apps/desktop/src-tauri/src/connectlog.rs`). By design it writes only the hub's
+scheme, host, port and path, and its own tests cover that. The desktop app was not run here. A browser's history and request URLs
+were Part 1's check.
+
+### F2522: sessions that end while their window is live
+
+Contracts:
+- ADR-0067 rung 5 and `web.rs`: `DELETE /api/sessions/<id>` ends one of the holder's own sessions; its connection closes at the next
+  check.
+- `users.rs` `remove`: removing a person removes every session of theirs.
+- `web.rs`: `DELETE /api/session` signs out.
+- `server/client.rs`: a window whose access changed is ended at its next once-a-second check.
+
+Command: `EVIDENCE_DIR=<dir> cargo test -p agora --test evidence_f2522_sessions -- --nocapture`, run twice. This is a temporary test
+in the export only. It drives the terminal client (`agora_tui::client::Session`) and `curl` with the hub's CA pinned. Each case
+starts from a window that has its snapshot, so its subscription is live.
+
+| Case | Expected | Both runs |
+| --- | --- | --- |
+| The owner ends session 1 from session 2 | 200; session 1's subscription closes | 200; closed after 0.78 s and 0.81 s |
+| Session 1's token afterwards, on a new connection and over HTTP | refused; 401 | refused; 401 |
+| Session 2 afterwards | still signed in (200) | 200 |
+| `agora hub user remove` for a member with a live window | the subscription closes, the token is refused on both paths | closed after about 1.0 s; refused; 401 |
+| A viewer signs out with `DELETE /api/session` while their window is live | 200, then the same | 200; closed after about 1.0 s; refused; 401 |
+
+Removing a browser is a different contract. In the window, "Remove browser" sends a signed `DeviceRevoke` (ADR-0061). That makes
+each machine stop trusting the device's key, so its approvals stop working; it does not end a session (ADR-0081 keeps the owner's
+local re-trust). That contract was checked with the existing end-to-end test, not with a new live probe:
+`cargo test -p agora --test device_trust` (3 passed) includes
+`the_hub_offers_devices_the_owner_decides_and_endorsements_and_revocations_are_verified_on_the_machine`. In it, a grant signed by a
+device is accepted, then refused with `approval.signature_invalid` once the revocation reaches the machine.
+
+### F2523: a member's and a viewer's session against owner-only commands
+
+Contracts:
+- `dispatch.rs` `route`, and the hub-answered handlers ahead of it in `server/commands.rs` `forward_command`. Pairing, releases,
+  standby, the hub record, board recovery and GitHub actions each check the role first.
+- `web.rs` and `signin.rs`: `/api/audit`, `/api/metrics` and `/api/password` are the owner's, and `/api/sessions/<id>` only names the
+  holder's own sessions.
+
+Same test and runs as F2522, on a hub started with `--metrics`, with one member and one viewer added with `agora hub user add`.
+
+| Request, from a live member window and a live viewer window | Expected | Both runs, both roles |
+| --- | --- | --- |
+| `PairOpen`, `ReleaseList`, `StandbyGrantDraft`, `HubRecordDraft`, `BoardRecover`, `ShareItemList`, `BoardEdit` | `auth.forbidden` | `auth.forbidden` |
+| `NodeUpdate`, `AgentPackageList`, `AgentSessions`, `AgentSignIn`, and `GrantCreate` (approval signing) to a machine | `auth.forbidden`, decided at the hub before any machine is asked | `auth.forbidden` |
+| `GET /api/audit`, `GET /api/metrics`, `POST /api/password` | 403 | 403 |
+| `DELETE /api/sessions/<the owner's id>` | 404 | 404 |
+| `GET /api/sessions` | only their own session | one row, their own |
+| The owner's session after all of it | still listed | listed |
+
+Control: the owner's window got `ReleaseList` answered and the owner's `GET /api/audit` returned 200.
+
+### Part 2 boundaries
+
+- One hub on 127.0.0.1 on Linux, from main `12241499e`. No LAN address, proxy, Tailscale name or second operating system.
+- The forwarded cases stand in for a visitor from elsewhere through a reverse proxy, using the `X-Forwarded-For` header that `web.rs`
+  reads. A real proxy was not run.
+- Passkey sign-in and the screen password were not probed live; this part sent only sign-in codes.
+- No product code changed, so there is no regression test or fix. The proof scripts and the temporary test stay in the audit export.
