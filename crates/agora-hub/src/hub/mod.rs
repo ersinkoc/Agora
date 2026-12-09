@@ -959,14 +959,17 @@ impl Hub {
                 resyncs: 0,
                 node_commands_queued: 0,
                 node_commands_unanswered: 0,
+                wal_uncopied_frames: 0,
             }
         };
         // The router's own lock, taken after the hub's is let go.
         let (node_commands_queued, node_commands_unanswered) = self.router.node_load();
         // Read outside the hub's lock: it is a query on the store.
         let resyncs = self.store.resync_count().unwrap_or(0);
+        let wal = self.store.wal_stats();
         Some(self.metrics.render(&crate::metrics::Gauges {
             resyncs,
+            wal_uncopied_frames: wal.uncopied.load(std::sync::atomic::Ordering::Relaxed),
             node_commands_queued,
             node_commands_unanswered,
             ..gauges

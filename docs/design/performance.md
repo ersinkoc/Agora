@@ -394,6 +394,63 @@ Still far under the 300 MB budget.
 30-minute soak would have written about 150 GB. The soak runs on a fixed step C; a flat WAL under sustained load is one of its pass
 marks.
 
+### The hub's WAL checkpoint off its lock (t-5140, 2026-12-09)
+
+**Where ingest's time went.** `crates/agora-hub/tests/ingest_measure.rs` ingests 20,000 writable board changes. The hub folds each and
+publishes it to a draining subscriber, with the store on disk (ext4, blackview, release, 3 runs):
+- `Hub::ingest` held the lock for 113 µs per event on average (p50 41 µs). The store's append alone took 98–104 µs (p50 30 µs), so the
+  store was about 90 % of the time.
+- Most of that was the tail. With SQLite's automatic checkpoint, the commit that takes the write-ahead log past 1,000 pages copies the
+  log into the database file and syncs it, inside that commit, under the hub's lock. Each event's commit writes about 4 pages (16.8 KB:
+  `events`, its unique index, `sqlite_sequence`, `producers`), so a checkpoint came every ~245 events. Without it, the append was
+  42–44 µs.
+- Committing per 2, 4, 8 and 16 events would give 52–66, 35, 23–30 and 16–17 µs per event: the next step (group commit, t-5140 A),
+  designed and reviewed separately.
+
+**What changed.** A thread with a connection of its own (`agora-hub::checkpoint`) runs `PRAGMA wal_checkpoint(PASSIVE)` every
+250 ms, off the hub's lock. It never waits for a writer and never blocks one, and it copies nearly all of the log. The hub's own
+commits keep SQLite's checkpoint, at 8,192 frames (32 MiB) instead of 1,000. When a commit takes the log past that, it copies only what
+came in since the thread's last pass, and the next commit starts the log over.
+
+That last step has to stay in a writer: SQLite starts a log over only when a writer begins on a log copied whole. With the commits'
+checkpoint off entirely (the first version of this change), a node's steady commits always landed during the thread's pass, so the log
+never started over. agent-28 measured 764 MiB in 9 s at 5,200 events/s on gmktec, and `checkpoint::tests` keeps both cases: a steady
+writer whose log file stays under 8 MiB at a 256-frame bound, and the same writer past 32 MiB without it.
+
+A clean stop runs a last `TRUNCATE` after the runtime's last commit. A command that opens the file for a moment keeps SQLite's
+defaults. `agora_hub_wal_uncopied_frames` shows what the thread's last pass could not copy (0 when healthy). Past 25,600 frames
+(100 MiB), the hub logs `store.wal_stuck` once a minute; a long log that was copied whole is not stuck. The only long reader today is a
+standby's snapshot (`replica::make_snapshot`, one read), during which a checkpoint cannot finish past it.
+
+**Before and after on blackview** (`ingest_measure`, 100,000 events per row, the rows run in turn, 2 runs in a quiet window):
+
+| `Hub::ingest`, the lock held | mean | p50 | p95 | p99 | calls over 1 ms | events/s | the log's file at its peak |
+|---|---|---|---|---|---|---|---|
+| SQLite's checkpoint at 1,000 pages in the commits (before) | 118–126 µs | 41 µs | 70 µs | 112 µs | 822 | 7,900–8,500 | 4 MiB |
+| the thread, and the commits' at 8,192 frames | 63–70 µs | 42 µs | 61–64 µs | 77–78 µs | 94–96 | 14,200–15,800 | 43–46 MiB |
+
+The mean nearly halves, the rate nearly doubles, the p99 falls by a third, the median stays, and calls over 1 ms are about 9 times
+fewer. A few calls still take 50–660 ms in both builds: the disk's syncs, not the copy. The log's file now peaks a little above its
+8,192-frame bound, most likely because a commit's checkpoint that finds the thread's in progress waits for the next commit.
+
+**On gmktec** (agent-28, `perf-hub-fanout.mjs`): in the t-803 rows the applied rate stayed at the offered rate or a little above it, the
+catch-up p50 fell by about a third in rows 1–4, and no window dropped. A 30-minute row-2 soak at 5,200 events/s held the log's file
+flat at 32.2–35.2 MiB, with no uncopied frames to speak of (0, and 4 in five samples), no `store.wal_stuck`, an RSS flat at about 60
+MiB, no drops and a catch-up p50/p95 of 36/72 ms. So the log's file is bounded at about the commits' bound: about 46 MiB on blackview
+and 36 on gmktec at 5,200 events/s.
+
+**Durability.** It is still what `synchronous=NORMAL` gives. A commit is not synced; the log is synced when it is checkpointed. An event
+the hub acknowledged survives a crash of the hub. A power loss or an OS crash can lose what was written since the last checkpoint, and
+a node does not replay events the hub acknowledged (it resyncs from a snapshot, ADR-0054).
+- **Before:** that window lasted until the log passed 1,000 pages: about 245 events, or never while the hub was quiet.
+- **Now:** at most 250 ms (`checkpoint::EVERY`), at any rate. At the measured 17,000 events/s, that is about 4,000 events.
+- **With a standby connected:** the acknowledgement also waits for the standby's copy, as before.
+
+Tests:
+- Below the commits' bound a commit does not checkpoint, and a stop empties the log.
+- The thread checkpoints on its own.
+- An export, a backup and a standby's snapshot taken with the events only in the log hold all of them.
+
 ### Measured on macOS and Windows (2026-11-25, `0b7295d1`)
 
 Release `agora-bench` (`footprint`, `history`, `run --secs 2`) run on two real machines: Apple M4 (10 cores, 24 GB, macOS 27.2.1,

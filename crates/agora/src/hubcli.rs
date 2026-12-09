@@ -406,6 +406,11 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
         load_or_create_token(&dir.join("token"))?;
         let has_web = web_assets(o).is_some();
         let store = SqliteStore::open(&dir.join("hub.db")).map_err(|e| e.to_string())?;
+        // t-5140: a thread of its own copies the write-ahead log every 250 ms, off the hub's lock; a commit checkpoints only past
+        // 8,192 frames, and then only what the thread has not copied. The last checkpoint runs when this ends, after the runtime's.
+        let checkpoint = store
+            .checkpoint_in_background(&dir.join("hub.db"))
+            .map_err(|e| e.to_string())?;
         // ADR-0086 step 4: the folder a standby's snapshot is made in, private like the hub's own (0700, an owner-only ACL), cleared of
         // what a hub that stopped while sending one left, before any standby is served.
         agora_platform::ensure_private_dir(&dir.join("replica"))
@@ -625,6 +630,8 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
         // K14 (agent-113's review): the connections' tasks and any blocking write still running get at most 2 s more, so a stop
         // never waits on a slow client or a held store.
         rt.shutdown_timeout(std::time::Duration::from_secs(2));
+        // t-5140: the last checkpoint (`TRUNCATE`), after the hub's last commit.
+        drop(checkpoint);
         ran
     };
     match run() {

@@ -1,0 +1,214 @@
+use super::*;
+use crate::store::EventStore;
+
+const PAGE: u64 = 4096;
+
+fn temp(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("agora-ckpt-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn wal_len(db: &Path) -> u64 {
+    std::fs::metadata(db.with_extension("db-wal")).map_or(0, |m| m.len())
+}
+
+fn db_len(db: &Path) -> u64 {
+    std::fs::metadata(db).unwrap().len()
+}
+
+/// `n` events of one producer, each its own commit as a node's are today: about 4 pages each.
+fn write(store: &SqliteStore, n: u64) {
+    for seq in 1..=n {
+        let payload = vec![7u8; 100];
+        assert!(matches!(
+            store.append("n", seq, seq, &payload).unwrap(),
+            crate::store::Append::Applied { .. }
+        ));
+    }
+}
+
+fn events_in(db: &Path) -> i64 {
+    let conn = Connection::open(db).unwrap();
+    conn.query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn below_its_bound_a_commit_never_checkpoints_and_a_stop_empties_the_log() {
+    let dir = temp("commit");
+    let db = dir.join("hub.db");
+    let store = SqliteStore::open(&db).unwrap();
+    // A thread that would not run during the test: only the commits could checkpoint, and not below LOG_FRAMES.
+    let checkpoint = store
+        .checkpoint_every(&db, Duration::from_secs(3600), LOG_FRAMES)
+        .unwrap();
+    write(&store, 600);
+    // ~2,400 frames: past SQLite's 1,000-page automatic checkpoint, which would have reset the log and kept it near 1,000 pages.
+    let wal = wal_len(&db);
+    assert!(
+        wal > 2_000 * PAGE,
+        "the log was checkpointed by a commit: {wal} bytes"
+    );
+    assert_eq!(store.acked("n").unwrap(), 600);
+    drop(checkpoint);
+    assert_eq!(wal_len(&db), 0, "the last checkpoint truncates the log");
+    assert_eq!(events_in(&db), 600, "the file alone holds every event");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_hubs_thread_checkpoints_on_its_own_and_a_healthy_log_has_nothing_left_to_copy() {
+    let dir = temp("thread");
+    let db = dir.join("hub.db");
+    let store = SqliteStore::open(&db).unwrap();
+    let checkpoint = store
+        .checkpoint_every(&db, Duration::from_millis(20), LOG_FRAMES)
+        .unwrap();
+    let before = db_len(&db);
+    write(&store, 300);
+    // Nothing here checkpoints but the thread: the database file grows once it has copied the log into it.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while db_len(&db) <= before && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(db_len(&db) > before, "the thread never checkpointed");
+    // A pass after the last write copies it all.
+    let uncopied = || store.wal_stats().uncopied.load(Ordering::Relaxed);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while uncopied() > 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(uncopied(), 0);
+    drop(checkpoint);
+    assert_eq!(events_in(&db), 300);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn frames_a_reader_keeps_from_being_copied_are_counted_until_it_lets_go() {
+    let dir = temp("stuck");
+    let db = dir.join("hub.db");
+    let store = SqliteStore::open(&db).unwrap();
+    let checkpoint = store
+        .checkpoint_every(&db, Duration::from_millis(20), LOG_FRAMES)
+        .unwrap();
+    write(&store, 1);
+    // A reader with an old snapshot, as a standby's snapshot is made: a checkpoint cannot copy the frames written after it.
+    let reader = Connection::open(&db).unwrap();
+    reader.execute_batch("BEGIN").unwrap();
+    let _: i64 = reader
+        .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
+        .unwrap();
+    for seq in 2..=200 {
+        store.append("n", seq, seq, &[7u8; 100]).unwrap();
+    }
+    let uncopied = || store.wal_stats().uncopied.load(Ordering::Relaxed);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while uncopied() == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(uncopied() > 0, "frames behind the reader were not counted");
+    reader.execute_batch("COMMIT").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while uncopied() > 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        uncopied(),
+        0,
+        "once the reader let go, the next pass copied them"
+    );
+    drop(checkpoint);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_export_a_backup_and_a_standbys_snapshot_hold_what_is_committed_but_not_checkpointed() {
+    let dir = temp("export");
+    let db = dir.join("hub.db");
+    let store = SqliteStore::open(&db).unwrap();
+    let checkpoint = store
+        .checkpoint_every(&db, Duration::from_secs(3600), LOG_FRAMES)
+        .unwrap();
+    write(&store, 400);
+    assert!(
+        wal_len(&db) > 1_000 * PAGE,
+        "the events are still only in the log"
+    );
+    let export = dir.join("export.db");
+    store.export_to(&export).unwrap();
+    assert_eq!(events_in(&export), 400, "the export");
+    let backup = dir.join("backup.db");
+    store.backup_to(&backup).unwrap();
+    assert_eq!(events_in(&backup), 400, "the backup");
+    let replica = dir.join("replica");
+    std::fs::create_dir_all(&replica).unwrap();
+    let snapshot = crate::replica::make_snapshot(&db, &replica).unwrap();
+    assert_eq!(snapshot.last_pos, 400, "the standby's snapshot");
+    assert_eq!(events_in(&snapshot.path), 400);
+    drop(checkpoint);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_long_log_copied_whole_is_not_stuck_and_one_a_reader_holds_is() {
+    // gmktec's t-803 rows: 31,249 frames in a 250 ms burst, all copied. Not a warning.
+    let healthy = Pass {
+        busy: false,
+        frames: 31_249,
+        checkpointed: 31_249,
+    };
+    assert_eq!(healthy.uncopied(), 0);
+    assert!(!healthy.stuck());
+    // Just under the bound left behind: not yet.
+    let behind = Pass {
+        busy: true,
+        frames: 40_000,
+        checkpointed: 40_000 - (WAL_STUCK_FRAMES - 1),
+    };
+    assert!(!behind.stuck());
+    // The bound left behind a reader: stuck.
+    let stuck = Pass {
+        busy: true,
+        frames: 40_000,
+        checkpointed: 40_000 - WAL_STUCK_FRAMES,
+    };
+    assert_eq!(stuck.uncopied(), WAL_STUCK_FRAMES);
+    assert!(stuck.stuck());
+}
+
+/// The log's file under a writer that never pauses, with the hub's commits checkpointing at `log_frames` (0: never).
+fn log_under_a_steady_writer(name: &str, log_frames: i64) -> u64 {
+    let dir = temp(name);
+    let db = dir.join("hub.db");
+    let store = SqliteStore::open(&db).unwrap();
+    let checkpoint = store
+        .checkpoint_every(&db, Duration::from_millis(5), log_frames)
+        .unwrap();
+    // ~16,000 frames, 64 MiB if the log is never started over.
+    write(&store, 4_000);
+    let len = wal_len(&db);
+    drop(checkpoint);
+    assert_eq!(events_in(&db), 4_000);
+    std::fs::remove_dir_all(&dir).unwrap();
+    len
+}
+
+#[test]
+fn under_a_writer_that_never_pauses_the_log_starts_over_and_its_file_stays_bounded() {
+    // 256 frames (1 MiB): the file stays within a few times that, whatever the thread's passes do.
+    let len = log_under_a_steady_writer("steady", 256);
+    assert!(
+        len < 8 << 20,
+        "the log grew to {len} bytes: it was never started over"
+    );
+}
+
+#[test]
+fn checkpointed_by_the_thread_alone_the_same_writers_log_grows_without_bound() {
+    // The control: what agent-28 saw on gmktec. Every pass copies the log, and nothing starts it over.
+    let len = log_under_a_steady_writer("unbounded", 0);
+    assert!(len > 32 << 20, "the log stayed at {len} bytes");
+}

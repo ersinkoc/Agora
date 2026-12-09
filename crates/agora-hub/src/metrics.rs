@@ -128,6 +128,8 @@ pub struct Gauges {
     pub node_commands_queued: usize,
     /// Commands written to connected nodes and not answered yet.
     pub node_commands_unanswered: usize,
+    /// t-5140: the write-ahead log's frames the hub's last checkpoint could not copy (0 when it copied them all).
+    pub wal_uncopied_frames: u64,
 }
 
 impl Metrics {
@@ -176,6 +178,11 @@ impl Metrics {
             &mut out,
             "agora_hub_node_commands_unanswered",
             n(g.node_commands_unanswered),
+        );
+        gauge(
+            &mut out,
+            "agora_hub_wal_uncopied_frames",
+            g.wal_uncopied_frames,
         );
         out
     }

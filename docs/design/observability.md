@@ -35,6 +35,7 @@
   | `agora_hub_resyncs_total` | counter | lost ranges recorded by resyncs (ADR-0054) |
   | `agora_hub_node_commands_queued` | gauge | commands queued for connected machines and not yet written to them (that queue has no bound: while a write to a machine that stopped reading waits, it grows, until the write gives up after 25 s and the connection ends) |
   | `agora_hub_node_commands_unanswered` | gauge | commands written to connected machines and not answered yet |
+  | `agora_hub_wal_uncopied_frames` | gauge | frames of the hub's write-ahead log (4 KiB each) that its checkpoint thread's last pass could not copy into the database file (a pass runs every 250 ms off the hub's lock, t-5140); 0 on a healthy hub. One that stays above 0 means a reader holds an old snapshot (a standby's snapshot is one long read); past 25,600 the hub logs `store.wal_stuck` once a minute |
 
   Counting costs two clock reads and a few atomics per stored event: 50 000 ingests measured 15.4–15.6 µs each with it and
   15.3–16.0 µs without (noise). Not yet: per-subscriber queue depth (the subscribers' `sync_channel` does not say its length; it needs a counted wrapper on every send and receive, so `agora_hub_subscribers_dropped_total` stands in for it: a subscriber is let go when its queue is full).

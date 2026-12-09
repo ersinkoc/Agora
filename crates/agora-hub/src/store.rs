@@ -132,9 +132,16 @@ pub struct SqliteStore {
     /// K18: which signed decisions the hub routed and how their commands ended, so a decision the machine reports without one gets
     /// its marked audit row. In memory only (`crate::late_decisions`).
     late_decisions: Mutex<crate::late_decisions::Tracker<crate::audit::ReportedDecision>>,
+    /// t-5140: what the hub's checkpoint thread says of the write-ahead log (`crate::checkpoint`); zeros without one.
+    wal: std::sync::Arc<crate::checkpoint::WalStats>,
 }
 
 impl SqliteStore {
+    /// t-5140: what the hub's checkpoint thread says of the write-ahead log, for `/api/metrics`.
+    pub fn wal_stats(&self) -> std::sync::Arc<crate::checkpoint::WalStats> {
+        std::sync::Arc::clone(&self.wal)
+    }
+
     /// K18: the routed signed decisions (a poisoned lock still holds a consistent tracker: each change is one map operation).
     pub(crate) fn late_decisions(
         &self,
@@ -755,6 +762,7 @@ impl SqliteStore {
         Ok(Self {
             conn: Mutex::new(conn),
             late_decisions: Mutex::new(crate::late_decisions::Tracker::default()),
+            wal: std::sync::Arc::default(),
         })
     }
 
