@@ -1,7 +1,8 @@
 # 0164. A private clipboard across devices
-Status: Proposed
+Status: Accepted
 Date: 2026-12-09
 Board: t-5567
+Accepted: 2026-12-09, maintainer approved the design and the additive clipboard protocol.
 
 ## Context
 
@@ -9,7 +10,7 @@ The person needs to move text copied in another application, terminal or device 
 
 The web Clipboard API requires a secure context and has engine-specific permissions. Local copy and native paste fixes can ship under the current clipboard rules ([terminal fidelity](../ux/terminal-fidelity.md), [threat model T106](../security/threat-model.md)). They do not require a shared clipboard or a change to the protocol.
 
-## Proposed decision
+## Decision
 
 1. **Make text available from any app.** The **Clipboard** command opens the person's clipboard in the window. **Add copied text** reads the device's clipboard after the person's action. A focused paste field accepts the device's normal Paste command when the browser cannot read through the Clipboard API. A desktop shortcut outside the window may offer the same explicit action after its registration and native permissions are reviewed separately. First ship text. Images and files need their own size limits and a later decision.
 2. **Make the destination explicit.** From any enrolled window signed in as the same person, choose an item and **Copy** it to that device or **Paste here** into the field or pane the person chose. Capture the target when opening the clipboard and revalidate it before paste. If the pane changed or typing permission is gone, leave the item available to copy without entering it. A terminal uses its existing paste gate, including multiline confirmation when required. An agent conversation receives text in its draft for review. Paste never submits an agent prompt or sends Enter on its own.
@@ -30,6 +31,6 @@ The web Clipboard API requires a secure context and has engine-specific permissi
 - Two users of one hub, a hub administrator signed in as a different person, an unenrolled device, a revoked device, a mesh identity and a sandboxed plugin receive no clipboard entries or plaintext. Test expiry, oversize envelopes, request replay and concurrent clear against a put. Check that logs, backups and event exports have no payload or source label.
 - Switching the focused agent or revoking typing during a clipboard request cannot send bytes to another terminal. Refresh, reconnect, sign-out and older windows with no capability are covered.
 
-## Decision requested
+## Implementation order
 
-Accept explicit cross-device text sharing, the encrypted ephemeral buffer and the proposed limits. Once accepted, write and review the wire schema and enrollment design before implementation. This proposal introduces no change to the existing wire protocol.
+Write and review the additive wire schema and device enrollment design. Build the account-scoped hub buffer and window workflow once those checks pass. The independent local copy and paste repairs may ship first.
