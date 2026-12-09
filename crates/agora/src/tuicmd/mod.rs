@@ -1194,12 +1194,11 @@ fn refresh_listings(session: &mut Session, c: &mut Console) -> bool {
     true
 }
 
-/// ADR-0130: reads the notices the team chat shows: this person's own (every role; Amendment B) and, for the owner, each Review-enabled
-/// project's channel notices. Each read replaces the rows, so the hub's expiry and eviction show here too. A refusal (a hub from before
-/// them, or not the owner) stops asking for that kind until the next link; a lost answer keeps the rows and is asked again at the next hint.
+/// ADR-0130: reads this person's own notices and, for owners and members, notices in their visible Review-enabled projects. Each
+/// read replaces the rows. A refusal stops asking for that kind until the next link; a lost answer is retried at the next hint.
 fn read_notices(session: &mut Session, c: &mut Console) {
     use agora_tui::traffic::Notice;
-    // A refusal is the hub's word (not the owner's, or a command it does not know); a lost or late answer is not one.
+    // The hub can refuse access or an unknown command. A lost or late answer is retried at the next hint.
     let refused = |e: &ErrorInfo| e.code == "auth.forbidden" || e.code.starts_with("protocol.");
     let mut rows: Vec<Notice> = c.notices.clone();
     if !c.notices_refused.0 {
@@ -1219,8 +1218,11 @@ fn read_notices(session: &mut Session, c: &mut Console) {
             Err(e) => c.notices_refused.0 |= refused(&e),
         }
     }
-    let owner = session.person_role() == agora_protocol::v1::PersonRole::Owner;
-    if owner && !c.notices_refused.1 {
+    let can_read_project_notices = matches!(
+        session.person_role(),
+        agora_protocol::v1::PersonRole::Owner | agora_protocol::v1::PersonRole::Member
+    );
+    if can_read_project_notices {
         let projects = c
             .snapshot
             .as_ref()
@@ -1228,6 +1230,9 @@ fn read_notices(session: &mut Session, c: &mut Console) {
             .unwrap_or_default();
         rows.retain(|n| n.personal || projects.contains(&n.project_id));
         for project in projects {
+            if c.notices_refused.1 {
+                break;
+            }
             match session.project_notices(&project) {
                 Ok(list) => {
                     rows.retain(|n| n.personal || n.project_id != project);
@@ -1243,12 +1248,15 @@ fn read_notices(session: &mut Session, c: &mut Console) {
                 }
                 Err(e) => {
                     if refused(&e) {
+                        rows.retain(|n| n.personal || n.project_id != project);
                         c.notices_refused.1 = true;
                         break;
                     }
                 }
             }
         }
+    } else {
+        rows.retain(|n| n.personal);
     }
     c.notices = rows;
 }

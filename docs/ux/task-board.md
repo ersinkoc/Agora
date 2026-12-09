@@ -147,6 +147,11 @@ parent's accepted subtasks, and under the columns the files the project's agents
 accepted tasks are posted, whether whoever gave a task hears it was accepted, whether idle agents take marked tasks and from which
 machines and kinds, with why either is paused), each change saved and read back from the hub as the web card does.
 
+Members see accepted-task notices in **Team chat** for the shared projects they can access. The owner chooses each project's channel
+in **Board settings**. Reading the report still uses the shared board's report action.
+[Light theme](../screenshots/member-notices-2026-12-09/member-notices-light.png) ·
+[Dark theme](../screenshots/member-notices-2026-12-09/member-notices-dark.png)
+
 
 On a Review-enabled shared board, agents can create subtasks (ADR-0126). A child card shows the parent task
 and stays in the column for its own status. The parent card counts accepted direct children out of all

@@ -92,16 +92,16 @@ function hub(rows: Map<string, ReturnType<typeof wire>[]>) {
   return { command, sent, held, setHold: (h: boolean) => { hold = h; }, setRefuse: (r: boolean) => { refuse = r; } };
 }
 
-function probe(command: unknown, owner = true) {
+function probe(command: unknown, canRead = true) {
   let out: ProjectNoticeModel[] = [];
-  const Probe = ({ view, connected }: { view: View; connected: boolean }) => { out = useProjectNotices(command as never, view, owner, connected); return null; };
+  const Probe = ({ view, connected }: { view: View; connected: boolean }) => { out = useProjectNotices(command as never, view, canRead, connected); return null; };
   return { Probe, rows: () => out.map((n) => n.id) };
 }
 
 const reviewed = (...projects: string[]) => { const v = emptyView(); for (const p of projects) v.reviewProjects.add(p); return v; };
 const withHint = (v: View, project: string, pos: number) => { const next = { ...v, noticeHints: new Map(v.noticeHints ?? []) }; next.noticeHints.set(project, pos); return next; };
 
-describe('the owner\'s window reads the notices', () => {
+describe('eligible windows read project notices', () => {
   it('reads every Review-enabled project on connecting and a project again after its hint', async () => {
     const rows = new Map([['p', [wire('a', 'p', 1)]], ['q', [wire('c', 'q', 2)]]]);
     const h = hub(rows);
@@ -147,7 +147,26 @@ describe('the owner\'s window reads the notices', () => {
     expect(got()).toEqual(['new']);
   });
 
-  it('stops asking after a refusal, and a member\'s window never asks', async () => {
+  it('drops cached and late notices when the project leaves the visible boards', async () => {
+    const h = hub(new Map([['p', [wire('old', 'p', 1)]]]));
+    const { Probe, rows: got } = probe(h.command);
+    const before = reviewed('p');
+    act(() => root.render(<Probe view={before} connected />));
+    await settle();
+    expect(got()).toEqual(['old']);
+    h.setHold(true);
+    act(() => root.render(<Probe view={withHint(before, 'p', 9)} connected />));
+    await settle();
+    expect(h.held).toHaveLength(1);
+    act(() => root.render(<Probe view={reviewed()} connected />));
+    expect(got()).toEqual([]);
+    h.held.shift()?.();
+    await settle();
+    expect(got()).toEqual([]);
+    expect(h.sent).toEqual(['projectNoticesPage:p', 'projectNoticesPage:p']);
+  });
+
+  it('stops asking after a refusal, and a window without read access never asks', async () => {
     const h = hub(new Map());
     h.setRefuse(true);
     const { Probe } = probe(h.command);
@@ -160,11 +179,11 @@ describe('the owner\'s window reads the notices', () => {
     await settle();
     expect(h.sent).toEqual(['projectNoticesPage:p']);
 
-    const member = hub(new Map());
-    const m = probe(member.command, false);
+    const viewer = hub(new Map());
+    const m = probe(viewer.command, false);
     act(() => root.render(<m.Probe view={reviewed('p')} connected />));
     await settle();
-    expect(member.sent).toEqual([]);
+    expect(viewer.sent).toEqual([]);
   });
 });
 

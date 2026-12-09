@@ -881,10 +881,9 @@ export function App() {
   // The development page and #/demo show sample boards (t-3703); a hub's window shows only its own.
   // The demo's boards in the shell and on a phone (t-4361: the phone's Board place draws a project's tasks); the old frame's demo has none.
   const boardList = useMemo(() => { void agentNames; return live ? boards(live, anchorWorkspaces) : hub || !(shellOn || phone) ? [] : demoBoards; }, [live, hub, shellOn, phone, agentNames, anchorWorkspaces]);
-  // ADR-0130 Amendment A: the accepted-task notices of each Review-enabled project, read by the owner's window alone (net/notices.ts), shown
-  // as rows in Team chat; the owner chooses each project's channel on its board card.
+  // ADR-0130: the owner and members read accepted-task notices from their visible Review-enabled projects.
   const noticesOwner = !!api && role === 'owner';
-  const noticeList = useProjectNotices(noticesOwner ? api?.command : undefined, live, noticesOwner, link === 'live');
+  const noticeList = useProjectNotices(api?.command, live, role === 'owner' || role === 'member', link === 'live');
   // ADR-0130 Amendment B: every person's own notices (tasks they gave that were accepted), read by every role, as rows in Team chat too.
   const personalList = usePersonalNotices(api?.command, live, link === 'live');
   const noticeRowList = useMemo(

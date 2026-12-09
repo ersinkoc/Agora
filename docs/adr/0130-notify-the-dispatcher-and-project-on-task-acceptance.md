@@ -143,23 +143,18 @@ notice kept in the acceptance's own transaction (`Hub::task_review_decide`, a se
 adds none) with the hint `ProjectNoticesChanged`, pruning after it (30 days, 50 per project channel, 10,000 on the hub; never the board),
 and the page (oldest first after the cursor, at most 50, expired ones left out). A notice key holds the start of the SHA-256 of the project id, and every read keeps only the project's own
 rows, so a project whose id starts with another's never sees its notices (agora-ac's review of e0300a93); a project no longer shared
-writes none (`not_shared`). The three commands are the unscoped owner's in this
-step (`dispatch.rs`), and the hint reaches unscoped windows only. Tests: `project_notice.rs`'s own,
-`an_accepted_report_leaves_one_channel_notice_and_a_hint`, `channel_notice_commands_are_the_owners_at_the_hub`. 
+writes none (`not_shared`). Notice settings remain the unscoped owner's. Tests include `project_notice.rs`,
+`an_accepted_report_leaves_one_channel_notice_and_a_hint`, and `notice_and_pickup_settings_are_the_owners_at_the_hub`.
 
 Step 2, the owner's window: built (2026-11-28). `apps/web/src/net/notices.ts` reads every Review-enabled project's notices on each
 connection and re-reads a project from the start after its `ProjectNoticesChanged` (folded into `View.noticeHints`, the hub's only), one
-project at a time, an older answer never replacing a newer one, and stops asking after a refusal until the next connection; nothing is
-sent from a member's or viewer's window. The rows sit among the messages in Team chat (`TeamChat.tsx`: the channel, "task accepted", the
+project at a time, an older answer never replacing a newer one, and stops asking after a refusal until the next connection. The rows
+sit among the messages in Team chat (`TeamChat.tsx`: the channel, "task accepted", the
 board's task title as plain text, the project; no dispatcher or reviewer, nothing to open, nothing that wakes anyone). The board card of a
 Review-enabled project offers the channel (`BoardNotices.tsx`): Nowhere, or a `#name` the project's own agents wrote to in the window's
 recent messages (`projectChannels`; a copy only a third machine vouches for does not count), the saved channel always kept, `dispatcher`
-sent back as read, changes only while the link is live, and why notices are paused. Tests: `net/notices.test.tsx`. Left: members' and
-agents' reads with access checked per page (the dispatcher half is step 3, below). Members' reads wait on board access: every
-member and viewer is scoped to `node/project` grants, and a scoped person's view holds no shared board today (`Scope::filter_view` keeps
-no tasks or Review state; the board's events are not admitted, "no single grant covers it"), so decision 1's "current board access" is
-the owner's alone until members get the board, which is its own decision. Agents' reads and the dispatcher half need their exact
-messages approved, as Amendment A's were.
+sent back as read, changes only while the link is live, and why notices are paused. The member read path uses the same page in step 4.
+Tests are in `net/notices.test.tsx`. Agents' reads need their own approved messages.
 
 Step 3, the dispatcher half (Amendment B): built (2026-11-29). Schema: `TaskDispatch.dispatch_ref` (5), `BoardCall.dispatch_ref` (8),
 `PersonalNoticesPage` (140) and its result (50), `PersonalNoticesChanged` (event arm 101), `task.dispatch_ref.v1` on both sides.
@@ -182,3 +177,10 @@ returned report, another person, a lost grant), `mesh_server.rs` `a_dispatch_cla
 two nodes sharing the project, a supervised agent; the owner turns the dispatcher's notices on, gives a task through the hub, the agent
 reports, the owner accepts, and the owner's `PersonalNoticesPage` holds that task, with `PersonalNoticesChanged` pushed to their window;
 a task the agent claimed by itself and that was accepted the same way adds none.
+
+Step 4, member windows (t-4724). A member can page notices for a shared project they hold on a machine, the same scope as the shared
+board under ADR-0049 Amendment B. The hub checks the grant for every page and sends hints only for the shared boards in a member's
+subscription. A changed grant ends the connection so the next snapshot and read use the new scope. Web and terminal clients read
+the projects in their scoped snapshots and discard rows when a project leaves the view or the link closes. A project notice carries
+only the accepted-task reference, channel and times. The task title comes from the visible board, and reports are read through the
+board's own access check.

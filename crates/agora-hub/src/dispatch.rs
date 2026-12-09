@@ -134,11 +134,14 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
                 || (who.role == Role::Owner && who.projects.is_none()))
             && (!matches!(c, C::LocalTaskReviewRead(_))
                 || who.role == Role::Owner || scope.is_some())
-            // ADR-0130: the owner's, unscoped, in this step.
+            // ADR-0130: only the unscoped owner configures notices. Members may read notices for a granted project.
             && (!matches!(
                 c,
-                C::ProjectNoticesSettingsSet(_) | C::ProjectNoticesSettingsGet(_) | C::ProjectNoticesPage(_)
+                C::ProjectNoticesSettingsSet(_) | C::ProjectNoticesSettingsGet(_)
             ) || unscoped_owner)
+            && (!matches!(c, C::ProjectNoticesPage(_))
+                || unscoped_owner
+                || (who.role == Role::Member && scope.is_some()))
             // ADR-0131: the automatic-pickup settings and marks are the unscoped owner's.
             && (!matches!(
                 c,
@@ -1388,9 +1391,9 @@ mod tests {
         ));
     }
 
-    /// ADR-0130: the channel-notice commands are the hub's, the unscoped owner's alone in this step, and name no node.
+    /// ADR-0130 and ADR-0131: notice and pickup settings belong to the unscoped owner and name no node.
     #[test]
-    fn channel_notice_commands_are_the_owners_at_the_hub() {
+    fn notice_and_pickup_settings_are_the_owners_at_the_hub() {
         let command = |command| CommandRequest {
             command: Some(command),
             ..Default::default()
@@ -1402,7 +1405,6 @@ mod tests {
             command(C::ProjectNoticesSettingsGet(
                 v1::ProjectNoticesSettingsGet::default(),
             )),
-            command(C::ProjectNoticesPage(v1::ProjectNoticesPage::default())),
             // ADR-0131: the pickup settings and marks are the same.
             command(C::TaskPickupSettingsSet(
                 v1::TaskPickupSettingsSet::default(),
@@ -1421,7 +1423,6 @@ mod tests {
                 route(&owner, None, c),
                 Route::ProjectNoticesSettingsSet(_)
                     | Route::ProjectNoticesSettingsGet(_)
-                    | Route::ProjectNoticesPage(_)
                     | Route::TaskPickupSettingsSet(_)
                     | Route::TaskPickupSettingsGet(_)
                     | Route::TaskPickupEligibleSet(_)
@@ -1440,6 +1441,67 @@ mod tests {
                 assert!(matches!(route(&scoped, None, c), Route::Forbidden { .. }));
             }
         }
+    }
+
+    #[test]
+    fn members_page_project_notices_only_under_their_current_grants() {
+        let page = |project: &str| CommandRequest {
+            command: Some(C::ProjectNoticesPage(v1::ProjectNoticesPage {
+                project_id: project.into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let mut owner = who(Role::Owner);
+        owner.projects = None;
+        assert!(matches!(
+            route(&owner, None, &page("p")),
+            Route::ProjectNoticesPage(_)
+        ));
+
+        let grants = std::collections::BTreeSet::from(["n/p".to_string()]);
+        let scope = Scope::from_view(grants.clone(), &crate::projection::View::default());
+        let member = Access {
+            projects: Some(grants),
+            ..who(Role::Member)
+        };
+        assert!(matches!(
+            route(&member, Some(&scope), &page("p")),
+            Route::ProjectNoticesPage(_)
+        ));
+        assert!(matches!(
+            route(&member, Some(&scope), &page("private")),
+            Route::Forbidden { .. }
+        ));
+        let viewer = Access {
+            role: Role::Viewer,
+            ..member.clone()
+        };
+        assert!(matches!(
+            route(&viewer, Some(&scope), &page("p")),
+            Route::Forbidden { .. }
+        ));
+        assert!(matches!(
+            route(&who(Role::Member), None, &page("p")),
+            Route::Forbidden { .. }
+        ));
+
+        let mut target = page("p");
+        target.target_node = "n".into();
+        assert!(matches!(
+            route(&member, Some(&scope), &target),
+            Route::TargetNotAllowed
+        ));
+        let revoked = Access {
+            projects: Some(Default::default()),
+            ..member
+        };
+        let revoked_scope =
+            Scope::from_view(Default::default(), &crate::projection::View::default());
+        assert!(matches!(
+            route(&revoked, Some(&revoked_scope), &page("p")),
+            Route::Forbidden { .. }
+        ));
     }
 
     /// t-606: a sign-in goes to a machine only from the owner, never from a member or viewer, whatever their scope says.

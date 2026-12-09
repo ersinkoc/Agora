@@ -1,8 +1,7 @@
 // ADR-0130 Amendment A: accepted-task notices in a project's channel, kept by the hub as rows and read in bounded pages. The event stream
 // carries only a content-free hint per project (`ProjectNoticesChanged`, folded into `View.noticeHints`); the window reads the project's
-// rows again when it connects and after each hint. In this step the three commands are the owner's alone (unscoped), so a member's or
-// viewer's window never sends them, and a refusal (a scoped owner, a hub that predates them) stops asking until the next connection:
-// every refused owner-only command is a row in the owner's Activity.
+// rows again when it connects and after each hint. Scoped members read the shared boards in their snapshot. The owner chooses each
+// channel. A refusal stops reads until the next connection, so an older hub gets at most one denied request per connection.
 import { useEffect, useRef, useState } from 'react';
 import type { agora } from '../gen/agora.js';
 import { CommandError, type CommandBody } from './live';
@@ -68,24 +67,27 @@ export function noticeReads(v: View | undefined): [string, number][] {
 }
 
 /**
- * The owner's notices of every Review-enabled project. `connected` is the live link: each time it comes back every project is read
+ * The notices of every visible Review-enabled project. `connected` is the live link: each time it comes back every project is read
  * again (the snapshot carries no notices). A hint re-reads that project from the start and replaces its rows, so the hub's expiry and
  * eviction show here too. Projects are read one at a time; a project's older answer never replaces a newer one.
  */
-export function useProjectNotices(command: Command | undefined, view: View | undefined, owner: boolean, connected: boolean): ProjectNoticeModel[] {
+export function useProjectNotices(command: Command | undefined, view: View | undefined, canRead: boolean, connected: boolean): ProjectNoticeModel[] {
   const [rows, setRows] = useState<ReadonlyMap<string, ProjectNoticeModel[]>>(new Map());
   const read = useRef(new Map<string, number>()); // project -> the hint position its last read started at
   const generation = useRef(new Map<string, number>());
+  const nextGeneration = useRef(0);
   const connGen = useRef(0);
   const silenced = useRef(false);
   const queue = useRef<Promise<void>>(Promise.resolve());
-  const asks = !!command && owner && connected;
+  const asks = !!command && canRead && connected;
   const wanted = noticeReads(view);
+  const wantedSet = new Set(wanted.map(([p]) => p));
   const key = wanted.map(([p, h]) => `${p}\u0000${h}`).join('\n');
   useEffect(() => {
     // A new connection (or a lost one, or another role) starts again.
     connGen.current++;
     read.current.clear();
+    generation.current.clear();
     silenced.current = false;
     if (!asks) setRows(new Map());
     return () => { connGen.current++; };
@@ -93,8 +95,11 @@ export function useProjectNotices(command: Command | undefined, view: View | und
   useEffect(() => {
     if (!asks || !command) return;
     const cg = connGen.current;
-    const wantedSet = new Set(wanted.map(([p]) => p));
-    for (const k of [...read.current.keys()]) if (!wantedSet.has(k)) read.current.delete(k);
+    for (const project of generation.current.keys()) {
+      if (wantedSet.has(project)) continue;
+      read.current.delete(project);
+      generation.current.delete(project);
+    }
     setRows((m) => {
       if ([...m.keys()].every((k) => wantedSet.has(k))) return m;
       const next = new Map<string, ProjectNoticeModel[]>();
@@ -104,7 +109,7 @@ export function useProjectNotices(command: Command | undefined, view: View | und
     for (const [project, hint] of wanted) {
       if (read.current.get(project) === hint) continue;
       read.current.set(project, hint);
-      const gen = (generation.current.get(project) ?? 0) + 1;
+      const gen = ++nextGeneration.current;
       generation.current.set(project, gen);
       queue.current = queue.current.then(async () => {
         if (silenced.current || connGen.current !== cg || generation.current.get(project) !== gen) return;
@@ -113,14 +118,21 @@ export function useProjectNotices(command: Command | undefined, view: View | und
           if (connGen.current !== cg || generation.current.get(project) !== gen) return;
           setRows((m) => new Map(m).set(project, got));
         } catch (e) {
-          if (connGen.current !== cg) return;
-          if (isRefusal(e)) silenced.current = true;
-          else if (read.current.get(project) === hint) read.current.delete(project); // the link went away: read again when it is back
+          if (connGen.current !== cg || generation.current.get(project) !== gen) return;
+          if (isRefusal(e)) {
+            silenced.current = true;
+            setRows((m) => {
+              if (!m.has(project)) return m;
+              const next = new Map(m);
+              next.delete(project);
+              return next;
+            });
+          } else if (read.current.get(project) === hint) read.current.delete(project); // the link went away: read again when it is back
         }
       });
     }
   }, [asks, command, key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return asks ? [...rows.values()].flat() : [];
+  return asks ? [...rows].flatMap(([project, notices]) => wantedSet.has(project) ? notices : []) : [];
 }
 
 /** A notice as a Team chat row: the board's task title (untrusted, shown as plain text by the row) and the project's name. `personal`: a

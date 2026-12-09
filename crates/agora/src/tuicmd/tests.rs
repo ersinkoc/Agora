@@ -2836,19 +2836,24 @@ mod registry_start_tests {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod viewer_console_tests {
     use super::*;
+    use agora_hub::store::EventStore;
     use agora_hub::users::{Access, Role as PersonRoleOnHub};
+    use std::collections::BTreeSet;
     use std::sync::Arc;
 
-    struct OneRole(PersonRoleOnHub);
+    struct OneRole {
+        role: PersonRoleOnHub,
+        projects: Option<BTreeSet<String>>,
+    }
     impl agora_hub::server::ClientAuth for OneRole {
         fn check(&self, t: &str) -> bool {
             t == "token"
         }
         fn access(&self, t: &str) -> Option<Access> {
             self.check(t).then(|| Access {
-                role: self.0,
+                role: self.role,
                 user: "eda".into(),
-                projects: None,
+                projects: self.projects.clone(),
                 session: String::new(),
             })
         }
@@ -2861,6 +2866,10 @@ mod viewer_console_tests {
     }
 
     fn hub(role: PersonRoleOnHub) -> Hubside {
+        hub_with_scope(role, None)
+    }
+
+    fn hub_with_scope(role: PersonRoleOnHub, projects: Option<BTreeSet<String>>) -> Hubside {
         let ca = agora_hub::ca::Ca::generate("viewer test ca").unwrap();
         let (cert, key) = ca.issue_server(&["localhost".to_string()]).unwrap();
         let acceptor = agora_hub::tls::acceptor_with(&cert, &key, ca.cert_pem(), true).unwrap();
@@ -2877,7 +2886,7 @@ mod viewer_console_tests {
             },
             ca: None,
             lockout: Arc::new(agora_hub::enroll::Lockout::new()),
-            auth: Box::new(OneRole(role)),
+            auth: Box::new(OneRole { role, projects }),
             assets: None,
             sessions: None,
         });
@@ -2940,6 +2949,51 @@ mod viewer_console_tests {
         });
         c.selected = "n1/agent-1".into();
         c
+    }
+
+    #[test]
+    fn the_console_pages_project_notices_as_a_member() {
+        for (role, expected) in [
+            (PersonRoleOnHub::Member, Some(("p", "t-1"))),
+            (PersonRoleOnHub::Viewer, None),
+        ] {
+            let h = hub_with_scope(role, Some(BTreeSet::from(["n1/p".into()])));
+            let store = h.state.hub.store();
+            agora_hub::project_notice::set_settings(
+                store,
+                &agora_protocol::v1::ProjectNoticesSettingsSet {
+                    project_id: "p".into(),
+                    channel: "#build".into(),
+                    ..Default::default()
+                },
+                "p",
+            )
+            .unwrap()
+            .unwrap();
+            let (key, value) = agora_hub::project_notice::pending(
+                store,
+                "p",
+                "t-1",
+                1,
+                agora_hub::server::now_ms(),
+            )
+            .unwrap()
+            .unwrap();
+            store.set_setting(&key, &value).unwrap();
+
+            let mut session = Session::connect(&h.hub, "token").unwrap();
+            let mut c = console();
+            c.snapshot.as_mut().unwrap().review_enabled_project_ids = vec!["p".into()];
+            connected_role(&mut session, &mut c);
+            read_notices(&mut session, &mut c);
+            assert_eq!(
+                c.notices
+                    .first()
+                    .map(|notice| (notice.project_id.as_str(), notice.task_id.as_str())),
+                expected
+            );
+            assert!(!c.notices_refused.1);
+        }
     }
 
     #[test]

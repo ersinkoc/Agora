@@ -1,6 +1,163 @@
 use super::*;
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod project_notice_scope_tests {
+    use super::*;
+    use crate::store::EventStore;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn page(project: &str) -> Frame {
+        frame(
+            STREAM_COMMANDS,
+            0,
+            v1::CommandRequest {
+                request_id: project.into(),
+                command: Some(command_request::Command::ProjectNoticesPage(
+                    v1::ProjectNoticesPage {
+                        project_id: project.into(),
+                        limit: 50,
+                        ..Default::default()
+                    },
+                )),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        )
+    }
+
+    async fn response(
+        window: &mut Conn<tokio::io::DuplexStream>,
+        project: &str,
+    ) -> command_response::Result {
+        window.send(&page(project)).await.unwrap();
+        loop {
+            let frame = window.recv().await.unwrap().unwrap();
+            if frame.stream_id == STREAM_COMMANDS {
+                let result = v1::CommandResponse::decode(frame.payload.as_slice()).unwrap();
+                assert_eq!(result.request_id, project);
+                return result.result.unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_member_pages_visible_project_notices_and_revocation_ends_the_read() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let hub =
+                Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+            let now = now_ms();
+            for project in ["visible", "hidden"] {
+                crate::project_notice::set_settings(
+                    hub.store(),
+                    &v1::ProjectNoticesSettingsSet {
+                        project_id: project.into(),
+                        channel: "#build".into(),
+                        ..Default::default()
+                    },
+                    project,
+                )
+                .unwrap()
+                .unwrap();
+                let (key, value) =
+                    crate::project_notice::pending(hub.store(), project, "t-1", 1, now)
+                        .unwrap()
+                        .unwrap();
+                hub.store().set_setting(&key, &value).unwrap();
+            }
+
+            let authorized = Arc::new(AtomicBool::new(true));
+            let (client, server) = tokio::io::duplex(64 * 1024);
+            let (mut window, serving) = {
+                let connected = agora_protocol::ws::connect(client, "ws://localhost/");
+                let serve_hub = Arc::clone(&hub);
+                let authorized = Arc::clone(&authorized);
+                let serving = tokio::spawn(async move {
+                    let (conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+                    let sub = v1::Subscribe {
+                        scoped_shared_boards: true,
+                        ..Default::default()
+                    };
+                    let access = || {
+                        let projects = if authorized.load(Ordering::Acquire) {
+                            ["machine/visible".into()].into_iter().collect()
+                        } else {
+                            Default::default()
+                        };
+                        Some(crate::users::Access {
+                            role: crate::users::Role::Member,
+                            user: "member".into(),
+                            projects: Some(projects),
+                            session: String::new(),
+                        })
+                    };
+                    serve_client_loop(
+                        conn,
+                        &serve_hub,
+                        frame(STREAM_EVENTS, kinds::SUBSCRIBE, sub.encode_to_vec()),
+                        &access,
+                        &mut Vec::new(),
+                    )
+                    .await
+                });
+                (connected.await.unwrap(), serving)
+            };
+
+            let command_response::Result::Ok(ok) = response(&mut window, "visible").await else {
+                panic!("the granted project notice page was refused");
+            };
+            let Some(command_ok::Result::ProjectNoticesPage(notice_page)) = ok.result else {
+                panic!("the project page did not return notices");
+            };
+            assert_eq!(
+                notice_page.notices,
+                [v1::ProjectNotice {
+                    notice_id: crate::project_notice::notice_id("visible", "t-1", 1, "#build"),
+                    project_id: "visible".into(),
+                    task_id: "t-1".into(),
+                    report_revision: 1,
+                    accepted_ms: now,
+                    channel: "#build".into(),
+                    created_ms: now,
+                }]
+            );
+            assert!(matches!(response(&mut window, "hidden").await,
+                command_response::Result::Err(e) if e.code == "auth.forbidden"));
+
+            for project in ["hidden", "visible"] {
+                hub.emit_for_test(
+                    v1::event::Body::ProjectNoticesChanged(v1::ProjectNoticesChanged {
+                        project_id: project.into(),
+                    }),
+                    now,
+                )
+                .unwrap();
+            }
+            loop {
+                let frame = window.recv().await.unwrap().unwrap();
+                if frame.kind != kinds::POSITIONED_EVENT {
+                    continue;
+                }
+                let event = v1::PositionedEvent::decode(frame.payload.as_slice()).unwrap();
+                if let Some(v1::event::Body::ProjectNoticesChanged(hint)) =
+                    event.event.and_then(|e| e.body)
+                {
+                    assert_eq!(hint.project_id, "visible");
+                    break;
+                }
+            }
+
+            authorized.store(false, Ordering::Release);
+            let _ = window.send(&page("visible")).await;
+            assert!(matches!(serving.await.unwrap(), Err(ServeError::Refused)));
+            assert!(!matches!(window.recv().await, Ok(Some(_))));
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod snapshot_budget_tests {
     use super::*;

@@ -262,10 +262,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Agent names beyond the person's windows** (kept per person by K21, 2026-12-03). ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.
-- **ADR-0130 channel notices, the rest** (the hub and the owner's window are built): members' reads with access checked per page wait
-  on members seeing the shared board at all (a scoped view holds no board today: its own decision); agents' reads through the board
-  and the dispatcher half (decisions 2 and 3) need their exact messages approved first; a channel offered from older Team chat than the
-  window's last 50 messages.
+- **ADR-0130 channel notices, the rest**: agents' reads through the board need their exact messages approved first. The recipient for
+  an accepted leader-assigned task needs a decision. A channel offered from older Team chat than the window's last 50 messages is
+  also pending.
 - **Hub CA for browsers, if ever** (narrowed after the guides steer people away from trusting the CA, T85): name constraints on the
   hub's CA itself would cut machines off when the leaf's names move, so it stays unconstrained. A second, browser-only CA constrained
   to the names of the moment (re-made when they change) is the shape that would fit; build it only if people keep asking to drop the

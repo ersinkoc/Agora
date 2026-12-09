@@ -244,11 +244,12 @@ machines: Review stays on, so the hub checks sharing at each acceptance and writ
 accepted on a project whose channel is set and Review is on, the hub keeps a `ProjectNotice` (stable `notice_id` from project, task,
 revision and channel; no dispatcher or reviewer) in the acceptance's own transaction and records the content-free `ProjectNoticesChanged
 { project_id }` (event arm 98, hub only); `ProjectNoticesPage` (136) reads them oldest first after a cursor, at most 50 a page, `more`
-when others follow. Notices are rows, not events: kept 30 days, 50 per project channel, 10,000 on the hub. In this step the three
-commands are the unscoped owner's and the hint reaches unscoped windows only. The owner's web window reads each Review-enabled project's
-notices when it connects and again from the start after each hint (at most four pages), shows the newest as rows in Team chat, and offers
-the channel on the project's board card from the `#name`s that project's agents wrote to in its recent messages (the saved one always
-kept); a refusal stops its reads until the next connection.
+when others follow. The hub keeps the rows for 30 days, up to 50 per project channel and 10,000 overall. Settings belong to the
+unscoped owner. The owner and scoped members with a current grant for the project can read the page. A member must opt in to scoped
+shared boards to receive hints for those projects. The web and terminal clients read visible Review-enabled projects when they connect
+and re-read after a hint (at most four pages). The rows appear in Team chat. On the board card the owner can select a channel from the
+`#name`s the project's agents wrote to in its recent messages, with the saved choice always available. A refusal stops reads until the
+next connection.
 
 Dispatcher notices (ADR-0130 Amendment B, built 2026-11-29): `TaskDispatch.dispatch_ref` (field 5) is the hub's
 reference for a person's dispatch to a node that announced `task.dispatch_ref.v1`, and `BoardCall.dispatch_ref` (field 8) is the node

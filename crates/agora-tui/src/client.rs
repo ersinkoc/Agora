@@ -1061,7 +1061,7 @@ impl Session {
         Ok(rows)
     }
 
-    /// ADR-0130: the owner's notices of `project_id`'s channel, from the start, at most four pages of 50.
+    /// ADR-0130: notices for a visible project, from the start, at most four pages of 50.
     pub fn project_notices(
         &mut self,
         project_id: &str,

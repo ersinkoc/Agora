@@ -1039,8 +1039,12 @@ where
     // means nothing to an unscoped window.
     let scope = current.projects.as_ref().map(|projects| {
         let scope = crate::scope::Scope::from_view(projects.clone(), view);
-        if scoped_shared_boards {
-            scope.with_shared_boards()
+        if !scoped_shared_boards {
+            return scope;
+        }
+        let scope = scope.with_shared_boards();
+        if current.role == crate::users::Role::Member {
+            scope.with_member_notice_hints()
         } else {
             scope
         }

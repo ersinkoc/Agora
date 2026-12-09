@@ -140,6 +140,8 @@ pub struct Scope {
     /// ADR-0049 Amendment B addendum (t-945): the window asked for the shared boards of its projects (`Subscribe.scoped_shared_boards`):
     /// they are in its cut and its stream, projected ([`Self::cut_shared_boards`], [`Self::project_board_event`]).
     shared_boards: bool,
+    /// ADR-0130: this window is signed in as a member and can receive hints for its shared boards.
+    member_notice_hints: bool,
 }
 
 /// ADR-0049 Amendment B addendum: the project of a shared-board event a scoped window that opted in may get, projected; `None` for
@@ -262,6 +264,11 @@ impl Scope {
     /// (`Subscribe.scoped_shared_boards`). It gives no command permission.
     pub fn with_shared_boards(mut self) -> Self {
         self.shared_boards = true;
+        self
+    }
+
+    pub(crate) fn with_member_notice_hints(mut self) -> Self {
+        self.member_notice_hints = true;
         self
     }
 
@@ -711,14 +718,18 @@ impl Scope {
             | Body::TaskParentLinked(_)
             | Body::TaskAnchorChanged(_)
             | Body::TaskFieldsChanged(_) => self.board_admitted(node, body),
+            Body::ProjectNoticesChanged(e) => {
+                self.member_notice_hints
+                    && self.shared_boards
+                    && node == crate::ca::RESERVED_HUB_ID
+                    && self.has_shared_project(&e.project_id)
+            }
             // The rest of the board stays the owner's: a legacy row's retirement, handoff deliveries and history.
             Body::LegacyTaskRetired(_)
             | Body::TaskHandoffDeliveryChanged(_)
             | Body::TaskHistoryRecorded(_)
             // ADR-0156 slice 3 (t-3205 schema step): the owner's until the hub board's build step (S8) decides scoped windows.
             | Body::TaskCheckpointChanged(_)
-            // ADR-0130: the owner's notices for now (a member's read with its access checked per page is a later step).
-            | Body::ProjectNoticesChanged(_)
             | Body::GithubStateReported(_)
             | Body::GithubDeliveryObserved(_)
             // ADR-0131: the board's pickup facts name a node, an agent and a run; the owner's, as the rest of the board.
@@ -932,6 +943,7 @@ impl Scope {
             C::TaskAnchorConversationRead(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::TaskRead(c) => self.has_shared_project(&c.project_id),
             C::TaskReviewRead(c) => self.has_shared_project(&c.project_id),
+            C::ProjectNoticesPage(c) => self.has_shared_project(&c.project_id),
             // ADR-0156 slice 2: a project's quota view and its route advice, for a person who holds the project on some machine.
             C::ProjectQuotaViewGet(c) => self.has_shared_project(&c.project_id),
             C::TaskRouteAdviceGet(c) => self.has_shared_project(&c.project_id),
@@ -1415,6 +1427,30 @@ mod tests {
             ("beta/b", false)
         );
         assert_eq!(both.task_reviews["p/t-2"].reporting_agent_id, "beta/b");
+    }
+
+    #[test]
+    fn project_notice_hints_reach_only_the_members_visible_shared_boards() {
+        let hint = |producer: &str, project: &str| Event {
+            producer_id: producer.into(),
+            body: Some(Body::ProjectNoticesChanged(v1::ProjectNoticesChanged {
+                project_id: project.into(),
+            })),
+            ..Default::default()
+        };
+        let from_hub = crate::ca::RESERVED_HUB_ID;
+        let mut member = scope(&["alpha/p"])
+            .with_shared_boards()
+            .with_member_notice_hints();
+        assert!(member.admit(&hint(from_hub, "p")));
+        assert!(!member.admit(&hint(from_hub, "private")));
+        assert!(!member.admit(&hint("alpha", "p")));
+        assert!(!scope(&["alpha/p"])
+            .with_shared_boards()
+            .admit(&hint(from_hub, "p")));
+        assert!(!scope(&["alpha/p"])
+            .with_member_notice_hints()
+            .admit(&hint(from_hub, "p")));
     }
 
     /// ADR-0049 Amendment B addendum: a window that opted in is let the hub's shared-board events of its projects through, each
