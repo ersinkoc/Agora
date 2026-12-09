@@ -388,12 +388,21 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     after a restart, and the restore card would offer to sign it with one press (Extend likewise for a listed grant). The words show
     its reach ("All on box2"), so it is not silent. Stronger: offer only what this device itself signed, recorded locally when it
     signs (scope, commands, end).
-- **Measure a confined agent's `/proc` reads in its own namespaces** (t-4668, agent-207, 2026-12-09). A confined agent's
-  `/proc/<pid>/environ` read of another agent and the node is refused only in the fallback (no namespace of its own): blackview's probe
-  answers `UsernsRestricted`. In namespace mode (ADR-0151) the agent enters its user namespace before it restricts itself with Landlock,
-  so the same rule should hold. Run the proof (`.temp_files/t4668/evidence_f2464_proc.rs` on blackview, as an agora-node test) with
-  `T4668_NS=1` on a machine whose probe says `Yes` (gmktec ran ADR-0151's work), and add the result to
-  [the record](../reviews/2026-12-09-evidence-audit-linux-proc-environ.md).
+- **In namespace mode a confined agent's memory is open to the user's unconfined processes** (t-5130, gmktec/agent-28, 2026-12-09).
+  Measured on gmktec with the probe at `Yes` (sysctl `apparmor_restrict_unprivileged_userns` 0 for the run): an unconfined agent opened
+  a confined agent's `/proc/<pid>/mem`; in the fallback the same open is refused (EACCES). The agent's user namespace is owned by the
+  user's uid, so every unconfined process of the user holds `CAP_SYS_PTRACE` in it, and Yama scope 1 lets such a holder attach (read
+  from the kernel source, not measured apart). Unconfined to confined only: a confined agent is still refused by Landlock, and an
+  unconfined process of the user already reads the agent's `environ`, its login included. What it undoes is Yama's protection of the
+  agent's memory. Fix directions, each an ADR: a user namespace owned by another uid than the user's, or `PR_SET_DUMPABLE=0` in the
+  agent after its setup (T16; [the record](../reviews/2026-12-09-evidence-audit-linux-proc-environ.md)).
+- **An install that moves `agora` silently ends namespace mode** (t-5130, gmktec/agent-28, 2026-12-09). The profile ADR-0151 point 4
+  writes names the program by path. On gmktec it names `/usr/libexec/agora-step/agora` (0.3.58), while the node runs
+  `~/.local/bin/agora`, so every confined agent starts in the fallback, sharing `/dev/shm` and the user namespace. `agora doctor` says
+  why and what to run (`confined-namespaces-profile-moved`); the node's log says only `confinement: agents' own namespaces:
+  userns_restricted` at each start; the machine's card and the window say nothing. ADR-0151 accepts the doctor line; the gap is that
+  nobody runs the doctor after an update. Owed: `agora update` says the root step is needed again when the profile names another
+  program, or the window shows it where the machine's confinement is shown.
 - **A confined agent reads every process's arguments on Linux** (t-4668, agent-207, 2026-12-09). `/proc/<pid>/cmdline` has no ptrace
   check, so Landlock cannot refuse it. What the node puts there today (read from the manifests and the launch code, not measured):
   - a kind's flags and paths (`--mcp-config <file>`, `--plugin-dir <path>`, a model);

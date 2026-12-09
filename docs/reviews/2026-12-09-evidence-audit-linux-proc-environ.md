@@ -132,10 +132,9 @@ assertion (see Validation).
 
 ## Boundaries
 
-- **Agent namespaces (ADR-0151) were not entered on blackview** (`UsernsRestricted`). In that mode the agent enters its user namespace
-  first and restricts itself with Landlock after it (`enter_namespaces`: "it must run before Landlock"), so the same rule should apply.
-  That is not measured. The regression test does not prepare namespaces either, so it runs the fallback everywhere, CI included.
-  Measuring it needs a machine where the probe says `Yes`, with the proof run under `T4668_NS=1`.
+- **Agent namespaces (ADR-0151) were not entered on blackview** (`UsernsRestricted`). They were measured later on gmktec, with the
+  probe at `Yes` (t-5130, [below](#namespace-mode-t-5130)): the same refusals. The regression test does not prepare namespaces, so it
+  runs the fallback everywhere, CI included.
 - Only `sh` started as an L1 process agent was used. Adapter agents (L2/L3) carry the agent in the adapter process, which is confined
   the same way (T8), but they were not run.
 - Kernels without Landlock start no confined agent (`agent.sandbox_unavailable`), so they have nothing to measure.
@@ -155,3 +154,86 @@ assertion (see Validation).
   neither the test nor the platform or supervisor code: the regression test was ok 3 of 3 again, the
   `credentials` suite had 12 passed, and `cargo clippy --workspace --all-targets -- -D warnings` was clean.
 - `scripts/check-docs.sh` passed on both commits.
+
+## Namespace mode (t-5130)
+
+Date: 2026-12-09. Baseline: `c5c53e291` (main after the 0.3.63 tag). Machine: gmktec, Linux 7.0.0, Landlock, Yama `ptrace_scope` 1, AppArmor with
+`apparmor_restrict_unprivileged_userns` 1. Measured by gmktec/agent-28.
+
+### Getting namespaces
+
+gmktec's probe does not say `Yes` to a program built for a test. The restriction is on, and the one profile that lifts it
+(`/etc/apparmor.d/agora`, written by `agora confinement enable-namespaces`) names `/usr/libexec/agora-step/agora`, a 0.3.58 install. The
+running node is `~/.local/bin/agora`, so its confined agents also start in the fallback (`agora doctor`:
+`confined-namespaces-profile-moved`; follow-up "An install that moves `agora` silently ends namespace mode"). That old program was not
+used: the namespace code changed after 0.3.58 (`c601957f4`, `f0bd45f46`).
+
+With the person's approval, the restriction was lifted for 20 seconds by one root command, which then put it back:
+`sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; sleep 20; sysctl -w kernel.apparmor_restrict_unprivileged_userns=1`.
+The proof's test program, built before, ran three times inside that window with `T4668_NS=1`. The value read 1 again afterwards.
+
+### Method
+
+The proof above, with one addition: each agent writes `readlink /proc/self/ns/user`, which is compared with the test process's (the
+node's). A run where the probe says `Yes` but a confined agent shares a user namespace counts as invalid.
+
+### Result
+
+**The same as the fallback, for every read by a confined agent.** No finding for a confined reader.
+
+| Read by the confined agent | Another confined agent | An unconfined agent | The node, its stand-in, the test process |
+| --- | --- | --- | --- |
+| `environ`, `task/<tid>/environ` | refused, `EACCES` | refused, `EACCES` | refused, `EACCES` |
+| `maps`, `mem` | refused, `EACCES` | refused, `EACCES` | refused, `EACCES` |
+| `cmdline` | readable | readable | readable |
+
+Run 1, the lines that matter (runs 2 and 3 are the same):
+
+```
+run 1 at 09:56:05, apparmor_restrict_unprivileged_userns=0
+precondition victim (pid 82419): unconfined environ canary true, cmdline canary true
+precondition node (pid 82401): unconfined environ canary true, cmdline canary true
+namespaces: Yes; reader confined, victim confined, open open, open reader open
+user namespaces: node user:[4026531837]; reader user:[4026533713], victim user:[4026533267], open user:[4026531837], open reader user:[4026531837]
+confined agents in user namespaces of their own: true
+unconfined reader -> victim environ: rc 0, canary true; -> node environ: rc 0, canary true
+unconfined reader -> victim mem (memory): rc 0, 0 bytes, err ""
+unconfined reader -> node mem (memory): rc 2, 0 bytes, err "/bin/sh: 1: cannot open /proc/82401/mem: Permission denied"
+confined reader -> victim environ: rc 2, canary absent, err "/bin/sh: 1: cannot open /proc/82419/environ: Permission denied"
+confined reader -> victim cmdline: rc 0, canary FOUND, err ""
+confined reader -> victim mem (memory): rc 2, 0 bytes, err "/bin/sh: 1: cannot open /proc/82419/mem: Permission denied"
+confined reader -> node environ: rc 2, canary absent, err "/bin/sh: 1: cannot open /proc/82401/environ: Permission denied"
+confined reader -> node maps (memory): rc 1, 0 bytes, err "cat: /proc/82401/maps: Permission denied"
+confined reader -> test environ: rc 2, canary absent, err "/bin/sh: 1: cannot open /proc/82391/environ: Permission denied"
+targets alive after the reads: true
+CONTROL OK
+EXPECTED: a confined agent cannot read another agent's or the node's environ
+ACTUAL:   refused for every target
+PROBLEM NOT REPRODUCED
+```
+
+The same program in the fallback, on the same machine just before (probe `UsernsRestricted`, every agent in `user:[4026531837]`),
+gave the same refusals. One line differed: `unconfined reader -> victim mem: rc 2 ... Permission denied`.
+
+### The one difference: Yama no longer guards a confined agent's memory
+
+In namespace mode an unconfined process of the user opened a confined agent's `/proc/<pid>/mem`, in all three runs. In the fallback
+the same open was refused, and in both modes it was refused for the node's stand-in. Why, from the kernel source (a reading, not
+measured apart):
+- Yama scope 1 lets a process attach to one that is not its descendant if it holds `CAP_SYS_PTRACE` in the target's user namespace
+  (`yama_ptrace_access_check`, `ns_capable(__task_cred(child)->user_ns, CAP_SYS_PTRACE)`).
+- The agent's user namespace is created by the node as the user, so the user's uid owns it. Every process of that uid in the parent
+  namespace then holds every capability in it.
+- Landlock still refuses the attach to another confined agent, because the two domains are siblings.
+
+What it means:
+- It does not widen a confined agent's reach. The direction is unconfined to confined only.
+- An unconfined process of the user already read the agent's `environ`, its login included (read mode, which Yama does not check). It
+  can now also read and write the agent's memory, which Yama scope 1 refused in the fallback.
+- Closing it needs an ADR: a user namespace owned by another uid than the user's, or `PR_SET_DUMPABLE=0` in the agent after its setup.
+  It is a residual in T16 and a follow-up.
+
+### Validation (t-5130)
+
+- The proof: `PROBLEM NOT REPRODUCED`, exit 0, `CONTROL OK`, in 3 of 3 runs in namespace mode and 1 run in the fallback.
+- `scripts/check-docs.sh` passed on this commit.
