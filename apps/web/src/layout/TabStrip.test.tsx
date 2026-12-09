@@ -39,11 +39,9 @@ const containerWidth = () => {
   return box && box !== s ? ROW : stripWidth();
 };
 const otherFloor = () => (containerWidth() < FLOOR_LIMIT ? 0 : OTHER_FLOOR);
-// The tabs' widths as the flex row gives them: whole names when crowded, else the other tab shrinks to its floor at most.
-const widths = () => {
-  const crowded = strip()?.hasAttribute('data-crowded');
-  return { active: ACTIVE, other: crowded ? OTHER : Math.max(otherFloor(), Math.min(OTHER, stripWidth() - ACTIVE)) };
-};
+// The tabs' widths as the flex row gives them: since t-4664 a tab never shrinks to fit (app.css `.tab-strip .ide-tab`), so each keeps its
+// whole name and the strip scrolls; the floors below stay what the stylesheet would report.
+const widths = () => ({ active: ACTIVE, other: OTHER });
 const span = (id: string) => {
   const w = widths();
   return id === 'tab-a' ? { left: 0, width: w.active } : { left: w.active, width: w.other };
@@ -104,7 +102,6 @@ describe('the tab strip at a width where its "more" button decides whether the t
     expect(document.querySelectorAll('[role=tab]')).toHaveLength(2);
     // One answer: the tabs do not fit, so the strip keeps its "more" button and the cut-off tab is in it.
     expect(more()).toBe(true);
-    expect(strip()?.hasAttribute('data-crowded')).toBe(true);
     // And it stays: measuring again (a scroll, a resize) changes nothing and renders nothing new.
     const before = renders;
     act(() => { strip()?.dispatchEvent(new Event('scroll')); });

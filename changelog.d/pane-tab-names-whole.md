@@ -1,0 +1,1 @@
+- A pane's tabs keep their whole names: a tab that doesn't fit goes behind "+N" instead of the others shrinking to their colour word ("teal" beside "claude · teal"), the same in Chromium and WebKit (t-4664)

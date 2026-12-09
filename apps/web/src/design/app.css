@@ -153,7 +153,9 @@
   /* A tab's floor, in rem so it holds at any zoom: an agent's tab keeps its avatar (who it is, always), about eight characters of its name
      and an ellipsis, its state and the close button (more with the bolt); the tab in front a little more. The name gives way from the front,
      so the colour word that tells two agents of one kind apart stays ("cl… · teal", Workspace.tsx `PaneName`). The avatar, the marks and the button never shrink; the
-     title is what gives way and it always ends in an ellipsis. The strip scrolls instead, and its "more" menu lists what is cut off. */
+     title is what gives way and it always ends in an ellipsis. The strip scrolls instead, and its "more" menu lists what is cut off. In a
+     pane's strip a tab never shrinks for the others (t-4664, below): a floor is its least width, and what the tab in front keeps when the
+     strip itself is narrower. */
   .ide-tab:has(> .kit-avatar) { min-width: 10rem; }
   .ide-tab:has(> .kit-avatar):has(> [data-no-ask]) { min-width: 11.5rem; }
   .ide-tab[aria-selected='true'] { min-width: 8.5rem; }
@@ -162,8 +164,10 @@
      largest width or the strip's own, whichever is less. */
   .tab-strip .ide-tab[aria-selected='true'] { flex-shrink: 0; min-width: min(8.5rem, 100%); max-width: min(13.75rem, 100%); }
   .tab-strip .ide-tab[aria-selected='true']:has(> .kit-avatar) { min-width: min(11rem, 100%); }
-  /* Tabs that would not fit even at their floors keep their whole names and the strip scrolls (TabStrip.tsx `data-crowded`). */
-  .tab-strip[data-crowded] .ide-tab { flex-shrink: 0; }
+  /* t-4664: a tab in a strip keeps its whole width, so its name is whole or the tab is out of view behind "+N" (TabStrip.tsx). Shrunk to
+     their floors when that made them all fit, the names lost their kind ("teal" beside "claude · teal", its room left empty), and as
+     that choice was made from a width the "+N" button itself changed, Chromium shrank where WebKit kept "+1". */
+  .tab-strip .ide-tab { flex-shrink: 0; }
   .ide-tab > :not(.truncate) { flex: none; }
   .ide-tab > .truncate { min-width: 6ch; }
   /* A name of two parts (Workspace.tsx `PaneName`, t-3963): the last part, the colour word, is laid first and stays whole while it fits;
@@ -193,8 +197,9 @@
     .board-holder__pill { display: none; }
     .board-holder__mark { display: inline-flex; }
   }
-  .tab-strip .pane-tab { max-width: 12.5rem; }
-  .tab-strip .pane-tab[aria-selected='true'] { max-width: min(12.5rem, 100%); }
+  /* t-4664: 13rem holds a whole "claude-code · sky" with its marks (12.5rem cut it to "claude-co…" by 3 px). */
+  .tab-strip .pane-tab { max-width: 13rem; }
+  .tab-strip .pane-tab[aria-selected='true'] { max-width: min(13rem, 100%); }
   .pane-tab__close { opacity: 0; }
   .pane-tab[aria-selected='true'] .pane-tab__close, .pane-tab:hover .pane-tab__close, .pane-tab:focus-within .pane-tab__close { opacity: 1; }
   .tab-more { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; width: 2.75rem; gap: 0.125rem; }

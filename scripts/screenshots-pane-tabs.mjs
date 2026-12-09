@@ -1,6 +1,6 @@
 // t-3977 (the pane strip, slice A): the pane tabs on the web app's own development page (Vite, demo agents, no hub). Opens enough agents
 // as tabs of one group that they do not fit, then checks in Chromium that the "more" button reads "+N" (N the tabs cut off), that a tab's
-// close button shows on the tab in front and on a hovered tab only, and that no pane tab is wider than 200 px; then writes
+// close button shows on the tab in front and on a hovered tab only, and that no pane tab is wider than 208 px (13rem, t-4664); then writes
 // docs/ux/screens/pane-tabs-*, dark and light. Exit 1 on a failed check.
 //   cd apps/web && npm ci
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-pane-tabs.mjs [--check-only]
@@ -39,7 +39,7 @@ try {
     const n = await tabs.count();
     check(n >= 2, `${theme}: the pane strip holds ${n} tabs`);
     const widest = Math.max(...(await tabs.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width))));
-    check(widest <= 200.5, `${theme}: no pane tab is wider than 200 px (widest ${widest.toFixed(1)})`);
+    check(widest <= 208.5, `${theme}: no pane tab is wider than 208 px (widest ${widest.toFixed(1)})`);
     const opacity = (sel) => tabs.evaluateAll((els, sel) => els.map((e) => getComputedStyle(e.querySelector(sel)).opacity), '.pane-tab__close');
     const shown = await opacity();
     const front = await tabs.evaluateAll((els) => els.map((e) => e.getAttribute('aria-selected') === 'true'));

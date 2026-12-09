@@ -41,6 +41,12 @@ Ranked by what a person notices first. Size: S ≤ 1 h, M 1–2 h, L more (split
    - **Card:** a tab shows its whole name while its own width allows it, and gives the kind way only in the tab that lacks the room
      (`PaneName` in `layout/Workspace.tsx`); the strip moves a tab behind "+N" before it would cut a name to its colour word, at the
      same widths in both engines. A check in an e2e (both engines) asks for whole names at 1440 px with four tabs.
+   - **Fixed (t-4664):** the tabs never shrink for each other. Each keeps its whole name, up to 13rem, which now also holds "claude-code ·
+     sky", and the ones that do not fit go behind "+N". The "+N" button counts its own width, so it goes again when the window widens.
+     At 1440 px beside the sidebar both engines show three whole names and "+1"; at 1280 px, two and "+2"; with the sidebar closed, all
+     four. `scripts/e2e-tab-names.mjs` checks this from 1100 to 1920 px and over a sweep in both directions, in both engines (CI runs
+     it); it went red first on the "teal"/"amber" names and on a "+1" that stayed after the window grew. After shots:
+     `tab-names-{chromium,webkit}-{1440,1280}-{dark,light}`.
 2. **Usage's token bars shrink to a dot at 1280 px** (S). Shots: `usage-chromium-1280-dark`, `usage-webkit-1280-light`,
    `usage-chromium-1440-dark`.
    - **Today:** with the sidebar open at 1280 px, "Tokens by project" sits beside "Fullest context" and its bar column is a few

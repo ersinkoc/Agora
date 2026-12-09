@@ -4,9 +4,11 @@
 export interface Scroll { scrollLeft: number; clientWidth: number; scrollWidth: number }
 
 // `scrollLeft` is negative in a right-to-left row in most browsers: only its size matters. A pixel of slack absorbs rounding.
-export function scrollEdges(s: Scroll): { start: boolean; end: boolean; overflowing: boolean } {
+// `reserve`: room the row would get back without the "more" button that overflowing shows (t-4664). The tabs overflow only when they
+// would not fit that room either, so a row that got wider again lets the button go instead of keeping the space it took.
+export function scrollEdges(s: Scroll, reserve = 0): { start: boolean; end: boolean; overflowing: boolean } {
   const at = Math.abs(s.scrollLeft);
-  const overflowing = s.scrollWidth - s.clientWidth > 1;
+  const overflowing = s.scrollWidth - s.clientWidth - reserve > 1;
   return { overflowing, start: overflowing && at > 1, end: overflowing && at + s.clientWidth < s.scrollWidth - 1 };
 }
 

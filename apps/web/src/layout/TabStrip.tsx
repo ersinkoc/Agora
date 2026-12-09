@@ -14,6 +14,7 @@ export interface StripTab { id: string; label: string; active: boolean; state?: 
 // themselves (drag, close, keys) are the caller's; this only owns the strip around them.
 export function TabStrip({ tabs, onPick, children, trailing }: { tabs: readonly StripTab[]; onPick: (id: string) => void; children: ReactNode; trailing?: ReactNode }) {
   const strip = useRef<HTMLDivElement>(null);
+  const moreBox = useRef<HTMLSpanElement>(null);
   const [edges, setEdges] = useState({ start: false, end: false, overflowing: false });
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
   const front = tabs.find((x) => x.active)?.id;
@@ -24,24 +25,17 @@ export function TabStrip({ tabs, onPick, children, trailing }: { tabs: readonly 
   const measure = useCallback(() => {
     const el = strip.current;
     if (!el) return;
-    // Shrinking the tabs pays only when it makes them all fit. When even at their floors they do not, every tab keeps its whole name
-    // (up to its largest width) and the strip scrolls, instead of names cut short beside a gap the cut-off tab leaves (visual pass
-    // 2026-11). Decided from the floors, which do not depend on this choice, so measuring again gives the same answer.
-    const floors = tabsRef.current.reduce((sum, x) => {
-      const n = document.getElementById(`tab-${x.id}`);
-      if (!n) return sum;
-      const width = n.getBoundingClientRect().width;
-      const floor = parseFloat(getComputedStyle(n).minWidth);
-      return sum + (x.active ? width : Math.min(width, Number.isFinite(floor) ? floor : 0));
-    }, 0);
-    el.toggleAttribute('data-crowded', floors > el.clientWidth + 1);
+    // t-4664: the tabs never shrink to fit (app.css `.tab-strip .ide-tab`): a name is whole, or its tab is out of view and the "more"
+    // menu lists it. Whether they shrank was once decided here from a width the "more" button itself changed, so Chromium and WebKit
+    // came to different answers.
     const box = el.getBoundingClientRect();
     const spans = tabsRef.current.map((x) => { const r = document.getElementById(`tab-${x.id}`)?.getBoundingClientRect(); return { id: x.id, left: r?.left ?? 0, right: r?.right ?? 0 }; });
     const ids = hiddenTabs(box, spans);
     setHiddenIds((cur) => (cur.join('\n') === ids.join('\n') ? cur : ids));
     // A tab that is only partly in view would show a fragment of its title: it is not drawn (the "more" menu lists it) until scrolled whole into view.
     for (const x of tabsRef.current) { const n = document.getElementById(`tab-${x.id}`); if (n) n.toggleAttribute('data-cut', ids.includes(x.id) && !x.active); }
-    const next = scrollEdges(el);
+    // The "more" button's own width counts as room: measured on the strip it narrows, it would keep itself after the row got wider (t-4664).
+    const next = scrollEdges(el, moreBox.current?.getBoundingClientRect().width ?? 0);
     setEdges((cur) => (cur.start === next.start && cur.end === next.end && cur.overflowing === next.overflowing ? cur : next));
   }, []);
   useLayoutEffect(measure);
@@ -72,7 +66,7 @@ export function TabStrip({ tabs, onPick, children, trailing }: { tabs: readonly 
       </div>
       {/* t-3977 (the pane strip): "+N ▾" says how many tabs it holds. Its width does not depend on N (app.css `.tab-more`), so its count
           coming and going never moves the strip it measures. */}
-      {edges.overflowing && <span className="flex flex-none items-center"><Menu label={signalWord ? `${t('ide-more-tabs')}: ${signalWord}` : t('ide-more-tabs')} items={hidden} align="end" className="ide-iconbtn tab-more relative">
+      {edges.overflowing && <span ref={moreBox} className="flex flex-none items-center"><Menu label={signalWord ? `${t('ide-more-tabs')}: ${signalWord}` : t('ide-more-tabs')} items={hidden} align="end" className="ide-iconbtn tab-more relative">
         {hiddenIds.length > 0 && <span aria-hidden className="tab-more__count">+{hiddenIds.length}</span>}<Icon name="chevronDown" />{signal && <span aria-hidden data-signal={signal} className={`absolute end-0.5 top-0.5 size-2 rounded-full ${signal === 'needs-you' ? 'bg-needs-you' : signal === 'failed' ? 'bg-ink' : 'bg-working'}`} />}
       </Menu></span>}
       {trailing}

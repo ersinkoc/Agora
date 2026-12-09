@@ -153,7 +153,8 @@ interface MenuItem {
 A pane has one strip, 36 px, that holds its tabs and its tools (it replaces today's tab strip plus header):
 
 - **A tab**: the agent's mark (18 px), the name, a state dot, and a close button (shown on the chosen tab and on hover, `Ctrl W`). It is
-  120–200 px wide and cuts only the end of the name; the chosen tab sits on `surface-0` with a 1 px border, a hovered one on `surface-2`.
+  120–208 px wide and never shrinks for the others: its name is whole, or the tab is out of view behind **+N ▾** (t-4664); a name longer
+  than 208 px cuts only its end; the chosen tab sits on `surface-0` with a 1 px border, a hovered one on `surface-2`.
 - When the tabs don't fit, a **+N ▾** text button lists the hidden ones (the one menu).
 - **Tools**, at the right: **⋯** with the rest (the views, Restart and Stop are the head card's, below): History; Split right, Split down, Maximize, Take out of the tabs; Copy agent name, Mute this agent's
   sounds; Reopen closed tab (`Ctrl Shift T`), Close pane (`Ctrl W`; not in the danger colour, since its agent keeps running). Every

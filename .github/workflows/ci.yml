@@ -337,6 +337,12 @@ jobs:
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 10
+      # t-4664: the engines once disagreed here (Chromium cut names to "teal" where WebKit put a tab behind "+1"), so both run it.
+      - name: A pane's tabs keep whole names or go behind "+N", in Chromium and WebKit (t-4664)
+        run: |
+          node scripts/e2e-tab-names.mjs
+          E2E_ENGINE=webkit node scripts/e2e-tab-names.mjs
+        timeout-minutes: 10
       - name: The phone's bottom bar, Home's first request and its places, under WebKit (t-4513)
         run: node scripts/e2e-phone-frame.mjs
         env:

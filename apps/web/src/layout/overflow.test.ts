@@ -11,6 +11,12 @@ describe('scrollEdges', () => {
     expect(scrollEdges({ scrollLeft: 200, clientWidth: 300, scrollWidth: 900 })).toEqual({ overflowing: true, start: true, end: true });
     expect(scrollEdges({ scrollLeft: 600, clientWidth: 300, scrollWidth: 900 })).toEqual({ overflowing: true, start: true, end: false });
   });
+  // t-4664: the "more" button takes room from the row it measures; tabs that fit once it is gone do not overflow, so it goes.
+  it('does not overflow when the tabs fit the room the "more" button would give back', () => {
+    expect(scrollEdges({ scrollLeft: 0, clientWidth: 755, scrollWidth: 759 }).overflowing).toBe(true);
+    expect(scrollEdges({ scrollLeft: 0, clientWidth: 755, scrollWidth: 759 }, 44).overflowing).toBe(false);
+    expect(scrollEdges({ scrollLeft: 0, clientWidth: 755, scrollWidth: 820 }, 44).overflowing).toBe(true);
+  });
   it('reads a negative scrollLeft (a right-to-left row) by its size', () => {
     expect(scrollEdges({ scrollLeft: -600, clientWidth: 300, scrollWidth: 900 })).toEqual({ overflowing: true, start: true, end: false });
   });
