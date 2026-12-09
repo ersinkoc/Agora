@@ -15,6 +15,7 @@ pub fn run_all<T: Terminal>(make: impl Fn(Size) -> T) {
     bottom_lines_never_include_scrollback(&make);
     history_is_what_scrolled_off_in_order(&make);
     history_knows_its_wrapped_lines(&make);
+    screen_knows_its_wrapped_rows(&make);
     bottom_non_empty_lines_skip_blank_rows(&make);
     alt_screen_is_separate_and_restores(&make);
     title_from_osc(&make);
@@ -140,6 +141,24 @@ fn history_knows_its_wrapped_lines<T: Terminal>(make: &impl Fn(Size) -> T) {
         assert!(t.history_wrapped(n), "the wrapped row is the first part");
     }
     assert!(!t.history_wrapped(0) && !t.history_wrapped(n + 1));
+}
+
+/// A backend that knows says a row wrapped only where the text ran past the right edge (t-5171); one that does not says never.
+fn screen_knows_its_wrapped_rows<T: Terminal>(make: &impl Fn(Size) -> T) {
+    let mut t = make(size(10, 4));
+    // "0123456789abcd" wraps after 10 columns; "ABCDEFGHIJ" ends exactly at the right edge and its line break is no wrap.
+    t.feed(b"0123456789abcd\r\nABCDEFGHIJ\r\nend");
+    assert_eq!(t.line(0), "0123456789");
+    assert_eq!(t.line(1), "abcd");
+    assert_eq!(t.line(2), "ABCDEFGHIJ");
+    let any = t.wrapped(0);
+    for row in [1, 2, 3, 4] {
+        assert!(!t.wrapped(row), "row {row}");
+    }
+    if any {
+        t.feed(b"\x1b[2J\x1b[H");
+        assert!(!t.wrapped(0), "a clear ends the wrap");
+    }
 }
 
 fn bottom_non_empty_lines_skip_blank_rows<T: Terminal>(make: &impl Fn(Size) -> T) {

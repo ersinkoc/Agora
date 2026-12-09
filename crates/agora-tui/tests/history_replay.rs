@@ -349,3 +349,53 @@ fn a_clear_the_node_applied_before_the_pane_asks_for_a_screen_reaches_the_panes_
     );
     h.kill().unwrap();
 }
+
+/// t-5171 (ADR-0100 Amendment A): a line the program wrote past the right edge reaches the pane's screen through the repaint as one
+/// line, so when the node's terminal is made wider or narrower the pane rewraps it as the node does. The repaint drew each row at its
+/// own position before, so the pane kept the node's three rows as three lines (the shell case the amendment measured).
+#[test]
+fn a_line_wrapped_over_the_screens_rows_rewraps_in_the_pane_as_on_the_node() {
+    if !sh_on_path() {
+        eprintln!("skipped: no `sh` on PATH (on Windows, add Git's usr\\bin to PATH)");
+        return;
+    }
+    let h = probe_running(concat!(
+        // No trap: the program writes nothing on a resize. One line of 150 characters, three rows at 60 columns.
+        "i=0; l=''; while [ $i -lt 15 ]; do l=\"${l}wrapped$i..\"; i=$((i+1)); done; ",
+        "printf '%s\\n' \"$l\" | cut -c1-150; printf 'probe ready'; ",
+        "while :; do sleep 0.1; done",
+    ));
+    let (frames, snap, mut sub) = h.subscribe_with_history(0);
+    assert!(frames.is_empty());
+    let mut feed = PaneFeed::new();
+    feed.screen(snap.to_ansi(), Vec::new());
+    assert!(!feed.resized(snap.size.cols, snap.size.rows));
+    assert_eq!(screen(feed.screen_term()), screen_of(&snap));
+    assert!(
+        snap.lines.iter().filter(|l| l.contains("wrapped")).count() == 3,
+        "the line wraps over three rows: {:?}",
+        snap.lines
+    );
+    for size in [
+        Size { cols: 90, rows: 10 },
+        Size { cols: 45, rows: 10 },
+        Size {
+            cols: 200,
+            rows: 10,
+        },
+    ] {
+        h.resize(size).unwrap();
+        follow(&h, &mut sub, &mut feed);
+        assert_eq!(
+            screen(feed.screen_term()),
+            h.inspect(screen),
+            "the pane's screen is the node's at {size:?}"
+        );
+        assert_eq!(
+            history(feed.screen_term()),
+            h.inspect(history),
+            "and so is its history at {size:?}"
+        );
+    }
+    h.kill().unwrap();
+}

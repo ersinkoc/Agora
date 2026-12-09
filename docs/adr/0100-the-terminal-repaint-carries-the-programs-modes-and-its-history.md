@@ -72,7 +72,10 @@ the node cannot see would switch off something the program did switch on while t
    set by an earlier program drew the whole repaint in it; the character sets stay untracked, so this is a protective reset, not the
    program's state). The scroll region is not touched (untracked, see above): stale margins in a returning window remain a gap
    (until M7.10: see "Built" below).
-3. **Draw** the screen as today (`CSI 2 J`, every row at an absolute position with its styles).
+3. **Draw** the screen as today (`CSI 2 J`, every row at an absolute position with its styles). Since t-5171 (Amendment A, "Wraps
+   within the screen"), a row the emulator wrapped into is not positioned: the row above it is drawn whole to the right edge and
+   runs on into it, with autowrap on and the whole screen as the scroll region while drawing (`CSI ? 7 h`, and `CSI r` when the
+   emulator can say the program's region), so the window records the wrap.
 4. **Modes**: mouse tracking (reset 1000, 1002, 1003, then set the program's one), mouse encoding (reset 1005, 1006, then set),
    1004, 1007, 2004, DECCKM, DECKPAM or DECKPNM, DECAWM, IRM, LNM; **not DECOM** (see below; restored since M7.10, with the scroll region); the keyboard flags (`CSI < 32 u` pops whatever stack the
    window holds, then `CSI = flags ; 1 u` sets the program's). Modes come after drawing because autowrap changes how the drawing lands.
@@ -340,7 +343,16 @@ message is unchanged.
   a window as two lines. A later width change rejoins them at the node but not in the window (the shell case above). This can be
   fixed within the screen with no schema: the repaint writes a wrapped row and its continuation in one run, with autowrap on and no
   cursor move between, so the receiving emulator records the wrap. Proposed as its own step, tested node emulator to node emulator.
-  The experiment's width case kept its wraps because its lines came as bytes, not through a repaint.
+  The experiment's width case kept its wraps because its lines came as bytes, not through a repaint. **Built (t-5171):**
+  `Terminal::wrapped(row)` (default `false`; Alacritty reads the row's last cell) marks the rows; the repaint draws a wrapped row
+  whole, with no erase after it, and the next row's first character wraps the window's cursor there (a continuation holding only
+  blanks gets one space, and the blank the terminal left before a double-width character that did not fit is left out, as in the
+  history replay). A row that only ends at the right edge is positioned as before, so a deferred wrap adds no blank row. The
+  autowrap and scroll region the drawing needs are set before it; the program's own come after it, as before. A real blank in the
+  last column before a double-width character is left out like the terminal's placeholder (the history replay has the same gap).
+  The terminal client's pane (`PaneFeed::paint`) drops the blank row its emulator's clear keeps above a screen with no history
+  (Alacritty's `CSI 2 J` keeps one there, xterm.js none), since a resize that joins wrapped rows would pull it back onto the
+  screen. The two cases below are unchanged.
 - **Wraps at the kind 4/live boundary.** The newest history line can continue onto the screen, and kind 4 ends with that line
   scrolled off. At 10×5, `hard line\r\n0123456789abcdefghijABCDEFGHIJklmnopqrstKLMNOPQRSTend` leaves `0123456789` in history,
   continued on the screen. Replayed, even a contiguous autowrap repaint of every live row and the cursor leaves `0123456789` on its

@@ -715,14 +715,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Which assertion failed on WHITE was not kept: if it fails again, note it. A second `idle` for the gated agent would mean a 350 ms
   frame outlasted 600 ms (a fake-agent sleep stretched by 250 ms or more).
 
-- **A repaint loses the soft wraps of the screen's rows** (ADR-0100 Amendment A; what is left after t-4606, which built the in-band
-  repaint and turned on the two `history_replay.rs` tests that pinned the lost row). The node's repaint positions each row on its own
-  (`Repaint::capture` in `crates/agora-node/src/terminal.rs`), so a logical line wrapped over screen rows reflows as separate lines
-  when the window resizes it (a real shell's three-row line at 60 columns disagreed at 90 and 45). The amendment names this a later
-  step. Accepted there, with no fix planned: a wrap at the kind 4/live boundary (the replay in `crates/agora-node/src/history.rs`
-  ends without it: at 10x5, `hard line\r\n0123456789abcdefghijABCDEFGHIJklmnopqrstKLMNOPQRSTend` leaves `0123456789` apart when
-  widened to 20, where the node joins it to `abcdefghij`), and xterm.js against Alacritty at scroll margins (margins 1-3 on five
-  rows, `0123456789X` from row 5 column 1: Alacritty wraps row 5 with no next row, Chromium's xterm marks row 5 a continuation of 4).
+- **Two soft-wrap gaps the repaint keeps** (ADR-0100 Amendment A, accepted there with no fix planned; t-5171 fixed the wraps within
+  the screen). A wrap at the kind 4/live boundary: the replay in `crates/agora-node/src/history.rs` ends without it (at 10x5,
+  `hard line\r\n0123456789abcdefghijABCDEFGHIJklmnopqrstKLMNOPQRSTend` leaves `0123456789` apart when widened to 20, where the node
+  joins it to `abcdefghij`). And xterm.js against Alacritty at scroll margins (margins 1-3 on five rows, `0123456789X` from row 5
+  column 1: Alacritty wraps row 5 with no next row, Chromium's xterm marks row 5 a continuation of 4).
 
 - Windows `control.rs` timing: one more test seen on 0.3.40's main runs, name not recorded (the stuck-write test's 5 s budget is
   now 20 s).

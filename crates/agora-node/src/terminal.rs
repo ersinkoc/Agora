@@ -317,6 +317,11 @@ struct PaintRow {
     text: String,
     /// Style changes at byte offsets in `text`.
     styles: Vec<(usize, Style)>,
+    /// It continues on the next row (the terminal wrapped it; never the screen's last row): drawn to the right edge and on into the
+    /// next row with no cursor move between, so the window wraps it too and can rewrap it on a resize (t-5171).
+    wrapped: bool,
+    /// Its first character is double-width (a wrapped row before it may end in the blank the terminal left for it).
+    starts_wide: bool,
 }
 
 /// The subscriber's screen, captured at registration. Formatting the ANSI repaint only uses this owned data.
@@ -451,6 +456,8 @@ impl Repaint {
                 let mut paint = PaintRow {
                     text: String::with_capacity(usize::from(size.cols)),
                     styles: Vec::new(),
+                    wrapped: row + 1 < size.rows && term.wrapped(row),
+                    starts_wide: false,
                 };
                 let mut current = Style::default();
                 for col in 0..size.cols {
@@ -458,6 +465,7 @@ impl Repaint {
                         break;
                     };
                     if cell.spacer {
+                        paint.starts_wide |= col == 1;
                         continue;
                     }
                     if cell.style != current {
@@ -468,8 +476,9 @@ impl Repaint {
                 }
                 // Blanks at the end of a row in the plain style are not sent: the row's erase (`ESC[0m ESC[K`) clears them anyway. A
                 // window narrower than this terminal (a phone at 41 columns against 178) reflows a row padded to the full width into
-                // wrapped blank lines when it shrinks, which pushed the prompt into scrollback (t-638). Blanks with a style are kept.
-                if current == Style::default() {
+                // wrapped blank lines when it shrinks, which pushed the prompt into scrollback (t-638). Blanks with a style are kept, and so
+                // is a wrapped row whole: it must reach the right edge to wrap in the window.
+                if current == Style::default() && !paint.wrapped {
                     let floor = paint.styles.last().map_or(0, |(at, _)| *at);
                     let kept = paint.text[floor..].trim_end_matches(' ').len();
                     paint.text.truncate(floor + kept);
@@ -499,19 +508,52 @@ impl Repaint {
         // 2. Rows land at absolute positions (origin off), characters overwrite (insert off), from a plain pen, in ASCII (G0 is ASCII and
         // shifted in: a window left in the line-drawing set by an earlier program would draw the whole screen in it). The node does
         // not track the character sets, so this is a protective reset, not the program's state.
-        out.push_str("\x1b[?6l\x1b[4l\x1b[0m\x1b(B\x0f");
-        // 3. The screen, every row at an absolute position with its styles.
+        // Autowrap is on while drawing, so a wrapped row continues into the next (t-5171); the program's own setting comes with the modes.
+        out.push_str("\x1b[?6l\x1b[4l\x1b[0m\x1b(B\x0f\x1b[?7h");
+        // The whole screen as the scroll region while drawing, when the emulator can say what the program's is (written with the
+        // cursor below): a window's stale bottom margin would scroll its region where a wrapped row reaches it.
+        if self.margins.is_some() {
+            out.push_str("\x1b[r");
+        }
+        // 3. The screen, every row at an absolute position with its styles, except a row the terminal wrapped into: the row above it
+        // is drawn to the right edge and the next character wraps the window's cursor onto it, so the window keeps the two as one
+        // line and rewraps them when it resizes (ADR-0100 Amendment A, t-5171). A row that only ends at the right edge was not
+        // wrapped and is positioned like any other, so it adds no blank row.
         out.push_str("\x1b[2J");
-        for (row, paint) in self.rows.into_iter().enumerate() {
-            let _ = write!(out, "\x1b[{};1H", row + 1);
+        let rows = self.rows;
+        for (row, paint) in rows.iter().enumerate() {
+            // `wrapped` is never set on the last row (capture), so a row that wraps always has one below it.
+            let after_wrap = row > 0 && rows[row - 1].wrapped;
+            if !after_wrap {
+                let _ = write!(out, "\x1b[{};1H", row + 1);
+            }
+            let mut text = paint.text.as_str();
+            // The terminal left the last column blank because the next row's first character is double-width and did not fit: leave
+            // it out, so the window wraps that character the same way.
+            if paint.wrapped && rows[row + 1].starts_wide && text.ends_with(' ') {
+                text = &text[..text.len() - 1];
+            }
             let mut start = 0;
-            for (offset, style) in paint.styles {
-                out.push_str(&paint.text[start..offset]);
+            for &(offset, style) in &paint.styles {
+                if offset > text.len() {
+                    break;
+                }
+                out.push_str(&text[start..offset]);
                 style.append_sgr(&mut out);
                 start = offset;
             }
-            out.push_str(&paint.text[start..]);
-            out.push_str("\x1b[0m\x1b[K");
+            out.push_str(&text[start..]);
+            // A row a wrap continues onto must print something to get there (the window's cursor waits at the right edge).
+            if after_wrap && text.is_empty() {
+                out.push(' ');
+            }
+            // An erase would end the window's wait at the right edge (xterm clears its pending wrap), so a row that goes on has none:
+            // it is drawn whole.
+            out.push_str(if paint.wrapped {
+                "\x1b[0m"
+            } else {
+                "\x1b[0m\x1b[K"
+            });
         }
         // 4-6. Live output continues from the captured modes, scroll region, cursor and pen.
         append_modes(&mut out, &m);
@@ -1804,6 +1846,146 @@ mod tests {
             0,
             "the stack below is not carried"
         );
+    }
+
+    /// A window's screen and history as text, and its cursor.
+    fn seen(t: &AlacrittyTerminal) -> (Vec<String>, Vec<String>, (u16, u16)) {
+        let screen = (0..t.size().rows).map(|r| t.line(r)).collect();
+        let history = (1..=t.history_len())
+            .rev()
+            .map(|b| t.history_line(b))
+            .collect();
+        let c = t.cursor();
+        (screen, history, (c.row, c.col))
+    }
+
+    /// Feeds a repaint to a window as the terminal client's pane does (`PaneFeed::paint` in `agora-tui`): this emulator keeps a row of
+    /// a fresh screen's clear (`CSI 2 J`) in its history, which the pane drops (xterm.js keeps none).
+    fn show(window: &mut AlacrittyTerminal, repaint: &[u8]) {
+        let no_history = window.history_len() == 0;
+        window.feed(repaint);
+        if no_history {
+            window.feed(b"\x1b[3J");
+        }
+    }
+
+    /// The screen's text as a copy gives it: the rows a wrap joins as one line, with the line's trailing blanks left out.
+    fn copied(t: &AlacrittyTerminal) -> Vec<String> {
+        let mut lines = vec![String::new()];
+        for row in 0..t.size().rows {
+            let mut cells = String::new();
+            for col in 0..t.size().cols {
+                match t.cell(row, col) {
+                    Some(c) if !c.spacer => cells.push(c.ch),
+                    _ => {}
+                }
+            }
+            if let Some(line) = lines.last_mut() {
+                line.push_str(&cells);
+            }
+            if !t.wrapped(row) {
+                lines.push(String::new());
+            }
+        }
+        lines.iter().map(|l| l.trim_end().to_string()).collect()
+    }
+
+    /// t-5171 (ADR-0100 Amendment A): a line the program wrote past the right edge comes back from the repaint as one line. A window
+    /// fed the repaint and then made wider or narrower shows what a window fed the program's own bytes shows: the line rewrapped at the
+    /// new width, not cut into rows. The cases: a plain line over three rows, a double-width character that did not fit in the last
+    /// column (the terminal left that column blank and wrapped it), and a row that ends exactly at the last column followed by a line
+    /// break (a deferred wrap that never happened: no row is joined and no blank row added), a wrap onto a row holding only a blank,
+    /// and a wrapped line at the bottom of a scroll region a window kept from before (a reconnect).
+    #[test]
+    fn a_repaint_keeps_a_wrapped_line_one_line_when_the_window_resizes() {
+        let size = Size { cols: 60, rows: 10 };
+        let long: String = (0..150u8).map(|i| char::from(b'a' + i % 26)).collect();
+        let wide = format!("{}\u{6f22}\u{5b57} after", "x".repeat(59));
+        let exact = format!("{}\r\nnext", "y".repeat(60));
+        for program in [
+            format!("$ {long}\r\n$ "),
+            format!("$ \x1b[1;32m{long}\x1b[0m\r\n$ "),
+            format!("{wide}\r\n$ "),
+            format!("{exact}\r\n$ "),
+            // A wrap onto a row that holds only a blank, and onto one the program erased after it wrapped.
+            format!("{} \r\n$ ", "z".repeat(60)),
+            format!("{}\r\x1b[K\r\n$ ", "z".repeat(61)),
+            // A wrapped line from the fifth row on, drawn in a window that still has a scroll region over rows 1-5 from before.
+            format!("1\r\n2\r\n3\r\n4\r\n{long}\r\n$ "),
+        ] {
+            let mut node = AlacrittyTerminal::new(size);
+            node.feed(program.as_bytes());
+            let r = repaint_of(&mut node);
+            for stale in [&b""[..], b"\x1b[1;5r"] {
+                for cols in [60, 90, 45, 200] {
+                    let to = Size { cols, rows: 10 };
+                    let mut direct = AlacrittyTerminal::new(size);
+                    direct.feed(program.as_bytes());
+                    direct.resize(to);
+                    let mut window = AlacrittyTerminal::new(size);
+                    window.feed(stale);
+                    show(&mut window, &r);
+                    window.resize(to);
+                    assert_eq!(
+                        seen(&window),
+                        seen(&direct),
+                        "{program:?} after {stale:?} at {cols} columns"
+                    );
+                    // A copy gives the same text: the space that carries the cursor onto a blank continuation is not text.
+                    assert_eq!(
+                        copied(&window),
+                        copied(&direct),
+                        "{program:?} copied after {stale:?} at {cols} columns"
+                    );
+                }
+                // Fed twice (the terminal client re-feeds the repaint when its size arrives), the screen and cursor are the same.
+                let mut twice = AlacrittyTerminal::new(size);
+                twice.feed(stale);
+                twice.feed(&r);
+                twice.feed(&r);
+                let (screen, _, cursor) = seen(&twice);
+                let (want, _, at) = seen(&node);
+                assert_eq!(
+                    (screen, cursor),
+                    (want, at),
+                    "{program:?} fed twice after {stale:?}"
+                );
+            }
+        }
+    }
+
+    /// t-5171: the drawing needs autowrap on and the whole screen as the scroll region, so it sets both, and after it the window has
+    /// the program's own again: autowrap off and a 3;10 region stay so, with a wrapped line the program wrote before it switched.
+    #[test]
+    fn a_repaint_puts_back_the_programs_autowrap_and_margins_after_drawing_its_wraps() {
+        let size = Size { cols: 60, rows: 12 };
+        let long: String = (0..150u8).map(|i| char::from(b'a' + i % 26)).collect();
+        for program in [
+            format!("$ {long}\r\n\x1b[?7l\x1b[3;10r\x1b[5;1H"),
+            format!("$ {long}\r\n\x1b[3;10r\x1b[?6h\x1b[2;1H"),
+            format!("\x1b[3;10r\x1b[9;1H{long}\x1b[?7l"),
+        ] {
+            let mut node = AlacrittyTerminal::new(size);
+            node.feed(program.as_bytes());
+            let r = repaint_of(&mut node);
+            for stale in [&b""[..], b"\x1b[1;5r"] {
+                let mut window = AlacrittyTerminal::new(size);
+                window.feed(stale);
+                show(&mut window, &r);
+                assert_eq!(window.modes(), node.modes(), "{program:?} after {stale:?}");
+                assert_eq!(
+                    window.margins(),
+                    node.margins(),
+                    "{program:?} after {stale:?}"
+                );
+                assert_eq!(seen(&window), seen(&node), "{program:?} after {stale:?}");
+                assert_eq!(
+                    copied(&window),
+                    copied(&node),
+                    "{program:?} after {stale:?}"
+                );
+            }
+        }
     }
 
     /// The terminal client re-feeds the last repaint when its size arrives (`agora-tui` `preview.rs`): a second feed changes nothing.

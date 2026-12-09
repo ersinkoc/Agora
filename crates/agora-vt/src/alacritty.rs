@@ -475,6 +475,17 @@ impl Terminal for AlacrittyTerminal {
             .contains(Flags::WRAPLINE)
     }
 
+    fn wrapped(&self, row: u16) -> bool {
+        if row >= self.size.rows {
+            return false;
+        }
+        // The backend marks a wrapped row on its last cell, as in the scrollback.
+        let last = Column(usize::from(self.size.cols).saturating_sub(1));
+        self.term.grid()[Line(i32::from(row))][last]
+            .flags
+            .contains(Flags::WRAPLINE)
+    }
+
     // The inactive screen's history (`inactive_history_len` and the rest) keeps the trait's defaults: `alacritty_terminal` 0.26 keeps
     // the inactive grid private, and switching screens to peek would clear the alternate one (ADR-0100, Context).
 

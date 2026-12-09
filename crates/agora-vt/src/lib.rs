@@ -264,6 +264,14 @@ pub trait Terminal: Send {
         false
     }
 
+    /// Whether the live-screen row `row` continues on the row below it (the program's text ran past the right edge and the terminal
+    /// wrapped it), so a repaint (ADR-0100 Amendment A, t-5171) writes the two as one run and the window can rewrap them on a resize.
+    /// `false` out of range, and for a backend that does not know.
+    fn wrapped(&self, row: u16) -> bool {
+        let _ = row;
+        false
+    }
+
     /// Lines kept above the screen that is **not** active: the main screen's scrollback while the program is on the alternate screen
     /// (ADR-0100 decision 2). A history replay reads this, [`inactive_history_cell`](Self::inactive_history_cell) and
     /// [`inactive_history_wrapped`](Self::inactive_history_wrapped) while the alternate screen is active, since the alternate screen has

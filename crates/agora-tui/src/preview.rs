@@ -51,6 +51,9 @@ const SIZE_WAIT: Duration = Duration::from_millis(150);
 /// the machine holds it. The repaint switches origin mode off itself (ADR-0100 decision 1).
 const CLEAR_SCREEN_ONLY: &[u8] = b"\x1b[?6l\x1b[H\x1b[J";
 
+/// Clears the scrollback (`CSI 3 J`).
+const CLEAR_HISTORY: &[u8] = b"\x1b[3J";
+
 /// What a call to [`Preview::pump`] saw.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Pumped {
@@ -236,8 +239,14 @@ impl PaneFeed {
             self.term.resize(size);
         }
         self.term.feed(history);
+        // This emulator's clear (`CSI 2 J`) of a screen with no history above it keeps one blank row there, which a later resize
+        // that joins wrapped rows (t-5171) pulls back onto the screen; the machine holds no such row, so it is dropped.
+        let no_history = self.term.history_len() == 0;
         self.scanner.feed(&screen);
         self.term.feed(&screen);
+        if no_history {
+            self.term.feed(CLEAR_HISTORY);
+        }
         self.screen = screen;
         self.output_since_screen = false;
         self.painted = true;
