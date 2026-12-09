@@ -29,6 +29,52 @@ pub(super) fn memory_moved(reported: u64, now: u64) -> bool {
     moved > reported / 4 || moved > 256 << 20
 }
 
+/// t-5165: the longest the status refresh waits on one workspace's git. The refresh goes through the workspaces one after another,
+/// so without a bound one changed tracked file of some GiB held up every other workspace's counts for as long as git hashed it.
+pub(super) const REFRESH_GIT_TIME: Duration = Duration::from_secs(10);
+
+/// t-5165: how many rounds a workspace whose counts ran out of time is left alone (about a minute at [`GIT_POLL`]), so its file is
+/// not hashed again and again.
+pub(super) const SLOW_REST_ROUNDS: u32 = 12;
+
+/// The status refresh's memory per workspace (t-5165): the last counts, and the rounds a slow one still rests.
+#[derive(Default)]
+pub(super) struct StatusRefresh {
+    known: std::collections::HashMap<PathBuf, git::GitStatus>,
+    resting: std::collections::HashMap<PathBuf, u32>,
+}
+
+impl StatusRefresh {
+    /// This round's counts for `path`, git stopped after `bound`. When git runs out of time, or the workspace rests after that,
+    /// its last counts stand (none before its first); a git that fails gives none, as before.
+    pub(super) fn check(&mut self, path: &Path, bound: Duration) -> Option<git::GitStatus> {
+        if let Some(left) = self.resting.get_mut(path) {
+            if *left > 0 {
+                *left -= 1;
+                return self.known.get(path).cloned();
+            }
+            self.resting.remove(path);
+        }
+        match git::status_until(path, Instant::now() + bound) {
+            Ok(Some(st)) => {
+                self.known.insert(path.to_path_buf(), st.clone());
+                Some(st)
+            }
+            Ok(None) => {
+                self.resting.insert(path.to_path_buf(), SLOW_REST_ROUNDS);
+                self.known.get(path).cloned()
+            }
+            Err(_) => None,
+        }
+    }
+
+    /// Forgets the workspaces `keep` does not name.
+    pub(super) fn retain(&mut self, keep: impl Fn(&Path) -> bool) {
+        self.known.retain(|p, _| keep(p));
+        self.resting.retain(|p, _| keep(p));
+    }
+}
+
 /// Reports each agent workspace's uncommitted changes whenever they change (`GitStatusChanged`), checked every
 /// [`GIT_POLL`] on its own thread so slow git calls never delay the supervisor's ticks. The first check of a
 /// workspace is reported too, so a client that connects later sees the current state from the event log.
@@ -44,9 +90,11 @@ pub(super) fn watch_git(
 ) {
     let mut last: std::collections::HashMap<(PathBuf, bool), (u32, u32, u32, String)> =
         std::collections::HashMap::new();
+    let mut refresh = StatusRefresh::default();
     while !stop.load(Ordering::Acquire) {
         let views = sup.lock().unwrap_or_else(|e| e.into_inner()).list();
         last.retain(|(path, _), _| views.iter().any(|v| &v.worktree == path));
+        refresh.retain(|path| views.iter().any(|v| v.worktree == path));
         // Shared sessions have one Git status call per directory. A legacy and a new binding each need their event.
         let mut paths = std::collections::BTreeMap::<&Path, (bool, bool)>::new();
         for v in views.iter().filter(|v| v.running) {
@@ -61,7 +109,7 @@ pub(super) fn watch_git(
             if stop.load(Ordering::Acquire) {
                 return;
             }
-            let Ok(st) = git::status(path) else {
+            let Some(st) = refresh.check(path, REFRESH_GIT_TIME) else {
                 continue;
             };
             // Agents see how many files are changed in each other's workspace (`workspace_status`).
@@ -1073,4 +1121,87 @@ pub(super) fn record_new_processes(
         }
     }
     recorded.retain(|a, _| pids.iter().any(|(p, _)| p == a));
+}
+
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    /// A repository with one commit of `a.txt`, removed on drop.
+    struct Repo(PathBuf);
+
+    impl Drop for Repo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn repo(name: &str) -> Repo {
+        let dir = std::env::temp_dir().join(format!("agora-refresh-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Repo(dir.canonicalize().unwrap());
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@example.invalid",
+                    "-C"
+                ])
+                .arg(&dir.0)
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success());
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(dir.0.join("a.txt"), "one\n").unwrap();
+        git(&["add", "a.txt"]);
+        git(&["commit", "-q", "-m", "first"]);
+        dir
+    }
+
+    /// t-5165: a workspace whose counts run out of time keeps its last counts, rests [`SLOW_REST_ROUNDS`] rounds without git, and
+    /// does not hold up the next workspace of the same round. The slow one is a tracked file grown to 2 GiB (sparse), the bound
+    /// 300 ms.
+    #[test]
+    fn a_slow_workspace_keeps_its_counts_rests_and_holds_up_no_other() {
+        let (slow, other) = (repo("slow"), repo("other"));
+        let mut refresh = StatusRefresh::default();
+        let bound = Duration::from_millis(300);
+        std::fs::write(slow.0.join("a.txt"), "two\n").unwrap();
+        let counted = refresh.check(&slow.0, bound).expect("counted");
+        assert_eq!(counted.files_changed, 1);
+
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(slow.0.join("a.txt"))
+            .unwrap()
+            .set_len(2 << 30)
+            .unwrap();
+        std::fs::write(other.0.join("a.txt"), "changed\n").unwrap();
+        let round = Instant::now();
+        let kept = refresh.check(&slow.0, bound);
+        let fresh = refresh.check(&other.0, bound).expect("the other counted");
+        let took = round.elapsed();
+        assert_eq!(kept.as_ref(), Some(&counted), "{took:?}");
+        assert_eq!((fresh.files_changed, fresh.insertions), (1, 1));
+        assert!(took < Duration::from_secs(5), "the round took {took:?}");
+
+        for _ in 0..SLOW_REST_ROUNDS {
+            let t = Instant::now();
+            assert_eq!(refresh.check(&slow.0, bound).as_ref(), Some(&counted));
+            assert!(t.elapsed() < bound, "a resting workspace ran git");
+        }
+        let t = Instant::now();
+        assert_eq!(refresh.check(&slow.0, bound).as_ref(), Some(&counted));
+        assert!(
+            t.elapsed() >= bound,
+            "git was not asked again after the rest"
+        );
+    }
 }

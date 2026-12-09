@@ -1201,7 +1201,13 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         }
         Cmd::GitStatus(g) => {
             let wt = agent_worktree(ctx, &g.worktree_id)?;
-            let st = git::status(&wt).map_err(|e| e.to_protocol())?;
+            // t-5165: bounded as `git.diff` is, so the answer comes before the hub gives up. Counts git had not finished are no
+            // counts: the time running out is answered as the node not answering in time, never as zeros.
+            let st = git::status_until(&wt, std::time::Instant::now() + git::WINDOW_GIT_TIME)
+                .map_err(|e| e.to_protocol())?
+                .ok_or_else(|| {
+                    Error::new(ErrorCode::NodeTimeout).with("node_id", ctx.node_id.as_str())
+                })?;
             Ok(v1::CommandOk {
                 result: Some(Ok_::GitStatus(v1::GitStatusResult {
                     files_changed: st.files_changed,

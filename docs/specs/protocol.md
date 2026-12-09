@@ -425,7 +425,7 @@ Initial event families:
 | Family | Examples |
 | --- | --- |
 | node | `NodeOnline`, `NodeOffline`, `NodeResources`, `NodeLink` (hub-written presence, ADR-0070) |
-| project | `CheckoutDiscovered`, `WorktreeCreated`, `WorktreeRemoved`, `GitStatusChanged` (the node checks each running agent's workspace every 5 s and reports when the changed-file count, line counts or HEAD differ from the last report) |
+| project | `CheckoutDiscovered`, `WorktreeCreated`, `WorktreeRemoved`, `GitStatusChanged` (the node checks each running agent's workspace every 5 s and reports when the changed-file count, line counts or HEAD differ from the last report; t-5165: a workspace whose check runs past 10 s keeps its last counts and is checked again after 12 rounds, so its counts can be up to about 70 s old) |
 | agent | `AgentStarted`, `AgentStateChanged`, `AgentSessionReported`, `AgentUsageReported`, `AgentQuotaObserved` (ADR-0091), `AgentAlwaysAllowed` (ADR-0101), `AgentUnreadChanged` (ADR-0147 Amendment A), `AgentExited` |
 | terminal | `TerminalOpened`, `TerminalTitleChanged`, `TerminalClosed` |
 | approval | `ApprovalRequested`, `ApprovalResolved`, `AgentStartRefused` (ADR-0057) |
@@ -467,6 +467,8 @@ and never waiting on a FIFO, the rest count as text; a secret file's bytes give 
 text and the names 25 s together, under the hub's 30 s wait (t-5149): git is stopped then, and what it had not written is answered as
 cut, with the same two fields (a changed tracked file of some GiB keeps git hashing it that long). An older node sends
 neither: no names, and a cut judged from the text's length. When the names cannot be read the text is still answered, with none.
+`git.status` has the same 25 s (t-5165). Its counts hash every changed tracked file, so when the time runs out it answers
+`node.timeout` (`node_id`), never counts git had not finished.
 `files.list` hides `.git`, and refuses a folder with more than 209,715 entries (`node.resource_limit`, `resource = response`, as an answer above the 1 MiB frame is: none that big could fit) without reading the rest; `files.read` refuses
 files above 512 KiB (`files.too_large`) and paths that leave the workspace, symlinks included, and links that never resolve (a missing target, a link to itself, a ring of links) (`files.outside_root`), checked again on the opened file so a link swapped in after the check is still refused.
 

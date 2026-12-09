@@ -80,8 +80,9 @@ The protocol spec's `GitDiffResult` paragraph describes the time limit.
   - a diff of the small file beside it: answered in full in about 33 ms;
   - an immediate retry: bounded again, with no git left running.
 
-Fix: `82b38b28d`, reviewed by agent-204. `git.status` still has no time bound: its `--shortstat` hashes the same file (7.6 s with
-1 GiB files). It is a follow-up in [follow-ups](../backlog/follow-ups.md).
+Fix: `82b38b28d`, reviewed by agent-204. The counts of `git.status` and of the node's status refresh hash the same file (7.6 s with
+1 GiB files); t-5165 bounds them too: `git.status` at 25 s, answered as `node.timeout`, and the refresh at 10 s, keeping the last
+counts and resting that workspace 12 rounds.
 
 ## Windows names, kept as a test
 

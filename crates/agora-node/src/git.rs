@@ -1125,6 +1125,32 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     run(hardened(dir), args)
 }
 
+/// [`run`] stopped at `until` when one is given (t-5165): `None` when the time ran out first; git is then killed and reaped. A git
+/// that fails answers its args with no stderr (it is not read on this path).
+fn run_until(
+    mut command: GitCommand,
+    args: &[&str],
+    until: Option<std::time::Instant>,
+) -> Result<Option<String>, GitError> {
+    if until.is_none() {
+        return run(command, args).map(Some);
+    }
+    let mut child = command.args(args).spawn_piped()?;
+    let (out, timed_out) = read_capped(&mut child, u64::MAX, until);
+    let status = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
+    command.verify()?;
+    if timed_out {
+        Ok(None)
+    } else if status.success() {
+        Ok(Some(String::from_utf8_lossy(&out).into_owned()))
+    } else {
+        Err(GitError::Command {
+            args: args.join(" "),
+            stderr: String::new(),
+        })
+    }
+}
+
 fn run(mut command: GitCommand, args: &[&str]) -> Result<String, GitError> {
     let out = command.args(args).output()?;
     if out.status.success() {
@@ -1757,10 +1783,24 @@ fn parse_shortstat(s: &str) -> (u32, u32) {
 }
 
 pub fn status(worktree: &Path) -> Result<GitStatus, GitError> {
-    with_work_tree_links(worktree, || status_unchecked(worktree))
+    with_work_tree_links(worktree, || status_unchecked(worktree, None))?
+        // Never: with no time bound git is waited for, so nothing is cut.
+        .ok_or_else(|| GitError::Io("status cut with no time bound".into()))
 }
 
-fn status_unchecked(worktree: &Path) -> Result<GitStatus, GitError> {
+/// [`status`] stopped at `until` (t-5165): `None` when the time ran out first. The counts hash every changed tracked file, so a
+/// file of some GiB keeps git at them for seconds; what was counted by then is not a count, so none is answered.
+pub fn status_until(
+    worktree: &Path,
+    until: std::time::Instant,
+) -> Result<Option<GitStatus>, GitError> {
+    with_work_tree_links(worktree, || status_unchecked(worktree, Some(until)))
+}
+
+fn status_unchecked(
+    worktree: &Path,
+    until: Option<std::time::Instant>,
+) -> Result<Option<GitStatus>, GitError> {
     // A git process costs about a second on a busy Windows machine. The filter question is asked once for both commands that read
     // files, right before the first; the commit comes from the same `status` as the changed paths (`# branch.oid`) instead of a
     // `rev-parse` of its own.
@@ -1771,8 +1811,14 @@ fn status_unchecked(worktree: &Path) -> Result<GitStatus, GitError> {
     // repository's own `status.showUntrackedFiles=no` would hide them all.
     let pinned = pin(worktree);
     let filters = Filters::of(worktree, &pinned);
-    let git = |args: &[&str]| run(hardened_with(worktree, &filters, pinned.clone()), args);
-    let (files_changed, head_commit) = parse_status_v2(&git(&[
+    let git = |args: &[&str]| {
+        run_until(
+            hardened_with(worktree, &filters, pinned.clone()),
+            args,
+            until,
+        )
+    };
+    let Some(listed) = git(&[
         "status",
         "--porcelain=v2",
         "--branch",
@@ -1780,14 +1826,18 @@ fn status_unchecked(worktree: &Path) -> Result<GitStatus, GitError> {
         SUBMODULE_COMMITS_ONLY,
         "--",
         ".",
-    ])?);
+    ])?
+    else {
+        return Ok(None);
+    };
+    let (files_changed, head_commit) = parse_status_v2(&listed);
     // #941: on a branch with no commit yet there is no HEAD to count against; every tracked file is new (git's empty tree).
     let base = if head_commit.is_empty() {
         empty_tree(worktree)
     } else {
         "HEAD"
     };
-    let (insertions, deletions) = parse_shortstat(&git(&[
+    let Some(counted) = git(&[
         "diff",
         "--no-ext-diff",
         "--no-textconv",
@@ -1796,13 +1846,17 @@ fn status_unchecked(worktree: &Path) -> Result<GitStatus, GitError> {
         base,
         "--",
         ".",
-    ])?);
-    Ok(GitStatus {
+    ])?
+    else {
+        return Ok(None);
+    };
+    let (insertions, deletions) = parse_shortstat(&counted);
+    Ok(Some(GitStatus {
         files_changed,
         insertions,
         deletions,
         head_commit,
-    })
+    }))
 }
 
 /// Changed paths (every entry line; renames are one line, paths are quoted) and the commit (`# branch.oid`, empty on a branch with no
@@ -1847,7 +1901,8 @@ const MAX_DIFF_READ: u64 = 1024 * 1024;
 
 /// t-5149 F2482: the longest a window's `git.diff` keeps its gits running, for the diff and its list of paths together. Under the
 /// hub's `COMMAND_DEADLINE` (30 s, agora-hub `server/client.rs`), so the answer reaches the window before the hub gives up on it;
-/// without it a changed tracked file of some GiB kept git hashing past it, and every retry started one more git.
+/// without it a changed tracked file of some GiB kept git hashing past it, and every retry started one more git. `git.status` has
+/// the same bound (t-5165).
 pub(crate) const WINDOW_GIT_TIME: std::time::Duration = std::time::Duration::from_secs(25);
 
 /// Reads at most `cap` bytes of `child`'s output, until `until` when one is given: then git is stopped (it is killed; the caller
@@ -3152,6 +3207,34 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         let took = started.elapsed();
         assert!(timed_out, "the diff was not cut ({took:?})");
         assert!(cut, "the names were not cut ({took:?})");
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    /// t-5165: the counts stop git at their time bound and answer none, never a count git had not finished. A tracked file grown to
+    /// 2 GiB (sparse: Unix only) keeps `--shortstat` hashing it for seconds; the bound is 300 ms. Control: with time to spare the
+    /// counts come.
+    #[cfg(unix)]
+    #[test]
+    fn the_counts_stop_git_at_their_time_bound_and_answer_none() {
+        use std::time::{Duration, Instant};
+        let r = Repo::new(None);
+        fs::write(r.dir.join("a.txt"), "two\n").expect("write");
+        let spare = Instant::now() + Duration::from_secs(120);
+        let st = status_until(&r.dir, spare)
+            .expect("status")
+            .expect("counted");
+        assert_eq!((st.files_changed, st.insertions, st.deletions), (1, 1, 1));
+
+        fs::OpenOptions::new()
+            .write(true)
+            .open(r.dir.join("a.txt"))
+            .expect("open")
+            .set_len(2 << 30)
+            .expect("grow");
+        let started = Instant::now();
+        let st = status_until(&r.dir, started + Duration::from_millis(300)).expect("status");
+        let took = started.elapsed();
+        assert!(st.is_none(), "counted {st:?} in {took:?}");
         assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
