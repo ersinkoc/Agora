@@ -249,7 +249,9 @@ checkpoint and retention decision.
     [the round's record](../reviews/2026-12-09-evidence-audit-typing-grants.md), t-4597; macOS confinement, one finding the profile
     cannot close (a confined agent reads other processes' environment: T29's line, ADR-0162 Accepted, option (b)):
     [the round's record](../reviews/2026-12-09-evidence-audit-macos-confinement.md), t-4649; Unix terminal holder link, two
-    fixes for links in private file paths: [the round's record](../reviews/2026-12-09-evidence-audit-holder-link.md), t-4657)
+    fixes for links in private file paths: [the round's record](../reviews/2026-12-09-evidence-audit-holder-link.md), t-4657; the
+    desktop app's own surface on macOS, two fixes (a page's new windows spaced, and the hub page's grant pinned to its own path so a
+    plugin frame is not granted): [the round's record](../reviews/2026-12-09-evidence-audit-desktop-surface.md), t-4696, t-4727)
 
 ## M2. Finish what is half built (all ADRs Accepted)
 
