@@ -169,6 +169,9 @@
   .shell-end[data-open='true'] .shell-end__resize { display: block; }
 }
 .shell-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-4) var(--space-6); }
+/* t-5499: the main area that holds the Board's columns keeps its margin but never scrolls; the title and filter stay, and each lane
+   scrolls its cards (BoardView's `data-board-frame`). Team and Workspaces, and an empty board, scroll as pages. */
+.shell-scroll:has(> [data-board-frame]) { display: flex; flex-direction: column; overflow: hidden; }
 
 /* Machines: one machine per full-width row; what is open on it wraps under its details on a narrow window. */
 .shell-machines { display: grid; gap: var(--space-3); }

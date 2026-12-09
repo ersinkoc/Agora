@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { COLUMN_PAGE, OWNER_MAX, STATUS_COLUMN, TITLE_MAX, plain, type ColumnId } from './boardColumns';
@@ -53,10 +53,28 @@ function OwnerActions({ task, projectId, onNavigate }: { task: BoardTaskModel; p
 // that a holder's name ("claude-code · sky", with its avatar and state mark) is cut, and two holders read "claude · …" alike
 // (e2e-board-fit check 3). Four lanes: two by two from 28rem, all four from 54rem; three: side by side from 41rem.
 const COLUMN_STEPS: Record<number, string> = {
-  0: '@min-[34rem]:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]',
   3: '@min-[41rem]:grid-cols-3',
   4: '@min-[28rem]:grid-cols-2 @min-[54rem]:grid-cols-4',
 };
+// t-5499: below its first step a board's columns would stack, each as tall as its cards, and the page would scroll; there they are tabs,
+// one whole column at a time, as on a phone. The steps are COLUMN_STEPS' first, in rem of the board's own width.
+const TAB_BELOW_REM: Record<number, number> = { 3: 41, 4: 28 };
+
+// The board's own width in rem, once laid out (undefined before, and where nothing lays out).
+function useWidthRem(): [number | undefined, (el: HTMLDivElement | null) => void] {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  const [rem, setRem] = useState<number>();
+  useEffect(() => {
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const root = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const measure = (width: number) => setRem(width > 0 ? width / root : undefined);
+    const watch = new ResizeObserver(entries => { for (const entry of entries) measure(entry.contentRect.width); });
+    watch.observe(el);
+    measure(el.getBoundingClientRect().width);
+    return () => watch.disconnect();
+  }, [el]);
+  return [rem, useCallback((next: HTMLDivElement | null) => setEl(next), [])];
+}
 
 function MachineDot({ id, colours }: { id: string; colours: ReadonlyMap<string, MachineColour> }) {
   return <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: machineColourVar(colours.get(id) ?? defaultMachineColour(id)) }} />;
@@ -222,7 +240,7 @@ function LaneHead({ lane, id, colours }: { lane: Lane; id: string; colours: Read
   const name = lane.by === 'column' ? t(`board-col-${lane.column}`)
     : lane.by === 'machine' ? lane.machine.name || t('board-lane-no-machine') : lane.agent || t('board-lane-nobody');
   return (
-    <h3 id={id} className={`m-0 flex items-center gap-2 border-b border-line px-1 pb-2 text-strong font-semibold normal-case tracking-normal text-ink kit-tone-${look.tone}`}>
+    <h3 id={id} className={`m-0 flex flex-none items-center gap-2 border-b border-line px-1 pb-2 text-strong font-semibold normal-case tracking-normal text-ink kit-tone-${look.tone}`}>
       <span aria-hidden className="kit-chip size-6!"><Icon name={look.icon} className="size-3.5" /></span>
       {lane.by === 'machine' && lane.machine.id && <MachineDot id={lane.machine.id} colours={colours} />}
       <span className="min-w-0 flex-1 truncate" dir="auto" title={visible(name)}>{visible(name)}</span><Tag>{lane.total}</Tag>
@@ -361,6 +379,8 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
   const [laneTab, setLaneTab] = useState<string>();
   const narrow = useSyncExternalStore(subscribeNarrow, isNarrow, () => false);
   const root = useRef<HTMLDivElement>(null);
+  const [widthRem, measured] = useWidthRem();
+  const frame = useCallback((el: HTMLDivElement | null) => { root.current = el; measured(el); }, [measured]);
   const headingPrefix = useId();
   const editing = useContext(BoardEditContext);
   const api = board.writer ? undefined : editing;
@@ -428,25 +448,31 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
   </div>;
   const matching = lanes.reduce((n, l) => n + l.total, 0);
   const columns = activeQuery.group === 'column' ? lanes.length : 0;
-  const tabLane = narrow && columns > 1 ? lanes.find(lane => lane.id === laneTab) ?? lanes.find(lane => lane.total > 0) ?? lanes[0] : undefined;
+  const tabbed = columns > 1 && (narrow || (widthRem !== undefined && widthRem < (TAB_BELOW_REM[columns] ?? 0)));
+  const tabLane = tabbed ? lanes.find(lane => lane.id === laneTab) ?? lanes.find(lane => lane.total > 0) ?? lanes[0] : undefined;
   const tabId = (lane: Lane) => `${headingPrefix}-tab-${lane.id}`;
   const panelId = `${headingPrefix}-panel`;
   return (
-    <div ref={root} tabIndex={-1} className="@container flex min-h-0 flex-1 flex-col">
+    <div ref={frame} tabIndex={-1} className="@container flex min-h-0 flex-1 flex-col" data-board-frame="">
       <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} side={!!shared} />
       {tabLane && matching > 0 && <LaneTabs lanes={lanes} chosen={tabLane.id} idOf={tabId} panel={panelId} onChoose={setLaneTab} />}
       {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
         <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')}
           action={<Button onClick={() => changeQuery(unfiltered(activeQuery))}>{t('board-filter-clear')}</Button>} />
-      </div> : <div data-board-lanes="" className={`grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-auto bg-surface-0 p-3 ${COLUMN_STEPS[columns] ?? COLUMN_STEPS[0]}`}>
+      </div> : <div data-board-lanes="" className={columns > 0
+        // t-5499: the lanes fill the board and never scroll it; each lane's cards scroll by themselves. Columns sit side by side (or two by
+        // two), as tall as the board; agents' or machines' lanes are a row that scrolls sideways when they do not fit.
+        ? `grid min-h-0 flex-1 auto-rows-[minmax(0,1fr)] grid-cols-1 gap-3 overflow-hidden bg-surface-0 p-3 ${tabLane ? '' : COLUMN_STEPS[columns] ?? ''}`
+        : 'flex min-h-0 flex-1 gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain bg-surface-0 p-3'}>
         {(tabLane ? [tabLane] : lanes).map((lane, i) => {
           const headId = `${headingPrefix}-${i}`;
           return (
             <section key={lane.id} aria-labelledby={tabLane ? tabId(lane) : headId} role={tabLane ? 'tabpanel' : undefined} id={tabLane ? panelId : undefined}
               data-column={lane.by === 'column' ? lane.column : undefined}
               data-lane={lane.by === 'agent' ? lane.agent || '-' : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
-              className="grid min-w-0 content-start gap-2 rounded-m border border-line p-2">
+              className={`flex min-h-0 min-w-0 flex-col gap-2 rounded-m border border-line p-2 ${columns > 0 ? '' : 'flex-[1_0_16rem]'}`}>
               {!tabLane && <LaneHead lane={lane} id={headId} colours={colours} />}
+              <div data-lane-scroll="" className="-mx-1 grid min-h-0 flex-1 content-start gap-2 overflow-y-auto overscroll-y-contain px-1 py-0.5 [scrollbar-width:thin]">
               {lane.total === 0 && lane.by === 'column' ? <p className="m-0 rounded-s border border-dashed border-line px-3 py-4 text-center text-caption text-muted">{t(`board-col-${lane.column}-empty`)}</p> : <ul className="m-0 grid list-none gap-2 p-0">
                 {lane.cards.map((task) => <Card key={task.id} task={task} projectId={board.projectId} writer={board.writer?.id} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
                   stale={taskIsStale(task, now)}
@@ -460,6 +486,7 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
               {lane.total > lane.cards.length && <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm" onClick={() => setShown({ ...shown, [lane.id]: (shown[lane.id] ?? COLUMN_PAGE) + COLUMN_PAGE })}>
                 {t('board-show-more', { count: lane.cards.length, total: lane.total })}
               </button>}
+              </div>
             </section>
           );
         })}

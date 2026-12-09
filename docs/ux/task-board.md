@@ -4,11 +4,14 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
 
 - The web board opens from a project card. Backlog, Doing, Review when available, and Done each have an icon, a task count and an
   empty state. The columns follow the board's own width, not the window's (t-4304), and a column is at least about 200 px wide (t-4499):
-  all four side by side from 54rem (864 px) of board, two by two from 28rem, one under the other below that; three columns (no Review)
-  side by side from 41rem. So a holder chip names its agent whole: at 1440 px beside the sidebar, and at 1280 px or less without it,
+  all four side by side from 54rem (864 px) of board, two by two from 28rem; three columns (no Review) side by side from 41rem. Below
+  that the columns are tabs with their counts, one whole column at a time, as on a phone (t-5499): at 1024 px with both sidebars open the
+  board is about 38rem. So a holder chip names its agent whole: at 1440 px beside the sidebar, and at 1280 px or less without it,
   the Board is two by two (`scripts/e2e-board-fit.mjs` measures it from 1000 to 1920 px, with the sidebar open and closed; its check 3
   fails on any holder name that is cut). Where the chips row is narrower than 16rem, the holder's state is its mark, its word in
-  the tooltip, instead of the pill (t-4477). A column shows up to 200 cards at a time with **Show more** below. Each card shows its whole plain-text title, cut
+  the tooltip, instead of the pill (t-4477). The Board never scrolls as a page (t-5499): its title, filter and column heads stay, and each column scrolls its own cards
+  (lanes by agent or machine are one row as tall as the board, which scrolls sideways when they do not fit). A column shows 50 cards at a
+  time with **Show more** at the end of its scroll, which adds 50 (`scripts/e2e-board-scroll.mjs` measures it at 1440, 1024 and a phone). Each card shows its whole plain-text title, cut
   at 120 characters (t-4357), and gives the full title on hover. Select a card to outline it. With the title focused, Enter or Space moves focus into the card's
   available actions.
 - A board with no tasks says so ("No tasks yet") and how a task gets onto it (t-5393). A machine's own board (the project is on that

@@ -8,7 +8,7 @@ export const COLUMN_ORDER: readonly ColumnId[] = ['backlog', 'doing', 'done'];
 export const STATUS_COLUMN: Record<BoardTaskModel['status'], ColumnId> = { open: 'backlog', claimed: 'doing', review: 'review', done: 'done' };
 
 // A spammed board must not freeze the window: a column draws this many cards, more on request.
-export const COLUMN_PAGE = 200;
+export const COLUMN_PAGE = 50; // t-5499: a lane pages its cards 50 at a time (Show more), inside its own scroll
 export const TITLE_MAX = 120; // task text is untrusted; a card shows a short cut of it
 export const OWNER_MAX = 48;
 

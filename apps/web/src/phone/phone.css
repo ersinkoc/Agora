@@ -96,7 +96,10 @@ body {
    an agent's own screen has them, and they took a third of every row on a touch screen. Board is a project's tasks with its pick. */
 .phone-agents { display: flex; flex-direction: column; min-height: 0; padding: var(--space-2) var(--space-2) var(--space-3); }
 .phone-agents [data-agent-actions], .phone-agents [data-group-actions] { display: none; }
-.phone-board { display: grid; gap: var(--space-2); padding: var(--space-3); }
+.phone-board { display: flex; flex: 1; flex-direction: column; gap: var(--space-2); min-height: 0; overflow: hidden; padding: var(--space-3); }
+/* t-5499: the phone's Board fills the screen between its bars: the picker, filter and column tabs stay, the chosen column scrolls. */
+.phone-board > * { flex: none; }
+.phone-board > [data-board-frame] { flex: 1; }
 .phone-board__pick select { width: 100%; }
 .phone-preview { display: flex; flex: 1; min-height: 0; }
 /* The 3D Office fills the screen under its title bar; it lays itself out as in a narrow pane (stage over its list). */

@@ -8,6 +8,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The Office's Campus › Needs you row "1 in the sidebar" reads oddly** (t-5495/t-5498 polish, agent-204, 2026-12-09). Where the
+  side panel already lists the requests, the row could name the agent (or say who waits) instead of a count pointing elsewhere.
 - **A held ConPTY program sometimes outlasts its Interrupt on Windows** (t-5326 gate, white/agent-85, 2026-12-09; flake).
   `conpty::held_tests::each_signal_ends_the_program_and_none_reaches_an_ended_one` failed once on WHITE in a full `agora-platform`
   run ("Interrupt did not end it", conpty.rs:2352; 191 passed, 1 failed), then passed 5 of 5 alone and 192 of 192 in a full rerun.
@@ -417,6 +419,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   A merge rule (the union of members at a version past both, refused on two leaders) was not taken: the maintainer chose to keep
   refusing (option (a), 2026-12-06). The owner clears that machine's roles (a joined team with no members joins such a board as no team), lets the board
   join, and sets them again on the shared board.
+- **The window's shell clips about 1,400 px more than it shows at 1440 px** (t-5499, 2026-12-09). On the Board at 1440 × 900 with the right
+  sidebar open, `div.shell` (overflow hidden) holds content 1368–1472 px taller than its box; nothing scrolls and nothing on screen is cut
+  in the shots, so the part is out of view. Not seen at 1024 (the sidebar folded). Find which part it is (`scripts/e2e-board-scroll.mjs`
+  logs it as "clipped (no scroll)") and whether it should be there at all.
 - **WebKit's first frame is black for under 100 ms** (UI round 9, "not counted", 2026-12-09). In both themes, headless WebKit paints its
   first load frame black before the theme's surface; Chromium paints the surface at once. Likely a headless artefact. Look once in the
   desktop app (WKWebView, WebKitGTK); if it is real, give `apps/web/index.html` a `color-scheme` meta and an inline background per
