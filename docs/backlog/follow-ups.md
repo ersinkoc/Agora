@@ -542,6 +542,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `agora-platform`'s `linux::program_replaced_tests::a_running_copy_is_replaced_once_a_new_file_is_renamed_over_its_path` failed
+  once with ETXTBSY ("Text file busy") at the spawn of its copied `/bin/sh` (`linux.rs`, the `.spawn().unwrap()`). It happened in a
+  whole `cargo test -p agora-platform` run on blackview (agent-205, 2026-12-09, t-5136's Linux gate on its step 1 tree, where this
+  test is the same as on main; 203 passed / 1 failed). The test passed alone 3 times out of 3 and the whole lib passed 3 times out
+  of 3 after it. Suspected cause: another test's fork ran
+  while `std::fs::copy` still held the copy open for writing, so that test's child kept a write descriptor to it when the copy was
+  executed. Unproven. A fix needs a proof that sets up that order, for example a fork held open across the copy. One shape would be
+  to retry the spawn on ETXTBSY for a short time.
 - **Docker visual's `pack-{export,import,keys}-desktop-{dark,light}` are not byte-stable, but never fail** (blackview, agent-205,
   2026-12-08, t-4543, on 7bf84fc75 with current baselines). In three back-to-back `--update` runs, these six shots differed byte
   for byte between runs, and the other 20 never did. Each pair differed by 3–31 pixels, max channel Δ 1–4, and pixelmatch at the
