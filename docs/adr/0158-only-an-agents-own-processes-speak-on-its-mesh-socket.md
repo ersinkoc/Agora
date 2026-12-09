@@ -113,7 +113,9 @@ as any agent of the same user.
   was left. wstack's own per-project helpers (`wstack __wstack_daemon kanban|sage|mailbox`) outlive it by design: they leave the
   group themselves (each leads its own process group, their parent becomes launchd), are shared by later wstack runs in the project,
   start the same way from a plain `wstack` run without Agora, and hold nothing of Agora's (no mesh socket, no node pipe: their
-  standard streams are `/dev/null`). antigravity-acp is not measured: `agy acp`
+  standard streams are `/dev/null`). Under confinement (`sandbox = worktree`) such a helper keeps the profile it was started under:
+  `sandbox_check` answers sandboxed for the bridge, `wstack` and its kanban helper, which leads its own process group (the profile
+  survives `setsid`). antigravity-acp is not measured: `agy acp`
   answers `session/new` with "Authentication required" without a login, and no machine has a test sign-in. Until it is measured
   (a follow-up), a refusal would stop its bridge if agy started its MCP server outside its own tree; the ACP client-provided servers
   are spawned by the agent, so none is expected (agent-191 decided to ship with this one open risk).
