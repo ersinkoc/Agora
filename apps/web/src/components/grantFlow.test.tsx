@@ -246,7 +246,7 @@ describe('typing into an agent whose machine asks first (t-3728)', () => {
     await act(async () => { button('Allow')!.click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
     await flush();
     expect(bar()?.querySelector('[role="alert"]')?.textContent).toBe(
-      'This device is not trusted by that machine yet. Open "This device" and run the command it shows on the machine.');
+      'This device is not trusted by that machine yet. Open Settings > Devices and trust and run the command it shows on the machine.');
     expect(o.hub().typed.join('')).toBe('');
     o.hub().refuse = undefined; // the machine now trusts this device
     await act(async () => { button('Allow')!.click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });

@@ -60,7 +60,7 @@ approval-ask-fetch = { $name } bir web adresini açmak istiyor
 approval-ask-delete = { $name } bir şeyi silmek istiyor
 approval-ask-start = { $name } başka bir ajan başlatmak istiyor
 approval-open-agent = { $name } ajanını aç
-approval-not-trusted = Bu cihaza o makine henüz güvenmiyor. "Bu cihaz" sayfasını açın ve gösterdiği komutu makinede çalıştırın.
+approval-not-trusted = Bu cihaza o makine henüz güvenmiyor. Ayarlar > Cihazlar ve güven bölümünü açın ve gösterdiği komutu makinede çalıştırın.
 approval-clock-off = O makine isteğin süresinin dolduğunu söyledi: bu cihazın ya da o makinenin saati yanlış. İkisinin de saatini düzeltip yeniden deneyin.
 approval-failed = Yanıt iletilemedi. Yeniden deneyin.
 approval-no-answer = Ajan yanıtınızı zamanında almadı. İstek hâlâ açık: biraz bekleyip yeniden yanıtlayın.
@@ -171,7 +171,7 @@ device-last-used = son kullanım { $when }
 device-remove = Kaldır
 device-remove-failed = Kaldırılamadı.
 device-request-title = { $name } güvenilir olmak istiyor
-device-request-compare = O cihazın "Bu cihaz" altında gösterdiği parmak iziyle karşılaştırın. Yalnızca aynıysa onaylayın.
+device-request-compare = O cihazın Ayarlar > Cihazlar ve güven altında gösterdiği parmak iziyle karşılaştırın. Yalnızca aynıysa onaylayın.
 device-request-machines = Şu makinelerde
 device-request-all = Hepsinde ve bu cihaza sonradan güvenecek her makinede.
 device-request-some = Yalnızca işaretlilerde.
@@ -1301,11 +1301,11 @@ closed-reason-gone = Agora'nız artık bunu tanımıyor
 closed-reason-other = Agora'nıza ulaşılamadı ya da reddetti
 
 # t-935: changed with the English text; needs a native read.
-trust-hint = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız program başlatabilir. { $machine } üzerinde bir terminalde bu komutu çalıştırın, gösterdiği parmak izinin "Bu cihaz" ile aynı olduğunu kontrol edin ve y yazın. Sonra yeniden Başlat'a basın:
+trust-hint = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız program başlatabilir. { $machine } üzerinde bir terminalde bu komutu çalıştırın, gösterdiği parmak izinin Ayarlar > Cihazlar ve güven altındakiyle aynı olduğunu kontrol edin ve y yazın. Sonra klasörü yeniden seçin:
 # t-935: changed with the English text; needs a native read.
-trust-hint-binary = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız program başlatabilir. Agora orada PATH üzerinde olmayan { $where } konumundan çalışıyor: o klasörde bir terminalde (Windows'ta PowerShell) bu komutu çalıştırın, parmak izinin "Bu cihaz" ile aynı olduğunu kontrol edin ve y yazın. Sonra yeniden Başlat'a basın:
+trust-hint-binary = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız program başlatabilir. Agora orada PATH üzerinde olmayan { $where } konumundan çalışıyor: o klasörde bir terminalde (Windows'ta PowerShell) bu komutu çalıştırın, parmak izinin Ayarlar > Cihazlar ve güven altındakiyle aynı olduğunu kontrol edin ve y yazın. Sonra klasörü yeniden seçin:
 # t-935: changed with the English text; needs a native read.
-trust-hint-file = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız program başlatabilir. Oradaki Agora programı ({ $file }) PATH üzerinde değil: o dosyanın bulunduğu klasörde bir terminalde (Windows'ta PowerShell) bu komutu çalıştırın, parmak izinin "Bu cihaz" ile aynı olduğunu kontrol edin ve y yazın. Sonra yeniden Başlat'a basın:
+trust-hint-file = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız program başlatabilir. Oradaki Agora programı ({ $file }) PATH üzerinde değil: o dosyanın bulunduğu klasörde bir terminalde (Windows'ta PowerShell) bu komutu çalıştırın, parmak izinin Ayarlar > Cihazlar ve güven altındakiyle aynı olduğunu kontrol edin ve y yazın. Sonra klasörü yeniden seçin:
 trust-show-path = Yolun tamamını göster
 trust-copy = Kopyala
 trust-copied = Kopyalandı
