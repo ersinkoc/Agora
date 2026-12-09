@@ -308,7 +308,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   "click elsewhere" check, not seen again; `docs/ux/plugins.md`. That check then clicked through a locator, whose checks run script
   in the page first and gave Chrome's window activation before the click; since 2026-12-04 it clicks with the mouse only, which may
   have been the cause there too), and in WebKitGTK (2026-12-01, under the hub's frame policy once it
-  named the page's own origin). Left: the actions script in all three, and a WebView2 run with the operating system's own input.
+  named the page's own origin); the actions script in WebKitGTK (2026-12-09, t-5274, `docs/ux/plugins.md`). Left: the actions script
+  in WKWebView and WebView2, and a WebView2 run with the operating system's own input.
 - **Plugin notices in the foreground macOS desktop window** (t-2322, 2026-12-05). Chromium confirmed that the notice appears without
   taking focus. The native WKWebView fixture drew three of four status segments and hid notices while the window reported itself
   hidden and unfocused. The foreground fixture timed out before it could verify the notice. Repeat the check in an active macOS

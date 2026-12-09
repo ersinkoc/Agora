@@ -7,6 +7,7 @@
 //     pane itself (not inside it), and the frame is inert again; a second `open` sent in the same click handler answers `no-gesture`;
 //   - an action not allowed answers `not-granted`, and an id over its bound is refused by the loader with `too-long`, without the window
 //     stopping the frame;
+//   - with the frame still in use and focused, an action after the click's activation ran out (no input for 7 s) answers `no-gesture`;
 //   - with a dialog of the window open, an action answers `busy` and nothing moves;
 //   - `open` of a panel already shown brings that pane to the front and adds none;
 //   - `prepare` of a slash command answers `bad-text`, and a window that cannot type to an agent (the demo, as a viewer's) prepares nothing;
@@ -67,7 +68,11 @@ addEventListener('click', function () {
   if (agora.panel !== 'main') return;
   console.log('agora-e2e-click ' + clicks);
   if (clicks === 1) { run('click-open', agora.open('side')); run('click-again', agora.open('side')); }
-  if (clicks === 2) { run('not-granted', agora.focus('someone')); run('too-long', agora.open('x'.repeat(41))); }
+  if (clicks === 2) {
+    run('not-granted', agora.focus('someone')); run('too-long', agora.open('x'.repeat(41)));
+    // Still in use and focused (nothing was taken), but with no input for longer than the click's activation lasts.
+    setTimeout(function () { run('expired', agora.open('side')); }, 7000);
+  }
   if (clicks === 3) run('busy', agora.open('side'));
   if (clicks === 4) run('front', agora.open('side'));
   if (clicks === 5) agora.read('agents.read').then(function (r) {
@@ -153,6 +158,13 @@ try {
   check(await heard('not-granted') === 'not-granted', `an action the person did not allow answers not-granted (${said.get('not-granted')})`);
   check(await heard('too-long') === 'too-long', `an id over its bound is refused by the loader (${said.get('too-long')})`);
   check(await page.locator('[data-plugin-stopped]').count() === 0, 'and the frame was not stopped');
+  // The frame is still in use and has the keyboard (a refused action does not end the turn), but the click's activation has run out
+  // (about five seconds in every engine) and no input came since: refused. Nothing runs script in the page before it answers, since
+  // Playwright's evaluate is a user gesture in Chromium.
+  check(await heard('expired', 10000) === 'no-gesture', `in use and focused, an action after the click's activation ran out answers no-gesture (${said.get('expired')})`);
+  const still = await page.evaluate(() => ({ tag: document.activeElement?.tagName, inert: document.querySelector('iframe[data-plugin-frame="acts"]')?.inert }));
+  check(still.tag === 'IFRAME' && still.inert === false, `and the frame was still in use with the keyboard (${still.tag}, inert ${still.inert})`);
+  check((await panes()).length === 2, 'and nothing moved');
 
   // A dialog of the window is open (as a Review, a confirmation or the attention dialog would be): nothing moves.
   await page.waitForTimeout(1200);

@@ -622,7 +622,9 @@ runs.
   `busy`); real browser (`scripts/e2e-plugin-gesture.mjs` for the engine facts, and `scripts/e2e-plugin-actions.mjs` in the real window,
   both under Chromium and WebKit in CI): a timer's action is `no-gesture` and moves nothing, a click's is taken and puts a new pane beside
   with the keyboard on that pane itself and the frame inert, a second action of the same click is `no-gesture`, `not-granted` and
-  `too-long` stop nothing, an open dialog makes it `busy`, and a panel already shown is brought to the front. A prepared prompt
+  `too-long` stop nothing, an action of a frame still in use and focused after the click's activation ran out (7 s, no input) is
+  `no-gesture` (t-5274: without that case the script stayed green with the window's activation check removed), an open dialog makes it
+  `busy`, and a panel already shown is brought to the front. A prepared prompt
   (B5) against a hub and structured agents (`scripts/e2e-plugin-prepare.mjs`, Chromium and WebKit in CI, t-5268): the text lands
   marked in the agent's box with the keyboard left where it was; a scripted click on Send and Enter deliver nothing, also after the
   dwell, until the person comes to the box; a text longer than the box goes only once scrolled to its end; to an agent that acts
@@ -659,8 +661,32 @@ runs.
   to the page's address and passed either way. The driver was local and not committed, as on the Mac: a build of the app that opens the
   test page first (`AGORA_GESTURE_URL`), run on a display of its own (Xvfb, 1400x1000, no window manager), with clicks and keys given
   through XTest (`xdotool` without `--window`), the path the X server delivers real input on, so WebKitGTK took them as the person's; the
-  page posted what it observed to the test's server; the webview starts 27 pixels below the window's top (the app's menu bar). Not run
-  yet: `scripts/e2e-plugin-actions.mjs` in this webview.
+  page posted what it observed to the test's server; the webview starts 27 pixels below the window's top (the app's menu bar).
+- The actions script in the desktop app's own webview, Linux (2026-12-09, t-5274): every check of `scripts/e2e-plugin-actions.mjs` (its
+  plugin, grants and layout, read from the script itself) inside `apps/desktop` (Tauri 2, the system WebKitGTK 2.52.6 on Ubuntu 26.04)
+  passed in four runs out of four, on main c2cf5efc2's window under the hub's page policies. The driver was local and not committed: a
+  build of the app that opens the test page (`AGORA_E2E_URL`) with the window's navigation gate lifted for it, so the shipped gate
+  (the hub's page through the tunnel) was not exercised; WebKitGTK's setting that writes the page's console (its frames' too) to
+  stdout, where the plugin's lines were read; a display of its own (Xvfb, 1400x1000, no window manager) with clicks and keys through
+  XTest (`xdotool` without `--window`). A same-origin script the test server added to the window's page seeded storage as the
+  script's init script does, reported the window's state (panes, focus, inert, where the frame and the palette row are) and added the
+  script's stand-in dialog (a bare `role="dialog"`, not one of the window's own dialogs); it ran nothing as a gesture. One change from
+  the Playwright run: the palette's row was brought into view by typing its words, where Playwright's click scrolls to it. Red: with
+  the window's activation check removed (`windowActivated()` out of `inTurn`), the new expired-activation case failed in this webview
+  and in Playwright's Chromium and WebKit (the action was taken), while the script without that case passed in both of Playwright's
+  engines; with the whole turn check removed, the timer's action, the same click's second action and the expired case failed.
+
+  | Case | Expected | WebKitGTK (app) | Chromium, WebKit (Playwright) |
+  |---|---|---|---|
+  | An action from a timer, no input | `no-gesture`, nothing moves | as expected, 4/4 | as expected |
+  | A click in the frame | taken: a pane beside, keyboard on it, frame inert | as expected | as expected |
+  | A second action in the same click | `no-gesture` | as expected | as expected |
+  | Not allowed; an id over its bound | `not-granted`; `too-long`, frame not stopped | as expected | as expected |
+  | In use and focused, activation run out (7 s, no input) | `no-gesture`, nothing moves | as expected | as expected |
+  | A dialog of the window open | `busy`, nothing moves | as expected | as expected |
+  | Open of a panel already shown | taken, brought to the front, none added | as expected | as expected |
+  | A prepared slash command; a window that cannot type | `bad-text`; `unavailable` | as expected | as expected |
+  | The plugin's command from the palette | one action, frame not put in use | as expected | as expected |
 - Reload on save in a real browser (`scripts/screenshots-plugin-reload.mjs`, headless Chromium under the hub's headers per path, the
   file picker stood in for): a plugin loaded through the picker is listed as watched, a changed package that passes starts a new frame
   that draws the new version and is inert, and one that fails keeps the running frame with the reason above it; screenshots
