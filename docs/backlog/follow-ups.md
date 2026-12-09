@@ -262,8 +262,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   folders on Windows), a Claude Code agent on a machine without Git Bash (a `"shell": "powershell"` form is possible, gated on a checked
   minimum version, since an older one would run it in bash), and every other kind until a check of how its tool runs a hook command.
   For Codex, all six names in `codex.toml`, `PostToolUse` included, ran on 0.174.0 on macOS against a fake model endpoint with no login
-  ([the note](../reviews/2026-12-06-codex-hooks-macos.md)); not checked: a login run on macOS or Windows, and a confined agent's hooks.
-  Codex ignores an unknown hook event name without an error, so recheck the six names when Codex changes its hooks.
+  ([the note](../reviews/2026-12-06-codex-hooks-macos.md)). Both kinds' shipped hooks reached the node under macOS worktree
+  confinement, with Claude Code 2.1.337 and Codex 0.175.0 ([the confined run](../reviews/2026-12-09-confined-hooks-macos.md), t-5231).
+  A Codex login run on macOS or Windows remains unchecked. Codex ignores an unknown hook event name without an error, so recheck
+  the six names when Codex changes its hooks.
 - **Agent names beyond the person's windows** (kept per person by K21, 2026-12-03). ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.
