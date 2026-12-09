@@ -19,6 +19,7 @@ import { AgentNumber } from './AgentNumber';
 import type { AgentNumberLabel } from '../net/agentNumber';
 import { visible } from '../net/hidden';
 import { useAgentMenu } from './agentMenu';
+import { activityText } from '../net/activityText';
 
 // What the fleet console adds to a tile: where it is drawn (the group already names the machine or the project, so the tile names the
 // other one), what the agent asks for, and the time. Without it the tile is the plain one of the gallery.
@@ -33,11 +34,13 @@ export interface TileContext {
   short?: boolean;
 }
 
-// The one line that says what the agent is doing, from what the window has: the last line of its terminal when it has a preview,
-// else what it asks for, else why it stopped. Nothing is made up: with none of these the tile has no line.
+// The one line that says what the agent is doing, from what the window has: what it asks for; else what a working agent reports it is
+// doing (ADR-0161, t-4699: "Editing src/auth.rs"; a live window's preview is always empty, net/view.ts); else the last line of its
+// terminal when it has a preview; else why it stopped. Nothing is made up: with none of these the tile has no line.
 function activity(a: AgentTileModel, ctx: TileContext): string {
   const line = lastLine(a.preview);
   if (ctx.ask && a.state === 'needs-you' && !a.closed) return t('fleet-tile-asks', { what: ctx.ask });
+  if (a.activity && a.state === 'working' && !a.closed) return activityText(a.activity);
   if (line && !a.closed) return line;
   if (a.interrupted) return t('fleet-tile-stopped');
   // The badge already says it ended with an error; the line adds what the badge does not: the exit code.

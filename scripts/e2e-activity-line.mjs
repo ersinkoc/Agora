@@ -1,7 +1,8 @@
 // ADR-0161 in a real browser: a chat agent's one-line activity goes from the fake ACP agent (agora-fake-agent --acp) through the
 // bridge, the node and the hub to the window. While its `slow` turn runs a command (a tool call in progress, no path), the agent's card
 // in the Agents list says "Running a command" on its second line; once the turn ends the line is gone. A window opened while the call
-// runs gets the line from its snapshot. Screenshots of the list in both themes go to E2E_SHOTS (when set).
+// runs gets the line from its snapshot. Home's card for the agent says it too (t-4699), the frame's short card or the old frame's tile.
+// Screenshots of the list in both themes go to E2E_SHOTS (when set).
 // Only agora-fake-agent is used. See browser-harness.mjs for prerequisites.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,6 +32,23 @@ try {
   await watch.goto(`${origin}/#/`);
   await watch.locator(sel).first().waitFor({ timeout: 30000 });
   check(!(await watch.locator(sel).first().textContent()).includes(WORDS), 'an idle agent says no activity');
+  // Home's card for the agent (the only agent of this stack): its one line, `tile__line` (the frame) or `tile__activity` (the old frame).
+  // The frame opens the place it was last on (here Agents), so a Home window opens on Home and then puts that choice back for the others.
+  const onCard = (p, want, ms = 15000) => p.waitForFunction(([words, w]) => [...document.querySelectorAll('.tile .tile__line, .tile .tile__activity')]
+    .some((e) => (e.textContent ?? '').includes(words)) === w, [WORDS, want], { timeout: ms }).then(() => true, () => false);
+  const homeWindow = async (scheme) => {
+    const p = await page.context().newPage();
+    await p.addInitScript((s) => {
+      if (s) localStorage.setItem('agora.theme', s);
+      if (sessionStorage.getItem('e2e.home') === null) { sessionStorage.setItem('e2e.home', localStorage.getItem('agora.shell.place') ?? ''); localStorage.setItem('agora.shell.place', 'home'); }
+    }, scheme);
+    await p.goto(`${origin}/#/`);
+    await p.locator('.tile').first().waitFor({ timeout: 30000 });
+    await p.evaluate(() => { const was = sessionStorage.getItem('e2e.home'); if (was) localStorage.setItem('agora.shell.place', was); else localStorage.removeItem('agora.shell.place'); });
+    return p;
+  };
+  const homeWin = await homeWindow();
+  check(await onCard(homeWin, false, 2000), 'an idle agent\'s Home card says no activity');
 
   const say = async text => {
     for (let i = 0; i < 5; i++) {
@@ -44,6 +62,7 @@ try {
   const said = (p, want, ms = 15000) => p.waitForFunction(([s, words, w]) => (document.querySelector(s)?.textContent ?? '').includes(words) === w,
     [sel, WORDS, want], { timeout: ms }).then(() => true, () => false);
   check(await said(watch, true), `while the command runs, the card says "${WORDS}" (a frame)`);
+  check(await onCard(homeWin, true), `while the command runs, its Home card says "${WORDS}" too (t-4699)`);
 
   // A window that opens while the call runs: the line comes with the snapshot.
   for (const scheme of ['dark', 'light']) {
@@ -53,10 +72,15 @@ try {
     check(await said(other, true), `a window opened meanwhile (${scheme}) says it from its snapshot`);
     if (process.env.E2E_SHOTS) await other.screenshot({ path: join(process.env.E2E_SHOTS, `activity-${scheme}.png`) });
     await other.close();
+    const card = await homeWindow(scheme);
+    check(await onCard(card, true), `a Home window opened meanwhile (${scheme}) says it on the agent's card`);
+    if (process.env.E2E_SHOTS) await card.screenshot({ path: join(process.env.E2E_SHOTS, `activity-home-${scheme}.png`) });
+    await card.close();
   }
 
   await page.click('button[title^="Ends this turn"]');
   check(await said(watch, false), 'once the turn ends, the line is gone');
+  check(await onCard(homeWin, false), 'and gone from its Home card');
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
 } catch (e) {
   console.log('FAIL', e.stack ?? e.message);

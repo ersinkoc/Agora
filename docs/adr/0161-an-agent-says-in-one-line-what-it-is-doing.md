@@ -21,6 +21,8 @@ are made plain first.
 Phone step (agent-188, 2026-12-07, t-3874): the web window's phone layout says it the same way, only for a working agent without a
 claimed task: first on its row's second line (the facts after it are cut first, so the row keeps its size) and in its own page's top
 bar. With it every client says the line.
+Home step (agent-197, 2026-12-09, t-4699): Home's agent card says it too, after a request it waits on and ahead of its terminal's last
+line (`components/AgentTile.tsx` `activity`); before it a live window's Home showed no line for a working agent.
 
 Builds on ADR-0090 (rich chat entries: tool calls with a kind, paths and status; plans with steps), ADR-0022 (performance budgets),
 ADR-0024 (simplicity), the secret cut every chat entry gets on the node (`ChatBoard::redact_text`, #1147), and the Office audit

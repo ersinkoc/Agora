@@ -29,9 +29,10 @@ rendered page for it.
     Review opens the agent, or Needs you when the window does not list it, where the request is read whole and Allow is. Deny needs
     no reading, and keeps the card's dwell and guards.
 - **Agents:** one grid of short cards, most urgent first (t-4358). Each card has the agent, its state, one line of what it does, and
-  its machine and project as two tags; only the warning signs (acting without asking, a plan near its limit) join them. The cards are
-  at least 16rem wide so a name and its state stay whole: three a row at 1440 px with the right sidebar folded, two beside it open
-  and at 1280 px.
+  its machine and project as two tags; only the warning signs (acting without asking, a plan near its limit) join them. The line is
+  what it asks for; else, for a working agent, what it reports it is doing (ADR-0161, "Editing src/auth.rs", t-4699); else its
+  terminal's last line; else why it stopped. The cards are at least 16rem wide so a name and its state stay whole: three a row at
+  1440 px with the right sidebar folded, two beside it open and at 1280 px.
 - **No stat tiles:** the status bar and the request card already say those counts.
 - **No Group by control:** it is the Agents list's own, and Home always groups by project, which reads best.
 - **No error line and no model select** over the grid (t-4419): a failed agent's card already says Failed, and the Agents list has the
