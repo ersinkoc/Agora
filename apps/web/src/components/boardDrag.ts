@@ -1,0 +1,136 @@
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { pastThreshold, movesPanes } from '../layout/paneDrag';
+import type { BoardCard } from './boardChores';
+import type { ColumnId } from './boardColumns';
+import type { BoardMove } from './boardMoves';
+
+const TAB_HOVER_MS = 600;
+const SCROLL_EDGE = 36;
+const SCROLL_SPEED = 10;
+const INTERACTIVE = 'button, a, input, select, textarea, summary, [contenteditable], [role="button"]';
+
+interface Point { x: number; y: number }
+export interface BoardDrop { column: ColumnId; before?: string; after?: string; tab?: boolean }
+interface DragView { id: string; title: string; at: Point; target?: BoardDrop; allowed?: BoardMove }
+interface DragActions {
+  moveFor: (task: BoardCard, target: BoardDrop) => BoardMove | undefined;
+  useTab: (column: ColumnId) => void;
+  finish: (task: BoardCard, target: BoardDrop, trigger: HTMLElement) => void;
+}
+
+function targetAt(root: HTMLElement, at: Point, dragged: string): BoardDrop | undefined {
+  const where = root.ownerDocument.elementFromPoint(at.x, at.y);
+  if (!where || !root.contains(where)) return undefined;
+  const tab = where.closest<HTMLElement>('[data-lane-tab]');
+  const tabColumn = tab?.dataset.laneTab as ColumnId | undefined;
+  if (tabColumn) return { column: tabColumn, tab: true };
+  const lane = where.closest<HTMLElement>('[data-column]');
+  const column = lane?.dataset.column as ColumnId | undefined;
+  if (!lane || !column) return undefined;
+  if (column !== 'backlog') return { column };
+  const cards = [...lane.querySelectorAll<HTMLElement>('[data-task-id]')].filter(card => card.dataset.taskId !== dragged);
+  const before = cards.find(card => { const bounds = card.getBoundingClientRect(); return at.y < bounds.top + bounds.height / 2; });
+  return before ? { column, before: before.dataset.taskId } : { column, after: cards.at(-1)?.dataset.taskId };
+}
+
+function edgeStep(point: number, start: number, end: number): number {
+  if (point < start || point > end) return 0;
+  if (point - start < SCROLL_EDGE) return -SCROLL_SPEED;
+  return end - point < SCROLL_EDGE ? SCROLL_SPEED : 0;
+}
+
+function scrollAt(root: HTMLElement, at: Point) {
+  const atPoint = root.ownerDocument.elementFromPoint(at.x, at.y);
+  if (!atPoint || !root.contains(atPoint)) return;
+  const lane = atPoint.closest<HTMLElement>('[data-lane-scroll]');
+  if (lane) { const frame = lane.getBoundingClientRect(); lane.scrollTop += edgeStep(at.y, frame.top, frame.bottom); }
+  const row = atPoint.closest<HTMLElement>('[data-board-lanes]');
+  if (row && row.scrollWidth > row.clientWidth) {
+    const frame = row.getBoundingClientRect();
+    row.scrollLeft += edgeStep(at.x, frame.left, frame.right);
+  }
+}
+
+/** Pointer events survive the source column being replaced by a tab. Only a completed drag consumes its click. */
+export function useBoardDrag(root: RefObject<HTMLDivElement | null>, actions: DragActions, scope: string) {
+  const [view, setView] = useState<DragView>();
+  const latest = useRef(actions);
+  latest.current = actions;
+  const stop = useRef<() => void>(undefined);
+  const ignoreClick = useRef(false);
+  useEffect(() => () => stop.current?.(), [scope]);
+
+  function start(event: ReactPointerEvent<HTMLElement>, task: BoardCard, trigger: HTMLElement, title: string) {
+    if (stop.current || event.button !== 0 || !event.isPrimary || !movesPanes(event.pointerType)
+      || !(event.target instanceof Element) || event.target.closest(INTERACTIVE)
+      || !root.current || window.getSelection()?.type === 'Range') return;
+    if (!(['backlog', 'doing', 'done'] as const).some(column => latest.current.moveFor(task, { column }))) return;
+    const board = root.current;
+    const from = { x: event.clientX, y: event.clientY };
+    const pointer = event.pointerId;
+    let at = from;
+    let active = false;
+    let frame = 0;
+    let hovered: ColumnId | undefined;
+    let switchTabAt = 0;
+
+    const cleanup = () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', cancel, true);
+      window.removeEventListener('keydown', key, true);
+      window.removeEventListener('blur', cleanup);
+      stop.current = undefined;
+      if (active) setView(undefined);
+    };
+    const draw = (now: number) => {
+      scrollAt(board, at);
+      const target = targetAt(board, at, task.id);
+      const allowed = target && latest.current.moveFor(task, target);
+      const tab = target?.tab && allowed ? target.column : undefined;
+      if (tab !== hovered) { hovered = tab; switchTabAt = now + TAB_HOVER_MS; }
+      if (tab && now >= switchTabAt) { latest.current.useTab(tab); switchTabAt = Infinity; }
+      setView(previous => previous?.at === at && previous.target?.column === target?.column && previous.target?.before === target?.before
+        && previous.target?.after === target?.after && previous.target?.tab === target?.tab && previous.allowed === allowed
+        ? previous : { id: task.id, title, at, target, allowed });
+      frame = requestAnimationFrame(draw);
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== pointer) return;
+      at = { x: e.clientX, y: e.clientY };
+      if (!active && pastThreshold(from, at)) {
+        active = true;
+        window.getSelection()?.removeAllRanges();
+        frame = requestAnimationFrame(draw);
+      }
+      if (active) e.preventDefault();
+    };
+    const up = (e: PointerEvent) => {
+      if (e.pointerId !== pointer) return;
+      if (active) {
+        e.preventDefault();
+        ignoreClick.current = true;
+        setTimeout(() => { ignoreClick.current = false; }, 0);
+        const target = targetAt(board, { x: e.clientX, y: e.clientY }, task.id);
+        if (target) latest.current.finish(task, target, trigger);
+      }
+      cleanup();
+    };
+    const cancel = (e: PointerEvent) => { if (e.pointerId === pointer) cleanup(); };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (active) { e.preventDefault(); e.stopImmediatePropagation(); }
+      cleanup();
+    };
+
+    stop.current = cleanup;
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', cancel, true);
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('blur', cleanup);
+  }
+
+  return { view, start, ignoreClick };
+}

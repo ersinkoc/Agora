@@ -99,6 +99,12 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   second area's **Show** group (folded at first, its head counting the filters in force; open or folded is kept in this browser),
   **Add task** is the second area's head, and the main bar keeps only the search. They hold for the shown board while it stays shown,
   also across its Team and Workspaces pages.
+- **Moving a card** (ADR-0163 step 1, t-5512): drag its body with a mouse or pen. Hover over another column's tab to open that
+  column. The outline shows where a drop is available, and Escape cancels the drag. Moving to Doing opens Give. A claimed task
+  moved to Backlog opens Take back. A Review task moved to Backlog or Done opens its report and focuses Return or Accept.
+  The existing permissions and confirmations still apply. In the unfiltered board ordered by **Added**, a card can be placed
+  before or after another Backlog card. The card menu offers **Move up** and **Move down** in that same order, and **Move to** for the
+  available transitions. Touch input scrolls the Board. Use the card menu to move a task on a phone.
 - **The terminal client** (`agora tui`, ADR-0095 step 2): `b` (also in Ctrl-K) opens the selected agent's project board. Its
   one-line cards show the title, owner, live state while claimed, machine, branch, and last folder segment. Recorded assignments
   supply their original machine, branch, and folder. A parent card shows accepted/total subtasks. Held files show a count and

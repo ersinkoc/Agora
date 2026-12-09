@@ -4134,6 +4134,7 @@ board-menu = Task: { $title }
 board-menu-open-agent = Open its agent
 board-menu-copy-id = Copy task id
 board-menu-move-to = Move to
+board-drop-refused = This card can’t move to { $target }.
 board-menu-move-give = give to an agent
 board-menu-move-take-back = take back
 board-menu-move-return = return the review

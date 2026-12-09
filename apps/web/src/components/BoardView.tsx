@@ -4,7 +4,9 @@ import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, us
 import { t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { COLUMN_PAGE, OWNER_MAX, STATUS_COLUMN, TITLE_MAX, plain, type ColumnId } from './boardColumns';
-import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, boardLabels, choreTasks, filterChoices, filtering, lanesOf, roleChoices, unfiltered, withRoles, type BoardCard, type BoardGroup, type BoardIdentity, type BoardQuery, type Lane } from './boardChores';
+import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, backlog, boardLabels, choreTasks, filterChoices, filtering, lanesOf, roleChoices, unfiltered, withRoles, type BoardCard, type BoardGroup, type BoardIdentity, type BoardQuery, type Lane } from './boardChores';
+import { dropFor, type BoardMove, type BoardMoveRights } from './boardMoves';
+import { useBoardDrag, type BoardDrop } from './boardDrag';
 import { takeAddTask, useAddTaskAsk, useSharedBoardQuery } from './boardQuery';
 import { belowAnotherDialog } from './dialogStack';
 import { GiveButton, useCanGive } from './GiveTask';
@@ -23,7 +25,7 @@ import { rolesByAgent, teamBoard, teamKey } from '../net/team';
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
 import { hubNow } from '../net/hubClock';
-import { PRIORITIES, priorityKey } from '../net/boardEdit';
+import { boardEditError, PRIORITIES, priorityKey } from '../net/boardEdit';
 import { BoardEditContext, BoardTaskDialog, openableHolder, taskIsStale, type TaskIntent } from './BoardTaskDetails';
 import { BoardRecoverNotice, asksRecovery } from './BoardRecover';
 import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
@@ -128,7 +130,10 @@ function HeldFiles({ paths }: { paths: string[] }) {
   </details>;
 }
 
-function Card({ task, projectId, writer, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, onTakeBack, stale }: {
+const MOVE_HINT = { give: 'board-menu-move-give', 'take-back': 'board-menu-move-take-back', return: 'board-menu-move-return', accept: 'board-menu-move-accept' } as const;
+const MENU_DESTINATIONS = ['backlog', 'doing', 'done'] as const;
+
+function Card({ task, projectId, writer, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, stale }: {
   task: BoardCard;
   projectId: string;
   writer?: string;
@@ -142,7 +147,13 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
   onParent: (id: string) => void;
   colours: ReadonlyMap<string, MachineColour>;
   onDetails?: (trigger: HTMLElement) => void;
-  onTakeBack?: (trigger: HTMLElement) => void;
+  moveRights: BoardMoveRights;
+  onMove: (move: BoardMove, trigger: HTMLElement) => void;
+  up?: () => void;
+  down?: () => void;
+  reviewAsk?: ReviewAsk;
+  dragging?: boolean;
+  dropEdge?: 'before' | 'after';
   stale?: boolean;
 }) {
   const actions = useRef<HTMLDivElement>(null);
@@ -156,19 +167,13 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
   // is read first, on the card). A column with no such action is not listed; a done task has none.
   const navigate = useContext(BoardTaskNavigation);
   const agentMenu = useContext(AgentMenuContext);
-  const reviewApi = useContext(BoardReviewContext);
-  const [reviewAsk, setReviewAsk] = useState<ReviewAsk>();
   const context = task.context;
-  const decides = task.status === 'review' && !!task.taskId && task.review?.state === 'pending' && reviewMayDecide(reviewApi, writer, frozen);
-  const askReview = (decision: ReviewAsk['decision']) => setReviewAsk(ask => ({ decision, n: (ask?.n ?? 0) + 1 }));
-  const moves: MenuItem[] = [
-    ...(give ? [{ label: t('board-col-doing'), hint: t('board-menu-move-give'), run: () => giveAsk.ask(giveTaskOf(give, task)) }] : []),
-    ...(onTakeBack && task.status === 'claimed' ? [{ label: t('board-col-backlog'), hint: t('board-menu-move-take-back'), run: () => onTakeBack(card.current as HTMLElement) }] : []),
-    ...(decides ? [
-      { label: t('board-col-backlog'), hint: t('board-menu-move-return'), run: () => askReview('return') },
-      { label: t('board-col-done'), hint: t('board-menu-move-accept'), run: () => askReview('accept') },
-    ] : []),
-  ];
+  const moves: MenuItem[] = MENU_DESTINATIONS.flatMap(target => {
+    const move = dropFor(task.status, target, moveRights);
+    return move && move !== 'place' ? [{ label: t(`board-col-${target}`), hint: t(MOVE_HINT[move]), run: () => {
+      if (card.current) onMove(move, card.current);
+    } }] : [];
+  });
   const menuItems = (): MenuItem[] => [
     ...(onDetails ? [{ label: t('board-task-details'), run: () => onDetails(card.current as HTMLElement) }] : []),
     ...(agentMenu.open && context?.agentId && context.online && !task.ownerHidden ? [{ label: t('board-menu-open-agent'), run: () => { agentMenu.open?.(context.agentId as string); onNavigate?.(); } }] : []),
@@ -176,6 +181,8 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
       label: t(CONTEXT_LABEL[action]), run: () => { if (navigate[action]?.({ projectId, taskId: task.id, agentId: context.agentId })) onNavigate?.(); } })) : []),
     ...(give ? [{ label: t('give-action'), divider: true, run: () => giveAsk.ask(giveTaskOf(give, task)) }] : []),
     ...(moves.length ? [{ label: t('board-menu-move-to'), divider: !give, items: moves }] : []),
+    ...(up ? [{ label: t('board-task-move-up'), run: up }] : []),
+    ...(down ? [{ label: t('board-task-move-down'), run: down }] : []),
     ...(task.taskId ? [{ label: t('board-menu-copy-id'), divider: !give && !moves.length, hint: task.taskId, run: () => { void writeClipboardText(task.taskId as string).catch(() => undefined); } }] : []),
   ];
   // t-4142: the holder opens in one click, and the board makes way for it.
@@ -183,7 +190,7 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
   const parentTitle = task.parent && (visible(task.parent.title).trim() || t('board-task-untitled'));
   const parentId = task.parent?.id;
   return (
-    <li ref={card} className={`kit-card kit-card--dense min-w-0 gap-2 ${task.fields?.priority === 4 ? 'border-risk/60' : ''} ${selected ? 'ring-2 ring-accent' : ''}`} data-task-id={task.id} data-selected={selected || undefined}
+    <li ref={card} className={`kit-card kit-card--dense relative min-w-0 gap-2 ${task.fields?.priority === 4 ? 'border-risk/60' : ''} ${selected ? 'ring-2 ring-accent' : ''} ${dragging ? 'border-dashed opacity-40' : ''} ${dropEdge === 'before' ? 'before:absolute before:inset-x-0 before:top-0 before:border-t-2 before:border-accent' : dropEdge === 'after' ? 'after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-accent' : ''}`} data-task-id={task.id} data-selected={selected || undefined}
       {...mergeHandlers(contextMenu(t('board-menu', { title }), menuItems), { onClick: (event: ReactMouseEvent<HTMLLIElement>) => {
         if (event.target instanceof Element && event.currentTarget.contains(event.target) && !event.target.closest('button, a, summary, input, [tabindex]')) onSelect();
       } })}>
@@ -384,10 +391,14 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
   const frame = useCallback((el: HTMLDivElement | null) => { root.current = el; measured(el); }, [measured]);
   const headingPrefix = useId();
   const editing = useContext(BoardEditContext);
+  const reviewApi = useContext(BoardReviewContext);
   const api = board.writer ? undefined : editing;
   // ADR-0155 point 10: each card says its holder's team role, and the Board filters by it.
   const tasks = useBoardCards(board);
   const [dialog, setDialog] = useState<{ task?: string; lookup?: boolean; intent?: TaskIntent; trigger: HTMLElement }>();
+  const [reviewMove, setReviewMove] = useState<{ task: string; ask: ReviewAsk }>();
+  const [moveStatus, setMoveStatus] = useState('');
+  const placePending = useRef(false);
   const [now, setNow] = useState(hubNow);
   const anyClaims = board.tasks.some(task => task.status === 'claimed');
   useEffect(() => {
@@ -410,10 +421,10 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
   const colours = useMemo(() => assignMachineColours(board.machineIds ?? projectMachines, chosenColours), [board.machineIds, projectMachines, chosenColours]);
   const groups = boardGroups(board);
   const activeQuery = groups.includes(query.group) ? query : { ...query, group: 'column' } as const;
-  const changeQuery = (next: BoardQuery) => { setQuery(next); setShown({}); setReveal(undefined); };
+  const changeQuery = (next: BoardQuery) => { setQuery(next); setShown({}); setReveal(undefined); setReviewMove(undefined); setMoveStatus(''); };
   // Each project starts with its full board.
   // A shared query is already the board's own (`boardQuery.ts`), and the second area may have set it before the columns open.
-  useEffect(() => { setShown({}); setOwnQuery(ALL_TASKS); setSelected(undefined); setReveal(undefined); setDialog(undefined); setLaneTab(undefined); }, [board.projectId, board.writer?.id]);
+  useEffect(() => { setShown({}); setOwnQuery(ALL_TASKS); setSelected(undefined); setReveal(undefined); setDialog(undefined); setLaneTab(undefined); setReviewMove(undefined); setMoveStatus(''); }, [board.projectId, board.writer?.id]);
   useLayoutEffect(() => {
     if (!reveal) return;
     const buttons = root.current?.querySelectorAll<HTMLButtonElement>('[data-task-select]');
@@ -431,6 +442,52 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
   // ADR-0095 Amendment A (t-2315): a local board's card is given on its writer's machine, while the hub published that machine's link with
   // `task.dispatch.local_writer.v1`.
   const canGive = useCanGive(board.writer && !offersLocalGive(board.writer.id) ? '' : board.projectId, board.writer?.id);
+  const inOrder = activeQuery.group === 'column' && activeQuery.sort === 'added' && !filtering(activeQuery);
+  const openQueue = useMemo(() => backlog(board.tasks), [board.tasks]);
+  const openPositions = useMemo(() => new Map(openQueue.map((task, position) => [task.id, position])), [openQueue]);
+  const rightsFor = (task: BoardCard): BoardMoveRights => {
+    const recorded = !!task.taskId && !task.taskId.startsWith('local:');
+    const review = !!task.taskId && task.review?.state === 'pending' && reviewMayDecide(reviewApi, board.writer?.id, board.frozen);
+    return { give: canGive && !board.frozen, 'take-back': recorded && !!api?.takeBack && !board.frozen,
+      return: review, accept: review, place: recorded && inOrder && !!board.shared && !!api?.edit && !board.frozen };
+  };
+  const moveFor = (task: BoardCard, target: BoardDrop) => dropFor(task.status, target.column, rightsFor(task));
+  const place = async (task: BoardCard, beforeTaskId: string) => {
+    if (!api?.edit || !task.taskId || !rightsFor(task).place || placePending.current) return;
+    placePending.current = true;
+    try { await api.edit(board.projectId, { place: { taskId: task.taskId, beforeTaskId } }); }
+    catch (error) { setMoveStatus(t(boardEditError(error))); }
+    finally { placePending.current = false; }
+  };
+  const runMove = (task: BoardCard, move: BoardMove, trigger: HTMLElement) => {
+    if (!rightsFor(task)[move]) return;
+    setMoveStatus('');
+    if (move === 'give') giveAsk.ask(giveTaskOf(board, task));
+    if (move === 'take-back') setDialog({ task: task.id, intent: 'take-back', trigger });
+    if (move === 'return' || move === 'accept') {
+      setLaneTab('col:review');
+      setReviewMove(previous => ({ task: task.id, ask: { decision: move, n: (previous?.ask.n ?? 0) + 1 } }));
+    }
+  };
+  const finishDrag = (source: BoardCard, target: BoardDrop, trigger: HTMLElement) => {
+    const task = tasks.find(current => current.id === source.id);
+    if (!task || activeQuery.group !== 'column') return;
+    const move = task.status === source.status && moveFor(task, target);
+    if (!move) {
+      setMoveStatus(t('board-drop-refused', { target: t(`board-col-${target.column}`) }));
+      return;
+    }
+    if (move !== 'place') { runMove(task, move, trigger.isConnected ? trigger : root.current ?? trigger); return; }
+    if (target.tab) return;
+    const from = openPositions.get(task.id);
+    const to = target.before !== undefined ? openPositions.get(target.before)
+      : target.after !== undefined ? (openPositions.get(target.after) ?? -1) + 1 : undefined;
+    if (from === undefined || to === undefined || to === from || to === from + 1) return;
+    void place(task, openQueue[to]?.taskId ?? '');
+  };
+  const drag = useBoardDrag(root, {
+    moveFor, useTab: column => setLaneTab(`col:${column}`), finish: finishDrag,
+  }, `${board.projectId}:${board.writer?.id ?? ''}:${JSON.stringify(activeQuery)}`);
   // t-4357: with the second area holding the filter, Add task is its head's (the frame's one primary action), which asks for this dialog.
   const ask = useAddTaskAsk(queryKey);
   const adds = !!board.shared && !!api?.edit;
@@ -454,9 +511,17 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
   const tabId = (lane: Lane) => `${headingPrefix}-tab-${lane.id}`;
   const panelId = `${headingPrefix}-panel`;
   return (
-    <div ref={frame} tabIndex={-1} className="@container flex min-h-0 flex-1 flex-col" data-board-frame="">
+    <div ref={frame} tabIndex={-1} className="@container flex min-h-0 flex-1 flex-col" data-board-frame=""
+      onPointerDown={event => {
+        if (columns === 0 || !(event.target instanceof Element)) return;
+        const card = event.target.closest<HTMLElement>('[data-task-id]');
+        const task = card && tasks.find(item => item.id === card.dataset.taskId);
+        if (card && task) { setMoveStatus(''); drag.start(event, task, card, plain(visible(task.title), TITLE_MAX)); }
+      }}
+      onClickCapture={event => { if (drag.ignoreClick.current) { event.preventDefault(); event.stopPropagation(); } }}>
       <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} side={!!shared} />
-      {tabLane && matching > 0 && <LaneTabs lanes={lanes} chosen={tabLane.id} idOf={tabId} panel={panelId} onChoose={setLaneTab} />}
+      {tabLane && matching > 0 && <LaneTabs lanes={lanes} chosen={tabLane.id} idOf={tabId} panel={panelId} onChoose={id => { setReviewMove(undefined); setLaneTab(id); }} />}
+      {moveStatus && <p role="status" className="m-0 px-3 text-caption text-muted">{moveStatus}</p>}
       {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
         <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')}
           action={<Button onClick={() => changeQuery(unfiltered(activeQuery))}>{t('board-filter-clear')}</Button>} />
@@ -471,18 +536,26 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
             <section key={lane.id} aria-labelledby={tabLane ? tabId(lane) : headId} role={tabLane ? 'tabpanel' : undefined} id={tabLane ? panelId : undefined}
               data-column={lane.by === 'column' ? lane.column : undefined}
               data-lane={lane.by === 'agent' ? lane.agent || '-' : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
-              className={`flex min-h-0 min-w-0 flex-col gap-2 rounded-m border border-line p-2 ${columns > 0 ? '' : 'flex-[1_0_16rem]'}`}>
+              className={`flex min-h-0 min-w-0 flex-col gap-2 rounded-m border border-line p-2 ${columns > 0 ? '' : 'flex-[1_0_16rem]'} ${drag.view?.allowed && lane.by === 'column' && drag.view.target?.column === lane.column ? 'ring-2 ring-accent' : ''}`}>
               {!tabLane && <LaneHead lane={lane} id={headId} colours={colours} />}
               <div data-lane-scroll="" className="-mx-1 grid min-h-0 flex-1 content-start gap-2 overflow-y-auto overscroll-y-contain px-1 py-0.5 [scrollbar-width:thin]">
               {lane.total === 0 && lane.by === 'column' ? <p className="m-0 rounded-s border border-dashed border-line px-3 py-4 text-center text-caption text-muted">{t(`board-col-${lane.column}-empty`)}</p> : <ul className="m-0 grid list-none gap-2 p-0">
-                {lane.cards.map((task) => <Card key={task.id} task={task} projectId={board.projectId} writer={board.writer?.id} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
+                {lane.cards.map((task) => {
+                  const moveRights = rightsFor(task);
+                  const position = moveRights.place && task.status === 'open' ? openPositions.get(task.id) : undefined;
+                  const target = drag.view?.allowed === 'place' ? drag.view.target : undefined;
+                  return <Card key={task.id} task={task} projectId={board.projectId} writer={board.writer?.id} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
                   stale={taskIsStale(task, now)}
                   onDetails={task.taskId && !task.taskId.startsWith('local:') && api && (api.read || (board.shared && api.edit))
                     ? trigger => setDialog({ task: task.id, trigger }) : undefined}
-                  onTakeBack={task.taskId && !task.taskId.startsWith('local:') && api?.takeBack && !board.frozen
-                    ? trigger => setDialog({ task: task.id, intent: 'take-back', trigger }) : undefined}
+                  moveRights={moveRights} onMove={(move, trigger) => runMove(task, move, trigger)}
+                  up={position !== undefined && position > 0 ? () => { void place(task, openQueue[position - 1]?.taskId ?? ''); } : undefined}
+                  down={position !== undefined && position < openQueue.length - 1 ? () => { void place(task, openQueue[position + 2]?.taskId ?? ''); } : undefined}
+                  reviewAsk={reviewMove?.task === task.id ? reviewMove.ask : undefined}
+                  dragging={drag.view?.id === task.id} dropEdge={target?.before === task.id ? 'before' : target?.after === task.id ? 'after' : undefined}
                   selected={task.id === selected} onSelect={() => setSelected(task.id)} onParent={focusParent} colours={colours}
-                  give={canGive && !board.frozen && task.status === 'open' ? board : undefined} review={!board.writer && board.reviewEnabled} />)}
+                  give={moveRights.give && task.status === 'open' ? board : undefined} review={!board.writer && board.reviewEnabled} />;
+                })}
               </ul>}
               {lane.total > lane.cards.length && <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm" onClick={() => setShown({ ...shown, [lane.id]: (shown[lane.id] ?? COLUMN_PAGE) + COLUMN_PAGE })}>
                 {t('board-show-more', { count: lane.cards.length, total: lane.total })}
@@ -493,6 +566,8 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
         })}
       </div>}
       {activeDialog}
+      {drag.view && <div aria-hidden data-board-drag-ghost className="kit-card pointer-events-none fixed z-50 max-w-64 border-line bg-surface-raised p-2 text-sm text-strong shadow-lg"
+        style={{ left: drag.view.at.x + 12, top: drag.view.at.y + 12 }} dir="auto">{drag.view.title}</div>}
     </div>
   );
 }

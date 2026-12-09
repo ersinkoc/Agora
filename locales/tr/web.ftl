@@ -4014,6 +4014,7 @@ board-task-title-limit = 1–512 bayt arası bir başlık girin.
 board-task-detail-limit = Açıklama en fazla 16 KiB olabilir.
 board-task-labels-limit = Her biri en fazla 32 bayt olan sekiz etiket kullanın. Gizli karakter kullanmayın.
 board-task-dependencies-limit = En fazla 32 görev seçin.
+board-drop-refused = Bu kart { $target } sütununa taşınamaz.
 board-task-request-failed = Pano isteği tamamlayamadı.
 board-task-board-full = Pano dolu. Yer açmak için bir görevi arşivleyin.
 board-task-forbidden = Bu işlem için yetkiniz yok.

@@ -1,0 +1,165 @@
+// Real pointer events on the Board with fixture APIs that record every command.
+// cd apps/web && npm ci && npm run gen
+// PW_DIR=<dir containing playwright-core in node_modules> node scripts/e2e-board-drag.mjs
+// Optional: CHROME=<executable>, E2E_ENGINE=webkit, AGORA_SCREENSHOTS=<dir>.
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const web = fileURLToPath(new URL('../apps/web/', import.meta.url));
+const requireWeb = createRequire(join(web, 'package.json'));
+const { createServer } = await import(requireWeb.resolve('vite'));
+const playwright = createRequire(resolve(process.env.PW_DIR ?? '.', 'loader.cjs'))('playwright-core');
+const engine = process.env.E2E_ENGINE ?? 'chromium';
+assert.ok(engine === 'chromium' || engine === 'webkit');
+const shots = process.env.AGORA_SCREENSHOTS ? resolve(process.env.AGORA_SCREENSHOTS) : undefined;
+if (shots) mkdirSync(shots, { recursive: true });
+
+const html = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main id="root"></main><script type="module" src="/__board_drag_fixture.tsx"></script></body></html>';
+const fixtureId = join(web, '__board_drag_fixture.tsx');
+const fixture = `
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import '/src/design/app.css';
+import { BoardColumns } from '/src/components/BoardView';
+import { BoardEditContext } from '/src/components/BoardTaskDetails';
+import { BoardReviewContext } from '/src/components/BoardReview';
+import { GiveContext, GiveDialog } from '/src/components/GiveTask';
+import { ContextMenuHost } from '/src/layout/ContextMenu';
+import { giveAsk, useGiveAsk } from '/src/net/give';
+import { setLanguage } from '/src/i18n';
+import { themeStore } from '/src/themes/store';
+setLanguage('en');
+themeStore.apply();
+const record = window.boardDragCommands = [];
+const card = (id, status, extra) => ({ id, taskId:id, title:'Task '+id, status, owner:'', ...extra });
+const board = { projectId:'fixture', project:'Fixture', shared:true, reviewEnabled:true, folders:[], leases:[], tasks:[
+  card('one','open'), card('two','open'), card('three','open'),
+  card('doing','claimed',{owner:'Fixture agent',ownerId:'n/a'}),
+  card('review','review',{review:{state:'pending',revision:1}}),
+  card('done','done'),
+] };
+const edit = { edit: async (_project, change) => { record.push(['edit',change]); },
+  read: async () => ({detail:'Details',claimRevision:2}), takeBack: async (...args) => { record.push(['take-back',...args]); } };
+const review = { read: async () => ({summary:'Fixture review summary'}), decide: async data => { record.push(['review',data]); } };
+const give = { agents:[{id:'n/a',name:'Fixture agent',kind:'codex',machine:'Mac',machineId:'n',projectId:'fixture',workspace:'/fixture',state:'idle',preview:'',accent:'var(--agent-teal)'}],
+  online:new Set(['n']), machines:[{id:'n',name:'Mac'}], send:async (...args) => { record.push(['give',...args]); return {ok:true,queued:false}; } };
+function Fixture() {
+  const asking = useGiveAsk();
+  return <GiveContext.Provider value={give}><BoardReviewContext.Provider value={review}><BoardEditContext.Provider value={edit}>
+    <div className="mx-auto flex h-dvh max-w-[74rem] flex-col bg-surface-0 p-4" style={{maxWidth: new URLSearchParams(location.search).has('tabs') ? 430 : undefined}}><BoardColumns board={board}/></div>
+    <ContextMenuHost />
+    {asking && <GiveDialog key={asking.key} task={asking} give={give} onClose={giveAsk.cancel} />}
+  </BoardEditContext.Provider></BoardReviewContext.Provider></GiveContext.Provider>;
+}
+createRoot(document.querySelector('#root')).render(<Fixture/>);
+`;
+
+const server = await createServer({ root: web, server: { host: '127.0.0.1', port: 0, hmr: false }, plugins: [{
+  name: 'board-drag-fixture',
+  resolveId(id) { return id === '/__board_drag_fixture.tsx' || id === fixtureId ? fixtureId : undefined; },
+  load(id) { return id === fixtureId ? fixture : undefined; },
+  configureServer(dev) {
+    dev.middlewares.use('/__board_drag', async (_req, res, next) => {
+      try { res.setHeader('content-type', 'text/html'); res.end(await dev.transformIndexHtml('/__board_drag', html)); }
+      catch (error) { next(error); }
+    });
+  },
+}] });
+let browser;
+try {
+  await server.listen();
+  const port = server.httpServer.address().port;
+  browser = await playwright[engine].launch({ ...(process.env.CHROME && engine === 'chromium' ? { executablePath: process.env.CHROME } : {}) });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  const commands = () => page.evaluate(() => window.boardDragCommands);
+  let compact = false;
+  const reset = async () => {
+    await page.goto(`http://127.0.0.1:${port}/__board_drag${compact ? "?tabs" : ""}`);
+    await page.locator('[data-task-id="one"]').waitFor();
+    if (compact || page.viewportSize().width < 400) await tab('backlog').waitFor();
+  };
+  const tab = column => page.locator(`[data-lane-tab="${column}"]`);
+  const lane = column => page.locator(`[data-column="${column}"]`);
+  const card = id => page.locator(`[data-task-id="${id}"]`);
+  const point = async (loc, offset = 0.5) => {
+    const box = await loc.boundingBox();
+    assert.ok(box);
+    return { x: box.x + box.width - 12, y: box.y + box.height * offset };
+  };
+  const drag = async (id, from, to, { before, cancel, screenshot } = {}) => {
+    const tabs = await tab(from).count() > 0;
+    if (tabs) await tab(from).click();
+    const first = await point(card(id));
+    const end = await point(before ? card(before) : tabs ? tab(to) : lane(to), before ? 0.25 : 0.5);
+    await page.mouse.move(first.x, first.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 10 });
+    if (screenshot) {
+      await page.locator('[data-board-drag-ghost]').waitFor();
+      await page.screenshot({ path: screenshot });
+    }
+    if (tabs && to !== from && !cancel && !(id === 'one' && to === 'done')) {
+      await page.waitForFunction(column => document.querySelector(`[data-lane-tab="${column}"]`)?.getAttribute('aria-selected') === 'true', to);
+    }
+    if (cancel) await page.keyboard.press('Escape');
+    await page.mouse.up();
+  };
+  for (const [size, viewport] of [['1440', { width: 1440, height: 900 }], ['1024', { width: 1024, height: 768 }], ['phone', { width: 390, height: 844 }]]) {
+    compact = size === '1024';
+    for (const colorScheme of ['dark', 'light']) {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme });
+      await reset();
+      assert.equal(await tab('backlog').count(), size === '1440' ? 0 : 1);
+      if (shots) await page.screenshot({ path: join(shots, `board-drag-${engine}-${size}-${colorScheme}.png`) });
+      if (size === 'phone') {
+        const source = card('one');
+        await source.dispatchEvent('pointerdown', { pointerType: 'touch', pointerId: 7, isPrimary: true, clientX: 60, clientY: 210, button: 0 });
+        await source.dispatchEvent('pointermove', { pointerType: 'touch', pointerId: 7, isPrimary: true, clientX: 220, clientY: 310 });
+        await source.dispatchEvent('pointerup', { pointerType: 'touch', pointerId: 7, isPrimary: true, clientX: 220, clientY: 310 });
+        assert.deepEqual(await commands(), []);
+        const held = await point(source);
+        await source.dispatchEvent('pointerdown', { pointerType: 'touch', pointerId: 8, isPrimary: true, clientX: held.x, clientY: held.y, button: 0 });
+        await page.getByText('Move down', { exact: true }).click();
+        await source.dispatchEvent('pointerup', { pointerType: 'touch', pointerId: 8, isPrimary: true });
+        assert.deepEqual(await commands(), [['edit', { place: { taskId: 'one', beforeTaskId: 'three' } }]]);
+      } else {
+        await drag('three', 'backlog', 'backlog', { before: 'one', screenshot: shots && join(shots, `board-drag-active-${engine}-${size}-${colorScheme}.png`) });
+        assert.deepEqual(await commands(), [['edit', { place: { taskId: 'three', beforeTaskId: 'one' } }]]);
+        await reset();
+        await drag('one', 'backlog', 'done');
+        await page.getByRole('status').filter({ hasText: 'can’t move' }).waitFor();
+        assert.deepEqual(await commands(), []);
+        await drag('one', 'backlog', 'doing', { cancel: true });
+        assert.deepEqual(await commands(), []);
+        await drag('one', 'backlog', 'doing');
+        await page.getByRole('dialog', { name: 'Give to an agent' }).waitFor();
+        assert.deepEqual(await commands(), []);
+        await reset();
+        await drag('doing', 'doing', 'backlog');
+        await page.getByText('Take this task back from its agent and return it to Backlog?', { exact: true }).waitFor();
+        assert.deepEqual(await commands(), []);
+        await reset();
+        await drag('review', 'review', 'backlog');
+        await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Return to Backlog');
+        assert.deepEqual(await commands(), []);
+        await reset();
+        await drag('review', 'review', 'done');
+        await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Accept');
+        assert.deepEqual(await commands(), []);
+        await reset();
+        await card('one').locator('[data-task-select]').press('Shift+F10');
+        await page.getByText('Move down', { exact: true }).click();
+        assert.deepEqual(await commands(), [['edit', { place: { taskId: 'one', beforeTaskId: 'three' } }]]);
+      }
+      console.log(`${size} ${colorScheme}: passed`);
+    }
+  }
+} finally {
+  await browser?.close();
+  await server.close();
+}
