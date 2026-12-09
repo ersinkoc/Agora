@@ -156,9 +156,27 @@ impl Supervisor {
         cfg.env_remove.extend(plan.scrub);
         match &account {
             None => {
+                // ADR-0162 (b): a login the kind reads from a descriptor goes into a pipe where this start can pass one; its own name
+                // is then set nowhere (not even from what the node inherited), only the descriptor's variable.
+                let fd_vars = self.credential_fd_vars(kind);
+                let held = cfg.sandbox.is_none() && !extras.not_held;
                 for (name, value) in plan.set {
                     cfg.env.retain(|(k, _)| k != &name);
-                    cfg.env.push((name, value.expose().to_string()));
+                    match fd_vars.get(&name) {
+                        Some(var)
+                            if cfg.pass.is_none()
+                                && self.login_route(id, held)
+                                    == crate::holder::LoginRoute::Descriptor =>
+                        {
+                            let pass =
+                                agora_platform::pass_bytes(var, value.expose().as_bytes().to_vec())
+                                    .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+                            cfg.env.retain(|(k, _)| k != var);
+                            cfg.env_remove.push(name);
+                            cfg.pass = Some(pass);
+                        }
+                        _ => cfg.env.push((name, value.expose().to_string())),
+                    }
                 }
             }
             // ADR-0134: the account's folder and nothing that could stand in for its login: the kind's own credential names are
@@ -236,6 +254,29 @@ impl Supervisor {
                     .with_report_token(report_token)
             })
             .map_err(|e| SupervisorError::Spawn(e.to_string()))
+    }
+
+    /// ADR-0162 (b): where a login of this start goes. A descriptor where one can be passed: to the holder that will start it (`held`:
+    /// one not confined, which the holder starts when it can) only if that holder takes one ([`crate::holder::login_route`]), else to
+    /// the node's own start. Asked before the pipe is made, so a login for an older holder makes none; a holder replaced by an older
+    /// one between this and the start fails the start ([`Self::launch_held`]).
+    fn login_route(&self, id: &AgentId, held: bool) -> crate::holder::LoginRoute {
+        use crate::holder::LoginRoute;
+        if !agora_platform::PASSES_DESCRIPTORS {
+            return LoginRoute::Environment;
+        }
+        let session = self
+            .holder
+            .as_ref()
+            .filter(|_| held && crate::holder_link::agent_id_fits(id.as_str()))
+            .and_then(|hub| hub.session());
+        match session {
+            Some(s) if !s.passing => {
+                log_pass_by_env_once(s.pid);
+                LoginRoute::Environment
+            }
+            _ => LoginRoute::Descriptor,
+        }
     }
 
     /// Starts `cfg` through the holder (ADR-0079). `None` means "not through the holder": the caller runs it itself. The environment is
@@ -1392,6 +1433,16 @@ mod restart_needed_tests {
         ));
         let wire = SupervisorError::NodeRestartNeeded("shell".into()).to_protocol();
         assert_eq!(wire.code, agora_protocol::ErrorCode::AgentNodeRestartNeeded);
+    }
+}
+
+/// ADR-0162 (b): the first login that goes into an agent's environment because the holder is older than link version 4 (one an update
+/// left running): one log line with a stable code, so a person can see why a login a kind reads from a descriptor is in its
+/// environment until that holder ends (T29).
+fn log_pass_by_env_once(holder_pid: u32) {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        crate::log_line!("holder.pass_by_env: login in the environment, holder_pid={holder_pid} holder_link_version_below=4");
     }
 }
 

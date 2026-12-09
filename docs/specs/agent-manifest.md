@@ -63,7 +63,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 25 with `[accounts] credential_fd_env` (ADR-0162, t-5251), 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
 
 [process]
@@ -97,6 +97,10 @@ status = ["example-agent", "whoami"]    # ADR-0134: exit 0 = signed in, other = 
 # names checked on a real version of the agent. Up to 8 names of at most 64 characters: a letter or `_`, then letters, digits or `_`;
 # not a name the system needs (`PATH`, `HOME`, ...) and not `AGORA_*`; no duplicates. A manifest that breaks this is refused.
 credential_env = ["EXAMPLE_API_TOKEN"]
+# ADR-0162 (b) (min_engine 25): the login the agent reads from an inherited descriptor, and the variable that names it. At most one; the
+# key is one of credential_env, the variable follows the same name rules and names no login or folder. Only a variable checked on a
+# real version of the agent.
+# credential_fd_env = { EXAMPLE_API_TOKEN = "EXAMPLE_API_TOKEN_FD" }
 
 [structured]
 acp = { argv = ["example-agent", "--acp"] }   # present = L2 available (run through `agora acp-bridge`, see adapter-protocol.md)
@@ -737,6 +741,19 @@ manifest declares are passed, only to that kind, and never to helpers of other k
 from the environment the node inherited, for every agent whose kind is not listed for it. Shipped for Claude Code
 (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`) and Codex (`OPENAI_API_KEY`) only: names not checked on a real version are not declared.
 A fault in the field (too many or malformed names, a reserved name) refuses the manifest (`accounts.credential_env`).
+
+## Login on a descriptor (`[accounts] credential_fd_env`, ADR-0162 (b))
+
+`credential_fd_env` (engine 25) maps one name of `credential_env` to the variable the kind reads that login's descriptor number from.
+For a terminal start with no account chosen, where the policy lists the name for the kind and a value exists, the node writes the value
+into a pipe and passes its read end as an inherited descriptor (`agora_platform::pass_bytes`): the variable holds the number, which is
+no secret, and the name itself is set nowhere in the agent's environment, not even from what the node inherited. That happens where
+the start can pass a descriptor (Unix; for an agent the holder starts, a holder of link version 4,
+[the holder link](holder-link.md#passing-a-login-adr-0162-b-link-version-4)); elsewhere (Windows, a holder below version 4, a start
+with an account) the login goes in the environment as above. A pipe that cannot be made fails the start. Adapter (ACP) starts keep
+the environment (t-5253). A fault in the field (more than one entry, a key that is not one of `credential_env`, a malformed or reserved
+variable, one that is a login name or `config_dir_env`, an engine below 25) refuses the manifest (`accounts.credential_fd_env`). No
+shipped manifest declares it until its variable is checked on a real version (ADR-0059).
 
 `[hooks]` (ADR-0118 decision 8): `format` is one of the known writers (`claude_settings_json`); `flag` must hold `{hooks_file}`.
 With `format = "codex_config_flags"` (`min_engine = 19`, t-2321) the node writes no file and `flag` is left out: it adds one

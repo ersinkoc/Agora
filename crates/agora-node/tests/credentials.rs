@@ -325,6 +325,89 @@ fn a_resumed_agent_gets_its_secret_again() {
 }
 
 /// Landlock (Linux) or Seatbelt (macOS): a confined agent gets its own secret and cannot read the folder the secrets are in.
+/// ADR-0162 (b): a kind that reads `name` from the descriptor its variable `var` names (`[accounts] credential_fd_env`). It dumps its
+/// environment, then what it read from that descriptor (`fd.txt`), and waits.
+fn fd_manifest(kind: &str, name: &str, var: &str) -> Manifest {
+    let script = format!(
+        "env > probe.tmp && mv probe.tmp probe.txt; \
+         eval \"cat <&${var}\" > fd.tmp 2> fd.err; mv fd.tmp fd.txt; sleep 60"
+    );
+    let launch = serde_json::to_string(&["/bin/sh", "-c", &script]).unwrap();
+    Manifest::parse(&format!(
+        "kind = \"{kind}\"\ndisplay_name = \"{kind}\"\nversion = \"1\"\nmin_engine = 25\n[process]\nlaunch = {launch}\n\
+         [accounts]\ncredential_env = [\"{name}\"]\ncredential_fd_env = {{ {name} = \"{var}\" }}\n"
+    ))
+    .unwrap()
+}
+
+/// ADR-0162 (b): the login reaches the agent on a pipe; its own name is in the agent's environment nowhere, not even from what the
+/// node inherited, and the descriptor's variable holds a number only.
+fn assert_login_on_a_descriptor(s: &Setup, policy: &str, name: &str) {
+    std::env::set_var("CRD_KEY", "node-env-value");
+    let mut sup = s.supervisor(policy, &[]);
+    sup.register(fd_manifest("crd", "CRD_KEY", "CRD_KEY_FD"));
+    sup.start(&s.request("crd", name), Instant::now()).unwrap();
+    let env = s.probe(name);
+    assert!(!names(&env, "CRD_KEY"), "{env:?}");
+    let fd = env
+        .iter()
+        .find_map(|l| l.strip_prefix("CRD_KEY_FD="))
+        .unwrap_or_else(|| panic!("no descriptor variable: {env:?}"));
+    assert!(
+        fd.parse::<u32>().is_ok_and(|n| n >= 3),
+        "not a descriptor number: {fd}"
+    );
+    assert!(env.iter().all(|l| !l.contains("fd-value")), "{env:?}");
+    assert_eq!(s.read(name, "fd.txt"), "fd-value");
+    for id in sup
+        .list()
+        .iter()
+        .map(|a| a.id.clone())
+        .collect::<Vec<AgentId>>()
+    {
+        sup.stop(&id).unwrap();
+    }
+}
+
+#[test]
+fn a_kind_that_reads_its_login_from_a_descriptor_gets_it_on_a_pipe() {
+    let s = Setup::new("fd");
+    s.put("CRD_KEY", "fd-value");
+    assert_login_on_a_descriptor(&s, "credentials.crd = CRD_KEY\n", "d1");
+}
+
+#[test]
+fn a_confined_kind_that_reads_its_login_from_a_descriptor_gets_it_on_a_pipe() {
+    if !agora_platform::sandbox_supported() {
+        eprintln!("skipped: no confinement here");
+        return;
+    }
+    let s = Setup::new("fd-confined");
+    s.put("CRD_KEY", "fd-value");
+    assert_login_on_a_descriptor(&s, "sandbox = worktree\ncredentials.crd = CRD_KEY\n", "d2");
+}
+
+#[test]
+fn a_kind_not_listed_for_its_descriptor_login_gets_neither_the_pipe_nor_the_name() {
+    let s = Setup::new("fd-unlisted");
+    s.put("CRD_KEY", "fd-value");
+    std::env::set_var("CRD_KEY", "node-env-value");
+    let mut sup = s.supervisor("", &[]);
+    sup.register(fd_manifest("crd", "CRD_KEY", "CRD_KEY_FD"));
+    sup.start(&s.request("crd", "d3"), Instant::now()).unwrap();
+    let env = s.probe("d3");
+    assert!(!names(&env, "CRD_KEY"), "{env:?}");
+    assert!(!names(&env, "CRD_KEY_FD"), "{env:?}");
+    for id in sup
+        .list()
+        .iter()
+        .map(|a| a.id.clone())
+        .collect::<Vec<AgentId>>()
+    {
+        sup.stop(&id).unwrap();
+    }
+}
+
 #[test]
 fn a_confined_agent_gets_the_secret_and_cannot_read_the_store() {
     if !agora_platform::sandbox_supported() {

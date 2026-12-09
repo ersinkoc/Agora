@@ -547,9 +547,10 @@ the node fails the start as for an ambiguous one (below).
   anything older, and every version on Windows, in the environment. No pipe is made only to be read back.
 - **A holder below version 4** (one kept alive by its agents across an update) is still used, as before ADR-0162: the start is a plain
   `Start` with the login in the environment under the kind's own variable, and the agent stays held (never moved onto the node, which
-  would end it at the node's next restart, ADR-0079). The start that takes this route logs `holder.pass_by_env` (no value; with the
-  kinds that use a descriptor, ADR-0162 step 2), and `agora doctor` says it (`holder-link-legacy`, from step 2 on: before it no kind
-  uses a descriptor, so a version 3 holder loses nothing). T29 names this window. A pass that
+  would end it at the node's next restart, ADR-0079). The first start that takes this route logs `holder.pass_by_env` (no value;
+  `Supervisor::login_route`, ADR-0162 step 2), and `agora doctor` says it (`holder-link-legacy`) once a loaded manifest declares
+  `credential_fd_env` (`doctor::descriptor_logins_in_use`: before that no kind uses a descriptor, so a version 3 holder loses
+  nothing). T29 names this window. A pass that
   meets such a holder all the same (replaced between the choice and the start) fails the start: the agent never runs without its login.
 - Windows passes no descriptor (t-4728): its holder answers 14 and 15 `Refused(BadRequest)`, and the node never sends them there (the
   route is the environment whatever version the holder speaks).

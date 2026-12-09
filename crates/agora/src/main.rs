@@ -1093,7 +1093,10 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
     // ADR-0067 rung 3: how the hub is reached from outside this machine, and whether the screen password protects it.
     checks.extend(remotecmd::checks(o));
     // ADR-0093 and ADR-0137: warn about the running holder's older link version.
-    checks.extend(agora_node::doctor::holder_checks(&h));
+    checks.extend(agora_node::doctor::holder_checks(
+        &h,
+        &o.manifests.clone().unwrap_or_else(|| h.join("manifests")),
+    ));
     // t-3228 follow-up: a project of this machine's node that it cannot open any more, so the node runs without it.
     if let Some(m) = frontdoor::load(&h) {
         checks.extend(agora_node::doctor::project_checks(&m.node_projects));

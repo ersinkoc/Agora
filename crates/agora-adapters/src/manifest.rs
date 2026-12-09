@@ -20,7 +20,8 @@ use serde::Deserialize;
 /// 21: `[hooks] windows_shell = "powershell"`, hooks given as arguments on Windows (ADR-0118 step 5, t-2569).
 /// 22: `[mcp] shared_in_config`, the mesh server and the shared servers in one file outside the worktree (ADR-0122 Amendment C, t-2318).
 /// 24: `[skills] env = "WRONGSTACK_SKILLS_DIRS"`, a variable that names the `skills/` folder below the node's folder (M8.4, t-4539).
-pub const ENGINE_VERSION: u32 = 24;
+/// 25: `[accounts] credential_fd_env`, a login given on a pipe the agent inherits (ADR-0162 (b), t-5251).
+pub const ENGINE_VERSION: u32 = 25;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -514,6 +515,8 @@ pub struct QuotaSpec {
 /// ADR-0084: most names `[accounts] credential_env` may list, and the longest one.
 pub const MAX_CREDENTIAL_ENV: usize = 8;
 pub const MAX_CREDENTIAL_NAME: usize = 64;
+/// ADR-0162 (b): a start passes one descriptor, so a kind names at most one login for one.
+pub const MAX_CREDENTIAL_FD_ENV: usize = 1;
 
 /// `[accounts]` (ADR-0084, ADR-0134).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -536,6 +539,11 @@ pub struct Accounts {
     /// ADR-0149: allow the owner to read the default login from the bounded status command's JSON.
     #[serde(default)]
     pub default_login: Option<DefaultLoginFormat>,
+    /// ADR-0162 (b): for a name of `credential_env`, the variable that tells the agent which inherited descriptor to read that login
+    /// from. Where the node can pass one, the login goes into a pipe and only this variable (the descriptor's number, no secret) is
+    /// set; the name itself is not. At most one ([`MAX_CREDENTIAL_FD_ENV`]); only variables checked on a real version of the agent.
+    #[serde(default)]
+    pub credential_fd_env: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1276,7 +1284,7 @@ impl Manifest {
 
     /// M8.4: whether an adapter launch of this kind already sets `var` apart from the node's skills folder, so the folder's value would
     /// not be the only one: one of the manifest's own variables (its adapter's or ACP command's environment, a secret it reads, its
-    /// account folder's variable), or one the node passes or sets for every adapter (what an adapter inherits, the temporary folder,
+    /// account folder's variable, a login's descriptor variable), or one the node passes or sets for every adapter (what an adapter inherits, the temporary folder,
     /// the launch's Git configuration, the node's own).
     fn skills_env_taken(&self, var: &str) -> bool {
         let upper = var.to_ascii_uppercase();
@@ -1294,11 +1302,12 @@ impl Manifest {
                     .flat_map(|s| s.acp.iter())
                     .flat_map(|a| a.env.keys()),
             )
-            .chain(
-                self.accounts
+            .chain(self.accounts.iter().flat_map(|a| {
+                a.credential_env
                     .iter()
-                    .flat_map(|a| a.credential_env.iter().chain(a.config_dir_env.iter())),
-            );
+                    .chain(a.config_dir_env.iter())
+                    .chain(a.credential_fd_env.values())
+            }));
         node || own.any(|n| n.eq_ignore_ascii_case(var))
     }
 
@@ -1459,6 +1468,24 @@ impl Manifest {
                     .all(|n| credential_name_ok(n) && seen.insert(n.to_ascii_uppercase()));
             if !ok {
                 return Err(invalid("accounts.credential_env"));
+            }
+            // ADR-0162 (b): each key a declared login name, each value a plain variable name that names no login or folder, each once.
+            let mut fds = HashSet::new();
+            let fd_ok = a.credential_fd_env.is_empty()
+                || (self.min_engine >= 25
+                    && a.credential_fd_env.len() <= MAX_CREDENTIAL_FD_ENV
+                    && a.credential_fd_env.iter().all(|(name, var)| {
+                        a.credential_env.contains(name)
+                            && credential_name_ok(var)
+                            && !a.credential_env.iter().any(|c| c.eq_ignore_ascii_case(var))
+                            && !a
+                                .config_dir_env
+                                .as_deref()
+                                .is_some_and(|d| d.eq_ignore_ascii_case(var))
+                            && fds.insert(var.to_ascii_uppercase())
+                    }));
+            if !fd_ok {
+                return Err(invalid("accounts.credential_fd_env"));
             }
             // ADR-0134: one plain variable name, not reserved and not one of the kind's credential names (which are scrubbed).
             if a.config_dir_env.as_deref().is_some_and(|n| {
@@ -2668,6 +2695,46 @@ mod launch_tests {
             &many,
         ] {
             assert!(with_env(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_login_on_a_descriptor_is_declared_for_a_login_name_only() {
+        let with_fd = |engine: u32, fds: &str| {
+            Manifest::parse(&format!(
+                "{}\n[accounts]\nconfig_dir_env = \"K_HOME\"\ncredential_env = [\"K_TOKEN\", \"K_KEY\"]\ncredential_fd_env = {fds}\n",
+                with("").replace("min_engine = 2", &format!("min_engine = {engine}"))
+            ))
+        };
+        let ok = with_fd(25, "{ K_KEY = \"K_KEY_FILE_DESCRIPTOR\" }").unwrap();
+        let accounts = ok.accounts.clone().unwrap();
+        assert_eq!(
+            accounts.credential_fd_env.into_iter().collect::<Vec<_>>(),
+            [("K_KEY".to_string(), "K_KEY_FILE_DESCRIPTOR".to_string())]
+        );
+        // The node sets it, so the skills folder's variable may not be it (as with the login names).
+        assert!(ok.skills_env_taken("k_key_file_descriptor"));
+        assert!(with_fd(25, "{}")
+            .unwrap()
+            .accounts
+            .unwrap()
+            .credential_fd_env
+            .is_empty());
+        for (engine, bad) in [
+            (24, "{ K_KEY = \"K_FD\" }"),
+            (25, "{ OTHER = \"K_FD\" }"),
+            (25, "{ k_key = \"K_FD\" }"),
+            (25, "{ K_KEY = \"K_TOKEN\" }"),
+            (25, "{ K_KEY = \"k_token\" }"),
+            (25, "{ K_KEY = \"K_HOME\" }"),
+            (25, "{ K_KEY = \"PATH\" }"),
+            (25, "{ K_KEY = \"AGORA_FD\" }"),
+            (25, "{ K_KEY = \"1FD\" }"),
+            (25, "{ K_KEY = \"\" }"),
+            (25, "{ K_KEY = \"K_FD\", K_TOKEN = \"k_fd\" }"),
+            (25, "{ K_KEY = \"K_FD\", K_TOKEN = \"K_FD2\" }"),
+        ] {
+            assert!(with_fd(engine, bad).is_err(), "{engine} {bad}");
         }
     }
 

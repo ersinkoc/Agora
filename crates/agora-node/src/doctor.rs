@@ -1181,13 +1181,22 @@ fn version_older(a: &str, b: &str) -> bool {
     }
 }
 
-/// ADR-0162 (b): whether some kind gets its login by descriptor. Step 2 turns this on with the first such kind; until then a holder of
-/// link version 3 loses nothing, so `agora doctor` does not call it legacy.
-pub const DESCRIPTOR_LOGINS_IN_USE: bool = false;
+/// ADR-0162 (b): whether some kind may get its login by descriptor here: this system passes one and a manifest the node loads from
+/// `manifests_dir` declares `[accounts] credential_fd_env`. Until then a holder of link version 3 loses nothing, so `agora doctor`
+/// does not call it legacy.
+pub fn descriptor_logins_in_use(manifests_dir: &Path) -> bool {
+    agora_platform::PASSES_DESCRIPTORS
+        && crate::manifests::load(manifests_dir).0.iter().any(|l| {
+            l.manifest
+                .accounts
+                .as_ref()
+                .is_some_and(|a| !a.credential_fd_env.is_empty())
+        })
+}
 
 /// ADR-0093 and ADR-0137: warn about the holder's negotiated link version using the node's note. The check never contacts it.
-pub fn holder_checks(home: &Path) -> Vec<Check> {
-    holder_checks_with(home, DESCRIPTOR_LOGINS_IN_USE)
+pub fn holder_checks(home: &Path, manifests_dir: &Path) -> Vec<Check> {
+    holder_checks_with(home, descriptor_logins_in_use(manifests_dir))
 }
 
 /// [`holder_checks`] with the ADR-0162 (b) switch given: with `descriptor_logins` a holder below link version 4 is legacy too (the
@@ -2665,6 +2674,26 @@ mod tests {
         // An unreadable line forbids skipping permissions; the doctor says what the node does.
         assert_eq!(find(&c, "skip-permissions")[0].detail, "forbid");
     }
+    #[test]
+    fn a_v3_holder_is_legacy_once_a_loaded_kind_takes_its_login_by_descriptor() {
+        let d = tmp("descriptor-logins");
+        let m = d.join("m");
+        std::fs::create_dir_all(&m).unwrap();
+        // The kinds shipped with this build declare none yet.
+        assert!(!descriptor_logins_in_use(&m));
+        std::fs::write(
+            m.join("fdkind.toml"),
+            "kind = \"fdkind\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 25\n[process]\nlaunch = [\"fdkind\"]\n\
+             [accounts]\ncredential_env = [\"FD_KEY\"]\ncredential_fd_env = { FD_KEY = \"FD_KEY_FD\" }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            descriptor_logins_in_use(&m),
+            agora_platform::PASSES_DESCRIPTORS
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
     #[test]
     fn credentials_are_reported_by_name_for_the_kinds_that_declare_them() {
         let d = tmp("credentials");

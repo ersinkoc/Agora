@@ -147,3 +147,82 @@ fn a_holder_below_link_version_4_keeps_the_agent_with_the_login_in_its_environme
     assert_eq!(written(&out), "key=sk-v3 fd=none\n.\n");
     session.end_agent("a1").unwrap();
 }
+
+/// ADR-0162 (b) step 2 (t-5251): a node's own start of a kind whose manifest names its login's descriptor variable, through the real
+/// holder. Link version 4: the agent is held and reads the login from the pipe, its own name in no variable. Below it: held as well,
+/// with the login in its environment (T29's window), and no descriptor variable.
+fn held_login(below: bool) -> String {
+    use agora_node::credentials::{Credentials, Secret, SecretStore};
+    use agora_node::supervisor::{RestartPolicy, StartRequest, Supervisor, SupervisorConfig};
+    let rig = Rig::new(if below { "sup-v3" } else { "sup-v4" });
+    let out = rig.root.join("login.out");
+    let script = format!(
+        r#"{{ echo "key=${{FDK_KEY:-none}}"; if [ -n "${{FDK_KEY_FD:-}}" ]; then cat /dev/fd/$FDK_KEY_FD; echo; fi; echo .; }} > {o}.tmp; mv {o}.tmp {o}; sleep 30"#,
+        o = out.display()
+    );
+    let launch = serde_json::to_string(&["/bin/sh", "-c", &script]).unwrap();
+    let manifest = agora_adapters::Manifest::parse(&format!(
+        "kind = \"fdk\"\ndisplay_name = \"fdk\"\nversion = \"1\"\nmin_engine = 25\n[process]\nlaunch = {launch}\n\
+         [accounts]\ncredential_env = [\"FDK_KEY\"]\ncredential_fd_env = {{ FDK_KEY = \"FDK_KEY_FD\" }}\n"
+    ))
+    .unwrap();
+    let store = SecretStore::in_data(&rig.root.join("data"));
+    store
+        .set("FDK_KEY", &Secret::new("sk-held").unwrap())
+        .unwrap();
+    let mut s = Supervisor::new(SupervisorConfig {
+        node: agora_core::NodeId::new("hold-pass"),
+        restart: RestartPolicy::default(),
+        terminal: agora_node::terminal::TerminalOptions::default(),
+        limits: agora_node::supervisor::NodeLimits::default(),
+    });
+    s.register(manifest);
+    s.set_credentials(Credentials::new(
+        store,
+        [("fdk".to_string(), vec!["FDK_KEY".to_string()])].into(),
+    ));
+    let hub = std::sync::Arc::new(rig.hub());
+    if below {
+        hub.speak_below_passing();
+    }
+    s.set_holder(hub);
+    let folder = rig.root.join("folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.to_string_lossy().into_owned();
+    let id = s
+        .start_in_directory(
+            &StartRequest {
+                kind: "fdk".into(),
+                checkout: folder.clone(),
+                worktree_root: rig.root.join("worktrees"),
+                name: "login".into(),
+                base: None,
+            },
+            agora_core::ProjectId::directory("hold-pass", &path),
+            Instant::now(),
+        )
+        .expect("start");
+    assert!(
+        s.held_agents().0.contains(&id),
+        "not started through the holder"
+    );
+    let got = written(&out);
+    s.stop(&id).unwrap();
+    got
+}
+
+#[test]
+fn a_held_start_of_a_kind_that_reads_a_descriptor_gets_its_login_on_the_pipe() {
+    if !agora_platform::HOLDER_BUILT {
+        return;
+    }
+    assert_eq!(held_login(false), "key=none\nsk-held\n.\n");
+}
+
+#[test]
+fn a_held_start_through_a_holder_below_version_4_gets_its_login_in_the_environment() {
+    if !agora_platform::HOLDER_BUILT {
+        return;
+    }
+    assert_eq!(held_login(true), "key=sk-held\n.\n");
+}

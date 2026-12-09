@@ -113,3 +113,13 @@ Windows, so the start change is designed once for every system.
   with a login fails after its spawn ends the link instead of answering `Failed`, so that start fails too (agent-204's review).
   **Step 2 must** give `launch_held_adapter` (adapters through the holder, `StartPipePassing`, which nothing sends yet) the same
   branches as `launch_held` (`after_passing_try`, and a failure once the agent runs fails the start).
+- **Step 2, terminal kinds** (t-5251). A manifest names the variable a kind reads its login's descriptor from
+  (`[accounts] credential_fd_env = { NAME = "VAR" }`, engine 25, one per kind; [the manifest](../specs/agent-manifest.md#login-on-a-descriptor-accounts-credential_fd_env-adr-0162-b)).
+  For a terminal start with no account chosen, a listed login of such a kind goes into a pipe where this start can pass one
+  (`Supervisor::login_route`: a system that passes descriptors, and for a held start a holder of link version 4); its own name is then
+  set nowhere, the node's inherited copy included, and the variable holds the descriptor's number. A pipe that cannot be made fails the
+  start: it never falls back to the environment. A holder below version 4 keeps the environment route and logs `holder.pass_by_env`
+  once; `agora doctor`'s `holder-link-legacy` covers version 3 as soon as a loaded manifest declares the field
+  (`doctor::descriptor_logins_in_use`). Adapter (ACP) starts keep the environment: whether an adapter hands an inherited descriptor on
+  to the agent it starts needs its own check on a real version, so the note above moves to step 3 (t-5253) with them. No shipped
+  manifest declares the field until its variable is checked on a real version (ADR-0059), first Claude Code's.

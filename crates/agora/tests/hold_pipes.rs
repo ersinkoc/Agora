@@ -832,13 +832,14 @@ fn doctor_warns_about_a_running_version_two_holder() {
     );
     agora_node::holder_note::write(&home, LINK_VERSION_PIPES, pid, start + 1);
     assert!(
-        agora_node::doctor::holder_checks(&home).is_empty(),
+        agora_node::doctor::holder_checks_with(&home, false).is_empty(),
         "stale note"
     );
-    // ADR-0162 (b): a version 3 holder is legacy only once some kind gets its login by descriptor (step 2); version 4 never is.
+    // ADR-0162 (b): a version 3 holder is legacy only once some kind may get its login by descriptor (`descriptor_logins_in_use`);
+    // version 4 never is.
     agora_node::holder_note::write(&home, LINK_VERSION_PROOF, pid, start);
     assert!(
-        agora_node::doctor::holder_checks(&home).is_empty(),
+        agora_node::doctor::holder_checks_with(&home, false).is_empty(),
         "v3 holder, no kind passes"
     );
     let v3 = agora_node::doctor::holder_checks_with(&home, true);

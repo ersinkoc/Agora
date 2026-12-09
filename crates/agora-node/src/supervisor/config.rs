@@ -1478,6 +1478,16 @@ impl Supervisor {
             .collect()
     }
 
+    /// ADR-0162 (b): the kind's login names it reads from an inherited descriptor, each with the variable naming that descriptor
+    /// (`[accounts] credential_fd_env`).
+    pub(super) fn credential_fd_vars(&self, kind: &str) -> BTreeMap<String, String> {
+        self.kinds
+            .get(kind)
+            .and_then(|k| k.manifest.accounts.as_ref())
+            .map(|a| a.credential_fd_env.clone())
+            .unwrap_or_default()
+    }
+
     /// ADR-0084: what an agent of `kind` gets and loses in its environment.
     pub(super) fn credential_plan(&self, kind: &str) -> crate::credentials::Plan {
         self.credentials
