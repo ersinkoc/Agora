@@ -160,6 +160,8 @@ describe('the frame\'s page', () => {
     const app = constant('APP_CSP') ?? '';
     expect(app).toContain("frame-src 'self'");
     expect(app).toContain("frame-ancestors 'none'");
+    // t-5245: no plugin-like content, no base and no form that leaves the window, even if an HTML sink ever appears.
+    for (const d of ["object-src 'none'", "base-uri 'none'", "form-action 'none'"]) expect(app).toContain(d);
     // The window's own policy is not loosened for plugins: no blob scripts, no other frames.
     expect(app).not.toContain('blob:');
     expect(app).not.toMatch(/script-src/);

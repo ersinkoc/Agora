@@ -1089,9 +1089,11 @@ fn plugin_frame_page<'a>(body: &'a [u8], host: &str) -> std::borrow::Cow<'a, [u8
 pub const PLUGIN_FRAME_PATH: &str = "/plugin-frame.html";
 
 /// The window's page policy. The only frame it shows is its own plugin frame page (`frame-src 'self'`): every other page of the hub
-/// refuses to be framed (`X-Frame-Options: DENY`, `frame-ancestors 'none'`).
+/// refuses to be framed (`X-Frame-Options: DENY`, `frame-ancestors 'none'`). t-5245: the window uses no `<object>` or `<embed>`, no
+/// `<base>` and no form that submits (each `<form>` handles its own submit), so markup that ever reached the page could neither load a
+/// plugin, move the page's relative addresses nor post a form elsewhere; `base-uri` and `form-action` do not fall back on `default-src`.
 const APP_CSP: &str = "default-src 'self'; connect-src 'self' ws: wss:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
-                       frame-src 'self'; frame-ancestors 'none'";
+                       frame-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 /// The plugin frame page's own policy: opaque even when opened on its own (`sandbox allow-scripts`), the window's loader and the
 /// blobs it makes inside the frame, no connection to anywhere (WebSocket included; WebRTC too where the engine enforces `webrtc`,
@@ -1377,7 +1379,8 @@ mod tests {
     // The window's headers, exactly: framed by no one, framing only the hub's own plugin frame page (ADR-0114 Amendment A).
     const APP_HEADERS: &str = "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n\
         Content-Security-Policy: default-src 'self'; connect-src 'self' ws: wss:; style-src 'self' 'unsafe-inline'; \
-        img-src 'self' data:; frame-src 'self'; frame-ancestors 'none'\r\nCache-Control: no-cache\r\n";
+        img-src 'self' data:; frame-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'\r\n\
+        Cache-Control: no-cache\r\n";
     // The plugin frame page's headers, exactly: opaque even on its own, no network, framed only by the hub's own pages.
     const FRAME_HEADERS: &str = "X-Content-Type-Options: nosniff\r\nX-Frame-Options: SAMEORIGIN\r\nReferrer-Policy: no-referrer\r\n\
         Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'self' blob:; \

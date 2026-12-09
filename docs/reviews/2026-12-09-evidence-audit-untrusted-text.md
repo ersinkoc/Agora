@@ -100,7 +100,7 @@ pattern costs (F2080, F2082).
 ## Observations, not findings
 
 - The window's policy has no `base-uri`, `form-action` or `object-src 'none'` (1c). With no HTML sink they add nothing today. They
-  are cheap hardening if one ever appears.
+  are cheap hardening if one ever appears. Since t-5245 the window's policy sets all three to `'none'`.
 
 ## Boundaries
 
