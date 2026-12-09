@@ -398,6 +398,36 @@ impl Scope {
         ev.body.as_ref().is_some_and(|b| board_project(b).is_some())
     }
 
+    fn team_member_visible(&self, node: &str, agent: &str, project: &str) -> bool {
+        let project = pq(node, project);
+        // Like a board claimer, an assigned member can exist before its agent is announced.
+        self.projects.contains(&project)
+            && self
+                .agents
+                .get(&qualified(node, agent))
+                .is_none_or(|known| known == &project)
+    }
+
+    /// Team versions still advance when a change has no visible members (ADR-0155).
+    pub(crate) fn redact_team_roster(&self, ev: &Event) -> Option<Event> {
+        let Some(Body::TeamChanged(team)) = &ev.body else {
+            return None;
+        };
+        let visible = |agent: &v1::TeamAgentIdentity| {
+            self.team_member_visible(&agent.node_id, &agent.agent_id, &team.project_id)
+        };
+        let member_visible = |member: &v1::TeamMember| member.agent.as_ref().is_some_and(visible);
+        if team.upserted.iter().all(member_visible) && team.removed.iter().all(visible) {
+            return None;
+        }
+        let mut shown = ev.clone();
+        if let Some(Body::TeamChanged(team)) = &mut shown.body {
+            team.upserted.retain(member_visible);
+            team.removed.retain(visible);
+        }
+        Some(shown)
+    }
+
     /// An admitted helper does not grant visibility into the agent that started it (ADR-0049).
     pub(crate) fn redact_helper_parent(&self, ev: &Event) -> Option<Event> {
         let (local, remote_node, remote_agent) = match ev.body.as_ref()? {
@@ -598,14 +628,24 @@ impl Scope {
                         self.projects.contains(&pq(writer, project))
                     }
                 })
-                // t-2128 S7a: a cut never holds the leader's grant (the owner's full window alone sees it).
                 .map(|(key, team)| {
-                    let team = match team.grant {
-                        Some(_) => std::sync::Arc::new(crate::projection::teams::TeamView {
-                            grant: None,
-                            ..team.as_ref().clone()
-                        }),
-                        None => team.clone(),
+                    let (_, project) = key;
+                    let visible =
+                        |node: &str, agent: &str| self.team_member_visible(node, agent, project);
+                    // t-2128 S7a: the leader's grant stays in the owner's full window.
+                    let team = if team.grant.is_none()
+                        && team
+                            .members
+                            .keys()
+                            .all(|(node, agent, _)| visible(node, agent))
+                    {
+                        team.clone()
+                    } else {
+                        let mut cut = team.as_ref().clone();
+                        cut.grant = None;
+                        cut.members
+                            .retain(|(node, agent, _), _| visible(node, agent));
+                        std::sync::Arc::new(cut)
                     };
                     (key.clone(), team)
                 }),
@@ -1304,6 +1344,97 @@ mod tests {
             granted.iter().map(ToString::to_string).collect(),
             &View::default(),
         )
+    }
+
+    #[test]
+    fn team_rosters_keep_only_agents_in_projects_granted_on_their_machine() {
+        let mut view = View::default();
+        for (node, id, project) in [
+            ("laptop", "visible", "p"),
+            ("laptop", "other-project", "q"),
+            ("desktop", "other-machine", "p"),
+        ] {
+            view.apply(&agent(node, id, project));
+        }
+        let member = |node: &str, agent_id: &str| v1::TeamMember {
+            agent: Some(v1::TeamAgentIdentity {
+                node_id: node.into(),
+                agent_id: agent_id.into(),
+                first_run_id: vec![1; 16],
+            }),
+            role: v1::TeamRole::Developer as i32,
+            bound_run_id: vec![2; 16],
+        };
+        let visible = member("laptop", "visible");
+        let offline = member("laptop", "offline");
+        let offline_elsewhere = member("desktop", "offline");
+        let other_project = member("laptop", "other-project");
+        let other_machine = member("desktop", "other-machine");
+        let team = ev(
+            crate::ca::RESERVED_HUB_ID,
+            Body::TeamChanged(v1::TeamChanged {
+                project_id: "p".into(),
+                team_version: 1,
+                upserted: vec![
+                    offline.clone(),
+                    visible.clone(),
+                    offline_elsewhere,
+                    other_project.clone(),
+                    other_machine.clone(),
+                ],
+                ..Default::default()
+            }),
+        );
+        view.apply(&team);
+        let team_key = (String::new(), "p".to_string());
+        assert_eq!(view.teams[&team_key].members.len(), 5);
+        let scope = Scope::from_view(["laptop/p".into()].into(), &view).with_shared_boards();
+        assert!(scope.board_agent_visible("laptop/offline", "p"));
+        assert!(!scope.board_agent_visible("desktop/offline", "p"));
+        let snapshot = scope.filter_view(&view);
+        let expected = [offline, visible.clone()];
+        assert_eq!(snapshot.teams[&team_key].wire("", "p").members, expected);
+        let both_projects = Scope::from_view(["laptop/p".into(), "laptop/q".into()].into(), &view)
+            .with_shared_boards()
+            .filter_view(&view);
+        assert_eq!(
+            both_projects.teams[&team_key].wire("", "p").members,
+            expected
+        );
+        let Some(Body::TeamChanged(shown)) =
+            scope.redact_team_roster(&team).and_then(|event| event.body)
+        else {
+            panic!("expected a projected team change");
+        };
+        assert_eq!(shown.upserted, expected);
+        assert_eq!(shown.team_version, 1);
+        let removals = ev(
+            crate::ca::RESERVED_HUB_ID,
+            Body::TeamChanged(v1::TeamChanged {
+                project_id: "p".into(),
+                team_version: 2,
+                removed: vec![other_machine.agent.unwrap(), other_project.agent.unwrap()],
+                ..Default::default()
+            }),
+        );
+        let Some(Body::TeamChanged(shown)) = scope
+            .redact_team_roster(&removals)
+            .and_then(|event| event.body)
+        else {
+            panic!("expected an empty projected team change to advance the version");
+        };
+        assert!(shown.removed.is_empty());
+        assert_eq!(shown.team_version, 2);
+        let visible = ev(
+            crate::ca::RESERVED_HUB_ID,
+            Body::TeamChanged(v1::TeamChanged {
+                project_id: "p".into(),
+                team_version: 3,
+                upserted: vec![visible],
+                ..Default::default()
+            }),
+        );
+        assert!(scope.redact_team_roster(&visible).is_none());
     }
 
     #[test]

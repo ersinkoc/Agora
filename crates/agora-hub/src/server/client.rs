@@ -1578,6 +1578,14 @@ where
                                 };
                                 Some(event)
                             }
+                            Some(s)
+                                if matches!(
+                                    d.event.body,
+                                    Some(v1::event::Body::TeamChanged(_))
+                                ) =>
+                            {
+                                s.redact_team_roster(&d.event)
+                            }
                             Some(s) => s.redact_helper_parent(&d.event),
                             None => None,
                         };
