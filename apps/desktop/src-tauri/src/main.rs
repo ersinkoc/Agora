@@ -1817,10 +1817,7 @@ mod tests {
             .1,
             "3 agents need you."
         );
-        assert_eq!(
-            say("en", Text::Approvals(2)).1,
-            "2 approvals are waiting for you."
-        );
+        assert_eq!(say("en", Text::Approvals(2)).1, "2 requests need your OK.");
         assert_eq!(
             say("tr-TR", named(Kind::NeedsYou, "a")).1,
             "a sizi bekliyor."
