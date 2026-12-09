@@ -65,10 +65,10 @@ describe('Team chat’s second area', () => {
     expect(rows()[0]?.getAttribute('aria-current')).toBeTruthy();
   });
 
-  it('says a room has no messages yet on its second line, as the others say when (t-4667)', () => {
+  it('lists an empty room by name (t-5392)', () => {
     draw(undefined);
     const empty = rows().find((r) => r.textContent?.includes('Everyone in ui-polish'));
-    expect(empty?.querySelector('[data-chat-room] span')?.textContent).toBe('No messages yet');
+    expect(empty?.querySelector('[data-chat-room]')?.textContent).toBe('Everyone in ui-polish');
   });
 
   it('lets a room’s or a conversation’s name take a second line before it is cut (t-4667)', () => {

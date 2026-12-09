@@ -460,7 +460,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
         <h2 className="fleet-home-head__title">{t('home-title')}</h2>
         <span className="muted">{homeFacts}</span>
       </header>}
-      <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} onMore={onMore} review={framed} all={allAsks} onAll={setAllAsks} />
+      {(!framed || view.attention.length > 0) && <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} onMore={onMore} review={framed} all={allAsks} onAll={setAllAsks} />}
       {pairing && <PairRecentList recent={pairing.recent} />}
       {pairing?.window?.open && <PairWindowControl ui={pairing} />}
       <section className="fleet-groups" aria-label={t('fleet-panel')}>

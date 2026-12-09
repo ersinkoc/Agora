@@ -8,6 +8,7 @@ import { getLanguage, t } from '../i18n';
 import { Details } from '../components/Inspector';
 import { AskTimes } from '../components/AskTimes';
 import { BoardColumns } from '../components/BoardView';
+import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
 import { AgentAvatar, ListRow } from '../components/kit';
 import { agentKindOf } from '../net/fleet';
@@ -134,19 +135,21 @@ function NeedsSecond({ state, nav, actions }: PlaceProps) {
       })}
       {waiting.map((a) => <ListRow key={a.id} onClick={() => actions.openAgent(a.id)} leading={<span aria-hidden className="shell-dot shell-dot--needs" />}
         label={<span className="shell-two"><b>{a.name}</b><span>{a.machine}{a.project ? ` · ${a.project}` : ''}</span></span>} />)}
-      {list.length === 0 && waiting.length === 0 && <SideCalm line={t('attention-empty')} hint={t('shell-calm-needs-hint')} />}
     </div>
   </>;
 }
 
 // The chosen request whole (t-4271, NeedsRequest.tsx): the chosen one, else the one that expires first, as Board opens on a project; the
-// crumb and the row follow it. With no request, every agent that waits, or the calm line.
+// crumb and the row follow it. With no request, show the agents that wait or the main area's empty state.
 function NeedsMain(p: PlaceProps) {
   const { item, go } = p.nav;
   const list = needsOrder(p.state);
   const one = list.find((x) => x.id === item) ?? list[0];
   useEffect(() => { if (one && item !== one.id) go('needs', one.id); }, [one, item, go]);
-  if (!one) return <DetailsMain {...p} tab="needs" />;
+  if (!one && (p.state.attention.length || p.actions.pairing?.cards.length || p.state.notice)) return <DetailsMain {...p} tab="needs" />;
+  if (!one) return <div className="shell-scroll" data-plugin-notice-needs="">
+    <EmptyState icon="check" title={t('attention-empty')} hint={t('shell-calm-needs-hint')} />
+  </div>;
   const agent = p.state.fleet.find((a) => a.id === one.agentId);
   const resolve = p.actions.resolve;
   return <div className="shell-scroll">

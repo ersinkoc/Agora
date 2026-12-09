@@ -78,15 +78,13 @@ function ChatSecond(p: PlaceProps) {
         // t-4476: the room's own unread (its channel and person posts), never its agents' direct messages, which are a conversation's.
         const count = unreadIn.rooms.get(r.key) ?? 0;
         return <ListRow key={r.key} current={c?.room?.key === r.key} onClick={() => pick(r.key)} leading={<Icon name="chat" className="size-4 text-muted" />}
-          label={<span className="shell-two" data-chat-room><b>{roomLabel(r)}</b>{count > 0 ? <span>{t('agent-unread', { count })}</span> : r.lastMs ? <span><When atMs={r.lastMs} now={state.now} className="" /></span> : <span>{t('team-chat-room-empty')}</span>}</span>} />;
+          label={<span className="shell-two" data-chat-room><b>{roomLabel(r)}</b>{count > 0 ? <span>{t('agent-unread', { count })}</span> : r.lastMs ? <span><When atMs={r.lastMs} now={state.now} className="" /></span> : null}</span>} />;
       })}
       {talks.map((x) => {
         const count = unreadIn.talks.get(x.key) ?? 0;
         return <ListRow key={x.key} current={c?.talk?.key === x.key} onClick={() => pick(x.key)} leading={<Icon name="chat" className="size-4 text-muted" />}
           label={<span className="shell-two" data-chat-talk><b>{talkLabel(state.fleet, x)}</b>{count > 0 ? <span>{t('agent-unread', { count })}</span> : <span><When atMs={x.lastMs} now={state.now} className="" /></span>}</span>} />;
       })}
-      {/* t-4126: nothing held and nothing unread: the calm line under the rooms, which stay (the composer can still write to them). */}
-      {messages.length === 0 && unread(state) === 0 && <div className="shell-calm" role="status"><p>{t('empty-messages-title')}</p><p>{t('empty-messages-hint')}</p></div>}
     </div>
   </>;
 }

@@ -6,7 +6,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { saveGroupBy } from '../net/fleetPrefs';
 import type { ApprovalModel, MachineModel } from '../net/view';
@@ -41,6 +41,16 @@ describe("the shell's Home", () => {
     expect(host.querySelector('.fleet-summary')).toBeNull();
     expect(host.querySelector('.kit-stat')).toBeNull();
     expect(host.querySelector('[role=radiogroup]')).toBeNull();
+  });
+
+  it('leaves the calm state to the sidebar in the shell and keeps it in standalone Home', () => {
+    const active = [agent('active')];
+    const show = (framed: boolean) => act(() => root.render(<FleetConsole framed={framed} fleet={active} machines={machines}
+      approvals={[]} link="live" now={NOW} onOpen={() => {}} />));
+    show(true);
+    expect(host.querySelector('.fleet-attention')).toBeNull();
+    show(false);
+    expect(host.querySelector('.fleet-calm')?.textContent).toBe(t('attention-empty'));
   });
 
   // t-4358 (UI round 4, R4-2; the round 3 close audit, gap 2): the frame's Home.
