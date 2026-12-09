@@ -1572,6 +1572,399 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-5306: the checkout's own config files a window test writes: the repository's, and the worktree's (with
+    /// `extensions.worktreeConfig` on, so git reads it).
+    const WINDOW_FILES: [&str; 2] = [".git/config", ".git/config.worktree"];
+
+    /// Appends `config` to `file` of the checkout (one of [`WINDOW_FILES`]); for the worktree's file, `extensions.worktreeConfig` is
+    /// turned on first. The checkout's config as it was before, to put back with [`window_restore`].
+    fn window_append(down: &Path, file: &str, config: &str) -> String {
+        let before = std::fs::read_to_string(down.join(".git/config")).unwrap();
+        if file.ends_with(".worktree") {
+            git(down, &["config", "extensions.worktreeConfig", "true"]);
+        }
+        let path = down.join(file);
+        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+        text.push_str(config);
+        std::fs::write(&path, text).unwrap();
+        before
+    }
+
+    fn window_restore(down: &Path, before: String) {
+        std::fs::write(down.join(".git/config"), before).unwrap();
+        let _ = std::fs::remove_file(down.join(".git/config.worktree"));
+    }
+
+    /// t-5306: the look with `config` appended to `file` in the window, after the node's check and before the fetch. With the worktree's
+    /// file, `extensions.worktreeConfig` is on before the look, so the check reads that file too. The checkout's config is put back.
+    fn window_write(
+        down: &Path,
+        fetch: &CheckpointFetch,
+        tip: &str,
+        file: &'static str,
+        config: String,
+    ) -> CheckpointReach {
+        let before = std::fs::read_to_string(down.join(".git/config")).unwrap();
+        if file.ends_with(".worktree") {
+            git(down, &["config", "extensions.worktreeConfig", "true"]);
+        }
+        BEFORE_FETCH.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |checkout: &Path| {
+                let path = checkout.join(file);
+                let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+                text.push_str(&config);
+                std::fs::write(&path, text).unwrap();
+            }));
+        });
+        let reach = look(down, Some(fetch), tip, 0);
+        BEFORE_FETCH.with(|hook| *hook.borrow_mut() = None);
+        window_restore(down, before);
+        reach
+    }
+
+    /// t-5306: a window test's control: `config` in `file` of the checkout, and a plain `git ls-remote url` there, as the person's git
+    /// runs it. The checkout's config is put back.
+    fn window_control(down: &Path, file: &str, config: &str, url: &str) {
+        let before = window_append(down, file, config);
+        let mut control = Command::new("git");
+        control.arg("-C").arg(down).args(["ls-remote", url]);
+        let _ = away_from_the_person(&mut control).output().unwrap();
+        window_restore(down, before);
+    }
+
+    /// The heads of the requests a fixture server received.
+    type Heads = std::sync::Arc<Mutex<Vec<String>>>;
+
+    /// Reads one request head (up to its empty line) from `stream`; `None` when the stream ends or fails first.
+    fn window_head(stream: &mut impl std::io::Read) -> Option<String> {
+        let mut seen = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => return None,
+                Ok(n) => seen.extend_from_slice(&buf[..n]),
+            }
+        }
+        Some(String::from_utf8_lossy(&seen).into_owned())
+    }
+
+    /// t-5306: a server on 127.0.0.1 that keeps each request's head and answers it with a 401 that sets a cookie. Its port and the heads.
+    fn window_recording_server() -> (u16, Heads) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let heads = Heads::default();
+        let kept = heads.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                if let Some(head) = window_head(&mut stream) {
+                    kept.lock().unwrap().push(head);
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"r\"\r\nSet-Cookie: served=fixture; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        (port, heads)
+    }
+
+    /// t-5306: an https server on 127.0.0.1 whose certificate a CA of the test's own signed (`root/window-ca.pem`, which no system trusts),
+    /// counting the requests it reads after a completed handshake and answering each with a 401. Its port, the CA file and the count.
+    fn window_https_server(
+        root: &Path,
+    ) -> (
+        u16,
+        std::path::PathBuf,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair, SanType};
+        use std::io::Write;
+        use std::sync::Arc;
+        let ca_key = KeyPair::generate().unwrap();
+        let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
+        params.distinguished_name = rcgen::DistinguishedName::new();
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, "agora checkpoint fetch test CA");
+        params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        let ca = params.self_signed(&ca_key).unwrap();
+        let issuer = Issuer::from_ca_cert_pem(&ca.pem(), &ca_key).unwrap();
+        let leaf_key = KeyPair::generate().unwrap();
+        let mut leaf = CertificateParams::new(Vec::<String>::new()).unwrap();
+        leaf.subject_alt_names = vec![SanType::IpAddress(std::net::IpAddr::V4(
+            std::net::Ipv4Addr::LOCALHOST,
+        ))];
+        let leaf = leaf.signed_by(&leaf_key, &issuer).unwrap();
+        let ca_file = root.join("window-ca.pem");
+        std::fs::write(&ca_file, ca.pem()).unwrap();
+        let config = Arc::new(
+            rustls::ServerConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![leaf.der().clone()],
+                rustls::pki_types::PrivateKeyDer::Pkcs8(leaf_key.serialize_der().into()),
+            )
+            .unwrap(),
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = requests.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let config = Arc::clone(&config);
+                let count = count.clone();
+                std::thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let tls = rustls::ServerConnection::new(config).unwrap();
+                    let mut stream = rustls::StreamOwned::new(tls, stream);
+                    if window_head(&mut stream).is_some() {
+                        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"r\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                });
+            }
+        });
+        (port, ca_file, requests)
+    }
+
+    /// t-5306 (t-4618's proof): an `http.proxy` written into the checkout's config or its worktree's config in the window is never
+    /// connected to. The same key in the same file sends a plain `git ls-remote` through it (the control).
+    #[test]
+    fn an_http_proxy_written_in_the_window_is_never_used() {
+        let (root, tip) = remote_and_clone("http-proxy-window");
+        let down = root.join("down");
+        let url = format!("http://127.0.0.1:{}/r.git", unauthorized_server());
+        git(&down, &["remote", "set-url", "origin", &url]);
+        let fetch = CheckpointFetch::with_transports("http");
+        let mut used = Vec::new();
+        for file in WINDOW_FILES {
+            let (proxy, offered) = counting_listener();
+            let config = format!("[http]\n\tproxy = http://127.0.0.1:{proxy}\n");
+            let reach = window_write(&down, &fetch, &tip, file, config.clone());
+            assert_eq!(reach, CheckpointReach::Missing(tip.clone()));
+            if offered.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+                used.push(format!("{file}: the proxy written in the window was used"));
+            }
+            let seen = offered.load(std::sync::atomic::Ordering::SeqCst);
+            window_control(&down, file, &config, &url);
+            assert!(
+                offered.load(std::sync::atomic::Ordering::SeqCst) > seen,
+                "{file}: the control's proxy"
+            );
+        }
+        assert!(used.is_empty(), "{used:#?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-5306: an `http.curloptResolve` written in the window never sends the fetch to another address. The remote's host is a name no
+    /// resolver knows (`.invalid`), and the planted rule points it at a second server on 127.0.0.1, which must see nothing. The same rule
+    /// in the same file sends a plain `git ls-remote` there (the control).
+    #[test]
+    fn an_http_resolve_written_in_the_window_reaches_no_other_address() {
+        let (root, tip) = remote_and_clone("http-resolve-window");
+        let down = root.join("down");
+        let fetch = CheckpointFetch::with_transports("http");
+        let mut used = Vec::new();
+        for file in WINDOW_FILES {
+            let (port, offered) = counting_listener();
+            let url = format!("http://agora-fixture.invalid:{port}/r.git");
+            git(&down, &["remote", "set-url", "origin", &url]);
+            let config =
+                format!("[http]\n\tcurloptResolve = agora-fixture.invalid:{port}:127.0.0.1\n");
+            let reach = window_write(&down, &fetch, &tip, file, config.clone());
+            assert_eq!(reach, CheckpointReach::Missing(tip.clone()));
+            if offered.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+                used.push(format!(
+                    "{file}: the address written in the window was used"
+                ));
+            }
+            let seen = offered.load(std::sync::atomic::Ordering::SeqCst);
+            window_control(&down, file, &config, &url);
+            assert!(
+                offered.load(std::sync::atomic::Ordering::SeqCst) > seen,
+                "{file}: the control's address"
+            );
+        }
+        assert!(used.is_empty(), "{used:#?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-5306: an `http.extraHeader` written in the window is never sent: the server reads every request's head, gets the fetch's
+    /// request, and the header is not in it. The same key in the same file adds it to a plain `git ls-remote` (the control).
+    #[test]
+    fn an_http_extra_header_written_in_the_window_is_never_sent() {
+        let (root, tip) = remote_and_clone("http-header-window");
+        let down = root.join("down");
+        let fetch = CheckpointFetch::with_transports("http");
+        let planted = |heads: &Heads| {
+            heads.lock().unwrap().iter().any(|head| {
+                head.to_ascii_lowercase()
+                    .contains("x-agora-planted: window")
+            })
+        };
+        let mut used = Vec::new();
+        for file in WINDOW_FILES {
+            let (port, heads) = window_recording_server();
+            let url = format!("http://127.0.0.1:{port}/r.git");
+            git(&down, &["remote", "set-url", "origin", &url]);
+            let config = "[http]\n\textraHeader = X-Agora-Planted: window\n".to_owned();
+            let reach = window_write(&down, &fetch, &tip, file, config.clone());
+            assert_eq!(reach, CheckpointReach::Missing(tip.clone()));
+            assert!(
+                !heads.lock().unwrap().is_empty(),
+                "{file}: the fetch reached the server"
+            );
+            if planted(&heads) {
+                used.push(format!("{file}: the header written in the window was sent"));
+            }
+            heads.lock().unwrap().clear();
+            window_control(&down, file, &config, &url);
+            assert!(planted(&heads), "{file}: the control's header");
+        }
+        assert!(used.is_empty(), "{used:#?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-5306: an `http.cookieFile` with `http.saveCookies` written in the window is neither read nor written: the cookie it holds is not
+    /// sent, and the file stays as it was although the server sets a cookie. The same keys in the same file send that cookie with a plain
+    /// `git ls-remote` (the control). On the code before t-4618 only the read half failed: git ends on the 401 before curl saves the jar,
+    /// so the "not written" half guards a fetch that gets further than this fixture's.
+    #[test]
+    fn a_cookie_file_written_in_the_window_is_neither_read_nor_written() {
+        let (root, tip) = remote_and_clone("http-cookie-window");
+        let down = root.join("down");
+        let fetch = CheckpointFetch::with_transports("http");
+        let jar_text = "127.0.0.1\tFALSE\t/\tFALSE\t4102444800\tplanted\twindow\n";
+        let sent = |heads: &Heads| {
+            heads
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|head| head.contains("planted=window"))
+        };
+        let mut used = Vec::new();
+        for (i, file) in WINDOW_FILES.into_iter().enumerate() {
+            let (port, heads) = window_recording_server();
+            let url = format!("http://127.0.0.1:{port}/r.git");
+            git(&down, &["remote", "set-url", "origin", &url]);
+            let jar = root.join(format!("jar-{i}.txt"));
+            std::fs::write(&jar, jar_text).unwrap();
+            let config = format!(
+                "[http]\n\tcookieFile = {}\n\tsaveCookies = true\n",
+                slash(&jar)
+            );
+            let reach = window_write(&down, &fetch, &tip, file, config.clone());
+            assert_eq!(reach, CheckpointReach::Missing(tip.clone()));
+            assert!(
+                !heads.lock().unwrap().is_empty(),
+                "{file}: the fetch reached the server"
+            );
+            if sent(&heads) {
+                used.push(format!(
+                    "{file}: the cookie file written in the window was read"
+                ));
+            }
+            if std::fs::read_to_string(&jar).unwrap() != jar_text {
+                used.push(format!(
+                    "{file}: the cookie file written in the window was written"
+                ));
+            }
+            heads.lock().unwrap().clear();
+            window_control(&down, file, &config, &url);
+            assert!(sent(&heads), "{file}: the control's cookie");
+        }
+        assert!(used.is_empty(), "{used:#?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-5306: TLS verification turned off (`http.sslVerify = false`) or rooted in another CA (`http.sslCAInfo`) in the window: the
+    /// fetch from an https server whose CA nothing trusts still fails on verification, and the server reads no request from it. A plain
+    /// `git ls-remote` fails there too (the fixture), and one with the key in the same file gets through (the control).
+    #[test]
+    fn tls_verification_turned_off_or_rerooted_in_the_window_still_fails() {
+        let (root, tip) = remote_and_clone("http-tls-window");
+        let down = root.join("down");
+        let (port, ca, requests) = window_https_server(&root);
+        let url = format!("https://127.0.0.1:{port}/r.git");
+        git(&down, &["remote", "set-url", "origin", &url]);
+        let read = || requests.load(std::sync::atomic::Ordering::SeqCst);
+        // The fixture: unverified, git sends no request.
+        window_control(&down, ".git/config", "", &url);
+        assert_eq!(read(), 0, "an untrusted certificate was accepted");
+        let fetch = CheckpointFetch::with_transports("https");
+        let mut used = Vec::new();
+        for file in WINDOW_FILES {
+            for config in [
+                "[http]\n\tsslVerify = false\n".to_owned(),
+                format!("[http]\n\tsslCAInfo = {}\n", slash(&ca)),
+            ] {
+                let before = read();
+                let reach = window_write(&down, &fetch, &tip, file, config.clone());
+                assert_eq!(reach, CheckpointReach::Missing(tip.clone()));
+                if read() != before {
+                    used.push(format!(
+                        "{file}: {config:?} written in the window let the fetch through"
+                    ));
+                }
+                let seen = read();
+                window_control(&down, file, &config, &url);
+                assert!(read() > seen, "{file}: the control's {config:?}");
+            }
+        }
+        assert!(used.is_empty(), "{used:#?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-5306 (for t-4618 r3): a link in place of a folder on the private ref's reflog path (`logs/refs/agora/checkpoint/<task in hex>`,
+    /// a middle component, not the file) refuses the fetch, and the file where it leads is not written: git appends to a reflog that
+    /// exists, so a planted link would have the node write into a file of the agent's choosing. Without the link the same fetch brings
+    /// the checkpoint in (the control).
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_reflog_folder_refuses_the_fetch_and_leaves_its_target_unchanged() {
+        let (root, tip) = remote_and_clone("reflog-link");
+        let down = root.join("down");
+        let fetch = CheckpointFetch::with_transports("file");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("branch"), b"unchanged").unwrap();
+        let logs = down.join(".git/logs/refs/agora/checkpoint");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::os::unix::fs::symlink(&outside, logs.join(hex("t-1"))).unwrap();
+        // Every effect is collected before the test fails, so a red run says which of them the code allowed.
+        let mut allowed = Vec::new();
+        let reach = look(&down, Some(&fetch), &tip, 0);
+        if reach != CheckpointReach::Missing(tip.clone()) {
+            allowed.push(format!("the fetch was not refused: {reach:?}"));
+        }
+        let target = std::fs::read(outside.join("branch")).unwrap();
+        if target != b"unchanged" {
+            allowed.push(format!(
+                "the fetch wrote where the link leads: {:?}",
+                String::from_utf8_lossy(&target)
+            ));
+        }
+        if refs(&down).contains("refs/agora/checkpoint/") {
+            allowed.push("a private ref was published".into());
+        }
+        assert!(allowed.is_empty(), "{allowed:#?}");
+        // Control: with the link gone, the same fetch brings the checkpoint in.
+        std::fs::remove_file(logs.join(hex("t-1"))).unwrap();
+        assert_eq!(
+            look(&down, Some(&fetch), &tip, 0),
+            CheckpointReach::Fetched(format!("refs/agora/checkpoint/{}/branch", hex("t-1")))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The person's own `url.<base>.insteadOf` rules still apply, as git applies them: the longest prefix wins, the first of equal
     /// length, and a URL no rule matches is kept.
     #[test]
