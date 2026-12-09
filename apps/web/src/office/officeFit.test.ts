@@ -34,4 +34,13 @@ describe('the Office keeps its text in its boxes (R3-5)', () => {
     expect(rule('.office-route-arrow')).toMatch(/flex:\s*none/);
     expect(rule('.office-route-names:has(.office-route-to)')).toMatch(/flex-wrap:\s*wrap/);
   });
+
+  // t-4667 (UI round 8, gap 5): an offline building's tag was drawn at 80 % of the surface, so the model showed through its words and its
+  // dashed top edge was lost under the next tag's shadow. It is opaque like every tag; dashed edge and muted words say offline.
+  it('draws an offline building\'s tag opaque, its dashed edge and muted words saying offline', () => {
+    const offline = rule(".office-building-tag[data-online='false']");
+    expect(offline).not.toMatch(/background:[^;]*(transparent|color-mix)/);
+    expect(offline).toMatch(/border-style:\s*dashed/);
+    expect(offline).toMatch(/color:\s*var\(--text-muted\)/);
+  });
 });
