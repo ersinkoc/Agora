@@ -200,6 +200,8 @@ body {
 .phone-card--slab > .phone-card__why { padding: 0 var(--space-3) var(--space-2); }
 /* A plain request: the one request component (row density, stacked). Its open-the-agent button is a full touch target. */
 .phone-req .approval-req__title { align-items: center; }
+/* t-4667: the agent's icon stays on the title's first line, so a long title wraps as text alone. */
+.phone-req .approval-req__title > .kit-avatar { align-self: flex-start; }
 .phone-req__open { margin-block: calc(-1 * var(--space-2)); margin-inline-end: calc(-1 * var(--space-2)); }
 .phone-req .kit-callout__actions > .kit-btn { min-width: 0; }
 .phone-card > .start, .phone-card > .approval-req { border: 0; padding: 0; background: transparent; }
