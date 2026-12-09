@@ -86,13 +86,12 @@ machines cannot reach it.
 1. **The browser warns about the certificate.** Agora made its own certificate, which your browser does not know yet. Proceed
    past the warning only for the `https://localhost` address that `agora` opened or printed on this computer. For access from
    another device, follow [Reach your Agora from a phone or another city](remote-hub.md).
-2. **A card says "Confirm your Agora's address"**, with a name, an address and a certificate fingerprint. Run `agora hub fingerprint`
-   in a terminal on this computer and compare its CA fingerprint with the one in the card. Choose **Confirm** only if they match.
-   Your machines use the confirmed address to find your Agora again if its address changes. Keep Agora's CA out of your system's
-   trusted certificates.
+2. **If you see "Confirm your Agora's address"**, run `agora hub fingerprint` in a terminal on this computer. Compare its CA
+   fingerprint with the fingerprint on the card. Choose **Confirm** only if they match. Your machines use the confirmed address
+   to find your Agora again if its address changes. If you set Agora up to listen on this computer only, the window can open
+   straight to Home. Keep Agora's CA out of your system's trusted certificates.
 3. **Home** says "Your machines are ready. Start the first agent." with **Start an agent** and **Add a machine**. Your
-   computer is listed on the left under **Machines** with a green dot. (The card of step 2 sits at the bottom right, with **Not now** and
-   **Confirm**.)
+   computer is listed on the left under **Machines** with a green dot.
 
 Next: [Start an agent](add-an-agent.md).
 
