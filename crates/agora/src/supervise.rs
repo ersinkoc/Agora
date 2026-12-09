@@ -632,7 +632,9 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
         );
         ExitCode::from(1)
     };
-    // Started by a service manager rather than the front door, the folders may not exist yet.
+    // Started by a service manager rather than the front door, the folders may not exist yet. t-5219 F2560: Agora's folder is made (or
+    // closed) as the person's only before anything is put in it.
+    crate::private_home(&h);
     for d in ["run", "logs"] {
         if let Err(e) = std::fs::create_dir_all(h.join(d)) {
             return fail(&e);

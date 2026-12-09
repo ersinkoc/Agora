@@ -400,6 +400,10 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
         return code;
     }
     let run = || -> Result<(), String> {
+        // t-5219 F2560: a hub in its default place makes (or closes) Agora's folder around it as the person's only.
+        if o.hub_dir.is_none() {
+            crate::private_home(&home());
+        }
         private_hub_dir(&dir)?;
         let ca = load_or_create_ca(&dir)?;
         // The scripts' token is created here when missing; the client auth reads the file at each check.

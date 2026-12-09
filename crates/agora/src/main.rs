@@ -307,6 +307,16 @@ pub(crate) fn home() -> PathBuf {
         )
 }
 
+/// t-5219 F2560: Agora's own folder is the person's only (0700, never through a link): a node or hub that makes it makes it so, and a
+/// folder an older version left open to others is closed at the next start. Without it, another user on the machine could list what
+/// it holds and enter what Agora keeps there open, such as a 0700 project's copy in an agent's worktree. A folder that is a link or
+/// another user's is left as it is and said in the log: the start does not depend on it.
+pub(crate) fn private_home(dir: &std::path::Path) {
+    if let Err(e) = agora_platform::ensure_private_dir(dir) {
+        agora_node::log_line!("{}: not closed to other users: {e}", dir.display());
+    }
+}
+
 /// Options shared by the subcommands, plus leftover positional arguments.
 #[derive(Default)]
 pub(crate) struct Opts {
@@ -1208,6 +1218,7 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
         return ExitCode::from(2);
     }
     let h = home();
+    private_home(&h);
     // ADR-0104 O2: a stop request from here on ends the node cleanly (its agents in the holder keep running), within the deadline, once
     // the node is up; before, at once.
     let up = Arc::new(AtomicBool::new(false));

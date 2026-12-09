@@ -625,6 +625,9 @@ pub enum SupervisorError {
     /// F1012: the selected folder is no longer at the path that was checked (it, or a folder above it, was moved or swapped for a link
     /// between the check and the start). Nothing was started.
     FolderMoved,
+    /// t-5219 F2560 (Unix): the folder the node makes agents' worktrees in belongs to another user (or cannot be opened to check),
+    /// so no copy of a project is put there. Nothing was started.
+    WorktreesNotOwned,
     /// Windows: an argument to a `.bat`/`.cmd` agent holds a line break or NUL, which `cmd.exe` cannot carry safely. Nothing was started.
     BatchArgumentRefused,
     NotFound(AgentId),
@@ -753,6 +756,9 @@ impl SupervisorError {
             Self::FolderMoved => {
                 Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "directory.path")
             }
+            Self::WorktreesNotOwned => Error::new(ErrorCode::NodePolicyDenied)
+                .with("node_id", "")
+                .with("rule", "worktrees_not_owned"),
             Self::BatchArgumentRefused => {
                 Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "argv")
             }

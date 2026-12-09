@@ -16,6 +16,7 @@ node-policy_denied = { $rule ->
         [registry_off] This machine's policy switches the ACP registry's agents off (`agents.registry` is `off`), so { $kind } is not started.
         [registry_denied] This machine's policy switches { $kind } off (`agents.registry.deny`).
         [policy_unreadable] This machine's policy file cannot be read, so { $kind } was not started: a line in it may confine it. agora doctor names the file.
+        [worktrees_not_owned] The folder this machine keeps agents' workspaces in belongs to another user, so no workspace was made there.
        *[other] Machine { $node_id } does not allow this (rule: { $rule }).
     }
 node-resource_limit = Machine limit reached for { $resource } (limit: { $limit }).

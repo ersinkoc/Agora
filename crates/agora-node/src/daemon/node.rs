@@ -63,7 +63,16 @@ impl Node {
         // ADR-0151: whether confined agents get a user and mount namespace of their own here, probed once before any agent starts.
         let namespaces = agora_platform::prepare_agent_namespaces();
         crate::log_line!("confinement: agents' own namespaces: {}", namespaces.code());
-        std::fs::create_dir_all(&cfg.worktree_root)?;
+        // t-5219 F2560: the agents' worktrees hold copies of the person's projects, a private one included: the folder is the person's
+        // only (0700, made so or closed at each start, never through a link), so a copy is never more open than its project. A folder
+        // that is a link or another user's is said in the log; a worktree is then refused in another user's (`make_worktree`).
+        if let Err(e) = agora_platform::ensure_private_dir(&cfg.worktree_root) {
+            crate::log_line!(
+                "{}: not closed to other users: {e}",
+                cfg.worktree_root.display()
+            );
+            std::fs::create_dir_all(&cfg.worktree_root)?;
+        }
         let events = Arc::new(EventSink::open_with_cap(
             &cfg.data_dir.join("events"),
             &cfg.node_id,

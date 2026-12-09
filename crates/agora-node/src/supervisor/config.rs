@@ -169,6 +169,22 @@ impl Supervisor {
             w.room()
                 .map_err(|(resource, limit)| SupervisorError::ResourceLimit { resource, limit })?;
         }
+        // t-5219 F2560: a worktree is a copy of the person's project, so it is made only in a folder that is the person's only (made
+        // 0700 when missing, closed when an older version left it open). A folder of another user's (or one that cannot be opened
+        // to check) is refused where that answer is exact: what is put there that user can read and change. Elsewhere (Windows, see
+        // `PRIVATE_DIR_OWNER_IS_EXACT`) it is said in the log, as a link is (a home kept on another disk), and the start goes on.
+        if let Some(root) = worktree.parent() {
+            match agora_platform::ensure_private_dir(root) {
+                Err(e)
+                    if agora_platform::PRIVATE_DIR_OWNER_IS_EXACT
+                        && e.kind() == std::io::ErrorKind::PermissionDenied =>
+                {
+                    return Err(SupervisorError::WorktreesNotOwned);
+                }
+                Err(e) => crate::log_line!("{}: not closed to other users: {e}", root.display()),
+                Ok(()) => {}
+            }
+        }
         let created = git::create_start_worktree(checkout, worktree, branch, base)?;
         if let Some(w) = &self.workspaces {
             w.record_made(worktree, checkout, branch, crate::grants::now_ms());

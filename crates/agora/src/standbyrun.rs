@@ -363,7 +363,8 @@ pub fn enable(say: &Say, o: &Opts) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     };
-    // The folders `agora` makes before it starts a role.
+    // The folders `agora` makes before it starts a role, in Agora's folder made (or closed) as the person's only (t-5219 F2560).
+    crate::private_home(&h);
     for d in ["logs", "run"] {
         if let Err(e) = std::fs::create_dir_all(h.join(d)) {
             say.err(

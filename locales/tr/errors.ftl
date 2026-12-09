@@ -15,6 +15,7 @@ node-policy_denied = { $rule ->
         [registry_off] Bu makinenin politikası ACP kayıt defterinin ajanlarını kapatıyor (`agents.registry`: `off`); { $kind } başlatılmadı.
         [registry_denied] Bu makinenin politikası { $kind } ajanını kapatıyor (`agents.registry.deny`).
         [policy_unreadable] Bu makinenin politika dosyası okunamıyor, bu yüzden { $kind } başlatılmadı: içindeki bir satır onu kısıtlıyor olabilir. agora doctor dosyanın adını söyler.
+        [worktrees_not_owned] Bu makinenin ajan çalışma alanlarını tuttuğu klasör başka bir kullanıcıya ait; orada çalışma alanı açılmadı.
        *[other] { $node_id } makinesi buna izin vermiyor (kural: { $rule }).
     }
 node-resource_limit = { $resource } için makine sınırına ulaşıldı (sınır: { $limit }).

@@ -226,6 +226,8 @@ fn install_roles(say: &Say, h: &Path, roles: &[Role]) -> ExitCode {
     if !may_act(say) {
         return ExitCode::from(1);
     }
+    // t-5219 F2560: Agora's folder is made (or closed) as the person's only before anything is put in it.
+    crate::private_home(h);
     for d in ["run", "logs"] {
         if let Err(e) = std::fs::create_dir_all(h.join(d)) {
             say.err(

@@ -1706,6 +1706,80 @@ fn code_in(text: &str) -> String {
         .to_string()
 }
 
+/// t-5219 F2560: Agora's folder and the agents' worktrees are the person's only. A hub or node that makes the folder makes it 0700 (under
+/// the common umask 022 it was 0755, and so were the worktrees: another user on the machine could list the folder and read a 0700
+/// project's copy in an agent's worktree), and one an older version left open is closed at the next start.
+#[cfg(unix)]
+#[test]
+fn agoras_folder_and_the_worktrees_are_the_persons_only() {
+    use std::os::unix::fs::PermissionsExt;
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let root = tmp("ph");
+    // Run under umask 022 as a login shell would have it, whatever the test runner's is.
+    let under_022 = |home: &Path, args: &str| {
+        let mut c = Command::new("sh");
+        c.arg("-c")
+            .arg(format!("umask 022; exec \"$0\" {args}"))
+            .arg(AGORA)
+            .env("AGORA_HOME", home)
+            .env("AGORA_LANG", "en")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        c
+    };
+    // A hub in its default place makes Agora's folder.
+    let home = root.join("h");
+    let mut hub = under_022(&home, "hub run --listen 127.0.0.1:0")
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(hub.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let _hub = Proc(hub);
+    assert!(line.contains("running on"), "{line}");
+    assert_eq!(mode(&home), 0o700, "a hub's Agora folder");
+
+    // A node makes it, and its worktrees.
+    let home = root.join("n");
+    let node = under_022(&home, "node run").spawn().unwrap();
+    let node = Proc(node);
+    let end = Instant::now() + Duration::from_secs(15);
+    while !home.join("node.sock").exists() {
+        assert!(Instant::now() < end, "node did not start");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(mode(&home), 0o700, "a node's Agora folder");
+    assert_eq!(mode(&home.join("worktrees")), 0o700, "the worktrees");
+    drop(node);
+
+    // Left open by an older version: closed at the next start.
+    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(
+        home.join("worktrees"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let _node = Proc(under_022(&home, "node run").spawn().unwrap());
+    let end = Instant::now() + Duration::from_secs(15);
+    while mode(&home.join("worktrees")) != 0o700 {
+        assert!(
+            Instant::now() < end,
+            "the worktrees stayed {:o}",
+            mode(&home.join("worktrees"))
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        mode(&home),
+        0o700,
+        "an open Agora folder closed at the start"
+    );
+}
+
 #[test]
 fn the_hubs_first_snapshot_reaches_a_client_that_sends_a_command_at_once() {
     // Seen on main after #446: `agora tui` registers its device right after connecting, and the hub's first snapshot arrived while

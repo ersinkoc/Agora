@@ -1381,6 +1381,8 @@ pub(crate) fn ensure(
 /// shows up at the hub.
 /// `resume`: `agora --resume ask|auto` for this run, passed to the node's supervisor (only a node started now uses it).
 fn up(say: &Say, home: &Path, m: &Machine, resume: Option<bool>) -> Result<(), ExitCode> {
+    // t-5219 F2560: Agora's folder is made (or closed) as the person's only before anything is put in it.
+    crate::private_home(home);
     for d in ["logs", "run"] {
         std::fs::create_dir_all(home.join(d)).map_err(|e| failed(say, &e.to_string()))?;
     }

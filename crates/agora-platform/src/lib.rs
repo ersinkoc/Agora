@@ -4136,8 +4136,13 @@ pub fn copy_link(from: &std::path::Path, to: &std::path::Path) -> io::Result<()>
     }
 }
 
+/// Whether [`ensure_private_dir`]'s `PermissionDenied` means the folder is another user's, or one this user cannot open to check (t-5219
+/// F2560). True on Unix, where the owner is one uid. Windows also counts as this user's what an elevated run of theirs made (owned by
+/// the Administrators group) only while running elevated, so a folder the person still uses gives the same answer when they are not.
+pub const PRIVATE_DIR_OWNER_IS_EXACT: bool = cfg!(unix);
+
 /// Makes `dir` exist as a folder only its user can enter (Unix 0700; Windows an owner-only ACL inherited by what it holds), creating it
-/// when missing, private from its creation (never open to what its parent passes on, not even for a moment). `InvalidInput` when it is a link or not a folder, or belongs to another user: a private folder is never reached
+/// when missing, private from its creation (never open to what its parent passes on, not even for a moment). `InvalidInput` when it is a link or not a folder; `PermissionDenied` when it belongs to another user (see [`PRIVATE_DIR_OWNER_IS_EXACT`]): a private folder is never reached
 /// through a link, and is checked and changed through one handle of the folder itself.
 pub fn ensure_private_dir(dir: &std::path::Path) -> io::Result<()> {
     if std::fs::symlink_metadata(dir).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {

@@ -275,6 +275,9 @@ checkpoint and retention decision.
     Its Part 2 ran live against a disposable hub: sign-in codes, sessions ended while a window is open, a member's and a viewer's
     reach, and codes or tokens in what the hub and node write, no finding, t-5187.
   - [x] Hub HTTP and WebSocket surface, one fix to the cache policy on private POST refusals. [The round's record](../reviews/2026-12-09-evidence-audit-hub-http.md), t-5216.
+  - [x] What a second user on the same Linux machine reaches of a person's Agora (folders, sockets, temporary files, the unit, logs),
+    one fix: Agora's folder and the agents' worktrees are the person's only, so a private project's worktree is no longer readable
+    by others. [The round's record](../reviews/2026-12-09-evidence-audit-second-user.md), t-5219.
 
 ## M2. Finish what is half built (all ADRs Accepted)
 
