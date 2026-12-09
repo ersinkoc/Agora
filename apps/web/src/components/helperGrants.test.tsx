@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { t } from '../i18n';
 import { HelperGrants, type HelperGrant } from './HelperGrants';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -118,5 +119,72 @@ describe('the standing grants a machine keeps', () => {
     expect(host.textContent).toContain('agent-3 on Mac may start up to 6 agents of any kind here at a time without asking (6 free)');
     await act(async () => { host.querySelector<HTMLButtonElement>('button')?.click(); });
     expect(revoked).toEqual(['beta/ap-7']);
+  });
+});
+
+// t-5476: while the hub link is down the window cannot ask the machine; that is not a failure of the helpers. Nothing is read and no
+// "Could not read or change" line shows; the last list stays, quietly, with Revoke disabled; back live, the list is read again. A
+// failure while live keeps its line.
+describe('while the hub link is down (t-5476)', () => {
+  const g1: HelperGrant = { id: 'g1', kind: 'codex', folder: '/one', remaining: 1 };
+  const failedLine = () => [...host.querySelectorAll('[role="status"]')].find((e) => e.textContent === t('helper-grants-failed'));
+  const revokeButton = () => host.querySelector('button') as HTMLButtonElement | null;
+  const settle = async () => { for (let i = 0; i < 3; i++) await act(async () => { await Promise.resolve(); }); };
+
+  it('reads nothing and says nothing while offline, then reads once back live', async () => {
+    let calls = 0;
+    const list = () => { calls += 1; return calls === 1 ? Promise.resolve([g1]) : Promise.resolve([g1]); };
+    await act(async () => { root.render(<HelperGrants view="a" list={list} revoke={async () => {}} refresh={0} live={false} />); });
+    await settle();
+    expect(calls).toBe(0);
+    expect(failedLine()).toBeUndefined();
+    await act(async () => { root.render(<HelperGrants view="a" list={list} revoke={async () => {}} refresh={0} live />); });
+    await settle();
+    expect(calls).toBe(1);
+    expect(host.textContent).toContain('/one');
+  });
+
+  it('a read that fails while offline shows no line: the list the window cannot ask for is not a failure', async () => {
+    await act(async () => { root.render(<HelperGrants view="a" list={() => Promise.reject(new Error('link down'))} revoke={async () => {}} refresh={0} live={false} />); });
+    await settle();
+    expect(failedLine()).toBeUndefined();
+    expect(host.textContent).toBe('');
+  });
+
+  it('keeps the last list quietly with Revoke disabled, titled as the top bar\'s offline chip', async () => {
+    const list = () => Promise.resolve([g1]);
+    await act(async () => { root.render(<HelperGrants view="a" list={list} revoke={async () => {}} refresh={0} live />); });
+    await settle();
+    expect(revokeButton()!.disabled).toBe(false);
+    await act(async () => { root.render(<HelperGrants view="a" list={() => Promise.reject(new Error('link down'))} revoke={async () => {}} refresh={1} live={false} />); });
+    await settle();
+    expect(host.textContent).toContain('/one');
+    expect(revokeButton()!.disabled).toBe(true);
+    expect(revokeButton()!.title).toBe(t('link-offline'));
+    expect(failedLine()).toBeUndefined();
+  });
+
+  it('a read or a revoke in flight when the link drops, failing after, shows no line', async () => {
+    let failRead!: () => void;
+    let failRevoke!: () => void;
+    let reads = 0;
+    const list = () => (++reads === 1 ? Promise.resolve([g1]) : new Promise<HelperGrant[]>((_, rej) => { failRead = () => rej(new Error('link down')); }));
+    const revoke = () => new Promise<void>((_, rej) => { failRevoke = () => rej(new Error('link down')); });
+    await act(async () => { root.render(<HelperGrants view="a" list={list} revoke={revoke} refresh={0} live />); });
+    await settle();
+    await act(async () => { revokeButton()!.click(); });
+    await act(async () => { root.render(<HelperGrants view="a" list={list} revoke={revoke} refresh={1} live />); });
+    await settle();
+    await act(async () => { root.render(<HelperGrants view="a" list={list} revoke={revoke} refresh={1} live={false} />); });
+    await act(async () => { failRead(); failRevoke(); });
+    await settle();
+    expect(failedLine()).toBeUndefined();
+    expect(host.textContent).toContain('/one');
+  });
+
+  it('a failure while live keeps its line (the control)', async () => {
+    await act(async () => { root.render(<HelperGrants view="a" list={() => Promise.reject(new Error('refused'))} revoke={async () => {}} refresh={0} live />); });
+    await settle();
+    expect(failedLine()).toBeDefined();
   });
 });

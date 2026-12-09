@@ -30,10 +30,12 @@ import { isolated } from './pairChoice';
 // everywhere. Nothing here moves on its own: the old diagram's animated links are gone (visual-language.md, "nothing decorative loops").
 // ADR-0073: machines not seen for a day are listed apart, as old, folded; an offline machine can be forgotten, and the old ones cleaned
 // up in one go (`onForget` absent: no such actions, as in the demo). `now` fixes the clock (the gallery); by default it ticks every 5 s.
-export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, workspaces, updates, hubMachine }: {
+export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine }: {
   /** ADR-0119: the standing grants a machine keeps for other machines' agents, and ending one there. */
   heldGrants?: (machine: string) => Promise<HelperGrant[]>;
   revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>;
+  /** t-5476: whether the window's link to the hub is up; while it is not, the held grants are neither read nor ended, quietly. */
+  live?: boolean;
   focus?: string;
   machines: readonly MachineModel[];
   agents: readonly AgentTileModel[];
@@ -147,7 +149,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
           updateTo={offers?.byMachine.get(m.id)?.version} onUpdate={offers?.byMachine.has(m.id) ? () => { const offer = offers.byMachine.get(m.id); if (offer) setOpened({ machine: m, offer, hubVersion: offers.hubVersion }); } : undefined}
           colour={colourIds.length > 1 ? frameColours.get(m.id) : undefined}
           takeOverItems={takeOverItems(m, takeOver, setTakingOver)}
-          held={heldGrants && revokeHeld ? { list: () => heldGrants(m.id), revoke: (g) => revokeHeld(m.id, g) } : undefined} />
+          held={heldGrants && revokeHeld ? { list: () => heldGrants(m.id), revoke: (g) => revokeHeld(m.id, g), live: linkLive } : undefined} />
       </li>)}
       <li>
         <button type="button" className="kit-card machine-card machine-card--add" aria-controls="machines-add" onClick={add}>
@@ -190,7 +192,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
   updateTo?: string; onUpdate?: () => void;
   /** ADR-0113 amendment: the machine's frame colour, when the window shows one (two machines or more). */
   colour?: MachineColour;
-  held?: { list: () => Promise<HelperGrant[]>; revoke: (g: HelperGrant) => Promise<void> };
+  held?: { list: () => Promise<HelperGrant[]>; revoke: (g: HelperGrant) => Promise<void>; live: boolean };
   /** ADR-0086 Amendment B (t-947): the menu item that lets the machine take over this Agora, or stops it. */
   takeOverItems?: MenuItem[];
 }) {
@@ -231,7 +233,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
           meta={<>{!a.closed && <NoAskBadge agent={a} nested />}<StatusPill state={shownState(a).state} label={shownState(a).short} failed={endedWithError(a)} /></>} /></li>)}
       </ul>}
       {/* ADR-0119: what other machines' agents may start here without asking, where that authority lives, with Revoke. */}
-      {held && <div data-held-grants><HelperGrants view={m.id} list={held.list} revoke={held.revoke} refresh={m.agentsRunning} /></div>}
+      {held && <div data-held-grants><HelperGrants view={m.id} list={held.list} revoke={held.revoke} refresh={m.agentsRunning} live={held.live} /></div>}
       <MachineGauges figures={m.machine} online now={now} />
       <SelfUpdate m={m} />
       <TakeOverLine m={m} />

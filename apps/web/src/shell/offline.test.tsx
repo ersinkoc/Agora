@@ -74,3 +74,25 @@ describe('the shell while the link is down (t-4151)', () => {
     expect(linkMark()).toBe('connecting');
   });
 });
+
+// t-5476 (agent-207's t-5390 offline shot): the agent's pane asked for its helper permissions with the link down and said "Could not read
+// or change the helper permissions." The window cannot ask then; that is no failure, and the pane says nothing about it.
+describe('the agent pane\'s helper permissions while the link is down (t-5476)', () => {
+  const failed = 'Could not read or change the helper permissions.';
+  const drawWith = (link: 'live' | 'offline', helperGrants: () => Promise<never>) => act(() => root.render(<Console agents={[agent('n1/a')]} machines={[]} approvals={[]}
+    messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link={link} shell helperGrants={helperGrants} revokeGrant={async () => {}} />));
+  const settle = async () => { for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); }); };
+
+  it('says nothing while offline, and a failure once live again is said as before', async () => {
+    const reads = vi.fn(() => Promise.reject(new Error('link down')));
+    drawWith('offline', reads);
+    await settle();
+    expect(host.querySelector('[aria-label="Helper permissions"]')).toBeNull();
+    expect(host.textContent).not.toContain(failed);
+    expect(reads).not.toHaveBeenCalled();
+    drawWith('live', reads);
+    await settle();
+    expect(reads).toHaveBeenCalled();
+    expect(host.textContent).toContain(failed);
+  });
+});

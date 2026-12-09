@@ -111,6 +111,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
 - **Offline** (t-4151): while the link is down the top bar says **Offline** (its sentence as the tooltip, so the bar never wraps)
   with **Retry**, one calm card over the Agents list says the agents
   keep running on their machines and the time this view is from (when the link went down), and the list and the panes are dimmed.
+  An agent's helper permissions, and those a machine keeps on the Machines page, stay as they were last read, with **Revoke** disabled
+  under the same tooltip; nothing says they could not be read, since the window cannot ask. Back live they are read again (t-5476).
 - **Agora was updated** (t-5444): a window left open while its hub was updated asks for parts of itself (a terminal, the Office) under
   file names the hub no longer has. The part that cannot load says "Agora was updated. Reload to continue." in its own place, with
   **Reload**, and one quiet toast under the top bar says it once for the whole window (Reload and a close that keeps it closed); the
