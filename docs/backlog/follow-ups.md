@@ -411,11 +411,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   "leader changed". The two-node test (`crates/agora/tests/hub_dial.rs`) shows the give and the drop. The hub stores neither line:
   a leader's give carries no provenance (decision 13 in [decisions](decisions.md)), and a dropped give is a `DispatchFailed` with no
   text. Recording the reason is a schema step, so no card until item 13 is decided.
-- **The node's git status has no time bound** (t-5149, gmktec/agent-28, 2026-12-09). `git::status` runs `git diff --shortstat`,
-  which hashes every changed tracked file, as the window's diff did before 82b38b28d (F2482). With 1 GiB changed files, `git.status`
-  took 7.6 s through the node under load. A file of some GiB would keep a window's `git.status` past the hub's 30 s, and each retry
-  would start one more git, as the diff did. Not measured past 30 s yet. Fix shape: give `status` the same `read_capped` bound, and
-  answer the counts as unknown when the time cuts them.
 
 ## Windows (**win**)
 
