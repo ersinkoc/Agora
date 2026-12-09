@@ -179,3 +179,4 @@ Date: YYYY-MM-DD
 | 0161 | An agent says in one line what it is doing | Accepted |
 | 0162 | On macOS a login reaches its agent by descriptor, not in the environment | Accepted |
 | 0163 | The Board's cards move by dragging, and the Board has six columns | Proposed |
+| 0164 | A private clipboard across devices | Proposed |
