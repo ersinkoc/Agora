@@ -77,8 +77,8 @@ Then `checkpoint_reach_at` looks as it does now, and the node's directory is del
   - `partialClone` and the promisor remote. A partial clone would lazily fetch a missing object through the checkout's promisor
     remote, which is network git under the copied config.
 
-  The fetch already says `--no-auto-maintenance`. For a partial clone it should also refuse, or pass
-  `-c extensions.partialClone=` after measuring what that breaks. Measure on git 2.53 and on the oldest git the node supports.
+  The fetch already says `--no-auto-maintenance`. The first implementation will refuse a checkout that declares a partial clone
+  or a promisor remote. Clearing `extensions.partialClone` leaves the promisor setting in place in both measured versions.
 - **Shallow checkouts:** the copied `shallow` file has to match the checkout's at the moment the pack goes in. A checkout deepened or
   unshallowed in between gets a pack for the old boundary. That still adds only objects, never removes any, so the worst case is an
   extra download.
@@ -91,6 +91,26 @@ Then `checkpoint_reach_at` looks as it does now, and the node's directory is del
   Only the checkout's own scopes become a fixed copy.
 - **What stays open:** keys in the person's global config are trusted by design. The remote's URL is still the checkout's to name, which
   is why the policy is off by default (the threat model, T119).
+
+### Checkout compatibility measured on Linux
+
+The fixture used a local file remote, an eight-commit history, and one new checkpoint. Every trial started with a fresh node-side
+Git directory. It wrote the checkout's ref tips into `packed-refs` and used its objects as an alternate. The shallow checkout used
+depth two and the scratch directory got a copy of its boundary file. The partial clone was made with `--filter=blob:none --no-checkout`.
+The 2.31.0 build exercises the minimum version for the fetch's `GIT_CONFIG_COUNT` guard.
+
+| Git | Checkout and fetch configuration | Successful trials | Median |
+| --- | --- | ---: | ---: |
+| 2.31.0 | Shallow with copied boundary | 12/12 | 39.05 ms |
+| 2.31.0 | Partial, checkout config copied | 12/12 | 40.21 ms |
+| 2.31.0 | Partial, `extensions.partialClone` cleared | 12/12 | 40.29 ms |
+| 2.53.0 | Shallow with copied boundary | 12/12 | 53.26 ms |
+| 2.53.0 | Partial, checkout config copied | 12/12 | 54.60 ms |
+| 2.53.0 | Partial, `extensions.partialClone` cleared | 12/12 | 55.27 ms |
+
+Both versions put `remote.origin.promisor=true` in the partial clone. These trials fetched the expected tip and observed no nested
+fetch. They measured negotiation on these fixtures. The implementation retains shallow support and checks that the original
+boundary still matches before publishing the pack.
 
 ## How it would be proved
 
