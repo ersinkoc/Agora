@@ -26,6 +26,7 @@ machines-online =
 link-connecting = Agora’nıza bağlanılıyor…
 link-offline = Agora’nıza ulaşılamıyor. Yeniden deneniyor…
 link-retry = Şimdi dene
+link-behind = Bu pencere güncelleniyor
 action-open = Aç
 action-start-agent = Ajan başlat
 theme-dark = Koyu
@@ -4314,6 +4315,7 @@ shell-offline-card = Ajanlarınız makinelerinde çalışmaya devam ediyor. Bu g
 # t-4151: the shell's top bar while the link is down or coming up (the whole sentence is its tooltip, link-offline / link-connecting).
 shell-link-offline = Çevrimdışı
 shell-link-connecting = Bağlanıyor…
+shell-link-behind = Güncelleniyor
 # t-5390: the status bar's machines while the link is down; $time is when the window last heard from the hub (hours and minutes).
 shell-status-offline = Çevrimdışı · son görülme { $time }
 # t-5390: the same, when the window does not know since when.

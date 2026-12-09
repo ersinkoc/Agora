@@ -11,6 +11,7 @@ import { CONTROL_KIND, decodeFrame, encodeFrame, EVENT_KIND, STREAM_COMMANDS, ST
 import { decodePairFrame, type PairNote } from './pairing';
 import { mayChange, welcomeRole, welcomeTime, type PersonRole } from './role';
 import { noteHubTime } from './hubClock';
+import { BEHIND_AFTER_MS, LAG_PROBE_GAP_MS, LAG_RESET, LAG_SLEPT_MS, lagAnswered, lagSent, lagWaited, type Lag } from './behind';
 import { grantFor } from './grant';
 import { TypingHold } from '../terminal/typingHold';
 import { applyEvent, emptyView, fromSnapshot, num, type View } from './view';
@@ -51,6 +52,11 @@ export interface LiveOptions {
   // Calls `poke` whenever it is a good moment to try the hub again at once; returns how to stop. By default: the browser is
   // back online, the window became visible, or it got the focus.
   wake?: (poke: () => void) => () => void;
+  // t-5406: whether to measure now how far behind the hub this window is (net/behind.ts), asked before each ping: false while the
+  // page is hidden or on a phone. Without it nothing is measured.
+  measureLag?: () => boolean;
+  // t-5406: the window fell behind what the hub sends it, or caught up. Only while the link is live; any loss of it says false first.
+  onBehind?: (behind: boolean) => void;
 }
 
 export type CommandBody = Omit<agora.v1.CommandRequest.$Properties, 'requestId' | 'idempotencyKey' | 'targetNode'>;
@@ -154,6 +160,12 @@ export function connectLive(o: LiveOptions): Live {
   let crediting: ReturnType<typeof setTimeout> | undefined;
   let opening: ReturnType<typeof setTimeout> | undefined;
   let probing: ReturnType<typeof setTimeout> | undefined;
+  // t-5406: the light ping that measures how far behind this window is, one out at a time, apart from the liveness ping.
+  let lag: Lag = LAG_RESET;
+  let lagNonce = 0;
+  let lagNext: ReturnType<typeof setTimeout> | undefined;
+  let lagCheck: ReturnType<typeof setTimeout> | undefined;
+  let lagSlept = false; // the ping out now was sent before a sleep: its answer measures nothing
   let refusals = 0;
   let requests = 0;
   let role: PersonRole = 'unspecified';
@@ -253,7 +265,20 @@ export function connectLive(o: LiveOptions): Live {
     });
   };
 
+  const setLag = (l: Lag) => {
+    const was = lag.behind;
+    lag = l;
+    if (l.behind !== was) o.onBehind?.(l.behind);
+  };
+  const lagStop = () => {
+    if (lagNext) clearTimeout(lagNext);
+    if (lagCheck) clearTimeout(lagCheck);
+    lagNext = undefined;
+    lagCheck = undefined;
+    setLag(LAG_RESET);
+  };
   const quiet = () => {
+    lagStop();
     if (pinger) clearInterval(pinger);
     if (crediting) clearTimeout(crediting);
     crediting = undefined;
@@ -313,6 +338,35 @@ export function connectLive(o: LiveOptions): Live {
     s.onmessage = null;
     s.onclose = null;
     try { s.close(); } catch { /* already closed */ }
+  };
+
+  // t-5406: a ping with its own nonce. Its answer queues behind whatever the hub already sent this window, so its round trip is how
+  // stale the board is. Paused (asked again later) while `measureLag` says no.
+  const lagProbe = (s: Socket) => {
+    lagNext = undefined;
+    if (sock !== s || !isOpen || !o.measureLag) return;
+    if (!o.measureLag()) { lagNext = setTimeout(() => lagProbe(s), LAG_PROBE_GAP_MS); return; }
+    lagNonce += 1;
+    lagSlept = false;
+    s.send(encodeFrame({ streamId: STREAM_CONTROL, kind: CONTROL_KIND.PING, payload: agora.v1.Ping.encode({ nonce: lagNonce }).finish() }));
+    const sent = Date.now();
+    setLag(lagSent(lag, sent));
+    lagCheck = setTimeout(() => {
+      lagCheck = undefined;
+      // Far later than set: the device slept, and a ping out since before it says nothing of the hub.
+      if (Date.now() - sent - BEHIND_AFTER_MS >= LAG_SLEPT_MS) { lagSlept = true; return; }
+      setLag(lagWaited(lag, Date.now()));
+    }, BEHIND_AFTER_MS);
+  };
+  const lagAnswer = (s: Socket, payload: Uint8Array) => {
+    if (!payload.length || lag.sentAt === undefined) return;
+    let nonce: number;
+    try { nonce = num(agora.v1.Pong.decode(payload).nonce); } catch { return; }
+    if (nonce !== lagNonce) return;
+    if (lagCheck) clearTimeout(lagCheck);
+    lagCheck = undefined;
+    setLag(lagAnswered(lag, Date.now(), (o.measureLag?.() ?? false) && !lagSlept));
+    lagNext = setTimeout(() => lagProbe(s), LAG_PROBE_GAP_MS);
   };
 
   // Pings the hub; when nothing at all arrives within `PONG_WITHIN_MS`, the connection is dead.
@@ -441,6 +495,9 @@ export function connectLive(o: LiveOptions): Live {
         if (synced) {
           attempt = 0;
           o.onState('live');
+          lagAnswer(s, f.payload);
+          // Measuring starts once the link is live, and goes on from each answer.
+          if (o.measureLag && !lagNext && !lagCheck && lag.sentAt === undefined) lagNext = setTimeout(() => lagProbe(s), LAG_PROBE_GAP_MS);
         }
         return;
       }

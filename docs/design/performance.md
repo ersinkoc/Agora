@@ -473,8 +473,12 @@ twice in all the runs.
 
 Most of what a slow window shows late sits in its own receive buffer: 1.3 MiB, about 5 s at 256 KiB/s. The hub cannot reach that.
 So nothing was changed in the hub. Today's rule (drop on a full channel, about 30 s for a window 185 KiB/s behind) stays the hard
-bound. Instead, the window marks itself as behind when the newest event it shows is a few seconds older than the hub's clock (t-5406).
-It needs no protocol change, and it covers every cause: the hub's buffer, the window's own, and the network.
+bound. Instead, the window marks itself as behind (t-5406, `apps/web/src/net/behind.ts`): every 2 s it pings the hub with a nonce of
+its own. The hub answers at once, but on the same connection, so the answer arrives only after everything already queued for the
+window. A round trip of 3 s or more, or a ping that long unanswered, shows "Catching up" in the top bar, until a round trip comes back
+under 1.5 s. Event times are not used: they are each machine's clock, and a machine that comes back sends old events by design. It
+needs no protocol change, and it covers every cause: the hub's buffer, the window's own, and the network. Phones and hidden pages do
+not measure it.
 
 ### The hub's WAL checkpoint off its lock (t-5140, 2026-12-09)
 

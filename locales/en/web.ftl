@@ -26,6 +26,7 @@ machines-online =
 link-connecting = Connecting to your Agora…
 link-offline = Cannot reach your Agora. Retrying…
 link-retry = Retry now
+link-behind = This window is catching up
 action-open = Open
 action-start-agent = Start an agent
 theme-dark = Dark
@@ -4524,6 +4525,8 @@ shell-offline-card = Your agents keep running on their machines. This view is fr
 # t-4151: the shell's top bar while the link is down or coming up (the whole sentence is its tooltip, link-offline / link-connecting).
 shell-link-offline = Offline
 shell-link-connecting = Connecting…
+# t-5406: the top bar while the link is live but this window is a few seconds behind (the whole sentence is its tooltip, link-behind).
+shell-link-behind = Catching up
 # t-5390: the status bar's machines while the link is down; $time is when the window last heard from the hub (hours and minutes).
 shell-status-offline = Offline · last seen { $time }
 # t-5390: the same, when the window does not know since when.

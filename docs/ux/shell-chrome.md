@@ -45,6 +45,8 @@ Left to right, on a three-column grid so the search is centred on the window (as
 2. The search and command field, centred, 12–28 rem wide, with its `Ctrl K` key.
 3. The connection, only while the link is not live: `Connecting…` or `Offline`. Retry is not here: it is offered once, in the offline
    banner (Home's, the Agents list's card), so the window never offers it twice (t-5390, UI round 9 finding 2).
+   While it is live, `Catching up` when the window is a few seconds behind what the hub sends it (t-5406); never beside
+   `Connecting…`.
 4. **Tools ▾** (the four tools beside the focused agent, then the right sidebar's five tabs with `Alt Shift 1…5`) as a text button, and
    **Choose theme** as an icon button (the maintainer, t-3974 part 2).
 5. **More ⋯**, always there: **Preview** (while a preview exists; it opens the Preview pane in Agents) and **Layout** (a submenu); Preview

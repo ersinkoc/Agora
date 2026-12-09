@@ -1,4 +1,5 @@
 import { SidebarNeeds } from '../office/sidebarNeeds';
+import { LinkChip } from './LinkChip';
 import type { ActionResult } from '../net/refusal';
 import { BoardTaskNavigation, currentTaskTarget, type TaskContextAction, type TaskContextActions, type TaskContextTarget } from './boardTaskNavigation';
 import { canCleanWorkspaces } from '../net/workspaces';
@@ -105,7 +106,7 @@ function TopMore({ items }: { items: (fold: FoldLevel) => MenuItem[] }) {
 
 // The one window, laid out like an editor: the agents on the left as a tree, the terminals you are watching as tabs in the
 // middle (or side by side), details on the right, and a status bar. Everything is derived from props.
-export function Console({ agents, machines, usage, projects = [], approvals, messages, heldMessages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces, settings, shell = false }: {
+export function Console({ agents, machines, usage, projects = [], approvals, messages, heldMessages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, behind = false, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces, settings, shell = false }: {
   agents: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   usage?: UsageSummary;
@@ -140,6 +141,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   revokeGrant?: (agent: AgentTileModel, grant: HelperGrant) => Promise<void>;
   notice?: string;
   link: 'connecting' | 'live' | 'offline';
+  // t-5406: the link is live but this window is behind what the hub sends it (net/behind.ts). Never drawn with "Connecting".
+  behind?: boolean;
   // ADR-0067: sign this window out (its session ends at the hub); agents keep running.
   onLock?: () => void;
   // Try the hub now instead of after the wait, offered while it is unreachable.
@@ -628,8 +631,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           </button>}
           end={<>
             {/* t-4151 (shell-chrome.md, top bar item 3): one short word, its sentence as the tooltip, so the bar never wraps. */}
-            {link !== 'live' && <span role="status" className="ide-chip whitespace-nowrap" data-link-state={link} title={t(link === 'offline' ? 'link-offline' : 'link-connecting')}>
-              <span aria-hidden className="shell-top__dot" /><span aria-hidden className="shell-top__label">{t(link === 'offline' ? 'shell-link-offline' : 'shell-link-connecting')}</span><span className="sr-only">{t(link === 'offline' ? 'link-offline' : 'link-connecting')}</span></span>}
+            {link !== 'live' && <LinkChip state={link} />}
+            {link === 'live' && behind && <LinkChip state="behind" />}
             {/* t-3974 (2), the maintainer: Tools ▾ and the theme stay in the bar; below a width they fold into More. t-4268: Preview and
                 Layout are More's own rows, and the icon bar's places (the map, Settings, Machines) are not repeated here. */}
             <span className="shell-top__wide">
@@ -686,6 +689,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           <Icon name="search" className="size-3.5" /><span className="min-w-0 flex-1 truncate">{t('ide-command')}</span>{paletteKey && <kbd className="ide-kbd hidden sm:inline">{paletteKey}</kbd>}
         </button>
         {link !== 'live' && <span role="status" className="ide-chip">{t(link === 'offline' ? 'link-offline' : 'link-connecting')}</span>}
+        {link === 'live' && behind && <span role="status" className="ide-chip whitespace-nowrap" data-link-state="behind" title={t('link-behind')}>{t('shell-link-behind')}</span>}
         {previews && <button type="button" className="ide-chip shrink-0 whitespace-nowrap hover:border-accent hover:text-ink" onClick={() => showPanel('preview')}><Icon name="monitor" className="size-3.5" />{t('preview-panel')}</button>}
         <Menu label={t('layout-tools')} items={() => toolItems(false)} className="ide-chip shrink-0 whitespace-nowrap hover:border-accent hover:text-ink">
           <span>{t('layout-tools')}</span><Icon name="chevronDown" className="size-3.5" />

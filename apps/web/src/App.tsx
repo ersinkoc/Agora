@@ -175,6 +175,9 @@ export function App() {
   const [hash, go] = useHash();
   // ADR-0067 rung 2: a phone gets one column (the list, then one agent); a tablet and a desktop keep the window.
   const phone = usePhone();
+  // t-5406: a phone does not measure how far behind it is (its link and battery are worth more than the mark).
+  const phoneNow = useRef(phone);
+  useEffect(() => { phoneNow.current = phone; }, [phone]);
   // Under the shell a request has one home (ADR-0024 Amendment A): Home's card, the Needs you place and its count; no card over the window.
   const shellOn = useShellOn();
   // The shell is drawn only by the window (Console) on a larger screen: pages without it (This device, My machines, …) keep every surface.
@@ -216,6 +219,8 @@ export function App() {
   }, [trySignIn, refreshInfo]);
   const [live, setLive] = useState<View | undefined>();
   const [link, setLink] = useState<LinkState>('connecting');
+  // t-5406: the link is live but this window is behind what the hub sends it.
+  const [behind, setBehind] = useState(false);
   const [api, setApi] = useState<Live | undefined>();
   // ADR-0106: the role of the person this window signed in as, as the hub's first frame said (`unspecified` from an older hub). A viewer's
   // window offers nothing that changes something: the hub would refuse it, and write the refusal down in the owner's Activity.
@@ -767,7 +772,8 @@ export function App() {
     forgetGiveSupport();
     const c = connectLive({ url: hub.url, token: hub.token, onView: (v) => setLive(shown(v)), onState: setLink, onPair: pairing.dispatch, onRole: setRole, onCapabilities: setHubCapabilities,
       onRejected: () => { forgetToken(); setLive(undefined); setHub(undefined); },
-      onGrantRequired: grants.request });
+      onGrantRequired: grants.request,
+      onBehind: setBehind, measureLag: () => !phoneNow.current && document.visibilityState !== 'hidden' });
     setApi(c);
     return () => { c.close(); setApi(undefined); setRole('unspecified'); setHubCapabilities([]); };
   }, [hub, pairing.dispatch, grants.request]);
@@ -1445,7 +1451,7 @@ export function App() {
           onStart={hub && api && live && changes ? () => openStart() : (!hub && import.meta.env.DEV ? () => openStart() : undefined)} />
         : <Console shell={shellOn} agents={agents} machines={live ? machines(live) : hub || !shellOn ? [] : demoMachines} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
           approvals={live ? approvalList(live) : hub ? [] : demoApprovals} messages={live ? recentMessages(live) : hub ? [] : demoMessages} heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demoMessages} boards={boardList} locations={locations} terminalFor={terminalFor} chatOf={hub && api ? chatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
-          onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={notice ? t(notice) : undefined} link={hub ? link : 'live'} onRetry={api ? api.retry : undefined}
+          onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={notice ? t(notice) : undefined} link={hub ? link : 'live'} behind={!!hub && behind} onRetry={api ? api.retry : undefined}
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
           onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={() => setPalette(true)} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
           start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes} previews={previews}

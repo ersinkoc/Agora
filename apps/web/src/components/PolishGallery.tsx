@@ -8,6 +8,7 @@ import type { QuotaObs } from '../net/quota';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel } from '../net/view';
 import { ApprovalBanner } from './ApprovalBanner';
 import { ApprovalCard } from './ApprovalCard';
+import { LinkChip } from './LinkChip';
 import { GiveContext, type GiveApi } from './GiveTask';
 import { BoardEditContext } from './BoardTaskDetails';
 import { AgentMenuContext } from './agentMenu';
@@ -281,6 +282,8 @@ export function PolishGallery() {
         <div className="h-40 rounded-l border border-line bg-surface-0"><PartUpdated /></div>
         <UpdatedToast inline onClose={() => {}} />
       </div>
+      {/* t-5406: the top bar's link chips; "Catching up" only while the link is live and the window is behind. */}
+      <div data-polish-link className="flex flex-wrap items-center gap-2"><LinkChip state="connecting" /><LinkChip state="offline" /><LinkChip state="behind" /></div>
     </div>
   );
 }
