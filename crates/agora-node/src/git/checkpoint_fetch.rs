@@ -1,11 +1,12 @@
 //! ADR-0156 slice 3 (t-3205 S4b, agora-ac P4): a transfer's target fetches the holder's checkpoint its checkout lacks, only under the
 //! machine's own policy `task.checkpoint_fetch = on` (off by default, ADR-0156 note 3).
 //!
-//! The fetch is network git run by the node, which is not confined, in a checkout an agent can write. So:
+//! The node runs network Git in a private repository. It publishes only the resulting objects and private refs to the checkout.
 //! - it runs only after the read-only look ([`super::checkpoint_reach`]) found something missing, within a bound per project
 //!   ([`CheckpointFetch`]), and a failed or refused fetch leaves the look's answer: not reachable, with no retry;
 //! - it is refused when the checkout's own config (the repository's or the worktree's, which an agent may write) sets a key that runs a
-//!   program or changes where or how git connects ([`RUNS_PROGRAMS`]); the person's own global and system settings are kept;
+//!   program or changes where or how git connects ([`RUNS_PROGRAMS`]). The fetch reads a private config derived from the checked
+//!   copy and the person's own global and system settings;
 //! - the remote is one remote of the checkout (the branch's configured remote, else the only remote), whose URL the fetch reaches
 //!   through a remote of its own, defined only on its command line with a random name ([`remote_env`]): no `remote.<name>.*` or
 //!   `remote.<url>.*` key and no `url.<base>.insteadOf` rule of the checkout applies, even one written after the check; the person's own
@@ -25,11 +26,15 @@
 //! - the branch goes only into `refs/agora/checkpoint/<task in hex>/branch` (and a branch-less checkpoint's commits into `.../commit-<n>`),
 //!   so the person's refs never move.
 
-use super::{checkpoint_reach, checkpoint_reach_at, refs_only, CheckpointReach, GitError};
+use super::{checkpoint_reach, checkpoint_reach_at, CheckpointReach, GitError, Pin};
 use std::collections::{HashMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+mod snapshot;
+pub(crate) use snapshot::sweep_fetch_snapshots;
+use snapshot::Snapshot;
 
 /// The transports a fetch may use on a node.
 const ALLOWED: &str = "https:ssh";
@@ -51,6 +56,7 @@ const RUNS_PROGRAMS: &str = r"^(core\.(sshcommand|gitproxy|askpass|alternaterefs
 /// The node's checkpoint fetches: present only while the policy's `task.checkpoint_fetch` is on.
 pub(crate) struct CheckpointFetch {
     allowed: &'static str,
+    data_dir: Option<PathBuf>,
     started: Mutex<HashMap<String, VecDeque<u64>>>,
 }
 
@@ -59,10 +65,16 @@ impl CheckpointFetch {
         Self::with_transports(ALLOWED)
     }
 
+    pub(crate) fn in_data_dir(mut self, data_dir: PathBuf) -> Self {
+        self.data_dir = Some(data_dir);
+        self
+    }
+
     /// With other transports: a test fetches from a folder (`file`), which a node never does.
     fn with_transports(allowed: &'static str) -> Self {
         Self {
             allowed,
+            data_dir: None,
             started: Mutex::new(HashMap::new()),
         }
     }
@@ -110,7 +122,7 @@ pub(crate) fn checkpoint_look(
         crate::log_line!("checkpoint fetch: too many this minute, not fetched");
         return Ok(first);
     }
-    match fetch_checkpoint(checkout, task, commits, branch, fetch.allowed) {
+    match fetch_checkpoint(checkout, task, commits, branch, fetch) {
         Ok(fetched) => checkpoint_reach_at(checkout, commits, branch, fetched.as_deref()),
         Err(e) => {
             crate::log_line!("checkpoint fetch: not fetched ({})", e.to_protocol());
@@ -126,7 +138,7 @@ fn fetch_checkpoint(
     task: &str,
     commits: &[String],
     branch: &str,
-    allowed: &str,
+    fetch: &CheckpointFetch,
 ) -> Result<Option<String>, GitError> {
     let deadline = Instant::now() + DEADLINE;
     let refused = |what: &str| GitError::Io(format!("checkpoint fetch refused: {what}"));
@@ -135,9 +147,7 @@ fn fetch_checkpoint(
     }
     let private = format!("refs/agora/checkpoint/{}", hex(task));
     super::with_links(checkout, || {
-        if checkout_runs_programs(checkout, deadline)? {
-            return Err(refused("config"));
-        }
+        let snapshot = Snapshot::prepare(checkout, fetch.data_dir.as_deref(), deadline)?;
         let remote = remote_of(checkout, branch, deadline)?.ok_or_else(|| refused("remote"))?;
         let url = config_value(checkout, &format!("remote.{remote}.url"), deadline)?
             .filter(|url| url_ok(url))
@@ -175,10 +185,12 @@ fn fetch_checkpoint(
                 hook(checkout);
             }
         });
-        let mut command = git_in(checkout);
+        let mut command = snapshot.command(checkout);
+        // Prefer a complete pack even when the node has GIT_CONFIG_PARAMETERS.
+        command.args(["-c", "fetch.unpackLimit=1"]);
         command
             .command
-            .env("GIT_ALLOW_PROTOCOL", allowed)
+            .env("GIT_ALLOW_PROTOCOL", fetch.allowed)
             .env("SSH_ASKPASS_REQUIRE", "never")
             // Git Credential Manager's own setting beats `credential.interactive=never`: a person's `GCM_INTERACTIVE=always` would
             // open its window on a 401 of this background fetch. The person's helpers stay (stored credentials), only asking goes.
@@ -210,6 +222,7 @@ fn fetch_checkpoint(
                 stderr: String::new(),
             });
         }
+        snapshot.publish(checkout, &refspecs, deadline)?;
         Ok((!branch.is_empty()).then(|| format!("{private}/branch")))
     })
 }
@@ -259,33 +272,6 @@ fn fetch_args(remote: &str, refspecs: &[String]) -> Vec<String> {
     args
 }
 
-/// Whether the checkout's own config sets one of [`RUNS_PROGRAMS`]. Fails closed: an answer git could not give, one too long to read
-/// whole, or a key that is not UTF-8 is an error, and the node does not fetch.
-fn checkout_runs_programs(checkout: &Path, deadline: Instant) -> Result<bool, GitError> {
-    const KEEP: u64 = 64 * 1024;
-    let (status, out) = super::bounded(
-        git_in(checkout),
-        &[
-            "config",
-            "--show-scope",
-            "--name-only",
-            "-z",
-            "--get-regexp",
-            RUNS_PROGRAMS,
-        ],
-        deadline,
-        KEEP,
-    )?;
-    let unreadable = || GitError::Io("checkpoint fetch: config not read".into());
-    match status.code() {
-        Some(0) if (out.len() as u64) < KEEP => super::repository_filters(&out)
-            .map(|keys| !keys.is_empty())
-            .ok_or_else(unreadable),
-        Some(1) if out.is_empty() => Ok(false),
-        _ => Err(unreadable()),
-    }
-}
-
 /// The remote a checkpoint is fetched from: the branch's configured remote (`branch.<branch>.remote`), else the checkout's only remote.
 /// `None` when there is none, more than one and none configured, or a name that is not a plain remote name (`.`, an option, a path).
 fn remote_of(checkout: &Path, branch: &str, deadline: Instant) -> Result<Option<String>, GitError> {
@@ -332,7 +318,7 @@ const CREDENTIAL_HELPERS: &str = r"^credential\.(.*\.)?helper$";
 /// The ssh command the fetch is given as `GIT_SSH_COMMAND` (t-3596), which git prefers to every `core.sshCommand`: `None` when the node's
 /// own environment already sets one; else the last `core.sshCommand` from a scope an agent cannot write (system, global, the command
 /// line), else the node's `GIT_SSH` (a program, quoted for the shell), else `ssh`. The person's own choice is kept; one the checkout's
-/// config gains after [`checkout_runs_programs`] read it is not. Fails closed, as that check does.
+/// config gains after the snapshot is prepared is not. Fails closed when the config cannot be read.
 fn trusted_ssh_command(checkout: &Path, deadline: Instant) -> Result<Option<String>, GitError> {
     // A test names its own ssh command here, as the person's environment could.
     #[cfg(test)]
@@ -352,7 +338,7 @@ fn trusted_ssh_command(checkout: &Path, deadline: Instant) -> Result<Option<Stri
 
 /// The person's credential helpers (t-3596 F1), in git's order, as key and value: those from the system and global config. The
 /// command line's (`GIT_CONFIG_PARAMETERS`, `-c`) are left out because git reads them after the fetch's own list, so they still apply.
-/// Fails closed, as [`checkout_runs_programs`] does.
+/// Fails closed when the config cannot be read.
 fn trusted_credential_helpers(
     checkout: &Path,
     deadline: Instant,
@@ -481,7 +467,7 @@ fn shell_quoted(text: &str) -> String {
 }
 
 /// Whether some scope's config has a key `remote.<url>.*` for exactly this URL, which git applies to a fetch by that URL (t-3596 F2):
-/// `url` sends it elsewhere, `uploadpack` runs another program on the server. Fails closed, as [`checkout_runs_programs`] does.
+/// `url` sends it elsewhere, `uploadpack` runs another program on the server. Fails closed when the config cannot be read.
 fn url_names_a_remote(checkout: &Path, url: &str, deadline: Instant) -> Result<bool, GitError> {
     const KEEP: u64 = 64 * 1024;
     let (status, out) = super::bounded(
@@ -512,12 +498,16 @@ fn names_remote(out: &[u8], url: &str) -> Option<bool> {
     Some(found)
 }
 
-/// The node's [`refs_only`] git in `checkout`, for every command of the fetch. Under test it also reads neither the system nor the global
+/// The node's hardened Git in `checkout`, for every command of the fetch. Under test it also reads neither the system nor the global
 /// config, so a test reaches none of the person's settings or credential helpers (Git Credential Manager is kept from asking by the
 /// fetch itself, as for the person).
 fn git_in(checkout: &Path) -> super::GitCommand {
+    git_pinned(checkout, super::pin(checkout))
+}
+
+fn git_pinned(checkout: &Path, pinned: Pin) -> super::GitCommand {
     #[allow(unused_mut)]
-    let mut command = refs_only(checkout);
+    let mut command = super::plain_hardened(checkout, pinned);
     #[cfg(test)]
     tests::away_from_the_persons_config(&mut command.command);
     command
@@ -632,6 +622,99 @@ mod tests {
 
     fn look(down: &Path, fetch: Option<&CheckpointFetch>, tip: &str, now: u64) -> CheckpointReach {
         checkpoint_look(down, "p", "t-1", &[tip.to_owned()], "feat", fetch, now).unwrap()
+    }
+
+    #[test]
+    fn the_fetch_config_stays_private_when_the_checkout_config_changes() {
+        let (root, _) = remote_and_clone("private-config");
+        let down = root.join("down");
+        git(&down, &["config", "extensions.worktreeConfig", "true"]);
+        let snapshot = Snapshot::prepare(&down, None, Instant::now() + DEADLINE).unwrap();
+        for key in [
+            "http.proxy",
+            "http.extraHeader",
+            "http.sslCAInfo",
+            "http.sslCAPath",
+            "http.cookieFile",
+            "http.saveCookies",
+            "http.curloptResolve",
+            "http.sslVerify",
+            "http.delegation",
+        ] {
+            git(&down, &["config", key, "fixture"]);
+            git(&down, &["config", "--worktree", key, "worktree-fixture"]);
+            let (status, out) = super::super::bounded(
+                snapshot.command(&down),
+                &["config", "--show-scope", "--get", key],
+                Instant::now() + DEADLINE,
+                1024,
+            )
+            .unwrap();
+            assert_eq!(status.code(), Some(1), "{key}: {out:?}");
+            assert!(out.is_empty(), "{key}: {out:?}");
+        }
+        drop(snapshot);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_checkpoint_fetch_refuses_a_promisor_remote() {
+        let (root, tip) = remote_and_clone("promisor");
+        let down = root.join("down");
+        git(&down, &["config", "remote.origin.promisor", "true"]);
+        let fetch = CheckpointFetch::with_transports("file");
+        let error = fetch_checkpoint(&down, "t-1", &[tip], "feat", &fetch).unwrap_err();
+        assert!(matches!(error, GitError::Io(reason) if reason.contains("promisor remote")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_shallow_checkpoint_fetch_keeps_the_checkout_boundary() {
+        let (root, tip) = remote_and_clone("shallow");
+        let upstream = slash(&root.join("up"));
+        let separator = if upstream.starts_with('/') { "" } else { "/" };
+        let url = format!("file://{separator}{upstream}");
+        git(
+            &root,
+            &["clone", "-q", "--depth=1", "--branch=main", &url, "shallow"],
+        );
+        let down = root.join("shallow");
+        let boundary = down.join(".git/shallow");
+        let before = std::fs::read(&boundary).unwrap();
+        let fetch = CheckpointFetch::with_transports("file");
+        assert_eq!(
+            look(&down, Some(&fetch), &tip, 0),
+            CheckpointReach::Fetched(format!("refs/agora/checkpoint/{}/branch", hex("t-1")))
+        );
+        assert_eq!(std::fs::read(boundary).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_checkpoint_fetch_refuses_checkout_config_includes() {
+        let (root, _) = remote_and_clone("includes");
+        let down = root.join("down");
+        git(&down, &["config", "include.path", "fixture-config"]);
+        assert!(matches!(
+            Snapshot::prepare(&down, None, Instant::now() + DEADLINE),
+            Err(GitError::Io(reason)) if reason.contains("checkout config")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_snapshot_refuses_a_replaced_checkout_git_directory() {
+        let (root, _) = remote_and_clone("replaced-git");
+        let down = root.join("down");
+        let snapshot = Snapshot::prepare(&down, None, Instant::now() + DEADLINE).unwrap();
+        std::fs::rename(down.join(".git"), down.join("previous-git")).unwrap();
+        git(&down, &["init", "-q", "-b", "main"]);
+        assert!(matches!(
+            snapshot.command(&down).verify(),
+            Err(GitError::LinksMoved(_))
+        ));
+        drop(snapshot);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The production transports and flags, exactly: a change here is a change to what the node lets git do.

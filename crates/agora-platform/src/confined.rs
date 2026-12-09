@@ -52,11 +52,13 @@ pub enum EntryKind {
     Other,
 }
 
-/// One entry of a held folder: its kind and, on Unix, its permission bits (0 elsewhere).
+/// One entry of a held folder: its kind, on Unix its permission bits (0 elsewhere), and how many names it has (its hard links; a
+/// folder's count is the system's own and means nothing here).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry {
     pub kind: EntryKind,
     pub mode: u32,
+    pub links: u64,
 }
 
 /// Whether `name` is one plain component this module will use: not empty, not `.` or `..`, no separator, no NUL; on Windows also
@@ -358,7 +360,10 @@ mod imp {
         // `st_mode` is 16 bits on macOS and 32 on Linux.
         #[allow(clippy::useless_conversion)]
         let mode = u32::from(st.st_mode & 0o7777);
-        Ok(Some(Entry { kind, mode }))
+        // `st_nlink` is 64 bits on Linux and 16 on macOS.
+        #[allow(clippy::useless_conversion)]
+        let links = u64::from(st.st_nlink);
+        Ok(Some(Entry { kind, mode, links }))
     }
 
     pub(super) fn open_read(dir: &File, name: &OsStr) -> io::Result<File> {
@@ -493,11 +498,11 @@ mod imp {
         UNICODE_STRING,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        FileAttributeTagInfo, GetFileInformationByHandleEx, GetFileType, DELETE,
+        FileAttributeTagInfo, FileStandardInfo, GetFileInformationByHandleEx, GetFileType, DELETE,
         FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
         FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_TYPE_DISK,
-        SYNCHRONIZE,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TRAVERSE,
+        FILE_TYPE_DISK, SYNCHRONIZE,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -577,6 +582,24 @@ mod imp {
         Ok(unsafe { File::from_raw_handle(handle) })
     }
 
+    /// How many names the opened entry has (`NumberOfLinks`), read from its own handle, so a link is counted, never its target.
+    fn links(file: &File) -> io::Result<u64> {
+        let mut info = FILE_STANDARD_INFO::default();
+        // SAFETY: a live handle and a correctly sized out-structure.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileStandardInfo,
+                (&mut info as *mut FILE_STANDARD_INFO).cast(),
+                size_of::<FILE_STANDARD_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(u64::from(info.NumberOfLinks))
+    }
+
     fn attributes(file: &File) -> io::Result<u32> {
         let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
         // SAFETY: a live handle and a correctly sized out-structure.
@@ -639,7 +662,11 @@ mod imp {
                 EntryKind::Other
             }
         };
-        Ok(Some(Entry { kind, mode: 0 }))
+        Ok(Some(Entry {
+            kind,
+            mode: 0,
+            links: links(&file)?,
+        }))
     }
 
     pub(super) fn open_read(dir: &File, name: &OsStr) -> io::Result<File> {

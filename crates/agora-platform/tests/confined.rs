@@ -270,3 +270,21 @@ fn a_link_at_the_lock_name_is_refused() {
     assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{e}");
     assert_eq!(fs::read(&outside).unwrap(), b"keep");
 }
+
+/// t-4618 r4: an entry says how many names it has, read without following a link, so a file hard-linked from elsewhere (a reflog an
+/// agent joined to a file of the person's) is told apart from one with a single name. A hard link needs no privilege on NTFS.
+#[test]
+fn an_entry_counts_its_names() {
+    let d = tmp();
+    fs::write(d.join("f"), b"x").unwrap();
+    let root = ConfinedDir::open_root(&d).unwrap();
+    let entry = root.entry(OsStr::new("f")).unwrap().unwrap();
+    assert_eq!((entry.kind, entry.links), (EntryKind::File, 1));
+    fs::hard_link(d.join("f"), d.join("g")).unwrap();
+    for name in ["f", "g"] {
+        let entry = root.entry(OsStr::new(name)).unwrap().unwrap();
+        assert_eq!((entry.kind, entry.links), (EntryKind::File, 2), "{name}");
+    }
+    fs::remove_file(d.join("g")).unwrap();
+    assert_eq!(root.entry(OsStr::new("f")).unwrap().unwrap().links, 1);
+}

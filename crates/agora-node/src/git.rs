@@ -15,7 +15,7 @@ pub mod trusted_alternates;
 mod utf16;
 
 use agora_protocol::{Error, ErrorCode};
-pub(crate) use checkpoint_fetch::{checkpoint_look, CheckpointFetch};
+pub(crate) use checkpoint_fetch::{checkpoint_look, sweep_fetch_snapshots, CheckpointFetch};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitError {
@@ -1583,9 +1583,42 @@ fn task_ref(dir: &Path, args: &[&str], deadline: std::time::Instant) -> Result<S
 /// input, and keeps at most `keep` bytes of its output, read once it exited (a command whose output fills its pipe waits, and is
 /// stopped at the deadline). Its exit status and those bytes.
 fn bounded(
+    command: GitCommand,
+    args: &[&str],
+    deadline: std::time::Instant,
+    keep: u64,
+) -> Result<(std::process::ExitStatus, Vec<u8>), GitError> {
+    let stdout = if keep == 0 {
+        std::process::Stdio::null()
+    } else {
+        std::process::Stdio::piped()
+    };
+    bounded_output(command, args, deadline, stdout, keep)
+}
+
+fn bounded_output(
+    command: GitCommand,
+    args: &[&str],
+    deadline: std::time::Instant,
+    stdout: std::process::Stdio,
+    keep: u64,
+) -> Result<(std::process::ExitStatus, Vec<u8>), GitError> {
+    bounded_io(
+        command,
+        args,
+        deadline,
+        std::process::Stdio::null(),
+        stdout,
+        keep,
+    )
+}
+
+fn bounded_io(
     mut command: GitCommand,
     args: &[&str],
     deadline: std::time::Instant,
+    stdin: std::process::Stdio,
+    stdout: std::process::Stdio,
     keep: u64,
 ) -> Result<(std::process::ExitStatus, Vec<u8>), GitError> {
     use std::io::Read;
@@ -1599,8 +1632,8 @@ fn bounded(
     command
         .args(args)
         .command
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
+        .stdin(stdin)
+        .stdout(stdout)
         .stderr(std::process::Stdio::null());
     // Windows: git's own children (a remote helper, a credential helper, `sh`, `ssh`) are in the tree too; a process group does it on Unix.
     let (mut child, tree) =
@@ -3479,6 +3512,23 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         if agora_platform::symlink(&target, &logs.join("one")).is_err() {
             return; // No file links here (Windows without the privilege): the folder case below covers this system.
         }
+        let made = create_worktree(&r.dir, &r.wt("w1"), "agent/one", None);
+        assert_eq!(fs::read_to_string(&target).expect("read"), "kept\n");
+        assert!(matches!(made, Err(GitError::LinksMoved(_))), "{made:?}");
+    }
+
+    /// t-4618 r4: a new branch's log hard-linked to a file elsewhere (its second name) would have git append its line to that file.
+    /// The node refuses, and the file is unchanged. A hard link needs no privilege, so this runs on every system.
+    #[test]
+    fn a_branch_the_node_makes_writes_nothing_through_a_hard_linked_reflog() {
+        let r = Repo::new(None);
+        let outside = r.wt("w2");
+        fs::create_dir_all(&outside).expect("mkdir");
+        let target = outside.join("target");
+        fs::write(&target, "kept\n").expect("write");
+        let logs = r.dir.join(".git/logs/refs/heads/agent");
+        fs::create_dir_all(&logs).expect("mkdir");
+        fs::hard_link(&target, logs.join("one")).expect("hard link");
         let made = create_worktree(&r.dir, &r.wt("w1"), "agent/one", None);
         assert_eq!(fs::read_to_string(&target).expect("read"), "kept\n");
         assert!(matches!(made, Err(GitError::LinksMoved(_))), "{made:?}");

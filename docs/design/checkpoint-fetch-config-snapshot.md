@@ -1,7 +1,6 @@
 # The checkpoint fetch in a node-owned git directory: closing the config window (design)
 
-Status: proposed (2026-12-08, gmktec/agent-28 for agent-191). Not built. The follow-ups item "The checkpoint fetch's check-then-fetch
-window" points here.
+Status: built (t-4618). Design proposed by gmktec/agent-28 for agent-191 on 2026-12-08.
 
 ## The problem left
 
@@ -33,45 +32,53 @@ and the command line is read last. That does not close the class:
 ## The idea: check a copy, and run git on the copy
 
 The window exists because the node checks one read of `.git/config` and git does a second read. Instead:
-1. The node reads the checkout's own config once, as bytes: `config`, and `config.worktree` when `extensions.worktreeConfig` is on.
+1. The node reads the checkout's own config once, up to 1 MiB per file. It reads `config` and also `config.worktree` when
+   `extensions.worktreeConfig` is on.
 2. It checks those bytes with `git config --file <copy>`, against the same rules as today.
-3. It runs the fetch with a `GIT_DIR` of its own, whose `config` is exactly those bytes.
+3. It writes a bare repository config from the checked repository and object format fields, then runs the fetch with that
+   `GIT_DIR`.
 
 git never reads the checkout's live config for the fetch, so anything an agent writes after step 1 does not exist for it.
 
 The node's git directory, under the node's data directory, once per fetch:
-- `config`: the checked bytes, local and worktree concatenated. Refused when they hold an `include.*` or `includeIf.*` key, because an
-  include names another file that an agent can write.
+- `config`: a bare repository config with the checked repository version and object formats. The node checks both local and
+  enabled worktree config with includes disabled, and refuses either file if it declares an include.
 - `HEAD`: a fixed `ref: refs/heads/agora-none`. The fetch does not need the checkout's HEAD.
-- `objects/info/alternates`: the checkout's object directory, and the alternates the node recorded for it
-  (`trusted_alternates::Baseline`). git reads the checkout's objects through it, so the negotiation does not download what the
-  checkout holds.
-- `packed-refs`: the tips of the checkout's refs. The node reads them with its hardened `for-each-ref` and writes them as data, so
-  the fetch's negotiation offers them as "haves". This works whatever the checkout's ref storage is (files or reftable).
+- `objects/info/alternates`: the checkout's common object directory. Git can also follow that directory's live alternates.
+  The checkout pin rechecks the trusted alternates baseline when one is registered.
+- `packed-refs`: up to 65,536 checkout ref tips from the hardened `for-each-ref`. This helps Git negotiate which objects are
+  already available. If the file exceeds 16 MiB, the fetch proceeds without the tips. It works with source refs stored as files
+  or reftable.
 - `shallow`: a copy of the checkout's, when it has one.
 - An empty `hooks` directory, and no `info/`.
 
 The fetch writes its pack into the node's directory and its ref into the node's `refs/agora/checkpoint/...`. After that, two more
 steps follow, and neither touches the network:
-- The pack goes into the checkout. The node copies the pack and its index into the checkout's `objects/pack`, with a temporary name and
-  then a rename, as git does. This is a file copy by the node, not a second git fetch, so the checkout's config plays no part.
-- The private ref is set with the node's hardened `update-ref`, which already runs in the checkout today.
+- The node copies the pack and its index through a held handle to the checkout's `objects/pack`. It publishes the pack first
+  and then its index, with a temporary file and atomic rename for each. The checkout pin and shallow boundary are checked
+  before publication.
+- The node reads the fetched object names in one pass and publishes only the checkpoint refs in a single hardened
+  `update-ref --stdin` transaction. It requests no symbolic-ref dereference, disables transports and reflog creation, and uses a
+  fixed committer identity. Before and after the write it walks each checkpoint ref's reflog path from the held shared Git folder
+  with the node's one no-follow walk (`git/ref_paths.rs`, t-5315): a link on the way, or a log that is not a plain file with one
+  name, refuses the fetch. A link put there between that look and git's own write is still followed (t-5325); the line then holds
+  only commit IDs and the fixed identity.
 
-Then `checkpoint_reach_at` looks as it does now, and the node's directory is deleted.
+Then `checkpoint_reach_at` looks as it does now, and the node's directory is deleted. Node startup removes checkpoint directories
+left by an interrupted run after acquiring the node data lock.
 
 ## What it costs
 
-- **Disk:** one pack while the fetch runs, the size of what is missing. The copy into the checkout doubles that for a moment, and the
-  node's copy is deleted at the end. The node writes no ref data beyond one `packed-refs` (one line per ref).
-- **Time:** one `for-each-ref` and one small file write before the fetch, and one copy, one rename and one `update-ref` after it. These
-  are milliseconds next to a network fetch. All of it stays inside the existing 3 s deadline.
+- **Disk:** fetched pack data exists in the private directory and the checkout while publication is in progress.
+- **Time:** one `for-each-ref` seeds negotiation before the fetch. One `for-each-ref` and one `update-ref` publish the refs
+  afterward, with the pack and its index copied under the existing 3 s deadline.
 - **Code:** a module of about 200 lines plus tests, in place of the per-key overrides. These parts of the fetch stay as they are:
   `GIT_ALLOW_PROTOCOL`, `GIT_SSH_COMMAND`, the credential reset, the fetch's own remote and the command-line flags. They cost nothing,
   and they still matter, because git still reads the person's system and global config.
 
 ## Risks and what has to be measured first
 
-- **Repository extensions:** the copied config carries them unchanged. Several of them have to work against the alternates:
+- **Repository extensions:** the private config carries the checked object-format settings:
   - `objectFormat` and `compatObjectFormat` (sha256);
   - `refStorage`, which does not matter here, because the node's directory uses files;
   - `partialClone` and the promisor remote. A partial clone would lazily fetch a missing object through the checkout's promisor
@@ -87,8 +94,9 @@ Then `checkpoint_reach_at` looks as it does now, and the node's directory is del
   alternates are a text file.
 - **The negotiation's haves:** these are only the ref tips the node read. A ref that an agent adds later is not offered, which costs
   bandwidth only.
-- **The person's own settings:** `http.*`, `url.*` and every other setting from the system and global config still apply, as today.
-  Only the checkout's own scopes become a fixed copy.
+- **The person's own settings:** the network Git process still loads system and global config. A global `includeIf.gitdir`
+  condition is evaluated against the private Git directory. SSH, credential helpers and URL rewrites continue to be selected
+  from the person's settings against the checkout before the fetch.
 - **What stays open:** keys in the person's global config are trusted by design. The remote's URL is still the checkout's to name, which
   is why the policy is off by default (the threat model, T119).
 
@@ -123,3 +131,13 @@ Red first, as t-3596 was:
   - `cookieFile`/`saveCookies`: no file is written.
 - The existing window tests stay as they are.
 - The first fetch from a partial clone and from a shallow checkout is measured before anything is decided for them.
+
+## Validation
+
+- The effective-config regression changes the checkout after the node prepares the snapshot and verifies that the fetch's
+  Git command reads none of the checkout's HTTP options from its local config.
+- The shallow regression fetches a real missing commit from a local fixture and checks the checkout's boundary bytes.
+- The include and promisor regressions verify that the unsupported configuration is refused before a fetch.
+- The reflog path regressions check that a link (at the log or a folder on its way) and a hard-linked log are refused, and that
+  the file or folder they lead to is unchanged.
+- The existing t-3596 tests cover the transport's command, credential and ref restrictions.

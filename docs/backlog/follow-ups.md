@@ -12,6 +12,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `conpty::held_tests::each_signal_ends_the_program_and_none_reaches_an_ended_one` failed once on WHITE in a full `agora-platform`
   run ("Interrupt did not end it", conpty.rs:2352; 191 passed, 1 failed), then passed 5 of 5 alone and 192 of 192 in a full rerun.
   Likely the Ctrl-C's wait is too short under load; if it fails again, widen that wait or say how long the end took.
+- **win: the node's refusal of a file symlink in a Git folder's logs and refs is untested on Windows** (t-5315/t-4618, 2026-12-09).
+  `git::ref_paths::refuse_linked` refuses a symlinked or hard-linked log or ref file, but its symlink tests use
+  `agora_platform::symlink`, which is Unix-only, so they never run on Windows; WHITE measured (agent-85) that git there follows a
+  symlinked reflog and `packed-refs` with Developer Mode on. Needed: a test with a Windows symlink helper, run with Developer Mode on
+  WHITE.
 - **Changes lists changed files from a names-only source (numstat)** (t-5389, UI round 9 finding 1, 2026-12-09). The Changes place
   shows one row per folder and nothing under it, so a person clicks again to see what changed (shot:
   `docs/screenshots/ui-round9-2026-12-09/changes-chromium-1440-dark.png`; frame 1 in `docs/ux/mockups/2026-12-round9/`). Listing the
@@ -50,13 +55,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `hub.json` stayed the saved hub. Not reproduced. At the next sighting, read `connect.log`: a `connected` line for the asked hub says
   which pid saved it and with which cause (`submit` is a Connect or an Enter in the form; `other` is a caller this list does not know).
 
-- **The checkpoint fetch's check-then-fetch window, what t-3596 left** (t-3590 audit, 2026-12-06; the G019 entry below names the same
-  window for the node's other git). Since t-3596 and its follow-up, no program an agent writes into its checkout's config after the
-  node's check runs, and no `remote.<url>.*` key (`url`, `proxy`, ...) or `url.<base>.insteadOf` rule written then sends the fetch
-  elsewhere: the fetch goes through a remote of its own with a random name. Still open in that window is `http.*`: `sslVerify`,
-  `sslCAInfo`, `sslCAPath`, `curloptResolve`, `proxy`, `delegation`, `cookieFile` with `saveCookies`, `extraHeader`. Per-key overrides
-  cannot close it (`proxy` and the CA paths have no "unset" value); [the design](../design/checkpoint-fetch-config-snapshot.md) runs
-  the fetch on a checked copy of the checkout's config instead.
 - **A machine refuses a shared team's statements after the hub lost versions** (t-2128 S7b, 2026-12-06): a node keeps the highest
   team version of a shared project in `hub-teams.json` and refuses a lower statement (`team.grant_refused` `reason` `version`), so a
   hub restored from an older store, or a takeover that lost the last changes, gets refusals until a change moves its version past the

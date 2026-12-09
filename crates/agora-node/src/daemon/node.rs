@@ -60,6 +60,7 @@ impl Node {
         let home_lock = own_data_dir(&cfg.data_dir)?;
         // G019: index copies a killed run of this node (or a command-line process) left behind; only once the folder is this node's.
         crate::git::sweep_index_copies(&cfg.data_dir);
+        crate::git::sweep_fetch_snapshots(&cfg.data_dir);
         // ADR-0151: whether confined agents get a user and mount namespace of their own here, probed once before any agent starts.
         let namespaces = agora_platform::prepare_agent_namespaces();
         crate::log_line!("confinement: agents' own namespaces: {}", namespaces.code());
@@ -718,7 +719,7 @@ impl Node {
         .with_ledger(Arc::clone(&ledger))
         .with_show_secret(read_policy(&cfg.data_dir.join(POLICY_FILE)).show_secret)
         // ADR-0156 slice 3 (t-3205 S4b): a task handed on here fetches its checkpoint only under the machine's own policy.
-        .with_checkpoint_fetch(policy.checkpoint_fetch)
+        .with_checkpoint_fetch(policy.checkpoint_fetch, cfg.data_dir.clone())
         .with_previews(Arc::clone(&previews))
         .with_github_actions(cfg.data_dir.clone(), Arc::clone(&stop))
         // ADR-0142: installs from the owner's signed list in `<AGORA_HOME>`, as `agora agent install` keeps them.

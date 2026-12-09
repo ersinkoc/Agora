@@ -11,10 +11,10 @@
 //! A link at `HEAD`, `index`, `config`, `packed-refs`, `objects` or anywhere in `refs` the pin already refuses before and after every
 //! git the node runs (`links_free`). `logs` it does not look at: walking every reflog would cost each of those commands, the status
 //! poll included. So before and after each command that moves a ref the node walks the log paths it writes, one name at a time, never
-//! through a link: every folder on the way must be a folder, and the last name a plain file or nothing. git still opens the paths
-//! itself after the look, so an agent that swaps one in that moment wins the race; the command then carries the node's own name
-//! ([`super::NODE_IDENT`]), never text of the agent's, and the look after it says so. A hard link at a log is a plain file here: it
-//! can only join a file the agent may already write (Landlock refuses linking one from a folder it only reads, T8).
+//! through a link: every folder on the way must be a folder, and the last name a plain file with one name, or nothing. A log with more
+//! than one name (a hard link) may be joined to a file elsewhere (t-4618 r4). git still opens the paths itself after the look, so an
+//! agent that swaps one in that moment wins the race; the command then carries the node's own name ([`super::NODE_IDENT`]), never text
+//! of the agent's, and the look after it says so.
 
 use std::ffi::OsStr;
 use std::io;
@@ -26,7 +26,7 @@ use super::GitError;
 
 /// Refuses ([`GitError::LinksMoved`]) when any of `paths`, `/`-separated and relative to the shared Git folder `common` (the one the
 /// node's git is pinned to), goes through a link (on Windows a junction or any other reparse point) or ends at something that is not a
-/// plain file, or when `common` itself is no longer where it was (a folder on its way swapped for a link).
+/// plain file with one name, or when `common` itself is no longer where it was (a folder on its way swapped for a link).
 pub(super) fn refuse_linked(common: &Path, paths: &[String]) -> Result<(), GitError> {
     let root = ConfinedDir::open_root(common).map_err(io)?;
     // The kernel's spelling (`\\?\` on Windows) against the pin's plain one.
@@ -69,7 +69,8 @@ pub(super) fn refuse_linked_in(root: &ConfinedDir, paths: &[String]) -> Result<(
         }
         match dir.as_ref().unwrap_or(root).entry(OsStr::new(last)) {
             Ok(None) => {}
-            Ok(Some(entry)) if entry.kind == EntryKind::File => {}
+            // One name only: a log hard-linked to a file elsewhere would have git append to that file.
+            Ok(Some(entry)) if entry.kind == EntryKind::File && entry.links == 1 => {}
             Ok(Some(_)) => return Err(Unlinked::Linked),
             Err(e) => return Err(refused(e)),
         }

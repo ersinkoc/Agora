@@ -283,8 +283,9 @@ impl ControlContext {
     /// ADR-0156 slice 3 (t-3205 S4b): a transfer's target may fetch the checkpoint its checkout lacks (the policy's
     /// `task.checkpoint_fetch = on`). Set at start from the policy file only.
     #[must_use]
-    pub fn with_checkpoint_fetch(mut self, on: bool) -> Self {
-        self.checkpoint_fetch = on.then(|| Arc::new(crate::git::CheckpointFetch::new()));
+    pub fn with_checkpoint_fetch(mut self, on: bool, data_dir: PathBuf) -> Self {
+        self.checkpoint_fetch =
+            on.then(|| Arc::new(crate::git::CheckpointFetch::new().in_data_dir(data_dir)));
         self
     }
 
