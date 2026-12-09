@@ -423,7 +423,7 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
   </Button>;
   const lookup = api?.byId && api.read && <Button onClick={event => setDialog({ lookup: true, trigger: event.currentTarget })}>{t('board-task-find')}</Button>;
   if (board.tasks.length === 0) return <div ref={root} tabIndex={-1} className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
-    <EmptyState icon="board" title={t('board-view-empty-title')} line={t('board-view-empty-hint')} action={add || lookup} />
+    <EmptyState icon="board" title={t('board-view-empty-title')} line={emptyLine(board)} action={add || lookup} />
     {activeDialog}
   </div>;
   const matching = lanes.reduce((n, l) => n + l.total, 0);
@@ -471,6 +471,16 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
 
 const PROJECT_TABS = { tasks: 'projects-tab-tasks', team: 'projects-tab-team', workspaces: 'projects-tab-workspaces', github: 'projects-tab-github', settings: 'projects-tab-settings' } as const;
 type ProjectTab = keyof typeof PROJECT_TABS;
+
+/** t-5393: what an empty board says. A board that is not shared (the project is on one machine, ADR-0039, or it is a machine's own
+ *  Review board) is written on that machine, not here: it says whose agents add its tasks and to ask one of them, instead of a hint
+ *  that leaves a person nothing to do. The machine is the board's writer, else the one machine its folders are on. */
+function emptyLine(board: BoardModel): string {
+  if (board.shared) return t('board-view-empty-hint');
+  const machines = new Set(board.folders.map((f) => f.machine));
+  const machine = board.writer?.name ?? (machines.size === 1 ? [...machines][0] : undefined);
+  return machine ? t('board-view-empty-local', { machine: visible(machine) }) : t('board-view-empty-local-any');
+}
 
 export function BoardView({ board, machines = board.folders.map(f => ({ id: f.nodeId, name: f.machine })), onClose, returnFocus, onNavigate }: {
   board: BoardModel;

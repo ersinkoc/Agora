@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { COLUMN_PAGE, TITLE_MAX, columnsOf, plain } from './boardColumns';
 import { BoardColumns } from './BoardView';
@@ -68,7 +68,8 @@ describe('untrusted task text', () => {
   }
   it('says so when the board has no tasks, in the UI vocabulary', () => {
     setLanguage('en');
-    const html = renderToStaticMarkup(<BoardColumns board={board([])} />);
+    // A shared board (t-5393: a board that is not shared says whose agents add its tasks, tested below).
+    const html = renderToStaticMarkup(<BoardColumns board={{ ...board([]), shared: true }} />);
     expect(html).toContain('No tasks yet');
     expect(html).not.toMatch(/claim|lease|mesh/i);
     // The kit's empty state (a tinted icon chip, a title and one line), and no empty columns under it.
@@ -173,4 +174,32 @@ it('shows compact task metadata, the whole title up to its cut, and keeps the fu
   expect(html).toContain('>Picked up</');
   expect(html).toContain('Does not ask');
   expect(html).toContain('&lt;b&gt;Parent&lt;/b&gt;');
+});
+
+// t-5393 (UI round 9, finding 5): an empty board says how a task gets onto it. A machine's own board (a project on one machine,
+// ADR-0039) is written by that machine; this window cannot add to it, so its empty state names the machine, says its agents add the
+// tasks, and what a person can do. A shared board keeps the plain hint (its Add task is the second area's head's).
+describe.each(['en', 'tr'] as const)('an empty board in %s', (lang) => {
+  beforeEach(() => setLanguage(lang));
+  const text = (b: BoardModel) => renderToStaticMarkup(<BoardColumns board={b} />).replace(/<[^>]*>/g, ' ').replace(/&#x27;/g, "'").replace(/&amp;/g, '&');
+  const folder = (machine: string) => ({ nodeId: machine, machine, path: '/p' });
+  it('on a project on one machine (not shared), names the machine and says how a task gets there', () => {
+    const one = { ...board([]), folders: [folder('laptop')] };
+    expect(text(one)).toContain(t('board-view-empty-local', { machine: 'laptop' }));
+    expect(t('board-view-empty-local', { machine: 'laptop' })).toContain('laptop');
+    expect(text(one)).not.toContain(t('board-view-empty-hint'));
+  });
+  it('on a machine\'s own Review board, names its writer', () => {
+    const own = { ...board([]), writer: { id: 'n1', name: 'desk' }, folders: [folder('laptop')] };
+    expect(text(own)).toContain(t('board-view-empty-local', { machine: 'desk' }));
+  });
+  it('with no single machine to name, says the same without one', () => {
+    expect(text(board([]))).toContain(t('board-view-empty-local-any'));
+    expect(t('board-view-empty-local-any')).not.toBe('board-view-empty-local-any');
+  });
+  it('on a shared board, keeps the plain hint', () => {
+    const shared = { ...board([]), shared: true };
+    expect(text(shared)).toContain(t('board-view-empty-hint'));
+    expect(text(shared)).not.toContain(t('board-view-empty-local-any'));
+  });
 });

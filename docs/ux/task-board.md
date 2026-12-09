@@ -11,6 +11,9 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   the tooltip, instead of the pill (t-4477). A column shows up to 200 cards at a time with **Show more** below. Each card shows its whole plain-text title, cut
   at 120 characters (t-4357), and gives the full title on hover. Select a card to outline it. With the title focused, Enter or Space moves focus into the card's
   available actions.
+- A board with no tasks says so ("No tasks yet") and how a task gets onto it (t-5393). A machine's own board (the project is on that
+  machine only, ADR-0039) is written there, so this window cannot add to it: it says that the agents on that machine add the
+  project's tasks and to ask one of them for a task. A shared board says that agents' tasks appear there, beside **Add task** where this window may add.
 - The compact metadata row shows the owner's avatar and name, the machine name and colour, the branch, and the workspace's
   last folder segment. Claimed cards also show the owner's live state. The full workspace path and branch are available on hover. **Conversation**, **Files**, and **History** are
   labelled icon buttons when the corresponding context is available. The live context follows ownership changes. Ended agents and
