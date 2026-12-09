@@ -1227,12 +1227,16 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             }) {
                 return Err(invalid("path"));
             }
-            let (mut diff, secret) =
-                git::diff_with(&wt, path, ctx.show_secret).map_err(|e| e.to_protocol())?;
+            // t-5149 F2482: one time bound for the diff and its names together, so the answer reaches the window; what the time cut
+            // is answered as cut (`diff_truncated`, `paths_truncated`), as the size bounds are.
+            let until = std::time::Instant::now() + git::WINDOW_GIT_TIME;
+            let (mut diff, secret, timed_out) =
+                git::diff_until(&wt, path, ctx.show_secret, until).map_err(|e| e.to_protocol())?;
             // ADR-0071: every changed file of the same scope, so a client can say what the cut text leaves out. One more git process;
             // when it fails the diff is still answered, with no names (as from an older node).
-            let (changed, paths_truncated) = git::changed_paths(&wt, path).unwrap_or_default();
-            let diff_truncated = diff.len() > MAX_DIFF_BYTES;
+            let (changed, paths_truncated) =
+                git::changed_paths_until(&wt, path, until).unwrap_or_default();
+            let diff_truncated = timed_out || diff.len() > MAX_DIFF_BYTES;
             if diff.len() > MAX_DIFF_BYTES {
                 let mut end = MAX_DIFF_BYTES;
                 while !diff.is_char_boundary(end) {

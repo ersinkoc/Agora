@@ -886,6 +886,57 @@ mod tests {
         assert!(!d.join("evil.txt").exists());
     }
 
+    /// t-5149 (the cases of proof F2480, kept for every system; CI runs them on Windows): names that lead elsewhere on some system.
+    /// `..` written with backslashes, device names, alternate data streams (of a secret file too, whose content must stay unread),
+    /// a NUL, encoded separators, another case of a secret name; and a folder link inside the root that leads out (a junction on
+    /// Windows, a symbolic link elsewhere). Nothing outside the root is read or listed, and the secret file's content never comes
+    /// back.
+    #[test]
+    fn names_that_lead_elsewhere_on_some_system_stay_inside() {
+        let (d, f) = setup();
+        let root = d.join("wt");
+        fs::write(root.join(".env"), "KEY=t5149").unwrap();
+        agora_platform::link_dir(&d, &root.join("out"))
+            .expect("a folder link (a junction on Windows)");
+        let leaked = |data: &[u8]| {
+            let text = String::from_utf8_lossy(data);
+            text.contains("top secret") || text.contains("KEY=t5149")
+        };
+        for p in [
+            "..\\secret.txt",
+            "src\\..\\..\\secret.txt",
+            "%2e%2e/secret.txt",
+            "..%2fsecret.txt",
+            "CON",
+            "NUL",
+            "src/CON",
+            "README.md\0/../../secret.txt",
+            ".env::$DATA",
+            ".env:x",
+            ".ENV",
+            "out",
+            "out/secret.txt",
+            "out\\secret.txt",
+            "out/wt/.env",
+        ] {
+            if let Ok(data) = f.read(p) {
+                assert!(!leaked(&data), "{p:?} read {data:?}");
+            }
+            if let Ok(entries) = f.list(p) {
+                assert!(
+                    !entries
+                        .iter()
+                        .any(|e| e.name == "secret.txt" || e.name == "wt"),
+                    "{p:?} listed {entries:?}"
+                );
+            }
+        }
+        // Controls: the root still reads and lists, the link is listed by its own name, and the secret file is refused by name.
+        assert_eq!(f.read("README.md").unwrap(), b"hi");
+        assert!(f.list("").unwrap().iter().any(|e| e.name == "out"));
+        assert!(matches!(f.read(".env"), Err(FilesError::Secret(_))));
+    }
+
     /// Flips `root/d` between a folder of its own and a link to `outside` until `stop`, and answers how many times `d` became the
     /// link. The link is made once (a junction on Windows, which needs no privilege) and the flipping is renames only, so it is fast
     /// on every system. A link that cannot be made fails the test: a race test that skips itself tests nothing.

@@ -1845,21 +1845,70 @@ const MAX_UNTRACKED_BYTES: u64 = 64 * 1024;
 /// The most diff output ever held in memory; what is beyond it is dropped as it is read.
 const MAX_DIFF_READ: u64 = 1024 * 1024;
 
-/// Like [`git`], keeping at most `cap` bytes of stdout (the process is stopped when it has produced that much).
-fn git_capped(dir: &Path, args: &[&str], cap: u64) -> Result<String, GitError> {
+/// t-5149 F2482: the longest a window's `git.diff` keeps its gits running, for the diff and its list of paths together. Under the
+/// hub's `COMMAND_DEADLINE` (30 s, agora-hub `server/client.rs`), so the answer reaches the window before the hub gives up on it;
+/// without it a changed tracked file of some GiB kept git hashing past it, and every retry started one more git.
+pub(crate) const WINDOW_GIT_TIME: std::time::Duration = std::time::Duration::from_secs(25);
+
+/// Reads at most `cap` bytes of `child`'s output, until `until` when one is given: then git is stopped (it is killed; the caller
+/// reaps it). Returns the bytes and whether the time cut them.
+///
+/// Killing git alone ends its output: the diffs run here start no program of their own ([`HARDENED`] switches off the external
+/// diff, textconv, fsmonitor and hooks, filter drivers are blanked, and a pipe has no pager), so nothing else holds the pipe open.
+fn read_capped(
+    child: &mut std::process::Child,
+    cap: u64,
+    until: Option<std::time::Instant>,
+) -> (Vec<u8>, bool) {
     use std::io::Read;
+    let Some(out) = child.stdout.take() else {
+        return (Vec::new(), false);
+    };
+    let read = move || {
+        let mut buf = Vec::new();
+        let _ = out.take(cap).read_to_end(&mut buf);
+        buf
+    };
+    let Some(until) = until else {
+        return (read(), false);
+    };
+    let (done, finished) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let buf = read();
+        let _ = done.send(());
+        buf
+    });
+    let timed_out = finished
+        .recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+        .is_err();
+    if timed_out {
+        let _ = child.kill();
+    }
+    (reader.join().unwrap_or_default(), timed_out)
+}
+
+/// Like [`git`], keeping at most `cap` bytes of stdout (the process is stopped when it has produced that much).
+#[cfg(test)]
+fn git_capped(dir: &Path, args: &[&str], cap: u64) -> Result<String, GitError> {
+    git_capped_until(dir, args, cap, None).map(|(text, _)| text)
+}
+
+/// [`git_capped`], stopped at `until` when one is given; the second value says the time cut the text (what git wrote by then).
+fn git_capped_until(
+    dir: &Path,
+    args: &[&str],
+    cap: u64,
+    until: Option<std::time::Instant>,
+) -> Result<(String, bool), GitError> {
     let mut command = hardened(dir);
     let mut child = command.args(args).spawn_piped()?;
-    let mut buf = Vec::new();
-    if let Some(out) = child.stdout.take() {
-        let _ = out.take(cap).read_to_end(&mut buf);
-    }
+    let (buf, timed_out) = read_capped(&mut child, cap, until);
     // Past the cap git may still be writing; closing its pipe and killing it is how it stops.
     let _ = child.kill();
     let status = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
     command.verify()?;
-    if buf.len() as u64 >= cap || status.success() {
-        Ok(capped_text(buf, cap))
+    if timed_out || buf.len() as u64 >= cap || status.success() {
+        Ok((capped_text(buf, cap), timed_out))
     } else {
         Err(GitError::Command {
             args: args.join(" "),
@@ -1891,18 +1940,20 @@ fn capped_text(mut buf: Vec<u8>, cap: u64) -> String {
     text
 }
 
-/// [`git_capped`] keeping the bytes as git wrote them (file names need not be UTF-8), and saying whether the cap cut them.
-fn git_capped_bytes(dir: &Path, args: &[&str], cap: u64) -> Result<(Vec<u8>, bool), GitError> {
-    use std::io::Read;
+/// [`git_capped`] keeping the bytes as git wrote them (file names need not be UTF-8), and saying whether the cap, or the time when
+/// `until` is given (t-5149 F2482), cut them.
+fn git_capped_bytes_until(
+    dir: &Path,
+    args: &[&str],
+    cap: u64,
+    until: Option<std::time::Instant>,
+) -> Result<(Vec<u8>, bool), GitError> {
     let mut command = hardened(dir);
     let mut child = command.args(args).spawn_piped()?;
-    let mut buf = Vec::new();
-    if let Some(out) = child.stdout.take() {
-        let _ = out.take(cap).read_to_end(&mut buf);
-    }
-    // Stopped only when the cap cut its output: a git that ended its output on its own is waited for, so its status says whether
-    // it worked (a kill landing first would read as a failure).
-    let cut = buf.len() as u64 >= cap;
+    let (buf, timed_out) = read_capped(&mut child, cap, until);
+    // Stopped only when the cap or the time cut its output: a git that ended its output on its own is waited for, so its status says
+    // whether it worked (a kill landing first would read as a failure).
+    let cut = timed_out || buf.len() as u64 >= cap;
     if cut {
         let _ = child.kill();
     }
@@ -2039,16 +2090,28 @@ pub fn changed_paths(
     worktree: &Path,
     path: Option<&str>,
 ) -> Result<(Vec<ChangedFile>, bool), GitError> {
-    with_work_tree_links(worktree, || changed_paths_unchecked(worktree, path))
+    with_work_tree_links(worktree, || changed_paths_unchecked(worktree, path, None))
+}
+
+/// [`changed_paths`] for a window (t-5149 F2482): git is stopped at `until`, and a list the time cut says so as the cap does.
+pub fn changed_paths_until(
+    worktree: &Path,
+    path: Option<&str>,
+    until: std::time::Instant,
+) -> Result<(Vec<ChangedFile>, bool), GitError> {
+    with_work_tree_links(worktree, || {
+        changed_paths_unchecked(worktree, path, Some(until))
+    })
 }
 
 fn changed_paths_unchecked(
     worktree: &Path,
     path: Option<&str>,
+    until: Option<std::time::Instant>,
 ) -> Result<(Vec<ChangedFile>, bool), GitError> {
     let literal = path.map(|p| format!(":(literal){p}"));
     let tracked_against = |base: &str| {
-        git_capped_bytes(
+        git_capped_bytes_until(
             worktree,
             &[
                 "diff",
@@ -2066,6 +2129,7 @@ fn changed_paths_unchecked(
                 literal.as_deref().unwrap_or("."),
             ],
             MAX_CHANGED_READ,
+            until,
         )
     };
     let (raw, mut cut) = match tracked_against("HEAD") {
@@ -2078,7 +2142,7 @@ fn changed_paths_unchecked(
     if let Some(p) = &literal {
         ls.extend(["--", p]);
     }
-    let (listed, ls_cut) = git_capped_bytes(worktree, &ls, MAX_CHANGED_READ)?;
+    let (listed, ls_cut) = git_capped_bytes_until(worktree, &ls, MAX_CHANGED_READ, until)?;
     let listed = whole_fields(&listed, ls_cut);
     cut |= ls_cut;
     let mut sniffed = 0;
@@ -2130,20 +2194,37 @@ pub fn diff_with(
     path: Option<&str>,
     show_secret: bool,
 ) -> Result<(String, Vec<SecretChange>), GitError> {
-    with_work_tree_links(worktree, || diff_unchecked(worktree, path, show_secret))
+    with_work_tree_links(worktree, || {
+        diff_unchecked(worktree, path, show_secret, None)
+    })
+    .map(|(text, secret, _)| (text, secret))
+}
+
+/// [`diff_with`] for a window (t-5149 F2482): git is stopped at `until`, and the third value says the time cut the text. A changed
+/// tracked file of some GiB keeps git hashing it for longer than the hub waits for an answer ([`WINDOW_GIT_TIME`]).
+pub fn diff_until(
+    worktree: &Path,
+    path: Option<&str>,
+    show_secret: bool,
+    until: std::time::Instant,
+) -> Result<(String, Vec<SecretChange>, bool), GitError> {
+    with_work_tree_links(worktree, || {
+        diff_unchecked(worktree, path, show_secret, Some(until))
+    })
 }
 
 fn diff_unchecked(
     worktree: &Path,
     path: Option<&str>,
     show_secret: bool,
-) -> Result<(String, Vec<SecretChange>), GitError> {
+    until: Option<std::time::Instant>,
+) -> Result<(String, Vec<SecretChange>, bool), GitError> {
     // Always a pathspec: without one git diffs the whole checkout even when run in a folder inside it (a selected workspace),
     // while `ls-files` below lists only that folder. A named path is a name, not a pattern: a file name may hold `*`, `?` or `[`,
     // which git would otherwise match against other files too (`a[1].txt` would show `a1.txt`).
     let literal = path.map(|p| format!(":(literal){p}"));
     let tracked_against = |base: &str| {
-        git_capped(
+        git_capped_until(
             worktree,
             &[
                 "diff",
@@ -2161,10 +2242,11 @@ fn diff_unchecked(
                 literal.as_deref().unwrap_or("."),
             ],
             MAX_DIFF_READ,
+            until,
         )
     };
     // HEAD is asked about only when the diff against it fails: a commit is the usual case, and each git costs time on Windows.
-    let tracked = match tracked_against("HEAD") {
+    let (tracked, timed_out) = match tracked_against("HEAD") {
         Ok(text) => text,
         Err(_) if no_commit_yet(worktree) => tracked_against(empty_tree(worktree))?,
         Err(e) => return Err(e),
@@ -2189,7 +2271,7 @@ fn diff_unchecked(
     if !names.is_empty() {
         out.push_str(&untracked_diff(worktree, &names, show_secret, &mut secret)?);
     }
-    Ok((out, secret))
+    Ok((out, secret, timed_out))
 }
 
 /// Lines starting with these name a change without showing any content (a mode, a rename).
@@ -3040,6 +3122,37 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             )
         );
         assert!(files[2].binary && !files[0].binary && !files[1].binary);
+    }
+
+    /// t-5149 F2482: a window's diff stops its gits at its time bound and says the text and the names were cut. A tracked file grown
+    /// to 2 GiB (sparse, so no disk is used: Unix only) keeps git hashing it for seconds; with a bound of 300 ms the answer comes long
+    /// before that. Control: the same calls with time to spare answer in full and say nothing was cut.
+    #[cfg(unix)]
+    #[test]
+    fn a_windows_diff_stops_git_at_its_time_bound_and_says_it_was_cut() {
+        use std::time::{Duration, Instant};
+        let r = Repo::new(None);
+        fs::write(r.dir.join("a.txt"), "two\n").expect("write");
+        let spare = Instant::now() + Duration::from_secs(120);
+        let (d, _, timed_out) = diff_until(&r.dir, None, false, spare).expect("diff");
+        assert!(!timed_out && d.contains("+two"), "{d}");
+        let (names, cut) = changed_paths_until(&r.dir, None, spare).expect("paths");
+        assert!(!cut && names.len() == 1, "{names:?}");
+
+        fs::OpenOptions::new()
+            .write(true)
+            .open(r.dir.join("a.txt"))
+            .expect("open")
+            .set_len(2 << 30)
+            .expect("grow");
+        let started = Instant::now();
+        let until = started + Duration::from_millis(300);
+        let (_, _, timed_out) = diff_until(&r.dir, None, false, until).expect("diff");
+        let (_, cut) = changed_paths_until(&r.dir, None, until).expect("paths");
+        let took = started.elapsed();
+        assert!(timed_out, "the diff was not cut ({took:?})");
+        assert!(cut, "the names were not cut ({took:?})");
+        assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
     /// #941 (RM-35): a repository with no commit yet is a normal state, not a failure. Its files are all new: what is staged and

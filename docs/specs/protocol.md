@@ -463,7 +463,9 @@ capability), `GitDiffResult.paths` (3, `ChangedPath { path, status, old_path, bi
 same scope, the text's or not: what git's raw output says for tracked files (renames found, so `old_path` is set for `RENAMED` and
 `COPIED`; `binary` from `--numstat`), then each untracked file as `ADDED` (`binary` when its first 8,000 bytes hold a NUL; at most 500 are opened, never through a link
 and never waiting on a FIFO, the rest count as text; a secret file's bytes give only that one bit and are never sent). At most
-5,000; `paths_truncated` (4) says more were left out. `diff_truncated` (5) says the text was cut at 512 KiB. An older node sends
+5,000; `paths_truncated` (4) says more were left out. `diff_truncated` (5) says the text was cut at 512 KiB. The node gives the
+text and the names 25 s together, under the hub's 30 s wait (t-5149): git is stopped then, and what it had not written is answered as
+cut, with the same two fields (a changed tracked file of some GiB keeps git hashing it that long). An older node sends
 neither: no names, and a cut judged from the text's length. When the names cannot be read the text is still answered, with none.
 `files.list` hides `.git`, and refuses a folder with more than 209,715 entries (`node.resource_limit`, `resource = response`, as an answer above the 1 MiB frame is: none that big could fit) without reading the rest; `files.read` refuses
 files above 512 KiB (`files.too_large`) and paths that leave the workspace, symlinks included, and links that never resolve (a missing target, a link to itself, a ring of links) (`files.outside_root`), checked again on the opened file so a link swapped in after the check is still refused.
