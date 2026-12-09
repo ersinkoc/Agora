@@ -24,6 +24,16 @@ describe('screen password in the window', () => {
     expect(renderToStaticMarkup(<Console {...props} />)).not.toContain('>Lock<');
   });
 
+  it('says the window was locked and that agents keep running, only after a lock (t-5395)', () => {
+    const after = renderToStaticMarkup(<SignInPage onSubmit={() => {}} locked />);
+    expect(after).toContain('Locked. Agents keep running.');
+    expect(after.indexOf('Locked. Agents keep running.')).toBeLessThan(after.indexOf('agora hub login'));
+    expect(renderToStaticMarkup(<SignInPage onSubmit={() => {}} />)).not.toContain('Locked.');
+    setLanguage('tr');
+    expect(renderToStaticMarkup(<SignInPage onSubmit={() => {}} locked />)).toContain('Kilitlendi. Ajanlar çalışmaya devam ediyor.');
+    setLanguage('en');
+  });
+
   it('keeps a code from a link in the form when the password is still needed', () => {
     const html = renderToStaticMarkup(<SignInPage onSubmit={() => {}} passwordRequired initialCode="AB12-CD34" />);
     expect(html).toContain('value="AB12-CD34"');

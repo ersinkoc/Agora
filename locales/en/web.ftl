@@ -265,6 +265,7 @@ trust-ask = Ask another device to approve
 trust-asked = Asked. Approve this browser on a device that machine trusts, then start again.
 
 signin-title = Sign in to your Agora
+signin-locked = Locked. Agents keep running.
 signin-intro = On the machine where Agora started, run this command, then type the code it shows here.
 signin-code = Code
 signin-action = Sign in

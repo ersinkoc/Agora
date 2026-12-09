@@ -256,6 +256,7 @@ trust-ask = Başka bir cihazdan onay iste
 trust-asked = İstendi. Bu tarayıcıyı o makinenin güvendiği bir cihazda onaylayın, sonra yeniden başlatın.
 
 signin-title = Agora’nıza giriş yapın
+signin-locked = Kilitlendi. Ajanlar çalışmaya devam ediyor.
 signin-intro = Agora’nın başladığı makinede bu komutu çalıştırın, sonra gösterdiği kodu buraya yazın.
 signin-code = Kod
 signin-action = Giriş yap

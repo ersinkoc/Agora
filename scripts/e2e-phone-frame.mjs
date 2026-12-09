@@ -7,9 +7,10 @@
 //      which starts short: t-4419), on the first screen and above the bars at the bottom; there is no bar repeating it and there are no
 //      stat tiles. A low disk is one line under the agents, its machine link 44 px.
 //   3. Needs you lists every request as a card; Agents lists the agents and no request; More (t-4421) is a page of the frame's places in
-//      the icon bar's order (Team chat, Changes, Usage, Machines, 3D Office, Settings), each row a finger tall and none cut, with no
+//      the icon bar's order (Team chat, Changes, Usage, Machines, Office, Settings), each row a finger tall and none cut, with no
 //      Search; Team chat opens from it and its Back returns to More.
 //   4. Board's top bar is the other tabs' bar (t-4501): its title, Search and the theme button, no Back, as tall as Agents'.
+//   5. Agents' grouping tabs and Board's column tabs each take a finger, 44 px both ways (t-5395).
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-phone-frame.mjs
@@ -91,7 +92,7 @@ try {
               short: rows.filter((r) => r.getBoundingClientRect().height < 43.5).length, cut: rows.flatMap((r) => [...r.querySelectorAll('b, [data-more-fact]')]).filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => x.textContent),
               search: (document.querySelector('[data-phone-more]')?.textContent ?? '').includes('Search'), current: document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab') };
           });
-          check(m.names.slice(0, 6).join(',') === 'Team chat,Changes,Usage,Machines,3D Office,Settings' && !m.search && m.current === 'more', `${tag}: More is a page of the frame's places, marked in the bar (${m.names.join(' | ')})`);
+          check(m.names.slice(0, 6).join(',') === 'Team chat,Changes,Usage,Machines,Office,Settings' && !m.search && m.current === 'more', `${tag}: More is a page of the frame's places, marked in the bar (${m.names.join(' | ')})`);
           check(!!m.facts[0] && !!m.facts[1] && !!m.facts[3], `${tag}: Team chat, Changes and Machines say their live facts (${m.facts.join(' | ')})`);
           check(m.short === 0 && m.cut.length === 0, `${tag}: every row takes a finger and none is cut${m.cut.length ? ` (${m.cut.join(', ')})` : ''}`);
           if (shots) await more.screenshot({ path: join(shots, `phone-frame-more-${scheme}.png`) });
@@ -108,6 +109,10 @@ try {
           const agents = await go('agents');
           const g = await agents.evaluate(() => ({ cards: document.querySelectorAll('[id^="phone-ask-"]').length, rows: document.querySelectorAll('[data-agent-row]').length, current: document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab') }));
           check(g.cards === 0 && g.rows > 0 && g.current === 'agents', `${tag}: Agents lists ${g.rows} agents and no request, marked in the bar`);
+          // t-5395: the grouping tabs (Machine, Project, Agent, State) and Board's column tabs take a finger both ways.
+          const tapsOf = (p, sel) => p.evaluate((s) => [...document.querySelectorAll(s)].map((x) => { const r = x.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }), sel);
+          const groupTabs = await tapsOf(agents, '.agent-list-head__tabs [role="tab"]');
+          check(groupTabs.length === 4 && groupTabs.every(([w, h]) => w >= 44 && h >= 44), `${tag}: the grouping tabs take a finger (${groupTabs.map(([w, h]) => `${w}×${h}`).join(' ')})`);
           if (shots) await agents.screenshot({ path: join(shots, `phone-frame-agents-${scheme}.png`) });
           const topOf = (p) => p.evaluate(() => ({ h: Math.round(document.querySelector('.phone__top')?.getBoundingClientRect().height ?? 0),
             buttons: [...document.querySelectorAll('.phone__top button')].map((b) => b.getAttribute('aria-label')) }));
@@ -116,6 +121,8 @@ try {
           const b = await topOf(board);
           check(b.buttons.join(',') === agentsTop.buttons.join(',') && b.buttons.includes('Search') && b.h === agentsTop.h,
             `${tag}: Board's top bar is the other tabs' bar (${b.buttons.join(' | ')}, ${b.h} px; Agents ${agentsTop.buttons.join(' | ')}, ${agentsTop.h} px)`);
+          const laneTabs = await tapsOf(board, '.board-lane-tabs [role="tab"]');
+          check(laneTabs.length > 0 && laneTabs.every(([w, h]) => w >= 44 && h >= 44), `${tag}: Board's column tabs take a finger (${laneTabs.map(([w, h]) => `${w}×${h}`).join(' ')})`);
           if (shots) await board.screenshot({ path: join(shots, `phone-frame-board-${scheme}.png`) });
         }
         await ctx.close();

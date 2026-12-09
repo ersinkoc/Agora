@@ -9,7 +9,8 @@ import { t } from '../i18n';
 // `passwordRequired`: the hub asks this browser for the screen password too (ADR-0067; never on the hub's own machine).
 // `approval`: this browser asked the owner to approve it (ADR-0065 decision 6); the page shows the number to compare instead of the
 // code form, which stays one click away.
-type SignInProps = { onSubmit: (code: string, password?: string) => void; onPasskey?: () => void; notice?: string; passwordRequired?: boolean; initialCode?: string; approval?: SignInApprovalModel; onAskAgain?: () => void };
+// `locked`: this window was locked (Lock, or the idle lock): the page says so above the form, and that agents keep running (t-5395).
+type SignInProps = { onSubmit: (code: string, password?: string) => void; onPasskey?: () => void; notice?: string; passwordRequired?: boolean; initialCode?: string; approval?: SignInApprovalModel; onAskAgain?: () => void; locked?: boolean };
 
 export function SignInPage(props: SignInProps) {
   return <main className="signin"><SignInCard {...props} /></main>;
@@ -17,7 +18,7 @@ export function SignInPage(props: SignInProps) {
 
 // The sign-in card (the gallery shows it in each state): the mark and the title, then the code form or the approval wait, an error as a
 // danger callout, the passkey under a divider in every state, and the language in the footer (it works before signing in).
-export function SignInCard({ onSubmit, onPasskey, notice, passwordRequired = false, initialCode = '', approval, onAskAgain }: SignInProps) {
+export function SignInCard({ onSubmit, onPasskey, notice, passwordRequired = false, initialCode = '', approval, onAskAgain, locked = false }: SignInProps) {
   const [code, setCode] = useState(initialCode);
   const [password, setPassword] = useState('');
   const [byCode, setByCode] = useState(false);
@@ -28,6 +29,7 @@ export function SignInCard({ onSubmit, onPasskey, notice, passwordRequired = fal
         <span aria-hidden className="signin__mark">{Array.from(t('app-name'))[0]}</span>
         <h1 id={`${id}-title`} className="signin__title">{t('signin-title')}</h1>
       </header>
+      {locked && <Callout tone="info" icon="lock" title={t('signin-locked')} />}
       {approval && !byCode ? <SignInWaiting approval={approval} onAskAgain={() => onAskAgain?.()} onUseCode={() => setByCode(true)} /> : (
         <form className="signin__form" onSubmit={(e) => { e.preventDefault(); if (code.trim() && (!passwordRequired || password)) onSubmit(code, passwordRequired ? password : undefined); }}>
           <p className="signin__step">{t('signin-intro')}</p>

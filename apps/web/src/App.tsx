@@ -183,6 +183,8 @@ export function App() {
   // With a hub token the fleet comes from the hub; without one (development) the demo data stands in.
   const [hub, setHub] = useState(hubConnection);
   const [signInNotice, setSignInNotice] = useState<string | undefined>();
+  // Whether the sign-in page follows a lock of this window (Lock, or the idle lock), so it says so (t-5395); a new sign-in clears it.
+  const [locked, setLocked] = useState(false);
   // Whether the hub asks this browser for the screen password (ADR-0067), and whether one is set.
   const [info, refreshInfo] = useSignInInfo(hub);
   const trySignIn = useCallback(async (code: string, password?: string) => {
@@ -766,10 +768,13 @@ export function App() {
   // "Lock" in the title bar: this window's session ends at the hub and the sign-in screen comes back. Agents keep running.
   const lockNow = useCallback(() => {
     if (!hub) return;
+    setLocked(true);
     void endSession(hub.token);
     setLive(undefined);
     setHub(undefined);
   }, [hub]);
+  // Signed in again (by a code, a passkey or an owner's approval): the next sign-in page is a plain one unless this window is locked again.
+  useEffect(() => { if (hub) setLocked(false); }, [hub]);
   // ADR-0067 rung 5: where this person is signed in, and ending one of those sessions. Stable per session, so the list loads once
   // when Settings opens and not at every live update.
   const token = hub?.token;
@@ -1313,7 +1318,7 @@ export function App() {
 
   // Served by the hub (a production build) and not signed in: ask for the code. Development keeps the demo data.
   if (!hub && !import.meta.env.DEV && hash !== '#/gallery' && hash !== '#/demo' && !settingsDemo) {
-    return <SignInPage onSubmit={trySignIn} onPasskey={passkeysSupported() ? trySignInPasskey : undefined} notice={signInNotice ? t(signInNotice) : undefined} passwordRequired={info.passwordRequired} key={linkCode ?? ''} initialCode={linkCode} />;
+    return <SignInPage onSubmit={trySignIn} onPasskey={passkeysSupported() ? trySignInPasskey : undefined} notice={signInNotice ? t(signInNotice) : undefined} passwordRequired={info.passwordRequired} key={linkCode ?? ''} initialCode={linkCode} locked={locked} />;
   }
 
   // Settings' data, for its page (#/device) and for the shell's Settings place, which draws one section at a time (t-3703).

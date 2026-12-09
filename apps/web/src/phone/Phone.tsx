@@ -238,7 +238,8 @@ function TrustCallout({ machines }: { machines: readonly string[] }) {
   return (
     <Callout tone="info" icon="lock" title={t('phone-untrusted-title')}>
       <p className="m-0">{t('phone-untrusted-machines', { machines: list, count: machines.length })}</p>
-      <a className="kit-btn kit-btn--sm mt-2" href="#/device">{t('device-link')}</a>
+      {/* t-5395: one button across the card, as the request cards' answers below it, not a small box beside them. */}
+      <a className="kit-btn mt-2 w-full justify-center" href="#/device">{t('device-link')}</a>
     </Callout>
   );
 }
@@ -391,7 +392,7 @@ export function PhoneBar({ current, needs }: { current?: PhoneTab; needs: number
 // t-4421 (UI round 5, R5-4; the round 4 close audit's gap 5, frame `phoneMore`): More is a page, not a sheet over the bar. It lists the
 // places that do not fit the bar in the icon bar's order, each with its live fact while there is one to say: Team chat (how many
 // unread, counted as the badge counts), Changes (the files of every folder with changes, a shared folder once), Usage (the fullest
-// plan), Machines (how many online); then the 3D Office and Settings. Start and Preview follow where this window offers them, and Lock
+// plan), Machines (how many online); then Office (the 3D Office, by the place's own name) and Settings. Start and Preview follow where this window offers them, and Lock
 // is last. Search is not here: the top bar has it (t-4361).
 function PhoneMore({ agents, machines, onStart, onLock, onPreview }: {
   agents: readonly AgentTileModel[];
@@ -420,7 +421,7 @@ function PhoneMore({ agents, machines, onStart, onLock, onPreview }: {
       {row('diff', t('ide-tab-changes'), files > 0 ? t('changes-files', { count: files }) : undefined, PHONE_DETAILS.changes)}
       {row('gauge', t('ide-tab-usage'), plan, PHONE_DETAILS.usage)}
       {row('machine', t('phone-machines'), machines.length ? t('fleet-machines', { online, total: machines.length }) : undefined, '#/machines')}
-      {row('map', t('office-view'), undefined, PHONE_OFFICE)}
+      {row('map', t('shell-place-office'), undefined, PHONE_OFFICE)}
       {row('settings', t('device-link'), undefined, '#/device')}
       {onStart && row('plus', t('phone-start'), undefined, onStart)}
       {onPreview && row('monitor', t('preview-panel'), undefined, onPreview)}
