@@ -99,6 +99,36 @@ fn follow(h: &TerminalHandle, sub: &mut OutputSubscription, feed: &mut PaneFeed)
     panic!("the node never went quiet");
 }
 
+/// [`follow`] as `Preview::pump` does where the machine takes a repaint on the stream (ADR-0100 Amendment A): a size after output asks
+/// for a fresh screen on the same subscription, which comes behind everything the stream already held and is fed with no history.
+/// Returns the last screen it fed.
+fn follow_in_band(
+    sub: &OutputSubscription,
+    feed: &mut PaneFeed,
+) -> Option<agora_node::terminal::Snapshot> {
+    let asker = sub.repainter();
+    let mut last = None;
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        match sub.recv_timeout(Duration::from_millis(500)) {
+            Ok(Output::Data(b)) => feed.data(&b),
+            Ok(Output::Resize(size)) => {
+                if feed.resized(size.cols, size.rows) {
+                    assert!(asker.request());
+                }
+            }
+            Ok(Output::Repaint(c)) => {
+                let snap = c.into_snapshot();
+                feed.screen(snap.to_ansi(), Vec::new());
+                last = Some(snap);
+            }
+            Ok(other) => panic!("unexpected {other:?}"),
+            Err(_) => return last,
+        }
+    }
+    panic!("the node never went quiet");
+}
+
 /// Whether `sh` (the probe) can be found on `PATH`, as in `crates/agora/tests/cli.rs`. Every Unix has it; on Windows it comes with
 /// Git's `usr\bin`, which CI runners put on `PATH` and a default Git for Windows install does not (#972).
 fn sh_on_path() -> bool {
@@ -185,13 +215,12 @@ fn a_fresh_pane_holds_the_replayed_history_and_a_resize_refeed_does_not_repeat_i
     h.kill().unwrap();
 }
 
-/// The same follow-up when the program writes nothing on a resize: a size the pane had not yet read from the old stream is lost the
-/// same way. After output since its screen the pane reads one size, the node takes a second, smaller one (which moves the screen's
-/// top rows into its history), and the pane watches again with the second size still in the old stream. Its emulator never shrank
-/// to that size, so the rows the node moved into its history never reach the pane's.
+/// The same when the program writes nothing on a resize: a size the pane had not yet read reaches it. After output since its screen
+/// the pane reads one size, the node takes a second, smaller one (which moves the screen's top rows into its history), and the pane
+/// asks for a fresh screen on the same stream (ADR-0100 Amendment A). Watching again instead dropped the second size with the old
+/// stream: the pane's emulator never shrank to it, so the rows the node moved into its history never reached the pane's.
 #[test]
-#[ignore = "follow-up: Terminal history can lose a row on resize re-subscription (ADR-0100); needs stream position and replay (t-4606)"]
-fn a_size_the_pane_had_not_read_before_it_watches_again_reaches_the_panes_history() {
+fn a_size_the_pane_had_not_read_before_it_asks_for_a_screen_reaches_the_panes_history() {
     if !sh_on_path() {
         eprintln!("skipped: no `sh` on PATH (on Windows, add Git's usr\\bin to PATH)");
         return;
@@ -201,14 +230,14 @@ fn a_size_the_pane_had_not_read_before_it_watches_again_reaches_the_panes_histor
         "i=1; while [ $i -le 30 ]; do echo \"history line $i\"; i=$((i+1)); done; echo 'probe ready'; ",
         "while read l; do echo \"got $l\"; done",
     ));
-    let (frames, snap, mut sub) = h.subscribe_with_history(HISTORY_LINES as usize);
+    let (frames, snap, sub) = h.subscribe_with_history(HISTORY_LINES as usize);
     let mut feed = PaneFeed::new();
     feed.screen(snap.to_ansi(), frames.concat());
     assert!(!feed.resized(snap.size.cols, snap.size.rows));
     // Output since the screen, read by the pane.
     h.send_input(b"x\n".to_vec()).unwrap();
     node_shows(&h, "got x");
-    follow(&h, &mut sub, &mut feed);
+    follow_in_band(&sub, &mut feed);
     h.resize(Size { cols: 60, rows: 8 }).unwrap();
     match sub.recv_timeout(Duration::from_secs(5)) {
         Ok(Output::Resize(size)) => assert!(
@@ -219,16 +248,13 @@ fn a_size_the_pane_had_not_read_before_it_watches_again_reaches_the_panes_histor
     }
     // The node takes the second size (`resize` applies it under the terminal's lock before it returns); the pane has not read it.
     h.resize(Size { cols: 60, rows: 5 }).unwrap();
-    let (frames, snap, next) = h.subscribe_with_history(feed.history_to_ask() as usize);
-    drop(std::mem::replace(&mut sub, next));
-    feed.screen(snap.to_ansi(), frames.concat());
-    assert!(!feed.resized(snap.size.cols, snap.size.rows));
-    follow(&h, &mut sub, &mut feed);
+    assert!(sub.repainter().request());
+    let snap = follow_in_band(&sub, &mut feed).expect("the screen asked for");
     assert_eq!(screen(feed.screen_term()), screen_of(&snap));
     assert_eq!(
         history(feed.screen_term()),
         h.inspect(history),
-        "the pane's history is the node's after it watched again"
+        "the pane's history is the node's after its fresh screen"
     );
     h.kill().unwrap();
 }
@@ -261,14 +287,13 @@ fn node_shows(h: &TerminalHandle, text: &str) {
     }
 }
 
-/// Follow-up "Terminal history can lose a row on resize re-subscription" (ADR-0100), with the order driven rather than timed. After
-/// output since its screen, a size makes the pane watch again with no history (`Preview::pump` closes the stream and opens another).
-/// When the program's clear after that resize (ED 2, which moves the old screen into the node's history) has reached the node before
-/// the new subscription's screen, and the pane had not yet read it from the old stream, the pane never sees that clear: its
-/// history lacks the rows the node moved there. This is the order the timed repro hit (macOS 5 of 36, Linux twice).
+/// ADR-0100 Amendment A (t-4606), with the order driven rather than timed. After output since its screen, a size makes the pane ask
+/// for a fresh screen. The program's clear after that resize (ED 2, which moves the old screen into the node's history) has reached
+/// the node before the pane asks, and the pane has not yet read it. Asked for on the same stream, the screen comes behind the clear,
+/// so the pane's history gets the rows the node moved there. Watching again instead (a new stream) dropped the clear with the old
+/// one, the order the timed repro hit (macOS 5 of 36, Linux twice).
 #[test]
-#[ignore = "follow-up: Terminal history can lose a row on resize re-subscription (ADR-0100); needs stream position and replay (t-4606)"]
-fn a_clear_the_node_applied_before_the_pane_watches_again_reaches_the_panes_history() {
+fn a_clear_the_node_applied_before_the_pane_asks_for_a_screen_reaches_the_panes_history() {
     if !sh_on_path() {
         eprintln!("skipped: no `sh` on PATH (on Windows, add Git's usr\\bin to PATH)");
         return;
@@ -279,7 +304,7 @@ fn a_clear_the_node_applied_before_the_pane_watches_again_reaches_the_panes_hist
         "i=1; while [ $i -le 30 ]; do echo \"history line $i\"; i=$((i+1)); done; printf 'probe ready'; ",
         "while :; do sleep 0.1; done",
     ));
-    let (frames, snap, mut sub) = h.subscribe_with_history(HISTORY_LINES as usize);
+    let (frames, snap, sub) = h.subscribe_with_history(HISTORY_LINES as usize);
     let mut feed = PaneFeed::new();
     feed.screen(snap.to_ansi(), frames.concat());
     assert!(!feed.resized(snap.size.cols, snap.size.rows));
@@ -288,7 +313,7 @@ fn a_clear_the_node_applied_before_the_pane_watches_again_reaches_the_panes_hist
     // The first resize: the pane reads its size and the redraw after it, so output has come since its screen.
     h.resize(Size { cols: 60, rows: 12 }).unwrap();
     node_shows(&h, "probe redrawn 1");
-    follow(&h, &mut sub, &mut feed);
+    follow_in_band(&sub, &mut feed);
     assert_eq!(
         history(feed.screen_term()),
         h.inspect(history),
@@ -298,8 +323,8 @@ fn a_clear_the_node_applied_before_the_pane_watches_again_reaches_the_panes_hist
     // The second resize: the node applies the clear and redraw that follow it before the pane reads anything more.
     h.resize(Size { cols: 60, rows: 8 }).unwrap();
     node_shows(&h, "probe redrawn 2");
-    // The pane now reads the old stream up to the size, and watches again as `Preview::pump` does: the old stream is closed with
-    // the clear still in it, and the new one starts at a screen drawn after the clear, with no history (the pane has its own).
+    // The pane now reads the stream up to the size and asks for a fresh screen, as `Preview::pump` does: the clear is still in the
+    // stream, ahead of the screen.
     loop {
         match sub.recv_timeout(Duration::from_secs(5)) {
             Ok(Output::Data(b)) => feed.data(&b),
@@ -314,16 +339,13 @@ fn a_clear_the_node_applied_before_the_pane_watches_again_reaches_the_panes_hist
             Err(e) => panic!("the size never came: {e:?}"),
         }
     }
-    let (frames, snap, next) = h.subscribe_with_history(feed.history_to_ask() as usize);
-    drop(std::mem::replace(&mut sub, next));
-    feed.screen(snap.to_ansi(), frames.concat());
-    assert!(!feed.resized(snap.size.cols, snap.size.rows));
-    follow(&h, &mut sub, &mut feed);
+    assert!(sub.repainter().request());
+    let snap = follow_in_band(&sub, &mut feed).expect("the screen asked for");
     assert_eq!(screen(feed.screen_term()), screen_of(&snap));
     assert_eq!(
         history(feed.screen_term()),
         h.inspect(history),
-        "the pane's history is the node's after it watched again"
+        "the pane's history is the node's after its fresh screen"
     );
     h.kill().unwrap();
 }

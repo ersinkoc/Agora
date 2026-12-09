@@ -713,33 +713,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Which assertion failed on WHITE was not kept: if it fails again, note it. A second `idle` for the gated agent would mean a 350 ms
   frame outlasted 600 ms (a fake-agent sleep stretched by 250 ms or more).
 
-- **Terminal history can lose a row on resize re-subscription** (ADR-0100, t-682 and t-689, parked 2026-12-02; t-4606).
-  Pinned since 2026-12-08 by two ignored tests that drive the order instead of timing it: a clear (059661db8) and a size
-  (f47121931) that the node applied before the pane watched again. Both are red 20/20 in `crates/agora-tui/tests/history_replay.rs`.
-  The fix is ADR-0100 Amendment A, option (b), accepted 2026-12-08: the client asks for a repaint on its open stream, and the node
-  queues it behind what that stream holds. It is being built in steps under t-4606, and this entry goes when the tests pass.
-  Soft wraps at the history/screen boundary and between emulators stay named limits there (below).
-  The PTY probe in `crates/agora-tui/tests/history_replay.rs` clears the display with ED 2 on SIGWINCH. The node moves the old
-  screen into history. If the TUI re-subscribes after that clear, it reads the new repaint with zero history and misses the raw
-  clear that would add the row locally. On macOS, the probe's `sleep 0.45`–`0.55` reproduced the gap in 5 of 36 runs.
-  On Linux at `5bdcabbb`, `sleep 0.50` with numbered redraws and a wait for the node's second redraw *before* feeding the pane
-  reproduced it twice. The node's history ended in `probe redrawn 1` and the pane's ended in `probe ready`.
-
-  Keeping the stream fixes the missed raw clear but can leave a shell's screen, cursor, and history out of sync. The node's
-  repaint positions each row independently, losing soft wraps. A real shell's three-row logical line present at the 60-column
-  repaint disagreed at 90 and 45 columns. A screen-only refresh after draining fixes the visible screen and cursor but retains
-  the differing history. Draining first also leaves a gap. In 40 of 40 gated trials on Linux an ED 2 written after a quiet
-  drain was queued on the old stream but missed by the pane. The clear was visible at the node 97–138 µs after drain, and
-  the direct local snapshot returned at 204–279 µs. Those intervals exclude the relay and are observations, not timing bounds.
-
-  Carrying wraps only within the repaint is insufficient. At 10×5, feed `hard line\r\n0123456789abcdefghijABCDEFGHIJklmnopqrstKLMNOPQRSTend`.
-  The newest history row contains `0123456789` and continues onto the screen. The kind 4 replay in
-  `crates/agora-node/src/history.rs` restores the text but ends without that wrap. Even a contiguous autowrap repaint that
-  restores all live rows and the cursor leaves `0123456789` separate when widened to 20. The node joins it to `abcdefghij`.
-  With scroll margins 1–3 on a five-row screen, writing `0123456789X` from column 1 of row 5 gives Alacritty a wrap on row 5
-  with no following row. Chromium xterm marks row 5 as a continuation of row 4 for the same bytes. Capture side is
-  `Repaint::capture` in `crates/agora-node/src/terminal.rs`. Revisit in an ADR-0100 amendment for stream position and replay,
-  wrap-preserving history at the kind 4/live boundary, and the cross-emulator limit.
+- **A repaint loses the soft wraps of the screen's rows** (ADR-0100 Amendment A; what is left after t-4606, which built the in-band
+  repaint and turned on the two `history_replay.rs` tests that pinned the lost row). The node's repaint positions each row on its own
+  (`Repaint::capture` in `crates/agora-node/src/terminal.rs`), so a logical line wrapped over screen rows reflows as separate lines
+  when the window resizes it (a real shell's three-row line at 60 columns disagreed at 90 and 45). The amendment names this a later
+  step. Accepted there, with no fix planned: a wrap at the kind 4/live boundary (the replay in `crates/agora-node/src/history.rs`
+  ends without it: at 10x5, `hard line\r\n0123456789abcdefghijABCDEFGHIJklmnopqrstKLMNOPQRSTend` leaves `0123456789` apart when
+  widened to 20, where the node joins it to `abcdefghij`), and xterm.js against Alacritty at scroll margins (margins 1-3 on five
+  rows, `0123456789X` from row 5 column 1: Alacritty wraps row 5 with no next row, Chromium's xterm marks row 5 a continuation of 4).
 
 - Windows `control.rs` timing: one more test seen on 0.3.40's main runs, name not recorded (the stuck-write test's 5 s budget is
   now 20 s).

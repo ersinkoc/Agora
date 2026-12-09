@@ -325,7 +325,8 @@ pub(super) fn sync_tiles(
         if tried.contains_key(a) {
             return None;
         }
-        let p = Preview::open(session, a).ok();
+        let in_band = agora_tui::client::repaints_in_band(session, s, a);
+        let p = Preview::open(session, a, in_band).ok();
         if p.is_none() {
             tried.insert(a.to_string(), Instant::now());
         }

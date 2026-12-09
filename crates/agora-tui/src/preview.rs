@@ -28,6 +28,10 @@ pub struct Preview {
     repaint_at: Option<Instant>,
     /// Output was dropped while nothing read it (a question was open): watch again at the next pump, for the machine's own screen.
     behind: bool,
+    /// ADR-0100 Amendment A: the fresh screen after a resize is asked for on the open stream, behind what it holds, rather than by
+    /// watching again (which dropped what the old stream still held: a clear or a size the node had applied, so a row of history
+    /// was lost). Only where the hub and the machine offer it ([`crate::client::repaints_in_band`]).
+    in_band: bool,
 }
 
 /// How long after a resize the fresh repaint is asked for: the agent has redrawn for its new size by then, and a burst of resizes
@@ -251,7 +255,8 @@ impl PaneFeed {
 
 impl Preview {
     /// Starts watching `agent`'s terminal (`<node>/<local id>`; its terminal is `t-<local id>`), with its history: the pane is fresh.
-    pub fn open(session: &mut Session, agent: &str) -> Result<Self, String> {
+    /// `in_band`: a fresh screen is asked for on the stream ([`crate::client::repaints_in_band`]).
+    pub fn open(session: &mut Session, agent: &str, in_band: bool) -> Result<Self, String> {
         let feed = PaneFeed::new();
         let (node, local) = agent.split_once('/').unwrap_or(("", agent));
         let stream = session.terminal_open_with_history(
@@ -265,6 +270,7 @@ impl Preview {
             feed,
             repaint_at: None,
             behind: false,
+            in_band,
         })
     }
 
@@ -277,6 +283,16 @@ impl Preview {
     /// focus ([`TILE_BATCH`]), so several flooding panes never hold up the keyboard or the pane being typed in (ADR-0068 decision 7).
     pub fn pump_up_to(&mut self, session: &mut Session, most: usize) -> Pumped {
         let mut seen = Pumped::Nothing;
+        if !self.behind
+            && self.in_band
+            && self
+                .repaint_at
+                .is_some_and(|at| at.elapsed() >= REPAINT_AFTER)
+        {
+            // ADR-0100 Amendment A: the screen comes on this stream after everything it already holds, so nothing is dropped.
+            self.repaint_at = None;
+            session.terminal_repaint(self.stream);
+        }
         if self.behind
             || self
                 .repaint_at

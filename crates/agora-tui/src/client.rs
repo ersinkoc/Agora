@@ -2234,6 +2234,19 @@ impl Session {
         );
     }
 
+    /// ADR-0100 Amendment A: asks for a fresh screen on the terminal this stream watches (frame kind 5). It comes as a screen and its
+    /// size behind what the stream already holds, so nothing the machine sent before it is lost. Only where the hub and the
+    /// terminal's machine both offer it ([`repaints_in_band`]).
+    pub fn terminal_repaint(&mut self, stream: u32) {
+        let conn = &mut self.conn;
+        let _ = self.rt.block_on(conn.send(&Frame {
+            stream_id: stream,
+            kind: kinds::TERMINAL_REPAINT,
+            seq: None,
+            payload: agora_protocol::v1::TerminalRepaint::default().encode_to_vec(),
+        }));
+    }
+
     /// Tells the hub we stopped watching this stream.
     pub fn terminal_close(&mut self, stream: u32) {
         self.history.clear(stream);
@@ -2485,6 +2498,26 @@ pub enum Place {
 
 /// Where to ask about `agent`'s work (its changes, its files), as the web does: the folder it is bound to when there is one, else its worktree; the
 /// machine and the node's own id. `None` when it has neither.
+/// ADR-0100 Amendment A: whether a view of `agent`'s terminal asks for a fresh screen on its open stream ([`Session::terminal_repaint`])
+/// rather than watching again: the hub offers it and the agent's machine publishes it (`NodeSnapshot.capabilities`). A machine whose
+/// published words are not known yet, or an older one, is watched again as before.
+pub fn repaints_in_band(session: &Session, snapshot: &Snapshot, agent: &str) -> bool {
+    session.supports(agora_protocol::handshake::TERMINAL_REPAINT_V1)
+        && machine_repaints_in_band(snapshot, agent)
+}
+
+/// Whether `agent`'s machine publishes `terminal.repaint.v1` ([`repaints_in_band`]); false while its published words are unknown.
+pub fn machine_repaints_in_band(snapshot: &Snapshot, agent: &str) -> bool {
+    let word = agora_protocol::handshake::TERMINAL_REPAINT_V1;
+    let node = agent.split_once('/').map_or("", |(n, _)| n);
+    snapshot.nodes.iter().any(|n| {
+        n.node_id == node
+            && n.capabilities
+                .as_ref()
+                .is_some_and(|c| c.names.iter().any(|w| w == word))
+    })
+}
+
 pub fn place_of(snapshot: &Snapshot, agent: &str) -> Option<(String, Place)> {
     let a = snapshot.agents.iter().find(|a| a.agent_id == agent)?;
     let local = |id: &str| id.split_once('/').map_or(id, |(_, l)| l).to_string();
@@ -4295,5 +4328,38 @@ mod diff_command_tests {
             matches!(&folder, command_request::Command::WorkspaceQuery(q)
             if q.workspace_id == "ws-2" && q.operation == "diff" && q.path == "docs/a.md")
         );
+    }
+}
+
+#[cfg(test)]
+mod repaint_tests {
+    use super::machine_repaints_in_band;
+    use agora_protocol::v1::{NodeCapabilities, NodeSnapshot, Snapshot};
+
+    fn with(caps: Option<&[&str]>) -> Snapshot {
+        Snapshot {
+            nodes: vec![NodeSnapshot {
+                node_id: "laptop".into(),
+                capabilities: caps.map(|c| NodeCapabilities {
+                    names: c.iter().map(|w| (*w).to_string()).collect(),
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// ADR-0100 Amendment A: only a machine that publishes the word is asked on the stream; one whose words are unknown (offline, an
+    /// older hub) or that lacks it is watched again as before, and so is an agent of another machine.
+    #[test]
+    fn a_terminal_is_repainted_in_band_only_where_its_machine_publishes_the_word() {
+        let word = agora_protocol::handshake::TERMINAL_REPAINT_V1;
+        assert!(machine_repaints_in_band(&with(Some(&[word])), "laptop/a1"));
+        assert!(!machine_repaints_in_band(
+            &with(Some(&["task.dispatch"])),
+            "laptop/a1"
+        ));
+        assert!(!machine_repaints_in_band(&with(None), "laptop/a1"));
+        assert!(!machine_repaints_in_band(&with(Some(&[word])), "server/a1"));
     }
 }

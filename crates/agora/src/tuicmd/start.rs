@@ -837,7 +837,8 @@ pub(super) fn follow(
             .as_ref()
             .is_some_and(|(a, at)| a == selected && at.elapsed() < RETRY_OPEN)
     {
-        *preview = Preview::open(session, selected).ok();
+        let in_band = agora_tui::client::repaints_in_band(session, snapshot, selected);
+        *preview = Preview::open(session, selected, in_band).ok();
         *tried = preview
             .is_none()
             .then(|| (selected.to_string(), Instant::now()));
