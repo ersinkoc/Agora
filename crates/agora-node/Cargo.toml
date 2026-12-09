@@ -39,7 +39,7 @@ rustls-native-certs = "0.8"
 # ADR-0141: typed GitHub JSON and the node-local binding file; already used elsewhere in the workspace.
 serde = { version = "1", features = ["derive"] }
 toml = "1.2"
-base64 = "0.22"
+base64 = "0.23"
 
 [dev-dependencies]
 # The delivery checks are tested against certificates built to be wrong in one way each; already in the tree through the hub.
@@ -48,4 +48,4 @@ time = "0.3"
 
 [target.'cfg(windows)'.dev-dependencies]
 # ADR-0083 Amendment A's test serves AF_UNIX sockets, which std cannot on Windows; already in the tree through agora-platform.
-windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
+windows-sys = { version = "0.101", features = ["Win32_Networking_WinSock"] }
