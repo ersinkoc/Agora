@@ -8,6 +8,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A window left open while its hub was updated cannot draw a lazy part** (t-5385, 2026-12-09). The part's file names changed with
+  the update, so its stylesheet or script is a 404 and Vite's preload throws ("Unable to preload CSS for …"), uncaught. Measured on
+  main's build in WebKit and Chromium (blackview; a static page under the hub's headers with TerminalView's stylesheet answered 404):
+  the error lands and the window stays as it is. The window should offer "Agora was updated, reload" instead of failing. Not a silent
+  reload: that drops an unsent draft (agent-204, 2026-12-09). t-5385 only takes the error while the page is leaving
+  (`apps/web/src/net/preloadError.ts`).
+
 - **A shared skill's header lines that only a lenient reader takes as keys** (t-5148, 2026-12-09). `skill_header_ok` gives a header
   that holds, after a key, an indented line shaped like `allowed-tools: Bash`, or `description:b`. PyYAML cannot parse such a header, so
   a strict reader sees no key. Claude Code retries a header that fails to parse ("changed its line endings and quoted values"), and

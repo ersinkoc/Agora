@@ -14,10 +14,13 @@ import { installDesktopDrop } from './net/desktopDrop';
 import { installDesktopZoom } from './net/desktopZoom';
 import { installDesktopCommands } from './net/desktopCommand';
 import { IS_MAC } from './keys/strokes';
+import { installPreloadErrorHandler } from './net/preloadError';
 
 // The safe-mode key is heard before anything else on the page (ADR-0114); then the theme, then the plugins this browser loaded (none in
 // safe mode).
 installSafeKey();
+// A lazy part's styles dropped while the page is leaving are no error (t-5385).
+installPreloadErrorHandler();
 initTheme();
 initKeptPacks();
 initThemeSync();
