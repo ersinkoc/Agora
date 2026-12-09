@@ -33,9 +33,10 @@ A link-local IPv6 address (one that starts with `fe80:`) can't be opened in a br
 
 ## 2. Open your Agora for new machines
 
-**In the window:** open **Machines** on the bar on the left and choose **Add a machine** at the top of the page, then **Allow a new
-machine to join**. It says "Open for new machines. It closes in 9 min." (Searching for **Allow a new machine to join**, in the search
-box at the top or with ⌘K on a Mac, Ctrl+K elsewhere, does it in one step.)
+**In the window**, choose **Back to Home** if you are in an agent's own view. Open **Machines** on the left and choose
+**Add a machine** at the top of the page, then **Allow a new machine to join**. It says "Open for new machines. It closes in 9 min."
+To jump to the control, search for **Allow a new machine to join** in the search box. You can open search with ⌘K on a Mac or
+Ctrl+K elsewhere.
 
 **Or in a terminal on your Agora's machine:**
 ```
@@ -68,9 +69,9 @@ Number 417-252. Approve this machine on your Agora: your Agora shows the same nu
 
 On your Agora's machine the same number appears:
 
-- **In the window:** in **My machines**, a line "laptop wants to join" with **Review and decide**. Choose it: "A new
-  machine wants to join" shows its name, system, address and **Number**. Compare the number with the new machine's, choose **Numbers
-  match…**, then **Yes, the numbers match**. Anything else: **Deny**.
+- **In the window**, choose **Review** on the request notification or **Review and decide** in **My machines**. The full card
+  shows the new machine's name, system, address and **Number**. If the numbers on the two screens match, choose **Numbers match…**,
+  then **Yes, the numbers match**. If they differ, choose **Deny**.
 - **In the terminal:** `New machine "laptop" (linux, 192.168.2.50) wants to join. Number 417-252.` and
   `Is it the same number on that machine? Approve it? [y/N]`. Type `y` and Enter only if the numbers are the same. An answer typed
   the moment the question appears is not taken (`That key came too soon after the question to be an answer.`): look at both numbers,

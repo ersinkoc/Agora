@@ -42,9 +42,9 @@ In the window, open **Settings** (at the bottom of the bar on the left), then **
 fingerprint** shows this browser's **Fingerprint**, such as `3056-9be6-7dda-831b-e490-dd0e`. If it is the same,
 type `y` and press Enter. You see `Trusted Chrome · Linux (...) on this machine.`
 
-Back in the window, choose the folder again. Each machine asks once per browser. (If another device of yours is already trusted,
-**Ask another device to approve** in the same place lets that device approve this browser instead.) A machine that joins later asks during `agora join`
-(see [Add a machine](add-a-machine.md)).
+Return to **Home**, choose **Start an agent** again, and select the folder. Each machine asks once per browser. If another device
+of yours is already trusted, **Ask another device to approve** lets that device approve this browser. A machine that joins later
+asks during `agora join` (see [Add a machine](add-a-machine.md)).
 
 ## 3. Choose the agent and start
 
