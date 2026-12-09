@@ -1,0 +1,1 @@
+- The terminal now asks you to reread the question if you answer a machine-connection prompt too quickly (t-5256).
