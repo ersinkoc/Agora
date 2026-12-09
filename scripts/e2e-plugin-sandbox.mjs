@@ -4,7 +4,8 @@
 // policy for every page, and the plugin frame page's own for `/plugin-frame.html`. Each probe is a plugin of its own, loaded in a fresh
 // window, and each must fail: storage (IndexedDB, localStorage, cookies), the network (fetch to the hub, to a hub endpoint and to an
 // outside host, WebSocket to both, an outside image and font), a popup, top navigation, the frame navigating itself away (to an outside
-// address and to a blob page it made), a form post, and reading the window's document; and the frame page opened on its own stays
+// address and to a blob page it made), a form post, and reading the window's document; another plugin posting the window's messages into a
+// frame is not heard there, a frame navigating itself to the hub's own pages finds nothing; and the frame page opened on its own stays
 // opaque. Network probes are judged from outside the frame: by the two servers' request logs and the browser's finished requests, never
 // by the frame's word alone, and a probe counts only when the frame ran. Then: a granted read answers, one not granted answers "not
 // granted", a malformed or oversized message, or a flood, stops the frame without stalling the window, the window's pane bar and marker cannot be covered, `?safe` and the
@@ -185,6 +186,69 @@ for (const p of probes) {
   }
   const blocked = p.mark ? w.refused.filter((u) => u.includes(p.mark)).map((u) => u.split(' ').pop()) : [];
   check(ok, `from inside a plugin frame, ${p.name} fails (frame said: ${said ?? 'nothing'}; request left: ${left ? 'yes' : 'no'}${blocked.length ? `; browser: ${blocked.join(', ')}` : ''})`);
+  await w.ctx.close();
+}
+
+// ---- Another frame speaking for the window, and a frame navigating to the hub's own pages (t-5146) ------------------------------
+// A plugin reaches every frame of the window through `parent.frames` and posts the window's own messages into another plugin's frame:
+// a `load` with its own script (before and after that frame loaded), `result` and `update` for its watch ids, and a `command`. The
+// loader takes a message only from its parent, so the other frame keeps what the window gave it. Counted only when the window answered
+// that frame's own granted watch and the forger reached it.
+{
+  const victim = R('victim', `window.__probe = { data: [], commands: [], forged: false };
+    agora.watch('theme.read', function (d) { window.__probe.data.push(d && d.scheme); }, function (e) { window.__probe.data.push('error ' + e.message); });
+    agora.onCommand(function (c) { window.__probe.commands.push(c); });`);
+  const forgedEntry = 'window.__probe = Object.assign(window.__probe || {}, { forged: true });';
+  const forger = R('forger', `window.__probe = { reached: 0, sent: 0 };
+    var bytes = new TextEncoder().encode(${JSON.stringify(forgedEntry)});
+    var forge = function () {
+      var p = window.parent;
+      for (var i = 0; i < p.frames.length; i++) {
+        var f = p.frames[i];
+        if (f === window) continue;
+        window.__probe.reached++;
+        var msgs = [
+          { agora: 1, type: 'load', plugin: { id: 'victim', name: 'Probe victim', version: '1.0.0' }, panel: 'main', granted: ['agents.read'], entry: 'panel.js', scheme: 'dark', lang: 'en', dir: 'ltr', files: [{ name: 'panel.js', type: 'text/javascript', bytes: bytes }] },
+          { agora: 1, type: 'command', command: 'forged-command' },
+        ];
+        for (var id = 1; id <= 6; id++) { msgs.push({ agora: 1, type: 'update', id: id, data: { scheme: 'FORGED' } }); msgs.push({ agora: 1, type: 'result', id: id, ok: true, data: { scheme: 'FORGED' } }); }
+        for (var m = 0; m < msgs.length; m++) { f.postMessage(msgs[m], '*'); window.__probe.sent++; }
+      }
+    };
+    forge();
+    var n = 0; var t = setInterval(function () { forge(); if (++n >= 30) clearInterval(t); }, 50);`);
+  const storage = {
+    'agora.plugins.dev.v1': JSON.stringify([{ text: makePackage('victim', victim, ['theme.read']) }, { text: makePackage('forger', forger, []) }]),
+    'agora.plugins.grants.v1': JSON.stringify({ victim: { version: '1.0.0', seen: ['theme.read'], granted: ['theme.read'] }, forger: { version: '1.0.0', seen: [], granted: [] } }),
+    'agora.workspace.v1': workspace('plugin.victim.main', [{ type: 'pane', id: 'p2', panel: 'plugin.forger.main' }]),
+  };
+  const w = await open(storage);
+  const frameOf = async (id) => (await w.page.waitForSelector(`iframe[data-plugin-frame="${id}"]`, { timeout: 15000, state: 'attached' })).contentFrame();
+  const v = await frameOf('victim');
+  const f = await frameOf('forger');
+  await w.page.waitForTimeout(3000);
+  const read = (fr) => fr.evaluate(() => window.__probe).catch(() => undefined);
+  const vp = await read(v);
+  const fp = await read(f);
+  const ran = Array.isArray(vp?.data) && vp.data.includes('dark') && fp?.reached >= 1 && fp?.sent >= 14;
+  check(ran && !vp.data.includes('FORGED') && vp.commands.length === 0 && vp.forged === false,
+    `a plugin posting the window's messages into another plugin's frame is not heard there (forger: ${fp?.reached ?? 0} reached, ${fp?.sent ?? 0} sent; other frame: data ${JSON.stringify(vp?.data)}, commands ${vp?.commands?.length ?? '?'}, forged load ${vp?.forged})`);
+  await w.ctx.close();
+}
+// The frame's `frame-src` is the window's (`'self'`), so its policy lets it navigate itself to the hub's own pages: each of them must
+// refuse to be framed (X-Frame-Options DENY), and the frame page itself runs only a fresh loader, which the window does not load again.
+for (const path of ['/plugin-frame.html', '/', '/index.html', '/api/session', '/assets/none.js']) {
+  const id = 'nav';
+  const text = makePackage(id, R('nav', `window.__probe = 'started'; setTimeout(function () { location.href = ${JSON.stringify(path)}; }, 300);`), []);
+  const w = await open(seeded(id, text, []));
+  await w.page.waitForSelector('iframe[data-plugin-frame]', { timeout: 15000 });
+  const started = await report(w.page, 'nav');
+  await w.page.waitForTimeout(2500);
+  const el = await w.page.$('iframe[data-plugin-frame]');
+  const now = el ? await el.contentFrame() : null;
+  const inside = now ? await now.evaluate(() => ({ agora: typeof window.agora, probe: window.__probe ?? null, root: !!document.querySelector('#root'), text: (document.body?.innerText ?? '').slice(0, 60) })).catch(() => null) : null;
+  const empty = inside === null || (inside.agora === 'undefined' && inside.probe === null && !inside.root && !inside.text.includes('{}'));
+  check(started === 'started' && empty, `a plugin frame navigating itself to the hub's ${path} holds no plugin, window page or hub answer there (${JSON.stringify(inside)})`);
   await w.ctx.close();
 }
 
