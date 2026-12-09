@@ -1047,7 +1047,13 @@ impl Scope {
             C::ProjectNoticesPage(c) => self.has_shared_project(&c.project_id),
             // ADR-0156 slice 2: a project's quota view and its route advice, for a person who holds the project on some machine.
             C::ProjectQuotaViewGet(c) => self.has_shared_project(&c.project_id),
-            C::TaskRouteAdviceGet(c) => self.has_shared_project(&c.project_id),
+            C::TaskRouteAdviceGet(c) => {
+                if c.board_node_id.is_empty() {
+                    self.has_shared_project(&c.project_id)
+                } else {
+                    self.holds_project_on(&c.board_node_id, &c.project_id)
+                }
+            }
             // t-3741: a Team chat post, for a person who holds the project on some machine; each recipient must pass the `TaskDispatch`
             // rule ([`Self::may_write_to`]), checked where the hub hands it on.
             C::TeamChatPost(c) => self.has_shared_project(&c.project_id),
@@ -1435,6 +1441,52 @@ mod tests {
             }),
         );
         assert!(scope.redact_team_roster(&visible).is_none());
+    }
+
+    #[test]
+    fn quota_advice_for_a_local_board_follows_its_machine_grant() {
+        use crate::dispatch::{route, Route};
+        use crate::users::{Access, Role};
+
+        let projects = BTreeSet::from(["laptop/p".to_string()]);
+        let scope = Scope::from_view(projects.clone(), &View::default());
+        for role in [Role::Member, Role::Viewer] {
+            let who = Access {
+                role,
+                user: "user".into(),
+                projects: Some(projects.clone()),
+                session: String::new(),
+            };
+            let advice = |board_node: &str| v1::CommandRequest {
+                command: Some(Command::TaskRouteAdviceGet(v1::TaskRouteAdviceGet {
+                    project_id: "p".into(),
+                    task_id: "t-1".into(),
+                    board_node_id: board_node.into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            };
+            assert!(matches!(
+                route(&who, Some(&scope), &advice("desktop")),
+                Route::Forbidden { .. }
+            ));
+            for board_node in ["", "laptop"] {
+                assert!(matches!(
+                    route(&who, Some(&scope), &advice(board_node)),
+                    Route::TaskRouteAdvice(_)
+                ));
+            }
+            let quota = v1::CommandRequest {
+                command: Some(Command::ProjectQuotaViewGet(v1::ProjectQuotaViewGet {
+                    project_id: "p".into(),
+                })),
+                ..Default::default()
+            };
+            assert!(matches!(
+                route(&who, Some(&scope), &quota),
+                Route::ProjectQuotaView(_)
+            ));
+        }
     }
 
     #[test]
