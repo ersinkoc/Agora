@@ -207,8 +207,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   thread is 62 % idle). Cause of the spikes: CPU. While five panes flood, the node's threads run 4.1 CPU-s/s and wait 4.5 in the run
   queue, the hub's run 0.1 and wait 0.16–0.20 (schedstat); none of the queue changes helped (node reads first, node relay channel 8,
   hub drains 32 KiB per pass then reads first, a smaller window budget, the five panes' xterm work). Most of the node's CPU is its
-  per-terminal emulator threads (`agora-terminal`, ~75 %), 27.8 ms per MB in all (the bare emulator path ~16, the node's terminal path
-  ~21: `agora-bench` `node-terminal-throughput`); the floods write ~140 MB/s. Agents at nice 10 and all terminal threads at nice 10 did
+  per-terminal emulator threads (`agora-terminal`, ~75 %), 27.8 ms per MB in all; the floods write ~140 MB/s. None of
+  it is the node's own work around the emulator (t-4633, performance.md "Where the node's terminal path's extra goes"): the bench's
+  ~16 against ~21 was its own reader waking for every piece, which the real node's consumers never need, and the actors' cost is the
+  emulator under six terminals' parallel load. Agents at nice 10 and all terminal threads at nice 10 did
   not help. Trimming what the node adds (batching what waits behind a piece) helped
   the bench and not the real path (t-569, not kept); a lower priority for quiet terminals cannot be undone on Linux without
   `RLIMIT_NICE`. Left as today's single-machine stress limit (performance.md); reopen if a faster emulator or a node on another machine

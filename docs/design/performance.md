@@ -700,6 +700,25 @@ not worth a change either. The bench's own per-MB cost rises from 17 ms with one
 two threads each), which is what the node shows in the real run: the node's path is the emulator's cost under parallel load, about 10 %
 over the bare emulator.
 
+**Where the node's terminal path's extra goes (t-4633, 2026-12-09, nothing to cut).** `agora-bench run --threads` now prints each terminal
+scenario's CPU per MB by thread (Linux, from `/proc/self/task/*/schedstat`, over the same window as the bytes). Method: `taskset` to four
+separate physical cores, the variants run in turn for five rounds, medians, and a subscriber that waits (parks) for each piece against one
+that spins; the feeding harness was temporary and is not kept, while `--threads` on `node-terminal-throughput` shows the parked-subscriber
+split on any Linux machine. With the perf-panes content fed through the node's real `TerminalHandle` as recorded `yes` lines in 456-byte
+pieces (a wrapped pseudo-terminal, no reader thread or `yes` process; four separate cores; five interleaved rounds; medians, ms of CPU per
+MB, blackview, release): the bare emulator 12.6; the node's actor with no subscriber 12.8, and with its per-piece `Arc` copy made and
+dropped 12.6, so the lock, the clock reads and the copy cost nothing measurable; with one subscriber that waits for each piece, the actor
+15.2 and the subscriber 8.6; with a subscriber that never waits (spins), the actor 12.7–13.0. So the whole gap of `node-terminal-throughput`
+over `pty-vt-throughput` is waking a subscriber that is parked after every piece: the bench's own reader, which only counts bytes. The real
+node does not pay it: over a whole `perf-panes.mjs 16` (976 MB through six terminals, release, sampled each second by thread) the
+`agora-terminal` actors used 19.5 ms per MB and waited voluntarily only about 24 times per MB, the pseudo-terminal readers 6.2 ms (about 270
+waits per MB), the uplink that carries the window's subscription 0.9 ms and the control pumps (`agora-control-term`) 27 ms in all: their
+consumers run behind, so a piece finds them busy, not parked. The actors' 19.5 against the bare emulator's 12.6 is the emulator under six
+terminals' parallel load on 6 cores with two threads each (in the bench with six terminals at once, not pinned, the bare emulator took 22–24
+ms per MB and the node's actors 22–25), not the node's own work. Neither candidate on the pump changed anything in the bench (encoding the
+frame from the shared piece instead of copying it first, 11.1 against 11.0 ms per MB; writing every frame already queued in one write,
+10.5–11.1), and the echo while five flood stays where it was (perf-panes 16 on this build: p50 25.9, p95 74.8 ms). Nothing was changed.
+
 **Why not lower the priority of the terminals nobody types in (option b).** On Linux an unprivileged process can raise a thread's nice
 value but not lower it again unless `RLIMIT_NICE` allows it (`ulimit -e` is 0 here, the default on most distributions), and leaving
 `SCHED_IDLE` needs the same; a pane lowered while quiet would stay slow once its person starts typing in it, the one that matters.

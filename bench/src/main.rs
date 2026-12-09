@@ -1,4 +1,5 @@
-//! `agora-bench run [--out FILE] [--secs N] [--repeat N] [--commit SHA] [scenario...]`
+//! `agora-bench run [--out FILE] [--secs N] [--repeat N] [--commit SHA] [--threads] [scenario...]`
+//! (`--threads` prints each terminal scenario's CPU per MB by thread to stderr, on Linux: see `threadcpu`.)
 //! (`--repeat` runs each scenario N times and keeps the best of each metric, which filters scheduler noise
 //! on shared CI runners; a real regression shows in every repetition.)
 //! `agora-bench bestof A.json B.json... [--out FILE]` (merge reports, keeping the best of each metric per scenario;
@@ -28,7 +29,7 @@ fn main() -> ExitCode {
         Some("bestof") => bestof(&args[1..]),
         Some("compare") => cmp(&args[1..]),
         _ => {
-            eprintln!("usage: agora-bench run [--out F] [--secs N] [--commit SHA] [scenario...] | compare BASE NEW [--threshold PCT]");
+            eprintln!("usage: agora-bench run [--out F] [--secs N] [--commit SHA] [--threads] [scenario...] | compare BASE NEW [--threshold PCT]");
             ExitCode::from(2)
         }
     }
@@ -66,6 +67,8 @@ fn run(args: &[String]) -> ExitCode {
                 Ok(v) => secs = v,
                 Err(code) => return code,
             },
+            // t-4633: each terminal scenario's CPU per MB by thread, to stderr (Linux).
+            "--threads" => agora_bench::threadcpu::enable(),
             "--repeat" => match parse_value::<u32>(&mut it, "--repeat") {
                 Ok(v) => repeat = v.max(1),
                 Err(code) => return code,

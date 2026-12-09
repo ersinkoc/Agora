@@ -7,8 +7,10 @@
 pub mod detection;
 pub mod footprint;
 pub mod history;
+pub mod threadcpu;
 pub mod transcript;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -135,7 +137,10 @@ fn pty_vt_with(
     }
     let start = Instant::now();
     let deadline = start + duration;
+    let seen = AtomicU64::new(0);
     let results: Vec<(usize, Vec<Duration>)> = thread::scope(|s| {
+        let breakdown = threadcpu::window(s, name, start, deadline, &seen);
+        let seen = &seen;
         let handles: Vec<_> = ptys
             .iter_mut()
             .map(|pty| {
@@ -154,16 +159,21 @@ fn pty_vt_with(
                         }
                         lat.push(t.elapsed());
                         bytes += chunk.len();
+                        seen.fetch_add(chunk.len() as u64, Ordering::Relaxed);
                     }
                     let _ = pty.kill();
                     (bytes, lat)
                 })
             })
             .collect();
-        handles
+        let results = handles
             .into_iter()
             .map(|h| h.join().unwrap_or((0, Vec::new())))
-            .collect()
+            .collect();
+        if let Some(b) = breakdown {
+            let _ = b.join();
+        }
+        results
     });
     let secs = start.elapsed().as_secs_f64();
     let bytes: usize = results.iter().map(|r| r.0).sum();
@@ -207,7 +217,10 @@ fn node_terminal(name: &str, n: usize, duration: Duration) -> Option<ScenarioRes
     }
     let start = Instant::now();
     let deadline = start + duration;
+    let seen = AtomicU64::new(0);
     let bytes: usize = thread::scope(|s| {
+        let breakdown = threadcpu::window(s, name, start, deadline, &seen);
+        let seen = &seen;
         let readers: Vec<_> = terms
             .iter()
             .map(|t| {
@@ -216,7 +229,10 @@ fn node_terminal(name: &str, n: usize, duration: Duration) -> Option<ScenarioRes
                     let mut bytes = 0usize;
                     while Instant::now() < deadline {
                         match sub.recv_timeout(Duration::from_millis(100)) {
-                            Ok(Output::Data(d)) => bytes += d.len(),
+                            Ok(Output::Data(d)) => {
+                                bytes += d.len();
+                                seen.fetch_add(d.len() as u64, Ordering::Relaxed);
+                            }
                             Ok(Output::Lagged) => {
                                 let _ = sub.resync();
                             }
@@ -229,7 +245,11 @@ fn node_terminal(name: &str, n: usize, duration: Duration) -> Option<ScenarioRes
                 })
             })
             .collect();
-        readers.into_iter().map(|h| h.join().unwrap_or(0)).sum()
+        let bytes = readers.into_iter().map(|h| h.join().unwrap_or(0)).sum();
+        if let Some(b) = breakdown {
+            let _ = b.join();
+        }
+        bytes
     });
     let secs = start.elapsed().as_secs_f64();
     for t in &terms {
