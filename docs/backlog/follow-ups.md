@@ -415,6 +415,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   confined one whose grants or account folder (ADR-0134 Amendment A) reach it. An agent that may not read the folder cannot resume or
   read the session with the id either. So the id adds no reach: what is shared is the account folder, by the owner's choice of grants
   and accounts. Closing arguments would need a `/proc` of the agent's own (a PID namespace, or `hidepid`), an ADR.
+- **A leader's give leaves no "given by" or "leader changed" on the card** (t-4725, agent-207, 2026-12-09). ADR-0155's acceptance
+  flow shows a card the old leader gave as "given by A (former leader)" and a give dropped on a leader change as open again with
+  "leader changed". The two-node test (`crates/agora/tests/hub_dial.rs`) shows the give and the drop. The hub stores neither line:
+  a leader's give carries no provenance (decision 13 in [decisions](decisions.md)), and a dropped give is a `DispatchFailed` with no
+  text. Recording the reason is a schema step, so no card until item 13 is decided.
 
 ## Windows (**win**)
 

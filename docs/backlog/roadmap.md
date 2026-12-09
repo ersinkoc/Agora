@@ -152,8 +152,11 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   [browser, CLI and fake-agent verification](../reviews/2026-12-06-adr-0155-slice1-verification.md) (`4a7419463`). The guide ships
   (`bf2e1c99c`). Owner-signed grants, receiving-machine policy and cross-machine gives are exercised in `080ecf1be` and the
   [two-node grant and dispatch test](../../crates/agora/tests/hub_dial.rs) (`36845730f`, `cfb7f29b8`). Grant expiry and queued-give
-  withdrawal are covered separately (`197d75076`). Left: combine preset start, remote dispatch, independent review and a queued
-  give withdrawn on leader replacement in one two-node acceptance test.
+  withdrawal are covered separately (`197d75076`). The ADR's acceptance flow runs as one two-node fake-agent test (t-4725,
+  `adr_0155_acceptance_flow_runs_across_two_machines` in the same file): roles from the preset's calls, a cross-machine give,
+  independent review, and a queued give dropped on a leader change, open again on the hub's board. Left: the card's "given by A
+  (former leader)" line and a "leader changed" reason on the dropped give; the hub stores neither, since a leader's give carries
+  no provenance ([decisions](decisions.md) item 13).
 - [x] **M8.11 Plan limits for a project, and a task handed on at a checkpoint** ([ADR-0156](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md),
   Accepted 2026-12-05). Quota settings, groups and the node's opaque routes (t-2154, `2c5c80f70`, `ca7a19ba3`), the project view,
   route advice and notices (t-2155 and t-2156), and owner and grantee checkpoint transfers (t-3205 S1–S12) are built. The

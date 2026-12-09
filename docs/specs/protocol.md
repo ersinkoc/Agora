@@ -3155,7 +3155,10 @@ Only an unscoped owner can take back a claim or use a nonzero `TaskDispatch.repl
 the observed claim revision before the board can change. For reassignment, the target node must negotiate
 `board.history.v1` and the target agent must have a live matching run in the same project. The hub binds the requested
 revision to its dispatch reference. The node builds the prompt with earlier notes in their own untrusted block.
-A confirmed prompt failure sends back the exact shared claim revision. The node retries failed notifications on reconnect
+A confirmed prompt failure sends back the exact shared claim revision. A node's own claim for a give it carries out with
+no dispatch reference (a leader's give, ADR-0155) adds `claim_revision_wanted: true` to the `task_claim` arguments, and the
+hub answers it with the claim revision as for a dispatched claim, so a give the node drops (another leader, its prompt never
+delivered) is given back the same way (t-4725); an older hub ignores the word. The node retries failed notifications on reconnect
 while the daemon stays up. A stale release leaves a later assignment alone. The hub binds new dispatch provenance to a digest
 of its own reference. Older provenance remains as stored when a later dispatch reply arrives without a matching digest.
 

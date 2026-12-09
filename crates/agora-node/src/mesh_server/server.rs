@@ -1988,6 +1988,11 @@ impl MeshServer {
         };
         let (title, detail) = (text("title"), text("detail"));
         let mut args = json!({ "task_id": task_id });
+        // t-4725: a claim with no reference (a leader's give) asks the hub for its claim revision as a dispatched claim gets it, so a
+        // give dropped later (its grant ended, its prompt never delivered) is given back on the hub's board, not left claimed there.
+        if dispatch.is_none() {
+            args["claim_revision_wanted"] = json!(true);
+        }
         if replace_revision != 0 {
             if dispatch.is_none() {
                 return Err(board_unavailable(project));

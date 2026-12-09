@@ -813,6 +813,98 @@ mod tests {
         assert_eq!(hub.lock().task_history, rebuilt);
     }
 
+    /// t-4725: a claim that asks for its revision (the node's own claim for a leader's give) is answered with that revision and the
+    /// earlier note, nothing more; the revision lets only its holder give the task back, as a dispatched claim's does.
+    #[test]
+    fn a_claim_asking_for_its_revision_gets_only_its_own_and_only_its_holder_releases() {
+        let hub = board();
+        let create = |title: &str| {
+            hub.board_edit(
+                "owner",
+                BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(Edit::Create(BoardTaskCreate {
+                        title: title.into(),
+                        ..Default::default()
+                    })),
+                },
+                21,
+            )
+            .unwrap()
+        };
+        let answer = |a: crate::board::Answer| match a.verdict {
+            Verdict::Done { result, is_error } => {
+                (agora_mesh::mcp::tool_result_value(&result), is_error)
+            }
+            other => panic!("{other:?}"),
+        };
+        let (plain, asked) = (create("Plain"), create("Asked"));
+        let read = |task: &str| {
+            hub.task_read(
+                &TaskRead {
+                    project_id: "p".into(),
+                    task_id: task.into(),
+                },
+                None,
+                25,
+            )
+            .unwrap()
+        };
+
+        // Without the word, a claim with no reference is answered as before: no revision.
+        let (said, failed) = answer(call(
+            &hub,
+            "alpha",
+            "task_claim",
+            json!({"task_id": plain}),
+            vec![],
+        ));
+        assert!(!failed);
+        assert!(said.is_none_or(|v| v.get("claim_revision").is_none()));
+
+        // With it: the claim's own revision, as the owner reads it, and the earlier note (none here, so null); no other field.
+        let (said, failed) = answer(call(
+            &hub,
+            "alpha",
+            "task_claim",
+            json!({"task_id": asked, "claim_revision_wanted": true}),
+            vec![],
+        ));
+        assert!(!failed);
+        let said = said.unwrap();
+        let revision = read(&asked).claim_revision;
+        assert_ne!(revision, 0);
+        assert_eq!(
+            said,
+            json!({"ok": true, "claim_revision": revision.to_string(), "earlier_note": null})
+        );
+
+        // Another machine's agent at that revision is refused, and the claim stays.
+        let (refused, failed) = answer(call(
+            &hub,
+            "beta",
+            "task_dispatch_release",
+            json!({"task_id": asked, "claim_revision": revision.to_string()}),
+            vec![],
+        ));
+        assert!(failed);
+        assert_eq!(refused.unwrap()["error"]["code"], "task.not_owner");
+        assert_eq!(read(&asked).claim_revision, revision);
+
+        // Its holder gives it back at that revision: open again, with the failed give in its history.
+        ok(call(
+            &hub,
+            "alpha",
+            "task_dispatch_release",
+            json!({"task_id": asked, "claim_revision": revision.to_string()}),
+            vec![],
+        ));
+        let open = read(&asked);
+        assert_eq!(open.claim_revision, 0);
+        assert_eq!(open.history.last().unwrap().kind(), Kind::DispatchFailed);
+        assert_ne!(read(&plain).claim_revision, 0, "the other claim stays");
+    }
+
     #[test]
     fn history_keeps_only_the_recent_rows_per_task_and_board() {
         let mut history_rows = History::default();

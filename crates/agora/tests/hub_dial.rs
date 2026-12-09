@@ -10030,3 +10030,674 @@ fn a_leader_hands_a_task_held_on_one_machine_on_to_an_agent_of_a_third_through_t
     drop(desk);
     drop(node);
 }
+
+/// t-4725 (roadmap M8.10): ADR-0155's acceptance flow ("Acceptance flow (one vertical test, fake agents, two machines)") as one test,
+/// with real nodes on two machines, a hub and fake agents. B starts on the desk and is given the developer role: the window composes
+/// "Start from preset" from those two calls (an ordinary start, then the role set), so the test drives the same two. A on the laptop is chosen leader with the owner's signed grant, C is the reviewer.
+/// A gives T to B across machines (the desk takes leaders' gives from other machines); a give to an agent of another project is
+/// refused. B completes T; A gives the review R to B, which is refused as its author, and then to C; the owner accepts T. A gives U to
+/// B while B is in a turn, so U waits; the owner chooses D, and the desk drops U, which is open again; A's next give answers
+/// `team.not_leader`. Not asserted, because not built (roadmap M8.10): the "given by A for <owner>" and "(former leader)" history
+/// lines, and a stored "leader changed" release reason.
+#[test]
+fn adr_0155_acceptance_flow_runs_across_two_machines() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    use agora_node::control::Client;
+    use agora_node::uplink_client::MeshOut;
+    use agora_protocol::frame::kinds;
+    use agora_protocol::frame::{Frame, STREAM_COMMANDS, STREAM_EVENTS};
+    use agora_protocol::v1::{self, command_request::Command as Cmd};
+    use prost::Message;
+    use serde_json::{json, Value};
+    let fake = fake_agent_bin::path_buf();
+    let mut hub = hubside("laptop");
+    Arc::get_mut(&mut hub.state)
+        .expect("not shared yet")
+        .support
+        .capabilities
+        .extend([
+            agora_protocol::handshake::TEAM_V1.to_string(),
+            agora_protocol::handshake::TEAM_LEADER_GIVE_V1.to_string(),
+            agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1.to_string(),
+            agora_protocol::handshake::BOARD_HISTORY_V1.to_string(),
+        ]);
+    let addr = hub.listen("127.0.0.1:0");
+    let dir = tmp("team-accept");
+    let desk_dir = tmp("team-accept-desk");
+    let repo = dir.join("myproject");
+    let other = dir.join("otherproject");
+    for r in [&repo, &other] {
+        std::fs::create_dir_all(r).unwrap();
+        git(r, &["init", "-q", "-b", "main"]);
+        std::fs::write(r.join("a.txt"), r.to_string_lossy().as_bytes()).unwrap();
+        git(r, &["add", "."]);
+        git(r, &["commit", "-q", "-m", "init"]);
+    }
+    let desk_repo = desk_dir.join("myproject");
+    std::fs::create_dir_all(&*desk_dir).unwrap();
+    git(
+        &desk_dir,
+        &[
+            "clone",
+            "-q",
+            repo.to_str().unwrap(),
+            desk_repo.to_str().unwrap(),
+        ],
+    );
+    // The owner's device, registered on the hub and trusted on both machines; the desk takes gives from leaders of other machines.
+    let (device, _) = agora_tui::device::Device::generate().unwrap();
+    {
+        let at = server::now_ms();
+        let name = "Browser".to_string();
+        let message =
+            agora_hub::devices::register_message(&device.id, &name, &device.public_key(), at);
+        agora_hub::devices::Devices::new(hub.state.hub.store())
+            .register(
+                "owner",
+                &v1::DeviceRegister {
+                    device_id: device.id.clone(),
+                    name,
+                    public_key: device.public_key(),
+                    signed_at_ms: at,
+                    signature: device.sign(&message).unwrap(),
+                },
+                at,
+            )
+            .unwrap();
+    }
+    let node_dirs = |d: &Path| {
+        let (data, manifests) = (d.join("data"), d.join("manifests"));
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&manifests).unwrap();
+        agora_node::approvals::trust_device(
+            &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+            &device.id,
+            &device.public_key_hex(),
+        )
+        .unwrap();
+        std::fs::write(
+            manifests.join("acp-fake.toml"),
+            format!(
+                "kind = \"acp-fake\"\ndisplay_name = \"Fake ACP\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"acp-bridge\", \"--\", {:?}, \"--acp\", \"--relay-session\"]\n",
+                env!("CARGO_BIN_EXE_agora"),
+                fake.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        (data, manifests)
+    };
+    let (data, manifests) = node_dirs(&dir);
+    let (desk_data, desk_manifests) = node_dirs(&desk_dir);
+    std::fs::write(
+        desk_data.join(agora_node::daemon::POLICY_FILE),
+        "team.leader_give = other_machines\n",
+    )
+    .unwrap();
+    let cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "laptop".into(),
+        socket: dir.join("c.sock"),
+        data_dir: data,
+        worktree_root: dir.join("wt"),
+        manifests_dir: manifests,
+        projects: vec![repo, other],
+        limits: Default::default(),
+    };
+    let desk_cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "desk".into(),
+        socket: desk_dir.join("c.sock"),
+        data_dir: desk_data,
+        worktree_root: desk_dir.join("wt"),
+        manifests_dir: desk_manifests,
+        projects: vec![desk_repo],
+        limits: Default::default(),
+    };
+    let node = agora_node::daemon::Node::start(&cfg).unwrap();
+    let desk = agora_node::daemon::Node::start(&desk_cfg).unwrap();
+    let mut uplinks = Vec::new();
+    for (n, c, name) in [(&node, &cfg, "laptop"), (&desk, &desk_cfg, "desk")] {
+        let out = MeshOut::new();
+        n.mesh.set_remote(out.clone());
+        let mut link = hub.link(addr);
+        if name == "desk" {
+            (link.cert_pem, link.key_pem) = hub.enroll("desk");
+        }
+        link.commands = Some(c.socket.clone());
+        link.mesh_out = Some(out);
+        link.mesh = Some(Arc::clone(&n.mesh));
+        uplinks.push(spawn(Arc::clone(&n.events), link).unwrap());
+    }
+    let start = |socket: &Path, project: &str| {
+        let mut local = Client::connect(socket).unwrap();
+        let started = local
+            .call(Cmd::AgentStart(v1::AgentStart {
+                kind: "acp-fake".into(),
+                project_id: project.into(),
+                ..Default::default()
+            }))
+            .unwrap()
+            .unwrap();
+        let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+            panic!("not started");
+        };
+        s.agent_id
+    };
+    // Each agent's first run, as its node's ledger has it: the identity a role is keyed on.
+    let run_of = |n: &agora_node::daemon::Node, agent: &str| {
+        n.supervisor
+            .lock()
+            .unwrap()
+            .list()
+            .into_iter()
+            .find(|a| a.id.as_str() == agent)
+            .and_then(|a| a.run_id)
+            .expect("the agent's run")
+            .to_vec()
+    };
+    let a = start(&cfg.socket, "myproject");
+    let c = start(&cfg.socket, "myproject");
+    let d = start(&cfg.socket, "myproject");
+    let e = start(&cfg.socket, "otherproject");
+    // Step 1: B starts on the desk (the preset's start).
+    let b = start(&desk_cfg.socket, "");
+    let key = |n: &str, id: &str| format!("{n}/{id}");
+    let (a_key, b_key, c_key, d_key, e_key) = (
+        key("laptop", &a),
+        key("desk", &b),
+        key("laptop", &c),
+        key("laptop", &d),
+        key("laptop", &e),
+    );
+    wait("every agent reaches the hub with its project", || {
+        let view = hub.state.hub.view().0;
+        [&a_key, &b_key, &c_key, &d_key, &e_key].iter().all(|k| {
+            view.agents
+                .get(k.as_str())
+                .is_some_and(|x| !x.project_id.is_empty())
+        })
+    });
+    let view = hub.state.hub.view().0;
+    let project = view.agents[&a_key].project_id.clone();
+    for k in [&b_key, &c_key, &d_key] {
+        assert_eq!(view.agents[k].project_id, project, "{k} is in the project");
+    }
+    assert_ne!(view.agents[&e_key].project_id, project, "E is in another");
+    wait("the hub sees the project on both machines", || {
+        agora_hub::board::nodes_with(&hub.state.hub.view().0, &project)
+            == ["desk".to_string(), "laptop".to_string()]
+    });
+    wait(
+        "both machines check a leader's give the hub carries",
+        || {
+            let r = hub.state.hub.router();
+            let target = r.nodes_with(agora_protocol::handshake::TEAM_LEADER_GIVE_TARGET_V1);
+            r.nodes_with(agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
+                .iter()
+                .any(|n| n == "laptop")
+                && ["laptop", "desk"]
+                    .iter()
+                    .all(|n| target.iter().any(|t| t == n))
+        },
+    );
+    // Review is on for the shared board: a completed task waits for the owner.
+    hub.state.hub.store().enable_task_review(&project).unwrap();
+    wait("shared-board Review is enabled", || {
+        let (view, pos) = hub.state.hub.view();
+        server::snapshot_of(&view, pos)
+            .review_enabled_project_ids
+            .contains(&project)
+    });
+
+    // Each agent's mesh, through the fake agent's relay (ADR-0158). One reader per connection, and each answer matched by its id: the
+    // server also sends notices (the tool list changed once a role is set), which a read of the next line would take for the answer.
+    struct Mesh {
+        conn: agora_platform::LocalStream,
+        reader: std::io::BufReader<agora_platform::LocalStream>,
+        id: u64,
+    }
+    impl Mesh {
+        fn call(&mut self, method: &str, params: Value) -> Value {
+            use std::io::{BufRead, Write};
+            self.id += 1;
+            let line = json!({"jsonrpc": "2.0", "id": self.id, "method": method, "params": params});
+            writeln!(self.conn, "{line}").unwrap();
+            loop {
+                let mut out = String::new();
+                assert_ne!(
+                    self.reader.read_line(&mut out).unwrap(),
+                    0,
+                    "the mesh closed"
+                );
+                let v: Value = serde_json::from_str(&out).unwrap();
+                if v["id"] == self.id {
+                    return if v["result"].is_null() {
+                        v
+                    } else {
+                        v["result"].clone()
+                    };
+                }
+            }
+        }
+        /// A tool's answer: its text, parsed.
+        fn tool(&mut self, name: &str, args: Value) -> Value {
+            let r = self.call("tools/call", json!({"name": name, "arguments": args}));
+            serde_json::from_str(r["content"][0]["text"].as_str().unwrap_or("null")).unwrap_or(r)
+        }
+    }
+    let open = |n: &agora_node::daemon::Node, agent: &str| {
+        let conn = adapter_relay(&n.mesh.socket_path(&AgentId::new(agent)));
+        let reader = std::io::BufReader::new(conn.try_clone().unwrap());
+        let mut m = Mesh {
+            conn,
+            reader,
+            id: 0,
+        };
+        m.call("initialize", json!({"protocolVersion": "2025-03-26"}));
+        m
+    };
+    let mut ma = open(&node, &a);
+    let mut mb = open(&desk, &b);
+    let mut mc = open(&node, &c);
+
+    // The project's board is the hub's once a task of it is there: A creates T now, so every team change below is the hub's to write
+    // (before, each machine would write a team of its own on its own board).
+    let made = ma.tool("task_create", json!({"title": "T: the work"}));
+    let t = made["task_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{made}"))
+        .to_string();
+    wait("T is on the hub's board", || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .tasks
+            .contains_key(&format!("{project}/{t}"))
+    });
+
+    // The owner's window, and its commands.
+    let mut window = hub.client(addr);
+    let f = |stream_id, kind, payload| Frame {
+        stream_id,
+        kind,
+        seq: None,
+        payload,
+    };
+    hub.rt
+        .block_on(window.send(&f(
+            STREAM_EVENTS,
+            kinds::SUBSCRIBE,
+            v1::Subscribe::default().encode_to_vec(),
+        )))
+        .unwrap();
+    let mut sent = 0;
+    let mut call = |cmd: Cmd| -> v1::CommandResponse {
+        sent += 1;
+        let request = v1::CommandRequest {
+            request_id: format!("team-accept-{sent}"),
+            target_node: String::new(),
+            command: Some(cmd),
+            ..Default::default()
+        };
+        hub.rt.block_on(async {
+            window
+                .send(&f(STREAM_COMMANDS, 0, request.encode_to_vec()))
+                .await
+                .unwrap();
+            loop {
+                let frame = tokio::time::timeout(Duration::from_secs(20), window.recv())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                if (frame.stream_id, frame.kind) == (STREAM_COMMANDS, 1) {
+                    let r = v1::CommandResponse::decode(frame.payload.as_slice()).unwrap();
+                    if r.request_id == request.request_id {
+                        return r;
+                    }
+                }
+            }
+        })
+    };
+    let mut version = 0u64;
+    let role_set = |call: &mut dyn FnMut(Cmd) -> v1::CommandResponse,
+                    version: &mut u64,
+                    node: &str,
+                    agent: &str,
+                    run: Vec<u8>,
+                    role: v1::TeamRole| {
+        let r = call(Cmd::TeamRoleSet(v1::TeamRoleSet {
+            project_id: project.clone(),
+            expected_team_version: *version,
+            agent: Some(v1::TeamAgentIdentity {
+                node_id: node.into(),
+                agent_id: agent.into(),
+                first_run_id: run.clone(),
+            }),
+            expected_run_id: run,
+            change: Some(v1::team_role_set::Change::Role(role as i32)),
+        }));
+        match &r.result {
+            Some(v1::command_response::Result::Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::Team(t)),
+            })) => {
+                assert_eq!(t.team_version, *version + 1, "{r:?}");
+                *version = t.team_version;
+            }
+            other => panic!("{agent} {role:?}: {other:?}"),
+        }
+    };
+    let notices = |conn: &mut Mesh| {
+        conn.tool("inbox", json!({}))
+            .as_array()
+            .map(|l| {
+                l.iter()
+                    .filter(|x| x["kind"] == "team")
+                    .map(|x| x["body"].as_str().unwrap_or("").to_string())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+
+    // Step 1, the role: the owner gives B the developer role; B gets the fixed notice, never the role's text, and reads its role.
+    let (b_run, a_run, c_run, d_run) = (
+        run_of(&desk, &b),
+        run_of(&node, &a),
+        run_of(&node, &c),
+        run_of(&node, &d),
+    );
+    role_set(
+        &mut call,
+        &mut version,
+        "desk",
+        &b,
+        b_run,
+        v1::TeamRole::Developer,
+    );
+    wait("B gets the role notice", || !notices(&mut mb).is_empty());
+    assert_eq!(
+        notices(&mut mb)[0],
+        "Your role in this project changed. Call team_role."
+    );
+    // The notice may come before the desk keeps the hub's statement: B reads its role once it has.
+    let mut role_of_b;
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        // As a client does on the server's "tools changed" notice: list them again, then call the new one.
+        mb.call("tools/list", json!({}));
+        role_of_b = mb.tool("team_role", json!({}));
+        if role_of_b["role"] == "developer" {
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "B never read its role: {}",
+            mb.call("tools/call", json!({"name": "team_role", "arguments": {}}))
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(role_of_b["instructions_author"], "agora", "{role_of_b}");
+
+    // Step 2: A is chosen leader, bound to its run, with the owner's signed grant to give; C is the reviewer.
+    role_set(
+        &mut call,
+        &mut version,
+        "laptop",
+        &c,
+        c_run,
+        v1::TeamRole::Reviewer,
+    );
+    role_set(
+        &mut call,
+        &mut version,
+        "laptop",
+        &a,
+        a_run.clone(),
+        v1::TeamRole::Leader,
+    );
+    let now = server::now_ms();
+    let mut grant = v1::TeamGrant {
+        project_id: project.clone(),
+        leader: Some(v1::TeamAgentIdentity {
+            node_id: "laptop".into(),
+            agent_id: a.clone(),
+            first_run_id: a_run.clone(),
+        }),
+        bound_run_id: a_run,
+        team_version: version + 1,
+        actions: vec!["give".into()],
+        include_skip_permissions: false,
+        issued_at_ms: now,
+        expires_at_ms: now + agora_protocol::team_grant::DEFAULT_GRANT_MS,
+        nonce: "0123456789abcdef0123456789abcdef".into(),
+        signer_device_id: device.id.clone(),
+        signature: Vec::new(),
+    };
+    grant.signature = device
+        .sign(&agora_protocol::team_grant::message_of(&grant))
+        .unwrap();
+    let granted = call(Cmd::TeamGrantSet(v1::TeamGrantSet {
+        project_id: project.clone(),
+        expected_team_version: version,
+        change: Some(v1::team_grant_set::Change::Grant(grant)),
+    }));
+    match &granted.result {
+        Some(v1::command_response::Result::Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::Team(t)),
+        })) => version = t.team_version,
+        other => panic!("{other:?}"),
+    }
+    // A's team_status shows it as the leader with a live binding, once its machine kept the statement.
+    let mut status = Value::Null;
+    wait("A's team_status names it the bound leader", || {
+        ma.call("tools/list", json!({}));
+        status = ma.tool("team_status", json!({}));
+        status["leader"]["agent"] == a.as_str() && status["leader"]["bound"] == true
+    });
+    wait("A is offered task_give at the grant's version", || {
+        let list = ma.call("tools/list", json!({}));
+        list["tools"]
+            .as_array()
+            .is_some_and(|t| t.iter().any(|t| t["name"] == "task_give"))
+    });
+
+    // A give, retried past the leader's one-a-second rate (a refused give spends it too) and past the moment the target's machine has
+    // not yet kept the newest statement.
+    let give = |ma: &mut Mesh, task: &str, agent: &str| {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let r = ma.tool("task_give", json!({"task_id": task, "agent": agent}));
+            let code = r["error"]["code"].as_str().unwrap_or("");
+            let version_lag =
+                code == "team.grant_refused" && r["error"]["params"]["reason"] == "version";
+            if (code != "mesh.rate_limited" && !version_lag) || Instant::now() > end {
+                return r;
+            }
+            std::thread::sleep(Duration::from_millis(1100));
+        }
+    };
+    let create = |ma: &mut Mesh, args: Value| {
+        let r = ma.tool("task_create", args);
+        r["task_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{r}"))
+            .to_string()
+    };
+    let on_hub = |task: &str| format!("{project}/{task}");
+    let task_view = |task: &str| hub.state.hub.view().0.tasks.get(&on_hub(task)).cloned();
+
+    // Step 3: A creates T and gives it to B on the other machine; a give to an agent of another project is refused.
+    let to_other = give(&mut ma, &t, &e_key);
+    assert_eq!(
+        to_other["error"]["code"], "mesh.recipient_unknown",
+        "{to_other}"
+    );
+    let given = give(&mut ma, &t, &b_key);
+    assert_eq!(given["task_id"], t.as_str(), "{given}");
+    assert_eq!(given["agent"], b_key.as_str(), "{given}");
+    wait("B holds T on the hub's board", || {
+        task_view(&t).is_some_and(|x| x.owner == b_key)
+    });
+
+    // Step 4: B completes T (it waits for the owner in Review); A creates the review R. Giving R to B is refused as its author and R
+    // stays open; C takes it and reports; the owner accepts T.
+    let done = mb.tool(
+        "task_complete",
+        json!({"task_id": t, "summary": "T is done", "refs": []}),
+    );
+    assert!(done["error"].is_null(), "{done}");
+    let r = create(&mut ma, json!({"title": "R: review T", "reviews": t}));
+    wait("R is on the hub's board", || task_view(&r).is_some());
+    let to_author = give(&mut ma, &r, &b_key);
+    assert_eq!(
+        to_author["error"]["code"], "task.reviewer_is_author",
+        "{to_author}"
+    );
+    assert!(
+        task_view(&r).is_some_and(|x| x.owner.is_empty() && !x.done),
+        "R stays open"
+    );
+    let to_reviewer = give(&mut ma, &r, &c_key);
+    assert_eq!(to_reviewer["agent"], c_key.as_str(), "{to_reviewer}");
+    wait("C holds R", || {
+        task_view(&r).is_some_and(|x| x.owner == c_key)
+    });
+    let reported = mc.tool(
+        "task_complete",
+        json!({"task_id": r, "summary": "T looks right", "refs": []}),
+    );
+    assert!(reported["error"].is_null(), "{reported}");
+    let accepted = call(Cmd::TaskReviewDecide(v1::TaskReviewDecide {
+        project_id: project.clone(),
+        task_id: t.clone(),
+        report_revision: 1,
+        decision: v1::TaskReviewDecision::Accept as i32,
+    }));
+    assert!(
+        matches!(accepted.result, Some(v1::command_response::Result::Ok(_))),
+        "{accepted:?}"
+    );
+    wait("T is accepted", || task_view(&t).is_some_and(|x| x.done));
+    let history = |call: &mut dyn FnMut(Cmd) -> v1::CommandResponse, task: &str| {
+        let read = call(Cmd::TaskRead(v1::TaskRead {
+            project_id: project.clone(),
+            task_id: task.into(),
+        }));
+        let Some(v1::command_response::Result::Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::TaskRead(read)),
+        })) = read.result
+        else {
+            panic!("{read:?}")
+        };
+        read.history
+    };
+    let t_history = history(&mut call, &t);
+    let r_history = history(&mut call, &r);
+    assert!(
+        t_history
+            .iter()
+            .any(|h| h.kind() == v1::TaskHistoryKind::Claimed && h.actor_agent_id == b_key),
+        "{t_history:?}"
+    );
+    assert!(
+        t_history
+            .iter()
+            .any(|h| h.kind() == v1::TaskHistoryKind::Accepted),
+        "{t_history:?}"
+    );
+
+    // Step 5: B is in a turn, so A's give of U waits in B's queue; the owner chooses D while A still runs. The desk drops U, which is
+    // open again with a failed-dispatch line; A's next give answers `team.not_leader`; T and R keep their history.
+    let u = create(&mut ma, json!({"title": "U: queued work"}));
+    wait("U is on the hub's board", || task_view(&u).is_some());
+    let mut desk_local = Client::connect(&desk_cfg.socket).unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        match desk_local.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            agent_id: b.clone(),
+            text: "slow".into(),
+        })) {
+            Ok(Ok(_)) => break,
+            other => {
+                assert!(Instant::now() < end, "B never took a prompt: {other:?}");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+    wait("B works in its turn", || {
+        hub.state.hub.view().0.agents[&b_key].state == v1::AgentState::Working
+    });
+    let queued = give(&mut ma, &u, &b_key);
+    assert_eq!(queued["queued"], true, "U waits behind B's turn: {queued}");
+    wait("B holds U on the hub's board", || {
+        task_view(&u).is_some_and(|x| x.owner == b_key)
+    });
+    assert!(
+        node.supervisor
+            .lock()
+            .unwrap()
+            .list()
+            .iter()
+            .any(|x| x.id.as_str() == a && x.running),
+        "A still runs: the leader change, not its end, drops U"
+    );
+    role_set(
+        &mut call,
+        &mut version,
+        "laptop",
+        &d,
+        d_run,
+        v1::TeamRole::Leader,
+    );
+    let end = Instant::now() + Duration::from_secs(20);
+    while !task_view(&u).is_some_and(|x| x.owner.is_empty() && !x.done) {
+        if Instant::now() > end {
+            panic!(
+                "U not open again: {:?} {:?}",
+                task_view(&u).map(|x| x.owner),
+                history(&mut call, &u)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let u_history = history(&mut call, &u);
+    assert!(
+        u_history
+            .iter()
+            .any(|h| h.kind() == v1::TaskHistoryKind::DispatchFailed),
+        "{u_history:?}"
+    );
+    // A is no longer offered task_give; its next give is refused as the former leader's (the node's own check, for a target of its
+    // machine), and one naming another machine's agent is refused too and gives nothing.
+    wait("A is no longer offered task_give", || {
+        let list = ma.call("tools/list", json!({}));
+        !list["tools"]
+            .as_array()
+            .is_some_and(|ts| ts.iter().any(|t| t["name"] == "task_give"))
+    });
+    let after = give(&mut ma, &u, &c);
+    assert_eq!(after["error"]["code"], "team.not_leader", "{after}");
+    let across = give(&mut ma, &u, &b_key);
+    assert!(across["error"]["code"].is_string(), "{across}");
+    assert!(
+        task_view(&u).is_some_and(|x| x.owner.is_empty() && !x.done),
+        "U stays open"
+    );
+    assert_eq!(history(&mut call, &t), t_history, "T keeps its history");
+    assert_eq!(
+        history(&mut call, &r)[..r_history.len()],
+        r_history[..],
+        "R keeps its history"
+    );
+    let _ = desk_local.call(Cmd::AgentCancelTurn(v1::AgentCancelTurn {
+        agent_id: b.clone(),
+        drop_queue: true,
+    }));
+    drop((ma, mb, mc));
+    drop(uplinks);
+    drop(desk);
+    drop(node);
+}

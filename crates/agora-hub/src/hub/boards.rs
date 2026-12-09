@@ -899,8 +899,14 @@ impl Hub {
             }
         ) && matches!(tool, "task_claim" | "handoff")
         {
-            if let Some(task_id) = serde_json::from_str::<serde_json::Value>(args)
-                .ok()
+            let parsed = serde_json::from_str::<serde_json::Value>(args).ok();
+            // t-4725: a node's claim for a give it carries out (a leader's give has no reference) asks for its claim revision too, so
+            // the node can give the task back here when it drops the give (`task_dispatch_release`).
+            let revision_wanted = parsed
+                .as_ref()
+                .is_some_and(|v| v["claim_revision_wanted"] == true);
+            if let Some(task_id) = parsed
+                .as_ref()
                 .and_then(|v| v["task_id"].as_str().map(str::to_owned))
             {
                 let key = format!("{project}/{task_id}");
@@ -918,7 +924,7 @@ impl Hub {
                     assignment = None;
                 }
                 if let Some((index, owner)) = assignment {
-                    if tool == "task_claim" && !call.dispatch_ref.is_empty() {
+                    if tool == "task_claim" && (!call.dispatch_ref.is_empty() || revision_wanted) {
                         claim_revision = Some(g.hub_seq + index as u64 + 1);
                     }
 
