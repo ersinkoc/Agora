@@ -1682,6 +1682,74 @@ mod hub_tests {
         assert_eq!(view.local_boards, replayed.local_boards);
     }
 
+    /// t-4538: every window asks this for every board event. With no board adopted since its snapshot (nearly always) the answer
+    /// must not wait for the hub's lock, which ingest holds most of the time under load (t-803: 50 windows dropped waiting for it).
+    #[test]
+    fn a_window_asks_whether_a_board_was_adopted_without_waiting_for_the_lock() {
+        use agora_protocol::v1::local_task_board_changed::Task;
+        let (hub, sup) = (Arc::new(hub()), support());
+        let mut session = open_session(&hub, &sup, "n1");
+        let mut seq = 0;
+        let mut publish = |body| {
+            seq += 1;
+            let event = Event {
+                producer_id: "n1".into(),
+                seq,
+                body: Some(body),
+                ..Default::default()
+            };
+            hub.ingest(&mut session, &event.encode_to_vec()).unwrap();
+        };
+        let card = |revision, task_id: &str| {
+            Body::LocalTaskBoardChanged(agora_protocol::v1::LocalTaskBoardChanged {
+                project_id: "p".into(),
+                revision,
+                state: agora_protocol::v1::LocalTaskBoardState::Writable as i32,
+                task: Some(Task::Upsert(agora_protocol::v1::LocalTaskBoardRow {
+                    task_id: task_id.into(),
+                    title: "card".into(),
+                    ..Default::default()
+                })),
+            })
+        };
+        publish(Body::CheckoutDiscovered(
+            agora_protocol::v1::CheckoutDiscovered {
+                node_id: "n1".into(),
+                checkout_id: "repo".into(),
+                project_id: "p".into(),
+                path: "/project".into(),
+            },
+        ));
+        publish(Body::TaskChanged(agora_protocol::v1::TaskChanged {
+            task_id: "t-2".into(),
+            project_id: "p".into(),
+            title: "the machine's older card".into(),
+            ..Default::default()
+        }));
+        publish(card(1, "t-1"));
+        let before = hub.view().1;
+        assert!(!hub.local_board_adopted_after("n1", "p", 0));
+
+        let held = hub.lock();
+        let (answer, answered) = std::sync::mpsc::channel();
+        let asking = Arc::clone(&hub);
+        std::thread::spawn(move || {
+            let _ = answer.send(asking.local_board_adopted_after("n1", "p", 0));
+        });
+        assert_eq!(
+            answered.recv_timeout(std::time::Duration::from_secs(10)),
+            Ok(false),
+            "the answer waited for the hub's lock"
+        );
+        drop(held);
+
+        // The board takes the machine's older card: windows from before see the adoption, and windows from after do not.
+        publish(card(2, "t-2"));
+        assert!(hub.local_board_adopted_after("n1", "p", before));
+        assert!(!hub.local_board_adopted_after("n1", "p", hub.view().1));
+        assert!(!hub.local_board_adopted_after("n1", "other", before));
+    }
+
     #[test]
     fn local_review_promotion_is_atomic_and_its_receipt_and_grant_survive_restart() {
         use agora_protocol::handshake::BOARD_JOIN_V2;

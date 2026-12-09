@@ -54,6 +54,8 @@ const ROWS = [
   { nodes: 100, cards: 4095, mode: 'raw', intervalMs: 10 },
 ];
 
+// To the orchestrator, waiting until the message has left: a child that exits right after a plain `process.send` can lose a large one.
+const tell = (message) => new Promise((r) => process.send(message, r));
 const num = (v) => (typeof v === 'number' ? v : v == null ? 0 : v.toNumber());
 const now = () => performance.timeOrigin + performance.now();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -366,7 +368,7 @@ async function producer(config) {
     }
   }
   await acked(120_000);
-  process.send({ type: 'seeded' });
+  await tell({ type: 'seeded' });
   await new Promise((r) => process.once('message', r));
 
   // The load: batch k at start + k * interval (sent at once when late), each from one node (rotating with more than one).
@@ -402,7 +404,7 @@ async function producer(config) {
   const lastSent = now();
   await acked(300_000);
   const lastAck = Math.max(...links.map((l) => l.ackedAt));
-  process.send({ type: 'done', start, lastSent, lastAck, sentAt });
+  await tell({ type: 'done', start, lastSent, lastAck, sentAt });
   await new Promise((r) => process.once('message', r));
   for (const l of links) l.ws.end('done');
 }
@@ -551,7 +553,7 @@ async function readers(config) {
   const short = windows.filter((w) => w.mode !== 'raw' && w.cards.size < cards);
   // What the load brings is counted from here.
   for (const w of windows) Object.assign(w, { frames: 0, bytes: 0, snapshots: 0, largestSnapshot: 0 });
-  process.send({ type: 'ready', short: short.map((w) => [w.index, w.cards.size]) });
+  await tell({ type: 'ready', short: short.map((w) => [w.index, w.cards.size]) });
 
   const final = await new Promise((r) => process.once('message', r));
   // Windows still open: wait until they reach the final position.
@@ -591,7 +593,7 @@ async function readers(config) {
     ws.end('done');
     return out;
   }));
-  process.send({ type: 'results', results });
+  await tell({ type: 'results', results });
 }
 
 // --- trace process: where the hub's threads are, sampled from /proc (perf needs privileges this harness does not ask for): running,
@@ -626,7 +628,7 @@ async function trace({ pid, everyMs }) {
     }
     await sleep(everyMs);
   }
-  process.send({ type: 'trace', samples, tally });
+  await tell({ type: 'trace', samples, tally });
 }
 
 // --- the orchestrating process ---
@@ -730,19 +732,27 @@ function child(cpus, role) {
   const p = spawn('taskset', ['-c', cpus, process.execPath, fileURLToPath(import.meta.url), '--role', role], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
   const messages = [];
   const waiters = [];
+  // A child that ends, however (an error, a signal), fails whatever waits on it now or later: a run never hangs on a lost child.
+  let exited = null;
   p.on('message', (m) => (waiters.length ? waiters.shift()(m) : messages.push(m)));
   p.on('exit', (code, signal) => {
-    if (code) for (const w of waiters.splice(0)) w({ type: 'exit', code, signal });
+    exited = { type: 'exit', code, signal };
+    say(`${role} ${p.pid} exited ${code ?? signal}`);
+    for (const w of waiters.splice(0)) w(exited);
   });
   return {
     p,
     next: (type) => new Promise((r, reject) => {
-      const take = (m) => (m.type === 'exit' ? reject(new Error(`${role} exited ${m.code ?? m.signal}`)) : m.type === type ? r(m) : reject(new Error(`${role}: expected ${type}, got ${m.type}`)));
+      const take = (m) => (m.type === 'exit' ? reject(new Error(`${role} exited ${m.code ?? m.signal} before ${type}`)) : m.type === type ? r(m) : reject(new Error(`${role}: expected ${type}, got ${m.type}`)));
       if (messages.length) take(messages.shift());
+      else if (exited) take(exited);
       else waiters.push(take);
     }),
   };
 }
+
+// Where a run is, on stderr (a run that stalls says at which step).
+const say = (line) => console.error(`${new Date().toISOString().slice(11, 23)} ${line}`);
 
 const percentile = (sorted, p) => (sorted.length ? sorted[Math.max(0, Math.ceil((sorted.length * p) / 100) - 1)] : null);
 
@@ -775,6 +785,7 @@ async function runRow(bin, number, row) {
       await sleep(100);
     }
     await sleep(500);
+    say(`hub ${hub.pid} listens on ${port}`);
     const ca = readFileSync(join(hubDir, 'ca.pem'));
     const nodes = [];
     for (let i = 0; i < row.nodes; i++) {
@@ -785,6 +796,7 @@ async function runRow(bin, number, row) {
       const link = (f) => readFileSync(join(home, 'link', f)).toString();
       nodes.push({ id: `n${i}`, index: i, ca: link('ca.pem'), cert: link('cert.pem'), key: link('key.pem') });
     }
+    say(`${row.nodes} node(s) enrolled`);
     const login = run(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1];
     const session = await request(port, ca, 'POST', '/api/session', { code: login });
     if (session.status !== 200) throw new Error(`sign-in: ${session.status} ${session.body}`);
@@ -800,6 +812,7 @@ async function runRow(bin, number, row) {
     children.push(prod.p);
     prod.p.send({ port, row, nodes, batches, perBatch });
     await prod.next('seeded');
+    say('seeded');
 
     const hubInfo = { port, ca: ca.toString(), token };
     const readerProcs = [];
@@ -812,6 +825,7 @@ async function runRow(bin, number, row) {
       readerProcs.push(c);
     }
     const ready = await Promise.all(readerProcs.map((c) => c.next('ready')));
+    say('windows ready');
     const short = ready.flatMap((r) => r.short);
     if (short.length) throw new Error(`windows without the whole seeded board: ${JSON.stringify(short.slice(0, 5))}`);
 
@@ -853,7 +867,9 @@ async function runRow(bin, number, row) {
     }
     const cpuStart = cpuTimes();
     prod.p.send({ type: 'go' });
+    say('load offered');
     const done = await prod.next('done');
+    say('load acknowledged');
     const cpuEnd = cpuTimes();
     sampling = false;
     await sampler;
@@ -877,7 +893,9 @@ async function runRow(bin, number, row) {
 
     const reference = await freshBoard(hubInfo, 'modern');
     for (const c of readerProcs) c.p.send({ type: 'final', pos: reference.pos, digest: reference.digest });
+    say('final board read');
     const results = (await Promise.all(readerProcs.map((c) => c.next('results')))).flatMap((r) => r.results);
+    say('windows checked');
     const metricDrops = await drops();
     prod.p.send({ type: 'end' });
 

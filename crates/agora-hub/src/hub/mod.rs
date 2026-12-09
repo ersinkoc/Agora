@@ -177,6 +177,8 @@ struct Inner {
     view: View,
     /// ADR-0161: the bell the windows' loops read for the agents' activity lines (the hub's `activity_bell`, shared).
     activity_bell: Arc<std::sync::atomic::AtomicU64>,
+    /// t-4538: [`View::local_board_adopted_at`] as the projection last moved it (the hub's `local_board_adopted_at`, shared).
+    local_board_adopted_at: Arc<std::sync::atomic::AtomicU64>,
     // Snapshot views never hold history rows. TaskRead reads this projection under the hub lock.
     task_history: task_history::History,
     pos: u64,
@@ -341,6 +343,9 @@ pub struct Hub {
     pairing: crate::pairing_net::Shared,
     /// ADR-0161: [`View::activity_version`] as the projection last moved it, read without the lock ([`crate::activity::Feed`]).
     activity_bell: Arc<std::sync::atomic::AtomicU64>,
+    /// t-4538: [`View::local_board_adopted_at`] as the projection last moved it, read without the lock by every window for every
+    /// board event ([`Hub::local_board_adopted_after`]): taking the lock there made 50 windows wait on ingest (t-803).
+    local_board_adopted_at: Arc<std::sync::atomic::AtomicU64>,
     prices: std::sync::RwLock<(std::sync::Arc<crate::usage::Catalog>, u64)>,
     store: Arc<SqliteStore>,
     /// At most one node event job is scheduled on the blocking pool per hub.
@@ -580,6 +585,9 @@ impl Hub {
             preview_validity(Arc::clone(&store)),
         ));
         let activity_bell = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let local_board_adopted_at = Arc::new(std::sync::atomic::AtomicU64::new(
+            view.local_board_adopted_at,
+        ));
         let hub = Self {
             metrics: crate::metrics::Metrics::default(),
             metrics_on: std::sync::atomic::AtomicBool::new(false),
@@ -610,6 +618,7 @@ impl Hub {
             team_chat_pruned_ms: std::sync::atomic::AtomicU64::new(0),
             pairing: crate::pairing_net::Shared::new(),
             activity_bell: Arc::clone(&activity_bell),
+            local_board_adopted_at: Arc::clone(&local_board_adopted_at),
             prices: std::sync::RwLock::new((crate::usage::Catalog::bundled(), 0)),
             forgets: Arc::new(crate::forgets::Forgets::new(Arc::clone(&store))),
             replication: crate::server::Replication::default(),
@@ -637,6 +646,7 @@ impl Hub {
                 grant_end_unstored: std::collections::BTreeMap::new(),
                 view,
                 activity_bell,
+                local_board_adopted_at,
                 task_history,
                 pos,
                 hub_seq,

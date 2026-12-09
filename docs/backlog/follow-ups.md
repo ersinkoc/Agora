@@ -115,22 +115,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   maintainer's decision): agent terminals get the same session walk as pipe agents (killpg, then every process whose session is the
   leader's, while the leader is not collected), and a plain Shell terminal keeps today's behaviour, its jobs left to the person; a job
   that left the session (`setsid`) is never found either way. Not built.
-- **Hub delivery to 50 windows misses the budget: each window waits for the hub's lock on every board event** (t-803, 2026-12-08).
-  The [quiet-host run](../design/performance.md#separate-processes-on-a-quiet-gmktec-t-803-2026-12-08) on gmktec, with
-  `scripts/perf-hub-fanout.mjs` and the six t-803 rows, gave these results:
-  - Every row applied more than 5,000 events/s, and hub RSS stayed under 100 MiB.
-  - All 50 windows were dropped within 1.4 s.
-  - With 10 windows none dropped, but the catch-up delay was 0.66 s p50 and 0.93 s p95.
-
-  The cause, from a trace:
-  - The live loop calls `Hub::local_board_adopted_after` for each `LocalTaskBoardChanged`. That takes the hub's `std` mutex from a
-    runtime worker.
-  - Ingest holds the same lock for 0.14 ms per event (10.9 s of the 15 s load). Most of that time is the store's per-event WAL commit:
-    about 17 KB written per event, and waits on ext4's journal.
-  - The two workers sat in `futex_do_wait` 46–47% of the time, and the hub used 6.1 of its 30 CPU-seconds.
-  - The in-process fixture, whose store is in memory, holds the lock far shorter. That is why it dropped no window on gmktec.
-
-  Not fixed. Also not measured yet: a longer soak, and clients with limited bandwidth.
+- **Hub delivery to 50 windows: what t-4538 left unmeasured** (t-803, t-4538, 2026-12-09). Since t-4538, no window drops in the six
+  t-803 rows on a quiet gmktec ([numbers](../design/performance.md#windows-read-the-boards-adoption-without-the-hubs-lock-t-4538-2026-12-09)).
+  Still open:
+  - Legacy windows (no `local_review_boards`) reach the edge of the 100 ms catch-up budget, with a p95 of 91–112 ms against 54–84 ms
+    for modern ones. Each also gets its whole board again, at most once a second. The legacy rows' hub RSS rose by 19–56 MiB, not
+    measured apart.
+  - Ingest holds the hub's lock for about 0.14 ms per event, mostly the store's per-event WAL commit. That caps ingest near 7,000
+    events/s on gmktec. Under heavy load from other work (load 14–21), the legacy 10 ms row applied only 3,450 events/s, with a 7.5 s
+    p95. Batching the WAL commits is the next lever, if it keeps durability and order.
+  - Not measured yet: a longer soak, and clients with limited bandwidth.
 
 - **A removed browser trusted again by hand acts, while the window tells it it never can** (mac/agent-40, t-937 RM-36, 0.3.52,
   2026-12-03). The owner removes browser B in the window. Then, on a machine, the owner runs `agora node trust <B's id> <B's old key>`

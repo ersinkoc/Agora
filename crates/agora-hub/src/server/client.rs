@@ -1546,6 +1546,11 @@ where
         }
         // Push whatever is waiting. A closed channel means the hub dropped this client for being too slow.
         // A scheduled snapshot takes its turn even if the live queue keeps filling.
+        // t-4538: what one pass sends goes out in a few writes (at `CORK_LIMIT` and at `uncork` below), not one write per event. Nothing
+        // in the pass waits on the window: it only sends (`send_window_event`), never reads a reply, a relay credit or a pong (those are
+        // read by `answer_ready` and the relay loop above, before the pass). The one wait left is the socket's, when the window reads
+        // slower than the hub writes, the same as before the pass was corked.
+        conn.cork();
         while !pending_adoption && refresh_at.is_none_or(|at| tokio::time::Instant::now() < at) {
             match subscription.live.try_recv() {
                 Ok(d) => {
@@ -1612,9 +1617,14 @@ where
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => return Ok(()),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    // What this pass already queued still goes out, as it did before the pass was corked.
+                    conn.uncork().await?;
+                    return Ok(());
+                }
             }
         }
+        conn.uncork().await?;
         // A legacy stream has no removal event. Refresh the board without
         // dropping terminal relays, at most once per second across a batch.
         if refresh_at.is_some_and(|at| tokio::time::Instant::now() >= at) {

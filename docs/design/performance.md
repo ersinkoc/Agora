@@ -282,6 +282,57 @@ where the time goes:
 The windows were not the limit either: each reader process used at most 2% of a core. Their sockets' receive queues and the hub's send
 queues peaked at 8–25 KiB; one row reached 273 KiB.
 
+### Windows read the board's adoption without the hub's lock (t-4538, 2026-12-09)
+
+The fix for the [t-803 cause](#separate-processes-on-a-quiet-gmktec-t-803-2026-12-08) comes in two steps:
+1. **No lock for the check.** Ingest publishes `View::local_board_adopted_at` in an atomic right after the projection applies an
+   event, before any window gets the event. `Hub::local_board_adopted_after` returns `false` from that atomic when nothing was adopted
+   after the window's snapshot, which is every board event but the rare adoption. Only an adoption takes the lock, as before. The value
+   only grows, so a window never misses an adoption that the event in its hand made.
+2. **One write per pass.** Without the lock wait, the windows kept up, and the hub became CPU-bound on its two cores. It wrote one TLS
+   record and one `write` syscall per frame: 3.9 million frames for 50 windows, about 1 syscall and 9–13 µs of CPU each. `Conn::cork`
+   now makes `send` only queue a frame, and `Conn::uncork` flushes the queue. The live loop corks around one pass over the subscription
+   queue, so a pass goes out in a few writes. A corked connection still writes whenever it holds 64 KiB (`CORK_LIMIT`), so the
+   first frames of a long pass never wait for its end. Terminal frames and answers are sent before the pass, as they were before.
+
+Step 1 alone, measured on a busy gmktec (load 3–17): drops fell from 45–50 to 9–28 of 50, but the hub used 26–43 CPU-seconds and
+the applied rate fell to 3,100–4,300 events/s. That is why step 2 was added.
+
+**Measured with `scripts/perf-hub-fanout.mjs` on gmktec**, release builds of `49806c58c` (before) and `49806c58c` plus the change
+(after), each row before then after, in one window. No cargo, browser or test run was going. The load average was 2.8–6.9.
+
+| Row (nodes, cards, windows, batch) | Applied events/s, before → after | Hub CPU | Hub peak RSS | Drops / 50 | Catch-up delay p50 / p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1, 2,000, legacy, 50 ms | 5,186 → 5,182 | 5.35 → 9.82 s | 67.4 → 86.1 MiB | 50 → 0 | 472 / 759 → 63 / 112 ms |
+| 1, 2,000, modern, 50 ms | 5,186 → 5,186 | 6.04 → 8.20 s | 58.7 → 58.8 MiB | 50 → 0 | 445 / 939 → 56 / 84 ms |
+| 1, 4,095, legacy, 10 ms | 5,178 → 5,172 | 5.97 → 10.70 s | 102.0 → 157.5 MiB | 50 → 0 | 500 / 781 → 44 / 102 ms |
+| 1, 4,095, modern, 10 ms | 5,178 → 5,178 | 5.61 → 8.08 s | 77.9 → 78.6 MiB | 50 → 0 | 325 / 718 → 30 / 54 ms |
+| 1, 2,000, modern raw readers, 50 ms | 5,187 → 5,187 | 5.34 → 8.14 s | 57.8 → 57.5 MiB | 50 → 0 | — |
+| 100, 4,095 across 100 boards, modern raw readers, 10 ms | 4,953 → 5,180 | 9.97 → 10.07 s | 82.7 → 83.3 MiB | 48 → 0 | — |
+
+The two legacy rows were run twice more right after (load 5.6–8.1): 0 drops, p95 91 and 106 ms (row 1), 109 and 110 ms (row 3).
+An earlier build of the change without `CORK_LIMIT` (on `a6ae2619f`, load 2.7–8.6) gave p95 51–95 ms in the four rows that measure it.
+Another run, during a non-Agora test job (load 10–15), still dropped no window. There the before side dropped 44–50 windows per row.
+
+**Against the budget:**
+- **Delivery to 50 windows is met.** No window dropped in any row. Every window ended on the final board.
+- **The catch-up delay is met for modern windows:** p95 54–84 ms, within the 100 ms for a reported state change to reach every
+  client. **Legacy windows sit at the edge:** p95 91–112 ms. A legacy window also gets its whole board again, at most once a
+  second, so 50 legacy windows mean 50 board snapshots built and sent each second, beside the stream.
+- **The rate holds.** The applied rate is the same or better in every row.
+- **The cost of no drops is CPU.** The hub's CPU rose by 2–5 CPU-seconds per row, because it now delivers every event to every window:
+  about 3.8–3.9 million frames a row, against 0.08–0.3 million before, when the windows were dropped. The legacy rows' RSS rose by
+  19–56 MiB, probably from those board snapshots: the modern and raw rows did not rise. That is not measured apart, and it stays far
+  under the 300 MB budget.
+
+**Not changed:** ingest still holds the hub's lock for about 0.14 ms per event, mostly in the store's per-event WAL commit. On gmktec
+that caps ingest near 7,000 events/s. Under heavy load from other work (load 14–21), the legacy 10 ms row applied only 3,450 events/s,
+with a 7.5 s p95. No window dropped even then.
+
+The harness was fixed in the same change. A child's last message could be lost when the child exited right after sending it, and the
+run then hung. Now each child waits until its message has left, a child that ends fails the run instead of hanging it, and the run
+logs its steps on stderr.
+
 ### Measured on macOS and Windows (2026-11-25, `0b7295d1`)
 
 Release `agora-bench` (`footprint`, `history`, `run --secs 2`) run on two real machines: Apple M4 (10 cores, 24 GB, macOS 27.2.1,

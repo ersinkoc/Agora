@@ -52,6 +52,24 @@ fn config() -> WebSocketConfig {
 /// A connection carrying frames.
 pub struct Conn<S> {
     ws: WebSocketStream<S>,
+    /// Between [`Conn::cork`] and [`Conn::uncork`]: frames sent wait in the write buffer instead of each being written at once.
+    corked: bool,
+    /// Bytes held since the last write while corked; at [`CORK_LIMIT`] they are written without waiting for `uncork`.
+    corked_bytes: usize,
+}
+
+/// The most a corked connection holds back before it writes anyway (t-4538): a long run of frames goes out in pieces of this size, so
+/// the first of them never waits for the run's end, and the buffer stays small.
+const CORK_LIMIT: usize = 64 * 1024;
+
+impl<S> Conn<S> {
+    fn wrap(ws: WebSocketStream<S>) -> Self {
+        Conn {
+            ws,
+            corked: false,
+            corked_bytes: 0,
+        }
+    }
 }
 
 /// Server side: perform the WebSocket upgrade on an accepted (and, in production, TLS-wrapped) stream.
@@ -62,7 +80,7 @@ where
     let ws = tokio_tungstenite::accept_async_with_config(stream, Some(config()))
         .await
         .map_err(ws_err)?;
-    Ok(Conn { ws })
+    Ok(Conn::wrap(ws))
 }
 
 /// Subprotocol a browser client offers, next to `agora.bearer.<token>`.
@@ -119,7 +137,7 @@ where
     )
     .await
     .map_err(ws_err)?;
-    Ok((Conn { ws }, token))
+    Ok((Conn::wrap(ws), token))
 }
 
 /// Client side presenting a bearer token (what a client of the hub does after signing in).
@@ -140,7 +158,7 @@ where
     let (ws, _) = tokio_tungstenite::client_async_with_config(req, stream, Some(config()))
         .await
         .map_err(ws_err)?;
-    Ok(Conn { ws })
+    Ok(Conn::wrap(ws))
 }
 
 /// Client side the way a browser does it: the token travels as a subprotocol, not a header.
@@ -163,7 +181,7 @@ where
     let (ws, _) = tokio_tungstenite::client_async_with_config(req, stream, Some(config()))
         .await
         .map_err(ws_err)?;
-    Ok(Conn { ws })
+    Ok(Conn::wrap(ws))
 }
 
 /// Client side (used by tests here; the node uplink has its own dialer).
@@ -174,7 +192,7 @@ where
     let (ws, _) = tokio_tungstenite::client_async_with_config(url, stream, Some(config()))
         .await
         .map_err(ws_err)?;
-    Ok(Conn { ws })
+    Ok(Conn::wrap(ws))
 }
 
 impl<S> Conn<S>
@@ -214,7 +232,32 @@ where
         let bytes = frame
             .encode(DEFAULT_MAX_PAYLOAD)
             .map_err(|_| TransportError::BadFrame)?;
-        self.ws.send(Message::Binary(bytes)).await.map_err(ws_err)
+        if self.corked {
+            // Waits only when the write buffer is full: then what it holds is written first (the peer's pace still holds back).
+            self.corked_bytes += bytes.len();
+            self.ws.feed(Message::Binary(bytes)).await.map_err(ws_err)?;
+            if self.corked_bytes >= CORK_LIMIT {
+                self.corked_bytes = 0;
+                self.ws.flush().await.map_err(ws_err)?;
+            }
+            Ok(())
+        } else {
+            self.ws.send(Message::Binary(bytes)).await.map_err(ws_err)
+        }
+    }
+
+    /// From here on, frames sent are held in the write buffer (written at [`CORK_LIMIT`]) until [`Conn::uncork`] writes them together:
+    /// one write and as few TLS records as the bytes need for a run of frames, instead of one each (t-4538: a hub sending every
+    /// window each event in its own write spent its two cores on that at 50 windows).
+    pub fn cork(&mut self) {
+        self.corked = true;
+    }
+
+    /// Writes whatever [`Conn::cork`] held, and sends each frame at once again.
+    pub async fn uncork(&mut self) -> Result<(), TransportError> {
+        self.corked = false;
+        self.corked_bytes = 0;
+        self.ws.flush().await.map_err(ws_err)
     }
 
     pub async fn close(&mut self) {
@@ -341,6 +384,59 @@ mod tests {
         }
         for i in 0..50u8 {
             assert_eq!(s.recv().await.unwrap().unwrap().payload, [i]);
+        }
+    }
+
+    /// t-4538: corked frames wait in the write buffer until `uncork`, then arrive whole and in order; after it each send goes out at once.
+    #[tokio::test]
+    async fn corked_frames_are_written_together_at_uncork() {
+        let (mut s, mut c) = pair().await;
+        s.cork();
+        for i in 0..20u8 {
+            s.send(&frame(2, &[i])).await.unwrap();
+        }
+        let early = tokio::time::timeout(std::time::Duration::from_millis(200), c.recv()).await;
+        assert!(early.is_err(), "a corked frame was written before uncork");
+        s.uncork().await.unwrap();
+        for i in 0..20u8 {
+            assert_eq!(c.recv().await.unwrap().unwrap(), frame(2, &[i]));
+        }
+        s.send(&frame(0, b"after")).await.unwrap();
+        let after = tokio::time::timeout(std::time::Duration::from_secs(10), c.recv()).await;
+        assert_eq!(after.unwrap().unwrap().unwrap(), frame(0, b"after"));
+    }
+
+    /// t-4538: a corked run longer than `CORK_LIMIT` is written as it goes: its first frames arrive before `uncork`.
+    #[tokio::test]
+    async fn a_long_corked_run_is_written_at_the_limit_without_waiting_for_uncork() {
+        let (mut s, mut c) = pair().await;
+        let chunk = vec![7u8; 16 * 1024];
+        s.cork();
+        for i in 0..6u8 {
+            s.send(&frame(2, &[&[i][..], &chunk[..]].concat()))
+                .await
+                .unwrap();
+        }
+        // Four frames pass the limit: those four are written; the last two wait for uncork.
+        for i in 0..4u8 {
+            let got = tokio::time::timeout(std::time::Duration::from_secs(10), c.recv()).await;
+            let got = got
+                .expect("a frame past the limit waited for uncork")
+                .unwrap()
+                .unwrap();
+            assert_eq!(got, frame(2, &[&[i][..], &chunk[..]].concat()));
+        }
+        let early = tokio::time::timeout(std::time::Duration::from_millis(200), c.recv()).await;
+        assert!(
+            early.is_err(),
+            "a frame under the limit was written before uncork"
+        );
+        s.uncork().await.unwrap();
+        for i in 4..6u8 {
+            assert_eq!(
+                c.recv().await.unwrap().unwrap(),
+                frame(2, &[&[i][..], &chunk[..]].concat())
+            );
         }
     }
 

@@ -444,6 +444,13 @@ impl Hub {
             Vec::new()
         };
         g.view.apply_at(d.pos, &d.event);
+        // t-4538: published before any subscriber gets `d`, so a window that reads it has the adoption `d` made, without the lock. The
+        // order comes from the subscriber's channel: this store happens before the `try_send` of `d` below, and the window loads the
+        // value after its `try_recv` of `d`. Keep the store before the sends. The value only grows (each adoption is at a later position).
+        g.local_board_adopted_at.store(
+            g.view.local_board_adopted_at,
+            std::sync::atomic::Ordering::Release,
+        );
         // ADR-0161: a start, an end or a node's start may have dropped an activity line.
         super::activity::ring(g);
         g.task_history.apply(&d.event);
@@ -533,6 +540,15 @@ impl Hub {
         project: &str,
         snapshot_pos: u64,
     ) -> bool {
+        // t-4538: no board adopted since the window's snapshot, which is nearly always, is answered without the hub's lock: every
+        // window asks for every board event, and the lock is ingest's most of the time under load.
+        if self
+            .local_board_adopted_at
+            .load(std::sync::atomic::Ordering::Acquire)
+            <= snapshot_pos
+        {
+            return false;
+        }
         let g = self.lock();
         if g.view.local_board_adopted_at <= snapshot_pos {
             return false;
