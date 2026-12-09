@@ -30,8 +30,10 @@ rendered page for it.
     no reading, and keeps the card's dwell and guards.
 - **Agents:** one grid of short cards, most urgent first (t-4358). Each card has the agent, its state, one line of what it does, and
   its machine and project as two tags; only the warning signs (acting without asking, a plan near its limit) join them. The line is
-  what it asks for; else, for a working agent, what it reports it is doing (ADR-0161, "Editing src/auth.rs", t-4699); else its
-  terminal's last line; else why it stopped. The cards are at least 16rem wide so a name and its state stay whole: three a row at
+  what it asks for, unless a request card on the page already says it (t-5391: then the card shows only its state and no line, not
+  its terminal's last line either, so a request is said once; one still behind "N more" keeps its line, and an agent with one request
+  on a card and another behind "N more" shows only its state, since the card names it); else, for a working agent, what it reports
+  it is doing (ADR-0161, "Editing src/auth.rs", t-4699); else its terminal's last line; else why it stopped. The cards are at least 16rem wide so a name and its state stay whole: three a row at
   1440 px with the right sidebar folded, two beside it open and at 1280 px.
 - **No stat tiles:** the status bar and the request card already say those counts.
 - **No Group by control:** it is the Agents list's own, and Home always groups by project, which reads best.
@@ -95,7 +97,8 @@ The old frame's Home keeps the five counts below; the phone's Home has none eith
    beside its state until they open it ([main-window.md](main-window.md#sounds-and-a-finished-mark-that-lasts-until-seen)). Clicking a tile opens the agent like the agent list does. Most urgent first inside a group;
    groups that need you first; an offline machine says when it was last seen and that its agents keep running there.
 
-"What it is doing" is the last line of the agent's terminal when the window has a preview of it, else what it asks, else why it stopped.
+"What it is doing" is the last line of the agent's terminal when the window has a preview of it, else what it asks (unless a request card
+on the page says it, t-5391), else why it stopped.
 The hub does not send terminal previews to the web client yet, so today the line is mostly what it asks; nothing is made up.
 
 ## When there is nothing to show

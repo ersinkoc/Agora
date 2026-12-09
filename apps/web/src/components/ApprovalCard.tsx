@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef } from 'react';
-import { AskTimes } from './AskTimes';
+import { AskTimes, useAskTimes } from './AskTimes';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { approvalName } from '../net/approvalText';
@@ -8,7 +8,7 @@ import { detailText } from '../net/tool';
 import { visible, type ApprovalModel } from '../net/view';
 import { kindOf } from './AgentTile';
 import { AlwaysNote, AlwaysOnly, alwaysNoteId, type AlwaysSurface } from './AllowAlways';
-import { ApprovalRequest, AnswerButtons, ASK_ICON, askKind, askTitle, type ApprovalDensity, PINNED_ANSWERS_REM, useBelowRem, useNarrowPane, usePinnedRow } from './ApprovalRequest';
+import { ApprovalRequest, AnswerButtons, ASK_ICON, askKind, askTitle, askWants, type ApprovalDensity, PINNED_ANSWERS_REM, useBelowRem, useNarrowPane, usePinnedRow } from './ApprovalRequest';
 import { Icon } from './Icon';
 import { AgentAvatar, Button } from './kit';
 import { ReviewableRequest } from './ReviewRequest';
@@ -44,7 +44,7 @@ export type RequestAgent = Pick<AgentTileModel, 'accent' | 'kind' | 'name'>;
 // during the dwell, while an answer goes and once it went, and while the link is down (with the reason under the ask). Above a chat's
 // composer in a short pane it is one row (#1082, `usePinnedRow`): the ask whole with Deny and Allow where `decidableInline` allows and the
 // pane is wide enough for them beside it, else the title and Review, which opens the whole card in place.
-export function PlainRequest({ approval: x, density, surface, agent, alert, busy, narrowable, guard, onAnswer, onOpen, readFirst, onReview }: {
+export function PlainRequest({ approval: x, density, surface, agent, alert, busy, narrowable, guard, onAnswer, onOpen, readFirst, onReview, twoLines }: {
   approval: ApprovalModel;
   density: ApprovalDensity;
   surface: AlwaysSurface;
@@ -59,6 +59,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
   // (`onReview`; none: no Review) and Deny, which needs no reading, keeps the guard.
   readFirst?: boolean;
   onReview?: () => void;
+  twoLines?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const narrow = useNarrowPane(host, narrowable, guard.restart);
@@ -94,12 +95,17 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
       </div>
     );
   }
+  // t-5391 (UI round 9, C): the side panel's card is narrow, and "codex · teal wants to run a command" took three lines there. Its title
+  // is the agent alone, on one line, and the line under it what it wants, the time and where, on one line (each whole in its tooltip);
+  // read aloud, the title is still the whole ask. Only the side panel asks for it (`twoLines`).
+  const split = !!twoLines && !narrow;
   return (
     <div ref={host} tabIndex={pin.short ? -1 : undefined} className={`approval-req-host${pin.short ? ' outline-none' : ''}`}>
       <ApprovalRequest density={narrow ? 'row' : density} stacked={narrow} alert={alert} icon={ASK_ICON[askKind(x)]}
         avatar={avatar}
-        title={askTitle(x, name)}
-        where={where}
+        className={split ? 'approval-req--split' : undefined}
+        title={split ? <><span aria-hidden title={name}>{name}</span><span className="sr-only">{askTitle(x, name)}</span></> : askTitle(x, name)}
+        where={split ? undefined : where}
         titleEnd={onOpen && <button type="button" className="ide-iconbtn approval-req__open" onClick={onOpen} aria-label={t('approval-open-agent', { name })} title={t('approval-open-agent', { name })}><Icon name="chevron" className="rtl:rotate-180" /></button>}
         actions={onAnswer && (readFirst
           ? <>
@@ -110,7 +116,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
             onDeny={() => onAnswer(false)} onAllow={() => onAnswer(true)} onAlways={() => onAnswer(true, true)} />)}
         foot={x.always && !readFirst ? <AlwaysNote approval={x} surface={surface} /> : undefined}>
         {/* t-4156: how long it waited and how long is left, under the title. */}
-        <AskTimes approval={x} as="p" className="approval-req__times" asked />
+        {split ? <WantsLine approval={x} /> : <AskTimes approval={x} as="p" className="approval-req__times" asked />}
         <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>
         {x.detail && <FullRequest detail={x.detail} />}
         <CutNote approval={x} />
@@ -123,6 +129,24 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
   );
 }
 
+// t-5391: the side panel card's second line: what the agent wants, the time left (else how long ago it asked), then its machine. The
+// time comes before the machine, so a narrow card cuts the machine's name (whole in the tooltip), never the time left; the time is
+// AskTimes' own, its last minute in the needs colour.
+function WantsLine({ approval: x }: { approval: ApprovalModel }) {
+  const times = useAskTimes(x);
+  const wants = askWants(x);
+  const machine = x.machineName?.trim() ? visible(x.machineName.trim()) : '';
+  // "8 min ago", not "asked 8 min ago": the line already says what it asks, and the short form keeps the time whole at 300 px.
+  const time = times.left || (times.waited ? t('time-ago', { time: times.waited }) : '');
+  const whole = [wants, time, machine].filter(Boolean).join(' · ');
+  return (
+    <p className="approval-req__wants" title={whole}>
+      {wants}<span className="approval-req__wants-where">
+        {times.left ? <AskTimes approval={{ expiresAtMs: x.expiresAtMs }} lead=" · " /> : time && <> · {time}</>}{machine && <> · <bdi>{machine}</bdi></>}</span>
+    </p>
+  );
+}
+
 // A guard of its own for a request drawn alone (no surface passed one): its dwell restarts when what it shows changes.
 export function useOwnGuard(x: ApprovalModel, agent?: RequestAgent): AnswerGuard {
   return useAnswerGuard([x.id], (status) => JSON.stringify([requestShown(x, agent), status(x.id)]));
@@ -131,7 +155,7 @@ export function useOwnGuard(x: ApprovalModel, agent?: RequestAgent): AnswerGuard
 // The side panel's card for one request. `onOpen` opens the agent that asks (the panel lists no separate row for it). `guard` is the side
 // panel's (one dwell for its whole list); a card drawn alone has its own. Every answer but a switch's goes through it. Without `onResolve`
 // (a viewer's window, ADR-0106: the hub would refuse the answer) the card is read-only: the whole ask, and no answers.
-export function ApprovalCard({ approval, busy, agent, guard, onResolve, onOpen, onReview }: {
+export function ApprovalCard({ approval, busy, agent, guard, onResolve, onOpen, onReview, twoLines }: {
   approval: ApprovalModel;
   busy?: boolean;
   agent?: RequestAgent;
@@ -140,6 +164,8 @@ export function ApprovalCard({ approval, busy, agent, guard, onResolve, onOpen, 
   onOpen?: () => void;
   // t-4475: where Review leads for a request this card cannot show whole: the request on Needs you's page (the shell), else the agent.
   onReview?: () => void;
+  // t-5391: the side panel's narrow card: the agent on one line, what it wants, where and when on the next.
+  twoLines?: boolean;
 }) {
   const own = useOwnGuard(approval, agent);
   const g = guard ?? own;
@@ -150,6 +176,6 @@ export function ApprovalCard({ approval, busy, agent, guard, onResolve, onOpen, 
   // t-4475 (R6-1, agent-191): Home's rule on this card too. Allow only beside a request read whole here (`decidableInline`); anything
   // else (an edit, whose change is drawn on Needs you's page; a long or structured ask; one that offers only "always") has Review and Deny.
   return <PlainRequest approval={approval} density="card" surface="card" agent={agent} busy={busy} guard={g} onOpen={onOpen}
-    readFirst={!decidableInline(approval)} onReview={onReview ?? onOpen}
+    readFirst={!decidableInline(approval)} onReview={onReview ?? onOpen} twoLines={twoLines}
     onAnswer={onResolve ? (ok, always) => g.answer(approval.id, () => (always ? onResolve(true, undefined, true) : onResolve(ok))) : undefined} />;
 }

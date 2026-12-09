@@ -1014,6 +1014,12 @@
   /* t-4156: how long the request waited and how long is left, one short muted line under the title (the last minute in the needs colour). */
   .approval-req__times { @apply m-0 text-muted; font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
   .approval-req__open { @apply -my-0.5 size-6 flex-none; }
+  /* t-5391 (UI round 9, C): the side panel's card in two lines: the agent's name, then what it wants with its machine and the time (muted),
+     each one line cut at its end (whole in its tooltip). */
+  .approval-req--split .approval-req__text { @apply flex-nowrap overflow-hidden; }
+  .approval-req--split .approval-req__ask { @apply truncate; }
+  .approval-req__wants { @apply m-0 truncate text-ink; font-size: var(--text-body); }
+  .approval-req__wants-where { @apply text-muted; font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
   .approval-req__what { @apply m-0 min-w-0 break-words text-ink; }
   .approval-req__cmd { @apply inline-block max-w-full rounded-xs align-top font-mono; font-size: var(--text-caption); padding: 0.0625rem 0.375rem; background: color-mix(in oklab, var(--text) 7%, transparent); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 16rem; overflow-y: auto; }
   .approval-req__foot { @apply col-start-2 col-end-4 min-w-0; }

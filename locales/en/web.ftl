@@ -59,6 +59,13 @@ approval-ask-read = { $name } wants to read a file
 approval-ask-fetch = { $name } wants to open a web address
 approval-ask-delete = { $name } wants to delete something
 approval-ask-start = { $name } wants to start another agent
+# t-5391: the same ask without the name, the second line of the side panel's card (its first line is the agent's name).
+approval-wants-run = Wants to run a command
+approval-wants-edit = Wants to change a file
+approval-wants-read = Wants to read a file
+approval-wants-fetch = Wants to open a web address
+approval-wants-delete = Wants to delete something
+approval-wants-other = Asks permission
 approval-open-agent = Open { $name }
 approval-not-trusted = This device is not trusted by that machine yet. Open Settings > Devices and trust and run the command it shows on the machine.
 approval-clock-off = That machine took the request as expired: the clock on this device or on that machine is wrong. Set both to the right time and try again.

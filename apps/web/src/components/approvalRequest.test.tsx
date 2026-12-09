@@ -236,7 +236,10 @@ describe('one copy of each request', () => {
   it('the panel lists an agent once: by its request\'s card, which opens the agent; one that waits in its terminal keeps its row', () => {
     const onOpen = vi.fn();
     act(() => root.render(details([ask()], [agent, waiting], onOpen)));
-    expect(host.textContent!.split('codex · teal').length - 1).toBe(1);
+    // Counted as it is seen: the card's title is the agent's name, and its whole ask is there for a screen reader only (t-5391).
+    const seen = host.cloneNode(true) as HTMLElement;
+    seen.querySelectorAll('.sr-only').forEach((n) => n.remove());
+    expect(seen.textContent!.split('codex · teal').length - 1).toBe(1);
     expect([...host.querySelectorAll('.ide-row')].map((r) => r.textContent)).toEqual([expect.stringContaining('claude · plum')]);
     act(() => (host.querySelector('.approval-req__open') as HTMLButtonElement).click());
     expect(onOpen).toHaveBeenCalledWith('n1/a1');

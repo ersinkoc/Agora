@@ -3,7 +3,7 @@ import { CloseConfirm } from './CloseAgent';
 import { shownKey, useKeymap } from '../keys/view';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { type AttentionItem, type FleetFilter, FLEET_FILTERS, matchesModelPick, modelPicks, projectSpread, sharedAcross, sortByUrgency, type ProjectSpread, type FleetCounts, collapseAttention, decidableInline, emptyKind, fleetView, groupFleet } from '../net/fleet';
+import { type AttentionItem, type FleetFilter, FLEET_FILTERS, matchesModelPick, modelPicks, projectSpread, sharedAcross, sortByUrgency, type ProjectSpread, type FleetCounts, collapseAttention, decidableInline, emptyKind, fleetView, groupFleet, type AttentionRow } from '../net/fleet';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
 import { GroupByControl, groupTitle } from './GroupByControl';
 import { ProjectChip, ProjectHint } from './ProjectMark';
@@ -32,6 +32,23 @@ import { AgentNumber } from './AgentNumber';
 import { agentNumberLabels, type AgentNumberLabel } from '../net/agentNumber';
 
 export const ATTENTION_SHOWN = 6;
+
+// The queue's rows on the page now: the shell's Home shows the first only (the rest is one link away), else the first few or, opened, all.
+export function shownRows<R>(rows: readonly R[], onMore: boolean, all: boolean): readonly R[] {
+  return onMore ? rows.slice(0, 1) : all ? rows : rows.slice(0, ATTENTION_SHOWN);
+}
+
+// t-5391 (UI round 9, C): the agents whose request a card on the page already says (its own card, or a "same ask" card for several), so
+// their tiles say only their state instead of saying it again.
+export function cardedAgents(rows: readonly AttentionRow[]): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const row of rows) {
+    for (const it of row.kind === 'one' ? [row.item] : row.items) {
+      if (it.kind === 'approval') ids.add(it.approval.agentId);
+    }
+  }
+  return ids;
+}
 
 export type LinkState = 'connecting' | 'live' | 'offline';
 
@@ -105,7 +122,7 @@ interface RowModel {
 // A plain yes or no has Allow and Deny in its card (the same answer, signed the same way, as the banner above the terminal); anything with
 // something to read opens the agent, where the whole request is. A start or a switch (#1070) opens Review here, over Home: the same dialog
 // the agent's card opens, so it takes one Review wherever it is seen.
-export function AttentionQueue({ items, machines, now, onOpen, onResolve, onReview, stale, pairing, numbers: given, onMore, review }: {
+export function AttentionQueue({ items, machines, now, onOpen, onResolve, onReview, stale, pairing, numbers: given, onMore, review, all: shownAll, onAll }: {
   items: readonly AttentionItem[];
   machines: readonly MachineModel[];
   now: number;
@@ -124,6 +141,9 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
   onMore?: () => void;
   // t-4358: the window shell's Home offers Review (the agent, where the whole request is) beside Deny and Allow, as the frame does.
   review?: boolean;
+  // t-5391: whether every row is shown, when the page that draws the queue keeps it (Home: its tiles must know which asks a card says).
+  all?: boolean;
+  onAll?: (all: boolean) => void;
 }) {
   const own = useMemo(() => (given ? undefined : agentNumberLabels(items.flatMap((it) => (it.kind !== 'pair' && it.agent ? [it.agent] : [])))), [given, items]);
   const numbers = given ?? own ?? new Map<string, AgentNumberLabel>();
@@ -131,10 +151,12 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
   // The key of "Next that needs me" as it is now (N unless the person changed it; none, no hint).
   const nextKey = shownKey(useKeymap(), 'attention.next');
   // A glance is a few rows: the most urgent ones, and the rest one press away. Many identical asks are one row.
-  const [all, setAll] = useState(false);
+  const [ownAll, setOwnAll] = useState(false);
+  const all = shownAll ?? ownAll;
+  const setAll = onAll ?? setOwnAll;
   const [each, setEach] = useState<ReadonlySet<string>>(new Set());
   const rows = useMemo(() => collapseAttention(items), [items]);
-  const shown = onMore ? rows.slice(0, 1) : all ? rows : rows.slice(0, ATTENTION_SHOWN);
+  const shown = shownRows(rows, !!onMore, all);
   // How long it has waited is shown on every row or on none: a list where some rows say it and others do not reads as if those were fresh.
   const knownWait = items.length > 0 && items.every((x) => x.kind !== 'pair' && !!x.sinceMs);
   const toggleEach = (key: string) => setEach((cur) => { const next = new Set(cur); if (!next.delete(key)) next.add(key); return next; });
@@ -269,7 +291,7 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
         </ul>
       )}
       {onMore && rows.length > 1 && <Button className="fleet-more" onClick={onMore}>{t('shell-needs-more', { count: rows.length - 1 })}</Button>}
-      {!onMore && rows.length > ATTENTION_SHOWN && <Button className="fleet-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>{all ? t('fleet-attention-less') : t('fleet-attention-more', { count: rows.length - ATTENTION_SHOWN })}</Button>}
+      {!onMore && rows.length > ATTENTION_SHOWN && <Button className="fleet-more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? t('fleet-attention-less') : t('fleet-attention-more', { count: rows.length - ATTENTION_SHOWN })}</Button>}
       {/* Its own dwell and guards (a start's `useAnswerGuard`, a switch's `useSkipAnswer`), in this list's holds (the window's), with the
           raw answer: the dialog's guard holds the request, so this list's guard must not hold it first. */}
       {reviewed && <ShareHolds holds={guard.holds}>
@@ -419,6 +441,10 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
     for (const x of approvals) if (!m.has(x.agentId)) m.set(x.agentId, askText(x));
     return m;
   }, [approvals]);
+  // t-5391 (UI round 9, C): a request is said once. A tile whose request a card above it says shows only its state ("Needs you"); the
+  // others, still waiting under "N more", keep their ask on their tile.
+  const [allAsks, setAllAsks] = useState(false);
+  const carded = useMemo(() => cardedAgents(shownRows(collapseAttention(view.attention), !!onMore, allAsks)), [view.attention, onMore, allAsks]);
 
   const body = empty ? (
     <>
@@ -434,7 +460,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
         <h2 className="fleet-home-head__title">{t('home-title')}</h2>
         <span className="muted">{homeFacts}</span>
       </header>}
-      <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} onMore={onMore} review={framed} />
+      <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} onMore={onMore} review={framed} all={allAsks} onAll={setAllAsks} />
       {pairing && <PairRecentList recent={pairing.recent} />}
       {pairing?.window?.open && <PairWindowControl ui={pairing} />}
       <section className="fleet-groups" aria-label={t('fleet-panel')}>
@@ -446,7 +472,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
         {groups.length === 0 && <p className="muted m-0">{t('fleet-filter-none')}</p>}
         {/* t-4358: the frame's Home is one grid of short cards, most urgent first, each naming its machine and project. */}
         {framed && groups.length > 0 && <div className="fleet-grid fleet-grid--home">
-          {sortByUrgency(groups.flatMap((g) => g.agents)).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: 'project', ask: asks.get(a.id), now, number: numbers.get(a.id), short: true }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
+          {sortByUrgency(groups.flatMap((g) => g.agents)).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: 'project', ask: asks.get(a.id), carded: carded.has(a.id), now, number: numbers.get(a.id), short: true }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
         </div>}
         {!framed && groups.map((g) => (
           <section key={g.key} className={`fleet-group${g.online ? '' : ' fleet-group--offline'}`} aria-label={groupTitle(g, by)}>
@@ -465,7 +491,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
             {g.agents.length === 0 ? (g.online ? <p className="muted m-0">{t('fleet-no-agents-here')}</p> : null) : (
               <div className="fleet-grid">
                 {/* t-3729: a tile's right-click menu may ask to close its agent; the confirm is drawn here (one per ask, CloseAgent.tsx). */}
-                {g.agents.map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: by, ask: asks.get(a.id), now, number: numbers.get(a.id), same: by !== 'project' && a.projectId && sharedAcross(spread.get(a.projectId)) ? spread.get(a.projectId) : undefined }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
+                {g.agents.map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: by, ask: asks.get(a.id), carded: carded.has(a.id), now, number: numbers.get(a.id), same: by !== 'project' && a.projectId && sharedAcross(spread.get(a.projectId)) ? spread.get(a.projectId) : undefined }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
               </div>
             )}
           </section>

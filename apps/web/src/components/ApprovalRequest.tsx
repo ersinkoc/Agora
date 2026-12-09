@@ -39,6 +39,11 @@ export function askTitle(x: Pick<ApprovalModel, 'action' | 'start' | 'skip' | 's
   if (kind === 'skip') return t('skip-approval-title', { name });
   return t(`approval-ask-${kind}`, { name });
 }
+/** t-5391: a plain request's ask without its agent's name ("Wants to run a command"), the line under the name on the side panel's card. */
+export function askWants(x: Pick<ApprovalModel, 'action' | 'start' | 'skip' | 'skipUnknown'>): string {
+  const kind = askKind(x);
+  return t(`approval-wants-${kind === 'start' || kind === 'skip' ? 'other' : kind}`);
+}
 
 export function ApprovalRequest({ density, icon, avatar, title, where, titleEnd, children, actions, foot, stacked, alert, titleWrap, className = '', attrs }: {
   density: ApprovalDensity;

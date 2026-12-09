@@ -26,6 +26,9 @@ import { activityText } from '../net/activityText';
 export interface TileContext {
   group: GroupBy;
   ask?: string; // what the agent asks permission for, when it waits on a request
+  // t-5391 (UI round 9, C): a request card on the page already says what it asks, so the tile says only its state: no line at all,
+  // not its ask and not its terminal's last line (often the same question).
+  carded?: boolean;
   now?: number;
   same?: ProjectSpread; // the project is open on more than one machine (net/fleet.ts, `sharedAcross`)
   number?: AgentNumberLabel; // its number after its name (t-2346; `net/agentNumber.ts`, worked out over the tiles shown)
@@ -39,6 +42,7 @@ export interface TileContext {
 // terminal when it has a preview; else why it stopped. Nothing is made up: with none of these the tile has no line.
 function activity(a: AgentTileModel, ctx: TileContext): string {
   const line = lastLine(a.preview);
+  if (ctx.carded && a.state === 'needs-you' && !a.closed) return '';
   if (ctx.ask && a.state === 'needs-you' && !a.closed) return t('fleet-tile-asks', { what: ctx.ask });
   if (a.activity && a.state === 'working' && !a.closed) return activityText(a.activity);
   if (line && !a.closed) return line;
@@ -153,4 +157,5 @@ type Fact = { icon: IconName; text?: string; mono?: boolean };
 // A tile is redrawn only when what it shows changed: with hundreds of them, a filter or a regrouping redraws the ones that come or go,
 // not the ones that stay. (`context` is a new object on every render of the console, so it is compared by its parts.)
 export const AgentTile = memo(Tile, (a, b) => a.agent === b.agent && a.onOpen === b.onOpen && a.context?.group === b.context?.group && a.context?.ask === b.context?.ask
+ && a.context?.carded === b.context?.carded
  && a.context?.now === b.context?.now && a.context?.same === b.context?.same && a.context?.short === b.context?.short && !a.context === !b.context);
