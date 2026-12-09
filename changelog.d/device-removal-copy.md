@@ -1,0 +1,1 @@
+- Settings explains that a removed browser needs a new key for hub approval and that the owner can still trust the old key by hand on a machine.

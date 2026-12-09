@@ -1,9 +1,8 @@
 # Settings
 
-- **This device, removed:** a browser its owner removed from their devices can never be approved again with its old key (the hub
-  refuses to register a removed id). This device then says so and offers **Start again with a new key** in place of asking for
-  approval; the new key waits for the owner's approval like any new browser. Other open tabs of the same browser keep the old key until
-  they are reloaded, and what they ask is refused until then. Screens: `screens/settings-device-removed-{dark,light}.png`.
+- **This device, removed.** The hub refuses to register the removed browser with its old key. The owner can still trust that key
+  by hand on an individual machine. **Start again with a new key** lets the browser ask for approval again. Other open tabs of the
+  same browser keep the old key until they are reloaded. Screens are in `screens/settings-device-removed-{dark,light}.png`.
 - **Account:** profile, passkeys, devices (revoke), language, time format.
 - **Machines:** nodes, health, version, update channel, local policy (view; changes require signed approval),
   resource limits, agent accounts per kind.

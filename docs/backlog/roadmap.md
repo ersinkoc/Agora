@@ -260,6 +260,7 @@ checkpoint and retention decision.
     t-5147; the node's file access for windows, one fix (a diff of a multi-GiB changed file outlived the hub's wait; now stopped at
     25 s and answered as cut) and the Windows names kept as a test for every OS:
     [the round's record](../reviews/2026-12-09-evidence-audit-node-file-access.md), t-5149)
+  - [x] Hub pairing, sign-in and device trust, one fix to the removed-browser message. [The round’s record](../reviews/2026-12-09-evidence-audit-front-door.md), t-5169.
 
 ## M2. Finish what is half built (all ADRs Accepted)
 

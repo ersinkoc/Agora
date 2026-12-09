@@ -119,14 +119,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     p95. Batching the WAL commits is the next lever, if it keeps durability and order.
   - Not measured yet: a longer soak, and clients with limited bandwidth.
 
-- **A removed browser trusted again by hand acts, while the window tells it it never can** (mac/agent-40, t-937 RM-36, 0.3.52,
-  2026-12-03). The owner removes browser B in the window. Then, on a machine, the owner runs `agora node trust <B's id> <B's old key>`
-  by hand. B, still signed in with that key, starts agents from the window and answers approvals on that machine, and it survives a
-  node restart; the device-trust log reads "revoke … remembered" then "endorse … device.revoked". The hub's own re-approval stays
-  refused; the node honouring the owner's explicit hand trust is by design. But B's window says "its key can never be approved again
-  … what they ask is refused", which is then untrue. Options: `agora node trust` warns, and asks again, when the key is one the owner
-  removed (the node remembers the revocation); and/or the hint says "unless you trust it again by hand on a machine". To decide with
-  the trust work; low (it needs the owner at the machine).
 - **The direct terminal path, once a hub is used across a WAN** (M3.8, ADR-0023, 2026-12-03): measure the hairpin (window and node on
   one machine, the hub across a WAN, `scripts/browser-harness.mjs`'s remote mode with `scripts/perf-relay.mjs` or `perf-panes.mjs`)
   when a second machine far enough away is free; the estimate `2 × RTT + ~1 ms` passes the 16 ms budget beyond about 7 ms of round

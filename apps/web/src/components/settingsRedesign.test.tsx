@@ -136,7 +136,7 @@ describe('Appearance, This device and Passkey', () => {
     expect(host.querySelector('#settings-device [role="status"]')?.textContent).toContain('91c2-9a46');
   });
 
-  // Audit F493: a removed browser's key is never approved again; the page says so and offers a new key in place of asking.
+  // Audit F493: the hub will not approve a removed key again, so the page offers a new key in place of asking.
   it('offers a removed browser a new key instead of asking for approval', async () => {
     const device = { id: 'web-me', publicKeyHex: '04ab', keys: undefined as unknown as CryptoKeyPair };
     let ok = false;
@@ -157,6 +157,15 @@ describe('Appearance, This device and Passkey', () => {
     await flush();
     expect(host.querySelector('#settings-device [role="alert"]')).toBeNull();
     expect(onAsk).not.toHaveBeenCalled();
+  });
+
+  it('explains that the owner can still trust a removed browser on an individual machine', () => {
+    const device = { id: 'web-me', publicKeyHex: '04ab', keys: undefined as unknown as CryptoKeyPair };
+    render(page({ device, removed: true, trustedOn: ['laptop'], onStartAgain: async () => true }));
+    const card = host.querySelector('#settings-device');
+    expect(card?.textContent).toContain('Trusted on 1 machine');
+    expect(card?.textContent).toContain('Your Agora will not approve its old key again');
+    expect(card?.textContent).toContain('The owner can still trust that key by hand on an individual machine');
   });
 
   it('adds a passkey from the head of its card and says how it went', async () => {
