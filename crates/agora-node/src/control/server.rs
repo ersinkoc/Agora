@@ -98,6 +98,15 @@ pub(super) fn send(w: &SharedWriter, stream_id: u32, kind: u8, payload: Vec<u8>)
     g.write_all(&bytes)
 }
 
+/// What one connection carries on its dynamic streams, by stream, for the frames the client sends on them.
+#[derive(Default)]
+pub(super) struct Streams {
+    /// ADR-0088: the relayed preview connections.
+    previews: HashMap<u32, Arc<crate::preview_relay::Inbox>>,
+    /// ADR-0100 Amendment A: the terminal subscriptions, for the screens the client asks for on them.
+    repainters: HashMap<u32, crate::terminal::Repainter>,
+}
+
 pub(super) fn handle_connection(
     stream: LocalStream,
     ctx: &Arc<ControlContext>,
@@ -114,8 +123,8 @@ pub(super) fn handle_connection(
     let mut buf = vec![0u8; 16 * 1024];
     // ADR-0082: a node that requires the token answers nothing but `ControlAuth` until it succeeded on this connection.
     let mut authed = ctx.control_token.is_none();
-    // ADR-0088: the relayed preview connections of this connection, by stream, for the frames the client sends on them.
-    let mut previews: HashMap<u32, Arc<crate::preview_relay::Inbox>> = HashMap::new();
+    // ADR-0088 and ADR-0100 Amendment A: this connection's preview connections and terminal subscriptions, by stream.
+    let mut streams = Streams::default();
     'conn: while !stop.load(Ordering::Acquire) {
         match reader.read(&mut buf) {
             Ok(0) => break,
@@ -143,16 +152,24 @@ pub(super) fn handle_connection(
                             &alive,
                             stop,
                             &mut authed,
-                            &mut previews,
+                            &mut streams,
                         ) {
                             break 'conn;
                         }
                     } else if authed
                         && frame.stream_id >= agora_protocol::frame::FIRST_DYNAMIC_STREAM
                     {
-                        // ADR-0088: data, credit and the end of a relayed preview connection.
-                        // The inbox stays registered until its connection is over (a new connection on the stream seals it first).
-                        if let Some(inbox) = previews.get(&frame.stream_id) {
+                        if frame.kind == agora_protocol::frame::kinds::TERMINAL_REPAINT {
+                            // ADR-0100 Amendment A: a fresh screen queued behind what the subscription on this stream holds. A
+                            // stream with no terminal subscription, or a payload that is not a `TerminalRepaint`, changes nothing.
+                            if v1::TerminalRepaint::decode(frame.payload.as_slice()).is_ok() {
+                                if let Some(r) = streams.repainters.get(&frame.stream_id) {
+                                    r.request();
+                                }
+                            }
+                        } else if let Some(inbox) = streams.previews.get(&frame.stream_id) {
+                            // ADR-0088: data, credit and the end of a relayed preview connection.
+                            // The inbox stays registered until its connection is over (a new connection on the stream seals it first).
                             inbox.push(frame.kind, &frame.payload);
                         }
                     }
@@ -163,7 +180,7 @@ pub(super) fn handle_connection(
         }
     }
     alive.store(false, Ordering::Release);
-    for inbox in previews.values() {
+    for inbox in streams.previews.values() {
         inbox.gone();
     }
     let _ = writer.lock().map(|w| w.shutdown());
@@ -185,7 +202,7 @@ pub(super) fn handle_request(
     alive: &Arc<AtomicBool>,
     stop: &Arc<AtomicBool>,
     authed: &mut bool,
-    previews: &mut HashMap<u32, Arc<crate::preview_relay::Inbox>>,
+    streams: &mut Streams,
 ) -> bool {
     let Ok(req) = v1::CommandRequest::decode(frame.payload.as_slice()) else {
         return true;
@@ -284,6 +301,9 @@ pub(super) fn handle_request(
         );
         let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
         if let Ok(Subscribed { history, snap, sub }) = outcome {
+            // ADR-0100 Amendment A: kept while its subscription lasts, so the map stays as small as what this connection watches.
+            streams.repainters.retain(|_, r| r.open());
+            streams.repainters.insert(frame.stream_id, sub.repainter());
             let (writer, alive, stop) = (Arc::clone(writer), Arc::clone(alive), Arc::clone(stop));
             let stream_id = frame.stream_id;
             let _ = std::thread::Builder::new()
@@ -295,6 +315,7 @@ pub(super) fn handle_request(
 
     // ADR-0088: one relayed connection to a preview forward, on the stream the request arrived on.
     if let Cmd::PreviewConnect(c) = cmd {
+        let previews = &mut streams.previews;
         previews.retain(|_, i| !i.finished());
         let outcome = match previews.get(&frame.stream_id) {
             // A stream still carrying a connection the client has not ended takes no second one.
@@ -483,6 +504,8 @@ pub(super) fn pump(
         let sent = match sub.recv_timeout(POLL) {
             Ok(Output::Data(b)) => send(writer, stream, KIND_TERM_DATA, b.to_vec()),
             Ok(Output::Resize(s)) => send(writer, stream, KIND_TERM_RESIZE, size_payload(s)),
+            // ADR-0100 Amendment A: the screen the client asked for, after everything the stream held before it.
+            Ok(Output::Repaint(c)) => repaint(&c.into_snapshot()),
             Ok(Output::Exited(st)) => {
                 let _ = send(writer, stream, KIND_TERM_EXIT, exit_payload(&st));
                 return;

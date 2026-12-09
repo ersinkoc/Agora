@@ -101,6 +101,24 @@ pub enum Output {
     /// This subscriber fell behind and chunks were dropped (the terminal and other subscribers are not
     /// slowed down). Call [`OutputSubscription::resync`] for a fresh snapshot and continue from there.
     Lagged,
+    /// ADR-0100 Amendment A: the screen this subscriber asked for ([`Repainter::request`]), captured under the terminal's lock behind
+    /// every item it already held, so all of them were applied before this screen. The reader formats it, off the lock
+    /// ([`ScreenCapture::into_snapshot`]).
+    Repaint(ScreenCapture),
+}
+
+/// A screen captured for one subscriber ([`Output::Repaint`]): the cells copied under the terminal's lock, formatted by
+/// [`Self::into_snapshot`] after it.
+///
+/// Boxed, so carrying it leaves [`Output`] (and every subscriber's queue slot) as small as before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenCapture(Box<Repaint>);
+
+impl ScreenCapture {
+    /// The snapshot with its ANSI repaint, as a subscription's first screen.
+    pub fn into_snapshot(self) -> Snapshot {
+        self.0.into_snapshot()
+    }
 }
 
 struct Subscriber {
@@ -114,6 +132,79 @@ pub struct OutputSubscription {
     lagged: Arc<AtomicBool>,
     /// F1500: the terminal this subscription is of, not kept by it (its end still disconnects `rx`).
     terminal: Weak<Inner>,
+    /// ADR-0100 Amendment A: a screen asked for ([`Repainter`]) and not yet taken: at most one waits in the queue. Set under the
+    /// terminal's lock; cleared when the reader takes it, or under the lock by a resync, which empties the queue.
+    pending: Arc<AtomicBool>,
+    /// Set when this subscription is dropped, so a [`Repainter`] kept elsewhere can tell it is gone.
+    closed: Arc<AtomicBool>,
+}
+
+impl Drop for OutputSubscription {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::Release);
+    }
+}
+
+/// ADR-0100 Amendment A: asks for a fresh screen on one subscription from another thread than its reader (the control socket reads a
+/// client's frames on one thread, and each subscription is pumped on its own).
+/// It holds no sender of the subscription's queue (only the terminal does), so the subscription still ends when the terminal goes.
+#[derive(Clone)]
+pub struct Repainter {
+    terminal: Weak<Inner>,
+    /// Which of the terminal's subscribers is this one: the flag they share.
+    lagged: Arc<AtomicBool>,
+    pending: Arc<AtomicBool>,
+    closed: Arc<AtomicBool>,
+}
+
+impl Repainter {
+    /// Queues the terminal's screen ([`Output::Repaint`]) behind what the subscription already holds, never in place of it: it is
+    /// captured and queued under the lock that feeds the emulator and puts each chunk and size on every subscription, so the
+    /// subscriber takes all of them before this screen. At most one waits: a request while one is queued changes nothing. A full
+    /// queue marks the subscription behind, so its reader resyncs (a fresh screen instead of what was dropped, as for any subscriber
+    /// that falls behind). False once the terminal or the subscription is gone.
+    pub fn request(&self) -> bool {
+        if self.closed.load(Ordering::Acquire) {
+            return false;
+        }
+        let Some(inner) = self.terminal.upgrade() else {
+            return false;
+        };
+        let mut g = inner.lock();
+        let Some(at) = g
+            .subscribers
+            .iter()
+            .position(|s| Arc::ptr_eq(&s.lagged, &self.lagged))
+        else {
+            // Dropped, or let go after its reader went away.
+            return false;
+        };
+        // Behind already, or one waiting: the resync or the queued screen stands for this request.
+        if self.lagged.load(Ordering::Acquire) || self.pending.load(Ordering::Acquire) {
+            return true;
+        }
+        let (seq, exit) = (g.seq, g.exit);
+        let capture = ScreenCapture(Box::new(Repaint::capture(g.term.as_mut(), seq, exit)));
+        // Set before the send: the reader may take the screen as soon as it is queued, and clears the flag when it does.
+        self.pending.store(true, Ordering::Release);
+        match g.subscribers[at].tx.try_send(Output::Repaint(capture)) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_)) => {
+                self.pending.store(false, Ordering::Release);
+                self.lagged.store(true, Ordering::Release);
+                true
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                self.pending.store(false, Ordering::Release);
+                false
+            }
+        }
+    }
+
+    /// Whether the subscription is still there to ask on.
+    pub fn open(&self) -> bool {
+        !self.closed.load(Ordering::Acquire) && self.terminal.strong_count() > 0
+    }
 }
 
 impl OutputSubscription {
@@ -127,7 +218,21 @@ impl OutputSubscription {
         if self.lagged.load(Ordering::Acquire) {
             return Ok(Output::Lagged);
         }
+        if matches!(item, Output::Repaint(_)) {
+            // Taken: the next request queues another.
+            self.pending.store(false, Ordering::Release);
+        }
         Ok(item)
+    }
+
+    /// ADR-0100 Amendment A: a handle that asks for a fresh screen on this subscription ([`Repainter::request`]).
+    pub fn repainter(&self) -> Repainter {
+        Repainter {
+            terminal: Weak::clone(&self.terminal),
+            lagged: Arc::clone(&self.lagged),
+            pending: Arc::clone(&self.pending),
+            closed: Arc::clone(&self.closed),
+        }
     }
 
     /// [`TerminalHandle::resync`] on the terminal this subscription is of, never on another (F1500: after a restart the agent's
@@ -207,6 +312,7 @@ pub fn repaint_of(term: &mut dyn Terminal) -> Vec<u8> {
         .unwrap_or_default()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct PaintRow {
     text: String,
     /// Style changes at byte offsets in `text`.
@@ -214,6 +320,7 @@ struct PaintRow {
 }
 
 /// The subscriber's screen, captured at registration. Formatting the ANSI repaint only uses this owned data.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Repaint {
     snapshot: Snapshot,
     rows: Vec<PaintRow>,
@@ -1074,6 +1181,8 @@ impl TerminalWatch {
                 rx,
                 lagged,
                 terminal: Arc::downgrade(&self.inner),
+                pending: Arc::new(AtomicBool::new(false)),
+                closed: Arc::new(AtomicBool::new(false)),
             },
         )
     }
@@ -1097,6 +1206,8 @@ fn resync_in(inner: &Inner, sub: &OutputSubscription) -> Snapshot {
         let mut g = inner.lock();
         while sub.rx.try_recv().is_ok() {}
         sub.lagged.store(false, Ordering::Release);
+        // A screen asked for went with the rest: the fresh one stands for it.
+        sub.pending.store(false, Ordering::Release);
         let (seq, exit) = (g.seq, g.exit);
         Repaint::capture(g.term.as_mut(), seq, exit)
     };

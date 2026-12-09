@@ -3563,3 +3563,62 @@ fn a_node_update_on_the_local_socket_needs_a_persons_signature() {
     drop(c);
     drop(n);
 }
+
+/// ADR-0100 Amendment A: frame kind 5 on a stream that watches a terminal gets the screen (kind 1) and its size (kind 2) behind the
+/// output the stream already carried: the screen shows it. On a stream that watches nothing it gets nothing, and a payload that is
+/// not a `TerminalRepaint` gets nothing either.
+#[test]
+fn a_repaint_asked_for_on_the_stream_comes_behind_its_output() {
+    if !sh_on_path() {
+        return;
+    }
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    use prost::Message as _;
+    let e = env("repaint");
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let s = started(ok(c.call(start_cmd("shell"))));
+    ok(c.call_on(3, subscribe_cmd(&s.terminal_id, 0)));
+    wait_frame(&mut c, 3, |f| f.kind == KIND_TERM_RESIZE);
+    let ask = v1::TerminalRepaint::default().encode_to_vec();
+    let repaint = agora_protocol::frame::kinds::TERMINAL_REPAINT;
+
+    // Nothing watched on stream 7, and a payload that does not read as the request: neither gets a screen.
+    c.send_frame(7, repaint, ask.clone()).unwrap();
+    c.send_frame(3, repaint, vec![0xff]).unwrap();
+    ok(c.call(Cmd::TerminalInput(v1::TerminalInput {
+        terminal_id: s.terminal_id.clone(),
+        data: b"echo asked-$((6*7))\n".to_vec(),
+    })));
+    let mut seen = Vec::new();
+    wait_frame(&mut c, 3, |f| {
+        assert_ne!(f.kind, KIND_TERM_SNAPSHOT, "no screen was asked for here");
+        if f.kind == KIND_TERM_DATA {
+            seen.extend_from_slice(&f.payload);
+        }
+        String::from_utf8_lossy(&seen).contains("asked-42")
+    });
+
+    c.send_frame(3, repaint, ask).unwrap();
+    let snap = wait_frame(&mut c, 3, |f| {
+        assert!(
+            f.kind == KIND_TERM_DATA || f.kind == KIND_TERM_SNAPSHOT,
+            "kind {}",
+            f.kind
+        );
+        f.kind == KIND_TERM_SNAPSHOT
+    });
+    assert!(String::from_utf8_lossy(&snap.payload).contains("asked-42"));
+    let size = wait_frame(&mut c, 3, |_| true);
+    assert_eq!(size.kind, KIND_TERM_RESIZE);
+    assert_eq!(size.payload, [80u8, 0, 24, 0]);
+    // Nothing reached stream 7.
+    let quiet = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < quiet {
+        if let Some(f) = c.read_frame(Some(Duration::from_millis(100))).unwrap() {
+            assert_ne!(f.stream_id, 7, "stream 7 watches nothing");
+        }
+    }
+}

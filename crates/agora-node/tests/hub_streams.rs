@@ -131,12 +131,14 @@ struct Seen {
     stopped_in: Duration,
 }
 
-/// One thing the fake hub does: send a request on a stream and wait for its answer, or close a stream (kind 255).
+/// One thing the fake hub does: send a request on a stream and wait for its answer, close a stream (kind 255), or send a frame that
+/// has no answer (stream, kind, payload).
 // Test-only, a few per test: the size of a request is no concern here.
 #[allow(clippy::large_enum_variant)]
 enum Step {
     Ask(u32, CommandRequest),
     Close(u32),
+    Send(u32, u8, Vec<u8>),
 }
 
 /// Plays a hub: takes the node's connection, sends each `(stream, request)` once the previous one was answered, then keeps reading
@@ -249,6 +251,10 @@ fn hub_test(
                         c.send(&frame(stream, 255, Vec::new())).await.unwrap();
                         // Kind 255 has no answer; a moment for the node to let the stream go before the next step.
                         tokio::time::sleep(Duration::from_millis(300)).await;
+                        continue;
+                    }
+                    Some(Step::Send(stream, kind, payload)) => {
+                        c.send(&frame(stream, kind, payload)).await.unwrap();
                         continue;
                     }
                     None if done(&seen) => {
@@ -1281,4 +1287,43 @@ fn a_second_subscription_on_an_open_stream_is_refused() {
         seen.stopped_in
     );
     stop(&socket, &a.agent_id);
+}
+
+/// ADR-0100 Amendment A (t-4606): kind 5 from the hub on a stream that watches a terminal reaches the node's subscription, which
+/// sends the screen again (a second kind 1, then its kind 2); kind 5 on a stream that watches nothing gets nothing back.
+#[test]
+fn a_repaint_the_hub_passes_on_reaches_the_watched_terminal() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let e = env("repaint", "agent.start, agent.launch");
+    let n = node(&e);
+    let socket = e.dir.join("c.sock");
+    let shell = start_shell(&socket);
+    let repaint = kinds::TERMINAL_REPAINT;
+    let ask = v1::TerminalRepaint::default().encode_to_vec();
+    let script = vec![
+        Step::Ask(3, watch("term", &shell.terminal_id)),
+        Step::Send(5, repaint, ask.clone()),
+        Step::Send(3, repaint, ask),
+    ];
+    let screens = |s: &Seen| {
+        s.streams
+            .get(&3)
+            .map_or(0, |k| k.iter().filter(|&&k| k == 1).count())
+    };
+    let seen = hub_steps(&n, &socket, script, |s| screens(s) >= 2);
+    assert_eq!(
+        seen.answers.get("term").map(String::as_str),
+        Some("ok"),
+        "{:?}",
+        seen.answers
+    );
+    let kinds3 = seen.streams.get(&3).cloned().unwrap_or_default();
+    assert_eq!(screens(&seen), 2, "{kinds3:?}");
+    // Each screen is followed by its size.
+    let last = kinds3.iter().rposition(|&k| k == 1).unwrap();
+    assert_eq!(kinds3.get(last + 1), Some(&2), "{kinds3:?}");
+    assert!(!seen.streams.contains_key(&5), "{:?}", seen.streams);
+    stop(&socket, &shell.agent_id);
 }

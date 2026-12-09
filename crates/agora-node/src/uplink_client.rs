@@ -115,6 +115,9 @@ pub const CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::NODE_TYPING_V1,
     // t-3741: takes a person's Team chat message (`MeshPost.from_person`) only from a hub that agreed, into the agent's inbox.
     agora_protocol::handshake::TEAM_CHAT_POST_V1,
+    // ADR-0100 Amendment A (t-4606): a screen a client asks for on a terminal it watches (frame kind 5), queued behind what that
+    // subscription holds. A hub copies the frame only to a node whose link agreed; this node ignores it on any other stream.
+    agora_protocol::handshake::TERMINAL_REPAINT_V1,
 ];
 
 /// #915: the longest a mesh post or board call waits for the hub's answer on one connection before its sender is told `node.timeout`.
@@ -2137,6 +2140,7 @@ where
                             Relay {
                                 alive: Arc::clone(&alive),
                                 inbound: Some(Arc::clone(&inbound)),
+                                repaint: None,
                             },
                         );
                         next_preview += 1;
@@ -2175,6 +2179,7 @@ where
                     // The stream is held from here so a second request on it is refused; it is let go as soon as its relay ends,
                     // a refused subscription included (the grant is judged on the relay's own thread, off this loop).
                     let alive = Arc::new(AtomicBool::new(true));
+                    let repaint = Arc::new(AtomicBool::new(false));
                     // Streams whose relay ended (refused, exited, closed by the node) are not closed by the hub; drop them here so the
                     // map stays as small as the relays that run (#1144 review).
                     relays.0.retain(|_, r| r.alive.load(Ordering::Acquire));
@@ -2193,6 +2198,7 @@ where
                         Relay {
                             alive: Arc::clone(&alive),
                             inbound: None,
+                            repaint: Some(Arc::clone(&repaint)),
                         },
                     );
                     let (socket, answers, out, grants) = (
@@ -2208,11 +2214,24 @@ where
                             grants.as_deref(),
                             stream,
                             &alive,
+                            &repaint,
                             &answers,
                             &out,
                         );
                         alive.store(false, Ordering::Release);
                     });
+                }
+                // ADR-0100 Amendment A: a screen the client asks for on the terminal it watches here, passed on by that relay's thread.
+                // Coalesced: however many arrive before it does, one request goes to the control socket. On any other stream, ignored.
+                (stream, kinds::TERMINAL_REPAINT) if stream >= FIRST_DYNAMIC_STREAM => {
+                    if let Some(flag) = relays
+                        .0
+                        .get(&stream)
+                        .filter(|r| r.alive.load(Ordering::Acquire))
+                        .and_then(|r| r.repaint.as_ref())
+                    {
+                        flag.store(true, Ordering::Release);
+                    }
                 }
                 // ADR-0019 Amendment A: a release binary this node fetches: the hub's data and its end, to the fetch (no relay uses
                 // these kinds; the stream's close is handled with the relays' below, so a relay on the same id is never robbed of it).
@@ -2312,10 +2331,12 @@ impl Drop for Disconnect<'_> {
     }
 }
 
-/// One relayed stream: whether its thread still runs, and for a preview connection what the hub sent toward the node.
+/// One relayed stream: whether its thread still runs, for a preview connection what the hub sent toward the node, and for a terminal
+/// or chat subscription whether the client asked for a screen (ADR-0100 Amendment A) that its thread has yet to pass on.
 struct Relay {
     alive: Arc<AtomicBool>,
     inbound: Option<Arc<PreviewInbound>>,
+    repaint: Option<Arc<AtomicBool>>,
 }
 
 /// The relayed terminals, chats and preview connections of one connection; when it ends their threads are told to stop.
@@ -2504,12 +2525,14 @@ fn relay_preview(
 /// Bridges one terminal subscription: opens the stream on the node's control socket, answers the hub's request,
 /// then copies the terminal's frames (snapshot, output, resize, exit) to the hub on `stream` until the hub closes it,
 /// the terminal exits or the connection ends. Blocking: runs on its own thread.
+#[allow(clippy::too_many_arguments)] // each is one fact of the relay its loop gives it; a struct for one call would only rename them
 fn relay_terminal(
     socket: Option<&std::path::Path>,
     req: &CommandRequest,
     grants: Option<&crate::grants::Grants>,
     stream: u32,
     alive: &AtomicBool,
+    repaint: &AtomicBool,
     answers: &tokio::sync::mpsc::UnboundedSender<CommandResponse>,
     out: &tokio::sync::mpsc::Sender<Frame>,
 ) {
@@ -2548,6 +2571,19 @@ fn relay_terminal(
     }
     let _ = answers.send(resp);
     while accepted && alive.load(Ordering::Acquire) {
+        // ADR-0100 Amendment A: a screen the client asked for, on the local stream, after the frames read so far (taken here within
+        // one read's wait, at most 200 ms on a quiet terminal). The node queues it behind what this subscription holds.
+        if repaint.swap(false, Ordering::AcqRel)
+            && local
+                .send_frame(
+                    stream,
+                    kinds::TERMINAL_REPAINT,
+                    agora_protocol::v1::TerminalRepaint::default().encode_to_vec(),
+                )
+                .is_err()
+        {
+            break;
+        }
         match local.read_frame(Some(Duration::from_millis(200))) {
             Ok(Some(f)) if f.stream_id == stream => {
                 // An exit frame (a terminal) or a close frame (a conversation whose follower was dropped, ADR-0090) is the last.

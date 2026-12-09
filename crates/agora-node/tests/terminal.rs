@@ -157,6 +157,7 @@ fn drain(
             Ok(Output::Resize(s)) => term.resize(s),
             Ok(Output::Exited(_)) | Err(_) => {}
             Ok(Output::Lagged) => panic!("unexpected lag"),
+            Ok(Output::Repaint(_)) => panic!("no screen was asked for"),
         }
         if done(term) {
             return;
@@ -518,4 +519,198 @@ fn a_subscription_after_the_end_gets_the_exit() {
         Ok(Output::Exited(st)) => assert_eq!(st.code, Some(7)),
         other => panic!("no exit for a late subscriber: {other:?}"),
     }
+}
+
+/// The screen asked for on `sub`, past any output and sizes still ahead of it (a ConPTY can redraw after a resize or a resync).
+fn next_screen(sub: &OutputSubscription) {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        match sub.recv_timeout(Duration::from_millis(100)) {
+            Ok(Output::Repaint(_)) => return,
+            Ok(Output::Data(_) | Output::Resize(_))
+            | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            other => panic!("got {other:?}"),
+        }
+        assert!(Instant::now() < end, "no screen came");
+    }
+}
+
+/// ADR-0100 Amendment A: a screen asked for on a subscription comes behind what it already held and before what the program writes
+/// next: output the node applied before the request reaches the subscriber first, and the screen shows it; output after it follows
+/// the screen. One request waits at a time, and once the subscription is gone a request does nothing.
+#[test]
+fn a_screen_asked_for_comes_behind_what_the_subscription_held() {
+    if !sh_on_path() {
+        return;
+    }
+    let h = handle(&[
+        "sh",
+        "-c",
+        "printf ready; while read l; do echo \"got $l\"; done",
+    ]);
+    wait_for(&h, "ready", |s| s.lines.iter().any(|l| l.contains("ready")));
+    let (_s, sub) = h.subscribe();
+    let asker = sub.repainter();
+    assert!(asker.open());
+    h.send_input(b"one\n".to_vec()).unwrap();
+    wait_for(&h, "got one", |s| s.lines.iter().any(|l| l == "got one"));
+    assert!(asker.request());
+    assert!(
+        asker.request(),
+        "a second request while one waits changes nothing"
+    );
+    h.send_input(b"two\n".to_vec()).unwrap();
+    wait_for(&h, "got two", |s| s.lines.iter().any(|l| l == "got two"));
+
+    let (mut before, mut after, mut screen) = (Vec::new(), Vec::new(), None);
+    loop {
+        match sub.recv_timeout(Duration::from_millis(500)) {
+            Ok(Output::Data(b)) if screen.is_none() => before.extend_from_slice(&b),
+            Ok(Output::Data(b)) => after.extend_from_slice(&b),
+            Ok(Output::Repaint(c)) => {
+                assert!(screen.is_none(), "one screen for two requests");
+                screen = Some(c.into_snapshot());
+            }
+            Ok(other) => panic!("unexpected {other:?}"),
+            Err(_) => break,
+        }
+    }
+    let screen = screen.expect("the screen asked for");
+    let (before, after) = (
+        String::from_utf8_lossy(&before),
+        String::from_utf8_lossy(&after),
+    );
+    // The bytes themselves are as the PTY gave them (a ConPTY may redraw), so the order is told by the screen below.
+    assert!(before.contains("got one"), "{before:?}");
+    assert!(after.contains("got two"), "{after:?}");
+    assert!(
+        screen.lines.iter().any(|l| l == "got one"),
+        "{:?}",
+        screen.lines
+    );
+    assert!(
+        !screen.lines.iter().any(|l| l == "got two"),
+        "{:?}",
+        screen.lines
+    );
+    assert!(screen.repaint.is_some_and(|r| !r.is_empty()));
+
+    // Taken, so the next request queues another.
+    assert!(asker.request());
+    next_screen(&sub);
+    drop(sub);
+    assert!(!asker.open());
+    assert!(!asker.request());
+    h.kill().unwrap();
+}
+
+/// ADR-0100 Amendment A: a request on a queue that is full, though nothing was dropped yet, never waits for room: the subscription
+/// is marked behind, as one that fell behind on output, and is resynced; after that a request queues a screen again.
+#[test]
+fn a_screen_asked_for_on_a_full_queue_is_a_resync() {
+    if !sh_on_path() {
+        return;
+    }
+    let h = handle(&["sh", "-c", "printf ready; while :; do sleep 1; done"]);
+    wait_for(&h, "ready", |s| s.lines.iter().any(|l| l.contains("ready")));
+    let (_s, sub) = h.subscribe();
+    let asker = sub.repainter();
+    // Exactly as many sizes as a subscriber's queue holds (`SUBSCRIBER_QUEUE`, 256), each a change from 80x24, and nothing the
+    // program writes.
+    for i in 0..256u16 {
+        h.resize(Size {
+            cols: 81 - i % 2,
+            rows: 24,
+        })
+        .unwrap();
+    }
+    assert!(asker.request());
+    assert_eq!(
+        sub.recv_timeout(Duration::from_millis(100)),
+        Ok(Output::Lagged)
+    );
+    h.resync(&sub);
+    assert!(asker.request());
+    next_screen(&sub);
+    h.kill().unwrap();
+}
+
+/// ADR-0100 Amendment A: a request on a subscription already behind queues nothing: the resync it is owed stands for it.
+#[test]
+fn a_screen_asked_for_while_behind_is_the_resync() {
+    if !sh_on_path() {
+        return;
+    }
+    let h = handle(&[
+        "sh",
+        "-c",
+        "yes 'flood flood flood flood' | head -n 200000; printf done; while :; do sleep 1; done",
+    ]);
+    let (_s, slow) = h.subscribe();
+    let asker = slow.repainter();
+    // Never read until the flood is over: far more chunks than the queue holds. Waited for by progress, not a fixed time, as in the
+    // lag test above: a loaded machine takes longer to get through it.
+    let end = Instant::now() + Duration::from_secs(120);
+    let mut seq = 0;
+    while Instant::now() < end {
+        let s = h.wait_change(seq, Duration::from_millis(500));
+        if s.lines.iter().any(|l| l.ends_with("done")) {
+            break;
+        }
+        seq = s.seq;
+    }
+    assert!(
+        h.snapshot().lines.iter().any(|l| l.ends_with("done")),
+        "the flood ended"
+    );
+    assert!(asker.request());
+    assert_eq!(
+        slow.recv_timeout(Duration::from_millis(100)),
+        Ok(Output::Lagged)
+    );
+    let snap = h.resync(&slow);
+    assert!(snap.lines.iter().any(|l| l.ends_with("done")));
+    assert!(asker.request());
+    next_screen(&slow);
+    h.kill().unwrap();
+}
+
+/// ADR-0100 Amendment A: a request holds no sender of the subscription's queue, so a terminal that goes away still ends its
+/// subscription (the reader hears it, F1500), and a request on it is refused.
+#[test]
+fn a_screen_asker_does_not_keep_a_subscription_open() {
+    if !sh_on_path() {
+        return;
+    }
+    let h = handle(&["sh", "-c", "printf ready; while :; do sleep 1; done"]);
+    wait_for(&h, "ready", |s| s.lines.iter().any(|l| l.contains("ready")));
+    let (_s, sub) = h.subscribe();
+    let asker = sub.repainter();
+    h.kill().unwrap();
+    drop(h);
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        match sub.recv_timeout(Duration::from_millis(100)) {
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(Output::Exited(_) | Output::Data(_) | Output::Resize(_))
+            | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(
+            Instant::now() < end,
+            "the subscription ended with its terminal"
+        );
+    }
+    assert!(!asker.open());
+    assert!(!asker.request());
+}
+
+/// Carrying a screen leaves an output item, and so each subscriber's queue slot, as small as a chunk's.
+#[test]
+fn an_output_item_stays_small() {
+    assert!(
+        std::mem::size_of::<Output>() <= 24,
+        "{}",
+        std::mem::size_of::<Output>()
+    );
 }
