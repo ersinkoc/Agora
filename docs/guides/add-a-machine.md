@@ -22,9 +22,13 @@ agora --listen 192.168.2.111:7443
 ```
 It says `Your Agora will listen on 192.168.2.111:7443 from its next start (`agora down`, then `agora`).` Restart it that way:
 `agora down`, then `agora`. On Linux with the login service, use `systemctl --user restart agora-hub agora-node` instead.
+If the terminal interface opens, press `q` to return to the prompt before running `agora down`.
 The local service on that machine can keep running: it follows the new address on your Agora's next start.
 **Windows:** allow Agora in the Windows Firewall prompt (private networks). `agora doctor` says whether the firewall lets other
 machines in.
+
+If your browser link uses `localhost` and stops opening after the restart, continue in the terminal below. Once the new machine
+joins, you can open the browser from it with `agora web` as shown in step 5.
 
 ## 2. Open your Agora for new machines
 
@@ -49,8 +53,10 @@ It looks for an open Agora on your network for about three seconds and asks:
 ```
 Found your Agora "desk" at 192.168.2.111:7443. Its fingerprint is 1A6E 5085 6990 583D 1088 4D8A. Compare it with what `agora pair open` shows on your Agora: if it is not exactly the same, answer no. Is it the same?  [y/N]
 ```
-Answer `y` only if it is exactly the fingerprint your Agora's machine shows. If it finds nothing (some networks do not carry the
-search), give the address: `agora join 192.168.2.111:7443`.
+If you opened joining in the window, run `agora pair status` in a terminal on your Agora's machine to see the fingerprint. Answer
+`y` on the new machine only if the two fingerprints match exactly. If it says you answered too soon, compare the fingerprints
+again before answering. If it finds nothing (some networks do not carry the search), give the address with
+`agora join 192.168.2.111:7443`. You will compare the numbers in the next step.
 
 The new machine then shows a number and waits:
 ```
@@ -85,64 +91,70 @@ On the new machine:
 ```
 agora
 ```
-It asks `Bring agents back by themselves after a restart? [Y/n]` (Enter is yes) and starts the node using that choice. Then it opens
-your Agora's window in the browser through this machine. To sign in there, run `agora hub login` on **your Agora's machine** and enter
-the code it prints in the window on the new machine. Keep this terminal open while using that window; Ctrl+C closes its connection,
-while Agora itself keeps running. On a machine with no screen, `agora --ui none` starts it without opening anything and says
-`Agora is running on this machine.`
+It asks `Bring agents back by themselves after a restart? [Y/n]` (Enter is yes) and starts the local service. On a computer with
+a desktop, it opens your Agora's window through the new machine. In an SSH session or on Linux without a display, it starts the
+local service and prints `Agora is running on this machine.` Run `agora web` there if you need the browser address.
+Use `agora --ui none` from any terminal to start it without opening an interface.
+
+To sign in to that browser window, run `agora hub login` on **your Agora's machine** and enter the code in the browser. Keep the
+terminal that opened the window running. Ctrl+C closes the browser connection while the local service keeps running.
 
 It does not ask about starting at login on a joined machine: run `agora service install` for that.
 
 In the window, the new machine appears on the left under **Machines** with a green dot, and in **My machines** with a green
 **Online**. The **Machines** page (on the bar on the left) gives each machine its role: **Hub** on the machine your Agora runs on,
-**Machine** on the others, and **Standby** on one that keeps a copy to take over if the hub stops (below). Start an agent there with **Start an agent here** on its card in **My machines**, or choose it as the **Machine** in
-**Start an agent**.
+**Machine** on the others, and **Standby** on a machine that keeps a copy of your Agora. Choose **Start an agent here** on its card
+in **My machines**, or select it as the **Machine** in **Start an agent**.
 
 **macOS:** the first time, macOS asks whether `agora` may find devices on your local network. Allow it (System Settings > Privacy &
 Security > Local Network), or the machine cannot reach your Agora: `agora status` then says the local service is not connected, and why.
 
-## Let a machine keep a copy of the hub
+## Let a machine keep a standby copy
 
-Later, another machine of yours will be able to take over as the hub if this one is lost. For that it keeps a copy of the hub, and only
-when you allow it. On the hub's machine, from a terminal where you signed in as the owner with `agora tui`:
+Another machine can take over if you lose the one running your Agora. To give it a copy, first sign in as the owner with
+`agora tui` on the machine running your Agora. Then run this in the terminal.
 ```
 agora hub standby allow laptop
 ```
-You see `laptop may now keep a standby copy of the hub (permission number 1).` `agora hub standby list` shows each machine you allowed;
-`agora hub standby withdraw laptop` takes it back, and the machine deletes its copy. The permission holds only while the device that
-signed it is still one of yours: if you remove that device (or the machine), the permission ends and `list` says so; allow the machine
-again from a device you still have.
+You see `laptop may now keep a standby copy of your Agora (permission number 1).` `agora hub standby list` shows each machine you
+allowed. `agora hub standby withdraw laptop` withdraws permission and the machine deletes its copy. If you remove the device that
+signed the permission or the machine that received it, the permission ends and the list shows that. You can allow the machine again
+from a device you still have.
 
-Then, on the machine you allowed (it joined this hub with `agora join`):
+Run this on the machine you allowed, after it joins your Agora.
 ```
 agora hub standby enable
 ```
-It keeps the copy in its Agora folder (`standby/`), seconds behind the hub, and starts it with Agora (also at login when Agora starts
-there at login). It listens on nothing. `agora status` says how it follows (`Standby copy: following the hub; …`), or why not.
+The machine keeps the copy in its Agora folder (`standby/`) and updates it as your Agora runs. The standby starts with Agora,
+including at login if you set that up. The standby copy has no network listener. Use `agora status` to check whether the copy is
+following your Agora and how recently it updated.
 
-So that this machine can take over later, sign in there once as the owner with `agora tui` while the hub runs, and trust your devices
-on it with `agora node trust --from-hub` (step 4); a takeover is signed by your device on this machine.
+So the machine can take over later, sign in there once as the owner with `agora tui` while your Agora runs. Trust your devices on
+the machine with `agora node trust --from-hub` (step 4). Your device on this machine signs the takeover.
 
-It deletes the copy only when you withdraw the permission (signed by your device, which the machine checks itself). When the hub says
-the machine was removed, or refuses it for another reason, the copy is kept and `agora status` and `agora doctor` say so; remove it by
-hand if it should go. `agora hub standby disable` stops keeping a copy and keeps the last one (it says where);
-`agora hub standby disable --delete-copy` deletes it after asking.
+The machine checks your device's signature before deleting its copy after you withdraw permission. If your Agora removes the machine
+or refuses it for another reason, the machine keeps the copy and `agora status` and `agora doctor` explain why. Use
+`agora hub standby disable` to stop keeping a copy and see where the last copy lives. `agora hub standby disable --delete-copy`
+asks you before deleting it.
 
-### If the hub's machine is lost
+### If you lose the machine running your Agora
 
 On the machine that keeps the copy, from a terminal where you signed in as the owner with `agora tui`:
 ```
 agora hub takeover --from-standby
 ```
-It says how many positions the copy at least lacked at its last contact with the hub and when it last heard the hub, and asks before
-it takes over (declined, the machine is as it was and keeps following). How far behind the copy really is cannot be proven: the copy
-knows the hub's newest position only from when it last connected, and what the hub stored after that is not known. So run it in a
-terminal. An unattended takeover (`--yes --old-hub NAME`) goes ahead only with `--accept-unknown-lag`, which says you accept that;
-`--max-behind-positions N` only refuses a copy known to lack more than N positions, and never proves the copy lacks fewer. Without
-any lag known at all, for example when this machine restarted after the hub was lost, an unattended takeover is refused. The
-takeover's audit records that the lag was not known. Answer yes only if the hub's machine is really lost: it warns when the old hub still answers. Then this machine is the hub;
-it no longer keeps a standby copy and keeps the last one in `standby/`. The other machines follow it: some may have to join again, the
-takeover lists them. If the old hub comes back later, it stops serving when it learns of the new one.
+The command shows when the copy last contacted your Agora and how many updates it is known to have missed. It asks before taking
+over. The copy may be missing more updates that your Agora saved after they last spoke. If you decline, the machine keeps trying
+to follow your Agora.
+
+An unattended takeover (`--yes --old-hub NAME`) requires `--accept-unknown-lag`. The `--max-behind-positions N` option refuses a copy
+known to lack more than N positions. If the command has no measurement of how far behind the copy was, it refuses an unattended
+takeover and asks you to run it in a terminal. If the command could not measure how far behind the copy was, the activity record says so.
+
+Answer yes only if you have lost the machine that ran your Agora. The command warns if that machine still answers. The new
+machine then runs your Agora and keeps its last standby copy in `standby/`. The other machines follow it. The command lists any
+machines that have to join again. If the previous machine comes back, its Agora service stops serving requests once it learns
+of the takeover.
 
 ## If something goes wrong
 
@@ -154,6 +166,6 @@ takeover lists them. If the old hub comes back later, it stops serving when it l
 | The fingerprint or the number is not the same | Answer no (or **Deny**). Something else answered on your network; join by the address you know is your Agora's |
 | `agora join` ends with "Nothing was saved" | It says why before that. Most often your Agora's certificate does not name the address you typed: join with the address `agora pair open` tells you to use, or start your Agora on that address with `agora --listen` (step 1) |
 | Your Agora asks whether to replace a machine of the same name (`A machine named "laptop" has already joined. Replace it?`) | Answer yes only if you are setting up that same computer again; otherwise join with `agora join ADDRESS --id OTHER-NAME` |
-| The new machine shows **Offline** | On it: `agora status` (is the node running and connected?), then `agora doctor`. On macOS, check the Local Network permission above |
-| `agora hub standby enable` says this machine runs the hub itself | Enable the standby on another machine that joined the hub: a standby of the hub's own machine would be lost with it |
-| `agora status` says the hub has not served the standby copy | Allow the machine on the hub (`agora hub standby allow NAME`); with `hub.standby_schema`, update Agora on this machine |
+| The new machine shows **Offline** | Run `agora status` there to see whether it is running and connected, then run `agora doctor`. On macOS, check the Local Network permission above |
+| `agora hub standby enable` says this machine runs your Agora itself | Enable the standby on another machine that joined your Agora. It can keep the copy if you lose the original machine |
+| `agora status` says your Agora has not served the standby copy | Run `agora hub standby allow NAME` on the machine running your Agora. If the code is `hub.standby_schema`, update Agora on the standby machine |
