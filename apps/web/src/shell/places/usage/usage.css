@@ -1,5 +1,5 @@
 /* Usage (t-3703): tokens only; amber is the quota warning (from 80 %), as everywhere plan limits show. */
-.shell-usage { display: grid; gap: var(--space-4); align-content: start; }
+.shell-usage { display: grid; gap: var(--space-4); align-content: start; container: usage / inline-size; }
 .shell-usage__head { display: flex; align-items: baseline; gap: var(--space-3); }
 .shell-usage__head .shell-main__title { margin: 0; }
 .shell-usage__filter { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-3) var(--space-3) var(--space-2); padding: 0 var(--space-2); height: 30px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); }
@@ -7,9 +7,11 @@
 .shell-usage__card { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); min-width: 0; }
 .shell-usage__cardhead { display: flex; align-items: center; gap: var(--space-2); }
 .shell-usage__cardhead h3 { margin: 0; flex: 1; display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-14); font-weight: 600; }
+.shell-usage__table-card { overflow-x: auto; }
 .shell-usage__table { width: 100%; border-collapse: collapse; }
-.shell-usage__table th { text-align: start; font-size: var(--text-12); font-weight: 500; color: var(--text-muted); padding: var(--space-2); border-bottom: 1px solid var(--border); }
+.shell-usage__table th { text-align: start; white-space: nowrap; font-size: var(--text-12); font-weight: 500; color: var(--text-muted); padding: var(--space-2); border-bottom: 1px solid var(--border); }
 .shell-usage__table td { padding: var(--space-2); border-bottom: 1px solid var(--border); vertical-align: middle; }
+.shell-usage__table td:first-child { white-space: nowrap; }
 .shell-usage__table tr:last-child td { border-bottom: 0; }
 .shell-usage__table tr[aria-current] td { background: var(--tint-accent); }
 .shell-usage__cell { display: grid; gap: 2px; }
@@ -23,9 +25,20 @@
 .shell-usage__pct--warn { color: var(--state-needs-you); font-weight: 600; }
 .shell-usage__machine { white-space: nowrap; }
 .shell-usage__avatars { display: inline-flex; align-items: center; gap: 4px; }
-.shell-usage__two { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.shell-usage__two { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+/* Leave a third of the project card for its token bars before adding the context card beside it. */
+@container usage (min-width: 42rem) {
+  .shell-usage__two { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+}
+@container usage (width < 42rem) {
+  .shell-usage__table :is(th, td) { padding-inline: var(--space-1); }
+}
 .shell-usage__bars, .shell-usage__ctx { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
-.shell-usage__bars li { display: grid; grid-template-columns: 7rem minmax(0, 1fr) 4rem 5.5rem; align-items: center; gap: var(--space-2); }
+.shell-usage__bars li { display: grid; grid-template-columns: minmax(0, min(30%, 7rem)) minmax(0, 1fr) 4rem 5.5rem; gap: var(--space-2); align-items: center; }
+@supports (grid-template-columns: subgrid) {
+  .shell-usage__bars { grid-template-columns: minmax(0, min(30%, 7rem)) minmax(0, 1fr) max-content max-content; }
+  .shell-usage__bars li { grid-column: 1 / -1; grid-template-columns: subgrid; }
+}
 .shell-usage__track { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--surface-2); }
 .shell-usage__num { white-space: nowrap; text-align: end; font-variant-numeric: tabular-nums; font-size: var(--text-12); }
 .shell-usage__ctx li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-2); }
@@ -33,7 +46,6 @@
 .shell-usage__chips li { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--radius-s); border: 1px solid var(--accent); background: var(--tint-accent); }
 .shell-usage__plans { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: var(--space-4); }
 .shell-usage__route { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-@media (max-width: 900px) { .shell-usage__two { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { .shell-usage__fill { transition: none; } }
 .shell-usage__chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .shell-usage__chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: var(--radius-s); border: 1px solid var(--border); background: var(--surface-0); color: var(--text); font: inherit; cursor: pointer; transition: border-color var(--duration-1) var(--ease-standard), background var(--duration-1) var(--ease-standard); }

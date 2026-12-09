@@ -178,7 +178,7 @@ function AllPlans({ plans, projects, v, now, chosen }: ReturnType<typeof useUsag
   return <div className="shell-scroll shell-usage">
     <header className="shell-usage__head"><h2 className="shell-main__title">{t('shell-usage-all')}</h2><span className="shell-meta">{t('shell-usage-reported')}</span></header>
     {plans.length === 0 ? <EmptyState icon="gauge" title={t('shell-usage-no-plans')} line={t('usage-limits-empty')} /> : (
-      <div className="shell-usage__card">
+      <div className="shell-usage__card shell-usage__table-card">
         <table className="shell-usage__table">
           <thead><tr><th>{t('shell-usage-plan')}</th>{windows.map((w) => <th key={w}>{windowLabel(w)}</th>)}<th>{t('shell-usage-agents-on')}</th><th>{t('shell-usage-signed-in-on')}</th></tr></thead>
           <tbody>{plans.map((p) => <tr key={p.key} aria-current={chosen === planItem(p) ? 'true' : undefined}>
