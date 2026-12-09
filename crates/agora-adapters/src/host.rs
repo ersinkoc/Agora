@@ -1545,6 +1545,7 @@ impl Adapter {
             env,
             cwd: cfg.cwd.clone(),
             sandbox: cfg.sandbox.clone(),
+            pass: None,
         })?;
         Self::attach_child(child, |stdout, pending, ignored, read, tx| {
             std::thread::Builder::new()

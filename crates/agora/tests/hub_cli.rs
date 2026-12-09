@@ -1979,6 +1979,7 @@ fn the_screen_password_is_typed_twice_unseen_and_ctrl_c_stops_it() {
         sandbox: None,
         identity: None,
         env_remove: Vec::new(),
+        pass: None,
     })
     .unwrap();
     let mut seen = String::new();
@@ -2014,6 +2015,7 @@ fn the_screen_password_is_typed_twice_unseen_and_ctrl_c_stops_it() {
         sandbox: None,
         identity: None,
         env_remove: Vec::new(),
+        pass: None,
     })
     .unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);

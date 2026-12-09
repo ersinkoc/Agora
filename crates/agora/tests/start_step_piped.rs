@@ -60,6 +60,7 @@ fn start(dir: &Path, confined: bool) -> PipedStart {
             write: vec![allowed, "/dev".into()],
             ..Default::default()
         }),
+        pass: None,
     }
 }
 

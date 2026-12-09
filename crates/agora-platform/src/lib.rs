@@ -2292,6 +2292,130 @@ pub struct PtyConfig {
     /// Inherited environment variables the process must not get: exact names, or a prefix ending in `*` (`CLAUDE_CODE_*`). Variables
     /// in `env` are set whatever this says.
     pub env_remove: Vec<String>,
+    /// ADR-0162 (b): bytes the process reads from one inherited descriptor, whose number its variable names ([`pass_bytes`]).
+    pub pass: Option<PassedFd>,
+}
+
+/// ADR-0162 (b): the most bytes [`pass_bytes`] takes, a login's size (ADR-0084's `MAX_VALUE`), well below every system's pipe buffer, so
+/// writing them never waits on the reader.
+pub const MAX_PASSED: usize = 8192;
+
+/// ADR-0162 (b): bytes a started process reads from one descriptor it inherits, instead of from its environment, where on macOS any
+/// process of the same user can read them (`KERN_PROCARGS2`, F1802). Made by [`pass_bytes`]: the read end of a pipe that already holds
+/// the bytes and whose write end is closed, so the process reads exactly them, then the end of the file. The start sets the variable
+/// to the descriptor's number in the started process; the number is no secret.
+///
+/// One start only: the start that gets it takes the descriptor out ([`PassedFd::take`]), whether it starts or fails, so this process's
+/// copy is closed when the start returns however long its caller keeps the config; a second start with the same value is refused
+/// ([`PassRefused::Spent`]). Clones share that one descriptor.
+#[derive(Clone)]
+pub struct PassedFd {
+    env: String,
+    #[cfg(unix)]
+    fd: std::sync::Arc<std::sync::Mutex<Option<std::os::fd::OwnedFd>>>,
+}
+
+impl std::fmt::Debug for PassedFd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PassedFd")
+            .field("env", &self.env)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PassedFd {
+    /// The variable that names the descriptor in the started process.
+    pub fn env(&self) -> &str {
+        &self.env
+    }
+
+    /// The descriptor, taken out for the start that uses it (see the type). `Spent` when a start already took it.
+    #[cfg(unix)]
+    pub(crate) fn take(&self) -> io::Result<std::os::fd::OwnedFd> {
+        self.fd
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .ok_or_else(|| PassRefused::Spent.into())
+    }
+}
+
+/// Why bytes were not passed, the error inside an [`io::Error`] from [`pass_bytes`] or a start given [`PassedFd`]. A start refused
+/// for one of these started nothing; it never falls back to the environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PassRefused {
+    /// Over [`MAX_PASSED`], or empty.
+    Size,
+    /// The pipe took fewer bytes than were given without waiting: a pipe buffer smaller than [`MAX_PASSED`], which macOS can hand
+    /// out under kernel memory pressure. Refused, never cut short.
+    Full,
+    /// The variable's name is empty or holds `=` or NUL.
+    Name,
+    /// A start already took this descriptor.
+    Spent,
+    /// This kind of start cannot pass a descriptor: a start through the holder (ADR-0079), until it carries one.
+    Held,
+    /// This system passes none: Windows, where a confined agent is refused `OpenProcess` on the others and so cannot read their
+    /// environment (t-4728); a login stays in the environment there.
+    Unsupported,
+}
+
+impl std::fmt::Display for PassRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Size => "pass_size",
+            Self::Full => "pass_full",
+            Self::Name => "pass_name",
+            Self::Spent => "pass_spent",
+            Self::Held => "pass_held",
+            Self::Unsupported => "pass_unsupported",
+        })
+    }
+}
+
+impl std::error::Error for PassRefused {}
+
+impl From<PassRefused> for io::Error {
+    fn from(r: PassRefused) -> Self {
+        let kind = match r {
+            PassRefused::Unsupported => io::ErrorKind::Unsupported,
+            _ => io::ErrorKind::InvalidInput,
+        };
+        io::Error::new(kind, r)
+    }
+}
+
+/// ADR-0162 (b): `bytes` in a pipe for one start to pass as an inherited descriptor named by the variable `env` ([`PassedFd`]). The
+/// pipe is close-on-exec here, so no other start of this process inherits it; the bytes are written whole and the write end closed
+/// before this returns. `bytes` is overwritten with zeros once written (best effort: copies the allocator or the caller made before
+/// are not reached). Refused, never truncated, over [`MAX_PASSED`].
+pub fn pass_bytes(env: &str, mut bytes: Vec<u8>) -> io::Result<PassedFd> {
+    let made = pass_checked(env, &bytes);
+    // SAFETY: each pointer is to a byte of `bytes`, written in place; volatile so the write is not dropped as dead.
+    for b in bytes.iter_mut() {
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    made
+}
+
+fn pass_checked(env: &str, bytes: &[u8]) -> io::Result<PassedFd> {
+    if env.is_empty() || env.contains('=') || env.contains('\0') {
+        return Err(PassRefused::Name.into());
+    }
+    if bytes.is_empty() || bytes.len() > MAX_PASSED {
+        return Err(PassRefused::Size.into());
+    }
+    #[cfg(unix)]
+    {
+        Ok(PassedFd {
+            env: env.to_string(),
+            fd: std::sync::Arc::new(std::sync::Mutex::new(Some(unix::pipe_holding(bytes)?))),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        Err(PassRefused::Unsupported.into())
+    }
 }
 
 /// Whether an inherited variable `name` is one [`PtyConfig::env_remove`] leaves out (on Windows names compare without case).
@@ -2917,6 +3041,7 @@ impl PtyConfig {
             sandbox: None,
             identity: None,
             env_remove: Vec::new(),
+            pass: None,
         }
     }
 }
@@ -4971,6 +5096,8 @@ pub struct PipedStart {
     /// Confined as [`confine_command`] does (and refused as it refuses where this machine cannot confine), plus the Git file the
     /// confinement grants read access to, in the program's environment ([`git_config_env`]).
     pub sandbox: Option<Sandbox>,
+    /// ADR-0162 (b): as [`PtyConfig::pass`].
+    pub pass: Option<PassedFd>,
 }
 
 /// Starts `s` with its standard input and output piped ([`std::process::Child::stdin`] and `stdout` are set), keeping only its
@@ -4984,6 +5111,10 @@ pub fn start_piped(s: &PipedStart) -> io::Result<std::process::Child> {
     }
     #[cfg(not(unix))]
     {
+        // ADR-0162 (b): none passed on Windows (t-4728), as in `check_start`.
+        if s.pass.is_some() {
+            return Err(PassRefused::Unsupported.into());
+        }
         let mut cmd = std::process::Command::new(&s.program);
         cmd.args(&s.args);
         let git_config = s
@@ -5069,6 +5200,11 @@ pub fn spawn_through_step(
 fn check_start(config: &PtyConfig) -> io::Result<()> {
     if config.argv.is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "argv is empty"));
+    }
+    // ADR-0162 (b): no descriptor is passed on Windows (t-4728: a confined agent cannot open the others to read their environment);
+    // `pass_bytes` makes none there, and a start never drops one it was given.
+    if cfg!(not(unix)) && config.pass.is_some() {
+        return Err(PassRefused::Unsupported.into());
     }
     if config.sandbox.as_ref().is_some_and(|sb| !enforceable(sb)) {
         return Err(io::Error::new(

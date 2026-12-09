@@ -2951,6 +2951,7 @@ mod held_output_tests {
             sandbox: None,
             identity: None,
             env_remove: Vec::new(),
+            pass: None,
         })
         .unwrap();
         let end = Instant::now() + Duration::from_secs(10);

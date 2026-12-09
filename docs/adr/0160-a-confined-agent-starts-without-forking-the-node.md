@@ -194,6 +194,11 @@ Built under card t-3343 in steps of an hour or less, each reviewed; for 0.3.58.
   descriptors are held only for the step's `posix_spawn` (0.14 / 0.21 for `/bin/true` in the same run), and the start no longer grows
   with the node's memory. `strace` of a real release node: `clone3(CLONE_VM|CLONE_VFORK)`, `execve("/proc/self/exe", ["start-step"])`
   with no variables, then the agent's `execve` from the same pid.
+- **Plan version 2** (ADR-0162 (b), t-5136, 2026-12-09). A plan that passes one descriptor is version 2: version 1 with one more flag,
+  the descriptor after all the others (five at most), and the name of the variable the step sets to the number it received, at the
+  end; `fixtures/start-step-plan-pass-v2.bin` pins it. A plan that passes none is written as version 1, byte for byte, so both v1
+  fixtures are unchanged. The step refuses a version-2 plan without the flag, a version-1 plan with it, and an empty name or one with
+  `=`. The descriptor stays open across the agent's `exec` as on the fork path.
 - **Step 4a, a program on pipes** (an adapter; nothing starts through it yet). The plan gains a pipes mode, one more flag under
   version 1 (the step and its plan are always one image since step 3, and `fixtures/start-step-plan-pipes-v1.bin` pins it beside the
   terminal fixture, which is unchanged): the program's standard input, output and error travel as the first three descriptors instead

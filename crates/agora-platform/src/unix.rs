@@ -574,13 +574,75 @@ pub(crate) fn cloexec_from(first: libc::c_int) {
     }
 }
 
+/// ADR-0162 (b): the one descriptor a start passes stays open across the `exec` that every other one from 3 is closed at
+/// ([`cloexec_from`] first, then this). The number is the one this process holds: a fork keeps numbers, and nothing is moved, so std's
+/// own pipe that reports a failed `exec` is never touched (it was made while this descriptor was already open, so it has another
+/// number).
+///
+/// # Safety
+/// Only in a process about to `exec`: one `fcntl`, async-signal-safe.
+pub(crate) unsafe fn keep_passed(fd: libc::c_int) -> io::Result<()> {
+    if fd < 3 {
+        return Err(io::Error::from_raw_os_error(libc::EBADF));
+    }
+    // SAFETY: plain fcntl on a descriptor number; a closed one is `EBADF`, which fails the start.
+    cvt(unsafe { libc::fcntl(fd, libc::F_SETFD, 0) }).map(drop)
+}
+
+/// ADR-0162 (b): the read end of a pipe that holds `bytes`, whose write end is already closed, so no other start of ours inherits
+/// either end. `std::io::pipe` (stable since Rust 1.87; the toolchain pin is 1.99.1) makes both ends close-on-exec. On Linux that is
+/// atomic (`pipe2(O_CLOEXEC)`); on macOS it is `pipe()` and then `FD_CLOEXEC` on each end (std 1.99.1, `library/std/src/sys/pipe/
+/// unix.rs`, the `_ =>` arm). Here that runs under [`SPAWN_LOCK`], which keeps our own terminal starts out of the gap. A program the
+/// node starts with std's `Command` (git and the like, never an agent) does not take that lock: one started in those microseconds
+/// inherits both ends, so it could read the bytes, and the agent's read reaches the end only once that program exits (T29 names it).
+/// The write end does not block: bytes the pipe cannot take at once are refused (`Full`), never waited on.
+pub(crate) fn pipe_holding(bytes: &[u8]) -> io::Result<OwnedFd> {
+    let (read, write) = {
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let _guard = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (read, write) = std::io::pipe()?;
+        (OwnedFd::from(read), OwnedFd::from(write))
+    };
+    for fd in [&read, &write] {
+        // SAFETY: plain fcntl on a descriptor we own (std made both close-on-exec already; this states it here).
+        cvt(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) })?;
+    }
+    // SAFETY: plain fcntl calls on the write end we own.
+    let flags = cvt(unsafe { libc::fcntl(write.as_raw_fd(), libc::F_GETFL) })?;
+    cvt(unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) })?;
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        // SAFETY: write from a live slice of the length given.
+        let n = unsafe { libc::write(write.as_raw_fd(), rest.as_ptr().cast(), rest.len()) };
+        if n < 0 {
+            let e = io::Error::last_os_error();
+            match e.kind() {
+                io::ErrorKind::Interrupted => continue,
+                io::ErrorKind::WouldBlock => return Err(crate::PassRefused::Full.into()),
+                _ => return Err(e),
+            }
+        }
+        rest = &rest[n as usize..];
+    }
+    drop(write);
+    Ok(read)
+}
+
 /// See [`crate::keep_only_standard_streams`].
 pub(crate) fn keep_only_standard_streams(cmd: &mut Command) {
+    keep_standard_streams_and(cmd, None);
+}
+
+/// Every descriptor from 3 close-on-exec, but `pass` (ADR-0162 (b), [`keep_passed`]).
+pub(crate) fn keep_standard_streams_and(cmd: &mut Command, pass: Option<libc::c_int>) {
     // SAFETY: runs between fork and exec and only makes system calls (getrlimit, fcntl, close_range; on macOS proc_info), which are
     // async-signal-safe.
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             cloexec_from(3);
+            if let Some(fd) = pass {
+                keep_passed(fd)?;
+            }
             Ok(())
         })
     };
@@ -712,18 +774,24 @@ static THROUGH_STEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 const OWN_IMAGE: &str = "/proc/self/exe";
 
 /// What a program on pipes (an adapter) has applied before its program runs, on the fork path and in the start step alike (ADR-0160
-/// step 4): Landlock, then every descriptor from 3 close-on-exec (`confine_command`, then `keep_only_standard_streams`).
+/// step 4): Landlock, then every descriptor from 3 close-on-exec (`confine_command`, then `keep_only_standard_streams`), but the one
+/// a start passes (ADR-0162 (b)).
 ///
 /// # Safety
 /// Only in a process about to `exec`: async-signal-safe calls only (the Landlock calls, fcntl, close_range, getrlimit).
 #[cfg(target_os = "linux")]
 pub(crate) unsafe fn apply_command_steps(
     ruleset: Option<&crate::linux::Ruleset>,
+    pass: Option<libc::c_int>,
 ) -> io::Result<()> {
     if let Some(r) = ruleset {
         r.enforce()?;
     }
     cloexec_from(3);
+    if let Some(fd) = pass {
+        // SAFETY: the caller's contract: a process about to `exec`.
+        unsafe { keep_passed(fd)? };
+    }
     Ok(())
 }
 
@@ -732,12 +800,15 @@ pub(crate) fn start_piped(
     s: &crate::PipedStart,
     step: Option<&std::path::Path>,
 ) -> io::Result<Child> {
+    // ADR-0162 (b): taken first, so this process's copy closes when this returns, on every path.
+    let passed = s.pass.as_ref().map(|p| p.take()).transpose()?;
     #[cfg(target_os = "linux")]
     if let Some(step) = step {
-        return start_piped_through(s, step);
+        return start_piped_through(s, step, passed);
     }
     #[cfg(not(target_os = "linux"))]
     let _ = step;
+    let pass_fd = passed.as_ref().map(AsRawFd::as_raw_fd);
     let mut cmd = Command::new(&s.program);
     cmd.args(&s.args);
     // Linux: the steps as one function, the same the start step applies. macOS: confined first, as it rewrites the command, which
@@ -747,7 +818,7 @@ pub(crate) fn start_piped(
         let mut ruleset = s.sandbox.as_ref().map(confined_ruleset).transpose()?;
         let git_config = ruleset.as_mut().and_then(|r| r.git_config.take());
         // SAFETY: runs between fork and exec; the ruleset was made before the fork.
-        unsafe { cmd.pre_exec(move || apply_command_steps(ruleset.as_ref())) };
+        unsafe { cmd.pre_exec(move || apply_command_steps(ruleset.as_ref(), pass_fd)) };
         git_config
     };
     #[cfg(not(target_os = "linux"))]
@@ -758,7 +829,7 @@ pub(crate) fn start_piped(
             .map(|sb| crate::confine_command(&mut cmd, sb))
             .transpose()?
             .flatten();
-        keep_only_standard_streams(&mut cmd);
+        keep_standard_streams_and(&mut cmd, pass_fd);
         git_config
     };
     cmd.stdin(Stdio::piped())
@@ -769,10 +840,15 @@ pub(crate) fn start_piped(
     if let Some(file) = git_config {
         cmd.envs(crate::git_config_env(&file));
     }
+    if let (Some(p), Some(fd)) = (&s.pass, pass_fd) {
+        cmd.env(p.env(), fd.to_string());
+    }
     if let Some(dir) = &s.cwd {
         cmd.current_dir(dir);
     }
-    cmd.spawn()
+    let child = cmd.spawn();
+    drop(passed);
+    child
 }
 
 /// A program's Landlock ruleset for `sb`, or `Unsupported` where this machine cannot enforce it (never an unconfined start by
@@ -791,7 +867,11 @@ fn confined_ruleset(sb: &crate::Sandbox) -> io::Result<crate::linux::Ruleset> {
 /// [`start_piped`] through the start step: the node makes the two pipes and hands the step their far ends with its own standard
 /// error; the returned child (the step, become the program) carries the near ends as its `stdin` and `stdout`.
 #[cfg(target_os = "linux")]
-fn start_piped_through(s: &crate::PipedStart, step: &std::path::Path) -> io::Result<Child> {
+fn start_piped_through(
+    s: &crate::PipedStart,
+    step: &std::path::Path,
+    passed: Option<OwnedFd>,
+) -> io::Result<Child> {
     let mut ruleset = s.sandbox.as_ref().map(confined_ruleset).transpose()?;
     let git_config = ruleset.as_mut().and_then(|r| r.git_config.take());
     let mut env: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> =
@@ -812,6 +892,7 @@ fn start_piped_through(s: &crate::PipedStart, step: &std::path::Path) -> io::Res
         namespaces: None,
         ruleset_handled: ruleset.as_ref().map(|r| r.parts().1),
         pipes: true,
+        pass: s.pass.as_ref().map(|p| p.env().into()),
     };
     let (input, to_input) = std::io::pipe()?;
     let (from_output, output) = std::io::pipe()?;
@@ -822,7 +903,9 @@ fn start_piped_through(s: &crate::PipedStart, step: &std::path::Path) -> io::Res
         crate::linuxstep::Streams::Pipes([input.into(), output.into(), error]),
         None,
         ruleset.as_ref(),
+        passed.as_ref().map(AsRawFd::as_raw_fd),
     )?;
+    drop(passed);
     child.stdin = Some(std::process::ChildStdin::from(std::os::fd::OwnedFd::from(
         to_input,
     )));
@@ -911,6 +994,8 @@ pub(crate) struct TerminalSteps {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) die_with_parent: bool,
     pub(crate) limits: crate::ProcessLimits,
+    /// ADR-0162 (b): the one descriptor from 3 that stays open across the `exec` ([`keep_passed`]).
+    pub(crate) pass: Option<libc::c_int>,
     /// ADR-0047: the Landlock rules, made with the grants opened and checked (#1150, #1146).
     #[cfg(target_os = "linux")]
     pub(crate) ruleset: Option<crate::linux::Ruleset>,
@@ -937,6 +1022,10 @@ impl TerminalSteps {
             // life, and whoever waited for that pipe's end waited as long (#1011). Marked here, not closed, so std's own pipe that
             // reports a failed `exec` to the parent still works; it all closes at `exec`.
             cloexec_from(3);
+            // ADR-0162 (b): but the descriptor the start passes.
+            if let Some(fd) = self.pass {
+                keep_passed(fd)?;
+            }
             // ADR-0151: before the parent-death signal (set after any change of credentials) and long before Landlock, which then
             // refuses the agent every mount. A refused `unshare` changed nothing, so the agent starts as before; a step after it
             // failing ends the start (the process would be half in a namespace).
@@ -1001,6 +1090,8 @@ pub(crate) fn start_child(
     clear_env: bool,
     step: Option<&std::path::Path>,
 ) -> io::Result<(Child, File)> {
+    // ADR-0162 (b): taken first, so this process's copy closes when this returns, on every path.
+    let passed = config.pass.as_ref().map(|p| p.take()).transpose()?;
     let mut ws = winsize(config.cols, config.rows);
     let (master, slave, _guard) = new_pty(&mut ws)?;
 
@@ -1104,6 +1195,7 @@ pub(crate) fn start_child(
             namespaces: namespaces.as_ref().map(|n| n.parts()),
             ruleset_handled: ruleset.as_ref().map(|r| r.parts().1),
             pipes: false,
+            pass: config.pass.as_ref().map(|p| p.env().into()),
         };
         let (child, own) = crate::linuxstep::start(
             step,
@@ -1111,12 +1203,17 @@ pub(crate) fn start_child(
             crate::linuxstep::Streams::Terminal(slave),
             held,
             ruleset.as_ref(),
+            passed.as_ref().map(AsRawFd::as_raw_fd),
         )?;
         // t-4050: the master of the agent's own terminal, when the step made one in its terminal space.
         return Ok((child, File::from(own.unwrap_or(master))));
     }
     #[cfg(not(target_os = "linux"))]
     let _ = step;
+    let pass_fd = passed.as_ref().map(AsRawFd::as_raw_fd);
+    if let (Some(p), Some(fd)) = (&config.pass, pass_fd) {
+        cmd.env(p.env(), fd.to_string());
+    }
     cmd.stdin(Stdio::from(slave.try_clone()?));
     cmd.stdout(Stdio::from(slave.try_clone()?));
     cmd.stderr(Stdio::from(slave));
@@ -1134,6 +1231,7 @@ pub(crate) fn start_child(
         namespaces,
         die_with_parent,
         limits,
+        pass: pass_fd,
         #[cfg(target_os = "linux")]
         ruleset,
     };
@@ -1149,7 +1247,9 @@ pub(crate) fn start_child(
             crate::FolderMoved,
         ));
     }
-    let child = cmd.spawn()?;
+    let child = cmd.spawn();
+    drop(passed);
+    let child = child?;
     drop(cmd); // closes the parent's copies of the slave side, so EOF/EIO reaches the reader on exit
                // The `exec` succeeded, so what the child said about its terminal is already there: the master of its own (the node's pair is
                // then closed here), or that it stays on the node's pair (a refused `unshare`). Anything else is a failed start.
@@ -2918,6 +3018,7 @@ mod writer_slot_tests {
             sandbox: None,
             identity: None,
             env_remove: Vec::new(),
+            pass: None,
         }
     }
 

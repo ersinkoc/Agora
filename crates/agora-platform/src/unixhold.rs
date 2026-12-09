@@ -118,6 +118,10 @@ impl HeldTerminal {
     /// with no node attached): call this from a thread that lives as long as the holder, for the kernel ties the signal to the
     /// thread that forked.
     pub fn start(config: &PtyConfig) -> io::Result<Self> {
+        // ADR-0162 (b): the holder link carries no descriptor yet; a start that passes one is refused, never started without it.
+        if config.pass.is_some() {
+            return Err(crate::PassRefused::Held.into());
+        }
         let (child, master) = crate::unix::start_child(config, None, true, true, None)?;
         Ok(Self {
             master,
@@ -1352,6 +1356,7 @@ mod tests {
             sandbox: None,
             identity: None,
             env_remove: Vec::new(),
+            pass: None,
         };
         let t = HeldTerminal::start(&cfg).unwrap();
         let r = t.start_reader().unwrap();
@@ -1377,6 +1382,7 @@ mod tests {
             sandbox: None,
             identity: None,
             env_remove: Vec::new(),
+            pass: None,
         };
         let t = HeldTerminal::start(&cfg).unwrap();
         let r = t.start_reader().unwrap();
@@ -1413,6 +1419,7 @@ mod tests {
             sandbox: None,
             identity: None,
             env_remove: Vec::new(),
+            pass: None,
         }
     }
 

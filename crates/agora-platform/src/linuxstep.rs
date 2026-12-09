@@ -10,7 +10,9 @@
 //!
 //! The encoding is private to one agora binary and the step it starts (the same file on disk), never a published message: a plan of
 //! another version is refused, never guessed at. Its bytes are pinned by `fixtures/start-step-plan-v1.bin`; a change of them is a new
-//! version.
+//! version. Version 2 (ADR-0162 (b)) is version 1 with one more descriptor, a login the agent reads instead of its environment, and the
+//! name of the variable the step sets to its number: a plan that passes none is still written, byte for byte, as version 1
+//! (`fixtures/start-step-plan-pass-v2.bin` pins the other).
 use std::ffi::OsString;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -18,13 +20,15 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
 const MAGIC: &[u8; 4] = b"AGSP";
-/// The plan's version: the step refuses any other.
+/// The plan's version when it passes no descriptor: the step refuses any version but this and [`VERSION_PASS`].
 pub(crate) const VERSION: u8 = 1;
+/// ADR-0162 (b): the version of a plan that passes one descriptor ([`PASS`]), and only of one that does.
+pub(crate) const VERSION_PASS: u8 = 2;
 /// A plan longer than this is refused unread (the kernel's own limit on a program's arguments and environment is far below it).
 pub(crate) const MAX_PLAN: usize = 16 << 20;
 /// The descriptors a plan may carry: the slave, the held folder and the ruleset; or a program's three standard streams and the
-/// ruleset.
-pub(crate) const MAX_FDS: usize = 4;
+/// ruleset; then the passed one (ADR-0162 (b)).
+pub(crate) const MAX_FDS: usize = 5;
 
 const HELD: u32 = 1 << 0;
 const DIE_WITH_PARENT: u32 = 1 << 1;
@@ -36,8 +40,18 @@ const MEMORY: u32 = 1 << 6;
 const CWD: u32 = 1 << 7;
 /// A program on three standard streams of its own (an adapter's pipes), not a terminal: none of a terminal agent's steps.
 const PIPES: u32 = 1 << 8;
-const KNOWN: u32 =
-    HELD | DIE_WITH_PARENT | NAMESPACES | NS_TERMINALS | RULESET | CPU | MEMORY | CWD | PIPES;
+/// ADR-0162 (b): one more descriptor travels last, and the plan ends with the variable that names it.
+const PASS: u32 = 1 << 9;
+const KNOWN: u32 = HELD
+    | DIE_WITH_PARENT
+    | NAMESPACES
+    | NS_TERMINALS
+    | RULESET
+    | CPU
+    | MEMORY
+    | CWD
+    | PIPES
+    | PASS;
 /// What a program on pipes never has: its steps are the ruleset and close-on-exec from 3 only.
 const TERMINAL_ONLY: u32 = HELD | DIE_WITH_PARENT | NAMESPACES | NS_TERMINALS | CPU | MEMORY;
 
@@ -71,6 +85,8 @@ pub(crate) struct Plan {
     /// (ADR-0160 step 4, an adapter): no held folder, namespaces, parent-death signal, limits or session; only the ruleset and
     /// every descriptor from 3 close-on-exec, as `confine_command` and `keep_only_standard_streams` do on the fork path.
     pub(crate) pipes: bool,
+    /// ADR-0162 (b): the variable the step sets to the number of the descriptor that travels last, which stays open in the agent.
+    pub(crate) pass: Option<OsString>,
 }
 
 /// Why a plan was refused. Each has an exit code of its own, so a refusal is told apart from the agent's own exit.
@@ -106,7 +122,10 @@ impl Plan {
     /// when present.
     pub(crate) fn descriptors(&self) -> usize {
         let streams = if self.pipes { 3 } else { 1 };
-        streams + usize::from(self.held) + usize::from(self.ruleset_handled.is_some())
+        streams
+            + usize::from(self.held)
+            + usize::from(self.ruleset_handled.is_some())
+            + usize::from(self.pass.is_some())
     }
 
     pub(crate) fn encode(&self) -> Vec<u8> {
@@ -128,9 +147,14 @@ impl Plan {
         set(self.limits.memory_bytes.is_some(), MEMORY);
         set(self.cwd.is_some(), CWD);
         set(self.pipes, PIPES);
+        set(self.pass.is_some(), PASS);
         let mut out = Vec::with_capacity(256);
         out.extend_from_slice(MAGIC);
-        out.push(VERSION);
+        out.push(if self.pass.is_some() {
+            VERSION_PASS
+        } else {
+            VERSION
+        });
         out.extend_from_slice(&flags.to_le_bytes());
         for value in [
             self.limits.cpu_seconds,
@@ -160,6 +184,9 @@ impl Plan {
             bytes(&mut out, k.as_bytes());
             bytes(&mut out, v.as_bytes());
         }
+        if let Some(name) = &self.pass {
+            bytes(&mut out, name.as_bytes());
+        }
         out
     }
 
@@ -169,10 +196,18 @@ impl Plan {
             return Err(Refused::Length);
         }
         let mut r = Reader(input);
-        if r.take(4)? != MAGIC || r.take(1)? != [VERSION] {
+        if r.take(4)? != MAGIC {
+            return Err(Refused::Version);
+        }
+        let version = r.take(1)?[0];
+        if version != VERSION && version != VERSION_PASS {
             return Err(Refused::Version);
         }
         let flags = u32::from_le_bytes(r.array()?);
+        // A descriptor is passed in version 2 and only there: each version reads exactly as it is written.
+        if (flags & PASS != 0) != (version == VERSION_PASS) {
+            return Err(Refused::Malformed);
+        }
         // A folder travels either held or by its path, never both: the step does not choose.
         if flags & !KNOWN != 0
             || (flags & NS_TERMINALS != 0 && flags & NAMESPACES == 0)
@@ -227,6 +262,15 @@ impl Plan {
             let k = OsString::from_vec(k.to_vec());
             env.push((k, OsString::from_vec(r.string()?.to_vec())));
         }
+        let pass = if on(PASS) {
+            let name = r.string()?;
+            if name.is_empty() || name.contains(&b'=') {
+                return Err(Refused::Malformed);
+            }
+            Some(OsString::from_vec(name.to_vec()))
+        } else {
+            None
+        };
         if !r.0.is_empty() {
             return Err(Refused::Length);
         }
@@ -244,6 +288,7 @@ impl Plan {
             namespaces,
             ruleset_handled,
             pipes: on(PIPES),
+            pass,
         })
     }
 }
@@ -439,6 +484,8 @@ pub(crate) struct Descriptors {
     pub(crate) streams: Streams,
     pub(crate) held: Option<OwnedFd>,
     pub(crate) ruleset: Option<OwnedFd>,
+    /// ADR-0162 (b): the descriptor the agent keeps.
+    pub(crate) pass: Option<OwnedFd>,
 }
 
 /// What the program's standard streams are: a terminal's slave on all three, or three descriptors of their own (input, output,
@@ -495,12 +542,18 @@ pub(crate) fn take(bytes: &[u8], fds: Vec<OwnedFd>) -> Result<(Plan, Descriptors
     } else {
         None
     };
+    let pass = if plan.pass.is_some() {
+        Some(fds.next().ok_or(Refused::Descriptors)?)
+    } else {
+        None
+    };
     Ok((
         plan,
         Descriptors {
             streams,
             held,
             ruleset,
+            pass,
         },
     ))
 }
@@ -593,10 +646,12 @@ pub(crate) fn start(
     streams: Streams,
     held: Option<RawFd>,
     ruleset: Option<&crate::linux::Ruleset>,
+    pass: Option<RawFd>,
 ) -> io::Result<(std::process::Child, Option<OwnedFd>)> {
     let mut fds = streams.raw();
     fds.extend(held);
     fds.extend(ruleset.map(|r| r.parts().0.as_raw_fd()));
+    fds.extend(pass);
     if fds.len() != plan.descriptors() {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
@@ -786,6 +841,7 @@ fn become_agent(socket: &OwnedFd) -> Report {
             streams,
             held,
             ruleset,
+            pass,
         },
     ) = match take(&bytes, fds) {
         Ok(taken) => taken,
@@ -821,6 +877,11 @@ fn become_agent(socket: &OwnedFd) -> Report {
     cmd.args(&plan.args)
         .env_clear()
         .envs(plan.env.iter().map(|(k, v)| (k, v)));
+    // ADR-0162 (b): the variable names the descriptor by its number here, in the step, which the agent keeps.
+    let pass_fd = pass.as_ref().map(AsRawFd::as_raw_fd);
+    if let (Some(name), Some(fd)) = (&plan.pass, pass_fd) {
+        cmd.env(name, fd.to_string());
+    }
     if let Some(cwd) = &plan.cwd {
         cmd.current_dir(cwd);
     }
@@ -837,7 +898,7 @@ fn become_agent(socket: &OwnedFd) -> Report {
     if plan.pipes {
         // SAFETY: this process is about to `exec` and has one thread; `apply_command_steps` makes async-signal-safe calls only.
         unsafe {
-            cmd.pre_exec(move || crate::unix::apply_command_steps(ruleset.as_ref()));
+            cmd.pre_exec(move || crate::unix::apply_command_steps(ruleset.as_ref(), pass_fd));
         }
     } else {
         let steps = crate::unix::TerminalSteps {
@@ -851,6 +912,7 @@ fn become_agent(socket: &OwnedFd) -> Report {
             namespaces,
             die_with_parent: plan.die_with_parent,
             limits: plan.limits,
+            pass: pass_fd,
             ruleset,
         };
         // SAFETY: this process is about to `exec` (std's `exec` runs the step right before `execvp`), it has one thread, and `held`
@@ -861,6 +923,7 @@ fn become_agent(socket: &OwnedFd) -> Report {
     }
     let e = cmd.exec();
     drop(held);
+    drop(pass);
     start(e)
 }
 
@@ -938,6 +1001,7 @@ mod tests {
             }),
             ruleset_handled: Some(0x1fff),
             pipes: false,
+            pass: None,
         }
     }
 
@@ -953,6 +1017,7 @@ mod tests {
             namespaces: None,
             ruleset_handled: None,
             pipes: false,
+            pass: None,
         }
     }
 
@@ -972,6 +1037,7 @@ mod tests {
             namespaces: None,
             ruleset_handled: Some(0x1fff),
             pipes: true,
+            pass: None,
         }
     }
 
@@ -997,7 +1063,7 @@ mod tests {
         let good = full().encode();
         // Another version, or no plan at all.
         let mut other = good.clone();
-        other[4] = VERSION + 1;
+        other[4] = VERSION_PASS + 1;
         assert_eq!(Plan::decode(&other), Err(Refused::Version));
         assert_eq!(Plan::decode(b"#!/bin/sh\n"), Err(Refused::Version));
         // Every cut-off length, and a byte too many.
@@ -1274,6 +1340,73 @@ mod tests {
         let (bytes, fds) = receive(&step).unwrap();
         assert_eq!(bytes, piped().encode());
         assert_eq!(fds.len(), 4);
+    }
+
+    /// ADR-0162 (b): a plan that passes a descriptor is version 2, pinned by its own fixture (version 1 with the flag and the name);
+    /// one that passes none is still version 1, byte for byte.
+    #[test]
+    fn a_passing_plan_is_version_two_and_pinned_by_its_fixture() {
+        let fixture = include_bytes!("../fixtures/start-step-plan-pass-v2.bin");
+        let mut passing = full();
+        passing.pass = Some("AGORA_TEST_LOGIN_FD".into());
+        assert_eq!(passing.encode(), fixture);
+        assert_eq!(passing.encode()[4], VERSION_PASS);
+        assert_eq!(Plan::decode(fixture), Ok(passing.clone()));
+        assert_eq!(passing.descriptors(), full().descriptors() + 1);
+        assert_eq!(
+            full().encode(),
+            include_bytes!("../fixtures/start-step-plan-v1.bin")
+        );
+        let mut piped_passing = piped();
+        piped_passing.pass = Some("X".into());
+        assert_eq!(piped_passing.descriptors(), 5);
+        assert_eq!(Plan::decode(&piped_passing.encode()), Ok(piped_passing));
+    }
+
+    /// The flag and the version say the same thing, and the name is a variable's name: anything else is refused.
+    #[test]
+    fn a_pass_flag_without_its_version_or_a_bad_name_is_refused() {
+        let mut passing = bare();
+        passing.pass = Some("LOGIN_FD".into());
+        let good = passing.encode();
+        let mut as_v1 = good.clone();
+        as_v1[4] = VERSION;
+        assert_eq!(Plan::decode(&as_v1), Err(Refused::Malformed));
+        let mut v2_no_flag = bare().encode();
+        v2_no_flag[4] = VERSION_PASS;
+        assert_eq!(Plan::decode(&v2_no_flag), Err(Refused::Malformed));
+        for name in ["", "A=B", "A\0B"] {
+            let mut bad = bare();
+            bad.pass = Some(name.into());
+            assert!(Plan::decode(&bad.encode()).is_err(), "{name:?} was taken");
+        }
+        for n in 0..good.len() {
+            assert!(Plan::decode(&good[..n]).is_err(), "cut at {n} was taken");
+        }
+    }
+
+    /// The passed descriptor travels last and is taken as such; one short or one too many is refused.
+    #[test]
+    fn the_passed_descriptor_is_taken_last() {
+        let file = || OwnedFd::from(std::fs::File::open("/dev/null").unwrap());
+        let mut plan = piped();
+        plan.pass = Some("LOGIN_FD".into());
+        let bytes = plan.encode();
+        let last = file();
+        let raw = last.as_raw_fd();
+        let taken = take(&bytes, vec![file(), file(), file(), file(), last]).unwrap();
+        assert_eq!(taken.1.pass.as_ref().map(AsRawFd::as_raw_fd), Some(raw));
+        assert!(taken.1.ruleset.is_some());
+        assert_eq!(
+            take(&bytes, vec![file(), file(), file(), file()]).err(),
+            Some(Refused::Descriptors)
+        );
+        let (node, step) = socket_pair().unwrap();
+        let five: Vec<OwnedFd> = (0..5).map(|_| file()).collect();
+        let raw: Vec<RawFd> = five.iter().map(AsRawFd::as_raw_fd).collect();
+        send(&node, &bytes, &raw).unwrap();
+        let (got, fds) = receive(&step).unwrap();
+        assert_eq!((got, fds.len()), (bytes, 5));
     }
 
     #[test]

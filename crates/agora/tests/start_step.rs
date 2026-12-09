@@ -230,6 +230,80 @@ fn a_confined_agent_started_by_the_step_writes_only_where_it_was_allowed() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// ADR-0162 (b): bytes passed on a descriptor reach an agent started by the step as they reach one forked: the variable names a
+/// descriptor from 3 that is open in the agent and holds exactly the bytes, then the end; no other descriptor is added; also confined.
+#[test]
+fn a_passed_descriptor_reaches_the_agent_through_the_step_as_through_the_fork() {
+    if !START_STEP_SUPPORTED {
+        return;
+    }
+    let bytes: Vec<u8> = (0..=255u8).collect();
+    let want: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    // bash, for a redirection from a descriptor named by a variable of any number of digits. The descriptors are listed by one plain
+    // `ls` (t-4747: no pipeline), and the passed one's number, which differs between the paths, is put as N afterwards.
+    let script = r#"echo "fd=$LOGIN_FD"; printf 'fds '; ls -m /proc/$$/fd; printf 'got '; od -An -tx1 -v <&"$LOGIN_FD" | tr -d ' \n'; echo; echo end-of-facts"#;
+    let normal = |out: String| -> String {
+        let n = out
+            .lines()
+            .find_map(|l| l.strip_prefix("fd="))
+            .unwrap_or_else(|| panic!("{out}"))
+            .trim()
+            .to_string();
+        assert!(n.parse::<i32>().unwrap() >= 3, "{out}");
+        out.lines()
+            .map(|l| match l.strip_prefix("fds ") {
+                Some(fds) => {
+                    // `ls` sorts the names as text ("10" before "2"): by number here, so where the passed one stands does not depend
+                    // on the number it got (a binary that runs its tests at once hands out higher ones).
+                    let mut fds: Vec<&str> = fds.split(", ").map(str::trim).collect();
+                    fds.sort_by_key(|f| f.parse::<u32>().unwrap_or(u32::MAX));
+                    let fds: Vec<&str> = fds
+                        .into_iter()
+                        .map(|f| if f == n { "N" } else { f })
+                        .collect();
+                    format!("fds {}", fds.join(", "))
+                }
+                None if l.starts_with("fd=") => "fd=N".to_string(),
+                None => l.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut cases = vec![("unconfined", None)];
+    if sandbox_supported() {
+        cases.push((
+            "confined",
+            Some(Sandbox {
+                read: ["/usr", "/lib", "/lib64", "/bin", "/etc", "/proc"]
+                    .map(PathBuf::from)
+                    .to_vec(),
+                write: vec!["/dev".into()],
+                ..Default::default()
+            }),
+        ));
+    }
+    for (name, sandbox) in cases {
+        let start = |through: bool| {
+            let mut cfg = PtyConfig::new(vec!["/bin/bash".into(), "-c".into(), script.into()]);
+            cfg.sandbox = sandbox.clone();
+            cfg.pass = Some(agora_platform::pass_bytes("LOGIN_FD", bytes.clone()).unwrap());
+            let pty = if through {
+                spawn_through_step(&cfg, None, agora()).unwrap()
+            } else {
+                spawn(&cfg).unwrap()
+            };
+            normal(output(pty))
+        };
+        let (forked, stepped) = (start(false), start(true));
+        assert!(forked.contains("end-of-facts"), "{name}: {forked}");
+        assert!(
+            forked.contains("fds 0, 1, 2, N\n") && forked.contains(&format!("got {want}")),
+            "{name}: {forked}"
+        );
+        assert_eq!(forked, stepped, "{name}");
+    }
+}
+
 /// A start that cannot happen fails as the fork path's does, and runs nothing.
 #[test]
 fn a_program_that_is_not_there_fails_the_start_as_a_fork_would() {
@@ -277,10 +351,14 @@ fn a_plan_the_step_does_not_take_is_refused_with_a_report() {
         return;
     }
     let good = include_bytes!("../../agora-platform/fixtures/start-step-plan-v1.bin").to_vec();
+    // A version the step does not speak (1 and 2 are spoken since ADR-0162 (b)): refused as a version.
     let mut other = good.clone();
-    other[4] = 2;
+    other[4] = 3;
+    // Version 2 is the plan that passes a descriptor: without its PASS flag it is malformed, not another version.
+    let mut v2_no_pass = good.clone();
+    v2_no_pass[4] = 2;
     // The fixture names three descriptors; none is sent.
-    for (plan, code) in [(other, 120u8), (good, 123u8)] {
+    for (plan, code) in [(other, 120u8), (v2_no_pass, 122u8), (good, 123u8)] {
         let (mut node, step) = UnixStream::pair().unwrap();
         let mut child = std::process::Command::new(agora())
             .arg(agora_platform::START_STEP_ARG)

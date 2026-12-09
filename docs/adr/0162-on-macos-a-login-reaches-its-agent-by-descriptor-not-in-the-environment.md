@@ -85,3 +85,19 @@ Windows, so the start change is designed once for every system.
   - a per-kind check;
   - T29's line narrowed to the kinds without a descriptor variant.
 - If (a) is chosen, the line stays as it is, and this ADR records why.
+
+### Implementation
+
+- **Step 1, the start option** (t-5136, 2026-12-09; nothing uses it yet). `agora_platform::pass_bytes(variable, bytes)` makes a pipe that
+  holds the bytes, with its write end closed and both ends close-on-exec (on macOS marked just after `pipe()`, a residual T29 names),
+  and overwrites its own copy of the bytes once written (best effort: copies made before are not reached). More than `MAX_PASSED`
+  (8 KiB, ADR-0084's value limit) or none is refused, and so is a pipe that cannot take them at once; nothing is cut short. `PtyConfig::pass` and `PipedStart::pass` carry it: the start sets the variable to the descriptor's number
+  in the child (3 or more) and keeps that one descriptor open across the `exec` that closes every other from 3 (an `F_SETFD` right
+  after `cloexec_from(3)`, by the fork path and by the Linux start step alike, ADR-0160's plan version 2). The start takes this
+  process's copy before anything else, so it is closed when the start returns, started or failed; a second start with the same value
+  is refused. Every refusal is a typed `PassRefused` inside the `io::Error` (`Size`, `Full`, `Name`, `Spent`, `Held`, `Unsupported`) and starts
+  nothing; no start falls back to the environment. A start through the holder that passes one is refused (`Held`) until the holder
+  link carries a descriptor, and Windows passes none (`Unsupported`, t-4728). `crates/agora-platform/tests/pass_bytes.rs` checks the
+  bytes then the end, that the descriptor is the only one from 3 in the child, that no other start inherits it, that this process's
+  descriptors are as before after started, failed, refused and unused starts, and a Seatbelt- or Landlock-confined child;
+  `crates/agora/tests/start_step.rs` compares the step with the fork.

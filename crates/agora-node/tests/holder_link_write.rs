@@ -48,6 +48,7 @@ fn a_terminal_frame_drained_in_part_at_its_deadline_still_ends_by_it() {
         sandbox: None,
         identity: None,
         env_remove: Vec::new(),
+        pass: None,
     })
     .unwrap();
     let handle = term.handle().unwrap();

@@ -712,6 +712,7 @@ impl Holder {
             sandbox: None,
             identity: None,
             env_remove: s.env_remove.clone(),
+            pass: None,
         };
         let term = match HeldTerminal::start(&config) {
             Ok(t) => t,
@@ -1020,6 +1021,7 @@ mod tests {
             sandbox: None,
             identity: None,
             env_remove: Vec::new(),
+            pass: None,
         };
         let term = HeldTerminal::start(&config).unwrap();
         Agent {
