@@ -420,8 +420,8 @@ the window's, 5.3 MB in all. The run explains itself with those numbers:
 
 So 29 s is the rule working as written, and the gap is what it does not see: a window may be as far behind as the socket buffers hold,
 about 5.3 MB ÷ its read rate, before the hub notices. A window that reads only a little slower than the stream is never dropped for
-minutes, and is up to about 13–20 s stale all that time. Whether to bound that (a smaller send buffer for windows, or a rule on the
-age of what is queued) is a proposal for its own card, with numbers; nothing is changed here.
+minutes, and is up to about 13–20 s stale all that time. Bounding that from the hub was measured in t-5252 and not built
+([below](#a-slow-windows-staleness-from-the-hub-measured-not-built-t-5252-2026-12-09)).
 
 **How to run these rows.** A row's first run after the machine sat idle ran slow twice (above), so run the control after a warm-up
 run, as the second session did.
@@ -443,6 +443,38 @@ board. **Nothing grows without bound**, so rows 3 and 4 were not soaked as well.
 
 The first build of step C was what this timeline caught: its WAL grew about 85 MiB/s and never started over (764 MiB after 9 s,
 against a flat 4 MiB before the change). See [the t-5140 section](#the-hubs-wal-checkpoint-off-its-lock-t-5140-2026-12-09).
+
+### A slow window's staleness from the hub: measured, not built (t-5252, 2026-12-09)
+
+t-5189 left a slow window up to 13–20 s stale before the hub drops it (above). t-5252 measured ways to bound that from the hub's side,
+in an experiment build that is not on main: row 2 of `scripts/perf-hub-fanout.mjs` on blackview (50 modern windows, 60 s at 5,200
+events/s, the CPUs pinned as in t-5189), in one quiet window.
+- **Slow windows:** 2 of the 50 read at 256 KiB/s.
+- **Phones:** 2 of the 50 read through a relay of their own: 100 ms each way, 1 MiB/s, which keeps up with the ~400 KiB/s stream.
+
+The options:
+- **(a) A 256 KiB send buffer** for windows: a slow window dropped at 10–14 s, showing events 5.3 s old. But the buffer caps a
+  window's rate at its size ÷ the round trip: 1.28 MiB/s at 200 ms, 512 KiB/s at 500 ms, close to the stream on a poor mobile link.
+- **(b) A rule on the age of the oldest queued event**, on today's channel: it never fires. Once the hub's write blocks, the
+  1,024-event channel (0.2 s) fills first.
+- **(c) `TCP_NOTSENT_LOWAT` alone** (128 or 32 KiB): it drops full-speed windows (9–14 per run, their p95 up to 1.7 s). The kernel's
+  buffer was their cushion for ordinary jitter.
+- **(d) `TCP_NOTSENT_LOWAT` 128 KiB, a longer channel and a 5 s age rule:** measured below.
+
+| Row 2, 60 s | Slow windows dropped at | Oldest event a slow window showed | Full-speed p95 / max | Phones dropped | Hub RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Today (1,024 events) | 32.4 s | 20.2 s | 62 / 335 ms | 0 of 2 (p50/p95 143/218 ms) | 59 MiB |
+| (d), 8,192 events (1.6 s) | 7.5 s | 8.3 s | 67 / 520 ms | 2 of 2 (at 4.1 and 58.6 s) | 74 MiB |
+| (d), 32,768 events (6.3 s) | 19.0 s | 10.5 s | 89 / 614 ms | 1 of 2 (at 35.4 s) | 124 MiB |
+
+(d) roughly halves a slow window's staleness. It costs 0.3–1.3 MiB per window, some of the full-speed tail, and the phones, which
+keep up today. They were dropped by the channel overflowing while the low-water mark held the socket back; the age rule fired only
+twice in all the runs.
+
+Most of what a slow window shows late sits in its own receive buffer: 1.3 MiB, about 5 s at 256 KiB/s. The hub cannot reach that.
+So nothing was changed in the hub. Today's rule (drop on a full channel, about 30 s for a window 185 KiB/s behind) stays the hard
+bound. Instead, the window marks itself as behind when the newest event it shows is a few seconds older than the hub's clock (t-5406).
+It needs no protocol change, and it covers every cause: the hub's buffer, the window's own, and the network.
 
 ### The hub's WAL checkpoint off its lock (t-5140, 2026-12-09)
 
