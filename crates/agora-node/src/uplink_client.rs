@@ -1096,28 +1096,69 @@ async fn run_once_noting(
     // ADR-0086 step 2: the link's own address first, then the addresses of the hub record this node keeps; the first that answers
     // with the pinned CA's certificate for its name is used. A node without a record dials as before.
     let urls = crate::hub_record::dial_urls(&link.url, link.state_dir.as_deref());
+    // t-4638: when every address is on this machine (a node beside its hub: the link's `localhost` and the record's host name), they
+    // are dialled together and the first to answer is used. One after the other, each refused address cost a `LOOPBACK_ATTEMPT` of
+    // every redial on Windows. Another machine's addresses keep the order, one at a time.
+    let together = urls.len() > 1 && all_on_this_machine(&urls).await;
+    dial_round(
+        &urls,
+        together,
+        accepted,
+        async |urls: &[String]| dial_first(link, urls).await,
+        async |url: &str| dial_hub(link, url).await,
+        async |url: &str, stream: Dialled| talk_at(link, sink, stop, accepted, url, stream).await,
+    )
+    .await
+}
+
+/// One round of dials over `urls`, in their order. With `together`, they are first dialled at once (`race`) and the first that
+/// answers is talked to; if that ends before the hub accepted this node, the round goes on one address after the other, in order,
+/// without the one already tried (t-4638, agent-204's review: a standby on this machine that answers first and refuses must not keep
+/// the round from the hub that follows). Only the link's own address, refused as it would have been when dialled first, ends the round.
+async fn dial_round<D>(
+    urls: &[String],
+    together: bool,
+    accepted: &AtomicBool,
+    race: impl AsyncFnOnce(&[String]) -> Result<(usize, D), LinkError>,
+    dial: impl AsyncFn(&str) -> Result<D, LinkError>,
+    talk: impl AsyncFn(&str, D) -> Result<(), LinkError>,
+) -> Result<(), LinkError> {
     let mut last = None;
-    for url in &urls {
-        let stream = match dial_hub(link, url).await {
+    let mut tried = None;
+    if together {
+        let (at, stream) = race(urls).await?;
+        match talk(&urls[at], stream).await {
+            Err(e) if !accepted.load(Ordering::Acquire) && (at != 0 || goes_on(&e)) => {
+                last = Some(e);
+                tried = Some(at);
+            }
+            other => return other,
+        }
+    }
+    for (at, url) in urls.iter().enumerate() {
+        if tried == Some(at) {
+            continue;
+        }
+        let stream = match dial(url).await {
             Ok(stream) => stream,
             Err(e) => {
                 last = Some(e);
                 continue;
             }
         };
-        let r = talk_at(link, sink, stop, accepted, url, stream).await;
         // ADR-0086 step 3: a hub behind the epoch this node follows (refused at its Welcome, before anything was resumed) is not the
         // end of this round: the next address may be the hub it follows.
-        match r {
-            Err(LinkError::Refused(c))
-                if c == ErrorCode::HubSuperseded.as_str() && !accepted.load(Ordering::Acquire) =>
-            {
-                last = Some(LinkError::Refused(c));
-            }
+        match talk(url, stream).await {
+            Err(e) if !accepted.load(Ordering::Acquire) && goes_on(&e) => last = Some(e),
             other => return other,
         }
     }
     Err(last.unwrap_or(LinkError::Closed))
+}
+
+/// Whether a round goes on to the next address after `e`, met before the hub accepted this node: a hub behind the epoch it follows.
+fn goes_on(e: &LinkError) -> bool {
+    matches!(e, LinkError::Refused(c) if c == ErrorCode::HubSuperseded.as_str())
 }
 
 /// The conversation on one dialled stream to `url`.
@@ -1170,10 +1211,54 @@ async fn talk_at(
 /// loopback only refuses each, and on Windows each refusal took about 2 s, so a node on the hub's machine spent about 22 s per
 /// walk of them after a hub restart. When the system will not list its interfaces, only loopback names are bounded, as before.
 pub(crate) async fn connect_hub_tcp(addr: &str) -> std::io::Result<TcpStream> {
-    let own: Vec<std::net::IpAddr> = agora_platform::interface_addresses()
+    agora_protocol::dial::connect_bounded_own(addr, &own_addresses()).await
+}
+
+/// This machine's own interface addresses (none when the system will not list them).
+fn own_addresses() -> Vec<std::net::IpAddr> {
+    agora_platform::interface_addresses()
         .map(|v| v.into_iter().map(|a| a.ip).collect())
-        .unwrap_or_default();
-    agora_protocol::dial::connect_bounded_own(addr, &own).await
+        .unwrap_or_default()
+}
+
+/// t-4638: whether every address of every URL resolves to this machine (loopback, or one of its own interface addresses), the same
+/// rule as the short attempt limit (`dial::attempt_limit_own`). A URL that does not parse or resolve is not this machine's.
+async fn all_on_this_machine(urls: &[String]) -> bool {
+    let own = own_addresses();
+    for url in urls {
+        let Ok((_, _, addr)) = split_url(url) else {
+            return false;
+        };
+        let Ok(addrs) = tokio::net::lookup_host(&addr).await else {
+            return false;
+        };
+        let addrs: Vec<_> = addrs.collect();
+        if agora_protocol::dial::attempt_limit_own(&addrs, &own).is_none() {
+            return false;
+        }
+    }
+    true
+}
+
+/// t-4638: every URL dialled at once ([`dial_hub`] each: TCP, then TLS against the pinned CA and the URL's name); the first to answer
+/// is kept with its index in `urls`, and the others are cancelled (a connection one of them already made is dropped). The error is
+/// the last dial's to fail.
+async fn dial_first(link: &HubLink, urls: &[String]) -> Result<(usize, Dialled), LinkError> {
+    let mut dials = tokio::task::JoinSet::new();
+    for (at, url) in urls.iter().enumerate() {
+        let (link, url) = (link.clone(), url.clone());
+        dials.spawn(async move { (at, dial_hub(&link, &url).await) });
+    }
+    let mut last = LinkError::Closed;
+    while let Some(done) = dials.join_next().await {
+        match done {
+            // Returning drops `dials`: the other dials are cancelled.
+            Ok((at, Ok(stream))) => return Ok((at, stream)),
+            Ok((_, Err(e))) => last = e,
+            Err(e) => last = LinkError::Transport(e.to_string()),
+        }
+    }
+    Err(last)
 }
 
 /// One dial of the hub at `url`: TCP, then TLS against the pinned CA and the name in `url`.
@@ -3861,6 +3946,121 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    /// t-4638: a node's URLs that are all on this machine are dialled together, and the one that answers is used at once: a refused
+    /// URL before it in the list no longer costs a `LOOPBACK_ATTEMPT` first (on Windows a refused loopback connection takes that long).
+    /// Another machine's URL is never counted as this machine's.
+    #[tokio::test]
+    async fn this_machines_urls_are_dialled_together() {
+        let refused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed = refused.local_addr().unwrap().port();
+        drop(refused);
+        let hub = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let open = hub.local_addr().unwrap().port();
+        let urls = vec![
+            format!("ws://localhost:{closed}"),
+            format!("ws://127.0.0.1:{open}"),
+        ];
+        assert!(all_on_this_machine(&urls).await);
+        assert!(
+            !all_on_this_machine(&[urls[1].clone(), "ws://192.0.2.1:7443".into()]).await,
+            "an address of another machine (TEST-NET-1) is not this machine's"
+        );
+        assert!(!all_on_this_machine(&["not a url".into()]).await);
+        let link = HubLink {
+            shared: None,
+            mesh_out: None,
+            url: urls[0].clone(),
+            ca_pem: String::new(),
+            cert_pem: String::new(),
+            key_pem: String::new(),
+            commands: None,
+            grants: None,
+            mesh: None,
+            devices: None,
+            state_dir: None,
+            certs: None,
+            spawner: None,
+        };
+        let started = std::time::Instant::now();
+        let (at, _) = dial_first(&link, &urls).await.unwrap();
+        assert_eq!(at, 1, "the URL that answers");
+        assert!(
+            started.elapsed() < agora_protocol::dial::LOOPBACK_ATTEMPT,
+            "not after the refused one: {:?}",
+            started.elapsed()
+        );
+        drop(hub);
+        assert!(dial_first(&link, &urls).await.is_err());
+    }
+
+    /// t-4638, agent-204's review: in a round dialled together, the address that answers first may be a standby on this machine that
+    /// refuses. The round then goes on in order (the link's own address first) without that one, so the hub that follows is reached;
+    /// once accepted, or when the link's own address refuses, the round ends as it did one address at a time.
+    #[tokio::test]
+    async fn a_refusal_from_the_first_to_answer_does_not_end_a_round_dialled_together() {
+        use std::sync::Mutex;
+        let urls: Vec<String> = ["ws://primary", "ws://standby", "ws://other"]
+            .map(String::from)
+            .into();
+        let round = async |won: usize, answers: &[(&str, Result<(), &str>, bool)]| {
+            let accepted = AtomicBool::new(false);
+            let (dialled, talked) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+            let r = dial_round(
+                &urls,
+                true,
+                &accepted,
+                async |u: &[String]| Ok((won, u[won].clone())),
+                async |url: &str| {
+                    dialled.lock().unwrap().push(url.to_string());
+                    Ok(url.to_string())
+                },
+                async |url: &str, stream: String| {
+                    assert_eq!(url, stream);
+                    talked.lock().unwrap().push(url.to_string());
+                    let (_, r, accept) = answers.iter().find(|a| a.0 == url).unwrap();
+                    if *accept {
+                        accepted.store(true, Ordering::Release);
+                    }
+                    r.map_err(|c| LinkError::Refused(c.into()))
+                },
+            )
+            .await;
+            let (dialled, talked) = (dialled.into_inner().unwrap(), talked.into_inner().unwrap());
+            (r, dialled, talked)
+        };
+        let primary_ok = ("ws://primary", Ok(()), true);
+        let standby_refuses = ("ws://standby", Err("auth.denied"), false);
+        // The standby answered first and refused: the primary is still dialled, and the standby is not dialled again.
+        let (r, dialled, talked) = round(1, &[primary_ok, standby_refuses]).await;
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(dialled, ["ws://primary"]);
+        assert_eq!(talked, ["ws://standby", "ws://primary"]);
+        // The link's own address answered first and refused (not as superseded): the round ends, as when it was dialled first.
+        let (r, dialled, _) = round(0, &[("ws://primary", Err("auth.denied"), false)]).await;
+        assert!(
+            matches!(&r, Err(LinkError::Refused(c)) if c == "auth.denied"),
+            "{r:?}"
+        );
+        assert!(dialled.is_empty());
+        // A hub behind the epoch this node follows answered first: the others are tried in order, as one at a time.
+        let superseded = ErrorCode::HubSuperseded.as_str();
+        let (r, dialled, _) = round(
+            0,
+            &[
+                ("ws://primary", Err(superseded), false),
+                ("ws://standby", Err(superseded), false),
+                ("ws://other", Ok(()), true),
+            ],
+        )
+        .await;
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(dialled, ["ws://standby", "ws://other"]);
+        // Accepted, then the link ended: the round ends at once.
+        let (r, dialled, _) = round(1, &[("ws://standby", Err("node.gone"), true)]).await;
+        assert!(r.is_err());
+        assert!(dialled.is_empty());
     }
 
     /// ADR-0039 Amendment D: a legacy `BoardJoin` is answered only once the hub acknowledged this run's latest `NodeOnline`, and not

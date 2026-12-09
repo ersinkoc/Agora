@@ -112,12 +112,11 @@ pub async fn connect_bounded_own(
     Err(last)
 }
 
-/// The most attempts [`connect_together`] runs at once: as many as a hub record holds addresses, at most 16.
-pub const TOGETHER_AT_MOST: usize = if crate::hub_record::MAX_ADDRESSES < 16 {
-    crate::hub_record::MAX_ADDRESSES
-} else {
-    16
-};
+/// The most attempts [`connect_together`] runs at once. A name it is used for resolves to this machine's own addresses, one per
+/// interface (11 on WHITE, more than a hub record's [`crate::hub_record::MAX_ADDRESSES`]); t-4638: at 8, such a name took two rounds
+/// of [`LOOPBACK_ATTEMPT`] while its hub was down. Only this machine's addresses are dialled together, so a hub that is down or far away
+/// gets no more connections from it.
+pub const TOGETHER_AT_MOST: usize = 16;
 
 /// t-3387: the addresses of a name on this machine tried at once ([`TOGETHER_AT_MOST`] at a time, the next starting as one fails),
 /// each for at most `limit`; the first connection is kept. One after the other, a refused address cost `limit` each on Windows: 1 s

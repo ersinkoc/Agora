@@ -436,12 +436,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     `the_remote_is_the_branchs_own_or_the_only_one`, and `what_the_fetch_starts_is_told_never_to_ask`.
   - `git::tests::a_checkpoint_is_reachable_only_with_every_commit_and_its_branch` also failed on the baseline.
     `git::checkpoint_fetch::tests::fetches_are_bounded_per_project` failed in one patched run only.
-- **`scripts/e2e-hub-restart.mjs` is still just over its 3 s limit on WHITE (t-3387).** After t-3387 a node on the hub's machine is
-  back in a median of about 2 s (it was 20-25 s), but the worst round of 8 is 3.1-3.5 s (two Chrome runs, debug build). What is
-  left is the redial cycle on Windows, where a refused connection is given up only at `LOOPBACK_ATTEMPT`: `localhost` 0.5 s, the
-  host name 1 s (11 addresses on WHITE, two rounds of `TOGETHER_AT_MOST` = 8), then the wait of up to 1.5 s. Not changed on
-  purpose: the redial waits are shared by every platform and by hub load (agent-113). Candidates if it matters: raise
-  `TOGETHER_AT_MOST` to 16, or dial the record's addresses together with the link URL when all of them are this machine's.
+- **`scripts/e2e-hub-restart.mjs` is close to its 3 s limit on WHITE (t-3387, t-4638, t-4652).** On an idle WHITE (release build,
+  2026-12-09) its rounds take 1.3-2.9 s. An agent start takes 0.3 s alone (median of 20, worst 0.5 s) and 0.7 s when both
+  machines start one at once (median of 40, worst 1.2 s); the 2-5 s starts seen on 2026-12-08 were the machine's load at the time,
+  and did not come back idle. The node's own reconnect after a hub restart (t-4638: this machine's URLs dialled together,
+  `TOGETHER_AT_MOST` 16) is back in a median of 1.4 s, worst 1.9-2.1 s over 37 reconnects, against a median of 1.6 s and worst
+  2.9 s before. A round over 3 s on WHITE now means a loaded machine; look at what else ran before changing the redial waits.
   The desktop tunnel's own copy of the dial (`crates/agora-desktop-tunnel/src/lib.rs` `dial`, kept so the desktop shell does not
   link `agora-protocol`) is unchanged: a loopback name one address after the other, IPv4 first, with no bound and no race.
 - **CI HKCU read by the confined token: a test fixture fault, hosted proof pending (t-1110).** On Windows runs `47406773627` and
