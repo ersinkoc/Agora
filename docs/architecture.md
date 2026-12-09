@@ -128,7 +128,10 @@ Owner/Team ─┬─ Node ── Checkout ── Worktree
   keeps creating a worktree. Session resume preserves its cwd. The node never cleans or removes user-owned folders.
   After creating a worktree for a pending start, the node retains its branch and initial commit as a rollback receipt.
   Failed injection or process/adapter launch removes that worktree and only its unchanged, unused direct branch;
-  failed removal preserves the branch. Ordinary worktree removal and successful sessions preserve their branches.
+  failed removal preserves the branch. A worktree git could not make (its folder in the way, a link or file at
+  `.git/worktrees`) takes back only the branch that start made, on the same terms, and leaves the folder (t-5359). A branch another
+  process makes at the same commit between the start's check and git's own is taken with it; it can be made again there.
+  Ordinary worktree removal and successful sessions preserve their branches.
 - **Integration configuration:** directory-mode L1 agents receive separate per-session MCP configuration below the
   node's worktree storage, via existing manifest CLI/environment injection. User files are preserved. Manifests
   whose MCP support requires a fixed in-project config file need explicit worktree mode. L2/L3 hosted sessions

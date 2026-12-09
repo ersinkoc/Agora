@@ -1301,13 +1301,25 @@ pub(crate) fn create_start_worktree(
     )?
     .trim()
     .to_owned();
-    create_worktree(checkout, worktree, branch, base)?;
-    Ok(StartWorktree {
+    // t-5359: git makes the new branch before the worktree and keeps it when the worktree cannot be made (its folder is there, or a
+    // link or a file stands at `.git/worktrees`), so a retry would find it taken. A branch that was not there before this start is
+    // its own to take back; one that was is never touched.
+    if branch_exists(checkout, branch)? {
+        return Err(GitError::BranchExists(branch.into()));
+    }
+    let start = StartWorktree {
         checkout: checkout.to_path_buf(),
         worktree: worktree.to_path_buf(),
         branch: branch.to_owned(),
         initial,
-    })
+    };
+    if let Err(e) = create_worktree(checkout, worktree, branch, base) {
+        // Nothing of the worktree is removed: its folder may be one that was there before. The branch goes only on the rollback's
+        // terms (direct, unused, still at the initial commit); a failure to take it back leaves it, as before, behind the first error.
+        let _ = start.delete_branch();
+        return Err(e);
+    }
+    Ok(start)
 }
 
 impl StartWorktree {
@@ -1320,6 +1332,11 @@ impl StartWorktree {
     /// Changed, symbolic or checked-out branches are kept; a ref lock makes the commit comparison and deletion atomic.
     pub(crate) fn rollback(self) -> Result<(), GitError> {
         remove_worktree(&self.checkout, &self.worktree, true)?;
+        self.delete_branch()
+    }
+
+    /// Delete this start's branch only if it is still a direct ref, checked out nowhere, and at the initial commit.
+    fn delete_branch(&self) -> Result<(), GitError> {
         let reference = format!("refs/heads/{}", self.branch);
         let checked_out = format!("branch {reference}");
         if git_refs(&self.checkout, &["worktree", "list", "--porcelain", "-z"])?
@@ -3352,6 +3369,49 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             Err(GitError::NotARepository(_))
         ));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    /// t-5359: git makes a start's new branch before its worktree and keeps it when the worktree cannot be made, so the next start on
+    /// that branch was refused ("branch exists"). The start takes back the branch it made, and leaves the folder that was in the way.
+    #[test]
+    fn a_start_whose_worktree_cannot_be_made_leaves_no_branch_behind() {
+        let r = Repo::new(None);
+        let busy = r.wt("busy");
+        fs::create_dir_all(&busy).expect("mkdir");
+        fs::write(busy.join("mine.txt"), "kept\n").expect("write");
+        let failed = create_start_worktree(&r.dir, &busy, "agent/one", None);
+        assert!(failed.is_err(), "the folder is in the way");
+        assert!(!branch_exists(&r.dir, "agent/one").expect("look"));
+        assert_eq!(
+            fs::read_to_string(busy.join("mine.txt")).expect("read"),
+            "kept\n"
+        );
+        // The same start goes through once the way is clear.
+        let start = create_start_worktree(&r.dir, &r.wt("w1"), "agent/one", None).expect("start");
+        assert!(branch_exists(&r.dir, "agent/one").expect("look"));
+        start.rollback().expect("rollback");
+        assert!(!branch_exists(&r.dir, "agent/one").expect("look"));
+
+        // Measured with git 2.53: a link or a file at `.git/worktrees` fails the worktree after the branch is made.
+        let _ = fs::remove_dir(r.dir.join(".git/worktrees"));
+        fs::write(r.dir.join(".git/worktrees"), "").expect("write");
+        let failed = create_start_worktree(&r.dir, &r.wt("w2"), "agent/two", None);
+        assert!(failed.is_err());
+        assert!(!branch_exists(&r.dir, "agent/two").expect("look"));
+    }
+
+    /// t-5359: a branch that was there before the start is the person's, refused and never deleted, even at the start's commit.
+    #[test]
+    fn a_start_on_an_existing_branch_keeps_it() {
+        let r = Repo::new(None);
+        r.git(&["branch", "agent/kept"]);
+        let failed = create_start_worktree(&r.dir, &r.wt("w1"), "agent/kept", None);
+        assert!(
+            matches!(failed, Err(GitError::BranchExists(_))),
+            "{:?}",
+            failed.err()
+        );
+        assert!(branch_exists(&r.dir, "agent/kept").expect("look"));
     }
 
     #[test]
