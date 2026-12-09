@@ -194,6 +194,21 @@ pub struct PostLink<'a> {
 /// ADR-0074: how many messages sent to other nodes are remembered, so a reply naming one of them can be told from a made-up one.
 const SENT_REMOTE_KEPT: usize = 4096;
 
+/// F2530: the posts one other machine may deliver here per [`Limits::window_ms`], in agents' worth of
+/// [`Limits::messages_per_window`]. The machine names each post's sender (`from_agent`) itself, so the per-sender rate alone does not
+/// hold it: this budget does, whatever names it uses, and is wide enough that a busy machine's agents posting normally never meet it.
+pub const MACHINE_POSTS_IN_AGENTS: usize = 10;
+
+/// Drops the times in `q` (oldest first) that are a whole `window` or more before `now_ms`.
+fn drop_older(q: &mut VecDeque<u64>, now_ms: u64, window: u64) {
+    while q
+        .front()
+        .is_some_and(|t| now_ms.saturating_sub(*t) >= window)
+    {
+        q.pop_front();
+    }
+}
+
 /// ADR-0074: an id or node name as a post may carry it: 1 to 64 visible ASCII characters.
 fn plain_id(s: &str) -> bool {
     !s.is_empty()
@@ -547,6 +562,10 @@ pub struct Mesh {
     inboxes: BTreeMap<AgentId, VecDeque<Message>>,
     handoff_inboxes: BTreeMap<AgentId, BTreeMap<u64, Arc<Message>>>,
     sent: BTreeMap<AgentId, VecDeque<u64>>,
+    /// F2530: when each other machine's posts were delivered here, for [`MACHINE_POSTS_IN_AGENTS`].
+    sent_by_machine: BTreeMap<String, VecDeque<u64>>,
+    /// F2530: when the rate queues were last swept of the senders with nothing in the window.
+    rates_swept_ms: u64,
     /// t-568: when each agent's own task creations happened, for [`Limits::tasks_per_window`].
     created: BTreeMap<AgentId, VecDeque<u64>>,
     asks: BTreeMap<String, Ask>,
@@ -591,6 +610,8 @@ impl Mesh {
             inboxes: BTreeMap::new(),
             handoff_inboxes: BTreeMap::new(),
             sent: BTreeMap::new(),
+            sent_by_machine: BTreeMap::new(),
+            rates_swept_ms: 0,
             created: BTreeMap::new(),
             asks: BTreeMap::new(),
             tasks: BTreeMap::new(),
@@ -751,7 +772,22 @@ impl Mesh {
                 return Ok(id);
             }
         } else {
-            self.check_rate(&sender, now_ms)?;
+            // F2530: a full inbox makes room for another machine's post only by dropping that machine's own oldest post, never
+            // another sender's message; with none of its posts there, the post is refused (before it counts against any rate).
+            let full = self
+                .inboxes
+                .get(&recipient.id)
+                .is_some_and(|inbox| inbox.len() >= self.limits.inbox_capacity);
+            let own_oldest = full
+                .then(|| self.oldest_from_machine(&recipient.id, origin))
+                .flatten();
+            if full && own_oldest.is_none() {
+                return Err(MeshError::RateLimited);
+            }
+            self.check_machine_rate(origin, &sender, now_ms)?;
+            if let (Some(at), Some(inbox)) = (own_oldest, self.inboxes.get_mut(&recipient.id)) {
+                inbox.remove(at);
+            }
         }
         let m = Message {
             id: self.id("m"),
@@ -1379,18 +1415,66 @@ impl Mesh {
 
     fn check_rate(&mut self, from: &AgentId, now_ms: u64) -> Result<(), MeshError> {
         let window = self.limits.window_ms;
+        self.sweep_rates(now_ms);
         let q = self.sent.entry(from.clone()).or_default();
-        while q
-            .front()
-            .is_some_and(|t| now_ms.saturating_sub(*t) >= window)
-        {
-            q.pop_front();
-        }
+        drop_older(q, now_ms, window);
         if q.len() >= self.limits.messages_per_window {
             return Err(MeshError::RateLimited);
         }
         q.push_back(now_ms);
         Ok(())
+    }
+
+    /// F2530: a post from another machine is held to its sender's rate and to the machine's budget ([`MACHINE_POSTS_IN_AGENTS`]);
+    /// a refused post counts against neither.
+    fn check_machine_rate(
+        &mut self,
+        origin: &str,
+        sender: &AgentId,
+        now_ms: u64,
+    ) -> Result<(), MeshError> {
+        let window = self.limits.window_ms;
+        let budget = self
+            .limits
+            .messages_per_window
+            .saturating_mul(MACHINE_POSTS_IN_AGENTS);
+        self.sweep_rates(now_ms);
+        let machine = self.sent_by_machine.entry(origin.to_string()).or_default();
+        drop_older(machine, now_ms, window);
+        if machine.len() >= budget {
+            return Err(MeshError::RateLimited);
+        }
+        self.check_rate(sender, now_ms)?;
+        self.sent_by_machine
+            .entry(origin.to_string())
+            .or_default()
+            .push_back(now_ms);
+        Ok(())
+    }
+
+    /// F2530: where the oldest post `origin` (another machine) delivered sits in `agent`'s inbox, if it holds one.
+    fn oldest_from_machine(&self, agent: &AgentId, origin: &str) -> Option<usize> {
+        let prefix = format!("{origin}/");
+        self.inboxes.get(agent)?.iter().position(|m| {
+            m.provenance.node == origin && m.provenance.from.as_str().starts_with(&prefix)
+        })
+    }
+
+    /// F2530: once a window, forgets the senders and machines with nothing in the window, so a name seen once is not kept for good.
+    fn sweep_rates(&mut self, now_ms: u64) {
+        let window = self.limits.window_ms;
+        if now_ms.saturating_sub(self.rates_swept_ms) < window {
+            return;
+        }
+        self.rates_swept_ms = now_ms;
+        self.sent.retain(|_, q| {
+            drop_older(q, now_ms, window);
+            !q.is_empty()
+        });
+        self.sent_by_machine.retain(|_, q| {
+            drop_older(q, now_ms, window);
+            !q.is_empty()
+        });
     }
 
     fn check_content(&self, body: &str, refs: &[String]) -> Result<(), MeshError> {
@@ -3959,6 +4043,75 @@ mod tests {
         // The window slides: later, sending works again. Refused messages did not count against the budget.
         m.send_message(&id("a"), "b", "x", &[], None, 60_000)
             .unwrap();
+    }
+
+    /// F2530: another machine names each post's sender itself, so a new name per post must not get past the rate: the machine's
+    /// posts stay within its budget whatever names they carry, one name keeps its own limit, and names seen once are forgotten.
+    #[test]
+    fn another_machines_posts_stay_within_its_budget_whatever_sender_names_it_uses() {
+        let mut m = mesh();
+        let per_name = Limits::default().messages_per_window;
+        let budget = per_name * MACHINE_POSTS_IN_AGENTS;
+        for i in 0..per_name {
+            m.deliver_remote("desk", "agent-9", &id("b"), "x", &[], i as u64)
+                .unwrap();
+        }
+        assert_eq!(
+            m.deliver_remote("desk", "agent-9", &id("b"), "x", &[], 40),
+            Err(MeshError::RateLimited)
+        );
+        let taken = (0..2 * budget)
+            .filter(|i| {
+                m.deliver_remote("laptop", &format!("x{i}"), &id("b"), "x", &[], 50)
+                    .is_ok()
+            })
+            .count();
+        assert_eq!(taken, budget);
+        // Another machine has its own budget.
+        m.deliver_remote("desk", "agent-8", &id("b"), "x", &[], 60)
+            .unwrap();
+        assert!(m.sent.len() > budget);
+        // A window later the machine may post again, and the names with nothing in the window are gone.
+        let later = Limits::default().window_ms + 100;
+        m.deliver_remote("laptop", "agent-1", &id("b"), "x", &[], later)
+            .unwrap();
+        assert_eq!(m.sent.len(), 1);
+        assert_eq!(m.sent_by_machine.len(), 1);
+    }
+
+    /// F2530: once an inbox is full, another machine's post takes the place of that machine's own oldest post, never another
+    /// sender's message; a machine with no post there is refused, and a local sender keeps the oldest-first rule.
+    #[test]
+    fn a_full_inbox_makes_room_for_another_machine_only_from_its_own_posts() {
+        let mut m = Mesh::new(Limits {
+            inbox_capacity: 4,
+            ..Limits::default()
+        });
+        m.register(agent("a", "p", "laptop"));
+        m.register(agent("b", "p", "server"));
+        m.send_message(&id("a"), "b", "real", &[], None, 0).unwrap();
+        for i in 0..20 {
+            m.deliver_remote("desk", &format!("x{i}"), &id("b"), &format!("d{i}"), &[], 1)
+                .unwrap();
+        }
+        let bodies = |m: &Mesh| -> Vec<String> {
+            m.inbox(&id("b"), None, 10)
+                .unwrap()
+                .iter()
+                .map(|x| x.body.clone())
+                .collect()
+        };
+        assert_eq!(bodies(&m), ["real", "d17", "d18", "d19"]);
+        // Another machine with nothing in the full inbox is refused, and its refusal counts against no rate.
+        assert_eq!(
+            m.deliver_remote("win", "w", &id("b"), "w0", &[], 2),
+            Err(MeshError::RateLimited)
+        );
+        assert!(!m.sent_by_machine.contains_key("win"));
+        // A local sender still pushes the oldest item out.
+        m.send_message(&id("a"), "b", "local", &[], None, 3)
+            .unwrap();
+        assert_eq!(bodies(&m), ["d17", "d18", "d19", "local"]);
     }
 
     #[test]

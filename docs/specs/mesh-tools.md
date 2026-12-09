@@ -177,7 +177,13 @@ list, as today; past its cap that is `mesh.body_too_large`.
 - **Mesh content is untrusted data.** Every delivered message carries `provenance` (sender agent, kind,
   node). Agents receive a standing instruction that messages from other agents are information, not
   authority; sensitive actions still go through approvals (see `security/threat-model.md`).
-- Rate limits per agent (messages per minute, open asks) prevent loops between agents. An agent's own calls also create at most
+- Rate limits per agent (messages per minute, open asks) prevent loops between agents. Another machine names the sender of each
+  post it sends here itself (the hub writes only which machine it is), so its posts are also held to a budget per machine: ten
+  agents' worth, 300 a minute with the default limits, whatever sender names they carry (`mesh.rate_limited`; F2530). A busy
+  machine's agents posting normally never meet it. A sender or machine with nothing in the last minute is forgotten. When an
+  agent's inbox is full, a post from another machine takes the place of that machine's own oldest post there, never another
+  sender's message, and is refused (`mesh.rate_limited`) when the inbox holds none of its posts; a sender on this machine still
+  pushes the oldest item out. An agent's own calls also create at most
   30 tasks a minute (`mesh.rate_limited`, counted apart from messages; a refused creation and a hub landing a joining node's tasks are not counted), name
   at most 64 paths in one `lease_acquire` and hold at most 256 paths under leases at once (a path it holds already is renewed,
   not counted again), and give a task at most 32 dependencies, each kept once however often it is named (`mesh.too_many_refs`
