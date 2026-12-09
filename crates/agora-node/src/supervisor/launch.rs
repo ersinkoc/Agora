@@ -259,25 +259,49 @@ pub(super) fn launch_held_adapter(
     None
 }
 
+/// Every process found below the adapter now, by its identity (ADR-0060; Unix and Windows, where a process's identity is read; elsewhere
+/// none, and the adapter alone is ended). One read of the system's process table, nothing waited for.
+pub(super) fn processes_below(adapter: &Adapter) -> Vec<agora_platform::ProcessIdentity> {
+    agora_platform::process_tree(adapter.pid())
+        .unwrap_or_default()
+        .iter()
+        .skip(1)
+        .filter_map(|p| agora_platform::process_identity(p.pid).ok())
+        .collect()
+}
+
+/// Ends each process of `below`, only while it is still the process found (its identity carries its start time, so a pid given to
+/// another process meanwhile is left alone); one the adapter's exit reparented in between is still ended. Nothing is waited for.
+pub(super) fn end_processes(below: &[agora_platform::ProcessIdentity]) {
+    for p in below {
+        let _ = agora_platform::kill_process_if_same(p);
+    }
+}
+
+/// F2590: ends a kept adapter as a stop does, with what it started, as a terminal agent's stop ends its process group: `shutdown` is
+/// asked for (up to `grace`), the processes below it are read again, every process of `before` (read by the caller before it asked the
+/// session to stop: an adapter that ends meanwhile leaves its children out of its tree) and of that second read is ended, and only
+/// then is the adapter killed and collected, as in [`discard_adapter`] (a process below it can hold its output open). A process
+/// started after the second read whose parent has ended is not found (the residual).
+pub(super) fn end_adapter(
+    adapter: Adapter,
+    mut before: Vec<agora_platform::ProcessIdentity>,
+    grace: Duration,
+) {
+    let _ = adapter.call("shutdown", serde_json::Value::Null, grace);
+    before.extend(processes_below(&adapter));
+    end_processes(&before);
+    drop(adapter);
+}
+
 /// Ends an adapter that is not kept (its start failed or was refused after the process began): the processes below it first, then the
 /// adapter itself, whose last wait (for its output to close) runs on a thread of its own. A process below it that outlived the kill
 /// would keep that output open, and the caller (which holds the supervisor) must not wait for it (Codex review of F1023).
 ///
 /// #933: its launch's Git file (`git_config`) is removed only once the adapter is ended and collected, on that same thread.
 pub(super) fn discard_adapter(adapter: Adapter, git_config: Option<crate::gitconfig::LaunchFile>) {
-    // Every process found below the adapter, each only while it is still the process that was found (ADR-0060; Unix and Windows, where
-    // a process's identity is read). Elsewhere the adapter alone is ended, as by any stop.
-    let tree = |root| agora_platform::process_tree(root).unwrap_or_default();
-    let below: Vec<agora_platform::ProcessIdentity> = tree(adapter.pid())
-        .iter()
-        .skip(1)
-        .filter_map(|p| agora_platform::process_identity(p.pid).ok())
-        .collect();
-    // Each is ended only while it is still the process found (its identity carries its start time, so a pid given to another
-    // process meanwhile is left alone); one the adapter's exit reparented in between is still ended.
-    for p in &below {
-        let _ = agora_platform::kill_process_if_same(p);
-    }
+    let below = processes_below(&adapter);
+    end_processes(&below);
     // When no thread can be started the adapter is ended here, as before.
     let _ = std::thread::Builder::new()
         .name("agora-adapter-end".into())

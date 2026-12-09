@@ -850,8 +850,10 @@ impl Supervisor {
             if e.running {
                 // A stop ends the adapter process too (`shutdown`, then kill), as it ends a terminal agent's process.
                 if let Some(adapter) = e.adapter.take() {
+                    // F2590: and what it started (see `end_adapter`).
+                    let before = processes_below(&adapter);
                     let _ = adapter.stop_session(&e.session_id, "stop", Duration::from_secs(5));
-                    adapter.shutdown(Duration::from_secs(1));
+                    end_adapter(adapter, before, Duration::from_secs(1));
                 }
                 e.running = false;
             }

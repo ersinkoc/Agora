@@ -281,6 +281,9 @@ checkpoint and retention decision.
   - [x] What a second user on the same Linux machine reaches of a person's Agora (folders, sockets, temporary files, the unit, logs),
     one fix: Agora's folder and the agents' worktrees are the person's only, so a private project's worktree is no longer readable
     by others. [The round's record](../reviews/2026-12-09-evidence-audit-second-user.md), t-5219.
+  - [x] The ACP client and the adapter host, with the adapter as the attacker (files and terminals, permission requests, framing,
+    the stop, what it inherits), one fix: an agent's stop ends the commands its adapter or ACP agent started.
+    [The round's record](../reviews/2026-12-09-evidence-audit-adapter-host.md), t-5270.
 
 ## M2. Finish what is half built (all ADRs Accepted)
 

@@ -303,6 +303,30 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                         "chat/append",
                         json!({"sessionId": session, "text": {"text": servers.to_string()}}),
                     )?,
+                    // F2590: starts a process of its own (as a tool's command would) and says its pid; with `child-output` the
+                    // process keeps the adapter's own output open, as a shell tool's command that is not detached does.
+                    "child" | "child-output" => {
+                        let output = if text == "child-output" {
+                            std::process::Stdio::inherit()
+                        } else {
+                            std::process::Stdio::null()
+                        };
+                        let pid = std::env::current_exe()
+                            .and_then(|me| {
+                                std::process::Command::new(me)
+                                    .arg("--linger")
+                                    .stdin(std::process::Stdio::null())
+                                    .stdout(output)
+                                    .stderr(std::process::Stdio::null())
+                                    .spawn()
+                            })
+                            .map_or(0, |c| c.id());
+                        note(
+                            out,
+                            "chat/append",
+                            json!({"sessionId": session, "text": {"text": format!("child:{pid}")}}),
+                        )?;
+                    }
                     "env" => {
                         let seen = std::env::var_os("AGORA_TEST_SECRET").is_some();
                         note(

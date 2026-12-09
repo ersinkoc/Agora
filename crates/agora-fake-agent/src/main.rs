@@ -97,6 +97,11 @@ fn main() -> ExitCode {
         std::thread::sleep(std::time::Duration::from_secs(120));
         return ExitCode::SUCCESS;
     }
+    if std::env::args().nth(1).as_deref() == Some("--linger") {
+        // F2590: a process an agent started (a tool's command) that runs on by itself, for at most 120 s.
+        std::thread::sleep(std::time::Duration::from_secs(120));
+        return ExitCode::SUCCESS;
+    }
     if std::env::args().nth(1).as_deref() == Some("--list-fds") {
         // Says which descriptors it was started with (Linux), so a test can see what a parent leaked into it.
         let dir = if std::path::Path::new("/proc/self/fd").is_dir() {

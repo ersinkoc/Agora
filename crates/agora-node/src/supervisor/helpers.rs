@@ -267,8 +267,9 @@ pub(super) fn refuse_skipping(
     let adapter = e.adapter.take();
     let git_config = e.git_config.take();
     if let Some(adapter) = adapter {
-        // Dropping the adapter kills its process and collects it. A thread that cannot be made drops what it was given: the kill is
-        // then made here instead.
+        // F2590: what it started is ended first, as in `discard_adapter`. Dropping the adapter kills its process and collects it. A
+        // thread that cannot be made drops what it was given: the kill is then made here instead.
+        end_processes(&processes_below(&adapter));
         let _ = std::thread::Builder::new()
             .name("agora-skip-refused".into())
             .spawn(move || {

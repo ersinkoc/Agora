@@ -531,6 +531,63 @@ fn stopping_an_adapter_agent_ends_its_process() {
     assert!(agora_platform::process_name(again).is_err());
 }
 
+/// F2590 (t-5270): what an adapter agent started (a tool's command, `prompt` makes the fake start one) ends with its stop, as a
+/// terminal agent's process group does, instead of running on unobserved after "Stopped"; the stop takes no longer for it.
+fn a_stop_ends_what_the_adapter_started(name: &str, prompt: &str) {
+    let e = env(name);
+    let mut s = supervisor();
+    let id = start(&mut s, &e, name);
+    until(&mut s, state_is(AgentState::Idle));
+    s.adapter_prompt(&id, prompt, false).unwrap();
+    let mut child = None;
+    until(&mut s, |ev| match ev {
+        SupervisorEvent::Adapter {
+            event:
+                AdapterEvent::Chat {
+                    item: ChatItem::Text(t),
+                    ..
+                },
+            ..
+        } => {
+            child = t.strip_prefix("child:").and_then(|p| p.parse::<u32>().ok());
+            child.is_some()
+        }
+        _ => false,
+    });
+    let child = child
+        .filter(|&p| p != 0)
+        .expect("the adapter started a process");
+    assert!(agora_platform::process_name(child).is_ok(), "it runs");
+    let stopping = Instant::now();
+    s.stop(&id).unwrap();
+    // The stop's own waits are the adapter's answers (it answers both at once); nothing waits for the child.
+    assert!(
+        stopping.elapsed() < Duration::from_secs(2),
+        "the stop took {:?}",
+        stopping.elapsed()
+    );
+    let end = Instant::now() + Duration::from_secs(5);
+    while agora_platform::process_name(child).is_ok() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        agora_platform::process_name(child).is_err(),
+        "a process the adapter started outlived its stop"
+    );
+}
+
+#[test]
+fn stopping_an_adapter_agent_ends_what_it_started() {
+    a_stop_ends_what_the_adapter_started("adp-stop-child", "child");
+}
+
+/// F2590, review: a process that keeps the adapter's output open (a shell tool's command that is not detached) neither holds up the
+/// stop nor outlives it.
+#[test]
+fn stopping_an_adapter_agent_ends_what_it_started_holding_its_output() {
+    a_stop_ends_what_the_adapter_started("adp-stop-child-out", "child-output");
+}
+
 #[test]
 fn a_manifest_needs_a_real_adapter_command() {
     let bad = Manifest::parse("kind = \"x\"\ndisplay_name = \"X\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = []\n");
