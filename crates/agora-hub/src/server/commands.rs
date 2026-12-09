@@ -279,10 +279,7 @@ where
         return Ok(());
     }
     if let Some(command_request::Command::Clipboard(request)) = &req.command {
-        let result = if !crate::clipboard::available() {
-            Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
-                .with("capability", agora_protocol::handshake::CLIPBOARD_V1))
-        } else if req.target_node.is_empty() {
+        let result = if req.target_node.is_empty() {
             hub.clipboard
                 .command(hub.store(), &who.user, request, now_ms())
         } else {

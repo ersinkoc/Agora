@@ -61,13 +61,11 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
     welcome
         .capabilities
         .push(agora_protocol::handshake::TERMINAL_REPAINT_V1.to_owned());
+    welcome
+        .capabilities
+        .push(agora_protocol::handshake::CLIPBOARD_V1.to_owned());
     // t-3741: the owner and members write in Team chat (`dispatch::route` and `hub::team_chat` decide where); a viewer cannot, so their
     // window shows no composer.
-    if crate::clipboard::available() {
-        welcome
-            .capabilities
-            .push(agora_protocol::handshake::CLIPBOARD_V1.to_owned());
-    }
     if access.role != Role::Viewer {
         welcome
             .capabilities

@@ -52,7 +52,6 @@ writeFileSync(logger, `
   process.stdout.write('Clipboard fixture ready');
 `);
 
-process.env.AGORA_TEST_CLIPBOARD = '1';
 let stack;
 try {
   stack = await startStack({ shellLaunch: [process.execPath, logger, trace] });

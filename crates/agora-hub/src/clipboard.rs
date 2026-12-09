@@ -78,13 +78,6 @@ const MAX_PENDING: usize = MAX_RECIPIENTS * 2;
 const PROOF_TTL_MS: u64 = 120_000;
 const CLOCK_SKEW_MS: u64 = 30_000;
 
-/// ADR-0164 requires native clipboard checks before advertising to ordinary windows.
-pub(crate) fn available() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED
-        .get_or_init(|| std::env::var_os("AGORA_TEST_CLIPBOARD").is_some_and(|value| value == "1"))
-}
-
 #[derive(Default)]
 struct Live {
     shelf: Shelf,
