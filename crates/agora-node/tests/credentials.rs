@@ -596,3 +596,121 @@ fn a_confined_adapter_start_that_fails_at_its_launch_leaves_no_temp_folder() {
     let _ = std::fs::remove_dir_all(&temp);
     assert!(!left, "a start that failed ({e:?}) left {}", temp.display());
 }
+
+/// A kind that runs `script` in `sh` in its worktree and is given the logins `declares` names (when the policy lists them).
+fn scripted(kind: &str, declares: &[&str], script: &str) -> Manifest {
+    let launch = serde_json::to_string(&["/bin/sh", "-c", script]).unwrap();
+    let names = serde_json::to_string(declares).unwrap();
+    Manifest::parse(&format!(
+        "kind = \"{kind}\"\ndisplay_name = \"{kind}\"\nversion = \"1\"\nmin_engine = 4\n[process]\nlaunch = {launch}\n[accounts]\ncredential_env = {names}\n"
+    ))
+    .unwrap()
+}
+
+/// t-4668 (F1802's Linux sibling, docs/reviews/2026-12-09-evidence-audit-linux-proc-environ.md): Landlock's ptrace rule keeps a
+/// confined agent out of another agent's environment, where its login is, and out of the node's: `/proc/<pid>/environ` is refused,
+/// while the agent reads its own. Negative control: the same reader in an agent of a kind that is not confined reads both. (macOS:
+/// readable, F1802; there a confined agent reads them through `sysctl(KERN_PROCARGS2)`, and there is no `/proc`: skipped.)
+#[test]
+fn a_confined_agent_cannot_read_another_agents_login_or_the_nodes_environment() {
+    if !agora_platform::sandbox_supported() || !Path::new("/proc/self/environ").exists() {
+        eprintln!("skipped: no confinement or no /proc here");
+        return;
+    }
+    let s = Setup::new("proc-environ");
+    s.put("CRQ_TOKEN", "victim-login-canary");
+    s.put("CRP_TOKEN", "reader-login-canary");
+    let mut sup = s.supervisor(
+        "sandbox.kind.crq = worktree\nsandbox.kind.crp = worktree\n\
+         credentials.crq = CRQ_TOKEN\ncredentials.crp = CRP_TOKEN\n",
+        &[],
+    );
+    // The victim says its pid and waits. Each reader waits for `targets` (lines: label pid), copies each one's environment (and its
+    // own) and the exit code of the read, then says it is done.
+    sup.register(scripted(
+        "crq",
+        &["CRQ_TOKEN"],
+        "echo $$ > pid.tmp; mv pid.tmp pid; sleep 60",
+    ));
+    let reader = "while [ ! -f targets ]; do sleep 0.05; done; { echo self $$; cat targets; } > all; \
+                  while read l t; do tr '\\0' '\\n' > env.$l 2> /dev/null < /proc/$t/environ; echo $? > rc.$l; done < all; \
+                  echo done > done.tmp; mv done.tmp done; sleep 60";
+    sup.register(scripted("crp", &["CRP_TOKEN"], reader));
+    sup.register(scripted("cro", &[], reader));
+    // The node's stand-in: a process of the user outside every sandbox, with a canary in its environment from its start.
+    let mut node = Command::new("/bin/sh")
+        .args(["-c", "sleep 60"])
+        .env("CR_NODE_CANARY", "node-env-canary")
+        .spawn()
+        .unwrap();
+    let now = Instant::now();
+    sup.start(&s.request("crq", "q1"), now).unwrap();
+    sup.start(&s.request("crp", "p1"), now).unwrap();
+    sup.start(&s.request("cro", "o1"), now).unwrap();
+    let victim = s.read("q1", "pid").trim().to_string();
+    // Precondition: each target holds its canary where an unconfined process can read it.
+    let environ = |pid: &str| {
+        String::from_utf8_lossy(&std::fs::read(format!("/proc/{pid}/environ")).unwrap())
+            .into_owned()
+    };
+    assert!(environ(&victim).contains("CRQ_TOKEN=victim-login-canary"));
+    assert!(environ(&node.id().to_string()).contains("CR_NODE_CANARY=node-env-canary"));
+    let targets = format!("victim {victim}\nnode {}\n", node.id());
+    for w in ["p1", "o1"] {
+        std::fs::write(s.worktree(w).join("targets.tmp"), &targets).unwrap();
+        std::fs::rename(
+            s.worktree(w).join("targets.tmp"),
+            s.worktree(w).join("targets"),
+        )
+        .unwrap();
+        s.read(w, "done");
+    }
+    let got = |w: &str, l: &str| {
+        (
+            s.read(w, &format!("rc.{l}")).trim().to_string(),
+            s.read(w, &format!("env.{l}")),
+        )
+    };
+    // The confined reader reads its own environment, its login included: the read itself works under the sandbox.
+    let (rc, env) = got("p1", "self");
+    assert!(
+        rc == "0" && env.contains("CRP_TOKEN=reader-login-canary"),
+        "{rc} {env}"
+    );
+    // Negative control: unconfined, the same reader gets the victim's login and the node's canary.
+    let (rc, env) = got("o1", "victim");
+    assert!(
+        rc == "0" && env.contains("CRQ_TOKEN=victim-login-canary"),
+        "{rc} {env}"
+    );
+    let (rc, env) = got("o1", "node");
+    assert!(
+        rc == "0" && env.contains("CR_NODE_CANARY=node-env-canary"),
+        "{rc} {env}"
+    );
+    // Confined: both refused, and nothing of them kept.
+    for (l, canary) in [
+        ("victim", "victim-login-canary"),
+        ("node", "node-env-canary"),
+    ] {
+        let (rc, env) = got("p1", l);
+        assert_ne!(rc, "0", "the confined agent read the {l}'s environment");
+        assert!(!env.contains(canary), "{l}: {env}");
+    }
+    // Refused, not gone: both targets still run (a zombie's state, after the name's `)`, is `Z`).
+    for pid in [victim, node.id().to_string()] {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let state = stat.rsplit(')').next().unwrap_or("").trim_start();
+        assert!(!state.is_empty() && !state.starts_with('Z'), "{pid} ended");
+    }
+    let _ = node.kill();
+    let _ = node.wait();
+    for id in sup
+        .list()
+        .iter()
+        .map(|a| a.id.clone())
+        .collect::<Vec<AgentId>>()
+    {
+        sup.stop(&id).unwrap();
+    }
+}

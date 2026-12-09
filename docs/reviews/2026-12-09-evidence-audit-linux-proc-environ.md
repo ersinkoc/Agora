@@ -103,9 +103,14 @@ PROBLEM NOT REPRODUCED
   that is not confined still reads it, like any process of the user outside confinement. The scrub from other kinds' environments
   stays the layer against an agent outside confinement.
 - **Arguments.** Arguments stay readable, from every agent. The node never puts a login in an argument (ADR-0084; asserted by
-  `a_kind_gets_its_listed_secret_and_no_other_kind_does`), and `agora node secret` takes its value from standard input. Closing
-  arguments would need a `/proc` of the agent's own (a PID namespace, or `hidepid`). That is an architecture change, not a fix, and
-  nothing secret travels there today.
+  `a_kind_gets_its_listed_secret_and_no_other_kind_does`), and `agora node secret` takes its value from standard input. What the
+  node does put there, read from the manifests and the launch code, not measured:
+  - a kind's flags and paths, such as `--mcp-config` with the config file's path;
+  - a resumed session's id (`claude --resume <id>`);
+  - on the node's own resume, its fixed resume sentence (ADR-0060 Amendment A).
+
+  A first prompt is typed into the terminal, not passed as an argument. Closing arguments would need a `/proc` of the agent's own (a
+  PID namespace, or `hidepid`). That is an architecture change, not a fix, and no login travels there.
 - **Memory (T16).** T16's residual said a confined agent "could still read the node's memory" unless Yama or the node's dumpable flag
   stopped it. Measured here, Landlock's rule refuses the read mode across domains: the node's `maps` was refused. Opening the node's
   `mem` was refused too, but Yama refuses that open to the unconfined reader as well, so that refusal does not show Landlock's part.
@@ -122,8 +127,8 @@ PROBLEM NOT REPRODUCED
 - its own environment stays readable;
 - the same reader in a kind that is not confined reads both (the negative control: the assertions see a read when there is one).
 
-It is drafted and green in an export. It lands after the 0.3.63 tag, when the freeze on code ends. This record's Validation section
-then gets its runs, and so does the run that shows the test can fail: the reader's `sandbox.kind` line removed.
+To show that the test can fail, it was run once with the reader's `sandbox.kind` line removed. It failed at its first confined
+assertion (see Validation).
 
 ## Boundaries
 
@@ -140,4 +145,12 @@ then gets its runs, and so does the run that shows the test can fail: the reader
 - The proof: `PROBLEM NOT REPRODUCED`, exit 0, with `CONTROL OK`. Two runs without namespaces and two with
   `prepare_agent_namespaces()`, which answered `UsernsRestricted`.
 - An invalid first run is not counted. A redirection order in the harness made the shell fail before it created the error files.
-- `scripts/check-docs.sh` passed on this commit.
+- The regression test, `cargo test -p agora-node --test credentials -- --exact
+  a_confined_agent_cannot_read_another_agents_login_or_the_nodes_environment`: ok in 3 of 3 runs. The whole `credentials` suite: 12
+  passed.
+- The same test with the reader's `sandbox.kind.crp` line removed: FAILED, as it should, at
+  `the confined agent read the victim's environment` (`left: "0"`). The file was then put back byte for byte (`cmp`).
+- `cargo clippy -p agora-node --tests -- -D warnings`: clean. `rustfmt --check` on the test file: clean.
+- Regated on the tree it was pushed on (0.3.63's main, `6e1125f58`, plus this test): the regression test was ok 3 of 3 again, the
+  `credentials` suite had 12 passed, and `cargo clippy --workspace --all-targets -- -D warnings` was clean.
+- `scripts/check-docs.sh` passed on both commits.
