@@ -1,0 +1,1 @@
+- Changes names each change by its project and branch (or its agent) instead of the folder's full path, which moves to the second line.

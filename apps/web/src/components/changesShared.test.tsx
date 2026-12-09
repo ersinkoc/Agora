@@ -15,7 +15,7 @@ describe('a shared folder in the Changes panel', () => {
       beforeEach(() => setLanguage(lang));
       it('names the folder and says the changes are the shared folder\'s, never one agent\'s, and names the path once', () => {
         const html = renderToStaticMarkup(<Details tab="changes" {...none} changed={[shared]} onReview={() => {}} onPane={() => {}} />);
-        expect(html).toContain(t('workspace-shared'));
+        expect(html).toContain(t('changes-shared'));
         expect(html).toContain('blackview');
         expect(html).toContain(t('changes-files', { count: 3 }));
         expect(html).not.toContain('shell · amber');
@@ -34,7 +34,27 @@ describe('a shared folder in the Changes panel', () => {
         // What leads to the folder gives way (it ends in an ellipsis); the folder's name never shrinks. The text is the whole path.
         expect(html).toContain('<span dir="ltr" class="flex min-w-0"><span class="min-w-0 truncate">/home/someone/Code/clients/acme/services</span><span class="max-w-full flex-none truncate">/login-fix</span>');
         // The machine leads the second line, so it is in view however narrow the panel.
-        expect(html).toMatch(/<span class="block truncate text-xs text-muted">blackview · /);
+        expect(html).toMatch(/<span class="flex min-w-0 text-xs text-muted"><span class="max-w-full flex-none truncate whitespace-pre">blackview · /);
+      });
+      // t-5389 (UI round 9, finding 1): the row's title is the project and its branch, never a file-system path; the path is the
+      // second line's, after the machine and the words "Shared folder".
+      it('titles the row by the project and its branch, and puts the path on the second line', () => {
+        const html = renderToStaticMarkup(<Details tab="changes" {...none} changed={[{ ...shared, branch: 'fix/login' }]} onReview={() => {}} onPane={() => {}} />);
+        expect(html).toMatch(/<b class="[^"]*">login-fix<\/b><span class="[^"]*">fix\/login<\/span>/);
+        const text = html.replace(/<[^>]*>/g, '');
+        expect(text).toContain(`blackview · ${t('changes-shared')} · /home/me/code/login-fix`);
+      });
+      it('titles a folder with no project by its own name', () => {
+        const html = renderToStaticMarkup(<Details tab="changes" {...none} changed={[{ ...shared, project: undefined }]} onReview={() => {}} onPane={() => {}} />);
+        expect(html).toMatch(/<b class="[^"]*">login-fix<\/b>/);
+      });
+      it('keeps an agent\'s own folder titled by the agent, with its branch and its path cut in the middle on the second line', () => {
+        const own: AgentTileModel = { ...shared, shared: false, branch: 'agent/amber', workspace: '/home/me/.agora/worktrees/amber-1' };
+        const html = renderToStaticMarkup(<Details tab="changes" {...none} changed={[own]} onReview={() => {}} onPane={() => {}} />);
+        expect(html).toMatch(/<b class="[^"]*">shell · amber<\/b>/);
+        const text = html.replace(/<[^>]*>/g, '');
+        expect(text).toContain('blackview · agent/amber · /home/me/.agora/worktrees/amber-1');
+        expect(html).toContain('<span class="min-w-0 truncate">/home/me/.agora/worktrees</span><span class="max-w-full flex-none truncate">/amber-1</span>');
       });
     });
   }

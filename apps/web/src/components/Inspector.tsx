@@ -199,7 +199,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
     {tab === 'changes' && (changed.length === 0 ? <EmptyState icon="check" title={t('empty-changes-title')} hint={t('empty-changes-hint')} /> : <ul className="m-0 grid grid-cols-1 list-none gap-1 p-0">
         {changed.map(a => <li key={a.id} className="flex items-center gap-1">
           <button type="button" className="ide-row min-w-0 flex-1 justify-between gap-3 py-1.5" onClick={() => (onReview ? onReview(a.id) : onOpen(a.id))} title={`${visible(a.workspace)} · ${visible(a.machine)}`}>
-            <span className="min-w-0">{a.shared ? <span className="block font-medium"><FolderPath path={visible(a.workspace)} /></span> : <span className="block truncate font-medium">{visible(a.name)}</span>}<span className="block truncate text-xs text-muted">{a.shared ? `${visible(a.machine)} · ${t('workspace-shared')}` : `${visible(a.machine)} · ${visible(a.workspace)}`}</span></span>
+            <ChangesRowText a={a} />
             <span className="kit-tag flex-none">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>
           </button>
           {onPane && <button type="button" className="ide-iconbtn flex-none" onClick={() => onPane(a.id)} aria-label={t('pane-open-beside-named', { name: visible(a.shared ? a.workspace : a.name) })} title={t('pane-open-changes')}><Icon name="splitRight" /></button>}
@@ -212,6 +212,19 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
     {tab === 'usage' && <UsagePanel fleet={fleet} now={now} machines={machines} />}
     {tab === 'board' && boards.length === 0 && !machines?.some((m) => m.missingProjects?.length) && <EmptyState icon="folder" title={t('empty-board-title')} hint={t('empty-board-hint')} />}
   </>;
+}
+
+// A Changes row's two lines (t-5389, UI round 9): the title is what a person names the change by, never a file-system path: a shared
+// folder's project (else the folder's own name) with its branch, or the agent whose own folder it is. The second line starts with the
+// machine, so it stays in view however narrow the panel, then "Shared folder" or the agent's branch, then the path cut in the middle
+// (the row's tooltip has it whole).
+function ChangesRowText({ a }: { a: AgentTileModel }) {
+  const title = a.shared ? visible(a.project || pathParts(a.workspace).name.replace(/^[\\/]/, '')) : visible(a.name);
+  const lead = [visible(a.machine), a.shared ? t('changes-shared') : a.branch && visible(a.branch)].filter(Boolean).join(' · ');
+  return <span className="min-w-0">
+    <span className="flex min-w-0 items-baseline gap-1.5"><b className="truncate font-medium">{title}</b>{a.shared && a.branch && <span className="truncate text-xs text-muted">{visible(a.branch)}</span>}</span>
+    <span className="flex min-w-0 text-xs text-muted"><span className="max-w-full flex-none truncate whitespace-pre">{`${lead} · `}</span><FolderPath path={visible(a.workspace)} /></span>
+  </span>;
 }
 
 // A shared folder's path in its row, cut in the middle: what leads to the folder gives way first, so the folder's name stays in view

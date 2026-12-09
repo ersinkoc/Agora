@@ -995,6 +995,7 @@ start-directory-forbidden = Bu cihaz bu makinede başka projelerle sınırlı. �
 start-directory-role = Rolünüz bu klasörü seçmenize izin vermiyor. Sahibine sorun.
 start-role = Rolünüz burada ajan başlatmanıza izin vermiyor. Gerekirse sahibine sorun.
 workspace-shared = Ortak klasör · değişiklikler çalışma alanına ait
+changes-shared = Ortak klasör
 filter-project = Proje
 filter-all-projects = Tüm projeler
 filter-project-machines = { $name } · { $count } makine

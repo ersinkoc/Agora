@@ -1050,6 +1050,7 @@ start-directory-forbidden = This device is limited to other projects on this mac
 start-directory-role = Your role does not let you choose this folder. Ask the owner.
 start-role = Your role does not let you start agents here. Ask the owner if you need to.
 workspace-shared = Shared folder · changes belong to the workspace
+changes-shared = Shared folder
 filter-project = Project
 filter-all-projects = All projects
 filter-project-machines = { $name } · { $count ->

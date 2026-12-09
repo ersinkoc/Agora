@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Changes lists changed files from a names-only source (numstat)** (t-5389, UI round 9 finding 1, 2026-12-09). The Changes place
+  shows one row per folder and nothing under it, so a person clicks again to see what changed (shot:
+  `docs/screenshots/ui-round9-2026-12-09/changes-chromium-1440-dark.png`; frame 1 in `docs/ux/mockups/2026-12-round9/`). Listing the
+  files under each row needs their names with +/− counts, and `git.diff` (`GitDiff`) answers only the whole diff, up to 512 KiB a
+  folder: a list from it would load megabytes over the hub per window. Needs a names-and-counts answer from the node (git's
+  `--numstat` with the ADR-0071 names), which is a schema change (an ADR and the maintainer's OK) before the window can use it.
 - **A window left open while its hub was updated cannot draw a lazy part** (t-5385, 2026-12-09). The part's file names changed with
   the update, so its stylesheet or script is a 404 and Vite's preload throws ("Unable to preload CSS for …"), uncaught. Measured on
   main's build in WebKit and Chromium (blackview; a static page under the hub's headers with TerminalView's stylesheet answered 404):
