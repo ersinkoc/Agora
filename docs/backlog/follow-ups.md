@@ -393,6 +393,24 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     after a restart, and the restore card would offer to sign it with one press (Extend likewise for a listed grant). The words show
     its reach ("All on box2"), so it is not silent. Stronger: offer only what this device itself signed, recorded locally when it
     signs (scope, commands, end).
+- **Measure a confined agent's `/proc` reads in its own namespaces** (t-4668, agent-207, 2026-12-09). A confined agent's
+  `/proc/<pid>/environ` read of another agent and the node is refused only in the fallback (no namespace of its own): blackview's probe
+  answers `UsernsRestricted`. In namespace mode (ADR-0151) the agent enters its user namespace before it restricts itself with Landlock,
+  so the same rule should hold. Run the proof (`.temp_files/t4668/evidence_f2464_proc.rs` on blackview, as an agora-node test) with
+  `T4668_NS=1` on a machine whose probe says `Yes` (gmktec ran ADR-0151's work), and add the result to
+  [the record](../reviews/2026-12-09-evidence-audit-linux-proc-environ.md).
+- **A confined agent reads every process's arguments on Linux** (t-4668, agent-207, 2026-12-09). `/proc/<pid>/cmdline` has no ptrace
+  check, so Landlock cannot refuse it. What the node puts there today (read from the manifests and the launch code, not measured):
+  - a kind's flags and paths (`--mcp-config <file>`, `--plugin-dir <path>`, a model);
+  - a resumed session's id (`claude --resume <id>`);
+  - on the node's own resume, its fixed resume sentence (ADR-0060 Amendment A).
+
+  No login goes there (ADR-0084), and a first prompt is typed into the terminal. **Can another agent use a session id to resume or read
+  that conversation?** No: the id names a file in the account's folder (`~/.claude/projects/...`, `~/.codex/sessions/...`) and grants
+  nothing. An agent that may read that folder can already list every session in it. That holds for any unconfined agent, and for a
+  confined one whose grants or account folder (ADR-0134 Amendment A) reach it. An agent that may not read the folder cannot resume or
+  read the session with the id either. So the id adds no reach: what is shared is the account folder, by the owner's choice of grants
+  and accounts. Closing arguments would need a `/proc` of the agent's own (a PID namespace, or `hidepid`), an ADR.
 
 ## Windows (**win**)
 
