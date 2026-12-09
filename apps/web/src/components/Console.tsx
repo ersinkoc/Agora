@@ -1,6 +1,7 @@
 import { SidebarNeeds } from '../office/sidebarNeeds';
 import { LinkChip } from './LinkChip';
 import type { ActionResult } from '../net/refusal';
+import { writeClipboardText } from '../net/clipboard';
 import { BoardTaskNavigation, currentTaskTarget, type TaskContextAction, type TaskContextActions, type TaskContextTarget } from './boardTaskNavigation';
 import { canCleanWorkspaces } from '../net/workspaces';
 import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
@@ -397,7 +398,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     'layout.close-all': { run: () => { if (ws.focus) dispatch({ type: 'close-many', panes: closeTargets(ws.layout, ws.focus, 'all') }); }, available: !!ws.focus && panesOf(ws.layout.root).some((p) => p.panel !== 'empty') },
     'layout.reopen': { run: () => { const c = takeClosed((id) => fleet.some((x) => x.id === id)); if (c) dispatch({ type: 'reopen', pane: c }); }, available: closedWaiting },
     'layout.move-out': { run: () => { if (ws.focus) dispatch({ type: 'detach', pane: ws.focus }); }, available: !narrow && (tabsOf(ws.layout, ws.focus)?.length ?? 0) > 1 },
-    'agent.copy-name': { run: () => { if (current) void navigator.clipboard?.writeText(current.name).catch(() => undefined); }, available: !!current,
+    'agent.copy-name': { run: () => { if (current) void writeClipboardText(current.name).catch(() => undefined); }, available: !!current,
       label: current ? t('agent-copy-name-of', { name: current.name }) : undefined },
     'layout.reset': { run: () => resetLayout() },
     // The focused pane's agent's sounds, muted or not, while sounds are on (the agent's menu has the same choice).

@@ -1,0 +1,1 @@
+- The Copy agent name command works in windows opened over plain HTTP.

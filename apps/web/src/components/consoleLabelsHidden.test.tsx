@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
+import { runCommand } from '../keys/registry';
 import { workspaceOf } from '../layout/engine';
 import { forgetLoaded, saveWorkspace } from '../layout/store';
 import { LAYOUT_VERSION } from '../layout/tree';
@@ -35,6 +36,33 @@ afterEach(() => { act(() => root.unmount()); document.body.replaceChildren(); wi
 function draw(a: AgentTileModel) {
   act(() => root.render(<Console agents={[a]} machines={[]} approvals={[]} messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link="live" />));
 }
+
+it.each([true, false])('copies the focused agent name when the Clipboard API is available: %s', async (modern) => {
+  const writeText = vi.fn(async () => {});
+  const selected: string[] = [];
+  const copy = vi.fn(() => {
+    if (document.activeElement instanceof HTMLTextAreaElement) selected.push(document.activeElement.value);
+    return true;
+  });
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: modern ? { writeText } : undefined });
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: copy });
+  try {
+    draw(agent({ name: 'Agent fixture' }));
+    expect(runCommand('agent.copy-name')).toBe(true);
+    await Promise.resolve();
+    if (modern) {
+      expect(writeText).toHaveBeenCalledWith('Agent fixture');
+      expect(copy).not.toHaveBeenCalled();
+    } else {
+      expect(copy).toHaveBeenCalledExactlyOnceWith('copy');
+      expect(selected).toEqual(['Agent fixture']);
+    }
+  } finally {
+    Reflect.deleteProperty(navigator, 'clipboard');
+    Reflect.deleteProperty(document, 'execCommand');
+  }
+});
+
 // t-4420 (R5-3): the machine and the folder are the pane's head card's ("machine · folder"); the info row keeps the branch and the tooltip.
 const crumbHeader = () => host.querySelector('[data-agent-info] [data-crumb=branch]')?.parentElement as HTMLElement;
 const where = () => host.querySelector('[data-pane-head] [data-pane-who-where]') as HTMLElement;
