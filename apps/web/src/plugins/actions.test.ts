@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type Workspace, reduce, visiblePanes, workspaceOf } from '../layout/engine';
-import { type Layout, type LayoutNode, type Pane, MAX_PANES, bindOf, panesOf } from '../layout/tree';
+import { type Layout, type LayoutNode, type Pane, MAX_PANES, MIN_RATIO, bindOf, panesOf } from '../layout/tree';
 import { applyPlan, planFocus, planOpen } from './actions';
 
 const P = 'plugin.demo.view';
@@ -91,5 +91,69 @@ describe('agent.focus (B4)', () => {
     let ws = wsOf(pane('p1', P));
     for (let i = 0; i < MAX_PANES * 2; i++) ws = reduce(ws, { type: 'split', pane: ws.focus as string, direction: i % 2 ? 'row' : 'column' });
     expect(planFocus(ws, false, 'p1', 'a')).toEqual({ ok: false, error: 'no-room' });
+  });
+});
+
+// t-5282: a pane an action opens beside the plugin's gets a fair share of its row, not half of the plugin's own: in [plugin 0.35 |
+// agent 0.65] split right gave the new pane 0.175, about 90 px of box at 1440 px, where a one-line prompt wrapped out of sight.
+describe('a new pane beside the plugin\'s (t-5282)', () => {
+  const row = (ratios: number[], children: Pane[]) => wsOf({ type: 'split', direction: 'row', ratios, children });
+  const shares = (ws: Workspace) => {
+    const root = ws.layout.root;
+    if (root.type !== 'split') throw new Error('not a split');
+    return Object.fromEntries(root.children.map((c, i) => [(c as Pane).id, root.ratios[i] as number]));
+  };
+  it('in a row, the agent brought forward gets 1/(n+1) of it, taken from every pane in proportion', () => {
+    const ws = row([0.35, 0.65], [pane('p1', P), pane('p2', 'agent', { agent: 'a' })]);
+    const plan = ok(planFocus(ws, false, 'p1', 'b'));
+    const s = shares(applyPlan(ws, plan.actions));
+    expect(s[plan.pane]).toBeCloseTo(1 / 3, 6);
+    expect(s.p1).toBeCloseTo(0.35 * 2 / 3, 6);
+    expect(s.p2).toBeCloseTo(0.65 * 2 / 3, 6);
+    expect(Object.keys(s)).toEqual(['p1', plan.pane, 'p2']);
+  });
+  it('the same for a panel pane.open adds', () => {
+    const ws = row([0.2, 0.4, 0.4], [pane('p1', P), pane('p2', 'agent', { agent: 'a' }), pane('p3', 'agent', { agent: 'b' })]);
+    const plan = ok(planOpen(ws, false, 'p1', P2, undefined));
+    const s = shares(applyPlan(ws, plan.actions));
+    expect(s[plan.pane]).toBeCloseTo(1 / 4, 6);
+    expect(s.p1).toBeCloseTo(0.15, 6);
+    expect(s.p2).toBeCloseTo(0.3, 6);
+  });
+  it('a lone plugin pane is split in half, as before', () => {
+    const ws = wsOf(pane('p1', P));
+    const plan = ok(planFocus(ws, false, 'p1', 'b'));
+    const s = shares(applyPlan(ws, plan.actions));
+    expect(s.p1).toBeCloseTo(0.5, 6);
+    expect(s[plan.pane]).toBeCloseTo(0.5, 6);
+  });
+  it('a plugin pane already wide keeps the plain split (its half is a fair share or more)', () => {
+    const ws = row([0.8, 0.2], [pane('p1', P), pane('p2', 'agent', { agent: 'a' })]);
+    const plan = ok(planFocus(ws, false, 'p1', 'b'));
+    const s = shares(applyPlan(ws, plan.actions));
+    expect(plan.actions).toHaveLength(1);
+    expect(s[plan.pane]).toBeCloseTo(0.4, 6);
+  });
+  const many = (n: number) => row(Array.from({ length: n }, () => 1 / n), [pane('p1', P), ...Array.from({ length: n - 1 }, (_, i) => pane(`a${i}`, 'agent', { agent: `x${i}` }))]);
+  it('a crowded row (5 panes, about 1280 px) still gives the new pane its fair share, at least the smallest the layout allows', () => {
+    const ws = many(5);
+    const plan = ok(planFocus(ws, false, 'p1', 'b'));
+    const s = shares(applyPlan(ws, plan.actions));
+    expect(s[plan.pane]).toBeCloseTo(1 / 6, 6);
+    expect(Math.min(...Object.values(s))).toBeGreaterThanOrEqual(MIN_RATIO - 1e-9);
+  });
+  it('a row too crowded for the smallest share gets the new pane as a tab beside the plugin\'s, never over it', () => {
+    const ws = many(11);
+    const plan = ok(planFocus(ws, false, 'p1', 'b'));
+    const after = applyPlan(ws, plan.actions);
+    const root = after.layout.root;
+    if (root.type !== 'split') throw new Error('not a split');
+    expect(root.children).toHaveLength(11);
+    for (const r of root.ratios) expect(r).toBeCloseTo(1 / 11, 6);
+    const group = root.children[1];
+    expect(group?.type).toBe('tabs');
+    expect(group?.type === 'tabs' && group.children.map((c) => c.id)).toEqual(['a0', plan.pane]);
+    expect(root.children[0]).toMatchObject({ type: 'pane', id: 'p1' });
+    expect(after.focus).toBe(plan.pane);
   });
 });

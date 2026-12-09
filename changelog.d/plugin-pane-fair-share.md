@@ -1,0 +1,1 @@
+- A pane a plugin opens beside its own, or an agent a plugin brings forward, gets a fair share of the row instead of half of the plugin's pane, so a prompt a plugin prepared can be read without scrolling a narrow box; in a row too crowded for that, it opens as a tab next to the plugin's pane. (t-5282)

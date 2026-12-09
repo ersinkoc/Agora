@@ -199,8 +199,8 @@ starts, stops or prompts an agent, or changes settings, themes or other plugins.
 
 | Capability | `agora.…` | What the window does |
 | --- | --- | --- |
-| `pane.open` | `open(panel, agentId)` | opens one of the plugin's own panels in a new pane beside its own, as **split right** does; a pane that already shows that panel with that binding comes to the front instead. A `tool` panel is bound to `agentId`, a `global` one takes none |
-| `agent.focus` | `focus(agentId)` | a pane that follows the selection shows the agent (the window selects it); otherwise the pane that shows it comes to the front; otherwise it opens in a new pane beside the plugin's |
+| `pane.open` | `open(panel, agentId)` | opens one of the plugin's own panels in a new pane beside its own, as **split right** does but with a fair share of its row (below); a pane that already shows that panel with that binding comes to the front instead. A `tool` panel is bound to `agentId`, a `global` one takes none |
+| `agent.focus` | `focus(agentId)` | a pane that follows the selection shows the agent (the window selects it); otherwise the pane that shows it comes to the front; otherwise it opens in a new pane beside the plugin's, with a fair share of its row |
 | `commands.add` | `onCommand(fn)` | lists the manifest's `commands` under **Plugins** in the palette and Settings > Keyboard, where the person can give them keys; a command the person runs reaches the frame showing its panel ([keybindings](keybindings.md#plugins-commands-adr-0114-amendment-b-b6)) |
 | `prompt.prepare` | `prepare(agentId, text)` | brings a chat agent forward as `focus` does and puts `text` in its message box, marked, for the person to read and send; it never sends it (below, "A prepared prompt") |
 
@@ -222,6 +222,13 @@ starts, stops or prompts an agent, or changes settings, themes or other plugins.
 - **Never over the plugin.** No pane closes or is replaced, a pane that would be a tab over the plugin's own pane is not brought to the
   front (a new pane opens beside instead), and the layout's limits hold (32 panes, 6 levels: `no-room`, nothing changes). On a narrow
   window, where every pane is a tab of one group, every action answers `no-room`.
+- **A fair share for a new pane** (t-5282). Split right halves the plugin's own pane. Beside a plugin pane of 35% that left the new pane
+  17.5%, at 1440 px a message box about 90 px wide, where a prepared one-line text wrapped out of sight and had to be scrolled before it
+  could go. So a pane an action opens in a row gets 1/n of a row of n, taken from the other panes in proportion to what each had (a
+  lone plugin pane, or one wide enough that its half is that much, is just split in half). A row too crowded for that to reach the
+  layout's smallest share (10%: a row that would hold more than 10 panes) gets the new pane as a tab instead, as a reopened pane is
+  added: in the pane next to the plugin's, which keeps its place, and every share stays as it was. The person's own split right is
+  unchanged.
 - **Only what its view holds.** A panel must be one of its own; an agent must be one its granted view names (every agent of `agents.read`,
   the pane's own of `pane.context`). Anything else, an unknown id and a hidden one alike, answers `unavailable`.
 - **Order and rate.** `not-granted`, then `no-gesture`, then at most one action a second with a burst of two (`too-fast`; only actions in

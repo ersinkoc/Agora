@@ -9,7 +9,9 @@
 //   - read to the end: a text longer than the box shows says how many lines it is and does not go, Send nor Enter, until the person
 //     scrolled it to its end;
 //   - asked once more: for an agent that acts without asking, the line says so and the person's first Send asks; that question's Send
-//     answers nothing within the dwell, and then delivers it exactly once.
+//     answers nothing within the dwell, and then delivers it exactly once;
+//   - readable (t-5282): that agent is on no pane, so the action brings it forward into a new one beside the plugin's, at the default
+//     window size; the pane gets a fair share of its row, so a one-line text is read whole without scrolling.
 //
 // What an agent was sent is counted where it arrives: each fake agent's input is copied to a file before the agent reads it, and a
 // delivery is one `session/prompt` holding the text's mark. The plugin says what each call returned on its console.
@@ -59,14 +61,14 @@ const bundle = JSON.stringify({ 'agora-plugin-bundle': 1, files: { 'agora-plugin
 
 let stack;
 try {
-  stack = await startStack({ viewport: { width: 1800, height: 1000 } });
+  stack = await startStack();
   const { page, run, home, work, proj, origin, errors } = stack;
   page.setDefaultTimeout(15000);
   const logs = { asks: join(work, 'asks.in'), free: join(work, 'free.in') };
   writeFileSync(join(home, 'manifests/fake-asks.toml'), acp('fake-asks', logs.asks));
   writeFileSync(join(home, 'manifests/fake-free.toml'), acp('fake-free', logs.free, '--start-bypass'));
   const asks = run(['agent', 'start', 'fake-asks', '--cwd', proj]).match(/agent-\d+/)?.[0];
-  const free = run(['agent', 'start', 'fake-free', '--cwd', proj]).match(/agent-\d+/)?.[0];
+  run(['agent', 'start', 'fake-free', '--cwd', proj]);
   // How many prompts holding `mark` reached the agent whose input is `log`.
   const delivered = (log, mark) => (existsSync(log) ? readFileSync(log, 'utf8') : '').split('\n')
     .filter((l) => l.includes('"session/prompt"') && l.includes(mark)).length;
@@ -84,13 +86,11 @@ try {
     return undefined;
   };
 
-  // The plugin beside both agents' chats, each wide enough that a one-line text needs no scrolling (a new pane opened beside the
-  // plugin's is too narrow for that, and then the read-to-end hold, case 2, applies). Written once as the reloaded page starts (as
-  // e2e-plugin-hub.mjs), top frame only.
+  // The plugin beside the asking agent's chat, at the default window size; the free agent is on no pane, so case 3 brings it forward
+  // into a new one. Written once as the reloaded page starts (as e2e-plugin-hub.mjs), top frame only.
   await page.waitForFunction(() => /"panel":"agent"/.test(localStorage.getItem('agora.workspace.v1') ?? ''), null, { timeout: 15000 }).catch(() => {});
-  const layout = JSON.stringify({ version: 1, layout: { version: 1, root: { type: 'split', direction: 'row', ratios: [0.2, 0.4, 0.4], children: [
-    { type: 'pane', id: 'p1', panel: 'plugin.preps.main' }, { type: 'pane', id: 'p2', panel: 'agent', bind: { agent: `laptop/${asks}` } },
-    { type: 'pane', id: 'p3', panel: 'agent', bind: { agent: `laptop/${free}` } }] } }, focus: 'p1', touched: true });
+  const layout = JSON.stringify({ version: 1, layout: { version: 1, root: { type: 'split', direction: 'row', ratios: [0.35, 0.65], children: [
+    { type: 'pane', id: 'p1', panel: 'plugin.preps.main' }, { type: 'pane', id: 'p2', panel: 'agent', bind: { agent: `laptop/${asks}` } }] } }, focus: 'p1', touched: true });
   const storage = {
     'agora.plugins.dev.v1': JSON.stringify([{ text: bundle }]),
     'agora.plugins.grants.v1': JSON.stringify({ preps: { version: '1.0.0', seen: caps, granted: caps } }),
@@ -204,6 +204,18 @@ try {
   check(await heard(3) === 'ok', `a text for the agent that acts without asking is taken (${said.get(3)})`);
   await page.waitForFunction(() => [...document.querySelectorAll('form textarea')].some((t) => t.value === 'Delete the build folder MARK-C'), null, { timeout: 8000 }).catch(() => {});
   await pick();
+  // t-5282: the new pane has a fair share of its row, a third of three, and its one-line text reads whole. Split right gave it half of
+  // the plugin's pane: at this window a box under 50 px wide, where the text wrapped out of sight and had to be scrolled (the
+  // read-to-end hold) before it could go.
+  const width = await box().evaluate((t) => t.clientWidth);
+  const share = await box().evaluate((t) => {
+    const own = t.closest('[data-pane]');
+    const all = [...document.querySelectorAll('[data-pane]')].map((p) => p.getBoundingClientRect().width);
+    return own ? own.getBoundingClientRect().width / all.reduce((a, b) => a + b, 0) : 0;
+  });
+  const panes = await page.locator('[data-pane]').count();
+  check(panes === 3 && share > 0.3 && await forms.nth(at).locator('[data-plugin-draft-more]').count() === 0,
+    `the agent brought forward has a fair share of its row and reads its text whole (${panes} panes, ${Math.round(share * 100)}% of the row, box ${width} px, no scrolling asked)`);
   // The dwell from when the text came: the person in the box at once still finds Send off.
   await personInBox();
   check(await send().isDisabled(), 'the person in the box at once: Send is off for the dwell since the text came');
