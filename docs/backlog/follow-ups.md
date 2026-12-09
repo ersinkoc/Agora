@@ -551,6 +551,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `apps/web`'s `src/themes/sync.test.ts` "reads on sign-in, merges with this browser and writes the union; another device sees the
+  same themes and choice" failed once in a whole `npx vitest run` on the Mac (agent-67, 2026-12-09, t-5281's tree, which does not
+  touch themes: 4183 passed / 1 failed) with `expected 'user-1' to be 'slate'`, and once in three runs of that file alone. The laptop
+  read the phone's choice before it was written: the test waits by `tick()`, not for the phone's write. Unproven. A fix needs a proof
+  that holds the phone's write back until the laptop's `refresh()`, then a wait on that write instead of the tick.
 - `agora-platform`'s `linux::program_replaced_tests::a_running_copy_is_replaced_once_a_new_file_is_renamed_over_its_path` failed
   once with ETXTBSY ("Text file busy") at the spawn of its copied `/bin/sh` (`linux.rs`, the `.spawn().unwrap()`). It happened in a
   whole `cargo test -p agora-platform` run on blackview (agent-205, 2026-12-09, t-5136's Linux gate on its step 1 tree, where this
