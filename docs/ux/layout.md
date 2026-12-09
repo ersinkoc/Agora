@@ -241,8 +241,10 @@ Focus + strip:
   existing panel forward. The **Preview** shortcut opens the app chooser for the owner. It offers previews opened on this device,
   reports from agents with an explicit **Open**, and manual port entry. On a phone, **Tools** opens the same Preview as a full screen
   with **Back**.
-- **Dragging**: drag a tab or a pane's bar onto another pane: within a quarter of an edge it goes beside, in the middle it
-  becomes a tab. The keyboard does the same through Pane options → Move to… and Swap with….
+- **Dragging**: use a mouse or pen to drag a tab or a pane's bar. Within a quarter of an edge, the highlight shows the half of the
+  pane where the tab will dock. This also splits an unsplit tab group, leaving the other tabs together. The middle joins another
+  pane as a tab, and dropping on an existing tab puts the dragged tab in its place. A lone tab has no drop preview on itself.
+  Escape cancels. Use Pane options or the command palette for Split right, Split down and Move to…. A finger scrolls the tab strip.
 - **Dividers** are `role=separator` with `aria-orientation`, `aria-valuenow` (the line's place in its split, in percent) and
   min/max: drag them, or focus one and use the arrows (Shift: bigger steps; Home/End: the limits). Panes are `role=region` with a
   label (`role=tabpanel` in a tab group).

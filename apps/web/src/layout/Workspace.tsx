@@ -9,7 +9,7 @@ import { NoAskBadge } from '../components/NoAskBadge';
 import { FinishedMark } from '../components/FinishedMark';
 import { type Action, type CloseMany, type Place, type Workspace as WorkspaceState, closeTargets, displayRoot, visiblePanes } from './engine';
 import { type Divider, type Frame, type Rect, arrange, dragStep } from './geometry';
-import { frameAt, movesPanes, pastThreshold, placeIn } from './paneDrag';
+import { dropTarget, frameAt, movesPanes, pastThreshold, placeIn } from './paneDrag';
 import { Menu, type MenuItem } from './Menu';
 import { contextMenu, mergeHandlers } from './ContextMenu';
 import { hasClosed, takeClosed } from './closed';
@@ -36,6 +36,10 @@ import { visible as visibleText } from '../net/hidden';
 // The height of a pane's bar (a theme's density sets it, app.css), the space between panes (a theme's gaps and lines), and whether the
 // bars are at the bottom of their panes (1) or the top (0): CSS variables the theme sets, so the layout follows it with no state of its own.
 const BAR = 'var(--pane-bar-height, 2.25rem)';
+const DROP_ZONE: Record<Place, CSSProperties> = {
+  center: { inset: '25%' }, start: { insetBlock: 0, insetInlineStart: 0, width: '50%' }, end: { insetBlock: 0, insetInlineEnd: 0, width: '50%' },
+  top: { insetInline: 0, top: 0, height: '50%' }, bottom: { insetInline: 0, bottom: 0, height: '50%' },
+};
 const SPLIT = 'var(--pane-split, 1px)';
 const AT_END = 'var(--tabs-at-end, 0)';
 const pct = (v: number) => `${(v * 100).toFixed(4)}%`;
@@ -123,8 +127,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   // A pane's name: the agent it shows; for a tool (Terminal, Changes, Files, File manager) the tool first, so two panes of one agent differ.
   const panelLabel = (panel: string) => panelName(panels, panel);
   const label = (p: Pane) => { const a = agentFor(p); return visibleText(a ? (panels.get(p.panel)?.kind === 'tool' ? t('layout-tool-of', { what: panelLabel(p.panel), name: a.name }) : a.name) : followOf(p) ? t(`layout-follow-${followOf(p)}`) : panelLabel(p.panel)); };
-  const [drag, setDrag] = useState<string | undefined>();
-  const [drop, setDrop] = useState<{ frame: string; place: Place } | undefined>();
+  const [dragging, setDragging] = useState(false);
+  const [drop, setDrop] = useState<{ frame: string; target: string; place: Place } | undefined>();
   // t-3078: the press that may become a pane drag (paneDrag.ts): the pane, where it was pressed, the pointer and the element holding it.
   const press = useRef<{ pane: string; x: number; y: number; pointer: number; el: Element; moved: boolean; unhook: () => void } | undefined>(undefined);
   // A drag ends with a click on the element it started from (the pointer was held there): that click selects nothing.
@@ -134,7 +138,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     press.current = undefined;
     pr?.unhook();
     if (pr?.el.hasPointerCapture(pr.pointer)) pr.el.releasePointerCapture(pr.pointer);
-    setDrag(undefined); setDrop(undefined);
+    setDragging(false);
+    setDrop(undefined);
   };
   const single = all.length === 1;
   // A window with only Home (the fleet) or nothing in it shows Home without a pane bar (the registry's `lone`); any other panel alone
@@ -314,18 +319,23 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     );
   };
 
-  // The drop target under (`x`, `y`) while a pane is dragged: the frame there (from the layout, never from the drop targets drawn over
-  // it, which a fast move can outrun), the pane in front there and the place the pointer means in it.
-  const targetAt = (x: number, y: number) => {
+  // Resolve the same frame, pane and placement for both preview and release, even if a fast move outruns the preview.
+  const targetAt = (dragged: string, x: number, y: number) => {
     const el = host.current;
     if (!el) return undefined;
     const rtl = getComputedStyle(el).direction === 'rtl';
     const hit = frameAt(el.getBoundingClientRect(), frames, x, y, rtl);
     if (!hit) return undefined;
     const f = hit.frame;
-    const strip = f.tabs ? el.querySelector(`[data-bar-frame="${CSS.escape(f.key)}"]`)?.getBoundingClientRect().height ?? 0 : 0;
-    const place = placeIn({ ...hit, tabs: f.tabs, strip, stripAtEnd: document.documentElement.dataset.tabBar === 'bottom', rtl }, x, y);
-    return { frame: f.key, target: (f.panes[f.active] as Pane).id, place };
+    const bar = f.tabs ? el.querySelector(`[data-bar-frame="${CSS.escape(f.key)}"]`) : undefined;
+    const strip = bar?.getBoundingClientRect();
+    const place = placeIn({ ...hit, tabs: f.tabs, strip: strip?.height ?? 0, stripAtEnd: document.documentElement.dataset.tabBar === 'bottom', rtl }, x, y);
+    // Dropping directly on a tab puts the dragged pane in that tab's place.
+    const tab = bar && strip && y >= strip.top && y < strip.bottom
+      ? document.elementsFromPoint(x, y).find((el) => el.matches('[role="tab"][id^="tab-"]') && bar.contains(el))
+      : undefined;
+    const target = dropTarget(f.panes, f.active, dragged, place, tab?.id.slice(4));
+    if (target !== undefined) return { frame: f.key, target, place };
   };
 
   // t-3078: a tab or a pane's name moves its pane by the pointer (press, move past a few pixels, release over a frame), not by HTML5
@@ -355,20 +365,18 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
       if (!pr.moved) {
         if (!pastThreshold(pr, { x: e.clientX, y: e.clientY })) return;
         pr.moved = true;
-        setDrag(pr.pane);
+        setDragging(true);
       }
-      const hit = targetAt(e.clientX, e.clientY);
-      setDrop((cur) => (hit ? (cur?.frame === hit.frame && cur.place === hit.place ? cur : { frame: hit.frame, place: hit.place }) : undefined));
+      const hit = targetAt(pr.pane, e.clientX, e.clientY);
+      setDrop((cur) => cur?.frame === hit?.frame && cur?.place === hit?.place && cur?.target === hit?.target ? cur : hit);
     },
     onPointerUp: (e: ReactPointerEvent<HTMLElement>) => {
       const pr = press.current;
       if (!pr || pr.pointer !== e.pointerId) return;
       if (pr.moved) {
         afterDrag.current = true;
-        const hit = targetAt(e.clientX, e.clientY);
-        // Released on a tab: it goes in that tab's place (reordering), else where the zone says.
-        const tab = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.getAttribute('role') === 'tab' && el.id.startsWith('tab-'));
-        if (hit) dispatch({ type: 'move', pane: pr.pane, target: tab ? tab.id.slice(4) : hit.target, place: tab ? 'center' : hit.place });
+        const hit = targetAt(pr.pane, e.clientX, e.clientY);
+        if (hit) dispatch({ type: 'move', pane: pr.pane, target: hit.target, place: hit.place });
       }
       endDrag();
     },
@@ -426,7 +434,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
               const pa = agentFor(p);
               return (
                 <div key={p.id} id={`tab-${p.id}`} role="tab" aria-selected={i === f.active} aria-controls={`pane-${p.id}`} aria-keyshortcuts="Delete" tabIndex={i === f.active ? 0 : -1}
-                  className={`ide-tab pane-tab group cursor-pointer ${drag && drag !== p.id ? 'ring-1 ring-inset ring-accent/50' : ''}`} title={label(p)}
+                  className={`ide-tab pane-tab group cursor-pointer select-none ${drop?.place === 'center' && drop.target === p.id ? 'ring-2 ring-inset ring-accent' : ''}`} title={label(p)}
                   onClick={() => dispatch({ type: 'activate', pane: p.id })} {...mergeHandlers(tabMenu(p, f), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => tabKey(e, f, i) }, dragProps(p))}>
                   {pa ? <AgentAvatar accent={pa.accent} kind={agentKind(pa)} size="s" /> : <Icon name="layout" className="size-3.5 text-muted" />}
                   <PaneName text={label(p)} keep />
@@ -586,31 +594,19 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     );
   });
 
-  // While a pane is dragged, every frame is a drop target: an edge places it beside, the middle makes it a tab there.
-  const overlays = drag ? frames.map((f) => {
-    const target = f.panes[f.active] as Pane;
-    const over = drop?.frame === f.key ? drop.place : undefined;
-    const zone: Record<Place, CSSProperties> = {
-      center: { inset: '25%' }, start: { insetBlock: 0, insetInlineStart: 0, width: '50%' }, end: { insetBlock: 0, insetInlineEnd: 0, width: '50%' },
-      top: { insetInline: 0, top: 0, height: '50%' }, bottom: { insetInline: 0, bottom: 0, height: '50%' },
-    };
-    return (
-      <div key={`drop:${f.key}`} style={box(f.rect)} className="z-20 cursor-grabbing" data-drop={target.id}>
-        {f.tabs && <div aria-hidden className="pointer-events-none" style={{ height: BAR }} />}
-        {over && <div aria-hidden className="pointer-events-none absolute rounded-xs border-2 border-accent bg-accent/15" style={zone[over]} />}
-      </div>
-    );
-  }) : null;
+  const dropFrame = drop && frames.find((f) => f.key === drop.frame);
 
   // Nothing open at all: the welcome, without a pane bar.
   if (lone) return <div className="flex min-h-0 flex-1 flex-col" data-layout-root>{welcome}</div>;
 
   return (
-    <div ref={host} className="relative min-h-0 flex-1 overflow-hidden" data-layout-root data-tiled>
+    <div ref={host} className={`relative min-h-0 flex-1 overflow-hidden${dragging ? ' cursor-grabbing [&_*]:cursor-grabbing!' : ''}`} data-layout-root data-tiled>
       {frames.map(bar)}
       {bodies}
       {dividers.map((d) => <DividerLine key={`div:${d.path.join('.')}:${d.index}`} d={d} host={host} dispatch={dispatch} />)}
-      {overlays}
+      {drop && dropFrame && <div style={box(dropFrame.rect)} className="z-20" data-drop={drop.target}>
+        <div aria-hidden className="pointer-events-none absolute rounded-xs border-2 border-accent bg-accent/15" style={DROP_ZONE[drop.place]} />
+      </div>}
     </div>
   );
 }

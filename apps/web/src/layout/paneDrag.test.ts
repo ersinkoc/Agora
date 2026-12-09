@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DRAG_START_PX, frameAt, movesPanes, pastThreshold, placeIn, type Target } from './paneDrag';
+import { DRAG_START_PX, dropTarget, frameAt, movesPanes, pastThreshold, placeIn, type Target } from './paneDrag';
 
 const frame = (o: Partial<Target> = {}): Target => ({ left: 100, top: 50, width: 400, height: 300, tabs: false, strip: 0, stripAtEnd: false, rtl: false, ...o });
 
@@ -65,5 +65,23 @@ describe('the frame under the pointer', () => {
   it('right to left, the first frame is on the right', () => {
     expect(frameAt(host, frames, 1000, 30, true)?.frame.key).toBe('a');
     expect(frameAt(host, frames, 20, 30, true)?.frame.key).toBe('b');
+  });
+});
+
+describe('the pane at a drop target', () => {
+  const panes = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+
+  it.each(['start', 'end', 'top', 'bottom'] as const)('uses a remaining tab at the %s edge of the active tab’s group', (place) => {
+    expect(dropTarget(panes, 0, 'a', place)).toBe('b');
+    expect(dropTarget(panes, 1, 'b', place)).toBe('a');
+    expect(dropTarget(panes, 1, 'c', place)).toBe('b');
+    expect(dropTarget(panes.slice(0, 1), 0, 'a', place)).toBeUndefined();
+  });
+
+  it('uses the specific tab under the pointer, or the front tab at the center of another pane', () => {
+    expect(dropTarget(panes, 0, 'a', 'center', 'c')).toBe('c');
+    expect(dropTarget(panes, 0, 'outside', 'center')).toBe('a');
+    expect(dropTarget(panes, 0, 'a', 'center')).toBeUndefined();
+    expect(dropTarget(panes, 0, 'b', 'center', 'b')).toBeUndefined();
   });
 });

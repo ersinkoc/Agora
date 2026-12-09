@@ -43,6 +43,16 @@ export function placeIn(t: Target, x: number, y: number): Place {
   return dropPlace(t.rtl ? 1 - fx : fx, (y - t.top) / Math.max(1, t.height));
 }
 
+/** The pane a drop acts on. At an edge of the source group, the anchor must survive removing the dragged tab. */
+export function dropTarget(panes: readonly { id: string }[], active: number, dragged: string, place: Place, tab?: string): string | undefined {
+  const front = panes[active]?.id;
+  if (place === 'center') {
+    const target = tab ?? front;
+    return target === dragged ? undefined : target;
+  }
+  return front === dragged ? panes.find((pane) => pane.id !== dragged)?.id : front;
+}
+
 /** A frame of the layout: its key and its box as fractions of the workspace (`geometry.ts`, `Rect`, logical: `x` from the start). */
 export interface FrameBox { key: string; rect: { x: number; y: number; w: number; h: number } }
 

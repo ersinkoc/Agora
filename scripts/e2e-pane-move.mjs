@@ -8,6 +8,9 @@
 //   M6  a tab released on the other tab of its group takes that tab's place;
 //   M7  a mouse click on a tab's × closes the tab (a press on a control inside a tab starts no drag and holds no pointer);
 //   M8  a mouse click on the pane bar's × closes the pane.
+//   M9  an active agent tab docks at any edge of its own unsplit group, in the Agents place.
+//   M10 a lone pane has no drop preview on itself.
+//   M11 tabs dock over a terminal and a Preview iframe with pointer capture intact.
 //
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run build)
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-pane-move.mjs   (E2E_ENGINE=webkit runs it in WebKit;
@@ -15,19 +18,23 @@
 //
 // Uses a throw-away folder; changes nothing else.
 import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
+import { goPlace } from './e2e-frame.mjs';
 
 const pane = (id, panel) => ({ type: 'pane', id, panel });
 const split = (...children) => ({ type: 'split', direction: 'row', ratios: children.map(() => 1 / children.length), children });
 const layout = (root) => JSON.stringify({ version: 1, layout: { version: 1, root }, focus: 'p1', touched: true });
 
 let stack;
+let previewServer;
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 try {
   stack = await startStack();
-  const { page, origin } = stack;
+  const { page, origin, run, proj } = stack;
   page.setDefaultTimeout(20000);
   await page.goto(`${origin}/#/`);
   // The first load can be slow in WebKit (seen once on Windows): the setup waits longer than the checks.
@@ -41,18 +48,23 @@ try {
 
   const box = async (sel) => { const b = await page.locator(sel).first().boundingBox(); assert.ok(b, `no box for ${sel}`); return b; };
   const centre = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+  const shootThemes = async (name) => {
+    const dir = process.env.AGORA_SCREENSHOTS;
+    if (!dir) return;
+    mkdirSync(dir, { recursive: true });
+    for (const scheme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, scheme);
+      await page.screenshot({ path: join(dir, `pane-move-${name}-${scheme}.png`), animations: 'disabled' });
+    }
+  };
   // A press on `from`, moved in steps to `to`, then released (or, with `escape`, Escape before the release).
-  const drag = async (from, to, { escape = false, steps = 12, shoot } = {}) => {
+  const drag = async (from, to, { escape = false, steps = 12, shoot, preview } = {}) => {
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     await page.mouse.move(to.x, to.y, { steps });
-    if (shoot && process.env.AGORA_SCREENSHOTS) {
-      for (const scheme of ['dark', 'light']) {
-        await page.emulateMedia({ colorScheme: scheme });
-        await page.waitForTimeout(300);
-        await page.screenshot({ path: join(process.env.AGORA_SCREENSHOTS, `pane-move-${shoot}-${scheme}.png`) });
-      }
-    }
+    if (preview) await preview();
+    if (shoot) await shootThemes(shoot);
     if (escape) await page.keyboard.press('Escape');
     await page.mouse.up();
     await page.waitForTimeout(300);
@@ -127,11 +139,147 @@ try {
     'M7: a mouse click on tab-p1\'s × closes it');
 
 
+  // Seed the same workspace shown in Agents (or the old frame when explicitly requested). Start real fake agents so the shell has
+  // live panes, and seed on reload before the open page's save timer can race the write. Normal reloads exercise persistence.
+  const agentPane = (id, kind = 'fake-adapter', panel = 'agent') => {
+    const local = run(['agent', 'start', kind, '--cwd', proj]).match(/agent-\d+/)?.[0];
+    assert.ok(local, `a ${kind} agent started`);
+    return { ...pane(id, panel), bind: { agent: `laptop/${local}` } };
+  };
+  const docked = agentPane('p1');
+  const sibling = agentPane('p2');
+  const third = agentPane('p3');
+  await goPlace(page, 'Agents');
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const next = sessionStorage.getItem('pane-move-layout');
+    if (next) {
+      localStorage.setItem('agora.workspace.v1', next);
+      sessionStorage.removeItem('pane-move-layout');
+    }
+  });
+  const seed = async (root) => {
+    await page.evaluate((next) => sessionStorage.setItem('pane-move-layout', next), layout(root));
+    await page.reload();
+    await page.locator(`#pane-p1[data-agent="${docked.bind.agent}"]`).waitFor({ timeout: 60000 });
+  };
+  const group = { type: 'tabs', active: 0, children: [docked, sibling, third] };
+  const savedRoot = () => page.evaluate(() => JSON.parse(localStorage.getItem('agora.workspace.v1')).layout.root);
+  const edgeCases = [
+    { edge: 'left', direction: 'row', before: true, x: 0.1, y: 0.5 },
+    { edge: 'right', direction: 'row', before: false, x: 0.9, y: 0.5 },
+    { edge: 'top', direction: 'column', before: true, x: 0.5, y: 0.18 },
+    { edge: 'bottom', direction: 'column', before: false, x: 0.5, y: 0.9 },
+  ];
+  for (const { edge, direction, before, x, y } of edgeCases) {
+    await seed(group);
+    const area = await box('[data-layout-root]');
+    const activeTab = '#tab-p1[aria-selected=true]';
+    await drag(centre(await box(activeTab)), { x: area.x + area.width * x, y: area.y + area.height * y }, {
+      shoot: edge === 'left' ? 'agents-1440-preview' : undefined,
+      preview: async () => {
+        const preview = await page.locator('[data-drop] > .border-accent').first().boundingBox();
+        const span = direction === 'row' ? 'width' : 'height';
+        check(!!preview && Math.abs(preview[span] - area[span] / 2) <= 2, `M9: ${edge} shows a half-pane preview`);
+      },
+    });
+    const saved = await savedRoot();
+    const [separate, rest] = saved.type === 'split' ? (before ? saved.children : [...saved.children].reverse()) : [];
+    check(saved.type === 'split' && saved.direction === direction && separate?.id === docked.id && rest?.type === 'tabs'
+      && rest.children.map((p) => p.id).join() === [sibling.id, third.id].join(),
+      `M9: the active tab docks ${edge} in the saved layout (${saved.type})`);
+    if (saved.type === 'split' && edge === 'left') {
+      await page.reload();
+      await page.locator('#pane-p2').waitFor();
+      check((await left('p1')) < (await left('p2')), 'M9: the Agents split survives reload');
+      await shootThemes('agents-1440-result');
+    }
+  }
+
+  await seed(docked);
+  const area = await box('[data-layout-root]');
+  await drag(await nameOf('p1'), { x: area.x + 8, y: area.y + area.height / 2 }, {
+    preview: async () => check((await page.locator('[data-drop]').count()) === 0, 'M10: a lone pane shows no preview on its own edge'),
+  });
+
+  // Chromium can send trusted pen events through CDP. WebKit runs the same four-edge cases above with its mouse.
+  if (process.env.E2E_ENGINE !== 'webkit') {
+    await seed(group);
+    const area = await box('[data-layout-root]');
+    const from = centre(await box('#tab-p1[aria-selected=true]'));
+    const to = { x: area.x + area.width / 2, y: area.y + area.height * 0.9 };
+    const pen = await page.context().newCDPSession(page);
+    try {
+      await pen.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'left', buttons: 1, pointerType: 'pen' });
+      await pen.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...to, buttons: 1, pointerType: 'pen' });
+      await pen.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'left', pointerType: 'pen' });
+      await page.locator('#pane-p2').waitFor({ timeout: 5000 }).catch(() => {});
+      check(await page.locator('#pane-p2').count() === 1, 'M9: a pen docks the active tab below its group');
+    } finally { await pen.detach(); }
+  }
+
+  const terminal = agentPane('p4', 'shell', 'terminal');
+  await seed(split(group, terminal));
+  const checkCapture = async (id, target, over) => {
+    const tab = page.locator(`#tab-${id}`);
+    await tab.evaluate((el) => el.addEventListener('pointerdown', (ev) => { el.dataset.testPointer = ev.pointerId; }, { once: true }));
+    const source = await box(`#tab-${id}`);
+    await drag({ x: source.x + 8, y: source.y + source.height / 2 }, target, {
+      preview: async () => {
+        const { captured, cursor, pointer } = await tab.evaluate((el) => ({
+          captured: el.hasPointerCapture(Number(el.dataset.testPointer)), cursor: getComputedStyle(el).cursor, pointer: el.dataset.testPointer,
+        }));
+        check(captured, `M11: tab keeps pointer capture over ${over} (pointer ${pointer})`);
+        check(cursor === 'grabbing', `M11: grabbing cursor persists over ${over} (${cursor})`);
+      },
+    });
+  };
+  const screen = await box('#pane-p4 .xterm-screen');
+  await checkCapture('p1', { x: screen.x + screen.width / 2, y: screen.y + screen.height * 0.9 }, 'the terminal');
+  const withTerminal = await savedRoot();
+  const terminalColumn = withTerminal.children[1];
+  check(terminalColumn.type === 'split' && terminalColumn.direction === 'column' && terminalColumn.children[1]?.id === 'p1',
+    'M11: the tab docks below the terminal');
+
+  if (!process.env.AGORA_REMOTE_ORIGIN) {
+    await seed(split(group, pane('p5', 'preview')));
+    previewServer = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<!doctype html><title>Drag fixture</title><h1>Preview fixture</h1>');
+    });
+    await new Promise((resolve) => previewServer.listen(0, '127.0.0.1', resolve));
+    const preview = page.locator('#pane-p5');
+    await preview.getByText('Open a port manually', { exact: true }).click();
+    const form = preview.getByRole('form', { name: 'Open a port manually' });
+    await form.getByRole('textbox', { name: 'Port' }).fill(String(previewServer.address().port));
+    await form.getByRole('button', { name: 'Open', exact: true }).click();
+    await preview.frameLocator('iframe').getByRole('heading', { name: 'Preview fixture' }).waitFor({ timeout: 30000 });
+    const iframe = await box('#pane-p5 iframe');
+    await checkCapture('p1', { x: iframe.x + iframe.width * 0.9, y: iframe.y + iframe.height / 2 }, 'the Preview iframe');
+    const withPreview = await savedRoot();
+    check(withPreview.type === 'split' && withPreview.children[1]?.id === 'p5' && withPreview.children[2]?.id === 'p1',
+      'M11: the tab docks to the right of the Preview iframe');
+  }
+
+  if (process.env.AGORA_SCREENSHOTS) {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await seed(group);
+    const area = await box('[data-layout-root]');
+    await drag(centre(await box('#tab-p1')), { x: area.x + area.width / 2, y: area.y + area.height * 0.9 }, { shoot: 'agents-1024-preview' });
+    await shootThemes('agents-1024-result');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.phone__bottom [data-phone-tab="agents"]').click();
+    await page.locator('.phone__bottom [data-phone-tab="agents"][aria-current="page"]').waitFor();
+    check((await savedRoot()).type === 'split', 'switching to the phone view keeps the saved split');
+    await shootThemes('agents-phone');
+  }
+
   check(stack.errors.length === 0, `no page errors${stack.errors.length ? `: ${stack.errors[0]}` : ''}`);
 } catch (e) {
   check(false, e.message.split('\n')[0]);
 } finally {
   await stack?.close();
+  if (previewServer) await new Promise((resolve) => previewServer.close(resolve));
 }
 console.log(failed ? `${failed} failed` : 'PASS: panes move by pointer events: to an edge, into a group, reordered among tabs; a click selects, Escape and a small press move nothing, and a mouse click on a × closes.');
 process.exit(failed ? 1 : 0);
