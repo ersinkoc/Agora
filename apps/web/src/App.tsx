@@ -112,6 +112,7 @@ import { rememberStarted } from './components/launchMemory';
 import { PhoneAgent, PhoneBar, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview, PhoneTheme, usePhone } from './phone/Phone';
 import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, backOf, needsYou, phoneScreen } from './phone/nav';
 import { AttentionLayer } from './components/AttentionLayer';
+import { UpdatedNotice } from './components/UpdatedNotice';
 import { useShellOn } from './shell/nav';
 import { AgentAlerts } from './components/AgentAlerts';
 import { canPlaySounds, unlockSounds } from './components/chime';
@@ -1445,6 +1446,8 @@ export function App() {
           projectScope={{ selected: consoleProject, select: selectConsoleProject }} settings={settingsHost} />}
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
+      {/* t-5444: the hub was updated under this window and a part of it could not be loaded: said once, never a reload by itself. */}
+      <UpdatedNotice />
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />
       <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} quiet={shellDrawn && showsHome} onResolve={answerRequest} onReview={reviewAttention}
         before={floatingPairs.map((request) => ({ key: `pair:${request.id}`, render: (more, done) => <PairRequest request={request} offline={pairing.ui?.offline} moreWaiting={more} onLater={() => done()}

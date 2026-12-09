@@ -1,0 +1,115 @@
+// @vitest-environment jsdom
+// t-5444: a window left open while its hub was updated. A lazy part whose file is gone says "Agora was updated" in its own place,
+// with Reload, and the window says it once in a toast; nothing reloads by itself. Any other error inside a part is not swallowed.
+import { act, Component, Suspense, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage } from '../i18n';
+import { appUpdated } from '../net/preloadError';
+import { lazyPart, PartBoundary, PartMissing, UpdatedNotice } from './UpdatedNotice';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => {
+  setLanguage('en'); appUpdated.reset();
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  // React reports every error a boundary catches; the ones here are expected.
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
+
+const toasts = () => document.querySelectorAll('[data-updated-notice]');
+const settle = async () => { for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); }); };
+
+// What caught an error before PartBoundary existed: here a boundary of the test's own.
+class Outer extends Component<{ children: ReactNode }, { error?: unknown }> {
+  state: { error?: unknown } = {};
+  static getDerivedStateFromError(error: unknown) { return { error }; }
+  render() { return this.state.error ? <p data-outer="">{String((this.state.error as Error).message)}</p> : this.props.children; }
+}
+
+const part = (Lazy: ReturnType<typeof lazyPart>) => (
+  <>
+    <textarea defaultValue="an unsent draft" />
+    <PartBoundary><Suspense fallback={<div data-loading="" />}><Lazy /></Suspense></PartBoundary>
+    <UpdatedNotice />
+  </>
+);
+
+describe('a lazy part whose file is gone', () => {
+  it('says in its place that Agora was updated, with Reload, and the window says it once; the rest stays as it is', async () => {
+    const Gone = lazyPart(() => Promise.reject(new TypeError('Failed to fetch dynamically imported module')));
+    act(() => root.render(part(Gone)));
+    await settle();
+    const place = host.querySelector('[data-part-updated]') as HTMLElement;
+    expect(place.textContent).toContain('Agora was updated. Reload to continue.');
+    expect([...place.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Reload']);
+    expect(toasts()).toHaveLength(1);
+    expect(toasts()[0]!.getAttribute('role')).toBe('status');
+    expect(appUpdated.get()).toBe(true);
+    // The draft beside it is still there: nothing reloaded or unmounted the window.
+    expect((host.querySelector('textarea') as HTMLTextAreaElement).value).toBe('an unsent draft');
+  });
+
+  it('counts a load that resolves to no module as gone: what Vite\'s preload gives when its error was taken (proof5444, js-gone)', async () => {
+    const Empty = lazyPart(() => Promise.resolve(undefined as unknown as { default: () => null }));
+    act(() => root.render(<Outer>{part(Empty)}</Outer>));
+    await settle();
+    expect(host.querySelector('[data-outer]')).toBeNull();
+    expect(host.querySelector('[data-part-updated]')?.textContent).toContain('Agora was updated. Reload to continue.');
+    expect(toasts()).toHaveLength(1);
+    expect((host.querySelector('textarea') as HTMLTextAreaElement).value).toBe('an unsent draft');
+  });
+
+  it('draws as it is when its file loads', async () => {
+    const Here = lazyPart(() => Promise.resolve({ default: () => <p data-here="">here</p> }));
+    act(() => root.render(part(Here)));
+    await settle();
+    expect(host.querySelector('[data-here]')).not.toBeNull();
+    expect(host.querySelector('[data-part-updated]')).toBeNull();
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it('a second missing part adds no second toast, and a closed toast stays closed', async () => {
+    const A = lazyPart(() => Promise.reject(new Error('gone')));
+    const B = lazyPart(() => Promise.reject(new Error('gone too')));
+    act(() => root.render(<>{part(A)}<PartBoundary><Suspense fallback={null}><B /></Suspense></PartBoundary></>));
+    await settle();
+    expect(host.querySelectorAll('[data-part-updated]')).toHaveLength(2);
+    expect(toasts()).toHaveLength(1);
+    act(() => (toasts()[0]!.querySelector('button[aria-label="Close"]') as HTMLButtonElement).click());
+    expect(toasts()).toHaveLength(0);
+    appUpdated.mark();
+    await settle();
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it('a preload error alone (the part\'s styles gone, its script still there) shows the toast and no part notice', async () => {
+    act(() => root.render(<UpdatedNotice />));
+    expect(toasts()).toHaveLength(0);
+    act(() => appUpdated.mark());
+    expect(toasts()).toHaveLength(1);
+    expect(toasts()[0]!.textContent).toContain('Agora was updated. Reload to continue.');
+  });
+});
+
+describe('PartBoundary', () => {
+  it('lets any other error inside the part reach what caught it before, and does not mark the window as updated', async () => {
+    const Broken = () => { throw new Error('a render bug'); };
+    act(() => root.render(<Outer><PartBoundary><Broken /></PartBoundary><UpdatedNotice /></Outer>));
+    await settle();
+    expect(host.querySelector('[data-outer]')?.textContent).toBe('a render bug');
+    expect(host.querySelector('[data-part-updated]')).toBeNull();
+    expect(appUpdated.get()).toBe(false);
+  });
+
+  it('draws only PartMissing as "updated"', async () => {
+    const Missing = () => { throw new PartMissing(new Error('404')); };
+    act(() => root.render(<Outer><PartBoundary><Missing /></PartBoundary></Outer>));
+    await settle();
+    expect(host.querySelector('[data-part-updated]')).not.toBeNull();
+    expect(host.querySelector('[data-outer]')).toBeNull();
+  });
+});

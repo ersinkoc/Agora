@@ -23,12 +23,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   files under each row needs their names with +/− counts, and `git.diff` (`GitDiff`) answers only the whole diff, up to 512 KiB a
   folder: a list from it would load megabytes over the hub per window. Needs a names-and-counts answer from the node (git's
   `--numstat` with the ADR-0071 names), which is a schema change (an ADR and the maintainer's OK) before the window can use it.
-- **A window left open while its hub was updated cannot draw a lazy part** (t-5385, 2026-12-09). The part's file names changed with
-  the update, so its stylesheet or script is a 404 and Vite's preload throws ("Unable to preload CSS for …"), uncaught. Measured on
-  main's build in WebKit and Chromium (blackview; a static page under the hub's headers with TerminalView's stylesheet answered 404):
-  the error lands and the window stays as it is. The window should offer "Agora was updated, reload" instead of failing. Not a silent
-  reload: that drops an unsent draft (agent-204, 2026-12-09). t-5385 only takes the error while the page is leaving
-  (`apps/web/src/net/preloadError.ts`).
+- **A window does not know its hub was updated until a part of it fails to load** (t-5444, 2026-12-09). The window says "Agora was
+  updated" only once a lazy part's file is gone (`components/UpdatedNotice.tsx`). It could say so on reconnect, before anything fails,
+  if the hub's `Welcome` carried its version to compare with the bundle's (`__AGORA_VERSION__`); today Welcome has capabilities and a
+  peer id only (`schema/agora/v1/handshake.proto`), and the hub's version reaches the window only in the release list's answer. A
+  schema item: a new optional field or capability, an ADR and the maintainer's OK.
 
 - **A shared skill's header lines that only a lenient reader takes as keys** (t-5148, 2026-12-09). `skill_header_ok` gives a header
   that holds, after a key, an indented line shaped like `allowed-tools: Bash`, or `description:b`. PyYAML cannot parse such a header, so

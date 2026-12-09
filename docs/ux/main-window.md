@@ -111,6 +111,11 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
 - **Offline** (t-4151): while the link is down the top bar says **Offline** (its sentence as the tooltip, so the bar never wraps)
   with **Retry**, one calm card over the Agents list says the agents
   keep running on their machines and the time this view is from (when the link went down), and the list and the panes are dimmed.
+- **Agora was updated** (t-5444): a window left open while its hub was updated asks for parts of itself (a terminal, the Office) under
+  file names the hub no longer has. The part that cannot load says "Agora was updated. Reload to continue." in its own place, with
+  **Reload**, and one quiet toast under the top bar says it once for the whole window (Reload and a close that keeps it closed); the
+  rest of the window stays as it is. It never reloads by itself, so an unsent draft survives. When only a part's stylesheet is gone,
+  the part draws without its styles under the toast. The window cannot tell an update before that: the hub's Welcome carries no version.
 - **One home for a request:** under the shell the attention card and banner (`AttentionLayer`) do not open; a request is Home's first
   card, the Needs you place and its counts. A machine asking to join and the address card still open; the tab title, the app badge and
   a notification in the background still count. Clicking that notification opens the Needs you place with the request chosen (an agent

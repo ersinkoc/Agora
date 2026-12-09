@@ -1,7 +1,8 @@
 import { PublicNames, PublicReach } from '../components/SignedIn';
 import { shownState } from '../components/StateBadge';
 import { BoardTaskNavigation, currentTaskTarget, type TaskContextActions } from '../components/boardTaskNavigation';
-import { Suspense, lazy, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Suspense, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { lazyPart, PartBoundary } from '../components/UpdatedNotice';
 import type { ActionResult } from '../net/refusal';
 import { SkipApproval } from '../components/SkipApproval';
 import { approvalName } from '../net/approvalText';
@@ -67,7 +68,7 @@ import { projectSpread } from '../net/fleet';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
 import './phone.css';
 
-const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
+const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 const subscribePhone = (cb: () => void) => { const m = typeof window !== 'undefined' ? window.matchMedia?.(PHONE_QUERY) : undefined; m?.addEventListener?.('change', cb); return () => m?.removeEventListener?.('change', cb); };
 const isPhone = () => typeof window !== 'undefined' && !!window.matchMedia?.(PHONE_QUERY).matches;
@@ -619,9 +620,9 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {agent.closed ? <div className="min-h-0 flex-1 overflow-y-auto"><ClosedSummary agent={agent} now={now} source={agent.terminal === false ? chatSource : undefined} onReview={loadDiff ? () => setShown('changes') : undefined} onFiles={files ? () => setShown('files') : undefined} onDismiss={() => { dismiss([agent.id]); onBack(); }} /></div>
           : <div className="phone-pane" aria-label={agent.terminal === false ? t('chat-log') : t('focus-terminal')}>
             {agent.terminal === false ? <PromptBox key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} /> : (
-              <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
+              <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
                 <TerminalView source={source ?? demo} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={source ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} />
-              </Suspense>
+              </Suspense></PartBoundary>
             )}
           </div>}
         {shown === 'changes' && loadDiff && <DiffDialog agent={agent} load={loadDiff} read={files?.read} onClose={() => setShown(undefined)} />}
@@ -698,7 +699,7 @@ function PhoneBoard({ boards }: { boards: readonly BoardModel[] }) {
   </div>;
 }
 
-const Office = lazy(() => import('../office/Office'));
+const Office = lazyPart(() => import('../office/Office'));
 
 // The 3D Office on a phone (the maintainer's option (b), 2026-12-06): a screen with Back, from Tools. It shows where agents work and who
 // needs you; its Answer opens that agent's own screen, whose cards and bar answer with the phone's guard. It answers nothing itself.
@@ -712,9 +713,9 @@ export function PhoneOffice({ state, onBack, loadHistory }: { state: OfficeState
         <h1 className="phone-title">{title}</h1>
       </>}>
       <div className="phone-office">
-        <Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
+        <PartBoundary><Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
           <Office state={state} onOpen={toAgent} onHandOff={toAgent} loadHistory={loadHistory} />
-        </Suspense>
+        </Suspense></PartBoundary>
       </div>
     </PhoneShell>
   );

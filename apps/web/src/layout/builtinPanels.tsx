@@ -1,6 +1,7 @@
 // The built-in panels (ADR-0068 rung 3): the registry's facts (panels.ts) with each panel's drawing. A drawing sees only the context
 // the window gives its pane and acts only through that context's actions; the window draws the pane bar around it.
-import { Fragment, Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { lazyPart, PartBoundary } from '../components/UpdatedNotice';
 import { visible } from '../net/hidden';
 import { heldFiles } from '../net/fileview';
 import { t } from '../i18n';
@@ -38,11 +39,11 @@ import { FleetMap } from '../components/FleetMap';
 import { BUILTIN_PANELS, PANEL_INFO, TOOL_PANELS, type BuiltinPanel, type PanelActions, type PanelContext, type PanelDef, type PanelRender, type PanelState, type PanelSources, type ToolPanel, panelRegistry } from './panels';
 import { typingPlaces } from '../terminal/typingChoice';
 
-const Office = lazy(() => import('../office/Office'));
+const Office = lazyPart(() => import('../office/Office'));
 /** t-2935: which header chips leave first when the row has no room: the account, the shared items, the model, then the rest; the
  *  "does not ask" mark and the unread count leave last. */
 const HEADER_CHIPS_CUT_FIRST = ['tokens', 'elapsed', 'started-by', 'account', 'shared', 'model', 'runs-inside', 'confined', 'asks-less', 'unread', 'no-ask'] as const;
-const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
+const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 /** The window's actions before they are given to one pane (which adds its own `rebind`). */
 export type HostActions = Omit<PanelActions, 'rebind'>;
@@ -128,9 +129,9 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
         {/* t-4420: the agent's screen is framed under the head card (app.css `.agent-screen`). */}
         <div className="pane agent-screen min-h-0 flex-1 p-1.5" data-agent-screen="">
         {a.terminal === false ? <PromptBox key={a.id} agent={a} send={sendPrompt} source={chatOf?.(a)} choose={chooseOption} onReview={loadDiff ? () => review(a.id) : undefined} approvals={pinnedAsks(a.id)} /> : (
-          terminal && <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
+          terminal && <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
             <TerminalView source={terminal()} label={`${t('focus-terminal')} · ${visible(a.name)}`} dropMachine={machineKey(a)} agent={visible(a.name)} places={typingPlaces(a)} />
-          </Suspense>
+          </Suspense></PartBoundary>
         )}
       </div></>}
     </div>
@@ -187,11 +188,11 @@ function Topology({ state, onOpen, onResolve, onChanges, showMessages, loadHisto
         {whole && <button type="button" className="kit-btn kit-btn--sm ms-auto" onClick={() => setWhole(false)} title="Esc">
           <Icon name="close" className="size-3.5" />{t('map-window-back')}</button>}
       </div>
-      {office ? <Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
+      {office ? <PartBoundary><Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
         <Office state={state} onBoardNavigate={() => setWhole(false)} onOpen={(id) => { setWhole(false); onOpen(id); }} onResolve={onResolve} whole={whole} loadHistory={loadHistory}
           onOpenChanges={onChanges && ((id) => { setWhole(false); onChanges(id); })}
           onMessages={showMessages ? (id) => { setWhole(false); showMessages(id); } : undefined} />
-      </Suspense> : <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages} boards={state.boards} onOpen={(id) => { setWhole(false); onOpen(id); }} />}
+      </Suspense></PartBoundary> : <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages} boards={state.boards} onOpen={(id) => { setWhole(false); onOpen(id); }} />}
     </div>
   );
 }

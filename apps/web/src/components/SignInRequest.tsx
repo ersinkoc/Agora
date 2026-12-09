@@ -1,4 +1,5 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { lazyPart, PartBoundary } from './UpdatedNotice';
 import { t } from '../i18n';
 import { plainText } from '../net/agentKinds';
 import { visible } from '../net/hidden';
@@ -9,7 +10,7 @@ import { Icon } from './Icon';
 import { Button } from './kit';
 
 // Loaded on demand, as everywhere else: a static import would pull the terminal (xterm) into the first page every window loads.
-const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
+const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 // t-606 (ADR-0092 decision 4, option A): an ACP agent a person started could not start because nobody signed it in on that machine. Its
 // machine keeps the start and says how the agent signs in; the owner picks one of those ways, this device signs the choice, and the
@@ -71,9 +72,9 @@ export function SignInRequest({ request, machine, agentName, outcome, onSignIn, 
         <div className="grid gap-2">
           <p role="status" className="m-0 text-[0.8125rem] text-ink">{t('sign-in-running-terminal', { machine: visible(machine) })}</p>
           <div className="h-64 min-h-0 overflow-hidden rounded-s border border-line" data-sign-in-terminal>
-            <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
+            <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
               <TerminalView source={terminal(terminalId)} label={t('sign-in-terminal-label', { agent })} agent={agent} places={{ machine: visible(machine) }} />
-            </Suspense>
+            </Suspense></PartBoundary>
           </div>
         </div>
       ) : state === 'sent' ? (

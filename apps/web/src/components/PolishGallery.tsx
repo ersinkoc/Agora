@@ -1,4 +1,5 @@
 import { useEffect, useId } from 'react';
+import { PartUpdated, UpdatedToast } from './UpdatedNotice';
 import { t } from '../i18n';
 import { drafts } from '../plugins/drafts';
 import type { AgentTileModel, SessionModel } from '../model';
@@ -274,6 +275,11 @@ export function PolishGallery() {
       <div data-polish-asks className="grid max-w-2xl gap-3">
         <ApprovalCard approval={waitedAsk} onResolve={() => {}} />
         <ApprovalCard approval={lastMinuteAsk} onResolve={() => {}} />
+      </div>
+      {/* t-5444: the hub was updated under an open window: the part that could not load, and the window's one toast. */}
+      <div data-polish-updated className="grid max-w-2xl gap-3">
+        <div className="h-40 rounded-l border border-line bg-surface-0"><PartUpdated /></div>
+        <UpdatedToast inline onClose={() => {}} />
       </div>
     </div>
   );

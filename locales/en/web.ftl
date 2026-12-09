@@ -3519,6 +3519,11 @@ board-lane-tabs = Columns
 ask-time-left = { $time } left
 # t-4418: Needs you's page, beside the ask: how long ago the agent asked ("asked 8 min ago").
 needs-asked-ago = asked { $time } ago
+
+# t-5444: a window left open while its hub was updated could not load a part of itself (a terminal, the Office). Never reloads by itself.
+app-updated = Agora was updated. Reload to continue.
+app-updated-reload = Reload
+app-updated-close = Close
 # t-4500: how long ago something happened, short ("6 min ago"); $time is the browser's short unit ("6 min").
 time-ago = { $time } ago
 board-review-read = Read report

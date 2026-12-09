@@ -1,4 +1,5 @@
-import { Suspense, lazy, useCallback, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { Suspense, useCallback, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { lazyPart, PartBoundary } from './UpdatedNotice';
 import { t } from '../i18n';
 import { machineKey, type AgentTileModel } from '../model';
 import type { DiffSource } from '../net/diff';
@@ -19,7 +20,7 @@ import { typingPlaces } from '../terminal/typingChoice';
 // pane of its own that sits beside an agent. Every one shows one agent's folder; the bar on top switches to another folder (another
 // agent's, or the same project on another machine) without leaving the pane. Read-only: nothing here writes to a machine.
 
-const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
+const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 const TITLE: Record<ToolPanel, string> = { terminal: 'focus-terminal', changes: 'ide-tab-changes', files: 'console-files', manager: 'layout-panel-manager' };
 const ICON = { terminal: 'terminal', changes: 'diff', files: 'files', manager: 'folder' } as const;
@@ -152,9 +153,9 @@ export function TerminalPane({ agent, source }: { agent: AgentTileModel; source:
         {agent.branch && <><Icon name="branch" className="ms-1 size-3.5 flex-none" /><span className="min-w-0 truncate font-mono">{visible(agent.branch)}</span></>}
       </div>
       <div className="pane min-h-0 flex-1 p-1.5">
-        <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
+        <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
           <TerminalView source={source} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={machineKey(agent)} agent={visible(agent.name)} places={typingPlaces(agent)} />
-        </Suspense>
+        </Suspense></PartBoundary>
       </div>
     </div>
   );

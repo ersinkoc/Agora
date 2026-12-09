@@ -3401,6 +3401,11 @@ board-col-review-empty = İnceleme bekleyen görev yok.
 board-lane-tabs = Sütunlar
 ask-time-left = { $time } kaldı
 needs-asked-ago = { $time } önce sordu
+
+# t-5444
+app-updated = Agora güncellendi. Devam etmek için yeniden yükleyin.
+app-updated-reload = Yeniden yükle
+app-updated-close = Kapat
 time-ago = { $time } önce
 board-review-read = Raporu oku
 board-review-return = Bekleyenlere geri gönder
