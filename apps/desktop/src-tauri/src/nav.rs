@@ -4,7 +4,9 @@
 //! address the system's opener takes (`agora_platform::is_openable_url`) goes to the person's browser, anything else is dropped.
 //!
 //! On macOS and Linux the webview asks about a frame's navigation too, so the preview's frames ask here as well; they are never opened in
-//! the browser from a navigation (only from a new window, which needs the person's click), so a frame cannot send the person anywhere.
+//! the browser from a navigation, only from a new window, so a frame cannot send the person anywhere. A new window needs no click (WebKit
+//! on macOS lets a page's script open one; t-4696 F1803), so the shell sends one to the browser once a second at most (`main.rs`,
+//! `new_window_opens`).
 
 use tauri::Url;
 

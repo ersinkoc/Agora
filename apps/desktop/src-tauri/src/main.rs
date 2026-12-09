@@ -864,6 +864,18 @@ impl Spaced {
 static BROWSER_OPENS: Spaced = Spaced::new(BROWSER_GAP);
 static ZOOM_STEPS: Spaced = Spaced::new(ZOOM_GAP);
 
+/// t-4696 F1803: how often a page's new window (`window.open`, a `target="_blank"` link) may reach the person's browser. WebKit on macOS
+/// lets a page's script open one with no click (measured: five `window.open` in a row all reached the opener), so the shell spaces them as
+/// it spaces `open_hub_in_browser`: a burst opens one address, and a person's own clicks on links are seldom closer than this.
+const PAGE_OPEN_GAP: std::time::Duration = std::time::Duration::from_secs(1);
+static PAGE_OPENS: Spaced = Spaced::new(PAGE_OPEN_GAP);
+
+/// Whether a page's new window at `now` goes to the person's browser: only an address for it (`Nav::Open`), and only spaced by `opens`.
+/// An address that is dropped takes no turn.
+fn new_window_opens(decision: nav::Nav, opens: &Spaced, now: Instant) -> bool {
+    decision == nav::Nav::Open && opens.allow(now)
+}
+
 /// ADR-0048 Amendment B (t-2321): the hub's page asks the shell to open the hub's own address in the person's browser, where a preview
 /// can open (the app's tunnel cannot carry one). The page passes nothing: the address is the remembered hub's (`hub.json`), so the page
 /// cannot send the browser anywhere else. Taken only from the main window's page while it is the current tunnel's; it works in safe
@@ -1348,7 +1360,7 @@ fn main() {
                 builder
                     .on_navigation(move |url| place(&navigating, url) == nav::Nav::Allow)
                     .on_new_window(move |url, _features| {
-                        if place(&opening, &url) == nav::Nav::Open {
+                        if new_window_opens(place(&opening, &url), &PAGE_OPENS, Instant::now()) {
                             // The opener may take a few seconds to answer; the window never waits for it.
                             std::thread::spawn(move || {
                                 let _ = agora_platform::open_url(url.as_str());
@@ -2320,6 +2332,32 @@ mod tests {
         let opens = super::Spaced::new(super::BROWSER_GAP);
         assert!(opens.allow(t));
         assert!(!opens.allow(t + super::ZOOM_GAP));
+    }
+
+    /// t-4696 F1803: a page's burst of new windows reaches the person's browser once a second at most; a dropped address takes no turn.
+    #[test]
+    fn a_pages_new_windows_reach_the_browser_spaced() {
+        use super::nav::Nav;
+        let opens = super::Spaced::new(super::PAGE_OPEN_GAP);
+        let t = std::time::Instant::now();
+        assert!(!super::new_window_opens(Nav::Drop, &opens, t));
+        assert!(!super::new_window_opens(Nav::Allow, &opens, t));
+        assert!(super::new_window_opens(Nav::Open, &opens, t));
+        for ms in [0, 1, 100, 999] {
+            assert!(
+                !super::new_window_opens(
+                    Nav::Open,
+                    &opens,
+                    t + std::time::Duration::from_millis(ms)
+                ),
+                "{ms} ms after"
+            );
+        }
+        assert!(super::new_window_opens(
+            Nav::Open,
+            &opens,
+            t + super::PAGE_OPEN_GAP
+        ));
     }
 
     /// The window's places as the app keeps them (`place`): before the window reported its origin, only Tauri's own forms of the
