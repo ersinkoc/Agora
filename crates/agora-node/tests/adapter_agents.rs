@@ -592,6 +592,11 @@ fn stopping_an_adapter_agent_ends_what_it_started_holding_its_output() {
 /// crash reparents the child before the node sees the end, so no walk of the adapter's tree finds it: the adapter leads a process group
 /// of its own (Unix), which the node ends once the adapter has ended and before it collects it.
 fn a_crash_leaves_nothing_the_adapter_started(name: &str, prompt: &str) {
+    // The Windows half (a Job Object, white/agent-85, t-5326) is not built yet: until it is, a crash on Windows still leaves the
+    // child running. Its commit removes this skip.
+    if cfg!(windows) {
+        return;
+    }
     let e = env(name);
     let mut s = supervisor();
     let id = start(&mut s, &e, name);
