@@ -24,6 +24,7 @@ import { ATTENTION_DWELL_MS } from '../net/attention';
 import { drafts } from '../plugins/drafts';
 import { PluginMark } from '../plugins/PluginMark';
 import { EarlierChat } from './EarlierChat';
+import { useLinkHint } from './LinkHint';
 import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote } from '../net/desktopDrop';
 
 // What the header shows for an agent that reported no session (no modes, models or context): state, time and tokens only.
@@ -100,6 +101,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
   const [stopFailed, setStopFailed] = useState<string | undefined>(); // the locale key of why the turn did not stop
   const [dropAsk, setDropAsk] = useState(false);
   const log = useRef<HTMLDivElement>(null);
+  const linkHint = useLinkHint();
   const field = useRef<HTMLTextAreaElement>(null);
   const pinned = useRef<HTMLDivElement>(null);
   // #1082: a pane too short for a request card and the conversation draws what it waits on as one row (`PinnedShort`).
@@ -449,7 +451,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
         <SessionBar key={agent.id} part="status" agentKey={agent.id} session={agent.session ?? NO_SESSION} startedMs={agent.startedMs} disabled={agent.closed} state={agent.closed ? undefined : agent.state} tokens={agent.tokens} />
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <div ref={log} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-4 max-md:pt-4" aria-live="polite" aria-label={t('chat-log')} role="log" tabIndex={0}>
+        {linkHint.hint}
+        <div ref={log} onScroll={onScroll} {...linkHint.on} className="min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-4 max-md:pt-4" aria-live="polite" aria-label={t('chat-log')} role="log" tabIndex={0}>
           <div className="mx-auto flex max-w-195 flex-col gap-5 [&>*]:shrink-0">
             {lines.length === 0 && <p className="muted m-0">{t(source ? (send ? 'chat-empty' : 'chat-empty-watching') : (send ? 'prompt-intro' : 'prompt-intro-watching'))}</p>}
             {held.trimmed > 0 && <p role="note" className="muted m-0 self-center text-xs" data-trimmed>{t('chat-trimmed', { count: held.trimmed })}</p>}

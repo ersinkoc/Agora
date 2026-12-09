@@ -6,6 +6,7 @@ import { CommandError } from '../net/live';
 import { transcript } from '../net/transcript';
 import { Item } from './ChatEntry';
 import { Button } from './kit';
+import { useLinkHint } from './LinkHint';
 
 const LIMIT = 1000;
 
@@ -26,6 +27,7 @@ export function EarlierChat({ load, trigger, close, title = t('chat-archive-open
   const [page, setPage] = useState<PageState>(empty);
   const request = useRef(0);
   const log = useRef<HTMLDivElement>(null);
+  const linkHint = useLinkHint();
   const anchor = useRef<number | undefined>(undefined);
 
   const read = async (before: number, version: Uint8Array) => {
@@ -75,7 +77,9 @@ export function EarlierChat({ load, trigger, close, title = t('chat-archive-open
             <Dialog.Title className="m-0 text-base font-semibold normal-case tracking-normal text-ink">{title}</Dialog.Title>
             <Dialog.Close asChild><Button>{t('diff-close')}</Button></Dialog.Close>
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto p-4" ref={log} tabIndex={0} aria-label={title}>
+          <div className="relative flex min-h-0 flex-1 flex-col">
+          {linkHint.hint}
+          <div className="min-h-0 flex-1 overflow-y-auto p-4" ref={log} {...linkHint.on} tabIndex={0} aria-label={title}>
             <div className="mx-auto flex max-w-195 flex-col gap-4">
               {page.status === 'loading' && <p role="status">{t('chat-older-loading')}</p>}
               {page.status === 'changed' && <p role="status">{t('chat-archive-changed')}</p>}
@@ -84,6 +88,7 @@ export function EarlierChat({ load, trigger, close, title = t('chat-archive-open
               {page.status === 'ready' && page.more && page.lines.length < LIMIT && <Button onClick={older}>{t('chat-older')}</Button>}
               {transcript(page.lines).map(item => <Item key={item.id} item={item} notice={line => <p role="note">{noticeText(line, t)}</p>} />)}
             </div>
+          </div>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

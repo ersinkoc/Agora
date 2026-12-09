@@ -43,6 +43,25 @@ function splitLinks(s: string): string[] {
   return out;
 }
 
+// F2540 (t-5210): words that read as an address: a scheme (`https:`, `javascript:`), or a host name with a dot at their start
+// (`github.com/x`, `www.a.b`, `127.0.0.1:8080`), ended by anything a host name cannot hold.
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+const HOST_START = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9][a-z0-9-]*(?::\d{1,5})?(?![a-z0-9-])/i;
+const hostOf = (address: string): string => { try { return new URL(address).host; } catch { return ''; } };
+// A file's own name (`README.md`, `Cargo.lock`) is not an address (agent-204): agents link files by name. Only a bare name with no `/`
+// and no `www.`: words that start with a host and go on with a path (`github.com/x/README.md`) still read as an address.
+const FILE_NAME = /^(?!www\.)[^/]+\.(?:md|rs|ts|tsx|js|json|toml|ya?ml|txt|py|sh|html|css|lock)$/i;
+
+/** A link's words as drawn: as written, unless they read as an address on another host than the one the link opens (`href`, which passed
+ *  `safeLink`); then the address it opens. A link never names one place and opens another (F2540). */
+export function linkText(text: string, href: string): string {
+  const s = text.trim();
+  // The host name first: `github.com:8080` would read as a scheme too.
+  const host = FILE_NAME.test(s) ? undefined : HOST_START.exec(s)?.[0] ?? (SCHEME.test(s) ? hostOf(s) : undefined);
+  if (host === undefined) return text;
+  return host && hostOf(`https://${host}`) === hostOf(href) ? text : href;
+}
+
 // `code` first (nothing inside it is read), then links, then **bold** in what is left. A link is drawn only when its address is a plain
 // web address: [x](javascript:...) stays as the text it was written as, never as a link.
 export function inlines(text: string): Inline[] {
@@ -65,7 +84,7 @@ export function inlines(text: string): Inline[] {
       const md = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/.exec(piece);
       if (md) {
         const href = safeLink(md[2] as string);
-        if (href) push('link', md[1] as string, href); else push('text', piece);
+        if (href) push('link', linkText(md[1] as string, href), href); else push('text', piece);
       } else if (/^https?:\/\//.test(piece)) {
         // A sentence's closing punctuation is not part of the address (cut by hand: `/[.,;:!?]+$/` took time with the square of a run
         // of dots, F2082).

@@ -594,6 +594,8 @@
   .terminal-offer__warn { @apply m-0 text-xs text-ink; }
   .terminal-jump { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-line bg-surface-1 px-3 py-1 text-xs text-ink hover:bg-surface-2; box-shadow: var(--shadow); }
   .terminal-link { @apply pointer-events-none m-0 max-w-full self-start truncate rounded-xs border border-line bg-surface-1 px-2 py-0.5 font-mono text-xs text-ink; }
+  /* F2540 (t-5210): a conversation's link hint is the terminal's, at the conversation's bottom edge, above its text. */
+  .chat-link-hint { @apply absolute bottom-3 start-3 z-10 max-w-[calc(100%-1.5rem)]; }
   .terminal-menu { @apply relative; }
   .terminal-menu__panel { @apply absolute end-0 top-full z-20 mt-1 grid w-64 gap-3 rounded-m border border-line bg-surface-1 p-3 text-xs text-ink; box-shadow: var(--shadow); }
   .approvals { @apply grid gap-4; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }

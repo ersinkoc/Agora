@@ -42,6 +42,31 @@ describe('agent markdown', () => {
     // Inside code nothing is read as a link.
     expect(inlines('`[x](https://a.b)`')).toEqual([{ kind: 'code', text: '[x](https://a.b)' }]);
   });
+  // F2540 (t-5210): a link's words never name another address than the one it opens. Words that read as an address (a scheme, or a
+  // host name with a dot at their start) and name another host give way to the address the link opens; plain words stay.
+  it('draws the address a link opens where its words name another host', () => {
+    const text = (md: string) => inlines(md).find((p) => p.kind === 'link')?.text;
+    expect(text('[https://github.com/agora/agora](https://evil.example/steal)')).toBe('https://evil.example/steal');
+    expect(text('[github.com/agora](https://evil.example/)')).toBe('https://evil.example/');
+    expect(text('[www.github.com](https://evil.example/)')).toBe('https://evil.example/');
+    expect(text('[javascript:void(0)](https://evil.example/)')).toBe('https://evil.example/');
+    expect(text('[github.com\u202e/x](https://evil.example/)')).toBe('https://evil.example/');
+    expect(text('[https://github.com.evil.example/x](https://github.com/x)')).toBe('https://github.com/x');
+    expect(text('[127.0.0.1:8080](https://evil.example/)')).toBe('https://evil.example/');
+    expect(text('[localhost:3000](https://evil.example/)')).toBe('https://evil.example/');
+    // Words that name the host the link opens, in any case, and plain words stay as written.
+    expect(text('[HTTPS://GitHub.com/agora](https://github.com/agora/pulls)')).toBe('HTTPS://GitHub.com/agora');
+    expect(text('[github.com/agora](https://github.com/agora)')).toBe('github.com/agora');
+    expect(text('[github.com:8080/x](https://github.com:8080/y)')).toBe('github.com:8080/x');
+    expect(text('[the docs](https://evil.example/)')).toBe('the docs');
+    // A file's name or path is not an address (agent-204): agents link files by name, and hover and focus show the real address.
+    for (const file of ['README.md', 'src/main.rs', 'Cargo.lock', 'package.json', 'apps/web/src/App.tsx', 'ci.yml'])
+      expect(text(`[${file}](https://github.com/agora/agora/blob/main/${file})`), file).toBe(file);
+    // But words that start with a host stay an address, whatever they end in.
+    expect(text('[github.com/agora/README.md](https://evil.example/)')).toBe('https://evil.example/');
+    expect(text('[www.README.md](https://evil.example/)')).toBe('https://evil.example/');
+    expect(text('[step 2](https://example.com/b)')).toBe('step 2');
+  });
   it('never turns what an agent writes into HTML', () => {
     const all = blocks('<script>alert(1)</script>\n\n[<img src=x onerror=alert(1)>](https://a.b)\n\n| <b>x</b> |\n|---|\n| <i>y</i> |');
     expect(JSON.stringify(all)).not.toContain('"kind":"html"');

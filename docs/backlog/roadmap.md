@@ -265,7 +265,10 @@ checkpoint and retention decision.
     [the round's record](../reviews/2026-12-09-evidence-audit-plugins.md), t-5146; `agora update` itself (the download, the
     version from `/latest`, the swap through a link or into a folder it cannot write, every refusal), two fixes (the program's
     download cut at its signed size, and its temporary folder private as it is made):
-    [the round's record](../reviews/2026-12-09-evidence-audit-update.md), t-5184)
+    [the round's record](../reviews/2026-12-09-evidence-audit-update.md), t-5184; untrusted text in the web window (replies, names,
+    paths, task text, Team chat, the file and diff views' HTML, links and routes, sizes), one fix (a conversation's link named one
+    address and opened another; it now shows where it goes): [the round's record](../reviews/2026-12-09-evidence-audit-untrusted-text.md),
+    t-5210)
   - [x] Hub pairing, sign-in and device trust, one fix to the removed-browser message. [The round’s record](../reviews/2026-12-09-evidence-audit-front-door.md), t-5169.
     Its Part 2 ran live against a disposable hub: sign-in codes, sessions ended while a window is open, a member's and a viewer's
     reach, and codes or tokens in what the hub and node write, no finding, t-5187.
