@@ -69,20 +69,13 @@ pub fn proof_matches(
     ring::hmac::verify(&key, &proof_message(nonce, holder_pid, holder_start), proof).is_ok()
 }
 
-/// ADR-0137: the key at `path`, when it is a regular file of exactly [`PROOF_KEY_LEN`] bytes. At most one byte more is read, and
-/// nothing that is not a regular file is opened, so a FIFO or a huge file put there cannot hold the connect or fill memory.
+/// ADR-0137: the key at `path`, when it is a regular file of exactly [`PROOF_KEY_LEN`] bytes. Refuse a link at the key path and
+/// check the file type on the open handle. A FIFO cannot block the open, and the read is bounded.
 fn read_key(path: &Path) -> Option<[u8; PROOF_KEY_LEN]> {
-    use std::io::Read;
-    if !std::fs::metadata(path).ok()?.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(PROOF_KEY_LEN + 1);
-    std::fs::File::open(path)
+    agora_platform::read_small_regular_file_no_follow(path, PROOF_KEY_LEN as u64)
         .ok()?
-        .take(PROOF_KEY_LEN as u64 + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    bytes.try_into().ok()
+        .try_into()
+        .ok()
 }
 
 fn proof_message(nonce: &[u8; PROOF_KEY_LEN], holder_pid: u32, holder_start: u64) -> Vec<u8> {
@@ -1678,6 +1671,24 @@ mod holder_identity_tests {
         assert_eq!(read_key(&dir), None, "a folder");
         assert_eq!(read_key(&dir.join("none")), None, "missing");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_path_does_not_follow_a_symbolic_link() {
+        let dir = std::env::temp_dir().join(format!("agora-hl-key-link-{}", std::process::id()));
+        agora_platform::ensure_private_dir(&dir).unwrap();
+        let key = [7u8; PROOF_KEY_LEN];
+        let regular = dir.join("regular");
+        let linked = dir.join("hold.key");
+        agora_platform::write_private(&regular, &key).unwrap();
+        std::os::unix::fs::symlink(&regular, &linked).unwrap();
+
+        let control = read_key(&regular);
+        let actual = read_key(&linked);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(control, Some(key), "a plain key file must work");
+        assert!(actual.is_none(), "a symbolic link was read as a holder key");
     }
 
     /// ADR-0137: a holder of version 2 refuses `Hello` of version 3 as the released holder does (`VersionMismatch` with its oldest

@@ -22,6 +22,8 @@ use agora_node::holder_link::{
     LINK_VERSION, LINK_VERSION_PIPES, LINK_VERSION_PROOF, MAX_FRAME, MAX_HELD_AGENTS,
     PROOF_KEY_LEN, WRITE_SLICE,
 };
+use agora_node::holder_note::info_path;
+pub(crate) use agora_node::holder_note::read_identity;
 use agora_platform::{
     ExitStatus, HeldBuffer, HeldProcess, HeldSignal, HeldTerminal, LineWriter, LocalListener,
     LocalStream, Peer, PipeLines, ProcessWatch, PtyConfig, QueueError, TerminalReader,
@@ -126,26 +128,9 @@ pub(crate) fn setup_for_node(home: &Path) -> Option<agora_node::holder::HolderSe
     })
 }
 
-/// `run/hold.pid`: `pid start agents`, so that `agora down` and `agora status` can find the holder and say how many agents it keeps.
-pub(crate) fn info_path(home: &Path) -> PathBuf {
-    home.join("run").join("hold.pid")
-}
-
 /// The running holder of `home` and how many agents it keeps running; `None` when there is none (the file is stale, or missing).
 pub(crate) fn read_info(home: &Path) -> Option<(u32, usize)> {
     read_identity(home).map(|(pid, _, agents)| (pid, agents))
-}
-
-/// [`read_info`] with the holder's start time as `hold.pid` records it, for [`agora_platform::terminate_if_started`].
-pub(crate) fn read_identity(home: &Path) -> Option<(u32, u64, usize)> {
-    let text = std::fs::read_to_string(info_path(home)).ok()?;
-    let mut w = text.split_whitespace();
-    let (pid, start, agents): (u32, u64, usize) = (
-        w.next()?.parse().ok()?,
-        w.next()?.parse().ok()?,
-        w.next()?.parse().ok()?,
-    );
-    (agora_platform::process_start_time(pid) == Some(start)).then_some((pid, start, agents))
 }
 
 /// Decides, from the kernel's record of who connected, whether a peer may use the holder: the verified start time, or `None`.
@@ -1185,6 +1170,34 @@ mod tests {
             p.proc.kill_and_reap();
         }
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_holder_identity_note_is_ignored_through_links() {
+        let dir = std::env::temp_dir().join(format!("agora-hold-info-{}", std::process::id()));
+        let own = dir.join("own");
+        let linked_run = dir.join("linked-run");
+        let linked_note = dir.join("linked-note");
+        for folder in [&own.join("run"), &linked_run, &linked_note.join("run")] {
+            agora_platform::ensure_private_dir(folder).unwrap();
+        }
+        let pid = std::process::id();
+        let start = agora_platform::process_start_time(pid).unwrap();
+        let note = info_path(&own);
+        agora_platform::write_private(&note, format!("{pid} {start} 1\n").as_bytes()).unwrap();
+        agora_platform::link_dir(&own.join("run"), &linked_run.join("run")).unwrap();
+        std::os::unix::fs::symlink(&note, info_path(&linked_note)).unwrap();
+
+        let direct = read_identity(&own);
+        let via_links = (read_identity(&linked_run), read_identity(&linked_note));
+        let stale = format!("{pid} {} 1\n", start + 1);
+        agora_platform::write_private(&note, stale.as_bytes()).unwrap();
+        let mismatched_start = read_identity(&own);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(direct, Some((pid, start, 1)));
+        assert_eq!(mismatched_start, None);
+        assert_eq!(via_links, (None, None), "a linked holder note was accepted");
     }
 
     /// The lock names a supervisor, which runs the node as its child (ADR-0062 item 8): the node is admitted, the supervisor itself is,

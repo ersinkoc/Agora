@@ -241,7 +241,8 @@ checkpoint and retention decision.
     [its record](../reviews/2026-12-06-evidence-audit-t3657.md), t-3657; typing grants and the confirmation buffer, one fix:
     [the round's record](../reviews/2026-12-09-evidence-audit-typing-grants.md), t-4597; macOS confinement, one finding the profile
     cannot close (a confined agent reads other processes' environment: T29's line, ADR-0162 Accepted, option (b)):
-    [the round's record](../reviews/2026-12-09-evidence-audit-macos-confinement.md), t-4649)
+    [the round's record](../reviews/2026-12-09-evidence-audit-macos-confinement.md), t-4649; Unix terminal holder link, two
+    fixes for links in private file paths: [the round's record](../reviews/2026-12-09-evidence-audit-holder-link.md), t-4657)
 
 ## M2. Finish what is half built (all ADRs Accepted)
 

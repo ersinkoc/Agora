@@ -5,9 +5,44 @@
 //! answer from its `Hello`; it writes it to `<home>/run/hold.link` (owner-only) and the readers check that the holder it names still
 //! runs. Nothing here touches the holder or any agent's data.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::holder_link::LINK_VERSION;
+
+const HOLDER_INFO_PATH: &str = "run/hold.pid";
+/// A PID, start time and agent count fit in fewer than 64 bytes, even at their type bounds.
+const MAX_HOLDER_INFO_BYTES: u64 = 128;
+
+/// The holder's identity and agent count note, written as `pid start agents`.
+pub fn info_path(home: &Path) -> PathBuf {
+    home.join(HOLDER_INFO_PATH)
+}
+
+/// Read a holder note and confirm the process has the recorded start time.
+pub fn read_identity(home: &Path) -> Option<(u32, u64, usize)> {
+    let (pid, start, kept) = read_info(home)?;
+    (agora_platform::process_start_time(pid) == Some(start)).then_some((pid, start, kept))
+}
+
+fn read_info(home: &Path) -> Option<(u32, u64, usize)> {
+    // This note can select a process to stop. Refuse links in both path components beneath the home.
+    let file =
+        agora_platform::open_read_beneath_no_follow(home, Path::new(HOLDER_INFO_PATH)).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(MAX_HOLDER_INFO_BYTES)
+        .read_to_string(&mut text)
+        .ok()?;
+    let mut fields = text.split_whitespace();
+    Some((
+        fields.next()?.parse().ok()?,
+        fields.next()?.parse().ok()?,
+        fields.next()?.parse().ok()?,
+    ))
+}
 
 /// `<home>/run/hold.link`: `version pid start` on one line.
 pub fn path(home: &Path) -> PathBuf {
@@ -39,13 +74,16 @@ pub fn old_holder(home: &Path) -> Option<OldHolder> {
 pub(crate) struct RunningHolder {
     pub(crate) pid: u32,
     pub(crate) version: u16,
+    start: u64,
 }
 
 impl RunningHolder {
     pub(crate) fn as_version_one(&self, home: &Path) -> Option<OldHolder> {
         (self.version == LINK_VERSION).then(|| OldHolder {
             pid: self.pid,
-            kept: kept(home, self.pid).unwrap_or(0),
+            kept: read_info(home)
+                .filter(|&(pid, start, _)| pid == self.pid && start == self.start)
+                .map_or(0, |(_, _, kept)| kept),
         })
     }
 }
@@ -65,17 +103,11 @@ pub(crate) fn running_holder(home: &Path) -> Option<RunningHolder> {
     if agora_platform::process_start_time(pid) != Some(start) {
         return None;
     }
-    Some(RunningHolder { pid, version })
-}
-
-/// Agents the holder `pid` keeps, from its own `run/hold.pid` (`pid start agents`).
-fn kept(home: &Path, pid: u32) -> Option<usize> {
-    let text = std::fs::read_to_string(home.join("run").join("hold.pid")).ok()?;
-    let mut w = text.split_whitespace();
-    let p: u32 = w.next()?.parse().ok()?;
-    let _start = w.next()?;
-    let n: usize = w.next()?.parse().ok()?;
-    (p == pid).then_some(n)
+    Some(RunningHolder {
+        pid,
+        version,
+        start,
+    })
 }
 
 #[cfg(test)]
@@ -103,8 +135,10 @@ mod tests {
         assert_eq!(old_holder(&h), None);
         // Version 1 and running (this process stands in for the holder), keeping 2 agents.
         write(&h, 1, me, start);
-        std::fs::write(h.join("run/hold.pid"), format!("{me} {start} 2\n")).unwrap();
+        std::fs::write(info_path(&h), format!("{me} {start} 2\n")).unwrap();
         assert_eq!(old_holder(&h), Some(OldHolder { pid: me, kept: 2 }));
+        std::fs::write(info_path(&h), format!("{me} {} 2\n", start + 1)).unwrap();
+        assert_eq!(old_holder(&h), Some(OldHolder { pid: me, kept: 0 }));
         // Version 2: nothing to say.
         write(&h, 2, me, start);
         assert_eq!(old_holder(&h), None);

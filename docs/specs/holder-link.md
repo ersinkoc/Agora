@@ -202,7 +202,8 @@ next frame's.
 - **`agora down`:** stops the node and hub as before; the holder keeps running. The holder writes `run/hold.pid` (`pid start agents`)
   whenever the number of running agents changes; `agora down` says how many keep running and `agora status` counts them while the
   node is down. `agora down --agents` sends the holder `SIGTERM`: it asks every agent's group to end, kills what remains after 3
-  seconds, and ends. The signal goes only to the process `hold.pid` names by pid and start time (`agora_platform::terminate_if_started`:
+  seconds, and ends. The front door opens the note beneath the home without following a link in place of `run` or `hold.pid`.
+  The signal goes only to the process the note names by pid and start time (`agora_platform::terminate_if_started`:
   on Linux through a pidfd opened before the start time is compared, so a pid given to another process meanwhile is never signalled;
   elsewhere the check, then the signal), and `agora down` stops the node's lock holder the same way.
 - **Known limits:** (1) a selected folder is checked to be in place right before and right after the start, but the holder changes
@@ -481,8 +482,9 @@ unrestricted process of this user could pass them (ADR-0137 Context). Version 3 
   Holder to node: `HelloOkProof`(75: version, holder pid, holder start time, `proof`, 32 bytes), the answer to `Hello(3)` in place of
   `HelloOk`. A field of the wrong length is `Malformed`. Golden fixtures: `challenge`, `hello-ok-proof`.
 - **The proof** is HMAC-SHA256 under the key over the bytes `agora-holder-v1` (ADR-0137's label) and a zero byte that ends it, the nonce, the holder pid (`u32` BE) and the
-  holder start time (`u64` BE) (`holder_proof`). The node reads `hold.key`, which must be a regular file of 32 bytes (it reads at most one byte more), and compares in constant time
-  (`proof_matches`). A key it cannot read, of another length, or a proof that does not match is `NotHolder`, before anything the answer names is
+  holder start time (`u64` BE) (`holder_proof`). The node opens `hold.key` without following a link in its place and checks the file type on
+  that handle. The key must be a regular file of 32 bytes (the read is bounded). The node compares the proof in constant time (`proof_matches`).
+  A key it cannot read, of another length, or a proof that does not match is `NotHolder`, before anything the answer names is
   used; the server and token checks then run as before, as a second layer.
 - **Order.** The node sends `Hello(3)` and its `Challenge` together; a failed `Challenge` write is not an error, since an older holder may
   already have refused and closed, and the answer is read all the same. A holder that speaks 3 reads the `Challenge` (closing a connection whose

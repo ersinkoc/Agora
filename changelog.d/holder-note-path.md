@@ -1,0 +1,1 @@
+- Fixed `agora down --agents` so a symbolic link in the holder's process note path cannot select a holder from another home.
