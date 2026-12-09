@@ -59,7 +59,7 @@ fn the_record_in_force_is_shown_cleaned_with_a_machines_claim_of_a_newer_epoch()
     let store = SqliteStore::open(&hub.join("hub.db")).unwrap();
     let (ok, out) = agora(&home, &["hub", "record", "--hub-dir", dir]);
     assert!(ok, "{out}");
-    assert!(out.contains("No hub record yet"), "{out}");
+    assert!(out.contains("No saved address yet"), "{out}");
 
     let fingerprint = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
     let record = |serial: u64, addresses: Vec<String>| v1::HubRecord {
@@ -98,7 +98,7 @@ fn the_record_in_force_is_shown_cleaned_with_a_machines_claim_of_a_newer_epoch()
     let (ok, out) = agora(&home, &["hub", "record", "--hub-dir", dir]);
     assert!(ok, "{out}");
     assert!(
-        out.contains("Hub record: epoch 1, record 2, confirmed by the owner's device web-3fa9c1."),
+        out.contains("Saved address for your Agora: epoch 1, record 2, confirmed by the owner’s device web-3fa9c1."),
         "{out}"
     );
     // The direction control is taken out, never printed to the terminal.
@@ -117,11 +117,11 @@ fn the_record_in_force_is_shown_cleaned_with_a_machines_claim_of_a_newer_epoch()
         "{out}"
     );
     assert!(
-        out.contains("Machine mac says it follows a newer hub (epoch 3)."),
+        out.contains("Machine mac reports a newer address for your Agora (epoch 3)."),
         "{out}"
     );
     assert!(
-        out.contains("This hub stepped down")
+        out.contains("This machine stopped running your Agora")
             && out.contains("epoch 3")
             && out.contains("superseded-3.db"),
         "{out}"

@@ -2124,7 +2124,7 @@ mod tests {
         agora_node::updates::write_auto_state(&data, "stable", "").unwrap();
         assert_eq!(
             lines(true),
-            ["updates itself from its hub (update.auto = stable)"]
+            ["updates itself from your Agora (update.auto = stable)"]
         );
         // Only for a node that runs: what it found at its start may be old.
         assert!(lines(false).is_empty());
@@ -2227,7 +2227,7 @@ mod tests {
         assert_eq!(line(None, false), None);
         assert_eq!(
             link_line(&say(), None, Some(Some(LinkState::Up)), false).unwrap(),
-            "not connected to a hub"
+            "not connected to an Agora"
         );
     }
 
@@ -2239,7 +2239,7 @@ mod tests {
         let mac = line(route.clone(), true).unwrap();
         assert!(mac.contains("No route to host (os error 65)"), "{mac}");
         assert!(
-            mac.contains("Local Network") && mac.contains("restart the node once more"),
+            mac.contains("Local Network") && mac.contains("restart the local service once more"),
             "{mac}"
         );
         let other = line(route, false).unwrap();

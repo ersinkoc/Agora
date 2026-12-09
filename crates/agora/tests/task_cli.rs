@@ -164,7 +164,7 @@ fn a_machine_without_a_hub_is_told_where_to_run_it() {
     );
     assert_eq!(o.status.code(), Some(1), "{}", err(&o));
     assert!(
-        err(&o).contains("`agora task` reads the boards your hub shows"),
+        err(&o).contains("`agora task` reads the boards your Agora shows"),
         "{}",
         err(&o)
     );

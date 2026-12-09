@@ -71,7 +71,7 @@ fn the_owners_terminal_allows_and_withdraws_a_standby_and_the_hub_keeps_it() {
     let (code, text) = run(&home, &hub_dir, &["hub", "standby", "allow", "laptop"]);
     assert_eq!(code, 0, "{text}");
     assert!(
-        text.contains("laptop may now keep a standby copy of the hub (permission number 1)"),
+        text.contains("laptop may now keep a standby copy of your Agora (permission number 1)"),
         "{text}"
     );
     let (_, text) = run(&home, &hub_dir, &["hub", "standby", "list"]);
@@ -134,7 +134,7 @@ fn the_direct_writers_say_whether_a_standby_holds_the_change() {
     let (code, text) = run(&home, &hub_dir, &["hub", "user", "add", "alice"]);
     assert_eq!(code, 0, "{text}");
     assert!(
-        text.contains("No standby copy is connected to the hub, so nothing had to wait."),
+        text.contains("No standby copy is connected to your Agora, so nothing had to wait."),
         "{text}"
     );
     assert!(text.contains("Added alice as member"), "{text}");
@@ -154,7 +154,10 @@ fn the_direct_writers_say_whether_a_standby_holds_the_change() {
     std::fs::write(other.join("token"), "not-the-token\n").unwrap();
     let (code, text) = run(&home, &other, &["hub", "user", "role", id, "viewer"]);
     assert_eq!(code, 0, "{text}");
-    assert!(text.contains("refused this hub folder's token"), "{text}");
+    assert!(
+        text.contains("refused this Agora data folder's token"),
+        "{text}"
+    );
     assert!(!text.contains("not running"), "{text}");
     let (_, list) = run(&home, &other, &["hub", "user", "list"]);
     assert!(list.contains("viewer"), "{list}");
@@ -169,7 +172,7 @@ fn the_direct_writers_say_whether_a_standby_holds_the_change() {
     let (code, text) = run(&home, &hub_dir, &["hub", "user", "remove", id]);
     assert_eq!(code, 0, "{text}");
     assert!(
-        text.contains("The hub is not running here; the standby copy gets this change once the hub runs again."),
+        text.contains("Your Agora is not running here; the standby copy gets this change once your Agora runs again."),
         "{text}"
     );
     let (_, list) = run(&home, &hub_dir, &["hub", "user", "list"]);

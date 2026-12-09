@@ -143,7 +143,10 @@ fn node_with_custom_data_reports_the_machine_link_before_it_connects() {
             .spawn()
             .unwrap(),
     );
-    let ready = format!("Node is running. Control socket: {}\n", socket.display());
+    let ready = format!(
+        "The local service is running. Control socket: {}\n",
+        socket.display()
+    );
     let end = Instant::now() + Duration::from_secs(60);
     while std::fs::read_to_string(&stdout).unwrap() != ready {
         let exited = node.0.try_wait().unwrap().is_some();
@@ -155,7 +158,10 @@ fn node_with_custom_data_reports_the_machine_link_before_it_connects() {
         std::thread::sleep(Duration::from_millis(50));
     }
     let diagnostic = std::fs::read_to_string(&stderr).unwrap();
-    let expected = format!("This node uses the hub link in {}.", link.display());
+    let expected = format!(
+        "The local service reads the connection settings for your Agora from {}.",
+        link.display()
+    );
     assert!(diagnostic.contains(&expected), "{diagnostic}");
     assert!(data.join(agora_node::daemon::HOME_LOCK_FILE).is_file());
 }
@@ -456,7 +462,7 @@ fn errors_are_rendered_from_codes_and_exit_nonzero() {
     // Listing (ADR-0025): empty first, then one tab-separated line per agent.
     let (code, out, _) = cli(&s, &["agent", "list"]);
     assert_eq!(code, 0);
-    assert_eq!(out.trim(), "This node has no agents.");
+    assert_eq!(out.trim(), "No agents on this machine.");
     let (code, _, err) = cli(
         &s,
         &["agent", "start", "shell", "--project", "demo", "--worktree"],
@@ -587,7 +593,9 @@ fn a_node_with_only_an_interrupted_agent_does_not_say_it_has_none() {
     let _node = start_node(&s);
     let lines = agent_list_lines(&s);
     assert!(
-        !lines.iter().any(|l| l.contains("This node has no agents.")),
+        !lines
+            .iter()
+            .any(|l| l.contains("No agents on this machine.")),
         "{lines:?}"
     );
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -830,7 +838,7 @@ fn a_missing_agent_program_is_said_in_words() {
         assert!(!err.contains("Something went wrong"), "{err}");
     }
     let (_, out, _) = cli(&s, &["agent", "list"]);
-    assert_eq!(out.trim(), "This node has no agents.");
+    assert_eq!(out.trim(), "No agents on this machine.");
 }
 
 #[test]
@@ -841,7 +849,7 @@ fn without_a_node_the_cli_says_so_and_bad_arguments_print_usage() {
     let s = setup("nonode");
     let (code, _, err) = cli(&s, &["agent", "stop", "agent-1"]);
     assert_eq!(code, 1);
-    assert!(err.contains("No node is listening"), "{err}");
+    assert!(err.contains("No local service is listening"), "{err}");
 
     let (code, _, err) = cli(&s, &["agent", "start"]);
     assert_eq!(code, 2);
@@ -891,7 +899,7 @@ fn doctor_notes_a_holder_that_speaks_only_link_version_1() {
     assert_eq!(code, base_code, "{out}{err}");
     assert!(
         out.contains(
-            "Chat agents on this machine are resumed after a node restart, not kept running"
+            "Chat agents on this machine are resumed after a local service restart, not kept running"
         ),
         "{out}"
     );
@@ -1023,7 +1031,7 @@ fn doctor_reports_agents_and_exits_zero_on_a_healthy_machine() {
     }
     assert!(out.contains("codex (built in): "), "{out}");
     // No node is running in this setup: a note, not a failure.
-    assert!(out.contains("[note] No node is running"), "{out}");
+    assert!(out.contains("[note] No local service is running"), "{out}");
 }
 
 #[test]
@@ -1182,7 +1190,7 @@ fn node_stdio_without_a_node_says_so() {
     let s = setup("stdio-none");
     let (code, _, err) = cli(&s, &["node", "stdio"]);
     assert_eq!(code, 1);
-    assert!(err.contains("No node is listening"), "{err}");
+    assert!(err.contains("No local service is listening"), "{err}");
 }
 
 /// ADR-0158: a kind whose agent (the fake agent) starts its MCP configuration's own `agora-mesh` command for each connection a test
@@ -1403,7 +1411,7 @@ fn trust_refuses_a_data_folder_that_holds_none_of_a_nodes_files() {
             let err = String::from_utf8_lossy(&out.stderr);
             assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
             assert!(
-                err.contains("not a node's data folder") && err.contains(d),
+                err.contains("not an Agora data folder for this machine") && err.contains(d),
                 "{args:?}: {err}"
             );
         }
@@ -1640,7 +1648,7 @@ fn with_a_confining_node_the_cli_reads_the_control_token_itself() {
     }
     let (code, out, err) = cli(&s, &["agent", "list"]);
     assert_eq!(code, 0, "{err}");
-    assert!(out.contains("no agents"), "{out}");
+    assert!(out.contains("No agents on this machine."), "{out}");
 
     // Without the file the client has nothing to present: refused, said in words.
     let hidden = s.home.join("hidden.token");

@@ -502,7 +502,10 @@ fn text(say: &Say, role: Role, rule: &RestartRule, e: &Event) -> String {
     let minutes = secs(rule.window_ms) / 60;
     let max = i64::try_from(rule.max_restarts).unwrap_or(i64::MAX);
     match e {
-        Event::NotBound => say.text(key!("supervise-not-bound"), &[("role", r)]),
+        Event::NotBound => say.text(
+            key!("supervise-not-bound"),
+            &[("role", r), ("role_id", role.name().into())],
+        ),
         Event::StopRequest => say.text(key!("supervise-stop-request"), &[("role", r)]),
         Event::Stopped => say.text(key!("supervise-stopped"), &[("role", r)]),
         Event::Refused { end, up_ms } => say.text(
@@ -662,7 +665,10 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
     if !agora_platform::children_can_be_bound() {
         say.err(
             key!("supervise-not-bound"),
-            &[("role", role.label(say).into())],
+            &[
+                ("role", role.label(say).into()),
+                ("role_id", role.name().into()),
+            ],
         );
         return planned(1);
     }
@@ -862,6 +868,21 @@ pub(crate) fn status_lines(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_start_hint_keeps_the_literal_command_for_each_role() {
+        for locale in ["en", "tr"] {
+            let say = Say(agora_i18n::Catalog::for_locale(locale));
+            for (role, command) in [
+                (Role::Hub, "agora hub run"),
+                (Role::Node, "agora node run"),
+                (Role::Standby, "agora hub standby run"),
+            ] {
+                let hint = text(&say, role, &RestartRule::default(), &Event::NotBound);
+                assert!(hint.contains(command), "{locale}: {hint}");
+            }
+        }
+    }
 
     /// The child the tests start: this test binary again, running only `child_helper`, which exits after a while with a code.
     fn child(after_ms: u64, code: i32) -> std::process::Command {

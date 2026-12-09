@@ -1244,7 +1244,7 @@ mod tests {
             );
             line(
                 &[(STATE_FILE, "diverged 999999000 digest\n")],
-                "did not take what the hub sent 1 s ago (digest)",
+                "did not take what your Agora sent 1 s ago (digest)",
             );
             line(
                 &[(STATE_FILE, "copy_unwritable 999999000 \n")],

@@ -593,7 +593,7 @@ fn the_standby_is_a_role_of_the_machine() {
         Duration::from_secs(15),
         || {
             out = isolated(&s, &["status"]).1;
-            out.contains("Standby copy: following the hub")
+            out.contains("Standby copy: following your Agora")
         },
     );
     assert!(out.contains("standby copy"), "the role is named: {out}");
@@ -605,7 +605,7 @@ fn the_standby_is_a_role_of_the_machine() {
     });
     let (_, out) = isolated(&s, &["status"]);
     assert!(
-        out.contains("Standby copy: not running.") && !out.contains("following the hub"),
+        out.contains("Standby copy: not running.") && !out.contains("following your Agora"),
         "{out}"
     );
     let (ok, out) = isolated(&s, &["hub", "standby", "enable"]);
@@ -679,7 +679,7 @@ fn the_standby_is_a_role_of_the_machine() {
     let text =
         String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
     assert!(
-        !out.status.success() && text.contains("runs the hub itself"),
+        !out.status.success() && text.contains("runs your Agora itself"),
         "{text}"
     );
     // `enable` asked whether a login service is registered: on Windows the fake answered, never the real Task Scheduler.

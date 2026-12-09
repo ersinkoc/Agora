@@ -652,7 +652,7 @@ fn the_owners_screen_ends_when_the_hub_goes_away() {
     drop(hub);
     let (ok, text) = screen.finish();
     assert!(!ok, "{text}");
-    assert!(text.contains("The hub did not answer"), "{text}");
+    assert!(text.contains("Your Agora did not answer"), "{text}");
 }
 
 #[test]
@@ -685,7 +685,7 @@ fn wrong_arguments_are_refused_before_anything_happens() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Could not reach the hub"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Could not reach your Agora"));
     nothing_stored(&home);
     // A hub folder with no running hub says so.
     let out = agora(&home, &["pair", "status", "--hub-dir"])
@@ -693,7 +693,7 @@ fn wrong_arguments_are_refused_before_anything_happens() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("No hub is running"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Your Agora is not running"));
 }
 
 /// Feeds `y` lines into `c`'s standard input for as long as it listens: what a script (`yes | agora pair open`) does.
@@ -1148,7 +1148,7 @@ fn a_link_made_while_the_join_waited_is_kept_unless_the_person_asked_to_replace_
         (ok, read("node-id"), read("key.pem"), text)
     };
     let (ok, id, key, text) = joined_meanwhile("kept", &[], false);
-    assert!(!ok && text.contains("already joined a hub"), "{text}");
+    assert!(!ok && text.contains("already joined an Agora"), "{text}");
     assert_eq!((id.as_str(), key.as_str()), ("first", "FIRSTKEY"), "{text}");
     let (ok, id, key, text) = joined_meanwhile("replaced", &["--replace"], false);
     assert!(ok, "{text}");
@@ -1219,7 +1219,7 @@ fn a_link_saved_while_the_join_waited_for_the_folder_is_kept() {
     drop(guard);
     let (ok, text) = m.finish();
     let read = |f: &str| std::fs::read_to_string(link.join(f)).unwrap_or_default();
-    assert!(!ok && text.contains("already joined a hub"), "{text}");
+    assert!(!ok && text.contains("already joined an Agora"), "{text}");
     assert_eq!(
         (read("node-id").as_str(), read("key.pem").as_str()),
         ("first", "FIRSTKEY"),

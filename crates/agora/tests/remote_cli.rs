@@ -459,7 +459,7 @@ fn status_says_what_is_reachable_how_and_whether_a_password_is_set() {
     std::fs::remove_file(e.hub.join("listen")).unwrap();
     let (code, out) = e.run(&["remote", "status"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("No running hub"), "{out}");
+    assert!(out.contains("No running Agora service"), "{out}");
     assert!(out.contains("Screen password: not set"), "{out}");
     assert!(!out.contains("no screen password is set"), "{out}");
 

@@ -1,7 +1,7 @@
 import { FluentResource, type Message } from '@fluent/bundle';
 import { expect, it } from 'vitest';
 
-const sources = import.meta.glob(['../../../locales/en/*.ftl', '!../../../locales/en/cli.ftl'], { eager: true, import: 'default', query: '?raw' });
+const sources = import.meta.glob('../../../locales/en/*.ftl', { eager: true, import: 'default', query: '?raw' });
 const internalWords = /\b(?:hubs?|nodes?|work[- ]?trees?|leas(?:e|es|ed|ing)|meshes?|approvals?|blocked)\b/i;
 
 function visibleText(pattern: Message['value']): string[] {
@@ -20,7 +20,7 @@ function withoutCommandLiterals(text: string): string {
     .replace(/\bagora (?:hub|node|mesh|manual mesh)\b/g, '')
     .replace(/(?:~\/\.agora\/hub\/ca\.pem|--(?:hub(?:-dir)?|old-hub|from-hub)\b|\bagora-mesh\b)/g, '')
     // Literal file names, configuration keys, and the sample host in join help.
-    .replace(/\b(?:agora-(?:hub|node)|hub\.(?:db|example)|node\.toml|mesh\.tell_idle|approvals\.signed_detail|Node\.policy_not_understood)\b/g, '');
+    .replace(/\b(?:agora-(?:hub|node)|hub\.(?:db|example)|node\.toml|mesh\.tell_idle|approvals\.signed_detail|node\.policy_not_understood)\b/g, '');
 }
 
 it('uses UI vocabulary in the English locale', () => {

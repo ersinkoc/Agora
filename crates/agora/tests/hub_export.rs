@@ -261,7 +261,7 @@ fn an_import_goes_into_a_new_folder_and_never_over_state_without_replace_nor_und
             fresh.to_str().unwrap(),
         ],
     );
-    assert!(!ok && text.contains("A hub is running"), "{text}");
+    assert!(!ok && text.contains("An Agora is running"), "{text}");
     assert_eq!(
         files(&fresh).get("hub.db").map(|f| f.0.len()),
         held.map(|f| f.0.len())
@@ -280,7 +280,10 @@ fn an_import_goes_into_a_new_folder_and_never_over_state_without_replace_nor_und
             dir.to_str().unwrap(),
         ],
     );
-    assert!(!ok && text.contains("already holds a hub's data"), "{text}");
+    assert!(
+        !ok && text.contains("already holds an Agora's data"),
+        "{text}"
+    );
     assert!(!files(&dir)
         .keys()
         .any(|n| n.starts_with("hub.db.before-import")));
@@ -336,7 +339,7 @@ fn an_import_refuses_what_is_not_a_hub_database_this_program_knows() {
             target.to_str().unwrap(),
         ],
     );
-    assert!(!ok && text.contains("not an Agora hub database"), "{text}");
+    assert!(!ok && text.contains("not an Agora database"), "{text}");
     let (ok, text) = agora(
         &home,
         &[
@@ -347,7 +350,7 @@ fn an_import_refuses_what_is_not_a_hub_database_this_program_knows() {
             target.to_str().unwrap(),
         ],
     );
-    assert!(!ok && text.contains("not an Agora hub database"), "{text}");
+    assert!(!ok && text.contains("not an Agora database"), "{text}");
     // A hub database from a newer Agora.
     let newer = root.join("newer.db");
     SqliteStore::open(&newer)

@@ -110,7 +110,7 @@ fn a_machine_without_a_hub_is_told_where_to_run_it() {
     let o = team(&root, &root.join("no-hub"), &["show", "demo"]);
     assert_eq!(o.status.code(), Some(1), "{}", err(&o));
     assert!(
-        err(&o).contains("run it on the machine that runs the hub"),
+        err(&o).contains("run it on the machine running your Agora"),
         "{}",
         err(&o)
     );

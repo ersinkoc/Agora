@@ -245,8 +245,8 @@ fn agora_brings_the_machine_up_and_killing_the_interface_leaves_agents_running()
     let mut s = String::new();
     wait_for("the hub and the node", Duration::from_secs(90), || {
         s = run(&home, &["status"]).1;
-        s.contains("The hub is running (process")
-            && s.contains("The node is running (process")
+        s.contains("The Agora service is running (process")
+            && s.contains("The local service is running (process")
             && has_row(&s, &linked)
     });
     // Negative control: the status that says the link is up says nothing of it being down, and the old wording for the configured
@@ -397,14 +397,15 @@ fn agora_brings_the_machine_up_and_killing_the_interface_leaves_agents_running()
     let (code, out, err) = run(&home, &["down"]);
     assert_eq!(code, 0, "{out}{err}");
     let (node_at, hub_at) = (
-        out.find("Stopped the node").expect(&out),
-        out.find("Stopped the hub").expect(&out),
+        out.find("Stopped the local service").expect(&out),
+        out.find("Stopped the Agora service").expect(&out),
     );
     assert!(node_at < hub_at, "{out}");
     assert!(!home.join("run/hub.lock").exists() && !home.join("run/node.lock").exists());
     let (_, s, _) = run(&home, &["status"]);
     assert!(
-        s.contains("The hub is not running") && s.contains("The node is not running"),
+        s.contains("The Agora service is not running")
+            && s.contains("The local service is not running"),
         "{s}"
     );
     if agora_platform::HOLDER_BUILT {
@@ -415,7 +416,7 @@ fn agora_brings_the_machine_up_and_killing_the_interface_leaves_agents_running()
             "plain `agora down` ended the agent"
         );
         assert!(
-            s.contains("agents still running without the node: 1"),
+            s.contains("agents still running without the local service: 1"),
             "{s}"
         );
         let (code, out, err) = run(&home, &["down", "--agents"]);
@@ -532,7 +533,7 @@ fn status_says_not_connected_while_the_hub_refuses_the_node() {
         Duration::from_secs(60),
         || {
             last = run(&home, &["status"]).1;
-            last.contains("The node is running (process") && has_row(&last, &hub)
+            last.contains("The local service is running (process") && has_row(&last, &hub)
         },
     );
     // The reason is shown once a dial has failed; Windows words a refusal differently from Unix, so only there it is not pinned.
@@ -589,7 +590,7 @@ fn a_caller_capturing_the_output_is_not_kept_waiting_by_the_daemons() {
     );
     assert!(text.contains("Agora is running"), "{text}");
     let (_, s, _) = run(&home, &["status"]);
-    assert!(s.contains("The hub is running (process"), "{s}");
+    assert!(s.contains("The Agora service is running (process"), "{s}");
     let (code, _, _) = run(&home, &["down"]);
     assert_eq!(code, 0);
     let _ = std::fs::remove_dir_all(home);
@@ -682,15 +683,19 @@ fn the_supervisor_restarts_a_crashed_node_and_never_leaves_it_behind() {
     let (supervisor, node) = up("first start");
     let (_, s, _) = run(&home, &["status"]);
     assert!(
-        s.contains(&format!("The node is running (process {node}, version"))
-            && s.contains(&format!("its supervisor is process {supervisor})")),
+        s.contains(&format!(
+            "The local service is running (process {node}, version"
+        )) && s.contains(&format!("its supervisor is process {supervisor})")),
         "{s}"
     );
 
     // A second supervisor on this folder finds the lock held and ends without starting anything.
     let (code, _, err) = run(&home, &["supervise", "node"]);
     assert_eq!(code, 1, "{err}");
-    assert!(err.contains("already looks after the node"), "{err}");
+    assert!(
+        err.contains("already looks after the local service"),
+        "{err}"
+    );
     assert_eq!(supervised_child(supervisor), Some(node));
 
     // A crash (after the 10 s that would make it a refusal) is followed by a restart 30 s later.
@@ -698,7 +703,7 @@ fn the_supervisor_restarts_a_crashed_node_and_never_leaves_it_behind() {
     agora_platform::terminate_process(node).unwrap();
     wait_for("the restart notice", Duration::from_secs(10), || {
         let s = run(&home, &["status"]).1;
-        s.contains("The node is not running: it crashed")
+        s.contains("The local service is not running: it crashed")
             && s.contains(&format!(
                 "its supervisor (process {supervisor}) starts it again"
             ))
@@ -724,7 +729,7 @@ fn the_supervisor_restarts_a_crashed_node_and_never_leaves_it_behind() {
     // so "it crashed" alone can be the first crash's line, and `agora down` then comes before the crash is logged (#935, macOS).
     wait_for("the second restart notice", Duration::from_secs(10), || {
         let s = run(&home, &["status"]).1;
-        s.contains("The node is not running: it crashed") && s.contains("(restart 2 of 5)")
+        s.contains("The local service is not running: it crashed") && s.contains("(restart 2 of 5)")
     });
     let stopping = Instant::now();
     let (code, out, err) = run(&home, &["down"]);
@@ -748,7 +753,7 @@ fn the_supervisor_restarts_a_crashed_node_and_never_leaves_it_behind() {
     assert_eq!(code, 0, "{out}{err}");
     assert!(
         out.contains(&format!(
-            "Stopped the node and its supervisor (process {supervisor})"
+            "Stopped the local service and its supervisor (process {supervisor})"
         )),
         "{out}"
     );
@@ -768,10 +773,11 @@ fn the_supervisor_restarts_a_crashed_node_and_never_leaves_it_behind() {
     );
     assert!(!home.join("run/node.lock").exists());
     let (_, s, _) = run(&home, &["status"]);
-    assert!(s.contains("The node is not running"), "{s}");
+    assert!(s.contains("The local service is not running"), "{s}");
     let log = std::fs::read_to_string(home.join("logs/node.log")).unwrap();
     assert_eq!(
-        log.matches("Supervisor: the node ended after").count(),
+        log.matches("Supervisor: the local service ended after")
+            .count(),
         2,
         "the kill and `agora down` are not crashes: {log}"
     );
@@ -847,7 +853,10 @@ fn agora_down_racing_supervisors_never_leaves_one_running_unseen() {
             "round {round}: a lock is left"
         );
         let (_, s, _) = run(&home, &["status"]);
-        assert!(s.contains("The node is not running"), "round {round}: {s}");
+        assert!(
+            s.contains("The local service is not running"),
+            "round {round}: {s}"
+        );
     }
     let _ = std::fs::remove_dir_all(home);
 }
@@ -904,7 +913,7 @@ fn a_service_started_supervisor_finds_its_folder_and_writes_its_log() {
     // slow disk makes last (an empty log here on a busy Linux machine and on Windows CI). Waited for, not read once.
     let mut log = String::new();
     let end = Instant::now() + Duration::from_secs(20);
-    while !log.contains("Node is running") {
+    while !log.contains("The local service is running") {
         assert!(
             Instant::now() < end,
             "the node never said it runs in its log:\n{log}"
@@ -969,7 +978,10 @@ fn a_service_supervisor_exits_0_for_its_own_decisions() {
     );
     let (code, _, err) = run(&home, &["supervise", "node", "--home", &home_arg, "--log"]);
     assert_eq!(code, 0, "{err}");
-    assert!(err.contains("already looks after the node"), "{err}");
+    assert!(
+        err.contains("already looks after the local service"),
+        "{err}"
+    );
     let (code, _, err) = run(&home, &["supervise", "node"]);
     assert_eq!(code, 1, "{err}");
     let (code, out, err) = run(&home, &["down"]);
@@ -1697,7 +1709,7 @@ fn agora_down_while_an_agent_starts_still_keeps_the_usage_being_gathered() {
     let _ = std::fs::remove_dir_all(home);
 }
 
-/// The process ids `agora status` names for `role` (`hub` or `node`): the role's own process and its supervisor.
+/// The process ids `agora status` names for a displayed role: its own process and its supervisor.
 #[cfg(unix)]
 fn role_pids(status: &str, role: &str) -> Vec<u32> {
     let line = status
@@ -1769,8 +1781,8 @@ fn a_power_loss_takes_hub_node_and_agents_at_once_and_all_come_back_by_themselve
             Duration::from_secs(90),
             || {
                 s = run(&home, &["status"]).1;
-                s.contains("The hub is running (process")
-                    && s.contains("The node is running (process")
+                s.contains("The Agora service is running (process")
+                    && s.contains("The local service is running (process")
                     && has_row(&s, &linked)
             },
         );
@@ -1812,8 +1824,8 @@ fn a_power_loss_takes_hub_node_and_agents_at_once_and_all_come_back_by_themselve
         .unwrap()
         .to_string();
     let old_terminal = pid_of(&terminal);
-    let mut everything: Vec<u32> = role_pids(&status, "hub");
-    everything.extend(role_pids(&status, "node"));
+    let mut everything: Vec<u32> = role_pids(&status, "Agora service");
+    everything.extend(role_pids(&status, "local service"));
     everything.push(pid_in(&home, "hold.pid"));
     everything.extend([pid_of(&structured), old_terminal]);
     assert!(

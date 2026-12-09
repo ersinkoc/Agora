@@ -134,7 +134,7 @@ fn the_owners_terminal_takes_over_from_the_export_with_a_new_ca() {
     // No terminal and no --yes: shown, nothing changed.
     let (code, out) = takeover(&s, &[]);
     assert_eq!(code, 2, "{out}");
-    assert!(out.contains("instead of \"blackview\" (epoch 2)"), "{out}");
+    assert!(out.contains("in place of \"blackview\" (epoch 2)"), "{out}");
     assert!(out.contains("mac.example:7443"), "{out}");
     assert!(
         out.contains("Machine old-laptop") && out.contains("join again"),
@@ -146,7 +146,10 @@ fn the_owners_terminal_takes_over_from_the_export_with_a_new_ca() {
     assert_eq!(code, 2, "{out}");
     let (code, out) = takeover(&s, &["--yes", "--old-hub", "mac"]);
     assert_eq!(code, 1, "{out}");
-    assert!(out.contains("not \"mac\""), "{out}");
+    assert!(
+        out.contains("The export is from \"blackview\". You entered \"mac\"."),
+        "{out}"
+    );
     no_hub(&s);
     // With --yes and the old hub's name: done.
     let (code, out) = takeover(&s, &["--yes", "--old-hub", "blackview"]);
@@ -242,7 +245,7 @@ fn the_person_types_the_old_hubs_name_to_confirm() {
         let mut p = spawn(&cfg).expect("spawn takeover");
         let mut seen = String::new();
         let end = Instant::now() + Duration::from_secs(20);
-        while !seen.contains("type the old hub's name") {
+        while !seen.contains("type the previous machine’s name") {
             assert!(Instant::now() < end, "never asked; got: {seen:?}");
             if let Ok(chunk) = p.output().recv_timeout(Duration::from_millis(100)) {
                 seen.push_str(&String::from_utf8_lossy(&chunk));

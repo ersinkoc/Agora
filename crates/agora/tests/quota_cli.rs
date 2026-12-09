@@ -122,7 +122,7 @@ fn the_owners_terminal_sets_a_projects_plan_limit_sharing_and_the_hub_keeps_it()
     assert_eq!(code, 1, "{text}");
     assert!(
         text.contains(
-            "Error approval.signature_invalid: Approval quota_project could not be verified."
+            "Error approval.signature_invalid: Could not verify the answer (request: quota_project)."
         ),
         "{text}"
     );

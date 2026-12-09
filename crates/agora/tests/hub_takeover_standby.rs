@@ -464,7 +464,7 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     // Without `--yes` and with nobody to ask: the offer, a warning that the old hub answers, and nothing taken over.
     let (ok, out) = takeover(&[]);
     assert!(
-        !ok && out.contains("Careful: the old hub still answers"),
+        !ok && out.contains("Careful: the previous machine still answers"),
         "{out}"
     );
     m.as_it_was(&out);
@@ -479,14 +479,17 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     );
     let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
     assert!(
-        !ok && !out.contains("cannot be proven") && out.contains("old hub still answers"),
+        !ok && !out.contains("cannot be proven") && out.contains("previous machine still answers"),
         "{out}"
     );
     m.as_it_was(&out);
     wait_known();
     // The old hub still answers: unattended, nothing is taken over.
     let (ok, out) = takeover(&["--yes", "--old-hub", "blackview", "--accept-unknown-lag"]);
-    assert!(!ok && out.contains("old hub still answers"), "{out}");
+    assert!(
+        !ok && out.contains("previous machine still answers"),
+        "{out}"
+    );
     m.as_it_was(&out);
     wait_known();
     // At its last contact the copy lacked 50 positions, a second after the head (agent-113's review: positions, not seconds):
@@ -518,7 +521,7 @@ fn a_standby_copy_takes_over_only_when_it_should() {
         "100",
     ]);
     assert!(
-        !ok && !out.contains("more than the") && out.contains("old hub still answers"),
+        !ok && !out.contains("more than the") && out.contains("previous machine still answers"),
         "{out}"
     );
     m.as_it_was(&out);
@@ -540,7 +543,7 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     std::fs::write(&state, "refused 1 hub.superseded\n").unwrap();
     let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
     assert!(
-        !ok && out.contains("someone has taken over already"),
+        !ok && out.contains("A newer address for your Agora is already saved"),
         "{out}"
     );
     m.as_it_was_stopped(&out);
@@ -549,7 +552,7 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     std::fs::write(standby.join("fenced"), "hub.superseded 1\n").unwrap();
     let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
     assert!(
-        !ok && out.contains("someone has taken over already"),
+        !ok && out.contains("A newer address for your Agora is already saved"),
         "{out}"
     );
     m.as_it_was_stopped(&out);
@@ -596,7 +599,7 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     }
     let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
     assert!(
-        !ok && out.contains("someone has taken over already"),
+        !ok && out.contains("A newer address for your Agora is already saved"),
         "{out}"
     );
     m.as_it_was_stopped(&out);
@@ -637,7 +640,10 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     back(&mut old_hub);
     // The old hub's name typed wrong: nothing changes (and the standby, started again, no longer knows its lag: the hub is gone).
     let (ok, out) = takeover(&["--yes", "--old-hub", "mac", "--accept-unknown-lag"]);
-    assert!(!ok && out.contains("not \"mac\""), "{out}");
+    assert!(
+        !ok && out.contains("The export is from \"blackview\". You entered \"mac\"."),
+        "{out}"
+    );
     m.as_it_was(&out);
     back(&mut old_hub);
 
@@ -679,8 +685,7 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     // ADR-0086 Amendment D: the head came on the stream and the run heard it all along, so the lag is known (none here, the copy had
     // caught up): no `--accept-unknown-lag`, and no audit row for an unknown lag.
     assert!(
-        out.contains("lacked 0 positions of the hub's head")
-            && out.contains("no longer keeps a standby copy"),
+        out.contains("lacked 0 positions behind your Agora") && out.contains("now runs your Agora"),
         "{out}"
     );
     let new_dir = laptop.join("hub");
@@ -1032,7 +1037,10 @@ fn a_second_standby_follows_the_new_hub_and_cannot_take_over_from_it() {
         "--old-hub",
         "mac",
     ]);
-    assert!(!ok && out.contains("old hub still answers"), "{out}");
+    assert!(
+        !ok && out.contains("previous machine still answers"),
+        "{out}"
+    );
     second.as_it_was(&out);
     drop(node);
     drop(new_hub);
