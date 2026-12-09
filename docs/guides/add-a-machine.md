@@ -27,8 +27,9 @@ The local service on that machine can keep running: it follows the new address o
 **Windows:** allow Agora in the Windows Firewall prompt (private networks). `agora doctor` says whether the firewall lets other
 machines in.
 
-If your browser link uses `localhost` and stops opening after the restart, continue in the terminal below. Once the new machine
-joins, you can open the browser from it with `agora web` as shown in step 5.
+A browser page you opened at a `localhost` address stops reaching your Agora after the restart: run `agora web` on this machine
+for a sign-in address on the new one (here `https://192.168.2.111:7443/`).
+A link-local IPv6 address (one that starts with `fe80:`) can't be opened in a browser: listen on an address your network routes.
 
 ## 2. Open your Agora for new machines
 

@@ -731,12 +731,12 @@ fn desktop_app_page() -> String {
         .to_string()
 }
 
-/// The hub the desktop app opens and the file of the CA that signed its certificate: this machine's hub (`localhost:<port>`, the hub's
-/// `ca.pem`), else the hub this machine joined (its link folder's address and `ca.pem`). `None` when neither is set up.
+/// The hub the desktop app opens and the file of the CA that signed its certificate: this machine's hub (where its listener is reached,
+/// [`own_hub_authority`], and the hub's `ca.pem`), else the hub this machine joined (its link folder's address and `ca.pem`). `None` when neither is set up.
 fn desktop_hub(home: &Path, m: &Machine) -> Option<(String, PathBuf)> {
     if m.has("hub") {
-        let port = hub_addr(home, m)?.parse::<SocketAddr>().ok()?.port();
-        return Some((format!("localhost:{port}"), m.hub_dir.join("ca.pem")));
+        let listen = own_hub_listener(home, m)?;
+        return Some((own_hub_authority(listen), m.hub_dir.join("ca.pem")));
     }
     if !m.has("node") {
         return None;
@@ -919,11 +919,10 @@ fn open(say: &Say, home: &Path, m: &Machine, ui: Ui) -> ExitCode {
                     return ExitCode::from(1);
                 }
             };
-            let Some(port) = addr.parse::<SocketAddr>().ok().map(|a| a.port()) else {
+            let Some(listen) = own_hub_listener(home, m) else {
                 return failed(say, &m.hub_listen);
             };
-            // The code is in the fragment, which the browser never sends; the page trades it for a session at once.
-            let url = format!("https://localhost:{port}/#code={code}");
+            let url = web_sign_in_url(listen, &code);
             // No terminal needed: a desktop launcher or shortcut runs `agora web` without one.
             if may_open_browser_here(false) && agora_platform::open_url(&url).is_ok() {
                 say.out(key!("frontdoor-web-opened"), &[]);
@@ -1153,17 +1152,32 @@ fn hub_addr(home: &Path, m: &Machine) -> Option<String> {
         .or_else(|| m.local_addr())
 }
 
-/// A wildcard listener is reached through the certificate's `localhost` name. A specific address other than the default IPv4
-/// loopback must be dialled at that address; it is named in the leaf when the hub binds.
-fn own_hub_url(listen: SocketAddr) -> String {
+/// The host and port of a URL that reaches this machine's own hub on `listen`, for its node, its browser and its desktop app alike: a
+/// wildcard listener or the default IPv4 loopback is reached through the certificate's `localhost` name. A specific address other
+/// than that must be dialled at that address, which the leaf names when the hub binds (t-5316: `localhost` reaches nothing there).
+fn own_hub_authority(listen: SocketAddr) -> String {
     if listen.ip().is_unspecified() || listen.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST) {
-        format!("wss://localhost:{}", listen.port())
+        format!("localhost:{}", listen.port())
     } else {
-        format!(
-            "wss://{}",
-            agora_protocol::dial::url_authority(&listen.to_string())
-        )
+        agora_protocol::dial::url_authority(&listen.to_string())
     }
+}
+
+fn own_hub_url(listen: SocketAddr) -> String {
+    format!("wss://{}", own_hub_authority(listen))
+}
+
+/// The address this machine's hub listens on: the running hub's, else the saved one, else the default IPv4 loopback on the saved port.
+fn own_hub_listener(home: &Path, m: &Machine) -> Option<SocketAddr> {
+    running_hub_listener(home, m)
+        .or_else(|| m.hub_listen.parse().ok())
+        .or_else(|| Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), m.port()?)))
+}
+
+/// The address `agora web` opens or prints: the hub's own page, with the one-time sign-in code in the fragment, which the browser
+/// never sends; the page trades it for a session at once.
+fn web_sign_in_url(listen: SocketAddr, code: &str) -> String {
+    format!("https://{}/#code={code}", own_hub_authority(listen))
 }
 
 /// Keep the managed node's route in step with its own hub once the new listener is bound. The link's guard serializes this with
@@ -2434,6 +2448,62 @@ mod tests {
         assert!(lock_kept);
         assert!(code == ExitCode::from(1));
         assert!(plain_stopped && plain_code == ExitCode::SUCCESS);
+    }
+
+    /// t-5316: the desktop app is given this machine's hub where it listens: `localhost` for a wildcard or the default loopback, the
+    /// address itself otherwise (nothing answers on `localhost` there).
+    #[test]
+    fn the_desktop_app_reaches_the_own_hub_where_it_listens() {
+        let home = tmp("desktop-hub");
+        let mut m = Machine {
+            roles: vec!["hub".into()],
+            ui: Ui::None,
+            hub_listen: "172.18.0.2:7443".into(),
+            hub_names: vec!["localhost".into()],
+            hub_dir: home.join("hub"),
+            node_projects: vec![],
+            resume: None,
+        };
+        let ca = m.hub_dir.join("ca.pem");
+        assert_eq!(
+            desktop_hub(&home, &m),
+            Some(("172.18.0.2:7443".into(), ca.clone()))
+        );
+        m.hub_listen = "[fd00::5]:7443".into();
+        assert_eq!(
+            desktop_hub(&home, &m),
+            Some(("[fd00::5]:7443".into(), ca.clone()))
+        );
+        for wildcard in ["0.0.0.0:7443", "[::]:7443", "127.0.0.1:7443"] {
+            m.hub_listen = wildcard.into();
+            assert_eq!(
+                desktop_hub(&home, &m),
+                Some(("localhost:7443".into(), ca.clone()))
+            );
+        }
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// t-5316: `agora web`'s address. A wildcard or the default IPv4 loopback is the certificate's `localhost`; any other address is
+    /// named in the leaf when the hub binds, so the browser is sent there (an IPv6 one in brackets, a zone as `%25`, RFC 6874).
+    #[test]
+    fn the_sign_in_address_is_where_the_hub_listens() {
+        for (listen, host) in [
+            ("0.0.0.0:7443", "localhost:7443"),
+            ("[::]:7443", "localhost:7443"),
+            ("127.0.0.1:7443", "localhost:7443"),
+            ("127.0.0.2:7443", "127.0.0.2:7443"),
+            ("172.18.0.2:7443", "172.18.0.2:7443"),
+            ("[::1]:7443", "[::1]:7443"),
+            ("[fd00::5]:7443", "[fd00::5]:7443"),
+            ("[fe80::1%2]:7443", "[fe80::1%252]:7443"),
+        ] {
+            assert_eq!(
+                web_sign_in_url(listen.parse().unwrap(), "AB12"),
+                format!("https://{host}/#code=AB12"),
+                "{listen}"
+            );
+        }
     }
 
     /// `agora --listen` changes the hub's address from its next start on, but the front door then looked for the running hub at the

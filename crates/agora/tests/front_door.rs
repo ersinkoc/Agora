@@ -474,6 +474,25 @@ fn the_local_node_follows_the_hubs_listener_after_a_restart() {
     // The front door returns once both run; the node may still be dialling, so wait for its link as the other tests do.
     wait_for_link(&home, &url);
     assert_eq!(std::fs::read(link.join("cert.pem")).unwrap(), cert);
+    // t-5316: `agora web` gives the address the hub answers on. A specific address is named in the leaf (the node above dialled it),
+    // and `localhost` reaches nothing there; a port change on the default loopback stays `localhost`.
+    let web = agora(&home, &["web"])
+        .env("AGORA_NO_BROWSER", "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&web.stdout);
+    assert!(
+        web.status.success(),
+        "{said}{}",
+        String::from_utf8_lossy(&web.stderr)
+    );
+    let (ip, port) = next.rsplit_once(':').unwrap();
+    let host = if ip == "127.0.0.1" {
+        format!("localhost:{port}")
+    } else {
+        next.clone()
+    };
+    assert!(said.contains(&format!("https://{host}/#code=")), "{said}");
 
     // Login services have separate supervisors, so the node can still be running when the hub restarts.
     let node = lock_pid(&home, "node").unwrap();
