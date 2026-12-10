@@ -557,11 +557,12 @@ impl Node {
                 // The mesh server holds the spawner (`set_helpers`), so the spawner holds it weakly.
                 leader: {
                     let mesh = Arc::downgrade(&mesh);
-                    let node = cfg.node_id.clone();
-                    Box::new(move |project: &str, agent: &AgentId, run: [u8; 16]| {
-                        mesh.upgrade()
-                            .is_some_and(|m| m.is_bound_leader(project, &node, agent, run))
-                    })
+                    Box::new(
+                        move |project: &str, node: &str, agent: &AgentId, run: [u8; 16]| {
+                            mesh.upgrade()
+                                .is_some_and(|m| m.is_bound_leader(project, node, agent, run))
+                        },
+                    )
                 },
             }),
         );

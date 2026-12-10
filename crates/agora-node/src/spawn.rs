@@ -525,8 +525,8 @@ pub struct Granting {
     pub leader: LeaderCheck,
 }
 
-/// `(project, agent, run)` → the agent is the project's leader, bound to that run now.
-pub type LeaderCheck = Box<dyn Fn(&str, &AgentId, [u8; 16]) -> bool + Send + Sync>;
+/// `(project, node, agent, run)` → the agent of that machine is the project's leader, bound to that run now.
+pub type LeaderCheck = Box<dyn Fn(&str, &str, &AgentId, [u8; 16]) -> bool + Send + Sync>;
 
 /// See [`Spawner::pause_next_filing`].
 type FilingPause = (
@@ -861,53 +861,73 @@ impl Spawner {
         let Some(g) = self.granting.as_ref() else {
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "start-grant"));
         };
-        // The grant's own rate replaces the attempts a minute (agent-224's Q4), which bound only refused starts here; then the
-        // one-start-at-a-time slot of `reserve`.
-        {
-            let mut st = self.st();
-            let now = Instant::now();
-            let seen = st.granted_refused.entry(caller.clone()).or_default();
-            while seen
-                .front()
-                .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60))
-            {
-                seen.pop_front();
-            }
-            if seen.len() >= STARTS_PER_MINUTE {
-                // One record per minute, as for the attempts of `reserve`.
-                let record = st
-                    .rate_noted
-                    .get(caller)
-                    .is_none_or(|t| now.duration_since(*t) >= Duration::from_secs(60));
-                drop(st);
-                let e = Error::new(ErrorCode::MeshRateLimited);
-                if !record {
-                    return Err(e);
-                }
-                self.st().rate_noted.insert(caller.clone(), now);
-                return Err(self.refused(caller, &a.kind, &folder_shown, e));
-            }
-            if !st.busy.insert(caller.clone()) {
-                drop(st);
-                return Err(self.granted_refusal(
-                    caller,
-                    &a.kind,
-                    &folder_shown,
-                    helper_limit("pending", 1),
-                ));
-            }
-        }
-        let slot = Slot {
-            spawner: self,
-            caller: caller.clone(),
-            kept: false,
-        };
+        let slot = self.granted_slot(caller, &a.kind, &folder_shown)?;
         let refuse = |e: Error| self.granted_refusal(caller, &a.kind, &folder_shown, e);
         let mut req = check_prompt(&a.prompt)
             .and_then(|()| self.check(caller, a, true))
             .map_err(refuse)?;
-        let (_, helper_project) =
-            crate::directory::inspect(&req.folder, &self.node_id, false).map_err(refuse)?;
+        // A run not known yet (its first report not in) is no leader's.
+        let leader = run.is_some_and(|run| (g.leader)(project, &self.node_id, caller, run));
+        let skips = self
+            .grant_decides(g, project, caller.as_str(), leader, &mut req)
+            .map_err(refuse)?;
+        // Not `may_start`: once the grant ends, a helper it started asks under the old rules, as a helper with no such decision.
+        let outcome = self.launch(&req, false);
+        self.granted_launched(g, &req, skips, &outcome);
+        drop(slot);
+        Ok(Self::new_ticket(&mut self.st(), Some(outcome)))
+    }
+
+    /// The gate before a granted start's decision: the asker's refused starts a minute (the grant's own rate replaces the attempts a
+    /// minute, agent-224's Q4; past six, `mesh.rate_limited`, recorded once a minute), then the one-start-at-a-time slot of `reserve`.
+    /// `caller` is the asker as this machine names it (`<origin>/<agent>` for an asker on another machine).
+    fn granted_slot(&self, caller: &AgentId, kind: &str, folder: &str) -> Result<Slot<'_>, Error> {
+        let mut st = self.st();
+        let now = Instant::now();
+        let seen = st.granted_refused.entry(caller.clone()).or_default();
+        while seen
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60))
+        {
+            seen.pop_front();
+        }
+        if seen.len() >= STARTS_PER_MINUTE {
+            // One record per minute, as for the attempts of `reserve`.
+            let record = st
+                .rate_noted
+                .get(caller)
+                .is_none_or(|t| now.duration_since(*t) >= Duration::from_secs(60));
+            drop(st);
+            let e = Error::new(ErrorCode::MeshRateLimited);
+            if !record {
+                return Err(e);
+            }
+            self.st().rate_noted.insert(caller.clone(), now);
+            return Err(self.refused(caller, kind, folder, e));
+        }
+        if !st.busy.insert(caller.clone()) {
+            drop(st);
+            return Err(self.granted_refusal(caller, kind, folder, helper_limit("pending", 1)));
+        }
+        Ok(Slot {
+            spawner: self,
+            caller: caller.clone(),
+            kept: false,
+        })
+    }
+
+    /// The grant's decision on a checked start of `project` asked by `asker` (`leader`: the project's bound leader run): the asked
+    /// options (agent-224's Q3), the plan, the machine's policy and every agent running here (decision 5). Covered: `req` carries the
+    /// grant and, when the grant skips and the kind has the option, the option that skips permissions; answers whether it skips.
+    fn grant_decides(
+        &self,
+        g: &Granting,
+        project: &str,
+        asker: &str,
+        leader: bool,
+        req: &mut Request,
+    ) -> Result<bool, Error> {
+        let (_, helper_project) = crate::directory::inspect(&req.folder, &self.node_id, false)?;
         let (skip, reads_plan) = {
             let sup = self.sup();
             (
@@ -924,9 +944,7 @@ impl Spawner {
             .unwrap_or(false);
         // agent-224's Q3: an asked option that skips permissions is the grant's to give; a grant that does not skip refuses it.
         if !grant_skips && req.options.iter().any(|(_, _, skips)| *skips) {
-            return Err(refuse(
-                Error::new(ErrorCode::AgentStartNotGranted).with("reason", "option"),
-            ));
+            return Err(Error::new(ErrorCode::AgentStartNotGranted).with("reason", "option"));
         }
         let plan = g
             .plans
@@ -934,10 +952,8 @@ impl Spawner {
             .unwrap_or_else(|e| e.into_inner())
             .plan(&req.kind, reads_plan, now);
         let skip_refused_by = skip.as_ref().and_then(|(_, _, refused)| *refused);
-        // A run not known yet (its first report not in) is no leader's.
-        let leader = run.is_some_and(|run| (g.leader)(project, caller, run));
         let ask = crate::start_grants::Ask {
-            asker: caller.as_str(),
+            asker,
             leader,
             kind: &req.kind,
             folder: Path::new(&req.folder),
@@ -962,8 +978,7 @@ impl Spawner {
                 skip_refused_by,
             };
             grants.decide(project, &ask, plan, machine, now, &verify)
-        }
-        .map_err(refuse)?;
+        }?;
         req.grant_id = granted.grant_id.clone();
         req.grant_project = project.to_string();
         if granted.skip_permissions {
@@ -973,24 +988,24 @@ impl Spawner {
                 }
             }
         }
-        // Not `may_start`: once the grant ends, a helper it started asks under the old rules, as a helper with no such decision.
-        let outcome = self.launch(&req, false);
+        Ok(granted.skip_permissions)
+    }
+
+    /// After a granted launch: the grant's in-flight count goes down, and a started agent's skip is kept; a failed launch is recorded
+    /// as the asker's refused start.
+    fn granted_launched(&self, g: &Granting, req: &Request, skips: bool, outcome: &StartOutcome) {
         g.grants
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .launched();
-        match &outcome {
+        match outcome {
             Ok(agent) => {
-                self.st()
-                    .granted_skips
-                    .insert(agent.clone(), granted.skip_permissions);
+                self.st().granted_skips.insert(agent.clone(), skips);
             }
             Err(e) => {
-                self.refused(caller, &req.kind, &req.folder, e.clone());
+                self.refused(&req.caller, &req.kind, &req.folder, e.clone());
             }
         }
-        drop(slot);
-        Ok(Self::new_ticket(&mut self.st(), Some(outcome)))
     }
 
     /// [`Self::refused`] for a granted start's refusal, counted against the asker's refused starts a minute.

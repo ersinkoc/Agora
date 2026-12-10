@@ -3758,7 +3758,16 @@ from its own step (t-5861 step 3): until then no grant reaches a node.
   and announces `AgentStarted` with `parent_agent_id` (who asked) and `start_grant_id` (41), which the node's ledger keeps across a restart.
   A carried start answers `HelperStartAccepted` with `granted` and the start grant's id. `HelperStart.from_project_id` (17) is the asking
   machine's word for the asking agent's project; `who` checks it and the team's bound leader run, and against a hostile hub it is
-  advisory: the owner-signed machine, project, kinds, folders, limits and end are the boundary (threat model T130). The log says each
+  advisory: the owner-signed machine, project, kinds, folders, limits and end are the boundary (threat model T130). **Carried starts
+  (2b-3):** the asking machine fills `from_project_id` with the asking agent's project as it keeps it (the folded id) and keeps its own
+  checks (the asker may ask, its depth, its helpers), so under ADR-0170 a project's top agent, its leader, starts agents on any machine.
+  The receiving machine takes a carried start only when its own `mesh.remote_helpers` policy allows carried starts at all; then a grant
+  in force there for `from_project_id` decides it alone (the asker named `<origin>/<agent>`; `leader` is the team's bound leader run on
+  the asking machine), with the grant's limits in place of ADR-0119's helpers per machine and per run, and its refusal code is the
+  answer; a start that names no project, or one with no grant here, is ADR-0119's as before. A carried start refused by the checks
+  before the grant is chosen (the policy, the folder, the kind, the depth, the prompt) is answered and recorded as on ADR-0119's path,
+  whose own limits bound it: it does not count against the grant's refused starts a minute and is no `AgentStartRefused`. The helper's `AgentStarted` names its
+  asker by `parent_node_id` and `parent_node_agent_id`, `start_grant_id`, and no `parent_run_id`. The log says each
   start (`AgentStarted` with the grant, and the prompt as every helper's first prompt is recorded, by its SHA-256 when long), each refusal
   (`AgentStartRefused` with its code; the `reason` or `limit` goes to the asking agent, and with t-5916 to the log too).
   **t-5916**: `AgentStartRefused.detail` (5) carries the deciding param (the `reason`, `limit` or `policy` above; at most 32 bytes),

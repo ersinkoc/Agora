@@ -405,6 +405,18 @@ impl Spawner {
         }
         let asker = Asker::from(h);
         let req = self.remote_check(h, &asker)?;
+        // ADR-0170 (t-5861 2b-3): the regime is chosen once. A start grant in force here for the asker's project decides the start:
+        // never a card, never a standing grant of ADR-0119.
+        if let Some(g) = self.granting.as_ref() {
+            let in_force = !h.from_project_id.is_empty()
+                && g.grants
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .in_force(&h.from_project_id, now_ms);
+            if in_force {
+                return self.remote_granted(g, h, &asker, req);
+            }
+        }
         self.recheck_remote_grants(now_ms);
         let granted = {
             // The view of the node is taken under this lock, so starts covered at once by one grant each see the others.
@@ -501,6 +513,47 @@ impl Spawner {
             ttl_ms: ttl,
             granted: false,
             grant_id: String::new(),
+        })
+    }
+
+    /// ADR-0170 (t-5861 2b-3): a start carried from another machine under this machine's start grant for the asker's project
+    /// (`HelperStart.from_project_id`, the asking machine's word: who it lets through is checked against the team's bound leader run,
+    /// and the grant's own machine, kinds, folders and limits are the boundary, T130). The grant's limits replace ADR-0119's per-origin
+    /// and per-run limits. Covered: started, answered `granted` with the start grant's id, its outcome sent as for any carried start.
+    /// Not covered: the grant's code is the answer.
+    fn remote_granted(
+        &self,
+        g: &super::Granting,
+        h: &v1::HelperStart,
+        asker: &Asker,
+        mut req: Request,
+    ) -> Result<v1::HelperStartAccepted, Error> {
+        let caller = asker.id();
+        let project = h.from_project_id.as_str();
+        let slot = self.granted_slot(&caller, &req.kind, &req.folder)?;
+        // An asker whose run is not 16 bytes is no leader's.
+        let leader = <[u8; 16]>::try_from(asker.run.as_slice())
+            .is_ok_and(|run| (g.leader)(project, &asker.origin, &AgentId::new(&asker.agent), run));
+        let (kind, folder) = (req.kind.clone(), req.folder.clone());
+        let skips = self
+            .grant_decides(g, project, caller.as_str(), leader, &mut req)
+            .map_err(|e| self.granted_refusal(&caller, &kind, &folder, e))?;
+        let parent = RemoteParent {
+            node: asker.origin.clone(),
+            agent: asker.agent.clone(),
+            // Not a standing grant of ADR-0119: the start grant is the request's own (`req.grant_id`).
+            grant_id: String::new(),
+        };
+        let outcome = self.launch_as(&req, false, Some(&parent));
+        self.granted_launched(g, &req, skips, &outcome);
+        drop(slot);
+        let grant_id = req.grant_id.clone();
+        self.finish_remote(&h.start_id, asker, "", outcome);
+        Ok(v1::HelperStartAccepted {
+            approval_id: String::new(),
+            ttl_ms: 0,
+            granted: true,
+            grant_id,
         })
     }
 
@@ -877,6 +930,8 @@ impl Spawner {
                 from_run_id: me.run_id.map(Vec::from).unwrap_or_default(),
                 from_agent_kind: me.kind.clone(),
                 depth,
+                // ADR-0170 (t-5861 2b-3): the asker's project, which a start grant of the target machine is for.
+                from_project_id: me.project.clone(),
                 ..Default::default()
             }),
             "",

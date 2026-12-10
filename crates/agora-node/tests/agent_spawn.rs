@@ -2246,6 +2246,94 @@ fn remote_ask(e: &Env, start: u8, run: u8) -> v1::HelperStart {
     }
 }
 
+/// ADR-0170 (t-5861 2b-3): a start carried from another machine for a project this machine's owner granted is decided by the grant
+/// alone: covered, it starts with no card and is answered `granted` with the start grant's id; not covered, the grant's code is the
+/// answer and the refusal is on record; a start that names no project here still raises ADR-0119's card.
+#[test]
+fn a_start_from_another_machine_under_the_start_grant_needs_no_card() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("remote-start-grant");
+    let folder = e.folder.clone();
+    let project = project_of(&e, &folder);
+    let grant = keep_start_grant(&mut e, &project, &[&folder], 3, "any", false);
+    let sp = &e.node().spawner;
+    sp.set_remote_helpers(true);
+    let granted_ask = |start: u8, kind: &str| {
+        let mut ask = remote_ask(&e, start, 9);
+        ask.kind = kind.into();
+        ask.from_project_id = project.clone();
+        ask
+    };
+    let first = sp
+        .remote_start(&granted_ask(1, "probe"), wall_ms())
+        .unwrap();
+    assert!(
+        first.granted && first.grant_id == grant && first.approval_id.is_empty(),
+        "{first:?}"
+    );
+    let results = sp.take_remote_results();
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert!(results[0].error.is_none(), "{results:?}");
+    let helper = results[0].agent_id.clone();
+    let s = started_events(&e)
+        .into_iter()
+        .find(|s| s.agent_id == helper)
+        .expect("announced");
+    // Named as a carried start (its asker on the other machine), under the start grant, not a standing grant; no run here asked.
+    assert_eq!(
+        (
+            s.parent_node_id.as_str(),
+            s.parent_node_agent_id.as_str(),
+            s.grant_id.as_str(),
+            s.start_grant_id.as_str()
+        ),
+        ("mac", "agent-3", "", grant.as_str())
+    );
+    assert!(s.parent_run_id.is_empty());
+    assert!(e.node().approvals.waiting().is_empty());
+
+    // A kind the grant does not list: the grant's code is the answer, on record with its param, and nobody is asked.
+    let refused = sp
+        .remote_start(&granted_ask(2, "screen"), wall_ms())
+        .unwrap_err();
+    assert_eq!(refused.code.as_str(), "agent.start_not_granted");
+    assert_eq!(
+        refusal_details(&e, "mac/agent-3", "agent.start_not_granted"),
+        ["kind"]
+    );
+    assert!(e.node().approvals.waiting().is_empty());
+
+    // A start that names no project (an older machine) is ADR-0119's as before: a card.
+    let card = sp.remote_start(&remote_ask(&e, 3, 9), wall_ms()).unwrap();
+    assert!(!card.granted && !card.approval_id.is_empty(), "{card:?}");
+}
+
+/// ADR-0170 (t-5861 2b-3): a grant for the project's leader covers a carried start only from the leader's bound run on its machine; any
+/// other asker there is refused (`reason` `who`), never asked, and a machine that knows no bound leader for the project knows none.
+#[test]
+fn a_start_from_another_machine_under_a_leaders_grant_refuses_any_other_agent() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("remote-start-who");
+    let folder = e.folder.clone();
+    let project = project_of(&e, &folder);
+    keep_start_grant(&mut e, &project, &[&folder], 3, "leader", false);
+    let sp = &e.node().spawner;
+    sp.set_remote_helpers(true);
+    let mut ask = remote_ask(&e, 1, 9);
+    ask.from_project_id = project.clone();
+    let refused = sp.remote_start(&ask, wall_ms()).unwrap_err();
+    assert_eq!(refused.code.as_str(), "agent.start_not_granted");
+    assert_eq!(
+        refused.params.get("reason"),
+        Some(&agora_protocol::ParamValue::Str("who".into()))
+    );
+    assert!(e.node().approvals.waiting().is_empty());
+}
+
 fn started_events(e: &Env) -> Vec<v1::AgentStarted> {
     e.node()
         .events
