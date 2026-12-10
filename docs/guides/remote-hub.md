@@ -175,8 +175,8 @@ this machine (start it on `127.0.0.1` so that the proxy is the only way in). **T
 **A damaged settings file.** If `<hub dir>/remote-proxy` is damaged, a running hub keeps the last good settings, including the Host and Origin checks, until the file is good or removed; a hub that starts with it damaged trusts no proxy and checks no Host or Origin. `agora remote status` and `agora doctor` say so; fix it with `agora remote off` and `agora remote proxy` again.
 
 **What this does not do.** The nodes of your other machines connect to the hub directly with their own certificates; they do not
-go through this tunnel, and this guide does not set that up. The window does not yet show a banner while the proxy is on (the
-warnings are in the terminal commands). `agora remote proxy` does not start or stop the connector.
+go through this tunnel, and this guide does not set that up. `agora remote proxy` does not start or stop the connector. (While
+the proxy is on, every signed-in window says "Reachable from the internet at …", as the terminal commands do.)
 
 **What was not tested against a real tunnel.** All of the above was tested with a fake proxy: a real `agora` hub process and
 real sockets on this machine, with the headers a proxy would send written by hand. Nobody has yet run it behind a real
