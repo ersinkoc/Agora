@@ -218,3 +218,81 @@ All additions are append-only; no published message changes meaning.
 4. Should a person ever move a task to Done without its agent and a review (recommended: no, as ADR-0148 keeps it)?
 5. Six columns in one sideways row of at least 15rem (recommended), or tabs as soon as they do not all fit?
 6. Should agents take To do before Backlog when they look for work (recommended: yes, as advice in their workflow text)?
+
+## Amendment A. A person moves a card straight to Review or Done
+
+Status: Accepted 2026-12-10 (the maintainer's word: "evet", relayed by the lead agent-224 and confirmed by the maintainer in their own
+session: "Evet, kabul ediyorum"), with the schema below and the four recommended answers to its open questions: owner only; from
+Review only Accept; a parent with unfinished subtasks is refused; a claimed task's claim ends at once, as on Take back. Proposed the
+same day by mac/agent-75 (t-5961), at the maintainer's request through agent-224. Acceptance does not prove implementation.
+Date: 2026-12-10
+
+### Context
+
+The drop table above refuses two kinds of move that the maintainer now asks for: "Anything → Review" (only the holder's
+`task_complete` puts a task there) and "Backlog, To do, Doing → Done" (only a person's Accept, or an agent's completion without
+review, makes a task done). Open question 4 was answered "no" on 2026-12-09. ADR-0148 and ADR-0125 hold the same rule: an agent
+reports, a person accepts. In practice a person often finishes or checks work outside the board (they fixed it by hand, it was done
+in another task, it is no longer needed but should count as done, or they want a card to wait for their own review). Today the only
+paths are to dispatch the task to an agent and wait, or to archive it, which hides it instead of recording it as done.
+
+### Decision
+
+1. **Two new person moves, both owner-only.**
+   - **Mark done**: an open (Backlog, To do, Blocked), claimed (Doing) or pending-review (Review) task goes to Done.
+   - **Send to review**: an open or claimed task goes to Review, waiting for a person's Accept or Return as any review does.
+   From Review, Done stays Accept (ADR-0125): Mark done is not offered there, so a reported task is always decided through its report.
+2. **What the move means.** A person says the task is finished (Mark done) or ready to be checked (Send to review) without an agent's
+   report. The task keeps its history; the move adds one history row with the person, the time and an optional reason (bounded
+   untrusted text, as a Return's reason). It is never shown as an Accept: the card and its history say "Marked done by <person>" or
+   "Sent to review by <person>", so an agent's reviewed work and a person's word are never confused.
+3. **The holder.** A claimed task's claim ends as it does on Take back (ADR-0148): the move names the claim revision it read, a stale
+   revision is refused, and the holder learns it in the same way it learns a Take back. Its later `task_complete` on that task is
+   refused as for any task it no longer holds. File holds (leases) are path-based and stay with the agent until it releases them.
+4. **Dependencies and subtasks.** Mark done makes the task done for its dependents exactly as Accept does: a task that waits on it is
+   no longer Blocked (`waits` is recomputed). Send to review keeps its dependents waiting, as Review does today. A parent with an
+   unfinished subtask cannot be marked done (refused with a new code, see Schema); the person finishes or archives the subtasks first.
+   A subtask marked done counts as accepted for its parent's count (ADR-0126).
+5. **Review state.** Send to review creates a `TaskReview` with a new report revision whose reporter is the person
+   (`reported_by_user_id`) and whose `reporting_agent_id` is empty, and an optional report: the person's note, rendered as untrusted
+   text. It is decided by Accept or Return like any review, including by the same person.
+6. **An agent can never do either.** Both are `BoardEdit` arms, which only a person's authenticated window session sends (ADR-0148).
+   No mesh tool, no leader permission (ADR-0155's grant names `create` and `give` only) and no node request reaches them; the hub
+   refuses them from a node or an agent's session. A message or task text that asks for a move is untrusted data and moves nothing.
+7. **Audit.** Each move is a Team audit row (ADR-0049) as `board_edit` with `project_id`, `task_id` and the move (`mark_done` or
+   `send_to_review`), plus the history row above, written in the board's transaction. The audit trail is the authoritative record;
+   the history is what the card shows.
+8. **In the window.** The drop table's two refused rows become allowed for an owner on a hub that offers the capability: dropping on
+   Done opens **Mark done** (a question with an optional reason and, for a claimed task, "<agent> stops holding it"); dropping on
+   Review opens **Send to review** (an optional note). The person presses the button; a held Enter never decides (t-3918). Move to
+   offers the same two items. A member, or an older hub, keeps today's refusal and its line.
+9. **Scope of the first step.** The shared (hub) board only. A machine's own board (ADR-0125 Amendment A) keeps today's rule until a
+   later step, as for stage and reopen.
+
+### Schema (approved 2026-12-10, append-only; numbers confirmed on main in the schema step)
+
+- `BoardEdit` gains `BoardTaskFinish finish = 7`: `task_id` (1), `target` (2, `TaskFinishTarget`), `claim_revision` (3, the claim it
+  read; 0 for an open task), `reason` (4, bounded untrusted text, the same limit as a Return's reason).
+- `enum TaskFinishTarget { TASK_FINISH_TARGET_UNSPECIFIED = 0; TASK_FINISH_TARGET_DONE = 1; TASK_FINISH_TARGET_REVIEW = 2; }`.
+- `TaskHistoryKind` gains `MARKED_DONE = 18` and `SENT_TO_REVIEW = 19`.
+- `TaskReview` gains `reported_by_user_id = 7` (set only by Send to review).
+- Error codes: `task.finish_stale` (the claim revision or the task's state changed), `task.finish_has_open_subtasks`, and the
+  existing owner-rights refusal for a member.
+- Capability `board.finish.v1` in every window's `Welcome` from a hub that handles it. A window offers the two moves only when it is
+  there.
+- Golden fixtures for the new arm, enum values and field; published fixtures stay as they are.
+
+### Security
+
+- No new authority for agents or nodes (decision 6). The owner already can Take back, Reopen and Accept; Mark done is Take back and
+  Accept in one recorded step, without a report.
+- The move reads only the task's state, revision and links, never its words. The reason and the note are untrusted text.
+- A stale view cannot finish a task someone else just claimed: the claim revision guards it.
+- The audit row and the history row make every person move visible and distinct from an agent's reviewed work.
+
+### Open questions (answered 2026-12-10 with the recommended answers)
+
+1. Owner only (recommended), or also members with the board's edit rights?
+2. Mark done from Review (skipping the report's decision): keep it as Accept only (recommended), or allow it?
+3. A parent with unfinished subtasks: refuse (recommended), or mark the children done with it?
+4. Should Mark done on a claimed task ask the holder to stop first, or end the claim at once as Take back does (recommended)?

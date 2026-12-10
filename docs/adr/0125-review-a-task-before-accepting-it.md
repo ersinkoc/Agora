@@ -164,3 +164,12 @@ frees enough space. Archived rows retain their IDs.
 Both ends keep an accepted receipt and the most recent refusal per source and project. A newer source
 revision can start a fresh attempt at least 60 seconds after a refusal. A source that follows a replacement
 authority without the previous outcome remains readable and frozen pending reconciliation with that outcome.
+
+## Amendment B. A person sends a task to Review without an agent's report
+
+Status: Accepted 2026-12-10 with ADR-0163 Amendment A (the maintainer's word: "evet"; t-5961)
+Date: 2026-12-10
+
+ADR-0163 Amendment A holds the decision: a person may send an open or claimed task to Review (a `TaskReview` whose reporter is that
+person, `reported_by_user_id`, with an optional note) and mark a task done without a report. Decision 3's "agents and nodes cannot
+emit review events" and "the existing agent tools cannot move a task out of Review" stand unchanged.
