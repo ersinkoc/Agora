@@ -142,7 +142,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     for (const a of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'init']]) execFileSync('git', ['-C', proj, ...a], { env });
     // The hub can be stopped and started again on the same data and port (outage scripts); `close` stops whichever runs.
     let hub;
-    const startHub = remote ? () => {} : () => { hub = spawn(bin, ['hub', 'run', '--listen', `127.0.0.1:${port}`, '--hub-dir', hubDir, ...(web ? ['--web', web] : [])], { env, stdio: 'ignore' }); children.push(hub); };
+    const startHub = remote ? () => {} : (assets = web) => { hub = spawn(bin, ['hub', 'run', '--listen', `127.0.0.1:${port}`, '--hub-dir', hubDir, ...(assets ? ['--web', assets] : [])], { env, stdio: 'ignore' }); children.push(hub); };
     const stopHub = remote ? async () => {} : () => new Promise(resolve => { if (hub.exitCode !== null || hub.signalCode !== null) { resolve(); return; } hub.once('exit', () => resolve()); hub.kill('SIGKILL'); });
     startHub();
     // Wait until the hub accepts connections (a slow runner needs more than a fixed pause), then give it a moment to write its files.

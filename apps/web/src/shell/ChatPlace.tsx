@@ -151,7 +151,7 @@ function ChatMain(p: PlaceProps) {
     </div>
     {/* Pinned under the list. A room's composer writes to its Everyone (never another project's); a conversation is two agents', so it
         has none. */}
-    {!c?.talk && <div className="chat-place__compose"><TeamChatComposer fleet={state.fleet} {...(c?.room ? { room: { projectId: c.room.projectId } } : {})} /></div>}
+    {!c?.talk && <div className="chat-place__compose"><TeamChatComposer place="chat" fleet={state.fleet} {...(c?.room ? { room: { projectId: c.room.projectId } } : {})} /></div>}
   </div>;
 }
 

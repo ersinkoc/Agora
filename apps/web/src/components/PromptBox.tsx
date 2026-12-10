@@ -23,6 +23,7 @@ import { StateMark } from './StateBadge';
 import { actsFreely, type OptionKind } from './sessionChoice';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import { drafts } from '../plugins/drafts';
+import { draftBusy, registerReloadDraft, takeReloadDraft } from '../net/reloadDrafts';
 import { PluginMark } from '../plugins/PluginMark';
 import { EarlierChat } from './EarlierChat';
 import { useLinkHint } from './LinkHint';
@@ -195,6 +196,30 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     setPluginSeen(true);
     setRiskAsk(false);
   }, [agent.id]);
+  const reloadKey = `prompt:${agent.id}`;
+  const pluginNow = useRef(fromPlugin);
+  pluginNow.current = fromPlugin;
+  useEffect(() => {
+    if (!send || agent.closed) return;
+    const saved = takeReloadDraft(reloadKey) as { text?: unknown; plugin?: { name?: unknown; dev?: unknown } } | undefined;
+    if (saved && typeof saved.text === 'string' && !textNow.current) {
+      textNow.current = saved.text;
+      setText(saved.text);
+      if (saved.plugin) {
+        const { name, dev } = saved.plugin;
+        if (typeof name === 'string' && typeof dev === 'boolean') {
+          setFromPlugin({ name, dev });
+          setPluginArmed(false);
+          setPluginSettled(false);
+          setPluginSeen(false);
+        }
+      }
+    }
+    return registerReloadDraft(reloadKey, () => {
+      if (busyRef.current) return draftBusy;
+      if (textNow.current) return { text: textNow.current, plugin: pluginNow.current };
+    });
+  }, [reloadKey, agent.closed, send]);
   useEffect(() => drafts.register(agent.id, () => textNow.current), [agent.id]);
   // Inside the desktop app, a file dropped on the chat of an agent on this machine goes into the message box at the caret, quoted as in
   // a terminal; nothing is sent until the person sends it (net/desktopDrop.ts).

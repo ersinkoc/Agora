@@ -3631,6 +3631,8 @@ needs-asked-ago = asked { $time } ago
 app-updated = Agora was updated. Reload to continue.
 app-updated-reload = Reload
 app-updated-close = Close
+app-updated-draft-busy = Wait for the message to finish sending, then reload.
+app-updated-draft-unavailable = Your draft could not be saved. Copy it before reloading.
 # t-4500: how long ago something happened, short ("6 min ago"); $time is the browser's short unit ("6 min").
 time-ago = { $time } ago
 board-review-read = Read report

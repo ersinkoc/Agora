@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
+import { clearReloadDrafts, saveReloadDrafts } from '../net/reloadDrafts';
 import { markMine, setTeamChatPostAccess, type TeamChatPostAccess } from '../net/teamChatPost';
 import type { MessageModel } from '../net/view';
 import { fromLabel, toLabel } from './TeamChat';
@@ -16,7 +17,7 @@ import { recipients, TeamChatComposer } from './TeamChatComposer';
 let host: HTMLElement;
 let root: Root;
 beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
-afterEach(() => { act(() => root.unmount()); host.remove(); setTeamChatPostAccess(undefined); });
+afterEach(() => { act(() => root.unmount()); host.remove(); setTeamChatPostAccess(undefined); clearReloadDrafts(); });
 
 const tile = (id: string, name: string, projectId: string, project: string, over: Partial<AgentTileModel> = {}): AgentTileModel =>
   ({ id, name, kind: 'claude', accent: 'var(--agent-plum)', machine: 'laptop', workspace: '/w', state: 'idle', preview: '', projectId, project, ...over });
@@ -94,6 +95,26 @@ describe('the Team chat composer (t-3741)', () => {
     expect(keys[0]).toBe(keys[1]);
     expect(keys[2]).not.toBe(keys[1]);
     expect(status()).toBe('Nobody got it: no agent it was for can be reached now.');
+  });
+
+  it('restores a draft with its original recipient and retry key after Reload', async () => {
+    const post = vi.fn<TeamChatPostAccess['post']>().mockRejectedValueOnce({ code: 'rate.limited' })
+      .mockResolvedValueOnce({ messageId: 'restored', delivered: 1 });
+    setTeamChatPostAccess({ post });
+    act(() => root.render(<TeamChatComposer fleet={fleet} place="chat" />));
+    act(() => { toButton().click(); });
+    act(() => { item('claude · amber').click(); });
+    type(host.querySelector('textarea')!, 'unsent');
+    await act(async () => { send().click(); });
+    expect(saveReloadDrafts()).toBeUndefined();
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    act(() => root.render(<TeamChatComposer fleet={fleet} place="chat" />));
+    expect(host.querySelector('textarea')?.value).toBe('unsent');
+    expect(toButton().textContent).toContain('claude · amber');
+    await act(async () => { send().click(); });
+    expect(post).toHaveBeenNthCalledWith(2, 'p2', 'n/c', 'unsent', post.mock.calls[0]?.[3]);
   });
 
   // t-4240: the recipient is the window's own menu (as "All projects ▾"), not the browser's select: the project names head their groups,

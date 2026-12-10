@@ -1,10 +1,11 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { Menu, type MenuItem } from '../layout/Menu';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { foldProjectId } from '../terminal/typingGrant';
 import { projectNames, roomKey } from '../net/chatRooms';
+import { draftBusy, registerReloadDraft, takeReloadDraft } from '../net/reloadDrafts';
 import { postBytes, postErrorKey, TEAM_CHAT_MAX_BYTES, useTeamChatPostAccess } from '../net/teamChatPost';
 import { Icon } from './Icon';
 import { roleWords } from './kit/RoleBadge';
@@ -43,12 +44,12 @@ export function recipients(fleet: readonly AgentTileModel[]): { project: string;
 }
 
 const keyOf = (r: Recipient) => `${r.projectId}\n${r.agentId}`;
-const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`);
+const newKey = (): string => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`);
 
 /** `room` (the Team chat place's chosen room, t-4360): its Everyone is the target until the person picks another or starts typing, which
  *  pins the target, so a draft is never sent where it was not written (another room chosen meanwhile, an agent gone). A room no running
  *  agent offers a target for gets no composer: it never falls back to another project. */
-export function TeamChatComposer({ fleet, room }: { fleet: readonly AgentTileModel[]; room?: { projectId: string } }) {
+export function TeamChatComposer({ fleet, room, place = 'sidebar' }: { fleet: readonly AgentTileModel[]; room?: { projectId: string }; place?: 'sidebar' | 'chat' }) {
   const access = useTeamChatPostAccess();
   const groups = useMemo(() => recipients(fleet), [fleet]);
   const roles = useAgentRoles();
@@ -61,6 +62,25 @@ export function TeamChatComposer({ fleet, room }: { fleet: readonly AgentTileMod
   const pinnedByTyping = useRef(false);
   const id = useId();
   const everyone = room ? all.find((r) => r.agentId === '' && foldProjectId(r.projectId) === foldProjectId(room.projectId)) : undefined;
+  const reloadKey = `team-chat:${place}:${room ? foldProjectId(room.projectId) : ''}`;
+  const latest = useRef({ body, to, busy: state.busy });
+  latest.current = { body, to, busy: state.busy };
+  const enabled = !!access && all.length > 0 && (!room || !!everyone);
+  useEffect(() => {
+    if (!enabled || latest.current.body) return;
+    const saved = takeReloadDraft(reloadKey) as { body?: unknown; to?: unknown; requestKey?: unknown; pinned?: unknown } | undefined;
+    if (!saved || typeof saved.body !== 'string' || typeof saved.to !== 'string' || !saved.to
+      || typeof saved.requestKey !== 'string' || typeof saved.pinned !== 'boolean') return;
+    setBody(saved.body);
+    setTo(saved.to);
+    draftKey.current = saved.requestKey;
+    pinnedByTyping.current = saved.pinned;
+  }, [enabled, reloadKey]);
+  useEffect(() => registerReloadDraft(reloadKey, () => {
+    const draft = latest.current;
+    if (draft.busy) return draftBusy;
+    if (draft.body && draft.to) return { body: draft.body, to: draft.to, requestKey: draftKey.current, pinned: pinnedByTyping.current };
+  }), [reloadKey]);
   if (!access || all.length === 0 || (room && !everyone)) return null;
   // A picked or pinned target that is no longer offered sends nowhere until the person picks again (never the first project's instead).
   const picked = to === '' ? undefined : all.find((r) => keyOf(r) === to);

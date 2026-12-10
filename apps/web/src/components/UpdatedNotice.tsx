@@ -1,6 +1,7 @@
 import { Component, lazy, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { appUpdated } from '../net/preloadError';
+import { saveReloadDrafts } from '../net/reloadDrafts';
 import { Icon } from './Icon';
 import { Button, Callout } from './kit';
 
@@ -32,13 +33,22 @@ export function lazyPart<T extends ComponentType<any>>(load: () => Promise<{ def
   ));
 }
 
-const reload = () => window.location.reload();
+function useReload() {
+  const [problem, setProblem] = useState<'busy' | 'unavailable'>();
+  const reload = () => {
+    const failure = saveReloadDrafts();
+    if (failure) { setProblem(failure); return; }
+    window.location.reload();
+  };
+  return { reload, problem: problem && t(problem === 'busy' ? 'app-updated-draft-busy' : 'app-updated-draft-unavailable') };
+}
 
 /** The words and the button, in the place of the part that could not be loaded. */
 export function PartUpdated() {
+  const { reload, problem } = useReload();
   return (
     <div className="part-updated" data-part-updated="">
-      <Callout icon="download" title={t('app-updated')} actions={<Button variant="primary" size="sm" onClick={reload}>{t('app-updated-reload')}</Button>} />
+      <Callout icon="download" title={t('app-updated')} actions={<Button variant="primary" size="sm" onClick={reload}>{t('app-updated-reload')}</Button>}>{problem && <span role="status">{problem}</span>}</Callout>
     </div>
   );
 }
@@ -57,19 +67,20 @@ export class PartBoundary extends Component<{ children: ReactNode }, { error?: u
 }
 
 /** The window's one toast, once a part was found missing: quiet (a status, not an alert), Reload, and a close that keeps it closed. */
-export function UpdatedNotice() {
+export function UpdatedNotice({ live = true }: { live?: boolean }) {
   const updated = useSyncExternalStore(appUpdated.subscribe, appUpdated.get);
   const [closed, setClosed] = useState(false);
-  if (!updated || closed) return null;
+  if (!live || !updated || closed) return null;
   return <UpdatedToast onClose={() => setClosed(true)} />;
 }
 
 /** The toast itself; `inline` draws it in the page's flow (the gallery), not over the window. */
 export function UpdatedToast({ onClose, inline }: { onClose: () => void; inline?: boolean }) {
+  const { reload, problem } = useReload();
   return (
     <div role="status" aria-live="polite" data-updated-notice="" className={`updated-notice${inline ? ' updated-notice--inline' : ''}`}>
       <Icon name="download" className="updated-notice__icon" />
-      <span className="updated-notice__text">{t('app-updated')}</span>
+      <span className="updated-notice__text">{problem ?? t('app-updated')}</span>
       <Button variant="primary" size="sm" onClick={reload}>{t('app-updated-reload')}</Button>
       <button type="button" className="ide-iconbtn" aria-label={t('app-updated-close')} title={t('app-updated-close')} onClick={onClose}><Icon name="close" /></button>
     </div>

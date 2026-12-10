@@ -38,6 +38,19 @@ const part = (Lazy: ReturnType<typeof lazyPart>) => (
   </>
 );
 
+it('shows one quiet update notice only while the link is live', () => {
+  act(() => root.render(<UpdatedNotice live={false} />));
+  act(() => appUpdated.mark());
+  expect(toasts()).toHaveLength(0);
+  act(() => root.render(<UpdatedNotice live />));
+  expect(toasts()).toHaveLength(1);
+  expect(toasts()[0]?.getAttribute('role')).toBe('status');
+  act(() => root.render(<UpdatedNotice live={false} />));
+  expect(toasts()).toHaveLength(0);
+  act(() => root.render(<UpdatedNotice live />));
+  expect(toasts()).toHaveLength(1);
+});
+
 describe('a lazy part whose file is gone', () => {
   it('says in its place that Agora was updated, with Reload, and the window says it once; the rest stays as it is', async () => {
     const Gone = lazyPart(() => Promise.reject(new TypeError('Failed to fetch dynamically imported module')));

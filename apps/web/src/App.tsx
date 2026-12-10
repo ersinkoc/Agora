@@ -123,6 +123,8 @@ import { PhoneAgent, PhoneBar, PhoneDetails, PhoneHome, PhoneOffice, PhonePrevie
 import { PHONE_DETAILS, PHONE_MORE, PHONE_PREVIEW, approvalRedirect, backOf, needsYou, phoneScreen } from './phone/nav';
 import { AttentionLayer } from './components/AttentionLayer';
 import { UpdatedNotice } from './components/UpdatedNotice';
+import { bundleEntry, watchBundle } from './net/bundleUpdate';
+import { clearReloadDrafts } from './net/reloadDrafts';
 import { useShellOn } from './shell/nav';
 import { AgentAlerts } from './components/AgentAlerts';
 import { canPlaySounds, unlockSounds } from './components/chime';
@@ -216,7 +218,7 @@ export function App() {
   const [info, refreshInfo] = useSignInInfo(hub);
   const trySignIn = useCallback(async (code: string, password?: string) => {
     const r = await signIn(code, password);
-    if (r.ok) { setSignInNotice(undefined); setHub(hubConnection()); return; }
+    if (r.ok) { clearReloadDrafts(); setSignInNotice(undefined); setHub(hubConnection()); return; }
     if (r.reason === 'busy') { setSignInNotice('password-busy'); return; }
     setSignInNotice(r.reason === 'refused' ? (password ? 'signin-refused-password' : 'signin-refused') : r.reason === 'too-many' ? 'signin-too-many' : 'signin-failed');
   }, []);
@@ -225,7 +227,7 @@ export function App() {
   const [idle, setIdle] = useState<IdleMinutes>(() => idleMinutes());
   const trySignInPasskey = useCallback(async () => {
     const r = await signInWithPasskey();
-    if (r.ok) { setSignInNotice(undefined); setHub(hubConnection()); return; }
+    if (r.ok) { clearReloadDrafts(); setSignInNotice(undefined); setHub(hubConnection()); return; }
     if (r.reason === 'busy') { setSignInNotice('password-busy'); return; }
     if (r.reason !== 'cancelled') setSignInNotice(r.reason === 'too-many' ? 'signin-too-many' : 'signin-passkey-failed');
   }, []);
@@ -824,10 +826,13 @@ export function App() {
     // What was heard of machines and answered here belongs to one connection: another hub, or this one again, starts from nothing.
     forgetSkipCapable();
     forgetGiveSupport();
-    const c = connectLive({ url: hub.url, token: hub.token, onView: (v) => setLive(shown(v)), onState: setLink, onPair: pairing.dispatch, onRole: setRole, onCapabilities: setHubCapabilities,
+    const bundle = watchBundle(bundleEntry(document));
+    const c = connectLive({ url: hub.url, token: hub.token, onView: (v) => setLive(shown(v)),
+      onState: (state) => { setLink(state); bundle.link(state === 'live'); }, onPair: pairing.dispatch, onRole: setRole, onCapabilities: setHubCapabilities,
       onRejected: () => {
         forgetToken(hub.token);
         if (activeHub.current === hub) {
+          clearReloadDrafts();
           setLive(undefined);
           setHub((current) => current === hub ? undefined : current);
         }
@@ -835,12 +840,13 @@ export function App() {
       onGrantRequired: grants.request,
       onBehind: setBehind, measureLag: () => !phoneNow.current && document.visibilityState !== 'hidden' });
     setApi(c);
-    return () => { c.close(); setApi(undefined); setRole('unspecified'); setHubCapabilities([]); };
+    return () => { bundle.close(); c.close(); setApi(undefined); setRole('unspecified'); setHubCapabilities([]); };
   }, [hub, pairing.dispatch, grants.request]);
   // "Lock" in the title bar: this window's session ends at the hub and the sign-in screen comes back. Agents keep running.
   const lockNow = useCallback(() => {
     if (!hub) return;
     setLocked(true);
+    clearReloadDrafts();
     forgetToken(hub.token);
     setClipboardOpening(undefined);
     clipboardTarget.current = undefined;
@@ -1550,8 +1556,7 @@ export function App() {
           projectScope={{ selected: consoleProject, select: selectConsoleProject }} settings={settingsHost} />}
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
-      {/* t-5444: the hub was updated under this window and a part of it could not be loaded: said once, never a reload by itself. */}
-      <UpdatedNotice />
+      <UpdatedNotice live={!hub || link === 'live'} />
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />
       <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} quiet={shellDrawn && showsHome} onResolve={answerRequest} onReview={reviewAttention}
         before={floatingPairs.map((request) => ({ key: `pair:${request.id}`, render: (more, done) => <PairRequest request={request} offline={pairing.ui?.offline} moreWaiting={more} onLater={() => done()}

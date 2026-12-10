@@ -121,11 +121,10 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   list says the state alone ("Idle", not "Idle · 7 sec"), a pane drops its running time and a chat's state its "· 3 min", and Home's
   agent cards are dimmed like the list; a request card and the counts are not. An ended agent keeps when it ended. Back live, every age
   returns at once (t-5483).
-- **Agora was updated** (t-5444): a window left open while its hub was updated asks for parts of itself (a terminal, the Office) under
-  file names the hub no longer has. The part that cannot load says "Agora was updated. Reload to continue." in its own place, with
-  **Reload**, and one quiet toast under the top bar says it once for the whole window (Reload and a close that keeps it closed); the
-  rest of the window stays as it is. It never reloads by itself, so an unsent draft survives. When only a part's stylesheet is gone,
-  the part draws without its styles under the toast. The window cannot tell an update before that: the hub's Welcome carries no version.
+- **Agora was updated** (t-5444, t-5959): after the window reconnects it checks whether the hub still has the web bundle it loaded.
+  A missing bundle shows one quiet notice below the top bar with **Reload**. The notice stays until closed or reloaded, and is hidden
+  while disconnected. A part that cannot load still offers Reload in place. Reload keeps unsent Agent Chat and Team chat drafts in the
+  same tab, and waits for an in-flight send to settle. When only a part's stylesheet is gone, the part draws without its styles.
 - **One home for a request:** under the shell the attention card and banner (`AttentionLayer`) do not open; a request is Home's first
   card, the Needs you place and its counts. A machine asking to join and the address card still open; the tab title, the app badge and
   a notification in the background still count. Clicking that notification opens the Needs you place with the request chosen (an agent
