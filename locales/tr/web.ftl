@@ -293,7 +293,7 @@ idle-lock-hint-no-password = Yalnızca bu pencerede saklanır. Kullanılmayan pe
 audit-action-sign-out = Çıkış yaptı
 audit-action-password-set = Ekran parolasını ayarladı
 audit-action-password-clear = Ekran parolasını kaldırdı
-machines-title = Makinelerim
+machines-title = Makineler
 machines-empty = Henüz bağlı makine yok.
 machine-online = Çevrimiçi
 machine-offline = Çevrimdışı
@@ -3484,7 +3484,7 @@ office-floor = Kat
 office-all-floors = Tüm katlar
 office-reset = Kamerayı sıfırla
 # t-3145: on a narrow stage the camera controls are one menu.
-office-view-menu = Görünüm
+office-view-menu = Kamera görünümleri
 office-fullscreen = Tam ekran
 office-exit-fullscreen = Tam ekrandan çık
 office-loading = Ofis açılıyor…

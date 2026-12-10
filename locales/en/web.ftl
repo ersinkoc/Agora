@@ -302,7 +302,7 @@ idle-lock-hint-no-password = Kept in this window only. An idle window signs out 
 audit-action-sign-out = Signed out
 audit-action-password-set = Set the screen password
 audit-action-password-clear = Removed the screen password
-machines-title = My machines
+machines-title = Machines
 machines-empty = No machines connected yet.
 machine-online = Online
 machine-offline = Offline
@@ -3614,7 +3614,7 @@ office-floor = Floor
 office-all-floors = All floors
 office-reset = Reset camera
 # t-3145: on a narrow stage the camera controls are one menu.
-office-view-menu = View
+office-view-menu = Camera views
 office-fullscreen = Full screen
 office-exit-fullscreen = Exit full screen
 office-loading = Opening the office…

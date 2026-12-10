@@ -312,6 +312,12 @@ body {
   header.ide-bar { height: auto; min-height: calc(var(--tap) + var(--space-1)); }
   header.ide-bar .ide-row { min-height: var(--tap); }
   header.ide-bar .ide-iconbtn { min-width: var(--tap); min-height: var(--tap); }
+  .phone button.ide-chip, .phone a.ide-chip,
+  .page-frame .button, .page-frame .kit-btn, .page-frame .kit-row, .page-frame .kit-seg__item, .page-frame button.kit-stat, .page-frame a.kit-stat, .page-frame button.ide-chip, .page-frame a.ide-chip, .page-frame select,
+  [role='dialog'] .button, [role='dialog'] .kit-btn, [role='dialog'] .kit-row, [role='dialog'] .kit-seg__item, [role='dialog'] button.ide-chip, [role='dialog'] a.ide-chip, [role='dialog'] .touch-row, [role='dialog'] select {
+    min-height: var(--tap);
+  }
+  .page-frame .ide-iconbtn, [role='dialog'] .ide-iconbtn { min-width: var(--tap); min-height: var(--tap); }
 }
 
 /* The fleet's five answers above the list (the same stat tiles as the desktop Home): two to a row, every one a full-size touch target. */

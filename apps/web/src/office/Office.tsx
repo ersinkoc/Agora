@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { SidebarNeeds } from './sidebarNeeds';
 import { useTouch } from '../terminal/KeyBar';
+import { PHONE_QUERY } from '../phone/nav';
 import { Menu, type MenuItem } from '../layout/Menu';
 import { BoardView } from '../components/BoardView';
 import { Icon } from '../components/Icon';
@@ -161,7 +162,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const [fullscreen, setFullscreen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   // t-3145: a touch screen gets the controls in its own words (tap, pinch), not a mouse's.
-  const touch = useTouch();
+  const touch = useTouch() || (typeof window !== 'undefined' && !!window.matchMedia?.(PHONE_QUERY)?.matches);
   const [labelMode, setLabelMode] = useState<LabelMode>(() => {
     try { return labelModeFrom(localStorage.getItem('agora.office.labels')); } catch { return 'busiest'; }
   });

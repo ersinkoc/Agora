@@ -2,10 +2,11 @@
 // (docs/reviews/2026-12-09-settings-audit.md §A, t-5516 step 6). `#/device` lists the groups and their sections, full width, one 48 px
 // row each, under Find a setting; `#/device/<section>[/<row>]` opens that section as its own screen, with Back to the list. Old
 // anchors (`#/device/passkeys`, `#/device/sounds`, …) land on the section that holds them now; `machines` goes to the Machines page.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { ListRow } from '../components/kit';
+import { PHONE_MORE, PHONE_QUERY } from '../phone/nav';
 import type { SettingsHost } from '../shell/place';
 import { FindSettings, useSettingsReveal } from '../settings/FindSettings';
 import { settingsEntryPath, settingsSearchEntries, settingsSelection } from '../settings/search';
@@ -37,9 +38,13 @@ export function SettingsScreens({ path, host, go, base = '#/device' }: {
   return <SettingsSectionScreen key={screen.section} section={screen.section} row={screen.row} host={host} onBack={() => go(base)} />;
 }
 
+const subscribePhone = (cb: () => void) => { const m = typeof window !== 'undefined' ? window.matchMedia?.(PHONE_QUERY) : undefined; m?.addEventListener?.('change', cb); return () => m?.removeEventListener?.('change', cb); };
+const isPhone = () => typeof window !== 'undefined' && !!window.matchMedia?.(PHONE_QUERY)?.matches;
+
 function SettingsList({ host, go, base }: { host: SettingsHost; go: (hash: string) => void; base: string }) {
+  const phone = useSyncExternalStore(subscribePhone, isPhone, () => false);
   return (
-    <PageFrame title={t('settings-title')} onBack={() => go('#/')}>
+    <PageFrame title={t('settings-title')} onBack={() => go(phone ? PHONE_MORE : '#/')} backLabel={phone ? t('phone-back-more') : undefined}>
       <div className="set-screens" data-settings-list="">
         <FindSettings entries={settingsSearchEntries({ reach: host.reach })} onChoose={(entry) => go(`${base}/${settingsEntryPath(entry)}`)}>
           <nav className="set-screens__list" aria-label={t('shell-settings-sections')}>
