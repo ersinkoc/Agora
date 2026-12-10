@@ -336,6 +336,7 @@ impl Supervisor {
     /// is let go and runs on, ADR-0079), without an end
     /// recorded anywhere, so the session ledger finds them interrupted at the next start (ADR-0060). Nothing is restarted.
     pub fn shutdown(&mut self) {
+        self.shut_down = true;
         for e in self.agents.values_mut() {
             e.restart_at = None;
             // ADR-0079: an agent in the holder keeps running (its terminal is let go, not ended); any other ends with the handle.

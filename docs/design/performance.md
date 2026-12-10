@@ -1254,6 +1254,27 @@ adapter taken up, a sign-in), and taken off first when the terminal is dropped, 
 The budget is met in every phase. `agent.start` (170–241 ms) and `agent.stop` (83–95 ms) are as slow as before and still hold the
 supervisor's lock for every other command; that is a follow-up.
 
+**What a start holds the lock for, and t-5903.** Timing lines in a start, measured on 75 starts in the bench's phase 5, show the lock
+held about 75 ms: 3 ms to find the checkout, 42 ms (p90 64) to make the worktree (`git worktree add`) and 28 ms (p90 39) to launch.
+A stop's handle drop, which kills and joins, took 0.9 ms (at most 4.5). `agent.stop`'s 80 ms was spent waiting behind the starts.
+t-5903 changed two things:
+- `terminal.subscribe` finds its terminal through the node's list of terminals, as input does.
+- A start runs in three steps. First, under the lock, the checks run and the start takes a place among the node's limits. Then,
+  without the lock, it finds the checkout and makes the worktree. Last, under the lock again, it launches the agent. Before the launch
+  it checks again what could change meanwhile: the kind is still known, the node is not stopping, and the checkout is not being
+  removed. A refused start gives its worktree back after the lock is let go.
+
+On gmktec, the runs went base, + step 2, + step 1, + step 1, + step 2, base (load 6–11):
+
+| Phase 5, agents started and stopped | base | + subscribe from the list | + the worktree without the lock |
+| --- | ---: | ---: | ---: |
+| Attaches answered during the churn | 233–241/s | 359–382/s | 373–380/s |
+| `agent.start`, mean | 141–149 ms | 143–188 ms | 124 ms |
+| `agent.stop`, mean | 77–81 ms | 78–87 ms | 68–70 ms |
+| Starts | 4.0–4.7/s | 4.0–4.8/s | 5.0/s |
+
+A key's echo stays at a p95 of 2.5–4 ms in every build: keys have not taken the lock since t-5867.
+
 ### The web client after UI rounds 3–5, against 0.3.60 (t-4447, 2026-12-08)
 
 Rounds 3–5 changed Home, the pane head card, the status bar, Team chat and the shell's chrome. Measured on blackview (Linux 7.0,

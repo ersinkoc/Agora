@@ -679,23 +679,40 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 name: format!("{}-{stamp:x}{n}", a.kind),
                 base: None,
             };
+            let requested = crate::launch_options::Requested {
+                ids: a.launch_options.clone(),
+                confirmed: a.confirmed_launch_options.clone(),
+                // ADR-0066: from this machine's own socket only (the hub's path refuses a start with settings).
+                settings: a
+                    .settings
+                    .iter()
+                    .map(|st| (st.id.clone(), st.value.clone()))
+                    .collect(),
+            };
+            // t-5903: the start in three steps, so the supervisor's lock is not held while git runs (the checkout found, then the
+            // agent's worktree made: about half of a start's 75 ms, measured by `agora-bench pipeline`). The lock is held again from the
+            // launch until the start is answered, as before.
+            let checkout = crate::supervisor::start_checkout(&req.checkout);
             let mut sup = ctx.sup();
-            let id = sup
-                .start_with_options(
-                    &req,
-                    &crate::launch_options::Requested {
-                        ids: a.launch_options.clone(),
-                        confirmed: a.confirmed_launch_options.clone(),
-                        // ADR-0066: from this machine's own socket only (the hub's path refuses a start with settings).
-                        settings: a
-                            .settings
-                            .iter()
-                            .map(|st| (st.id.clone(), st.value.clone()))
-                            .collect(),
-                    },
-                    Instant::now(),
-                )
-                .map_err(sup_err)?;
+            let (sup, id) = match sup
+                .prepare_start(&req, checkout, &requested)
+                .map_err(sup_err)?
+            {
+                crate::supervisor::StartStep::Done(id) => (sup, id),
+                crate::supervisor::StartStep::Worktree(p) => {
+                    drop(sup);
+                    let made = p.make_worktree();
+                    let mut sup = ctx.sup();
+                    match sup.finish_start(p, made, Instant::now()) {
+                        Ok(id) => (sup, id),
+                        Err(failed) => {
+                            // The worktree is given back after the lock is let go (git again).
+                            drop(sup);
+                            return Err(sup_err(failed.undo()));
+                        }
+                    }
+                }
+            };
             let view = sup.list().into_iter().find(|v| v.id == id);
             let launch = view.as_ref().map(launch_of).unwrap_or_default();
             let worktree = view

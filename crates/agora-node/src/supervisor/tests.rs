@@ -2595,3 +2595,158 @@ mod listed_terminal_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod split_start_tests {
+    use super::*;
+
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    fn rig(name: &str) -> (std::path::PathBuf, std::path::PathBuf, Supervisor) {
+        let root =
+            std::env::temp_dir().join(format!("agora-sup-split-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits {
+                max_agents: Some(1),
+                ..Default::default()
+            },
+        });
+        (root, repo, sup)
+    }
+
+    fn req(repo: &std::path::Path, root: &std::path::Path, kind: &str, name: &str) -> StartRequest {
+        StartRequest {
+            kind: kind.into(),
+            checkout: repo.to_path_buf(),
+            worktree_root: root.join("wt"),
+            name: name.into(),
+            base: None,
+        }
+    }
+
+    /// t-5903: a start between its steps holds its place among the limits until it is dropped, also when the step without the lock
+    /// panics: the place is let go without the lock, and the next start goes through.
+    #[test]
+    fn a_start_that_panics_making_its_worktree_lets_its_place_go() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("panic");
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let asked = crate::launch_options::Requested::default();
+        let one = req(&repo, &root, "shell", "one");
+        let Ok(StartStep::Worktree(p)) = sup.prepare_start(&one, start_checkout(&repo), &asked)
+        else {
+            panic!("not a start with a worktree");
+        };
+        let two = req(&repo, &root, "shell", "two");
+        assert!(matches!(
+            sup.prepare_start(&two, start_checkout(&repo), &asked),
+            Err(SupervisorError::ResourceLimit { .. })
+        ));
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _p = p;
+            panic!("in the worktree step");
+        }));
+        assert!(unwound.is_err());
+        let id = sup.start(&two, Instant::now()).unwrap();
+        assert!(sup.terminal(&id).is_some());
+        sup.stop(&id).unwrap();
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-5903: a start refused in its last step, for what changed while its worktree was made without the lock (the kind is no longer
+    /// known, the node began to stop, its checkout is being removed), leaves nothing behind (no worktree, no branch), and its place is
+    /// let go.
+    #[test]
+    fn a_start_refused_after_its_worktree_gives_it_back() {
+        refused_after_its_worktree("kind", |sup, _| {
+            sup.kinds.remove("shell");
+        });
+        refused_after_its_worktree("shutdown", |sup, _| sup.shutdown());
+        refused_after_its_worktree("removing", |sup, root| {
+            let data = root.join("data");
+            let w = crate::workspaces::Workspaces::open(&data, &root.join("wt")).unwrap();
+            sup.set_workspaces(Arc::new(w));
+            // A removal claim that cannot be read could be any workspace's: every folder is refused as being removed.
+            std::fs::write(data.join(crate::workspaces::DIR).join("x.claim"), "?").unwrap();
+        });
+    }
+
+    fn refused_after_its_worktree(
+        name: &str,
+        meanwhile: impl FnOnce(&mut Supervisor, &std::path::Path),
+    ) {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig(&format!("refused-{name}"));
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let asked = crate::launch_options::Requested::default();
+        let one = req(&repo, &root, "shell", "gone");
+        let Ok(StartStep::Worktree(p)) = sup.prepare_start(&one, start_checkout(&repo), &asked)
+        else {
+            panic!("not a start with a worktree");
+        };
+        let made = p.make_worktree();
+        assert!(root.join("wt/gone").is_dir(), "the worktree was made");
+        meanwhile(&mut sup, &root);
+        let failed = sup.finish_start(p, made, Instant::now()).unwrap_err();
+        let error = failed.undo();
+        assert!(
+            matches!(
+                (name, &error),
+                ("kind", SupervisorError::UnknownKind(_))
+                    | ("shutdown", SupervisorError::ShuttingDown(_))
+                    | ("removing", SupervisorError::FolderMoved)
+            ),
+            "{name}: {error:?}"
+        );
+        assert!(
+            !root.join("wt/gone").exists(),
+            "the worktree was given back"
+        );
+        assert_eq!(git(&repo, &["branch", "--list", "agent/gone"]).trim(), "");
+        assert_eq!(
+            sup.pending_starts.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

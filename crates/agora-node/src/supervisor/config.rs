@@ -176,39 +176,19 @@ impl Supervisor {
         branch: &str,
         base: Option<&str>,
     ) -> Result<git::StartWorktree, SupervisorError> {
-        if let Some(w) = &self.workspaces {
-            w.room()
-                .map_err(|(resource, limit)| SupervisorError::ResourceLimit { resource, limit })?;
-        }
-        // t-5219 F2560: a worktree is a copy of the person's project, so it is made only in a folder that is the person's only (made
-        // 0700 when missing, closed when an older version left it open). A folder of another user's (or one that cannot be opened
-        // to check) is refused where that answer is exact: what is put there that user can read and change. Elsewhere (Windows, see
-        // `PRIVATE_DIR_OWNER_IS_EXACT`) it is said in the log, as a link is (a home kept on another disk), and the start goes on.
-        if let Some(root) = worktree.parent() {
-            match agora_platform::ensure_private_dir(root) {
-                Err(e)
-                    if agora_platform::PRIVATE_DIR_OWNER_IS_EXACT
-                        && e.kind() == std::io::ErrorKind::PermissionDenied =>
-                {
-                    return Err(SupervisorError::WorktreesNotOwned);
-                }
-                Err(e) => crate::log_line!("{}: not closed to other users: {e}", root.display()),
-                Ok(()) => {}
-            }
-        }
-        let created = git::create_start_worktree(checkout, worktree, branch, base)?;
-        if let Some(w) = &self.workspaces {
-            w.record_made(worktree, checkout, branch, crate::grants::now_ms());
-        }
-        Ok(created)
+        make_start_worktree(self.workspaces.as_deref(), checkout, worktree, branch, base)
     }
 
     /// Gives back a start's worktree after the start failed, and its record.
     pub(super) fn give_back(&self, created: git::StartWorktree) {
-        let path = created.path().to_path_buf();
-        let _ = created.rollback();
-        if let Some(w) = &self.workspaces {
-            w.forget(&path);
+        give_back_worktree(self.workspaces.as_deref(), created);
+    }
+
+    /// What a start that got its id but no process undoes under the lock: the abort hook (its mesh registration). Its worktree is given
+    /// back by the caller ([`FailedStart::undo`]).
+    pub(super) fn abort_start(&self, id: &AgentId) {
+        if let Some(h) = &self.abort_hook {
+            h(id);
         }
     }
 
@@ -216,6 +196,12 @@ impl Supervisor {
     /// always run by the node: the holder does not carry a confinement yet.
     pub fn set_holder(&mut self, holder: std::sync::Arc<HolderHub>) {
         self.holder = Some(holder);
+    }
+
+    /// t-5903 (tests): `hook` runs in a start's second step, where its worktree is made without the supervisor's lock.
+    #[doc(hidden)]
+    pub fn set_worktree_hook(&mut self, hook: Arc<dyn Fn() + Send + Sync>) {
+        self.worktree_hook = Some(hook);
     }
 
     /// The holder this node uses, if any (tests).
@@ -2034,5 +2020,53 @@ pub(super) fn grant_account(
     if let Some((_, root, _)) = account {
         profile.write.push(root.clone());
         profile.reopen.push(root.clone());
+    }
+}
+
+/// t-5903: a start's worktree, made without the supervisor's lock (`git worktree add` is about half of a start): the workspaces' room,
+/// a folder only the person may open, the worktree and its record.
+pub(crate) fn make_start_worktree(
+    workspaces: Option<&crate::workspaces::Workspaces>,
+    checkout: &Path,
+    worktree: &Path,
+    branch: &str,
+    base: Option<&str>,
+) -> Result<git::StartWorktree, SupervisorError> {
+    if let Some(w) = workspaces {
+        w.room()
+            .map_err(|(resource, limit)| SupervisorError::ResourceLimit { resource, limit })?;
+    }
+    // t-5219 F2560: a worktree is a copy of the person's project, so it is made only in a folder that is the person's only (made
+    // 0700 when missing, closed when an older version left it open). A folder of another user's (or one that cannot be opened
+    // to check) is refused where that answer is exact: what is put there that user can read and change. Elsewhere (Windows, see
+    // `PRIVATE_DIR_OWNER_IS_EXACT`) it is said in the log, as a link is (a home kept on another disk), and the start goes on.
+    if let Some(root) = worktree.parent() {
+        match agora_platform::ensure_private_dir(root) {
+            Err(e)
+                if agora_platform::PRIVATE_DIR_OWNER_IS_EXACT
+                    && e.kind() == std::io::ErrorKind::PermissionDenied =>
+            {
+                return Err(SupervisorError::WorktreesNotOwned);
+            }
+            Err(e) => crate::log_line!("{}: not closed to other users: {e}", root.display()),
+            Ok(()) => {}
+        }
+    }
+    let created = git::create_start_worktree(checkout, worktree, branch, base)?;
+    if let Some(w) = workspaces {
+        w.record_made(worktree, checkout, branch, crate::grants::now_ms());
+    }
+    Ok(created)
+}
+
+/// Gives back a start's worktree after the start failed, and its record; without the supervisor's lock where it can (t-5903).
+pub(crate) fn give_back_worktree(
+    workspaces: Option<&crate::workspaces::Workspaces>,
+    created: git::StartWorktree,
+) {
+    let path = created.path().to_path_buf();
+    let _ = created.rollback();
+    if let Some(w) = workspaces {
+        w.forget(&path);
     }
 }

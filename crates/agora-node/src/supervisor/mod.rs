@@ -39,6 +39,7 @@ pub use report::MeshRoot;
 mod sign_in;
 pub use sign_in::{sign_in_terminal_id, SignInRun};
 mod start;
+pub(crate) use start::{start_checkout, StartStep};
 
 pub(crate) use bound_input::{BoundAdapter, BoundAdapterError, BoundTerminalState};
 pub(crate) use helpers::log_call_failure;
@@ -660,6 +661,9 @@ pub enum SupervisorError {
     /// t-4575: a confined start with namespaces failed while this node's own program file was replaced since it started: `kind`.
     /// Nothing was started.
     NodeRestartNeeded(String),
+    /// t-5903: the node began to stop while a start made its worktree without the lock (`node`): nothing was started, and the
+    /// worktree was given back.
+    ShuttingDown(String),
     /// ADR-0058: the adapter answered with one of the stable reasons the node passes on (`adapter.agent_exited`,
     /// `adapter.agent_refused`, `adapter.option_refused`), with its parameters already checked and bounded.
     Adapter {
@@ -809,6 +813,9 @@ impl SupervisorError {
                 .with("program", p.as_str()),
             Self::NodeRestartNeeded(k) => {
                 Error::new(ErrorCode::AgentNodeRestartNeeded).with("kind", k.as_str())
+            }
+            Self::ShuttingDown(node) => {
+                Error::new(ErrorCode::NodeOffline).with("node_id", node.as_str())
             }
             Self::Adapter { code, params } => params
                 .iter()
@@ -1669,6 +1676,12 @@ pub struct Supervisor {
     restart_shared_hook: Option<RestartSharedHook>,
     /// ADR-0064: the record of the worktrees this node makes, and the clean-up's claims; `None` records nothing (tests).
     workspaces: Option<Arc<crate::workspaces::Workspaces>>,
+    /// t-5903: starts making their worktree without the lock, counted among the limits (`StartSlot`).
+    pending_starts: Arc<std::sync::atomic::AtomicUsize>,
+    /// t-5903 (tests): run as a start's worktree begins to be made, without the lock.
+    worktree_hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// t-5903: [`Supervisor::shutdown`] ran; a start that made its worktree without the lock meanwhile launches nothing.
+    shut_down: bool,
     /// ADR-0118: the owner's `agents.self_report = off`: no report token is given and every report is refused.
     self_report_off: bool,
     /// ADR-0118 step 4: the folder of the agents' hooks files (`<data>/hooks`); `None` writes none (tests).
@@ -1729,6 +1742,9 @@ impl Supervisor {
             kept_shared_hook: None,
             restart_shared_hook: None,
             workspaces: None,
+            pending_starts: Arc::default(),
+            worktree_hook: None,
+            shut_down: false,
             self_report_off: false,
             hooks_root: None,
             quota_reports: Vec::new(),

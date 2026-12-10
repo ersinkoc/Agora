@@ -1626,3 +1626,129 @@ mod listed_terminal_tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod split_start_tests {
+    use super::idempotency_tests::{agent_of, git, sh_on_path};
+    use super::*;
+
+    /// t-5903: an agent's start lets the supervisor's lock go while its worktree is made (`git worktree add`, half of a start), so other
+    /// commands are answered meanwhile; and that start keeps its place among the node's limits, so a second start cannot take it too.
+    #[test]
+    fn a_start_making_its_worktree_holds_no_lock_and_keeps_its_place() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        if !sh_on_path() {
+            crate::log_line!("skipped: no `sh` on PATH (on Windows, add Git's usr\\bin to PATH)");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-ctl-split-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let mut sup = Supervisor::new(crate::supervisor::SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: crate::supervisor::RestartPolicy::default(),
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits {
+                max_agents: Some(1),
+                ..Default::default()
+            },
+        });
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        // The first start waits in its second step until let go; a start after it goes straight through.
+        let (entered_tx, entered) = std::sync::mpsc::channel::<()>();
+        let (go, go_rx) = std::sync::mpsc::channel::<()>();
+        let (entered_tx, go_rx) = (Mutex::new(entered_tx), Mutex::new(go_rx));
+        let waited = std::sync::atomic::AtomicBool::new(false);
+        sup.set_worktree_hook(Arc::new(move || {
+            if !waited.swap(true, Ordering::SeqCst) {
+                let _ = entered_tx.lock().unwrap().send(());
+                let _ = go_rx.lock().unwrap().recv_timeout(Duration::from_secs(30));
+            }
+        }));
+        let ctx = Arc::new(ControlContext::new(
+            Arc::new(Mutex::new(sup)),
+            vec![ProjectEntry {
+                id: "p".into(),
+                name: "proj".into(),
+                root: repo,
+            }],
+            dir.join("worktrees"),
+            "n".into(),
+            None,
+            None,
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        ));
+        let sock = dir.join("c.sock");
+        let server = ControlServer::start(&sock, Arc::clone(&ctx)).unwrap();
+        let start = |sock: PathBuf| {
+            std::thread::spawn(move || {
+                Client::connect(&sock)
+                    .unwrap()
+                    .call(Cmd::AgentStart(v1::AgentStart {
+                        kind: "shell".into(),
+                        ..Default::default()
+                    }))
+            })
+        };
+        let first = start(sock.clone());
+        entered
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the first start reached its worktree");
+
+        // Making its worktree: the supervisor's lock is free, and the start holds the one place.
+        let mut c = Client::connect(&sock).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let sock = sock.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(
+                    Client::connect(&sock)
+                        .unwrap()
+                        .call(Cmd::AgentList(v1::AgentList::default())),
+                );
+            });
+        }
+        let listed = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("agent.list waited for a start's worktree");
+        assert!(matches!(listed, Ok(Ok(_))), "{listed:?}");
+        let refused = c
+            .call(Cmd::AgentStart(v1::AgentStart {
+                kind: "shell".into(),
+                ..Default::default()
+            }))
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code, "node.resource_limit");
+
+        go.send(()).unwrap();
+        let agent = agent_of(first.join().unwrap());
+        assert!(ctx.sup().terminal(&AgentId::new(agent.clone())).is_some());
+        c.call(Cmd::AgentStop(v1::AgentStop {
+            agent_id: agent,
+            stop_helpers: false,
+        }))
+        .unwrap()
+        .unwrap();
+        // Stopped, its place is free again: the next start goes through.
+        agent_of(start(sock.clone()).join().unwrap());
+        drop(c);
+        drop(server);
+        drop(ctx);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

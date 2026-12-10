@@ -144,11 +144,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   maintainer's decision): agent terminals get the same session walk as pipe agents (killpg, then every process whose session is the
   leader's, while the leader is not collected), and a plain Shell terminal keeps today's behaviour, its jobs left to the person; a job
   that left the session (`setsid`) is never found either way. Not built.
-- **An agent's start and stop hold the node's supervisor lock for 80–200 ms** (t-5867, 2026-12-10). A start holds it across the
-  agent's worktree and its spawn (`control/execute.rs`, `start_with_options`). A stop holds it while dropping the terminal, which kills
-  the process and joins its thread (`supervisor/lifecycle.rs`, `stop`). t-5867's input fix takes a person's keys and size off it; every
-  other command that takes it still waits: a list, a prompt, a subscription. Making the worktree before the lock and dropping the handle after
-  it would shorten both ([numbers](../design/performance.md#terminal-fanout-and-the-nodes-terminal-pipeline-many-panes-and-slow-windows-t-5867-2026-12-10)).
+- **An agent's launch still holds the node's supervisor lock for about 30 ms** (t-5903, 2026-12-10). Since t-5903 a start makes its
+  worktree without the lock. Its spawn (`first_launch`, median 28 ms, p90 39) still runs under it. So do an adapter agent's whole start
+  and an adapter's stop (`stop_session` and `end_adapter`, up to 6 s). Moving them out needs a snapshot of what the spawn reads: the
+  holder, the sandbox and the kinds ([numbers](../design/performance.md#terminal-fanout-and-the-nodes-terminal-pipeline-many-panes-and-slow-windows-t-5867-2026-12-10)).
 - **Hub delivery to 50 windows: what t-4538 left** (t-803, t-4538, t-5189, 2026-12-09). Since t-4538, no window drops in the six
   t-803 rows on a quiet gmktec ([numbers](../design/performance.md#windows-read-the-boards-adoption-without-the-hubs-lock-t-4538-2026-12-09)).
   A 30-minute soak and slow windows were measured in t-5189 and need nothing

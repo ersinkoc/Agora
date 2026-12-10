@@ -1,5 +1,6 @@
 //! Registering kinds and starting agents: checks, worktrees, the mesh, injected configuration and adapters.
 
+use super::config::{give_back_worktree, make_start_worktree};
 use super::*;
 
 impl Supervisor {
@@ -64,7 +65,11 @@ impl Supervisor {
     }
 
     pub(super) fn check_limits(&self) -> Result<(), SupervisorError> {
+        // t-5903: and the starts making their worktree now, without the lock.
         let active = self.active()
+            + self
+                .pending_starts
+                .load(std::sync::atomic::Ordering::SeqCst)
             + self
                 .adapters
                 .values()
@@ -140,17 +145,32 @@ impl Supervisor {
         options: &Requested,
         now: Instant,
     ) -> Result<AgentId, SupervisorError> {
+        let checkout = start_checkout(&req.checkout);
+        match self.prepare_start(req, checkout, options)? {
+            StartStep::Done(id) => Ok(id),
+            StartStep::Worktree(p) => {
+                let made = p.make_worktree();
+                self.finish_start(p, made, now).map_err(FailedStart::undo)
+            }
+        }
+    }
+
+    /// t-5903, the first of a start's three steps, under the supervisor's lock: everything that judges the start, before anything is
+    /// written. An adapter agent is started here whole ([`StartStep::Done`]). An agent with a terminal is given a place among the node's
+    /// limits ([`StartSlot`]) and its worktree is made next without the lock ([`PreparedStart::make_worktree`], `git worktree add`, half
+    /// of a start's time), then [`Self::finish_start`] launches it. `checkout` is [`start_checkout`] of `req.checkout`, found before
+    /// the lock (it runs git too).
+    pub(crate) fn prepare_start(
+        &mut self,
+        req: &StartRequest,
+        checkout: Result<git::CheckoutInfo, GitError>,
+        options: &Requested,
+    ) -> Result<StartStep, SupervisorError> {
         // Checked first: a refused start must not leave a worktree behind.
         self.check_limits()?;
         // ADR-0047 decision 1: the project decides the agent's level with its kind, so it is known before anything is judged. A folder
         // that is no checkout fails the start below, as before; until then it is judged without a project, which lines only raise, so
         // never less strictly than with one.
-        // ADR-0052 Amendment A (option A): the project of the checkout the start is made from, its `.agent-project.json` id when it
-        // has one (`directory::checkout_project`), as the node's own project and the window's folder say.
-        let checkout = git::discover_checkout(&req.checkout).map(|mut c| {
-            c.project = crate::directory::checkout_project(&c);
-            c
-        });
         let pid = checkout
             .as_ref()
             .map(|c| c.project.to_string())
@@ -173,7 +193,7 @@ impl Supervisor {
             }
             let mut spec = spec;
             spec.command.extend(choice.args.iter().cloned());
-            return self.start_adapter(req, &spec, choice);
+            return self.start_adapter(req, &spec, choice).map(StartStep::Done);
         }
         let argv = kind.manifest.process.launch.clone();
         if argv.is_empty() {
@@ -183,24 +203,69 @@ impl Supervisor {
         let worktree = req.worktree_root.join(&req.name);
         let branch = format!("agent/{}", req.name);
         self.refuse_reachable_before_writing(&pid, &req.kind, &worktree, &argv)?;
-        let created =
-            self.make_worktree(&checkout.root, &worktree, &branch, req.base.as_deref())?;
+        Ok(StartStep::Worktree(Box::new(PreparedStart {
+            kind: req.kind.clone(),
+            pid,
+            choice,
+            argv,
+            checkout,
+            worktree,
+            branch,
+            base: req.base.clone(),
+            workspaces: self.workspaces.clone(),
+            hook: self.worktree_hook.clone(),
+            _slot: StartSlot::take(&self.pending_starts),
+        })))
+    }
 
+    /// t-5903, a start's last step, under the supervisor's lock again: the agent is given its id and its process in the worktree `made`
+    /// (the second step's result). What may have changed while the lock was let go is judged again: the node is not stopping, the
+    /// checkout is not being removed (a workspace's removal claim), the kind is still known. On a
+    /// refusal or a failure the worktree is handed back in the error, to be given back after the lock is let go ([`FailedStart`]).
+    pub(crate) fn finish_start(
+        &mut self,
+        p: Box<PreparedStart>,
+        made: Result<git::StartWorktree, SupervisorError>,
+        now: Instant,
+    ) -> Result<AgentId, FailedStart> {
+        let PreparedStart {
+            kind,
+            pid,
+            choice,
+            argv,
+            checkout,
+            worktree,
+            branch,
+            workspaces,
+            _slot,
+            ..
+        } = *p;
+        let created = made.map_err(|error| FailedStart { error, undo: None })?;
+        let fail = |error, created| FailedStart {
+            error,
+            undo: Some(Box::new((workspaces.clone(), created))),
+        };
+        if self.shut_down {
+            return Err(fail(
+                SupervisorError::ShuttingDown(self.cfg.node.as_str().to_string()),
+                created,
+            ));
+        }
+        if let Err(e) = self.refuse_removing(&checkout.root) {
+            return Err(fail(e, created));
+        }
+        if !self.kinds.contains_key(&kind) {
+            return Err(fail(SupervisorError::UnknownKind(kind), created));
+        }
         let id = self.new_agent_id();
-        let extras = match self.inject(
-            &id,
-            &req.kind,
-            &checkout.project.to_string(),
-            &worktree,
-            None,
-        ) {
+        let extras = match self.inject(&id, &kind, &checkout.project.to_string(), &worktree, None) {
             Ok(x) => Extras {
                 options: choice.args.clone(),
                 ..x
             },
             Err(e) => {
-                self.abandon(&id, created);
-                return Err(e);
+                self.abort_start(&id);
+                return Err(fail(e, created));
             }
         };
         let mut agent = Agent::new(
@@ -208,20 +273,19 @@ impl Supervisor {
             checkout.project,
             self.cfg.node.clone(),
             Some(WorktreeId::new(worktree.to_string_lossy())),
-            req.kind.clone(),
+            kind.clone(),
             IntegrationLevel::L1Manifest,
         );
-        let terminal =
-            match self.first_launch(&id, &pid, &req.kind, &argv, &worktree, &extras, None) {
-                Ok((t, session)) => {
-                    agent.session = session;
-                    t
-                }
-                Err(e) => {
-                    self.abandon(&id, created);
-                    return Err(e);
-                }
-            };
+        let terminal = match self.first_launch(&id, &pid, &kind, &argv, &worktree, &extras, None) {
+            Ok((t, session)) => {
+                agent.session = session;
+                t
+            }
+            Err(e) => {
+                self.abort_start(&id);
+                return Err(fail(e, created));
+            }
+        };
         let terminal = self.listed(&id, terminal);
         self.agents.insert(
             id.clone(),
@@ -259,6 +323,8 @@ impl Supervisor {
                 folder: None,
             },
         );
+        // The agent counts among the limits now, so its slot is let go (under this lock: no start in between counts it twice or not).
+        drop(_slot);
         self.publish_run(&id);
         Ok(id)
     }
@@ -1007,5 +1073,104 @@ impl Supervisor {
         );
         self.publish_run(&id);
         Ok(id)
+    }
+}
+
+/// t-5903: the checkout a start is made from ([`Supervisor::prepare_start`]), found before the supervisor's lock is taken (it runs
+/// git). ADR-0052 Amendment A (option A): its project is its `.agent-project.json` id when it has one (`directory::checkout_project`),
+/// as the node's own project and the window's folder say.
+pub(crate) fn start_checkout(dir: &Path) -> Result<git::CheckoutInfo, GitError> {
+    git::discover_checkout(dir).map(|mut c| {
+        c.project = crate::directory::checkout_project(&c);
+        c
+    })
+}
+
+/// t-5903: what [`Supervisor::prepare_start`] leaves to do.
+pub(crate) enum StartStep {
+    /// Started already (an adapter agent).
+    Done(AgentId),
+    /// Its worktree to make without the lock ([`PreparedStart::make_worktree`]), then [`Supervisor::finish_start`].
+    Worktree(Box<PreparedStart>),
+}
+
+/// t-5903: a start judged and given its place among the node's limits, whose worktree is made next without the supervisor's lock.
+pub(crate) struct PreparedStart {
+    kind: String,
+    pid: String,
+    choice: LaunchChoice,
+    argv: Vec<String>,
+    checkout: git::CheckoutInfo,
+    worktree: PathBuf,
+    branch: String,
+    base: Option<String>,
+    workspaces: Option<Arc<crate::workspaces::Workspaces>>,
+    hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    _slot: StartSlot,
+}
+
+impl PreparedStart {
+    /// The start's worktree, made without the supervisor's lock.
+    pub(crate) fn make_worktree(&self) -> Result<git::StartWorktree, SupervisorError> {
+        if let Some(hook) = &self.hook {
+            hook();
+        }
+        make_start_worktree(
+            self.workspaces.as_deref(),
+            &self.checkout.root,
+            &self.worktree,
+            &self.branch,
+            self.base.as_deref(),
+        )
+    }
+}
+
+/// t-5903: a start between its first and its last step, counted by [`Supervisor::check_limits`] until it is dropped, so two starts at
+/// once cannot both take the last place. Let go by an atomic, never by a lock: dropped anywhere (an unwinding panic while the worktree is
+/// made, the error of a refused start, under the lock or not), it neither waits nor leaks its place.
+pub(crate) struct StartSlot(Arc<std::sync::atomic::AtomicUsize>);
+
+impl StartSlot {
+    pub(super) fn take(pending: &Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        pending.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self(Arc::clone(pending))
+    }
+}
+
+impl Drop for StartSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// t-5903: a start refused or failed in its last step, with the worktree it made, to give back once the supervisor's lock is let go
+/// ([`Self::undo`]; `git worktree remove` takes as long as making it).
+pub(crate) struct FailedStart {
+    pub(crate) error: SupervisorError,
+    undo: Option<
+        Box<(
+            Option<Arc<crate::workspaces::Workspaces>>,
+            git::StartWorktree,
+        )>,
+    >,
+}
+
+impl std::fmt::Debug for FailedStart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FailedStart")
+            .field("error", &self.error)
+            .field("worktree", &self.undo.is_some())
+            .finish()
+    }
+}
+
+impl FailedStart {
+    /// Gives the worktree back and returns the error.
+    pub(crate) fn undo(self) -> SupervisorError {
+        if let Some(undo) = self.undo {
+            let (workspaces, created) = *undo;
+            give_back_worktree(workspaces.as_deref(), created);
+        }
+        self.error
     }
 }
