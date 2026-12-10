@@ -274,7 +274,7 @@ describe('the commands a machine lists a grant with (t-5452)', () => {
   it('mirrors the node\'s rule as it is: a change to it in grants.rs breaks here, not silently in Extend and the restore card', () => {
     // signedHere (t-5452) matches a listed grant against what this device signed through this expansion; if the node's ever differs,
     // the offer disappears (safe, but silent). These are the node's lines the web's copy follows: change both together.
-    const rust = readFileSync(new URL('../../../../crates/agora-node/src/grants.rs', import.meta.url), 'utf8');
+    const rust = readFileSync(new URL('../../../../crates/agora-node/src/grants.rs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     const fn = (head: string) => {
       const at = rust.indexOf(head);
       expect(at, head).toBeGreaterThanOrEqual(0);
