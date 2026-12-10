@@ -328,6 +328,7 @@ doctor-notice-left-in-box = Eski bir Agora sürümü şu ajanların giriş kutus
 doctor-mesh-standby = Bu ajanlar durana kadar diğer ajanlardan gelen mesajlar için beklemede: { $detail } ("agora agent standby AJAN_KİMLİĞİ off" bunu bitirir).
 doctor-mesh-standby-none = Beklemede olan ajan yok. "agora agent standby AJAN_KİMLİĞİ on", çalışan bir sohbet ajanını durana kadar diğer ajanlardan gelen mesajlara ulaşılabilir tutar (politika: mesh.standby).
 doctor-mesh-standby-off = Diğer ajanlardan gelen mesajlar için bekleme bu makinede kapalı (politika: mesh.standby = off).
+doctor-mesh-standby-budget = Beklemedeki bu ajanlar bu saat içinde diğer ajanlardan gelen mesajlar için { $limit } kez başlatıldı, bu yüzden Agora saat dolana kadar onlar için yeni tur başlatmıyor: { $detail }. Birbirine yanıt veren iki ajan buna yol açabilir; mesajları beklemeye devam eder.
 doctor-policy-problems = Yerel hizmetin politika dosyasındaki { $detail } satır anlaşılamadı; bunlar düzelene kadar hiçbir ajan izin sorularını atlayamaz.
 doctor-policy-unreadable = Yerel hizmetin politika dosyası { $detail } var ama okunamıyor, bu yüzden bu makinede hiçbir ajan başlamaz: içindeki bir satır onları kısıtlıyor olabilir. Agora'nın çalıştığı kullanıcının onu okuyabilmesini sağlayın (ya da varsayılanları kullanmak için silin), sonra yerel hizmeti yeniden başlatın ("agora node run").
 doctor-show-secret = Dosya tarayıcısı ve inceleme ekranı, bir projeye bakabilen herkese gizli dosyaları (.env dosyaları, özel anahtarlar, ...) olduğu gibi gösteriyor (politika: files.show_secret = true).

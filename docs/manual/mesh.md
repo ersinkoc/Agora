@@ -71,8 +71,11 @@ the board, and **Workspaces** shows the project folders and locked files across 
   `agora agent standby AGENT_ID on` (ADR-0167). It ends when the agent stops, and `agora agent standby AGENT_ID off` ends it sooner.
   `agora agent standby show` and `agora doctor` list who is in standby. The request goes through the node's data folder, not the
   hub: no agent on another machine and no window can do it. An agent in a terminal is refused and keeps looping on `inbox_wait`.
-  `mesh.standby = off` in the node's policy turns it off; the local service reads that line when it starts. (The wake that starts
-  a turn for a message to an agent in standby comes in a later step.)
+  `mesh.standby = off` in the node's policy turns it off; the local service reads that line when it starts. While an agent is in
+  standby and between turns, a message, question or handoff sent to it by name starts one turn with the same fixed notice as above
+  (several together start one turn; a post to the whole project, a join or a leave starts none). Agora waits while a prompt of
+  yours or an approval is pending, and starts at most 20 such turns an hour for one agent: two agents answering each other stop
+  there until the hour is over, and `agora doctor` names them.
 - Add `board.local_review = PROJECT_ID, PROJECT_ID` in the node's policy to keep a local Review board for those projects. The machine retains tasks and reports across restart. Removing the line leaves opened boards in place. If a damaged store was quarantined, restore a good copy or delete `local-task-boards.json.corrupt` and restart to create an empty board.
 - `machines_list` and `scope: "hub"` are listed only when the machine's owner allows the hub-wide view (`mesh.fleet` in the node's
   policy, on by default).

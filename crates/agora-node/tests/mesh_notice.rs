@@ -949,3 +949,112 @@ fn the_owner_enrolls_a_running_structured_agent_for_its_run_only() {
             && std::fs::read_to_string(data.join("mesh-standby/bound")).is_ok_and(|t| t.is_empty())
     });
 }
+
+/// ADR-0167: the owner's request for `id`, written the way `agora agent standby ID on` writes it; returns once the node bound it.
+fn enroll(env: &Env, id: &str) {
+    use agora_node::mesh_standby::{prepare, request_path, result_path, Outcome, Request};
+    let data = env.root.join("data");
+    prepare(&data).unwrap();
+    let at = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    agora_platform::write_private(&request_path(&data, id), Request::On(at).line().as_bytes())
+        .unwrap();
+    env.wait("the binding", || {
+        std::fs::read_to_string(result_path(&data, id))
+            .ok()
+            .and_then(|t| Outcome::parse(&t))
+            .is_some_and(|(o, _)| matches!(o, Outcome::Bound(_)))
+    });
+}
+
+/// ADR-0167: two enrolled structured agents with `mesh.tell_idle` off. A `#project` post wakes neither; direct messages wake each
+/// run with one notice (shown as the node's notice, sent as mesh input); two agents answering each other stop at the run's budget
+/// (`skipped reason=budget`, once), and a later direct item wakes the run again once the window rolls.
+#[test]
+fn two_enrolled_agents_answering_each_other_are_woken_within_the_budget() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("standby-wake", "mesh.tell_idle = false\n");
+    let window = Duration::from_secs(12);
+    env.node().mesh.notices().set_standby_budget(2, window);
+    let a = env.launch_by_person("adapted");
+    let b = env.launch_by_person("adapted");
+    for id in [&a, &b] {
+        env.prompt(id, "hello");
+    }
+    let chat = |id: &str| format!("{:?}", env.node().chat.snapshot(&AgentId::new(id)));
+    env.wait("both first turns", || {
+        [&a, &b].iter().all(|id| {
+            chat(id).matches("hello").count() >= 2 && env.state(id) == agora_core::AgentState::Idle
+        })
+    });
+    std::thread::sleep(Duration::from_millis(1200));
+    enroll(&env, &a);
+    enroll(&env, &b);
+    let mesh = env.node().mesh.mesh();
+    let now = || {
+        u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap()
+    };
+    let say = |from: &str, to: &str, body: &str| {
+        mesh.lock()
+            .unwrap()
+            .send_message(&AgentId::new(from), to, body, &[], None, now())
+            .unwrap();
+    };
+    let lines = |id: &str, outcome: &str| {
+        env.audit()
+            .lines()
+            .filter(|l| l.contains(&format!(" mesh_notice {id} ")) && l.ends_with(outcome))
+            .count()
+    };
+
+    // A channel post only: no wake for b (a wrote it, so it is not unread for a).
+    say(&a, "#project", "for everyone");
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(lines(&b, "sent"), 0, "{}", env.audit());
+
+    // They answer each other: a direct message each way every 1.5 s.
+    let started = Instant::now();
+    while lines(&a, "skipped reason=budget") == 0 || lines(&b, "skipped reason=budget") == 0 {
+        assert!(
+            started.elapsed() < window,
+            "the budget held back nothing: {}",
+            env.audit()
+        );
+        say(&a, &b, "ping");
+        say(&b, &a, "pong");
+        std::thread::sleep(Duration::from_millis(1500));
+    }
+    for id in [&a, &b] {
+        assert_eq!(lines(id, "sent"), 2, "{}", env.audit());
+        assert_eq!(lines(id, "skipped reason=budget"), 1, "{}", env.audit());
+        // Shown as the node's notices, never as the person's prompts.
+        let c = env.node().chat.snapshot(&AgentId::new(id.as_str()));
+        assert_eq!(
+            c.iter()
+                .filter(|e| e.code == agora_node::chat::INBOX_NOTICE)
+                .count(),
+            2
+        );
+        assert!(chat(id).contains("source:INPUT_SOURCE_MESH"));
+    }
+
+    // Once the window rolls, a later direct item wakes the run again.
+    env.wait("a wake after the window", || {
+        say(&b, &a, "later");
+        std::thread::sleep(Duration::from_millis(500));
+        lines(&a, "sent") == 3
+    });
+}

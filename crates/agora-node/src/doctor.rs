@@ -636,6 +636,8 @@ fn now_ms() -> u64 {
 /// - `skip-permissions` (detail: `allow`, `forbid` or `confined_only`; ADR-0059).
 /// - `mesh-tell-idle` (detail: `on`, `off`, or the kinds it is limited to; ADR-0147): whether an agent between turns is told when mesh
 ///   messages wait for it, which types the node's fixed notice into it.
+/// - `mesh-standby-off`, `mesh-standby-none` or `mesh-standby` (detail: the enrolled agents; ADR-0167), and `mesh-standby-budget` (a
+///   warning; detail: the agents whose standby wakes stopped at the hour's budget, arg `limit`).
 /// - `signed-commands-misspelled` (a warning; detail: the key as written): a line the node did not understand whose key reads as `signed_commands`
 ///   misspelled (`signed_command`, `Signed_Commands`, `signed-commands`); as written it gates nothing.
 /// - `policy-problems` (detail: how many lines the node did not understand; any of them forbids skipping permissions).
@@ -757,6 +759,13 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
             out.push(check("mesh-standby-none", Status::Ok, String::new()));
         } else {
             out.push(check("mesh-standby", Status::Ok, enrolled.join(", ")));
+        }
+        // Runs whose standby wakes stopped at the hour's budget (two agents answering each other, say): nothing wakes them until it rolls.
+        let held = crate::mesh_notice::over_budget(data_dir, now_ms);
+        if !held.is_empty() {
+            let mut c = check("mesh-standby-budget", Status::Warn, held.join(", "));
+            c.args = vec![("limit", crate::mesh_notice::STANDBY_BUDGET.to_string())];
+            out.push(c);
         }
     }
     // t-2555: agents whose box still holds a counted notice an older node typed and never entered; the node never enters it, so
@@ -2402,6 +2411,28 @@ mod tests {
         let out = authority(&d, &p, 1_000);
         let _ = std::fs::remove_dir_all(&d);
         out
+    }
+
+    /// ADR-0167: a run held at the standby budget within the hour is a warning naming it, with the limit.
+    #[test]
+    fn a_run_held_at_the_standby_budget_is_a_warning() {
+        let d = tmp("standby-budget");
+        let p = crate::daemon::read_policy(&d.join(crate::daemon::POLICY_FILE));
+        assert!(find(&authority(&d, &p, 1_000), "mesh-standby-budget").is_empty());
+        std::fs::write(
+            d.join(crate::mesh_notice::AUDIT_FILE),
+            "900 mesh_notice agent-7 count=3 skipped reason=budget\n",
+        )
+        .unwrap();
+        let c = authority(&d, &p, 1_000);
+        let w = find(&c, "mesh-standby-budget");
+        assert_eq!(w.len(), 1, "{c:?}");
+        assert_eq!(
+            (w[0].status, w[0].detail.as_str()),
+            (Status::Warn, "agent-7")
+        );
+        assert_eq!(w[0].args, [("limit", "20".to_string())]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn key(n: u8) -> String {

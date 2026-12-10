@@ -323,6 +323,7 @@ doctor-notice-left-in-box = An older Agora typed a notice of waiting messages in
 doctor-mesh-standby = These agents are in standby for messages from other agents until they stop: { $detail } ("agora agent standby AGENT_ID off" ends it).
 doctor-mesh-standby-none = No agent is in standby. "agora agent standby AGENT_ID on" keeps a running chat agent reachable for messages from other agents until it stops (policy: mesh.standby).
 doctor-mesh-standby-off = Standby for messages from other agents is turned off on this machine (policy: mesh.standby = off).
+doctor-mesh-standby-budget = These agents in standby were started for messages from other agents { $limit } times this hour, so Agora starts no more turns for them until the hour is over: { $detail }. Two agents answering each other can do this; their messages stay waiting.
 doctor-policy-problems = { $detail ->
     [one] One line
    *[other] { $detail } lines

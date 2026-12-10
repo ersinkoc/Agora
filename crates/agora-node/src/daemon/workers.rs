@@ -661,7 +661,8 @@ pub(super) fn look_for_notices(
     for (id, outcome) in notices.standby_look(&live, now_ms()) {
         crate::log_line!("mesh standby: {} {}", id.as_str(), outcome.words());
     }
-    if !tell || running.is_empty() {
+    // ADR-0167: a run enrolled in standby is looked at whatever `mesh.tell_idle` says.
+    if !(tell || notices.standby_any()) || running.is_empty() {
         return;
     }
     let now = Instant::now();
@@ -687,6 +688,7 @@ pub(super) fn look_for_notices(
                 // first turn.
                 helper: v.parent.is_some() || mesh.dispatches().runs_dispatched(&v.id),
                 turned: entered,
+                enrolled: notices.standby_enrolled(&v.id, v.run_id),
             },
         )
         .collect();

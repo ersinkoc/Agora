@@ -25,6 +25,10 @@ pub const REPEAT: Duration = Duration::from_secs(5 * 60);
 /// The shortest time between two tries for one run, whatever their outcome (a terminal agent's screen that was not ready is tried
 /// again at a later idle moment, never more than once a minute).
 pub const RETRY: Duration = Duration::from_secs(60);
+/// ADR-0167: the most standby wakes one run gets in [`STANDBY_WINDOW`] (two enrolled agents answering each other would otherwise
+/// wake each other once a minute forever, with no person in the loop).
+pub const STANDBY_BUDGET: usize = 20;
+pub const STANDBY_WINDOW: Duration = Duration::from_secs(60 * 60);
 /// The audit file in the node's data folder, and the size past which it is moved aside (`.1`, replacing an older one).
 pub const AUDIT_FILE: &str = "mesh-notices.log";
 const AUDIT_MAX_BYTES: u64 = 1024 * 1024;
@@ -127,6 +131,10 @@ pub enum Skip {
     Failed,
     /// `fault`: the delivery's thread did not start or panicked.
     Fault,
+    /// `consent` (ADR-0167): a standby wake whose run ended or is no longer enrolled when it was about to be sent; nothing sent.
+    Consent,
+    /// `budget` (ADR-0167): the run had its [`STANDBY_BUDGET`] standby wakes this hour; noted once, nothing sent until the hour rolls.
+    Budget,
 }
 
 impl Skip {
@@ -180,6 +188,8 @@ impl Outcome {
             Self::Skipped(Skip::InTurn) => ("in_turn", None),
             Self::Skipped(Skip::Failed) => ("failed", None),
             Self::Skipped(Skip::Fault) => ("fault", None),
+            Self::Skipped(Skip::Consent) => ("consent", None),
+            Self::Skipped(Skip::Budget) => ("budget", None),
         };
         format!("skipped reason={reason}{}", seen.unwrap_or_default())
     }
@@ -211,11 +221,17 @@ pub struct Seen {
     /// Amendment C point 3: a first prompt was entered into its current process (ADR-0145's startup rule). With a Working state seen
     /// in the run, this marks a first turn begun; no notice comes before it is over.
     pub turned: bool,
+    /// ADR-0167: the owner enrolled this run in standby (`crate::mesh_standby`). A structured agent so enrolled is woken for messages
+    /// addressed to it alone, whatever `mesh.tell_idle` says.
+    pub enrolled: bool,
 }
 
 /// A notice to deliver now; in flight until [`Notices::finished`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attempt {
+    /// ADR-0167: a standby wake (the run is woken because the owner enrolled it, not by `mesh.tell_idle`): its run and consent are
+    /// checked again right before it is sent, and a sent one counts against the run's budget.
+    pub standby: bool,
     pub agent: AgentId,
     pub run: Option<[u8; 16]>,
     pub text: String,
@@ -259,6 +275,10 @@ struct PerRun {
     /// What the last look said of [`Seen::turned`]: a restart or a resume clears it, and that starts the first turn over even if the
     /// run id stayed the same (none could be made for the new process).
     turned: bool,
+    /// ADR-0167: when this run's standby wakes in the current window were sent, oldest first.
+    wakes: std::collections::VecDeque<Instant>,
+    /// The budget's `skipped reason=budget` was recorded for this window.
+    budget_noted: bool,
 }
 
 #[derive(Default)]
@@ -266,6 +286,8 @@ struct State {
     policy: TellIdle,
     timing: Timing,
     runs: HashMap<AgentId, PerRun>,
+    /// ADR-0167: standby wakes per run and window (`None`: [`STANDBY_BUDGET`] in [`STANDBY_WINDOW`]); tests shorten it.
+    budget: Option<(usize, Duration)>,
 }
 
 /// The rule's state for every run on this node.
@@ -334,6 +356,16 @@ impl Notices {
         self.standby().1.note_runs(runs, now_ms);
     }
 
+    /// ADR-0167: the standby budget, for tests that cannot wait an hour.
+    pub fn set_standby_budget(&self, wakes: usize, window: Duration) {
+        self.s().budget = Some((wakes, window));
+    }
+
+    /// ADR-0167: whether any run is enrolled in standby (the notice look then goes on with `mesh.tell_idle` off).
+    pub fn standby_any(&self) -> bool {
+        self.standby().1.bound().next().is_some()
+    }
+
     /// ADR-0167: whether a standby look has anything to do (a binding, or a request folder that changed: one `stat`).
     pub fn standby_wanted(&self) -> bool {
         self.standby().1.wanted()
@@ -379,9 +411,12 @@ impl Notices {
             policy,
             timing,
             runs,
+            budget,
         } = &mut *s;
+        let (budget, window) = budget.unwrap_or((STANDBY_BUDGET, STANDBY_WINDOW));
         runs.retain(|id, _| seen.iter().any(|v| &v.id == id));
         let mut out = Vec::new();
+        let mut over_budget = Vec::new();
         for v in seen {
             let r = runs.entry(v.id.clone()).or_default();
             if r.run != v.run {
@@ -395,8 +430,23 @@ impl Notices {
             }
             r.turned = v.turned;
             r.worked |= v.turned || v.state == AgentState::Working;
+            // ADR-0147 Amendment C: a helper or an agent running a dispatched task, of a kind the policy covers. ADR-0167: or a
+            // structured agent whose run the owner enrolled in standby, woken only for what is addressed to it.
+            let told_by_policy = policy.covers(&v.kind) && v.helper;
+            let standby = !told_by_policy && v.enrolled && v.route == Some(Route::Structured);
+            let direct = |u: &Unread| Unread {
+                count: u.direct,
+                newest: u.direct_newest,
+                oldest_at_ms: u.direct_oldest_at_ms,
+                ..Unread::default()
+            };
+            let unread = if standby {
+                v.unread.as_ref().map(direct)
+            } else {
+                v.unread.clone()
+            };
             // What is unread is followed whatever the agent does, so the grace counts while it works too.
-            let Some(unread) = v.unread.as_ref().filter(|u| u.count > 0) else {
+            let Some(unread) = unread.as_ref().filter(|u| u.count > 0) else {
                 r.unread_since = None;
                 r.newer_since = None;
                 r.told = None;
@@ -413,9 +463,9 @@ impl Notices {
             let Some(route) = v.route else {
                 continue;
             };
-            // Amendment C: only a helper or an agent running a dispatched task, and never before the run's first turn is over.
-            if !policy.covers(&v.kind)
-                || !v.helper
+            // Amendment C: only a helper or an agent running a dispatched task (or, ADR-0167, a run enrolled in standby), and never
+            // before the run's first turn is over.
+            if !(told_by_policy || standby)
                 || !r.worked
                 || !between_turns
                 || v.starting
@@ -438,14 +488,35 @@ impl Notices {
                 }
                 // Messages came since the last notice: they get the grace too.
                 Some(_) if unread.newest > told_newest => held(r.newer_since),
+                // ADR-0167: a standby wake is never repeated for the same messages; only a newer one wakes the run again.
+                Some(_) if standby => false,
                 Some((at, _)) => now.duration_since(at) >= timing.repeat,
             };
             if !due {
                 continue;
             }
+            if standby {
+                while r
+                    .wakes
+                    .front()
+                    .is_some_and(|t| now.duration_since(*t) >= window)
+                {
+                    r.wakes.pop_front();
+                }
+                if r.wakes.len() >= budget {
+                    // Recorded once for the window; nothing is tried until a wake leaves it.
+                    if !r.budget_noted {
+                        r.budget_noted = true;
+                        over_budget.push((v.id.clone(), unread.count));
+                    }
+                    continue;
+                }
+                r.budget_noted = false;
+            }
             r.in_flight = true;
             r.last_try = Some(now);
             out.push(Attempt {
+                standby,
                 agent: v.id.clone(),
                 run: v.run,
                 text: TEXT.to_string(),
@@ -453,6 +524,15 @@ impl Notices {
                 newest: unread.newest,
                 route,
             });
+        }
+        drop(s);
+        if !over_budget.is_empty() {
+            let path = self.audit.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some(path) = path {
+                for (id, count) in over_budget {
+                    audit(&path, now_ms, &id, count, Outcome::Skipped(Skip::Budget));
+                }
+            }
         }
         out
     }
@@ -470,6 +550,9 @@ impl Notices {
                 if matches!(outcome, Outcome::Typed | Outcome::Confirmed | Outcome::Sent) {
                     r.told = Some((now, attempt.newest));
                     r.newer_since = None;
+                    if attempt.standby {
+                        r.wakes.push_back(now);
+                    }
                 }
             }
         }
@@ -515,6 +598,33 @@ pub fn audit(path: &Path, now_ms: u64, agent: &AgentId, count: usize, outcome: O
     }
 }
 
+/// ADR-0167, for `agora doctor`: the agents whose standby wakes stopped at the budget within the last [`STANDBY_WINDOW`] before
+/// `now_ms` and that have had no notice sent since, read from the audit file in `data_dir`, sorted.
+pub fn over_budget(data_dir: &Path, now_ms: u64) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(data_dir.join(AUDIT_FILE)) else {
+        return Vec::new();
+    };
+    let since =
+        now_ms.saturating_sub(u64::try_from(STANDBY_WINDOW.as_millis()).unwrap_or(u64::MAX));
+    let mut held = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        let mut words = line.split(' ');
+        let (Some(at), Some("mesh_notice"), Some(id)) = (words.next(), words.next(), words.next())
+        else {
+            continue;
+        };
+        if at.parse::<u64>().map_or(true, |at| at < since) {
+            continue;
+        }
+        if line.ends_with(" skipped reason=budget") {
+            held.insert(id.to_string());
+        } else if line.ends_with(" sent") {
+            held.remove(id);
+        }
+    }
+    held.into_iter().collect()
+}
+
 /// Delivers `attempt` on a thread of its own (a terminal agent's looks pause; an adapter's answer is waited for), then tells
 /// `notices`. A structured agent gets it as a prompt only while it is between turns (never queued behind one), shown in the
 /// conversation as the node's notice (ADR-0167); a terminal agent by the startup rule ([`crate::spawn::deliver_by_rule`]). Neither
@@ -540,7 +650,7 @@ pub fn deliver(
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         match attempt.route {
                             Route::Terminal => terminal(&sup, &attempt, &done),
-                            Route::Structured => structured(&sup, &chat, &attempt),
+                            Route::Structured => structured(&sup, &chat, &done, &attempt),
                         }
                     }))
                     .unwrap_or(Outcome::Skipped(Skip::Fault));
@@ -608,10 +718,22 @@ fn terminal(sup: &Mutex<Supervisor>, attempt: &Attempt, notices: &Notices) -> Ou
 fn structured(
     sup: &Mutex<Supervisor>,
     chat: &crate::chat::ChatBoard,
+    notices: &Notices,
     attempt: &Attempt,
 ) -> Outcome {
     let lock = || sup.lock().unwrap_or_else(|e| e.into_inner());
-    let call = lock().adapter_submit_between_turns(&attempt.agent, &attempt.text, true);
+    let call = {
+        let mut s = lock();
+        // ADR-0167: a standby wake goes only to the run the owner enrolled, checked again under the lock it is prepared under; the
+        // call it makes is bound to that adapter, so a restart after this check cannot redirect it.
+        if attempt.standby
+            && (s.live_run_id(&attempt.agent) != attempt.run
+                || !notices.standby_enrolled(&attempt.agent, attempt.run))
+        {
+            return Outcome::Skipped(Skip::Consent);
+        }
+        s.adapter_submit_between_turns(&attempt.agent, &attempt.text, true)
+    };
     let call = match call {
         Ok(Some(call)) => call,
         Ok(None) => return Outcome::Skipped(Skip::InTurn),
@@ -675,6 +797,7 @@ mod tests {
             unread,
             helper: true,
             turned: true,
+            enrolled: false,
         }
     }
 
@@ -983,6 +1106,151 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// ADR-0167: an unread view with `direct` of the `count` items addressed to the agent itself.
+    fn mixed(count: usize, newest: u64, direct: usize, direct_newest: u64) -> Option<Unread> {
+        Some(Unread {
+            count,
+            newest,
+            oldest_at_ms: 0,
+            direct,
+            direct_newest,
+            direct_oldest_at_ms: 0,
+            ..Default::default()
+        })
+    }
+
+    /// A structured run the owner enrolled in standby (not a helper: `mesh.tell_idle` would never reach it).
+    fn enrolled(unread: Option<Unread>) -> Seen {
+        Seen {
+            helper: false,
+            enrolled: true,
+            ..seen(AgentState::Idle, unread)
+        }
+    }
+
+    #[test]
+    fn a_run_in_standby_is_woken_for_direct_items_only_whatever_tell_idle_says() {
+        let n = Notices::default();
+        assert_eq!(n.policy(), TellIdle::Off);
+        let t0 = Instant::now();
+        // Only a #project post: nothing, however long it waits.
+        n.tick(&[enrolled(mixed(1, 5, 0, 0))], t0, 0);
+        assert!(n
+            .tick(&[enrolled(mixed(1, 5, 0, 0))], t0 + 600 * SEC, 600_000)
+            .is_empty());
+        // A direct message too: one wake, counting the direct items only, sent as a standby wake.
+        let u = mixed(2, 6, 1, 6);
+        n.tick(&[enrolled(u.clone())], t0 + 600 * SEC, 600_000);
+        let woke = n.tick(&[enrolled(u.clone())], t0 + 630 * SEC, 630_000);
+        assert_eq!(woke.len(), 1);
+        assert!(woke[0].standby && woke[0].count == 1 && woke[0].newest == 6);
+        n.finished(&woke[0], Outcome::Sent, t0 + 631 * SEC);
+        // Never repeated for the same items, even long after the classic repeat.
+        assert!(n
+            .tick(&[enrolled(u)], t0 + 7200 * SEC, 7_200_000)
+            .is_empty());
+        // A terminal agent, or one not enrolled, is not woken this way.
+        let mut terminal = enrolled(mixed(1, 9, 1, 9));
+        terminal.route = Some(Route::Terminal);
+        terminal.id = AgentId::new("agent-2");
+        let mut not_enrolled = enrolled(mixed(1, 9, 1, 9));
+        not_enrolled.enrolled = false;
+        not_enrolled.id = AgentId::new("agent-3");
+        for t in [0u64, 30] {
+            assert!(n
+                .tick(
+                    &[terminal.clone(), not_enrolled.clone()],
+                    t0 + Duration::from_secs(7300 + t),
+                    (7300 + t) * 1000
+                )
+                .is_empty());
+        }
+    }
+
+    #[test]
+    fn a_burst_of_direct_items_is_one_wake_and_a_newer_one_wakes_again() {
+        let n = Notices::default();
+        let t0 = Instant::now();
+        // Three messages and a handoff arrive together: one wake for the four.
+        let burst = mixed(4, 4, 4, 4);
+        n.tick(&[enrolled(burst.clone())], t0, 0);
+        let woke = n.tick(&[enrolled(burst.clone())], t0 + 30 * SEC, 30_000);
+        assert_eq!(woke.len(), 1);
+        assert_eq!(woke[0].count, 4);
+        n.finished(&woke[0], Outcome::Sent, t0 + 31 * SEC);
+        assert!(n
+            .tick(&[enrolled(burst)], t0 + 120 * SEC, 120_000)
+            .is_empty());
+        // A newer direct item: after its own grace, one more wake.
+        let newer = mixed(5, 5, 5, 5);
+        n.tick(&[enrolled(newer.clone())], t0 + 130 * SEC, 130_000);
+        assert_eq!(n.tick(&[enrolled(newer)], t0 + 160 * SEC, 160_000).len(), 1);
+    }
+
+    #[test]
+    fn standby_wakes_stop_at_the_budget_until_the_window_rolls() {
+        let d = std::env::temp_dir().join(format!("agora-notice-budget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let n = Notices::default();
+        n.set_audit_dir(&d);
+        n.set_standby_budget(2, 600 * SEC);
+        let t0 = Instant::now();
+        let mut at = 0u64;
+        let mut wakes = 0;
+        // Two agents answering each other: a new direct item every 91 s, for about 30 minutes; the run is looked at twice a cycle.
+        for i in 1..=20u64 {
+            let u = mixed(i as usize, i, i as usize, i);
+            for step in [61, 30] {
+                at += step;
+                let now = t0 + Duration::from_secs(at);
+                for w in n.tick(&[enrolled(u.clone())], now, at * 1000) {
+                    wakes += 1;
+                    n.finished(&w, Outcome::Sent, now);
+                }
+                if at < 600 {
+                    assert!(wakes <= 2, "at most the budget in a window");
+                }
+            }
+        }
+        // 20 items over about 30 minutes: two wakes per 10-minute window, never more.
+        assert!((4..=6).contains(&wakes), "{wakes}");
+        let log = std::fs::read_to_string(d.join(AUDIT_FILE)).unwrap();
+        let budget = log
+            .lines()
+            .filter(|l| l.ends_with("skipped reason=budget"))
+            .count();
+        assert!((1..=3).contains(&budget), "noted once per window: {log}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn doctor_names_the_runs_held_at_the_budget_within_the_hour() {
+        let d = std::env::temp_dir().join(format!("agora-notice-over-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(over_budget(&d, 0).is_empty(), "no audit file");
+        let hour = 3_600_000;
+        std::fs::write(
+            d.join(AUDIT_FILE),
+            [
+                "1000 mesh_notice old-1 count=3 skipped reason=budget",
+                "5000000 mesh_notice agent-2 count=3 skipped reason=budget",
+                "5000001 mesh_notice agent-3 count=3 skipped reason=budget",
+                "5000002 mesh_notice agent-3 count=4 sent",
+                "5000003 mesh_notice agent-4 count=1 skipped reason=budget",
+                "not a line",
+                "",
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        assert_eq!(over_budget(&d, 5_000_010), ["agent-2", "agent-4"]);
+        assert_eq!(over_budget(&d, 5_000_003 + hour), ["agent-4"]);
+        assert!(over_budget(&d, 5_000_004 + hour).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

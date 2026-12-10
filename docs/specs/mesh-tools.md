@@ -179,7 +179,19 @@ supervisor nothing. `mesh.standby` defaults to `on`, since each enrollment is th
 `on`/`off`, or an unreadable policy file, is off and drops every binding. The node logs each request it takes up (`mesh standby:
 <ID> <outcome>`).
 
-What an enrolled run is woken for is the next step of ADR-0167, not built yet.
+**The wake.** An enrolled run is told with the same fixed notice and route as `mesh.tell_idle` (`Notices::tick`, delivered as a
+structured prompt with source `INPUT_SOURCE_MESH` and shown as the node's `mesh.inbox_notice` entry), whatever `mesh.tell_idle`
+says, but only for items addressed to the agent itself: a message, an ask, a reply, a handoff or a task acceptance whose `to` is
+not a `#channel` (`Unread::direct`). A channel post, a presence notice or a timeout wakes nothing. The gates are the notice's own:
+the run's first turn is over, it is between turns (idle or done; a pending approval is blocked), not starting, not holding a
+dispatch prompt, not in `inbox_wait`, one try in flight, at most one try a minute; a person's prompt that is reserved or queued
+refuses the try (`in_turn`). Items that arrive together wait one 20 s grace and are one notice; the same items never start
+another, only a newer direct item does, after its own grace. Right before it is sent, under the supervisor lock, the node checks
+again that the agent's live run is the bound one and still enrolled (`skipped reason=consent` otherwise; nothing sent). The read
+mark is never moved by the node: the agent reads its inbox itself, so a failed try leaves everything unread. A run gets at most
+20 wakes an hour (`STANDBY_BUDGET` in `STANDBY_WINDOW`): past that, `skipped reason=budget` is audited once, nothing is tried until a
+wake leaves the window, and `agora doctor` names the run (`mesh-standby-budget`, read from the audit file). Not covered: the node
+has no signal that a person is composing in a window's prompt box (only a sent prompt); that would be a schema step.
 
 ## Safety rules
 

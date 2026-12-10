@@ -413,6 +413,11 @@ pub struct Unread {
     pub oldest_at_ms: u64,
     /// ADR-0147 Amendment B: the newest unread items, at most [`agora_protocol::MAX_UNREAD_KEYS`], newest first; the node keys them.
     pub items: Vec<UnreadItem>,
+    /// ADR-0167: of these, the ones addressed to the agent itself (not to a `#channel`): how many, the newest one's number and when
+    /// the oldest was posted (0 when there are none). A standby wake counts only these.
+    pub direct: usize,
+    pub direct_newest: u64,
+    pub direct_oldest_at_ms: u64,
 }
 
 /// ADR-0147 Amendment B: what an unread item's key is made from: its inbox number, and the hub's post id when it is a copy of a
@@ -2024,7 +2029,14 @@ impl Mesh {
             return None;
         }
         items.sort_unstable_by_key(|(n, _)| *n);
+        let direct: Vec<&(u64, &Message)> = items
+            .iter()
+            .filter(|(_, m)| !m.to.starts_with('#'))
+            .collect();
         Some(Unread {
+            direct: direct.len(),
+            direct_newest: direct.last().map_or(0, |(n, _)| *n),
+            direct_oldest_at_ms: direct.first().map_or(0, |(_, m)| m.at_ms),
             count: items.len(),
             newest: items.last().map_or(0, |(n, _)| *n),
             oldest_at_ms: items.first().map_or(0, |(_, m)| m.at_ms),
@@ -5557,6 +5569,19 @@ mod tests {
         let u = m.unread(&id("a")).unwrap();
         assert_eq!(u.count, 3);
         assert_eq!(u.oldest_at_ms, 10);
+        // ADR-0167: the direct view leaves the #p post out.
+        assert_eq!(
+            (u.direct, u.direct_oldest_at_ms),
+            (2, 10),
+            "two messages to a, one post to #p"
+        );
+        assert_eq!(u.direct_newest, u.newest);
+        let only_post = m.unread(&id("b")).unwrap();
+        assert_eq!((only_post.count, only_post.direct), (1, 0));
+        assert_eq!(
+            (only_post.direct_newest, only_post.direct_oldest_at_ms),
+            (0, 0)
+        );
         // The sender's own #p post is not unread for it.
         assert_eq!(m.unread(&id("c")), None);
         assert_eq!(m.unread(&id("b")).map(|u| u.count), Some(1), "c's post");
