@@ -1147,6 +1147,62 @@ meets every budget, so the direct path (ADR-0023) would add a second, encrypted 
 answer once a hub is used across a WAN with window and node together: measure that hairpin first (`browser-harness.mjs`'s remote mode)
 and build the direct path if the echo passes 16 ms (follow-ups).
 
+### Terminal fanout and the node's terminal pipeline, many panes and slow windows (t-5867, 2026-12-10)
+
+agent-230's review named the locks on the terminal path: in the hub, a node key allocated per frame, the relays' lock held while a
+window's queue lock is taken, and the slow window's victim found by scanning the relays (`router.rs`); in the node, the terminal's lock
+held across the emulator's feed and its subscribers, each control subscriber's copy of every chunk, a resize that calls the platform
+under that lock, and the startup rule's looks, which read the screen under the supervisor's lock (`terminal.rs`, `control/server.rs`,
+`supervisor/config.rs`). Two harnesses measure the keystroke's echo under that load before anything is changed. Both ran on gmktec
+(Linux 7.0, release builds, 2 runs each, load 4–9, with other work on the machine).
+
+**Through the hub** (`crates/agora-hub/tests/terminal_fanout.rs`, `--ignored`). A real hub on a runtime of its own with two workers
+(the hub's budget machine has 2 vCPU). A fake machine has N terminals; N − 1 of them write 4 KiB frames at 128 KiB/s each on every
+window's relay. Every window watches all N and pays with credits, as the web window does. One more window reads at most 256 KiB/s.
+Window 0 types into the quiet terminal every 20 ms with `terminal.input`, the routed command a key takes. The machine writes the key
+back on every relay of that terminal. Timed: the key leaving window 0 until its echo arrives, at window 0 and at every full-speed
+window. 500 keys a row. Loopback without TLS, so this is the hub's own share of a remote key: at most 5 ms.
+
+| Panes × windows | Delivered | Hub CPU | Echo p95 at the typing window | p95 / p99 / max at every window |
+| --- | ---: | ---: | ---: | ---: |
+| 6 × 1 | 0.7 MB/s | 0.03 core | 0.70–0.71 ms | 0.70 / 0.79–0.85 / 1.1–2.1 ms |
+| 4 × 10 + a slow one | 4.1 MB/s | 0.07 core | 0.80–0.84 ms | 0.83–0.88 / 0.94–1.02 / 4.3–4.5 ms |
+| 16 × 10 + a slow one | 20.5 MB/s | 0.18 core | 0.86–0.87 ms | 0.84–0.85 / 0.92–0.96 / 9.8–11.8 ms |
+| 16 × 25 + a slow one | 51.4 MB/s | 0.40–0.41 core | 0.86–1.48 ms | 0.84–1.45 / 1.17–2.09 / 26.5–38.4 ms |
+| 4 × 50 + a slow one | 20.6 MB/s | 0.23 core | 1.31–1.34 ms | 1.37–1.39 / 1.56–1.63 / 16.1–18.5 ms |
+
+No echo was missing, and no full-speed window's relay was let go. The slow window was let go 42 times in each 16-pane row and once in
+the others: it subscribes again, as the web window does. **The hub meets the budget in every row, so nothing in `router.rs` is changed.**
+A first version of the harness read about 20 ms in every row because its sockets had Nagle's algorithm on. The hub's own accept
+(`server/accept.rs`), the node's uplink and browsers all turn it off, and now so does the harness.
+
+**On the node** (`agora-bench pipeline`). A real node on this machine, with its control socket and real shells. A probe shell's key
+goes in with `terminal.input` on the control socket and is timed until its echo arrives on a subscription of the same connection,
+300 keys a phase. Sixteen other shells each write about 0.5 MB/s of lines in bursts, read by three socket subscribers each. Each
+phase adds load to the one before:
+- **attach churn:** new connections subscribe to a flooding terminal with a full history until its repaint, then leave;
+- **resize churn:** a flooding terminal is resized every 5 ms;
+- **agents started and stopped:** two at a time, of a kind with no startup rule;
+- **with the startup rule:** instead of those, agents of a kind with `[[ready]]`, `[[typed]]` and `input_box` rules, prompted in their
+  startup window.
+
+| Phase | Load | Echo p95 | p99 / max |
+| --- | --- | ---: | ---: |
+| 1. the probe alone | — | 0.17–0.18 ms | 0.19–0.20 / 0.2–1.2 ms |
+| 2. + flooding terminals | 25.6 MB/s read by 48 subscribers | 0.37–0.59 ms | 1.66–1.86 / 2.6–3.1 ms |
+| 3. + attach churn | 620–630 attaches/s | 1.01–1.09 ms | 2.2–2.8 / 4.5–5.3 ms |
+| 4. + resize churn | 150 resizes/s | 2.09–2.29 ms | 3.6–4.6 / 4.8–8.2 ms |
+| 5. + agents started and stopped | 4–5 starts/s | **69–71 ms** | 78–84 / 92–145 ms |
+| 6. + the startup rule instead | 2.3 starts/s | **15–35 ms** | 83–147 / 156–159 ms |
+| 7. the startup rule alone | 2.1–2.3 starts/s | **29–67 ms** | 78–83 / 141–143 ms |
+
+**The node breaks the 16 ms budget while agents start or stop, and the startup rule is not the cause.** `agent.start` took 139–161 ms
+and `agent.stop` 83–88 ms. A start holds the supervisor's lock across the agent's worktree and its spawn (`control/execute.rs`,
+`start_with_options`). A stop holds it while it drops the terminal, which kills the process and joins its thread. A key took the
+same lock only to find the terminal's input, so a key typed while any agent on the machine started or stopped waited for it. The
+fix is in the next commit of t-5867. Everything else stays far inside the budget: the floods, the attach and resize churn, and the
+startup rule's own looks.
+
 ### The web client after UI rounds 3–5, against 0.3.60 (t-4447, 2026-12-08)
 
 Rounds 3–5 changed Home, the pane head card, the status bar, Team chat and the shell's chrome. Measured on blackview (Linux 7.0,

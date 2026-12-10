@@ -24,6 +24,7 @@ fn main() -> ExitCode {
         Some("run") => run(&args[1..]),
         Some("footprint") => footprint(&args[1..]),
         Some("history") => history(&args[1..]),
+        Some("pipeline") => pipeline(&args[1..]),
         Some("transcript") => transcript(&args[1..]),
         Some("detection") => detection(&args[1..]),
         Some("bestof") => bestof(&args[1..]),
@@ -333,6 +334,81 @@ fn transcript(args: &[String]) -> ExitCode {
             Ok(json) if std::fs::write(&path, &json).is_ok() => {}
             _ => {
                 eprintln!("agora-bench: could not write {path}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// t-5867: `agora-bench pipeline [--floods N] [--subscribers N] [--keys N] [--commit SHA] [--out FILE]`.
+fn pipeline(args: &[String]) -> ExitCode {
+    let (mut floods, mut subscribers, mut keys) = (16usize, 3usize, 300usize);
+    let (mut commit, mut out) = ("unknown".to_string(), None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--floods" => match parse_value::<usize>(&mut it, "--floods") {
+                Ok(v) => floods = v.max(1),
+                Err(code) => return code,
+            },
+            "--subscribers" => match parse_value::<usize>(&mut it, "--subscribers") {
+                Ok(v) => subscribers = v,
+                Err(code) => return code,
+            },
+            "--keys" => match parse_value::<usize>(&mut it, "--keys") {
+                Ok(v) => keys = v.max(1),
+                Err(code) => return code,
+            },
+            "--commit" => match next_value(&mut it, "--commit") {
+                Ok(v) => commit = v.to_string(),
+                Err(code) => return code,
+            },
+            "--out" => match next_value(&mut it, "--out") {
+                Ok(v) => out = Some(v.to_string()),
+                Err(code) => return code,
+            },
+            _ => {
+                eprintln!("usage: agora-bench pipeline [--floods N] [--subscribers N] [--keys N] [--commit SHA] [--out FILE]");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        eprintln!("agora-bench: pipeline needs terminals and local sockets");
+        return ExitCode::from(1);
+    }
+    let report = match agora_bench::pipeline::run(&commit, floods, subscribers, keys) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("agora-bench: pipeline: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let over: Vec<&str> = report
+        .phases
+        .iter()
+        .filter(|p| p.echo_p95_ms > 16.0)
+        .map(|p| p.name.as_str())
+        .collect();
+    println!(
+        "keystroke to echo, local, budget 16 ms p95: {}",
+        if over.is_empty() {
+            "met in every phase".to_string()
+        } else {
+            format!("over in {}", over.join(", "))
+        }
+    );
+    if let Some(path) = out {
+        match serde_json::to_string_pretty(&report) {
+            Ok(json) => {
+                if let Err(e) = std::fs::write(&path, json) {
+                    eprintln!("agora-bench: {path}: {e}");
+                    return ExitCode::from(1);
+                }
+            }
+            Err(e) => {
+                eprintln!("agora-bench: {e}");
                 return ExitCode::from(1);
             }
         }
