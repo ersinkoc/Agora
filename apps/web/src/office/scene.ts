@@ -1,7 +1,8 @@
 import {
-  Box3, CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, Mesh, MeshBasicMaterial, PerspectiveCamera, QuadraticBezierCurve3, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TextureLoader, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Curve,
+  ACESFilmicToneMapping, Box3, CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, Mesh, MeshBasicMaterial, PerspectiveCamera, PMREMGenerator, QuadraticBezierCurve3, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TextureLoader, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Curve,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSelection } from './model';
 import { onBreak, taskColumns } from './model';
 import { includePlaces } from './directory';
@@ -107,6 +108,8 @@ export class OfficeScene {
   private ambient = new HemisphereLight(0xffffff, 0x9295af);
   private sun = new DirectionalLight(0xffffff);
   private fill = new DirectionalLight();
+  private rim = new DirectionalLight();
+  private envRT: ReturnType<PMREMGenerator['fromScene']> | null = null;
   private camera = new PerspectiveCamera(35, 1, 0.1, 750);
   private renderer: WebGLRenderer;
   private controls: OrbitControls;
@@ -208,6 +211,15 @@ export class OfficeScene {
   ) {
     this.palette = officePalette(host);
     this.renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
+    this.renderer.toneMapping = ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = this.palette.daylight ? 1.05 : 1.15;
+    const pmrem = new PMREMGenerator(this.renderer);
+    const envScene = new RoomEnvironment();
+    this.envRT = pmrem.fromScene(envScene, 0.04);
+    envScene.dispose();
+    pmrem.dispose();
+    this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = this.palette.daylight ? 0.52 : 0.34;
     this.oak = new TextureLoader().load(oakUrl, () => {
       if (this.renderer.domElement.isConnected) this.invalidate();
     });
@@ -250,8 +262,9 @@ export class OfficeScene {
     this.anchorPath = anchors;
 
     this.sun.position.set(-7, 17, 7);
-    this.fill.position.set(13, 4, -11);
-    this.scene.add(this.ambient, this.sun, this.fill, this.model, this.recallTrail.mesh);
+    this.fill.position.set(13, 5, -9);
+    this.rim.position.set(8, 12, -16);
+    this.scene.add(this.ambient, this.sun, this.fill, this.rim, this.model, this.recallTrail.mesh);
 
     this.resize = new ResizeObserver(this.resizeToHost);
     this.resize.observe(host);
@@ -355,15 +368,19 @@ export class OfficeScene {
     const priorFigures = new Map(this.figures);
     // Flight models own resources from the previous geometry. Preserve routes across live state changes.
     const activeFlights = this.flights;
+    this.renderer.toneMappingExposure = p.daylight ? 1.05 : 1.15;
+    this.scene.environmentIntensity = p.daylight ? 0.52 : 0.34;
     const light = p.daylight ? p.porcelain : p.ink;
     this.ambient.color.copy(light).lerp(p.litGlass, 0.29);
     this.ambient.groundColor.copy(light).lerp(p.stone, 0.37);
     // Daylight leans on the sun rather than the sky light, so faces and floors shade apart instead of washing out (t-2536).
-    this.ambient.intensity = p.daylight ? 0.9 : 1.29;
+    this.ambient.intensity = p.daylight ? 0.65 : 0.95;
     this.sun.color.copy(light).lerp(p.wood, 0.10);
-    this.sun.intensity = p.daylight ? 1.7 : 1.91;
+    this.sun.intensity = p.daylight ? 1.85 : 2.05;
     this.fill.color.copy(p.litGlass);
-    this.fill.intensity = p.daylight ? 0.40 : 0.96;
+    this.fill.intensity = p.daylight ? 0.45 : 0.85;
+    this.rim.color.copy(p.litGlass).lerp(light, 0.25);
+    this.rim.intensity = p.daylight ? 0.65 : 1.05;
     for (const figure of this.figures.values()) figure.dispose();
     this.blocks.dispose();
     this.blocks = new Blocks(this.oak);
@@ -1373,6 +1390,8 @@ export class OfficeScene {
     for (const figure of this.figures.values()) figure.dispose();
     this.blocks.dispose();
     this.recallTrail.dispose();
+    this.envRT?.dispose();
+    this.scene.environment = null;
     this.leaderPath?.parentElement?.remove();
     this.leaderPath = undefined;
     this.anchorPath = undefined;
