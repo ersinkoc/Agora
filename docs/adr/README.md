@@ -182,3 +182,4 @@ Date: YYYY-MM-DD
 | 0164 | A private clipboard across devices | Accepted |
 | 0165 | Match subscription accounts across machines | Proposed |
 | 0166 | Self-update installed coding agents from the window | Proposed |
+| 0167 | Opt-in Mesh standby for agents | Proposed |
