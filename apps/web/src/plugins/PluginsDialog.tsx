@@ -9,6 +9,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
+import { replaceHidden } from '../net/hidden';
 import { Button } from '../components/kit';
 import { PluginMark } from '../layout/Workspace';
 import { type Capability, capabilityKey, isActionCapability, isPresentationCapability, isReadCapability } from './capabilities';
@@ -30,8 +31,7 @@ import { usePlugins } from './usePlugins';
 import { usePluginPresentation } from './PluginPresentation';
 import { pluginPresentation, presentationOrder } from './presentation';
 
-// eslint-disable-next-line no-control-regex
-const plain = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁯﻿]/g, '').slice(0, 100);
+const plain = (s: string) => replaceHidden(s, '').replace(/[\t\n]/g, '').slice(0, 100);
 export const packageErrorText = (code: PackageError | 'full', detail?: string) => t(`plugin-error-${code}`, { detail: plain(detail ?? '') });
 /** Why a development plugin's changed file was not loaded (reload on save). */
 export const reloadProblemText = (name: string, p: ReloadProblem): string => t('plugin-reload-refused', {

@@ -9,6 +9,7 @@ import {
   type RegionDefault, type RegionName, type Regions, type SyntaxColours, type TerminalColours, type TextStyle, type Weight, backgroundTwin,
   floorOf, hasOwn, isChromeName, isRegion, isRegionPart, isSyntaxKey, isTerminalKey, isUnsafe,
 } from './look';
+import { replaceHidden } from '../net/hidden';
 import { roleMix, tints } from './tints';
 // How much of the accent app.css mixes into the panels for a hairline (`--line`).
 const LINE_STRENGTH = 0.4;
@@ -31,7 +32,7 @@ export type ThemeData = Required<Pick<Theme, 'looks' | 'chrome' | 'text'>> & Pic
 export type ReadTheme = { ok: true; theme: ThemeData; warnings?: ThemeIssue[] } | { ok: false; issues: ThemeIssue[] };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-export const cleanName = (v: unknown) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g, '').trim() : '');
+export const cleanName = (v: unknown) => (typeof v === 'string' ? replaceHidden(v, '').replace(/[\t\n]/g, '').trim() : '');
 const shortKey = (k: string) => cleanName(k).slice(0, 40);
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 function readColour(v: unknown): string | undefined {

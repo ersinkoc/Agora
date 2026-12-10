@@ -6,6 +6,7 @@
 // by id: one this window does not have (a plugin's, a newer client's) shows the "unknown panel" placeholder, and a pack never installs or
 // enables anything. Reading applies nothing; the import dialog applies only the parts the person chooses. Nothing here touches the DOM.
 import { type KeyFile, type KeyIssue, MAX_FILE_BYTES as MAX_KEYS_BYTES, keysObject, readKeysValue } from '../keys/file';
+import { replaceHidden } from '../net/hidden';
 import { MAX_SAVED, MAX_NAME as MAX_LAYOUT_NAME, type Named } from '../layout/store';
 import { type Bind, type Layout, type LayoutError, type LayoutNode, MAX_DEPTH, parseLayout, panesOf } from '../layout/tree';
 import { MAX_FILE_BYTES, MAX_ISSUES, THEME_FORMAT_2, type ThemeData, readTheme, writeTheme } from './file';
@@ -43,7 +44,7 @@ export interface Pack { name: string; themes: PackTheme[]; layouts: Named[]; key
 export type ReadPack = { ok: true; pack: Pack } | { ok: false; issues: PackIssue[] };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const clean = (v: string) => v.replace(/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g, '');
+const clean = (v: string) => replaceHidden(v, '').replace(/[\t\n]/g, '');
 const shortKey = (k: string) => clean(k).trim().slice(0, 40);
 // A name: 1 to `max` characters once control and direction characters are gone, and none of the pieces a theme value may not hold.
 function readName(v: unknown, max: number): string | undefined {

@@ -2,6 +2,7 @@
 // (an imported file, this browser's storage) into keys. Like a theme file it is data and never run: it is read with JSON.parse only, its
 // fields are a closed set, a malformed key string or a key the window keeps fixed refuses the whole file, and every problem is reported
 // at once. A command this window does not know is kept (so a file written by a newer window survives a round trip) and marked.
+import { replaceHidden } from '../net/hidden';
 import { type CommandDef, type FixedReason, NEVER_COMMAND, allCommands, commandById, fixedReason, isPluginCommandId } from './commands';
 import { type Binding, bindingText, parseBinding, startsWith } from './strokes';
 
@@ -32,7 +33,7 @@ const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 // Text from the file shown back in a problem: no control or direction characters, and short. A value nested too deep to write back
 // (JSON.stringify recurses; a file under the size cap can nest 30 000 deep) is shown as nothing rather than thrown (audit F1802).
 const written = (v: unknown): string => { try { return JSON.stringify(v) ?? ''; } catch { return ''; } };
-const shown = (v: unknown) => (typeof v === 'string' ? v : written(v)).replace(/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g, '').slice(0, 64);
+const shown = (v: unknown) => replaceHidden(typeof v === 'string' ? v : written(v), '').replace(/[\t\n]/g, '').slice(0, 64);
 // A command id: dotted lower-case words (`layout.preset-2x2`). Anything else is not an id, rather than an unknown one.
 const ID = /^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$/;
 const TOP = new Set(['version', 'bindings']);

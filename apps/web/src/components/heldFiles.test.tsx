@@ -54,6 +54,13 @@ describe('files another agent holds', () => {
     expect(holderOf('docs', held)).toBeUndefined();
   });
 
+  it('compares lease paths with the same case and NFC fold as the mesh board', () => {
+    const held: HeldFile[] = [{ path: 'Docs/Café/main.rs', holder: 'other', untilMs: 1 }];
+    expect(holderOf('Docs/Café/main.rs', held)?.holder).toBe('other');
+    expect(holderOf('docs/cafe\u0301/MAIN.rs', held)?.holder).toBe('other');
+    expect(holderOf('Docs/Cafex/main.rs', held)).toBeUndefined();
+  });
+
   it('takes the leases of the agent\'s project, without the agent\'s own', () => {
     const board = (projectId: string, leases: BoardModel['leases']): BoardModel => ({ projectId, project: projectId, folders: [], tasks: [], leases });
     const boards = [

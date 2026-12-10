@@ -2,6 +2,7 @@ import {
   CHROME_NAMES, DEFAULT_CHROME, DEFAULT_TEXT, REGIONS, REGION_PARTS, SYNTAX_KEYS, TERMINAL_KEYS, type AnsiName, type Chrome, type FloorItem, type LookExtras,
   type RegionName, type SyntaxKey, type TextStyle, chromeData, noExtras, regionVar, syntaxVar, terminalVar,
 } from './look';
+import { replaceHidden } from '../net/hidden';
 import { type Control, INDICATORS, type KitColour, ROLE_TOKEN, TINT_ROLES, type TintRole, kitPalette, roleColours, tints } from './tints';
 
 // Themes are data (ADR-0068 rung 2, docs/ux/themes.md): a theme file names design tokens from design/tokens.css and their values.
@@ -292,7 +293,7 @@ export type ParsedTheme = { ok: true; name: string; scheme: Scheme; tokens: Toke
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 // Control and bidi characters never reach the screen in a name someone else wrote.
-const cleanName = (v: unknown) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g, '').trim() : '');
+const cleanName = (v: unknown) => (typeof v === 'string' ? replaceHidden(v, '').replace(/[\t\n]/g, '').trim() : '');
 
 // Reads a theme file. Every problem is reported (not just the first), so a person fixing a file sees them all at once.
 export function parseTheme(value: unknown): ParsedTheme {

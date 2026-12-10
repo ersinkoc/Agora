@@ -80,6 +80,14 @@ describe('theme tokens', () => {
     expect(parseTheme(file()).ok).toBe(true); // no tokens at all: the scheme's default
   });
 
+  it('removes every text-direction character from a format 1 theme name', () => {
+    for (const mark of ['\u202e', '\u061c']) {
+      const p = parseTheme(file({}, { name: `Night${mark}` }));
+      expect(p.ok, mark).toBe(true);
+      if (p.ok) expect(p.name, mark).toBe('Night');
+    }
+  });
+
   it('refuses unknown, derived and invalid tokens, and says which', () => {
     const p = parseTheme(file({ 'surface-9': '#000000', 'text-14': '15px', accent: 'blue', 'text-16': '40px', 'space-1': '4em', 'font-mono': 'x; } body { color: red', border: '#12345' }));
     expect(issues(p)).toEqual([

@@ -61,6 +61,14 @@ describe('reading a pack', () => {
     expect(big.ok || big.issues).toEqual([{ code: 'too-large', max: 256 }]);
   });
 
+  it('removes every text-direction character from a pack name', () => {
+    for (const mark of ['\u202e', '\u061c']) {
+      const r = readPack({ ...PACK, name: `Harbour${mark}set` });
+      expect(r.ok, mark).toBe(true);
+      if (r.ok) expect(r.pack.name, mark).toBe('Harbourset');
+    }
+  });
+
   it('refuses the whole pack for one bad part, with every problem of every part at once', () => {
     const issues = refused({
       ...PACK, script: 'alert(1)',

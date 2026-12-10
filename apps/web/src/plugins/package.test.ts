@@ -128,6 +128,7 @@ describe('a plugin package', () => {
       expect(packageErrorText('hash', 'panel.css')).toContain('panel.css');
       // A name with invisible characters is shown without them.
       expect(packageErrorText('path', 'a‮/b')).not.toContain('‮');
+      expect(packageErrorText('hash', 'panel\u061C.css'), lang).toContain('panel.css');
     }
     setLanguage('en');
   });

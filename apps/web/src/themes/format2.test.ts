@@ -105,6 +105,14 @@ describe('format 2', () => {
     expect(r.ok && r.theme.tokens).toEqual(BUILT_IN.find((b) => b.id === 'sand')?.tokens);
   });
 
+  it('removes every text-direction character from a theme name', () => {
+    for (const mark of ['\u202e', '\u061c']) {
+      const r = readTheme(v2({ name: `Night${mark}`, dark: { tokens: {} } }));
+      expect(r.ok, mark).toBe(true);
+      if (r.ok) expect(r.theme.name, mark).toBe('Night');
+    }
+  });
+
   it('exports format 2, and an exported file read back is identical', () => {
     const r = readTheme(harbour());
     if (!r.ok) throw new Error('harbour');

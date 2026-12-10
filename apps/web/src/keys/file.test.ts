@@ -44,6 +44,11 @@ describe('reading a keybindings file', () => {
     expect(refused(file([], { name: 'mine' }))).toEqual([{ code: 'field', at: 'name' }]);
     expect(refused(file([{ command: 'go.home', keys: [], when: 'terminalFocus' }]))).toEqual([{ code: 'field', at: 'bindings[0].when' }]);
   });
+  it('shows problem text without control or direction characters', () => {
+    for (const mark of ['\u202e', '\u061c']) {
+      expect(refused(file([], { [`before${mark}after`]: 1 })), mark).toEqual([{ code: 'field', at: 'beforeafter' }]);
+    }
+  });
   it('refuses what is not a file, a newer one, a large one, too many entries', () => {
     expect(codes('{')).toEqual(['json']);
     expect(codes('[]')).toEqual(['shape']);
