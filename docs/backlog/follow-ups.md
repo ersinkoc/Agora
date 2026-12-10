@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **`scripts/screenshots-needs-you-modal.mjs` is dead since ecaa20d37** (the window shell, 2026-12-07; found in t-5516's browser run,
+  agent-41, 2026-12-10). It waits for `.attention-card` on the demo window's `#/demo`, but under the shell the attention layer is quiet
+  (`App.tsx`: `quiet={shellDrawn && showsHome}`), so the card never opens there. Needs a route that draws the card (the old frame or a
+  gallery page) or a new shot list.
+- **`scripts/e2e-language-choice.mjs`'s `AGORA_SCREENSHOTS` branch is dead since ecaa20d37** (same run). After a reload it waits for
+  `.xterm` on Home, which the shell's Home does not draw; the test itself is green without screenshots.
 - **The Office's Campus › Needs you row "1 in the sidebar" reads oddly** (t-5495/t-5498 polish, agent-204, 2026-12-09). Where the
   side panel already lists the requests, the row could name the agent (or say who waits) instead of a count pointing elsewhere.
 - **A held ConPTY program sometimes outlasts its Interrupt on Windows** (t-5326 gate, white/agent-85, 2026-12-09; flake).
