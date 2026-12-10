@@ -184,14 +184,19 @@ fn a_long_log_copied_whole_is_not_stuck_and_one_a_reader_holds_is() {
     assert!(stuck.stuck());
 }
 
-/// The log's file under a writer that never pauses, with the hub's commits checkpointing at `log_frames` (0: never).
+/// The log's file under a writer that never pauses, with the hub's commits checkpointing at `log_frames` (0: never). At 0 no thread
+/// runs either (an hour's interval): a running one copies the log whole, the writer then starts it over, and the size would depend on
+/// which of the two raced ahead (as `after_the_held_pass_…` shows without timing).
 fn log_under_a_steady_writer(name: &str, log_frames: i64) -> u64 {
     let dir = temp(name);
     let db = dir.join("hub.db");
     let store = SqliteStore::open(&db).unwrap();
-    let checkpoint = store
-        .checkpoint_every(&db, Duration::from_millis(5), log_frames)
-        .unwrap();
+    let every = if log_frames == 0 {
+        Duration::from_secs(3600)
+    } else {
+        Duration::from_millis(5)
+    };
+    let checkpoint = store.checkpoint_every(&db, every, log_frames).unwrap();
     // ~32,000 frames, about 130 MiB if the log is never started over.
     write(&store, 8_000);
     let len = wal_len(&db);
@@ -215,7 +220,7 @@ fn under_a_writer_that_never_pauses_the_log_starts_over_and_its_file_stays_bound
 
 #[test]
 fn checkpointed_by_the_thread_alone_the_same_writers_log_grows_without_bound() {
-    // The control: what agent-28 saw on gmktec. Every pass copies the log, and nothing starts it over.
+    // The control: what agent-28 saw on gmktec. Nothing starts the log over.
     let len = log_under_a_steady_writer("unbounded", 0);
     assert!(len > 100 << 20, "the log stayed at {len} bytes");
 }
