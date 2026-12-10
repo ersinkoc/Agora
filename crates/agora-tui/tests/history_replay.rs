@@ -226,9 +226,10 @@ fn a_size_the_pane_had_not_read_before_it_asks_for_a_screen_reaches_the_panes_hi
         return;
     }
     let h = probe_running(concat!(
-        // No trap: the program writes nothing on a resize, only an echo of each line it reads.
+        // No trap: the program writes nothing on a resize, only an echo of each line it reads. A read a resize interrupts fails
+        // (Git's sh on Windows), so the loop goes on past a failed read instead of ending with it.
         "i=1; while [ $i -le 30 ]; do echo \"history line $i\"; i=$((i+1)); done; echo 'probe ready'; ",
-        "while read l; do echo \"got $l\"; done",
+        "while :; do if read l; then echo \"got $l\"; fi; done",
     ));
     let (frames, snap, sub) = h.subscribe_with_history(HISTORY_LINES as usize);
     let mut feed = PaneFeed::new();
@@ -299,10 +300,13 @@ fn a_clear_the_node_applied_before_the_pane_asks_for_a_screen_reaches_the_panes_
         return;
     }
     let h = probe_running(concat!(
-        // Numbered redraws, so the test can tell at the node which resize's clear it has applied.
-        "n=0; trap 'n=$((n+1)); printf \"\\033[H\\033[2Jprobe redrawn %d\" $n' WINCH; ",
+        // Numbered redraws, so the test can tell at the node which resize's clear it has applied. The probe polls its size instead
+        // of trapping WINCH: on Windows, Git's sh lost a WINCH that came while it started `sleep` (about 1 run in 15), and a
+        // poll misses none.
+        "n=0; last=$(stty size); ",
         "i=1; while [ $i -le 30 ]; do echo \"history line $i\"; i=$((i+1)); done; printf 'probe ready'; ",
-        "while :; do sleep 0.1; done",
+        "while :; do s=$(stty size); if [ \"$s\" != \"$last\" ]; then last=$s; n=$((n+1)); ",
+        "printf \"\\033[H\\033[2Jprobe redrawn %d\" $n; fi; sleep 0.1; done",
     ));
     let (frames, snap, sub) = h.subscribe_with_history(HISTORY_LINES as usize);
     let mut feed = PaneFeed::new();
