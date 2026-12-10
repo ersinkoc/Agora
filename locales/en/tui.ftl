@@ -99,6 +99,7 @@ tui-notice-output_dropped = (the agent kept running while Agora restarted; { $by
 tui-notice-restarting = (the agent stopped unexpectedly; Agora is starting it again, attempt { $attempt })
 tui-notice-resumed = (resumed: the conversation goes on here)
 tui-notice-started_again = (started again as a new session; the earlier conversation is kept on the machine)
+tui-notice-inbox_notice = (Agora told the agent that messages from other agents are waiting for it)
 tui-notice-gave_up = (the agent stopped unexpectedly again after { $restarts } restarts, last exit code { $exit_code }; Agora stopped starting it again)
 tui-notice-gave_up-no_code = (the agent stopped unexpectedly again after { $restarts } restarts; Agora stopped starting it again)
 tui-notice-history_not_saved = (this conversation could not be saved on its machine; the agent keeps working, but later turns may be missing after a restart)

@@ -764,6 +764,7 @@ notice-adapter-output_dropped = Agora yeniden başlarken ajan çalışmaya devam
 notice-adapter-restarting = Ajan beklenmedik şekilde durdu. Agora onu yeniden başlatıyor (deneme { $attempt }); konuşma, mümkün olduğunca kaldığı yerden sürer.
 notice-agent-resumed = Konuşma burada devam ediyor; yukarıdakiler devam ettirilmeden öncesine ait.
 notice-agent-started_again = Yeni bir oturum olarak yeniden başladı. Önceki konuşma makinede saklanıyor.
+notice-mesh-inbox_notice = Agora, ajana diğer ajanlardan gelen mesajların onu beklediğini söyledi.
 notice-adapter-gave_up = Ajan { $restarts } yeniden başlatmadan sonra yine beklenmedik şekilde durdu (son çıkış kodu { $exit_code }), bu yüzden Agora onu yeniden başlatmayı bıraktı. Devam etmek için yeni bir ajan başlatın.
 notice-adapter-gave_up-no_code = Ajan { $restarts } yeniden başlatmadan sonra yine beklenmedik şekilde durdu, bu yüzden Agora onu yeniden başlatmayı bıraktı. Devam etmek için yeni bir ajan başlatın.
 notice-other = Ajan bu pencerenin gösteremediği bir şey bildirdi ({ $code }).

@@ -117,8 +117,9 @@ tool.` It carries no count (t-2542), so a notice an earlier try left in the box 
 identities, bodies, subjects, references and paths stay in the inbox.
 
 - A **structured agent** (ACP or adapter) gets it as an ordinary prompt, only while no turn runs and no prompt waits (it is never
-  queued); its conversation shows it as a prompt, as one a person sent. An L3 adapter receives it with `source`
-  `INPUT_SOURCE_MESH` (ADR-0167), never `INPUT_SOURCE_USER`; a person's prompt keeps `INPUT_SOURCE_USER`.
+  queued). An L3 adapter receives it with `source` `INPUT_SOURCE_MESH` (ADR-0167), never `INPUT_SOURCE_USER`; a person's prompt
+  keeps `INPUT_SOURCE_USER`. Its conversation shows the node's notice (`CHAT_KIND_NOTICE`, code `mesh.inbox_notice`, no
+  parameters), never a prompt entry: the person did not send it (ADR-0167).
 - A **terminal agent** gets it only if its kind is given the mesh tools (`[mcp]`) and has `[[ready]]`, `[[typed]]` and `input_box`
   rules, by ADR-0145's rule: typed when two looks show the empty input box and an idle screen, entered when two more show exactly
   the notice in the box. When the box already holds exactly the notice (an earlier try typed it and got no Enter), nothing is

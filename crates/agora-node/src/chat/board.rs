@@ -1003,6 +1003,14 @@ impl ChatBoard {
         self.restart_notice(agent, code, &[], now_ms);
     }
 
+    /// ADR-0167: the node's own fixed notice that it told the agent to read its Inbox (`mesh.inbox_notice`, no parameters), in place
+    /// of a prompt entry: the person did not send it. Returns its id, which [`Self::retract`] names if the notice did not go out.
+    pub fn push_inbox_notice(&self, agent: &AgentId, at_ms: u64) -> u64 {
+        let mut n = entry(ChatRole::Agent, ChatKind::Notice, String::new(), at_ms);
+        n.code = INBOX_NOTICE.into();
+        self.insert_cut(agent, n, Vec::new())
+    }
+
     /// ADR-0090: a permission entry for an approval the node itself queued. `approval_id` is the id the node minted for it (never the
     /// adapter's own id and never text from the agent); `action` is the label the approvals list shows, cut. The entry holds no
     /// decision: it starts `pending` and only [`Self::set_permission`] changes it, from the node's approval state.

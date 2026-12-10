@@ -812,8 +812,9 @@ fn the_policy_off_stops_all_notices() {
     assert_eq!(env.audit(), "");
 }
 
-/// A structured agent between turns gets the notice as an ordinary prompt (its conversation shows it as the person's entry), once,
-/// with nothing of the messages. The adapter is told it comes from the mesh (ADR-0167); the person's own prompt is not.
+/// A structured agent between turns gets the notice as a prompt, once, with nothing of the messages. The adapter is told it comes
+/// from the mesh (ADR-0167); the person's own prompt is not. Its conversation shows the node's notice (`mesh.inbox_notice`), never
+/// a prompt entry of the person's.
 #[test]
 fn an_idle_structured_agent_gets_the_notice_as_a_prompt() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
@@ -849,4 +850,19 @@ fn an_idle_structured_agent_gets_the_notice_as_a_prompt() {
         "{c}"
     );
     assert_eq!(env.audit().lines().count(), 1, "{}", env.audit());
+    let entries = env.node().chat.snapshot(&agent);
+    let person: Vec<&str> = entries
+        .iter()
+        .filter(|e| e.role == v1::ChatRole::User as i32)
+        .map(|e| e.text.as_str())
+        .collect();
+    assert_eq!(person, ["hello"], "{entries:?}");
+    let marks: Vec<_> = entries
+        .iter()
+        .filter(|e| e.code == agora_node::chat::INBOX_NOTICE)
+        .collect();
+    assert_eq!(marks.len(), 1, "{entries:?}");
+    assert_eq!(marks[0].role, v1::ChatRole::Agent as i32);
+    assert_eq!(marks[0].kind, v1::ChatKind::Notice as i32);
+    assert!(marks[0].text.is_empty() && marks[0].params.is_empty());
 }

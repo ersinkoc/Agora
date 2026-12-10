@@ -16,7 +16,9 @@ proposal left open was settled so:
   try. A notice typed but not entered (the box did not show exactly it) is `skipped`, as one never typed.
 - The grace after a notice: new messages wait their own 20 s before the next notice; the 5-minute repeat for the same messages needs
   no grace. At most one try a minute for every agent, not only terminal ones.
-- A structured agent's notice shows in its conversation as a prompt entry, as `AgentPrompt`'s does.
+- A structured agent's notice shows in its conversation as a prompt entry, as `AgentPrompt`'s does. Changed by ADR-0167
+  (t-5711, 2026-12-10): the adapter gets it with `source` `INPUT_SOURCE_MESH`, and the conversation shows the node's notice
+  `mesh.inbox_notice` instead of a prompt entry.
 - `mesh.tell_idle` with a word that is neither `true`/`on` nor `false`/`off` reads as a list of kinds (it never widens: `flase` is a
   kind no agent has); a value that is not a list of kind names, or an unreadable policy file, is off.
 - No notice either while a dispatched task's prompt is held for the agent or was just pasted (ADR-0095).

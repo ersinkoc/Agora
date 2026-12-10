@@ -30,6 +30,18 @@ describe('chat lines', () => {
   });
 });
 
+describe('the Inbox notice (ADR-0167)', () => {
+  it('says Agora told the agent, never that the person wrote it, in English and Turkish', () => {
+    const mark: ChatLine = { id: 1, atMs: 0, role: 'agent', kind: 'notice', text: '', path: '', code: 'mesh.inbox_notice' };
+    setLanguage('en');
+    expect(noticeText(mark, t)).toBe('Agora told the agent that messages from other agents are waiting for it.');
+    setLanguage('tr');
+    expect(noticeText(mark, t)).toContain('Agora');
+    expect(noticeText(mark, t)).not.toContain('mesh.inbox_notice');
+    setLanguage('en');
+  });
+});
+
 describe('resume markers (ADR-0089 decision 5)', () => {
   it('a resume and a fresh start say where the conversation goes on, in English and Turkish', () => {
     setLanguage('en');

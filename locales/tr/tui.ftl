@@ -97,6 +97,7 @@ tui-notice-output_dropped = (Agora yeniden başlarken ajan çalışmaya devam et
 tui-notice-restarting = (ajan beklenmedik şekilde durdu; Agora onu yeniden başlatıyor, deneme { $attempt })
 tui-notice-resumed = (devam ettirildi: konuşma burada sürüyor)
 tui-notice-started_again = (yeni bir oturum olarak yeniden başladı; önceki konuşma makinede saklanıyor)
+tui-notice-inbox_notice = (Agora, ajana diğer ajanlardan gelen mesajların onu beklediğini söyledi)
 tui-notice-gave_up = (ajan { $restarts } yeniden başlatmadan sonra yine beklenmedik şekilde durdu, son çıkış kodu { $exit_code }; Agora onu yeniden başlatmayı bıraktı)
 tui-notice-gave_up-no_code = (ajan { $restarts } yeniden başlatmadan sonra yine beklenmedik şekilde durdu; Agora onu yeniden başlatmayı bıraktı)
 tui-notice-history_not_saved = (bu konuşma makinesinde kaydedilemedi; ajan çalışmaya devam ediyor, ancak sonraki adımlar yeniden başlatmadan sonra eksik olabilir)

@@ -476,8 +476,8 @@ pub fn audit(path: &Path, now_ms: u64, agent: &AgentId, count: usize, outcome: O
 }
 
 /// Delivers `attempt` on a thread of its own (a terminal agent's looks pause; an adapter's answer is waited for), then tells
-/// `notices`. A structured agent gets it as an ordinary prompt only while it is between turns (never queued behind one), with its
-/// entry in the conversation as for `AgentPrompt`; a terminal agent by the startup rule ([`crate::spawn::deliver_by_rule`]). Neither
+/// `notices`. A structured agent gets it as a prompt only while it is between turns (never queued behind one), shown in the
+/// conversation as the node's notice (ADR-0167); a terminal agent by the startup rule ([`crate::spawn::deliver_by_rule`]). Neither
 /// counts as a person's input (it does not end an `inbox_wait`: an agent in one gets no notice).
 pub fn deliver(
     supervisor: &Arc<Mutex<Supervisor>>,
@@ -563,8 +563,8 @@ fn terminal(sup: &Mutex<Supervisor>, attempt: &Attempt, notices: &Notices) -> Ou
     }
 }
 
-/// The structured path: the prompt and its conversation entry as `AgentPrompt` makes them, sent only between turns. The adapter
-/// is told it comes from the mesh (`INPUT_SOURCE_MESH`, ADR-0167), not from the person.
+/// The structured path: the prompt, sent only between turns. The adapter is told it comes from the mesh (`INPUT_SOURCE_MESH`,
+/// ADR-0167), and the conversation shows the node's notice (`mesh.inbox_notice`), never a prompt entry the person did not send.
 fn structured(
     sup: &Mutex<Supervisor>,
     chat: &crate::chat::ChatBoard,
@@ -581,11 +581,7 @@ fn structured(
         Err(_) => return Outcome::Skipped(Skip::Failed),
     };
     let generation = call.generation();
-    let entry = chat.push_user(
-        &attempt.agent,
-        attempt.text.clone(),
-        crate::daemon::now_ms(),
-    );
+    let entry = chat.push_inbox_notice(&attempt.agent, crate::daemon::now_ms());
     match call.run() {
         Ok(()) => Outcome::Sent,
         Err(crate::supervisor::SupervisorError::NoAnswer {

@@ -84,6 +84,9 @@ use texts::*;
 pub use texts::{describe, notice};
 pub(crate) use texts::{plan_text, tool_text};
 
+/// ADR-0167: the code of the node's notice that it told an agent to read its Inbox ([`ChatBoard::push_inbox_notice`]).
+pub const INBOX_NOTICE: &str = "mesh.inbox_notice";
+
 /// Most entries and most bytes of text a transcript keeps; older entries are dropped first.
 pub const MAX_ENTRIES: usize = 500;
 pub const MAX_BYTES: usize = 256 * 1024;
