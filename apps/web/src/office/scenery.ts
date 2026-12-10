@@ -73,6 +73,7 @@ function paperWing() {
 /** Static props share a handful of instance batches, including the baked contact shadows. */
 /** Where a part whose colour follows an agent's state landed: its batch and instance, once flushed. */
 export interface Slot { batch?: InstancedMesh; index?: number }
+export type Surface = 'matte' | 'satin' | 'metal' | 'screen';
 
 export class Blocks {
   private geometry = new BoxGeometry();
@@ -86,12 +87,18 @@ export class Blocks {
   private shadowTexture = contactTexture();
   private shadowMaterial = new MeshBasicMaterial({ map: this.shadowTexture, transparent: true, opacity: 0.72, depthWrite: false });
   private conduit = new CylinderGeometry(0.48, 0.48, 1, 8, 1, true);
-  private glass = new MeshBasicMaterial({ transparent: true, opacity: 0.17, depthWrite: false });
-  private solid = new MeshStandardMaterial({ roughness: 0.85 });
+  private glass = new MeshStandardMaterial({ roughness: 0.14, metalness: 0.10, transparent: true, opacity: 0.22, depthWrite: false });
+  private solid = new MeshStandardMaterial({ roughness: 0.90, metalness: 0.0 });
+  private satinMat = new MeshStandardMaterial({ roughness: 0.42, metalness: 0.06 });
+  private metalMat = new MeshStandardMaterial({ roughness: 0.28, metalness: 0.72 });
+  private screenMat = new MeshStandardMaterial({ roughness: 0.16, metalness: 0.14 });
   private light = new MeshBasicMaterial();
   private timber: MeshStandardMaterial;
   private matrix = new Matrix4();
   private opaque: { transform: Matrix4; color: Color }[] = [];
+  private satins: typeof this.opaque = [];
+  private metals: typeof this.opaque = [];
+  private screens: typeof this.opaque = [];
   private glow: typeof this.opaque = [];
   private pipes: typeof this.opaque = [];
   private rounds: typeof this.opaque = [];
@@ -123,16 +130,27 @@ export class Blocks {
     this.foliage.push({ transform: new Matrix4().makeScale(w, h, d).setPosition(x, y, z), color });
   }
 
-  add(x: number, y: number, z: number, w: number, h: number, d: number, color: Color, glow = false) {
+  add(x: number, y: number, z: number, w: number, h: number, d: number, color: Color, glow = false, surface: Surface = 'matte') {
     const transform = new Matrix4().makeScale(w, h, d).setPosition(x, y, z);
-    (glow ? this.glow : this.opaque).push({ transform, color });
+    const list = glow
+      ? this.glow
+      : surface === 'satin' ? this.satins
+      : surface === 'metal' ? this.metals
+      : surface === 'screen' ? this.screens
+      : this.opaque;
+    list.push({ transform, color });
   }
 
   /** As [`add`], keeping where the part lands so [`paint`] can change its colour later. */
-  addSlot(x: number, y: number, z: number, w: number, h: number, d: number, color: Color, glow = false): Slot {
-    const list = glow ? this.glow : this.opaque;
+  addSlot(x: number, y: number, z: number, w: number, h: number, d: number, color: Color, glow = false, surface: Surface = 'matte'): Slot {
+    const list = glow
+      ? this.glow
+      : surface === 'satin' ? this.satins
+      : surface === 'metal' ? this.metals
+      : surface === 'screen' ? this.screens
+      : this.opaque;
     const slot: Slot = {};
-    this.add(x, y, z, w, h, d, color, glow);
+    this.add(x, y, z, w, h, d, color, glow, surface);
     this.slots.push({ list, index: list.length - 1, slot });
     return slot;
   }
@@ -155,7 +173,9 @@ export class Blocks {
 
   flush(group: Group) {
     for (const [parts, material, geometry] of [
-      [this.opaque, this.solid, this.geometry], [this.glow, this.light, this.geometry], [this.rounds, this.solid, this.round],
+      [this.opaque, this.solid, this.geometry], [this.satins, this.satinMat, this.geometry],
+      [this.metals, this.metalMat, this.geometry], [this.screens, this.screenMat, this.geometry],
+      [this.glow, this.light, this.geometry], [this.rounds, this.solid, this.round],
       [this.shadows, this.shadowMaterial, this.shadowGeometry], [this.pipes, this.glass, this.conduit],
       [this.foliage, this.solid, this.sphere], [this.decks, this.timber, this.shadowGeometry],
     ] as const) {
@@ -215,6 +235,9 @@ export class Blocks {
     this.conduit.dispose();
     this.glass.dispose();
     this.solid.dispose();
+    this.satinMat.dispose();
+    this.metalMat.dispose();
+    this.screenMat.dispose();
     this.light.dispose();
   }
 }
@@ -495,23 +518,23 @@ export function roomInterior(b: Blocks, p: Palette) {
   const frame = p.stone.clone().lerp(p.lane, 0.31);
   const y = BASE_FLOOR_Y;
   b.add(0, y + 2.92, 0, FLOOR_W, 0.25, FLOOR_D, ceiling);
-  b.add(0, y + 2.54, -4.92, FLOOR_W - 0.08, 0.70, 0.16, frame);
+  b.add(0, y + 2.54, -4.92, FLOOR_W - 0.08, 0.70, 0.16, frame, false, 'metal');
   for (const z of [-3.88, -2.02, -0.16, 1.70, 3.56]) {
-    b.add(0, y + 2.787, z, FLOOR_W - 0.21, 0.022, 0.035, frame);
+    b.add(0, y + 2.787, z, FLOOR_W - 0.21, 0.022, 0.035, frame, false, 'metal');
   }
   for (const x of [-4.56, 0.90, 4.12]) {
-    b.add(x, y + 2.77, -0.02, 0.33, 0.14, 8.92, frame);
+    b.add(x, y + 2.77, -0.02, 0.33, 0.14, 8.92, frame, false, 'metal');
     for (const z of [-3.23, -0.99, 1.24, 3.47]) {
       b.add(x, y + 2.688, z, 0.18, 0.047, 1.48, p.porcelain, true);
     }
   }
   for (const { x, z, width, depth, side } of sideWalls) {
-    b.add(x, y + 0.31, z, 0.15, 0.55, depth, frame);
-    b.add(x, y + 2.48, 0, width, 0.74, FLOOR_D - 0.14, frame);
+    b.add(x, y + 0.31, z, 0.15, 0.55, depth, frame, false, 'metal');
+    b.add(x, y + 2.48, 0, width, 0.74, FLOOR_D - 0.14, frame, false, 'metal');
     b.add(x, y + 1.36, z, 0.09, 1.52, depth - 0.06, p.back.clone().lerp(p.lane, 0.38));
-    for (const z of [-4.77, -2.35, 0.02, 2.37, side < 0 ? 3.78 : 4.76]) b.add(x, y + 1.38, z, 0.16, 1.65, 0.12, frame);
+    for (const z of [-4.77, -2.35, 0.02, 2.37, side < 0 ? 3.78 : 4.76]) b.add(x, y + 1.38, z, 0.16, 1.65, 0.12, frame, false, 'metal');
   }
-  b.add(0, y + 2.65, 4.87, FLOOR_W - 0.19, 0.24, 0.21, frame);
+  b.add(0, y + 2.65, 4.87, FLOOR_W - 0.19, 0.24, 0.21, frame, false, 'metal');
 }
 
 /** A desk; what it returns paints its state colours again in place when the agent's state changes. */
@@ -525,15 +548,15 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
   };
   b.shade(x + 0.13, y + 0.086, z - 0.06, 2.92, 3.59, p.shadow);
   const tint = b.addSlot(x, y + DESK_MAT_TOP - 0.026 / 2, z + 0.07, 1.72, 0.026, 1.43, mat(status, agent.state));
-  b.add(x, y + 0.69, z + DESK_TOP.z, DESK_TOP.width, 0.14, DESK_TOP.depth, p.wood);
-  b.add(x, y + 0.767, z + DESK_TOP.z, 1.71, 0.03, 0.90, p.wood.clone().lerp(p.porcelain, 0.19));
-  const frontStrip = b.addSlot(x, y + 0.768, z + DESK_TOP.z + 0.44, 1.56, 0.028, 0.045, status, online);
-  b.add(x + 0.61, y + 0.367, z - 0.71, 0.42, 0.67, 0.70, p.lane);
-  b.add(x + 0.61, y + 0.50, z - 0.333, 0.35, 0.04, 0.045, p.muted);
-  b.add(x - 0.70, y + 0.34, z - 0.72, 0.09, 0.68, 0.73, p.line);
+  b.add(x, y + 0.69, z + DESK_TOP.z, DESK_TOP.width, 0.14, DESK_TOP.depth, p.wood, false, 'satin');
+  b.add(x, y + 0.767, z + DESK_TOP.z, 1.71, 0.03, 0.90, p.wood.clone().lerp(p.porcelain, 0.19), false, 'satin');
+  const frontStrip = b.addSlot(x, y + 0.768, z + DESK_TOP.z + 0.44, 1.56, 0.028, 0.045, status, online, 'screen');
+  b.add(x + 0.61, y + 0.367, z - 0.71, 0.42, 0.67, 0.70, p.lane, false, 'metal');
+  b.add(x + 0.61, y + 0.50, z - 0.333, 0.35, 0.04, 0.045, p.muted, false, 'metal');
+  b.add(x - 0.70, y + 0.34, z - 0.72, 0.09, 0.68, 0.73, p.line, false, 'metal');
   const lines = workstation(b, p, at, agent, status, online, detail);
-  b.add(x - 0.11, y + 0.806, z - 0.33, 0.56, 0.047, 0.171, p.line);
-  b.add(x + 0.34, y + 0.81, z - 0.335, 0.108, 0.056, 0.14, p.porcelain);
+  b.add(x - 0.11, y + 0.806, z - 0.33, 0.56, 0.047, 0.171, p.line, false, 'satin');
+  b.add(x + 0.34, y + 0.81, z - 0.335, 0.108, 0.056, 0.14, p.porcelain, false, 'satin');
   b.roundProp(x + 0.64, y + 0.895, z - 0.63, 0.14, 0.19, 0.14, p.porcelain);
   b.roundProp(x + 0.64, y + 0.995, z - 0.63, 0.12, 0.022, 0.12, p.wood);
   // A low stool tucks under the standing desk and leaves its approach free.
