@@ -185,6 +185,7 @@ mod manualcmd;
 mod mcpbridge;
 mod mcplaunch;
 mod meshbridge;
+mod meshstandbycmd;
 mod orchestrate;
 mod paircmd;
 mod panelcmd;
@@ -734,6 +735,8 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["events"] => Box::new(orchestrate::events),
         ["agent", "resume"] => Box::new(agent_resume),
         ["agent", "list"] => Box::new(agent_list),
+        // ADR-0167: the owner enrolls a running agent in Mesh standby for its run, through the node's data folder.
+        ["agent", "standby"] => Box::new(meshstandbycmd::standby),
         ["agent", "kinds"] => Box::new(agent_kinds),
         ["agent", "explain"] => Box::new(explaincmd::explain),
         ["agent", "install"] => Box::new(agentcmd::install),
@@ -1029,6 +1032,9 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("hub-record-untrusted", _) => key!("doctor-hub-record-untrusted"),
         ("skip-permissions", _) => key!("doctor-skip-permissions"),
         ("mesh-tell-idle", _) => key!("doctor-mesh-tell-idle"),
+        ("mesh-standby", _) => key!("doctor-mesh-standby"),
+        ("mesh-standby-none", _) => key!("doctor-mesh-standby-none"),
+        ("mesh-standby-off", _) => key!("doctor-mesh-standby-off"),
         ("notice-left-in-box", _) => key!("doctor-notice-left-in-box"),
         ("policy-problems", _) => key!("doctor-policy-problems"),
         ("policy-unreadable", _) => key!("doctor-policy-unreadable"),

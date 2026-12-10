@@ -19,6 +19,7 @@ cli-usage =
       agora events [--agent AGENT_ID] [--json] [--socket PATH]
       agora agent resume AGENT_ID [--again] [--socket PATH]
       agora agent list [--socket PATH]
+      agora agent standby AGENT_ID on|off | show [--data DIR]
       agora agent kinds [--socket PATH]
       agora agent explain KIND --file SCREEN [--size COLSxROWS] [--manifests DIR]
       agora terminal attach AGENT_ID [--socket PATH]
@@ -96,6 +97,17 @@ cli-node-events-set-aside = Events recorded before this machine was linked as { 
 cli-node-project-missing = The project folder { $path } is not a git checkout with a commit, so the local service runs without it and no agent starts there. Put the folder back (or make its first commit), or stop naming it as a project: `node_projects` in this machine's machine.toml, or `--project`. `agora doctor` says the same.
 cli-agent-started = Started agent { $agent_id } in { $worktree }
 cli-agent-stopped = Stopped agent { $agent_id }
+cli-standby-usage = Usage: agora agent standby AGENT_ID on|off [--data DIR], or agora agent standby show [--data DIR]
+cli-standby-on = { $agent_id } is in standby for messages from other agents until it stops ("agora agent standby { $agent_id } off" ends it).
+cli-standby-off = { $agent_id } is no longer in standby.
+cli-standby-refused-policy = { $agent_id } was not put in standby: this machine's policy turns standby off (mesh.standby).
+cli-standby-refused-not_running = { $agent_id } is not running on this machine.
+cli-standby-refused-unsupported = { $agent_id } runs in a terminal, so Agora cannot start a turn for it. It stays reachable while it waits for messages itself.
+cli-standby-refused-stale = The request for { $agent_id } was older than the agent's current run, so it was not used. Run the command again.
+cli-standby-refused-unreadable = The request for { $agent_id } could not be read. Run the command again.
+cli-standby-no-answer = The local service did not answer about { $agent_id } within 5 seconds, so nothing changed. Is it running ("agora node run")?
+cli-standby-unwritable = The request could not be written in { $dir }.
+cli-standby-none = No agent is in standby.
 cli-agent-prompted = Sent the prompt to agent { $agent_id }
 cli-agent-prompt-blocked-hint = Answer the agent first, or add --force to type the text into it anyway.
 cli-agent-wait-bad-state = --until takes states separated by commas: working, blocked, idle, done, exited.
@@ -308,6 +320,9 @@ doctor-mesh-tell-idle = { $detail ->
    *[other] Only helper agents, and agents working on a given task, of these kinds get a reminder of waiting messages, after their first turn: { $detail } (policy: mesh.tell_idle).
 }
 doctor-notice-left-in-box = An older Agora typed a notice of waiting messages into the input box of these agents and never sent it: { $detail }. Agora does not send it for you, and no new notice reaches such an agent until its box is empty: press Enter in its terminal, or clear the box.
+doctor-mesh-standby = These agents are in standby for messages from other agents until they stop: { $detail } ("agora agent standby AGENT_ID off" ends it).
+doctor-mesh-standby-none = No agent is in standby. "agora agent standby AGENT_ID on" keeps a running chat agent reachable for messages from other agents until it stops (policy: mesh.standby).
+doctor-mesh-standby-off = Standby for messages from other agents is turned off on this machine (policy: mesh.standby = off).
 doctor-policy-problems = { $detail ->
     [one] One line
    *[other] { $detail } lines

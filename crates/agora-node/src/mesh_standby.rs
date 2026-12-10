@@ -177,6 +177,19 @@ pub fn prepare(data: &Path) -> std::io::Result<()> {
     agora_platform::ensure_private_dir(&data.join(DIR).join(RESULTS))
 }
 
+/// The enrolled agents' ids, as the node last wrote them in `data`'s folder (for `agora agent standby show` and `agora doctor`;
+/// empty when there is no file). A line the node would not write is left out.
+pub fn read_bound(data: &Path) -> Vec<String> {
+    std::fs::read_to_string(data.join(DIR).join(BOUND))
+        .map(|text| {
+            parse_bound(&text)
+                .into_keys()
+                .map(|id| id.as_str().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The node's standby enrollments, bound to runs.
 #[derive(Debug, Default)]
 pub struct Standby {
@@ -651,6 +664,7 @@ mod tests {
             read("agent-2"),
             (Outcome::Refused(Refusal::Unsupported), 1_200)
         );
+        assert_eq!(read_bound(&tmp), ["agent-1"]);
         // Nothing new in the folder: nothing taken.
         assert!(s.look(true, &l, 1_300).is_empty());
 

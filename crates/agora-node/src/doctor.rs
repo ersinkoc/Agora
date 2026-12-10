@@ -748,6 +748,17 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
         Status::Ok,
         policy.tell_idle.shown(),
     ));
+    // ADR-0167: whether the owner may enroll agents in Mesh standby here, and which are enrolled (as the node last wrote them).
+    if !policy.mesh_standby {
+        out.push(check("mesh-standby-off", Status::Ok, String::new()));
+    } else {
+        let enrolled = crate::mesh_standby::read_bound(data_dir);
+        if enrolled.is_empty() {
+            out.push(check("mesh-standby-none", Status::Ok, String::new()));
+        } else {
+            out.push(check("mesh-standby", Status::Ok, enrolled.join(", ")));
+        }
+    }
     // t-2555: agents whose box still holds a counted notice an older node typed and never entered; the node never enters it, so
     // every notice after it waits until the person presses Enter there or clears the box. The running node keeps the note; with no
     // node running it may be from the last run (removed at the next start), which the sentence's "older Agora" still reads true of.

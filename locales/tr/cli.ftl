@@ -19,6 +19,7 @@ cli-usage =
       agora events [--agent AJAN_KİMLİĞİ] [--json] [--socket YOL]
       agora agent resume AJAN_KİMLİĞİ [--again] [--socket YOL]
       agora agent list [--socket YOL]
+      agora agent standby AJAN_KİMLİĞİ on|off | show [--data KLASÖR]
       agora agent kinds [--socket YOL]
       agora agent explain TÜR --file EKRAN [--size SÜTUNxSATIR] [--manifests KLASÖR]
       agora terminal attach AJAN_KİMLİĞİ [--socket YOL]
@@ -96,6 +97,17 @@ cli-node-events-set-aside = Bu makine { $node_id } olarak bağlanmadan önce ({ 
 cli-node-project-missing = { $path } proje klasörü commit'i olan bir git çalışma kopyası değil; bu yüzden yerel hizmet onsuz çalışıyor ve orada hiçbir ajan başlamıyor. Klasörü geri koy (ya da ilk commit'ini yap) veya onu proje olarak göstermeyi bırak: bu makinenin machine.toml dosyasındaki `node_projects` ya da `--project`. `agora doctor` da aynısını söyler.
 cli-agent-started = { $agent_id } ajanı { $worktree } içinde başlatıldı
 cli-agent-stopped = { $agent_id } ajanı durduruldu
+cli-standby-usage = Kullanım: agora agent standby AJAN_KİMLİĞİ on|off [--data KLASÖR] ya da agora agent standby show [--data KLASÖR]
+cli-standby-on = { $agent_id } durana kadar diğer ajanlardan gelen mesajlar için beklemede ("agora agent standby { $agent_id } off" bunu bitirir).
+cli-standby-off = { $agent_id } artık beklemede değil.
+cli-standby-refused-policy = { $agent_id } beklemeye alınmadı: bu makinenin politikası beklemeyi kapatıyor (mesh.standby).
+cli-standby-refused-not_running = { $agent_id } bu makinede çalışmıyor.
+cli-standby-refused-unsupported = { $agent_id } bir terminalde çalışıyor, bu yüzden Agora onun için bir tur başlatamaz. Mesajları kendisi beklerken ulaşılabilir kalır.
+cli-standby-refused-stale = { $agent_id } için istek, ajanın şu anki çalışmasından eski olduğu için kullanılmadı. Komutu yeniden çalıştırın.
+cli-standby-refused-unreadable = { $agent_id } için istek okunamadı. Komutu yeniden çalıştırın.
+cli-standby-no-answer = Yerel hizmet { $agent_id } için 5 saniye içinde yanıt vermedi, hiçbir şey değişmedi. Çalışıyor mu ("agora node run")?
+cli-standby-unwritable = İstek { $dir } içine yazılamadı.
+cli-standby-none = Beklemede olan ajan yok.
 cli-agent-prompted = İstem { $agent_id } ajanına gönderildi
 cli-agent-prompt-blocked-hint = Önce ajana yanıt verin ya da metni yine de yazmak için --force ekleyin.
 cli-agent-wait-bad-state = --until virgülle ayrılmış durumlar alır: working, blocked, idle, done, exited.
@@ -313,6 +325,9 @@ doctor-mesh-tell-idle = { $detail ->
    *[other] Bekleyen mesajlar yalnızca şu türlerdeki yardımcı ajanlara ve verilen bir görev üzerinde çalışan ajanlara, ilk turlarından sonra hatırlatılır: { $detail } (politika: mesh.tell_idle).
 }
 doctor-notice-left-in-box = Eski bir Agora sürümü şu ajanların giriş kutusuna bir bekleyen mesaj bildirimi yazdı ve hiç göndermedi: { $detail }. Agora onu sizin yerinize göndermez ve kutusu boşalana kadar böyle bir ajana yeni bildirim ulaşmaz: ajanın terminalinde Enter'a basın ya da kutuyu temizleyin.
+doctor-mesh-standby = Bu ajanlar durana kadar diğer ajanlardan gelen mesajlar için beklemede: { $detail } ("agora agent standby AJAN_KİMLİĞİ off" bunu bitirir).
+doctor-mesh-standby-none = Beklemede olan ajan yok. "agora agent standby AJAN_KİMLİĞİ on", çalışan bir sohbet ajanını durana kadar diğer ajanlardan gelen mesajlara ulaşılabilir tutar (politika: mesh.standby).
+doctor-mesh-standby-off = Diğer ajanlardan gelen mesajlar için bekleme bu makinede kapalı (politika: mesh.standby = off).
 doctor-policy-problems = Yerel hizmetin politika dosyasındaki { $detail } satır anlaşılamadı; bunlar düzelene kadar hiçbir ajan izin sorularını atlayamaz.
 doctor-policy-unreadable = Yerel hizmetin politika dosyası { $detail } var ama okunamıyor, bu yüzden bu makinede hiçbir ajan başlamaz: içindeki bir satır onları kısıtlıyor olabilir. Agora'nın çalıştığı kullanıcının onu okuyabilmesini sağlayın (ya da varsayılanları kullanmak için silin), sonra yerel hizmeti yeniden başlatın ("agora node run").
 doctor-show-secret = Dosya tarayıcısı ve inceleme ekranı, bir projeye bakabilen herkese gizli dosyaları (.env dosyaları, özel anahtarlar, ...) olduğu gibi gösteriyor (politika: files.show_secret = true).

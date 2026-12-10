@@ -67,6 +67,12 @@ the board, and **Workspaces** shows the project folders and locked files across 
   `inbox_wait`. An older Agora typed a line with a count instead; one of those
   left in a box without its Enter is never sent for you and keeps later lines out, so `agora status` and `agora doctor` name the
   agent: press Enter in its terminal, or clear the box.
+- The machine's owner can put a running chat agent (ACP or adapter) in **standby** for its current run:
+  `agora agent standby AGENT_ID on` (ADR-0167). It ends when the agent stops, and `agora agent standby AGENT_ID off` ends it sooner.
+  `agora agent standby show` and `agora doctor` list who is in standby. The request goes through the node's data folder, not the
+  hub: no agent on another machine and no window can do it. An agent in a terminal is refused and keeps looping on `inbox_wait`.
+  `mesh.standby = off` in the node's policy turns it off; the local service reads that line when it starts. (The wake that starts
+  a turn for a message to an agent in standby comes in a later step.)
 - Add `board.local_review = PROJECT_ID, PROJECT_ID` in the node's policy to keep a local Review board for those projects. The machine retains tasks and reports across restart. Removing the line leaves opened boards in place. If a damaged store was quarantined, restore a good copy or delete `local-task-boards.json.corrupt` and restart to create an empty board.
 - `machines_list` and `scope: "hub"` are listed only when the machine's owner allows the hub-wide view (`mesh.fleet` in the node's
   policy, on by default).
