@@ -32,6 +32,9 @@ it('uses UI vocabulary in the English locale', () => {
         if (message.id === 'cli-usage' || message.id === 'cli-agent-wait-bad-state') continue;
         // ADR-0024 Amendment A gives the machine running the service this role label.
         if (message.id === 'shell-machine-hub' && text === 'Hub') continue;
+        // ADR-0163 (accepted by the maintainer, who asked for this column by name) names the Board's column of waiting tasks Blocked. An
+        // agent's own state is still never called blocked: that is Needs you (docs/ux/visual-language.md).
+        if (message.id === 'board-col-blocked' && text === 'Blocked') continue;
         // The Settings role description quotes the canonical instruction sent to the agent.
         const prose = message.id === 'team-role-leader-about'
           ? text.replace('Ask the owner for decisions that require their approval.', '')

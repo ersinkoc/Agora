@@ -1,11 +1,25 @@
 import type { BoardTaskModel } from '../net/view';
 import { visible as showHidden } from '../net/hidden';
 
-// ADR-0095 step 1: the three columns of a project's board, over the statuses the mesh board already has (no message changes).
-// Backlog = open (nobody holds it), Doing = claimed, Done = done. Pure: no I/O, no state.
-export type ColumnId = 'backlog' | 'doing' | 'review' | 'done';
-export const COLUMN_ORDER: readonly ColumnId[] = ['backlog', 'doing', 'done'];
+// ADR-0095 step 1, ADR-0163: the columns of a project's board. Backlog = open, To do = open and put there by a person (the stage, where the
+// hub keeps it: `board.stage.v1`), Doing = claimed, Review = done by an agent and waiting for a person, Blocked = open and waiting on
+// a task that is not done (the same rule `task_claim` keeps; a view, so its stage is kept), Done = done. Pure: no I/O, no state.
+export type ColumnId = 'backlog' | 'todo' | 'doing' | 'review' | 'blocked' | 'done';
 export const STATUS_COLUMN: Record<BoardTaskModel['status'], ColumnId> = { open: 'backlog', claimed: 'doing', review: 'review', done: 'done' };
+/** `TaskStage.TASK_STAGE_TODO`. */
+export const STAGE_TODO = 1;
+
+/** Where a task shows: an open task that waits is Blocked whatever its stage; with `todo`, one a person put in To do is there. */
+export function columnOf(task: Pick<BoardTaskModel, 'status' | 'fields' | 'waitsOnArchived'>, todo = false): ColumnId {
+  if (task.status !== 'open') return STATUS_COLUMN[task.status] ?? 'backlog';
+  if (task.fields?.waits || task.waitsOnArchived) return 'blocked';
+  return todo && task.fields?.stage === STAGE_TODO ? 'todo' : 'backlog';
+}
+
+/** The board's columns in order: To do where the hub keeps the stage, Review where it is on or holds a task. Blocked always shows. */
+export function columnOrder(todo: boolean, review: boolean): ColumnId[] {
+  return ['backlog', ...(todo ? ['todo' as const] : []), 'doing', ...(review ? ['review' as const] : []), 'blocked', 'done'];
+}
 
 // A spammed board must not freeze the window: a column draws this many cards, more on request.
 export const COLUMN_PAGE = 50; // t-5499: a lane pages its cards 50 at a time (Show more), inside its own scroll
@@ -14,11 +28,10 @@ export const OWNER_MAX = 48;
 
 export interface Column { id: ColumnId; total: number; cards: BoardTaskModel[] }
 
-export function columnsOf(tasks: readonly BoardTaskModel[], shown: Partial<Record<ColumnId, number>> = {}, review = false, revealId?: string): Column[] {
-  const all: Record<ColumnId, BoardTaskModel[]> = { backlog: [], doing: [], review: [], done: [] };
-  for (const task of tasks) all[STATUS_COLUMN[task.status] ?? 'backlog'].push(task);
-  const order: readonly ColumnId[] = review || all.review.length ? ['backlog', 'doing', 'review', 'done'] : COLUMN_ORDER;
-  return order.map(id => ({ id, total: all[id].length, cards: pageOf(all[id], shown[id], revealId) }));
+export function columnsOf(tasks: readonly BoardTaskModel[], shown: Partial<Record<ColumnId, number>> = {}, review = false, revealId?: string, todo = false): Column[] {
+  const all: Record<ColumnId, BoardTaskModel[]> = { backlog: [], todo: [], doing: [], review: [], blocked: [], done: [] };
+  for (const task of tasks) all[columnOf(task, todo)].push(task);
+  return columnOrder(todo, review || all.review.length > 0).map(id => ({ id, total: all[id].length, cards: pageOf(all[id], shown[id], revealId) }));
 }
 
 // A linked parent can be focused beyond the current page without mounting all preceding cards.

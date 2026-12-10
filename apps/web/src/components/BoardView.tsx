@@ -3,7 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { COLUMN_PAGE, OWNER_MAX, STATUS_COLUMN, TITLE_MAX, plain, type ColumnId } from './boardColumns';
+import { COLUMN_PAGE, OWNER_MAX, STAGE_TODO, TITLE_MAX, columnOf, plain, type ColumnId } from './boardColumns';
 import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, backlog, boardLabels, choreTasks, filterChoices, filtering, lanesOf, roleChoices, unfiltered, withRoles, type BoardCard, type BoardGroup, type BoardIdentity, type BoardQuery, type Lane } from './boardChores';
 import { dropFor, type BoardMove, type BoardMoveRights } from './boardMoves';
 import { useBoardDrag, type BoardDrop } from './boardDrag';
@@ -25,7 +25,7 @@ import { rolesByAgent, teamBoard, teamKey } from '../net/team';
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
 import { hubNow } from '../net/hubClock';
-import { boardEditError, PRIORITIES, priorityKey } from '../net/boardEdit';
+import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi } from '../net/boardEdit';
 import { BoardEditContext, BoardTaskDialog, openableHolder, taskIsStale, type TaskIntent } from './BoardTaskDetails';
 import { BoardRecoverNotice, asksRecovery } from './BoardRecover';
 import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
@@ -34,9 +34,13 @@ import type { MenuItem } from '../layout/Menu';
 import { AgentMenuContext } from './agentMenu';
 import { isNarrow, subscribeNarrow } from '../shell/nav';
 
-// Each column's mark and hue (the kit's tones): Backlog is a neutral fact, Doing is working blue, Done is finished green. The word and the
-// count say the same, so the colour is never the only sign.
-const COLUMN_LOOK: Record<ColumnId, { tone: Tone; icon: IconName }> = { backlog: { tone: 'plain', icon: 'stack' }, doing: { tone: 'working', icon: 'play' }, review: { tone: 'plain', icon: 'files' }, done: { tone: 'finished', icon: 'check' } };
+// Each column's mark and hue (the kit's tones): Backlog is a neutral fact, To do the person's next (accent), Doing is working blue, Blocked
+// waits on other work (idle grey: amber means only "needs you", ADR-0102), Done is finished green. The word and the count say the same,
+// so the colour is never the only sign.
+const COLUMN_LOOK: Record<ColumnId, { tone: Tone; icon: IconName }> = {
+  backlog: { tone: 'plain', icon: 'stack' }, todo: { tone: 'accent', icon: 'step' }, doing: { tone: 'working', icon: 'play' },
+  review: { tone: 'plain', icon: 'files' }, blocked: { tone: 'idle', icon: 'lock' }, done: { tone: 'finished', icon: 'check' },
+};
 
 const CONTEXT_ACTIONS: readonly TaskContextAction[] = ['conversation', 'files', 'history'];
 const CONTEXT_LABEL = { conversation: 'chat-log', files: 'console-files', history: 'console-history' } as const;
@@ -52,16 +56,11 @@ function OwnerActions({ task, projectId, onNavigate }: { task: BoardTaskModel; p
     }} />);
 }
 
-// t-4304, t-4499 (R7-1): the columns follow the board's own width, and a column is at least ~200 px (12.5rem) side by side: below
-// that a holder's name ("claude-code · sky", with its avatar and state mark) is cut, and two holders read "claude · …" alike
-// (e2e-board-fit check 3). Four lanes: two by two from 28rem, all four from 54rem; three: side by side from 41rem.
-const COLUMN_STEPS: Record<number, string> = {
-  3: '@min-[41rem]:grid-cols-3',
-  4: '@min-[28rem]:grid-cols-2 @min-[54rem]:grid-cols-4',
-};
-// t-5499: below its first step a board's columns would stack, each as tall as its cards, and the page would scroll; there they are tabs,
-// one whole column at a time, as on a phone. The steps are COLUMN_STEPS' first, in rem of the board's own width.
-const TAB_BELOW_REM: Record<number, number> = { 3: 41, 4: 28 };
+// ADR-0163 (replacing t-4499's steps and t-5499's tabs below 41rem): the columns are one row, each at least 15rem wide (a holder's name
+// keeps its room, e2e-board-fit check 3) and sharing what is left; the row scrolls sideways when they do not all fit. Where two columns
+// do not fit side by side (two columns, their gap and the row's padding), they are tabs, one whole column at a time, as on a phone.
+const COLUMN_MIN_REM = 15;
+const TAB_BELOW_REM = COLUMN_MIN_REM * 2 + 0.75 + 1.5;
 
 // The board's own width in rem, once laid out (undefined before, and where nothing lays out).
 function useWidthRem(): [number | undefined, (el: HTMLDivElement | null) => void] {
@@ -130,11 +129,15 @@ function HeldFiles({ paths }: { paths: string[] }) {
   </details>;
 }
 
-const MOVE_HINT = { give: 'board-menu-move-give', 'take-back': 'board-menu-move-take-back', return: 'board-menu-move-return', accept: 'board-menu-move-accept' } as const;
-const MENU_DESTINATIONS = ['backlog', 'doing', 'done'] as const;
+const MOVE_HINT = { give: 'board-menu-move-give', 'take-back': 'board-menu-move-take-back', return: 'board-menu-move-return', accept: 'board-menu-move-accept', stage: 'board-menu-move-stage', reopen: 'board-menu-move-reopen' } as const;
+const MENU_DESTINATIONS = ['backlog', 'todo', 'doing', 'done'] as const;
+/** The column a person put the task in (Backlog or To do), which a Blocked task keeps. */
+const stageOf = (task: BoardTaskModel): 'backlog' | 'todo' => task.fields?.stage === STAGE_TODO ? 'todo' : 'backlog';
 
-function Card({ task, projectId, writer, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, stale }: {
+function Card({ task, at, projectId, writer, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, stale }: {
   task: BoardCard;
+  /** The column it shows in. */
+  at: ColumnId;
   projectId: string;
   writer?: string;
   frozen?: boolean;
@@ -148,7 +151,7 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
   colours: ReadonlyMap<string, MachineColour>;
   onDetails?: (trigger: HTMLElement) => void;
   moveRights: BoardMoveRights;
-  onMove: (move: BoardMove, trigger: HTMLElement) => void;
+  onMove: (move: BoardMove, target: ColumnId, trigger: HTMLElement) => void;
   up?: () => void;
   down?: () => void;
   reviewAsk?: ReviewAsk;
@@ -169,9 +172,9 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
   const agentMenu = useContext(AgentMenuContext);
   const context = task.context;
   const moves: MenuItem[] = MENU_DESTINATIONS.flatMap(target => {
-    const move = dropFor(task.status, target, moveRights);
+    const move = dropFor(at, target, moveRights, stageOf(task));
     return move && move !== 'place' ? [{ label: t(`board-col-${target}`), hint: t(MOVE_HINT[move]), run: () => {
-      if (card.current) onMove(move, card.current);
+      if (card.current) onMove(move, target, card.current);
     } }] : [];
   });
   const menuItems = (): MenuItem[] => [
@@ -208,7 +211,8 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
       {task.fields?.createdBy && <span className="text-caption text-muted wrap-anywhere">{t('board-task-created-by', { name: visible(task.fields.createdBy) })}</span>}
       {task.fields?.releaseReason && <p dir="auto" className="m-0 line-clamp-2 border-s-2 border-line ps-2 text-caption text-muted wrap-anywhere"
         title={visible(task.fields.releaseReason)}>{t('board-task-release-reason', { text: visible(task.fields.releaseReason) })}</p>}
-      {task.waitsOnArchived && <span className="text-caption text-muted">{t('board-card-waits-on-archived')}</span>}
+      {task.waitsOnArchived ? <span className="text-caption text-muted">{t('board-card-waits-on-archived')}</span>
+        : task.status === 'open' && task.fields?.waits && <span className="text-caption text-muted">{t('board-card-waits')}</span>}
       {task.subtasks && <div className="flex items-center gap-2 text-caption text-muted">
         <progress className="h-1 min-w-0 flex-1 appearance-none overflow-hidden rounded-full bg-surface-0 [&::-moz-progress-bar]:bg-finished [&::-webkit-progress-bar]:bg-surface-0 [&::-webkit-progress-value]:bg-finished"
           value={task.subtasks.accepted} max={task.subtasks.total} aria-label={t('board-card-subtask-progress', { accepted: task.subtasks.accepted, total: task.subtasks.total })} />
@@ -233,7 +237,7 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
         {task.handoffs && <div className="w-full"><BoardHandoffs deliveries={task.handoffs} /></div>}
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
-        {column && <Tag>{t(`board-col-${STATUS_COLUMN[task.status]}`)}</Tag>}
+        {column && <Tag>{t(`board-col-${at}`)}</Tag>}
         {task.pickedUp && task.status !== 'open' && <Tag>{t('board-card-picked-up')}</Tag>}
         {task.status === 'claimed' && task.ownerSkips && <Tag><span className="inline-flex items-center gap-1 text-risk"><Icon name="bolt" className="size-3" />{t('board-card-does-not-ask')}</span></Tag>}
       </div>
@@ -396,6 +400,8 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
   // ADR-0155 point 10: each card says its holder's team role, and the Board filters by it.
   const tasks = useBoardCards(board);
   const [dialog, setDialog] = useState<{ task?: string; lookup?: boolean; intent?: TaskIntent; trigger: HTMLElement }>();
+  // ADR-0163: To do shows where the hub keeps the stage; a machine's own board has none yet.
+  const todo = !!board.shared && !!api?.stage;
   const [reviewMove, setReviewMove] = useState<{ task: string; ask: ReviewAsk }>();
   const [moveStatus, setMoveStatus] = useState('');
   const placePending = useRef(false);
@@ -436,54 +442,83 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
     if (!choreTasks(tasks.filter(task => task.id === id), activeQuery).length) changeQuery(unfiltered(activeQuery));
     setSelected(id);
     setReveal({ id });
-    setLaneTab(`col:${STATUS_COLUMN[parent.status]}`);
+    setLaneTab(`col:${columnOf(parent, todo)}`);
   };
-  const lanes = lanesOf(tasks, activeQuery, shown, board.reviewEnabled, reveal?.id);
+  const lanes = lanesOf(tasks, activeQuery, shown, board.reviewEnabled, reveal?.id, todo);
   // ADR-0095 Amendment A (t-2315): a local board's card is given on its writer's machine, while the hub published that machine's link with
   // `task.dispatch.local_writer.v1`.
   const canGive = useCanGive(board.writer && !offersLocalGive(board.writer.id) ? '' : board.projectId, board.writer?.id);
   const inOrder = activeQuery.group === 'column' && activeQuery.sort === 'added' && !filtering(activeQuery);
   const openQueue = useMemo(() => backlog(board.tasks), [board.tasks]);
   const openPositions = useMemo(() => new Map(openQueue.map((task, position) => [task.id, position])), [openQueue]);
+  // ADR-0163: `rank` orders each of Backlog and To do. A column's queue is the open tasks in it, in the board's order; a place before a
+  // card past its last one is before the next open task of the whole board, so the order stays one order.
+  const queues = useMemo(() => {
+    const by = new Map<ColumnId, BoardTaskModel[]>();
+    for (const task of openQueue) { const at = columnOf(task, todo); by.set(at, [...(by.get(at) ?? []), task]); }
+    return by;
+  }, [openQueue, todo]);
+  const queueOf = (task: BoardTaskModel) => { const at = columnOf(task, todo); return at === 'backlog' || at === 'todo' ? queues.get(at) ?? [] : []; };
+  const beforeAt = (queue: readonly BoardTaskModel[], to: number) => {
+    if (to < queue.length) return queue[to]?.taskId ?? '';
+    const last = queue.at(-1);
+    const after = last ? openPositions.get(last.id) : undefined;
+    return after === undefined ? '' : openQueue[after + 1]?.taskId ?? '';
+  };
   const rightsFor = (task: BoardCard): BoardMoveRights => {
     const recorded = !!task.taskId && !task.taskId.startsWith('local:');
     const review = !!task.taskId && task.review?.state === 'pending' && reviewMayDecide(reviewApi, board.writer?.id, board.frozen);
+    const shapes = recorded && !!board.shared && !!api?.edit && !board.frozen;
     return { give: canGive && !board.frozen, 'take-back': recorded && !!api?.takeBack && !board.frozen,
-      return: review, accept: review, place: recorded && inOrder && !!board.shared && !!api?.edit && !board.frozen };
+      return: review, accept: review, place: shapes && inOrder, stage: shapes && todo, reopen: shapes && todo };
   };
-  const moveFor = (task: BoardCard, target: BoardDrop) => dropFor(task.status, target.column, rightsFor(task));
-  const place = async (task: BoardCard, beforeTaskId: string) => {
-    if (!api?.edit || !task.taskId || !rightsFor(task).place || placePending.current) return;
+  const moveFor = (task: BoardCard, target: BoardDrop) => dropFor(columnOf(task, todo), target.column, rightsFor(task), stageOf(task));
+  const sendEdit = async (request: Parameters<NonNullable<BoardEditApi['edit']>>[1]) => {
+    if (!api?.edit || placePending.current) return;
     placePending.current = true;
-    try { await api.edit(board.projectId, { place: { taskId: task.taskId, beforeTaskId } }); }
+    try { await api.edit(board.projectId, request); }
     catch (error) { setMoveStatus(t(boardEditError(error))); }
     finally { placePending.current = false; }
   };
-  const runMove = (task: BoardCard, move: BoardMove, trigger: HTMLElement) => {
-    if (!rightsFor(task)[move]) return;
+  const place = async (task: BoardCard, beforeTaskId: string) => {
+    if (!task.taskId || !rightsFor(task).place) return;
+    await sendEdit({ place: { taskId: task.taskId, beforeTaskId } });
+  };
+  const toTodo = (task: BoardCard) => async () => {
+    if (task.taskId && api?.edit) await api.edit(board.projectId, { change: { taskId: task.taskId, stage: STAGE_TODO } });
+  };
+  const runMove = (task: BoardCard, move: BoardMove, target: ColumnId, trigger: HTMLElement) => {
+    if (!dropFor(columnOf(task, todo), target, rightsFor(task), stageOf(task))) return;
     setMoveStatus('');
+    const taskId = task.taskId ?? '';
+    const stage = target === 'todo' ? STAGE_TODO : 0;
     if (move === 'give') giveAsk.ask(giveTaskOf(board, task));
-    if (move === 'take-back') setDialog({ task: task.id, intent: 'take-back', trigger });
+    if (move === 'take-back') setDialog({ task: task.id, intent: target === 'todo' ? 'take-back-todo' : 'take-back', trigger });
+    if (move === 'stage') void sendEdit({ change: { taskId, stage } });
+    if (move === 'reopen') void sendEdit({ reopen: { taskId, stage } });
     if (move === 'return' || move === 'accept') {
       setLaneTab('col:review');
-      setReviewMove(previous => ({ task: task.id, ask: { decision: move, n: (previous?.ask.n ?? 0) + 1 } }));
+      const then = move === 'return' && target === 'todo' ? toTodo(task) : undefined;
+      setReviewMove(previous => ({ task: task.id, ask: { decision: move, n: (previous?.ask.n ?? 0) + 1, ...(then ? { then } : {}) } }));
     }
   };
   const finishDrag = (source: BoardCard, target: BoardDrop, trigger: HTMLElement) => {
     const task = tasks.find(current => current.id === source.id);
     if (!task || activeQuery.group !== 'column') return;
-    const move = task.status === source.status && moveFor(task, target);
+    const move = columnOf(task, todo) === columnOf(source, todo) && moveFor(task, target);
     if (!move) {
       setMoveStatus(t('board-drop-refused', { target: t(`board-col-${target.column}`) }));
       return;
     }
-    if (move !== 'place') { runMove(task, move, trigger.isConnected ? trigger : root.current ?? trigger); return; }
+    if (move !== 'place') { runMove(task, move, target.column, trigger.isConnected ? trigger : root.current ?? trigger); return; }
     if (target.tab) return;
-    const from = openPositions.get(task.id);
-    const to = target.before !== undefined ? openPositions.get(target.before)
-      : target.after !== undefined ? (openPositions.get(target.after) ?? -1) + 1 : undefined;
+    const queue = queueOf(task);
+    const position = (id: string) => { const at = queue.findIndex(item => item.id === id); return at < 0 ? undefined : at; };
+    const from = position(task.id);
+    const to = target.before !== undefined ? position(target.before)
+      : target.after !== undefined ? (position(target.after) ?? -1) + 1 : undefined;
     if (from === undefined || to === undefined || to === from || to === from + 1) return;
-    void place(task, openQueue[to]?.taskId ?? '');
+    void place(task, beforeAt(queue, to));
   };
   const drag = useBoardDrag(root, {
     moveFor, useTab: column => setLaneTab(`col:${column}`), finish: finishDrag,
@@ -506,7 +541,7 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
   </div>;
   const matching = lanes.reduce((n, l) => n + l.total, 0);
   const columns = activeQuery.group === 'column' ? lanes.length : 0;
-  const tabbed = columns > 1 && (narrow || (widthRem !== undefined && widthRem < (TAB_BELOW_REM[columns] ?? 0)));
+  const tabbed = columns > 1 && (narrow || (widthRem !== undefined && widthRem < TAB_BELOW_REM));
   const tabLane = tabbed ? lanes.find(lane => lane.id === laneTab) ?? lanes.find(lane => lane.total > 0) ?? lanes[0] : undefined;
   const tabId = (lane: Lane) => `${headingPrefix}-tab-${lane.id}`;
   const panelId = `${headingPrefix}-panel`;
@@ -525,10 +560,10 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
       {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
         <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')}
           action={<Button onClick={() => changeQuery(unfiltered(activeQuery))}>{t('board-filter-clear')}</Button>} />
-      </div> : <div data-board-lanes="" className={columns > 0
-        // t-5499: the lanes fill the board and never scroll it; each lane's cards scroll by themselves. Columns sit side by side (or two by
-        // two), as tall as the board; agents' or machines' lanes are a row that scrolls sideways when they do not fit.
-        ? `grid min-h-0 flex-1 auto-rows-[minmax(0,1fr)] grid-cols-1 gap-3 overflow-hidden bg-surface-0 p-3 ${tabLane ? '' : COLUMN_STEPS[columns] ?? ''}`
+      </div> : <div data-board-lanes="" className={tabLane
+        // t-5499: the lanes fill the board and never scroll it; each lane's cards scroll by themselves. ADR-0163: columns, like agents' or
+        // machines' lanes, are one row as tall as the board that scrolls sideways when they do not fit; a tab shows one column.
+        ? 'grid min-h-0 flex-1 auto-rows-[minmax(0,1fr)] grid-cols-1 gap-3 overflow-hidden bg-surface-0 p-3'
         : 'flex min-h-0 flex-1 gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain bg-surface-0 p-3'}>
         {(tabLane ? [tabLane] : lanes).map((lane, i) => {
           const headId = `${headingPrefix}-${i}`;
@@ -536,25 +571,27 @@ export function BoardColumns({ board, onNavigate, queryKey }: { board: BoardMode
             <section key={lane.id} aria-labelledby={tabLane ? tabId(lane) : headId} role={tabLane ? 'tabpanel' : undefined} id={tabLane ? panelId : undefined}
               data-column={lane.by === 'column' ? lane.column : undefined}
               data-lane={lane.by === 'agent' ? lane.agent || '-' : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
-              className={`flex min-h-0 min-w-0 flex-col gap-2 rounded-m border border-line p-2 ${columns > 0 ? '' : 'flex-[1_0_16rem]'} ${drag.view?.allowed && lane.by === 'column' && drag.view.target?.column === lane.column ? 'ring-2 ring-accent' : ''}`}>
+              className={`flex min-h-0 min-w-0 flex-col gap-2 rounded-m border border-line p-2 ${tabLane ? '' : columns > 0 ? 'flex-[1_0_15rem]' : 'flex-[1_0_16rem]'} ${drag.view?.allowed && lane.by === 'column' && drag.view.target?.column === lane.column ? 'ring-2 ring-accent' : ''}`}>
               {!tabLane && <LaneHead lane={lane} id={headId} colours={colours} />}
               <div data-lane-scroll="" className="-mx-1 grid min-h-0 flex-1 content-start gap-2 overflow-y-auto overscroll-y-contain px-1 py-0.5 [scrollbar-width:thin]">
               {lane.total === 0 && lane.by === 'column' ? <p className="m-0 rounded-s border border-dashed border-line px-3 py-4 text-center text-caption text-muted">{t(`board-col-${lane.column}-empty`)}</p> : <ul className="m-0 grid list-none gap-2 p-0">
                 {lane.cards.map((task) => {
                   const moveRights = rightsFor(task);
-                  const position = moveRights.place && task.status === 'open' ? openPositions.get(task.id) : undefined;
+                  const queue = moveRights.place && task.status === 'open' ? queueOf(task) : [];
+                  const found = queue.findIndex(item => item.id === task.id);
+                  const position = found < 0 ? undefined : found;
                   const target = drag.view?.allowed === 'place' ? drag.view.target : undefined;
-                  return <Card key={task.id} task={task} projectId={board.projectId} writer={board.writer?.id} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
+                  return <Card key={task.id} task={task} at={columnOf(task, todo)} projectId={board.projectId} writer={board.writer?.id} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
                   stale={taskIsStale(task, now)}
                   onDetails={task.taskId && !task.taskId.startsWith('local:') && api && (api.read || (board.shared && api.edit))
                     ? trigger => setDialog({ task: task.id, trigger }) : undefined}
-                  moveRights={moveRights} onMove={(move, trigger) => runMove(task, move, trigger)}
-                  up={position !== undefined && position > 0 ? () => { void place(task, openQueue[position - 1]?.taskId ?? ''); } : undefined}
-                  down={position !== undefined && position < openQueue.length - 1 ? () => { void place(task, openQueue[position + 2]?.taskId ?? ''); } : undefined}
+                  moveRights={moveRights} onMove={(move, target, trigger) => runMove(task, move, target, trigger)}
+                  up={position !== undefined && position > 0 ? () => { void place(task, beforeAt(queue, position - 1)); } : undefined}
+                  down={position !== undefined && position < queue.length - 1 ? () => { void place(task, beforeAt(queue, position + 2)); } : undefined}
                   reviewAsk={reviewMove?.task === task.id ? reviewMove.ask : undefined}
                   dragging={drag.view?.id === task.id} dropEdge={target?.before === task.id ? 'before' : target?.after === task.id ? 'after' : undefined}
                   selected={task.id === selected} onSelect={() => setSelected(task.id)} onParent={focusParent} colours={colours}
-                  give={moveRights.give && task.status === 'open' ? board : undefined} review={!board.writer && board.reviewEnabled} />;
+                  give={moveRights.give && task.status === 'open' && columnOf(task, todo) !== 'blocked' ? board : undefined} review={!board.writer && board.reviewEnabled} />;
                 })}
               </ul>}
               {lane.total > lane.cards.length && <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm" onClick={() => setShown({ ...shown, [lane.id]: (shown[lane.id] ?? COLUMN_PAGE) + COLUMN_PAGE })}>

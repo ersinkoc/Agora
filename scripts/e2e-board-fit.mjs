@@ -3,8 +3,8 @@
 // The columns now follow the board's own width. The window's own demo page (#/demo) is drawn on the Board place at 1000, 1280, 1440 and
 // 1920 px, the right sidebar open and closed, dark and light. Checks:
 //   1. Every column head, card and chip lies inside its column, and every part of a card inside the card.
-//   2. No two columns overlap, and the board shows four columns when it is at least 54rem wide (t-4499; 44rem
-//      before).
+//   2. No two columns overlap, and they are one row, each at least 15rem wide (ADR-0163: six columns scroll sideways; before, four
+//      columns from 54rem, t-4499).
 //   3. A holder chip names its agent whole (t-4477: at 1440 px beside the sidebar it showed the avatar and the state alone; t-4499:
 //      then "claude · …" and "claude-c…", two holders that could not be told apart).
 //
@@ -43,10 +43,13 @@ const MEASURE = () => {
   const inside = (a, b) => a.left >= b.left - 0.5 && a.right <= b.right + 0.5;
   const name = (e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
   const lanes = document.querySelector('main [data-board-lanes]');
-  const out = { board: lanes ? Math.round(r(lanes.parentElement).width) : 0, columns: 0, cards: 0, parts: 0, problems: [] };
+  const out = { board: lanes ? Math.round(r(lanes.parentElement).width) : 0, columns: 0, rows: 0, narrowest: 0, cards: 0, parts: 0, problems: [] };
   if (!lanes) return out;
   const sections = [...lanes.querySelectorAll(':scope > section')].filter(shown);
   out.columns = new Set(sections.map((s) => Math.round(r(s).left))).size;
+  out.rows = new Set(sections.map((s) => Math.round(r(s).top))).size;
+  out.narrowest = Math.round(Math.min(...sections.map((s) => r(s).width)));
+  out.rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   for (let i = 0; i < sections.length; i++) for (let j = i + 1; j < sections.length; j++) {
     const a = r(sections[i]), b = r(sections[j]);
     if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5) out.problems.push(`columns ${i} and ${j} overlap`);
@@ -99,7 +102,8 @@ try {
         const where = `${scheme} ${width} sidebar ${sidebar ? 'open' : 'closed'}`;
         console.log(`${where}: board ${m.board} px, ${m.columns} columns, ${m.cards} cards, ${m.parts} parts, ${m.problems.length} problems`);
         if (!m.cards || !m.parts) fail(`${where}: nothing to measure (${JSON.stringify(m)})`);
-        if (m.board >= 864 && m.columns !== 4) fail(`${where}: a ${m.board} px board shows ${m.columns} columns, not 4`);
+        if (m.rows !== 1) fail(`${where}: the columns are ${m.rows} rows, not one`);
+        if (m.columns > 1 && m.narrowest < 15 * m.rem - 0.5) fail(`${where}: a column is ${m.narrowest} px, under 15rem`);
         for (const p of m.problems) fail(`${where}: ${p}`);
         if (shots && (width === 1280 || width === 1440)) await page.screenshot({ path: join(shots, `board-fit-${width}-${sidebar ? 'open' : 'closed'}-${scheme}.png`) });
         await ctx.close();

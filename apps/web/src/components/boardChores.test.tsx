@@ -40,13 +40,16 @@ describe('the chores', () => {
     expect(choreTasks(tasks, { ...ALL_TASKS, sort: 'title' }).map((t) => t.taskId)).toEqual(['3', '5', '4', '2', '1']);
     expect(tasks).toEqual(copy);
   });
-  it('groups by column (three, always) or by agent (nobody first, then each agent by name)', () => {
-    expect(lanesOf(tasks, ALL_TASKS).map((l) => [l.id, l.total])).toEqual([['col:backlog', 2], ['col:doing', 2], ['col:done', 1]]);
+  it('groups by column (four, always: Blocked too, ADR-0163) or by agent (nobody first, then each agent by name)', () => {
+    expect(lanesOf(tasks, ALL_TASKS).map((l) => [l.id, l.total])).toEqual([['col:backlog', 2], ['col:doing', 2], ['col:blocked', 0], ['col:done', 1]]);
     // ADR-0125: a board that reviews tasks has its Review column, and keeps it while a filter hides every task in review.
-    expect(lanesOf(tasks, ALL_TASKS, {}, true).map((l) => l.id)).toEqual(['col:backlog', 'col:doing', 'col:review', 'col:done']);
+    expect(lanesOf(tasks, ALL_TASKS, {}, true).map((l) => l.id)).toEqual(['col:backlog', 'col:doing', 'col:review', 'col:blocked', 'col:done']);
+    // ADR-0163: To do where the hub keeps the stage.
+    expect(lanesOf(tasks, ALL_TASKS, {}, true, undefined, true).map((l) => l.id))
+      .toEqual(['col:backlog', 'col:todo', 'col:doing', 'col:review', 'col:blocked', 'col:done']);
     const reviewed = [...tasks, task('6', 'Check the build', 'review', 'codex · teal')];
     expect(lanesOf(reviewed, { ...ALL_TASKS, text: 'parser' }).map((l) => [l.id, l.total]))
-      .toEqual([['col:backlog', 0], ['col:doing', 1], ['col:review', 0], ['col:done', 0]]);
+      .toEqual([['col:backlog', 0], ['col:doing', 1], ['col:review', 0], ['col:blocked', 0], ['col:done', 0]]);
     // By agent, a task in review stays with the agent that holds it.
     expect(lanesOf(reviewed, { ...ALL_TASKS, group: 'agent' }).find((l) => l.by === 'agent' && l.agent === 'codex · teal')!.cards.map((c) => c.taskId))
       .toEqual(['2', '6']);
@@ -164,7 +167,7 @@ describe('the board\'s tools', () => {
   it('a task in review says its column when grouped by agent, and another board starts unfiltered', () => {
     const reviewed: BoardModel = { ...board, reviewEnabled: true, tasks: [...tasks, task('6', 'Check the build', 'review', 'codex · teal')] };
     act(() => root.render(<BoardColumns board={reviewed} />));
-    expect([...host.querySelectorAll('[data-column]')].map((c) => c.getAttribute('data-column'))).toEqual(['backlog', 'doing', 'review', 'done']);
+    expect([...host.querySelectorAll('[data-column]')].map((c) => c.getAttribute('data-column'))).toEqual(['backlog', 'doing', 'review', 'blocked', 'done']);
     act(() => radio('Group', 'Agent').click());
     expect(host.querySelector('[data-lane="codex · teal"] [data-task-id="p/6"]')?.textContent).toContain('Review');
     typeInto(host.querySelector('input[type=search]') as HTMLInputElement, 'build');

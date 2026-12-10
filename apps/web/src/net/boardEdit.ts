@@ -5,6 +5,8 @@ import { TASK_TRANSFER_CAPABILITY, TASK_TRANSFER_SHARED_CAPABILITY, type Transfe
 
 export const BOARD_EDIT_CAPABILITY = 'board.edit.v1';
 export const BOARD_HISTORY_CAPABILITY = 'board.history.v1';
+/** ADR-0163: the hub keeps To do (`TaskFields.stage`), says which tasks wait (`waits`), and reopens a done task. */
+export const BOARD_STAGE_CAPABILITY = 'board.stage.v1';
 export const PRIORITIES = [
   agora.v1.TaskPriority.TASK_PRIORITY_UNSPECIFIED,
   agora.v1.TaskPriority.TASK_PRIORITY_LOW,
@@ -27,6 +29,8 @@ export interface BoardEditApi {
   transfer?: (request: TransferRequest) => Promise<TransferResult>;
   /** The hub also takes a hand-on of a task on the shared board (`task.transfer.shared.v1`, S8b); only beside `transfer`. */
   transferShared?: boolean;
+  /** ADR-0163: the hub keeps To do and reopens a done task (`board.stage.v1`); every window shows To do, the owner's moves cards there. */
+  stage?: boolean;
 }
 
 export function boardEditApi(command: Live['command'], caps: readonly string[], role: 'owner' | 'member'): BoardEditApi {
@@ -34,6 +38,7 @@ export function boardEditApi(command: Live['command'], caps: readonly string[], 
   const owner = role === 'owner';
   return {
     ...(!owner && history ? { byId: true } : {}),
+    ...(caps.includes(BOARD_STAGE_CAPABILITY) ? { stage: true } : {}),
     ...(history ? {
       read: async (projectId, taskId) => {
         const { taskRead } = await command('', { taskRead: { projectId, taskId } });

@@ -2,13 +2,15 @@
 
 Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
 
-- The web board opens from a project card. Backlog, Doing, Review when available, and Done each have an icon, a task count and an
-  empty state. The columns follow the board's own width, not the window's (t-4304), and a column is at least about 200 px wide (t-4499):
-  all four side by side from 54rem (864 px) of board, two by two from 28rem; three columns (no Review) side by side from 41rem. Below
-  that the columns are tabs with their counts, one whole column at a time, as on a phone (t-5499): at 1024 px with both sidebars open the
-  board is about 38rem. So a holder chip names its agent whole: at 1440 px beside the sidebar, and at 1280 px or less without it,
-  the Board is two by two (`scripts/e2e-board-fit.mjs` measures it from 1000 to 1920 px, with the sidebar open and closed; its check 3
-  fails on any holder name that is cut). Where the chips row is narrower than 16rem, the holder's state is its mark, its word in
+- The web board opens from a project card. Its columns (ADR-0163) are **Backlog**, **To do** (where the hub keeps it:
+  `board.stage.v1`), **Doing**, **Review** when available, **Blocked** and **Done**; each has an icon, a task count and an empty state.
+  To do holds the open tasks a person marked as next, and agents are told to take them first. Blocked holds the open tasks that wait on a
+  task that is not done, the same rule `task_claim` keeps; its cards say so, and keep the column a person put them in for when the wait
+  ends. A machine's own board has no To do yet. The columns follow the board's own width, not the window's (t-4304): they are one row,
+  each at least 15rem wide and sharing the rest, that scrolls sideways when they do not all fit; at 1440 px beside both sidebars about
+  three show at once. Where two do not fit side by side (32.25rem of board) they are tabs with their counts, one whole column at a time,
+  as on a phone (t-5499). So a holder chip names its agent whole (`scripts/e2e-board-fit.mjs` measures it from 1000 to 1920 px, with
+  the sidebar open and closed; its check 3 fails on any holder name that is cut). Where the chips row is narrower than 16rem, the holder's state is its mark, its word in
   the tooltip, instead of the pill (t-4477). The Board never scrolls as a page (t-5499): its title, filter and column heads stay, and each column scrolls its own cards
   (lanes by agent or machine are one row as tall as the board, which scrolls sideways when they do not fit). A column shows 50 cards at a
   time with **Show more** at the end of its scroll, which adds 50 (`scripts/e2e-board-scroll.mjs` measures it at 1440, 1024 and a phone). Each card shows its whole plain-text title, cut
@@ -99,12 +101,17 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   second area's **Show** group (folded at first, its head counting the filters in force; open or folded is kept in this browser),
   **Add task** is the second area's head, and the main bar keeps only the search. They hold for the shown board while it stays shown,
   also across its Team and Workspaces pages.
-- **Moving a card** (ADR-0163 step 1, t-5512): drag its body with a mouse or pen. Hover over another column's tab to open that
-  column. The outline shows where a drop is available, and Escape cancels the drag. Moving to Doing opens Give. A claimed task
-  moved to Backlog opens Take back. A Review task moved to Backlog or Done opens its report and focuses Return or Accept.
-  The existing permissions and confirmations still apply. In the unfiltered board ordered by **Added**, a card can be placed
-  before or after another Backlog card. The card menu offers **Move up** and **Move down** in that same order, and **Move to** for the
-  available transitions. Touch input scrolls the Board. Use the card menu to move a task on a phone.
+- **Moving a card** (ADR-0163, t-5512): drag its body with a mouse or pen. Hover over another column's tab to open that column, and
+  near the side of the row it scrolls. The outline shows where a drop is available, and Escape cancels the drag. Moving to Doing opens
+  Give. Backlog ↔ To do moves the task between them, and so does moving a Blocked task to the one it is not in (it stays in Blocked
+  until its wait ends). A claimed task moved to Backlog or To do opens Take back, and after it the task goes there. A Review task moved
+  to Backlog or To do opens its report and focuses Return (after it, the task goes there); to Done, Accept. A Done task moved to
+  Backlog or To do is **reopened** there: open again with no holder, its report and history kept, for an agent to claim again (the
+  hub owner only). Nothing moves to Review or Blocked, a Blocked task is not given, and only Accept makes a task done: those drops say
+  that the card can't move there and send nothing. The existing permissions and confirmations still apply. In the unfiltered board
+  ordered by **Added**, a card can be placed before or after another card of its own Backlog or To do. The card menu offers **Move up**
+  and **Move down** in that same order, and **Move to** for the available moves. Touch input scrolls the Board. Use the card menu to
+  move a task on a phone.
 - **The terminal client** (`agora tui`, ADR-0095 step 2): `b` (also in Ctrl-K) opens the selected agent's project board. Its
   one-line cards show the title, owner, live state while claimed, machine, branch, and last folder segment. Recorded assignments
   supply their original machine, branch, and folder. A parent card shows accepted/total subtasks. Held files show a count and

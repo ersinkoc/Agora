@@ -11,9 +11,20 @@ const task = (id: string, status: BoardTaskModel['status'], extra: Partial<Board
 const board = (tasks: BoardTaskModel[]): BoardModel => ({ projectId: 'p', project: 'proj', folders: [], tasks, leases: [] });
 
 describe('board columns', () => {
-  it('maps open, claimed and done to Backlog, Doing and Done in that order', () => {
+  it('maps open, claimed and done to Backlog, Doing and Done in that order, with Blocked always before Done', () => {
     const cols = columnsOf([task('1', 'done'), task('2', 'open'), task('3', 'claimed'), task('4', 'open')]);
-    expect(cols.map((c) => [c.id, c.cards.map((x) => x.id)])).toEqual([['backlog', ['2', '4']], ['doing', ['3']], ['done', ['1']]]);
+    expect(cols.map((c) => [c.id, c.cards.map((x) => x.id)])).toEqual([['backlog', ['2', '4']], ['doing', ['3']], ['blocked', []], ['done', ['1']]]);
+  });
+  // ADR-0163: an open task that waits is Blocked whatever its stage; To do shows only where the hub keeps the stage.
+  it('puts a waiting open task in Blocked and a To do one in To do where the board has it', () => {
+    const tasks = [
+      task('1', 'open', { fields: { stage: 1 } }), task('2', 'open', { fields: { stage: 1, waits: true } }),
+      task('3', 'open', { waitsOnArchived: true }), task('4', 'claimed', { fields: { waits: true, stage: 1 } }), task('5', 'open'),
+    ];
+    const ids = (todo: boolean) => columnsOf(tasks, {}, false, undefined, todo).map((c) => [c.id, c.cards.map((x) => x.id)]);
+    expect(ids(true)).toEqual([['backlog', ['5']], ['todo', ['1']], ['doing', ['4']], ['blocked', ['2', '3']], ['done', []]]);
+    expect(ids(false)).toEqual([['backlog', ['1', '5']], ['doing', ['4']], ['blocked', ['2', '3']], ['done', []]]);
+    expect(columnsOf(tasks, {}, true, undefined, true).map((c) => c.id)).toEqual(['backlog', 'todo', 'doing', 'review', 'blocked', 'done']);
   });
   it('caps a spammed column and counts the rest', () => {
     const many = Array.from({ length: 5000 }, (_, i) => task(String(i), 'open'));

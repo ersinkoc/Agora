@@ -27,7 +27,7 @@ function targetAt(root: HTMLElement, at: Point, dragged: string): BoardDrop | un
   const lane = where.closest<HTMLElement>('[data-column]');
   const column = lane?.dataset.column as ColumnId | undefined;
   if (!lane || !column) return undefined;
-  if (column !== 'backlog') return { column };
+  if (column !== 'backlog' && column !== 'todo') return { column };
   const cards = [...lane.querySelectorAll<HTMLElement>('[data-task-id]')].filter(card => card.dataset.taskId !== dragged);
   const before = cards.find(card => { const bounds = card.getBoundingClientRect(); return at.y < bounds.top + bounds.height / 2; });
   return before ? { column, before: before.dataset.taskId } : { column, after: cards.at(-1)?.dataset.taskId };
@@ -64,7 +64,7 @@ export function useBoardDrag(root: RefObject<HTMLDivElement | null>, actions: Dr
     if (stop.current || event.button !== 0 || !event.isPrimary || !movesPanes(event.pointerType)
       || !(event.target instanceof Element) || event.target.closest(INTERACTIVE)
       || !root.current || window.getSelection()?.type === 'Range') return;
-    if (!(['backlog', 'doing', 'done'] as const).some(column => latest.current.moveFor(task, { column }))) return;
+    if (!(['backlog', 'todo', 'doing', 'done'] as const).some(column => latest.current.moveFor(task, { column }))) return;
     const board = root.current;
     const from = { x: event.clientX, y: event.clientY };
     const pointer = event.pointerId;

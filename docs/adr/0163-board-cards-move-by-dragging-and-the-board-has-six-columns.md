@@ -201,8 +201,13 @@ All additions are append-only; no published message changes meaning.
 3. **To do, Blocked and Reopen in the window**, and the six-column row. The agents' workflow line, `task_list`'s stage, and
    docs/ux/task-board.md.
    **Built in part** 2026-12-10 (t-5512, mac/agent-75): `task_list` rows carry `stage` `todo`, and the agents' instructions, the
-   tool's description and the agents' skill say to take To do before the other open tasks (`docs/specs/mesh-tools.md`). The
-   window is next.
+   tool's description and the agents' skill say to take To do before the other open tasks (`docs/specs/mesh-tools.md`).
+   **The window, built** 2026-12-10 (t-5512, mac/agent-75): the six columns (To do with `board.stage.v1`; a machine's own board
+   shows the other five) in one row of at least 15rem that scrolls sideways, tabs below 32.25rem; the drop table above in
+   `boardMoves.ts`, shared by the drag and Move to, with Place, Move up and Move down within each of Backlog and To do; take back and
+   return to To do set the stage after their own question; reopen from Done (owner only); a Blocked card says it waits and offers no
+   Give. The column word Blocked is allowed by name in the UI vocabulary check (an agent's state is still Needs you), and its tone is
+   the idle grey, not amber (ADR-0102). Add task inside To do is not offered yet: a task is added to the Backlog and moved.
 
 ## Open questions (recommended answers stand; accepted 2026-12-09)
 

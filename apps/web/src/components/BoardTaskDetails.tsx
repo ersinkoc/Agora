@@ -10,6 +10,7 @@ import { hubNow } from '../net/hubClock';
 import { when } from '../net/time';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { backlog } from './boardChores';
+import { STAGE_TODO } from './boardColumns';
 import { belowAnotherDialog } from './dialogStack';
 import { canReplaceOn, GiveContext } from './GiveTask';
 import { Icon } from './Icon';
@@ -190,11 +191,12 @@ function History({ entries, nameOf }: {
 }
 
 type ReadState = { detail: Detail } | { error: string };
-type Confirmation = { kind: 'archive' } | { kind: 'take-back'; revision: ClaimRevision };
+type Confirmation = { kind: 'archive' } | { kind: 'take-back'; revision: ClaimRevision; todo?: boolean };
 
 /** What the details open at: `take-back` asks the take-back question as soon as the claim's revision is read (the card's "Move to ›
  *  Backlog", t-3918). Asked once; Cancel, an error or a re-read never ask it again. */
-export type TaskIntent = 'take-back';
+/** ADR-0163: a card dropped from Doing on To do is taken back (asked here), then put in To do. */
+export type TaskIntent = 'take-back' | 'take-back-todo';
 
 function TaskDetails({ api, board, task, close, intent, onOpened }: { api: BoardEditApi; board: BoardModel; task: BoardTaskModel & { taskId: string }; close: () => void; intent?: TaskIntent; onOpened: () => void }) {
   const give = useContext(GiveContext);
@@ -250,10 +252,11 @@ function TaskDetails({ api, board, task, close, intent, onOpened }: { api: Board
   const canTakeBack = takeBack && task.status === 'claimed' && revision != null && revision.toString() !== '0';
   const ownerId = task.ownerId;
   useEffect(() => {
-    if (intentLeft.current !== 'take-back' || !state) return;
+    const wanted = intentLeft.current;
+    if ((wanted !== 'take-back' && wanted !== 'take-back-todo') || !state) return;
     intentLeft.current = undefined;
-    if (canTakeBack && revision != null) setConfirm({ kind: 'take-back', revision });
-  }, [state, canTakeBack, revision]);
+    if (canTakeBack && revision != null) setConfirm({ kind: 'take-back', revision, todo: wanted === 'take-back-todo' && !!edit && !!api.stage });
+  }, [state, canTakeBack, revision, edit, api.stage]);
   const canReassign = canTakeBack && give && ownerId &&
     giveCandidates(give.agents, projectId, give.online).some(({ agent }) => canReplaceOn(give, agent, ownerId));
   const queue = canEdit ? backlog(board.tasks) : [];
@@ -288,13 +291,17 @@ function TaskDetails({ api, board, task, close, intent, onOpened }: { api: Board
     {problem && <p role="alert" className="m-0 text-sm text-danger">{t(problem)}</p>}
     {confirm ? <div className="grid gap-2 rounded-m border border-line bg-surface-1 p-3">
       <p className="m-0 text-sm">{t(claimChanged ? 'board-task-claim-changed'
-        : confirm.kind === 'archive' ? 'board-task-archive-confirm' : 'board-task-take-back-confirm')}</p>
+        : confirm.kind === 'archive' ? 'board-task-archive-confirm' : confirm.todo ? 'board-task-take-back-confirm-todo' : 'board-task-take-back-confirm')}</p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={pending} onClick={() => setConfirm(undefined)}>{t('give-cancel')}</Button>
         {confirm.kind === 'archive' && canArchive && edit && <Button size="sm" variant="danger" disabled={pending}
           onClick={() => void run(() => edit(projectId, { archive: { taskId, archived: true } }), true)}>{t('board-task-archive')}</Button>}
         {confirm.kind === 'take-back' && canTakeBack && takeBack && !claimChanged && <Button size="sm" variant="danger" disabled={pending}
-          onClick={() => void run(() => takeBack(projectId, taskId, confirm.revision))}>{t('board-task-take-back')}</Button>}
+          onClick={() => void run(async () => {
+            await takeBack(projectId, taskId, confirm.revision);
+            // The take-back left it open in the Backlog; the drop asked for To do.
+            if (confirm.todo && edit) await edit(projectId, { change: { taskId, stage: STAGE_TODO } });
+          })}>{t('board-task-take-back')}</Button>}
       </div>
     </div> : <div className="flex flex-wrap gap-2 empty:hidden">
       {canEdit && detail && <Button size="sm" disabled={pending} onClick={() => { setProblem(''); setEditing({ task, detail }); }}>{t('board-task-edit')}</Button>}

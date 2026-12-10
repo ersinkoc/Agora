@@ -7,7 +7,8 @@
 //   2. Each column is inside the window, and a column with more cards than it shows scrolls them itself.
 //   3. The wheel over Backlog scrolls Backlog alone: the title, the filter and the column heads (or the tabs) keep their place.
 //   4. Backlog shows 50 cards and "Show more (50 of 100)" at the end of its scroll; Show more adds 50, then the rest.
-//   5. Tabs exactly where the board is narrower than its columns side by side (41rem for three); none at 1440, tabs on the phone.
+//   5. Tabs exactly where two columns do not fit side by side (32.25rem, ADR-0163); none at 1440, where the columns are one row that
+//      scrolls sideways; tabs on the phone.
 //   6. Grouped by agent (1440): the lanes are one row that scrolls sideways if it must, and the page still does not scroll.
 //
 //   cd apps/web && npm ci && npm run gen && npm run build
@@ -154,7 +155,7 @@ try {
       await page.waitForTimeout(400);
       const where = `${size} ${theme}`;
       const m = await page.evaluate(MEASURE);
-      const tabsDue = m.board < 41 * m.rem;
+      const tabsDue = m.board < 32.25 * m.rem;
       console.log(`${where}: board ${m.board} px, ${m.tabs.length ? `tabs ${m.tabs.join(' · ')}` : `${m.lanes.length} columns`}, lanes ${JSON.stringify(m.lanes.map((l) => [l.id, l.cards, l.over]))}${m.clipped.length ? `, clipped (no scroll): ${m.clipped.join(', ')}` : ''}`);
       // 1.
       check(m.scrolls.length === 0, `${where}: something around the board scrolls: ${m.scrolls.join(', ')}`);
@@ -164,10 +165,11 @@ try {
         check(l.overflowY === 'auto', `${where}: ${l.id}'s cards do not scroll (overflow-y ${l.overflowY})`);
       }
       // 5.
-      check(!!m.tabs.length === tabsDue, `${where}: a ${m.board} px board ${m.tabs.length ? 'shows tabs' : 'shows no tabs'} (${tabsDue ? 'due' : 'not due'} below ${41 * m.rem} px)`);
-      if (size === '1440') check(m.lanes.length === 3 && new Set(m.lanes.map((l) => l.left)).size === 3, `${where}: not three columns side by side`);
-      if (phone) check(m.tabs.length === 3, `${where}: the phone shows no column tabs`);
-      if (m.tabs.length) check(m.tabs.join('|') === 'Backlog 100|Doing 10|Done 40', `${where}: tabs say ${m.tabs.join('|')}`);
+      check(!!m.tabs.length === tabsDue, `${where}: a ${m.board} px board ${m.tabs.length ? 'shows tabs' : 'shows no tabs'} (${tabsDue ? 'due' : 'not due'} below ${32.25 * m.rem} px)`);
+      if (size === '1440') check(m.lanes.length >= 4 && new Set(m.lanes.map((l) => l.left)).size === m.lanes.length && new Set(m.lanes.map((l) => l.top)).size === 1, `${where}: the columns are not one row`);
+      if (phone) check(m.tabs.length >= 4, `${where}: the phone shows no column tabs`);
+      // To do shows where the hub keeps the stage (board.stage.v1); nothing here puts a task there.
+      if (m.tabs.length) check(m.tabs.filter((tab) => tab !== 'To do 0').join('|') === 'Backlog 100|Doing 10|Blocked 0|Done 40', `${where}: tabs say ${m.tabs.join('|')}`);
       if (shots) await page.screenshot({ path: join(shots, `board-scroll-${size}-${theme}.png`), animations: 'disabled' });
     }
 

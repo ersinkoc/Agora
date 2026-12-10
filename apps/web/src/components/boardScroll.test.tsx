@@ -58,10 +58,11 @@ describe('the Board scrolls its columns, never itself (t-5499)', () => {
   it('fills the board with lanes that never scroll it, each lane scrolling its own cards under its head', () => {
     act(() => root.render(<BoardColumns board={board([...many(3, 'open'), ...many(2, 'claimed'), ...many(1, 'done')])} />));
     const lanes = host.querySelector('[data-board-lanes]');
-    expect(classes(lanes)).toEqual(expect.arrayContaining(['overflow-hidden', 'min-h-0', 'flex-1', 'auto-rows-[minmax(0,1fr)]']));
+    // ADR-0163: one row of columns, as tall as the board, that scrolls sideways only.
+    expect(classes(lanes)).toEqual(expect.arrayContaining(['overflow-x-auto', 'overflow-y-hidden', 'min-h-0', 'flex-1']));
     expect(classes(lanes).filter(c => /^overflow-(y-)?auto$/.test(c))).toEqual([]);
     const sections = [...host.querySelectorAll('[data-column]')];
-    expect(sections.map(s => s.getAttribute('data-column'))).toEqual(['backlog', 'doing', 'done']);
+    expect(sections.map(s => s.getAttribute('data-column'))).toEqual(['backlog', 'doing', 'blocked', 'done']);
     for (const section of sections) {
       expect(classes(section)).toEqual(expect.arrayContaining(['flex', 'flex-col', 'min-h-0']));
       // The head stays (it is outside the scroll and does not shrink); the cards are inside it.
@@ -69,7 +70,7 @@ describe('the Board scrolls its columns, never itself (t-5499)', () => {
       expect(classes(head)).toContain('flex-none');
       const scroll = section.querySelector(':scope > [data-lane-scroll]');
       expect(classes(scroll)).toEqual(expect.arrayContaining(['overflow-y-auto', 'min-h-0', 'flex-1', 'overscroll-y-contain']));
-      expect(scroll?.querySelector('ul [data-task-id]')).not.toBeNull();
+      if (section.getAttribute('data-column') !== 'blocked') expect(scroll?.querySelector('ul [data-task-id]')).not.toBeNull();
     }
   });
 
@@ -90,30 +91,30 @@ describe('the Board scrolls its columns, never itself (t-5499)', () => {
     expect(scroll.querySelector('button.kit-btn--ghost')).toBeNull();
   });
 
-  it('shows the columns as tabs where the board is narrower than its columns side by side, from the board\'s own width', () => {
-    // 3 columns sit side by side from 41rem (656 px at 16 px); 1024 px with both sidebars leaves about 38rem.
+  it('shows the columns as tabs where two do not fit side by side, from the board\'s own width', () => {
+    // ADR-0163: two columns of 15rem, their gap and the row's padding are 32.25rem (516 px at 16 px); wider, the row scrolls sideways.
     act(() => root.render(<BoardColumns board={board([...many(2, 'open'), ...many(1, 'claimed'), ...many(1, 'done')])} />));
     layOut(720);
     expect(tabs()).toEqual([]);
-    expect(host.querySelectorAll('[data-column]')).toHaveLength(3);
-    layOut(610);
-    expect(tabs()).toEqual(['Backlog 2', 'Doing 1', 'Done 1']);
+    expect(host.querySelectorAll('[data-column]')).toHaveLength(4);
+    layOut(500);
+    expect(tabs()).toEqual(['Backlog 2', 'Doing 1', 'Blocked 0', 'Done 1']);
     expect(host.querySelectorAll('[data-column]')).toHaveLength(1);
     // The one column fills the board and scrolls by itself, as each column does side by side.
     const panel = host.querySelector('[role=tabpanel]');
     expect(classes(panel?.querySelector(':scope > [data-lane-scroll]'))).toContain('overflow-y-auto');
-    expect(classes(host.querySelector('[data-board-lanes]'))).not.toContain('@min-[41rem]:grid-cols-3');
-    layOut(700);
+    expect(classes(host.querySelector('[data-board-lanes]'))).not.toContain('overflow-x-auto');
+    layOut(530);
     expect(tabs()).toEqual([]);
   });
 
-  it('with Review, tabs only below two by two (28rem)', () => {
+  it('with Review, the same rule: tabs only where two columns do not fit', () => {
     act(() => root.render(<BoardColumns board={board([...many(1, 'open'), ...many(1, 'claimed'), ...many(1, 'review'), ...many(1, 'done')], true)} />));
-    layOut(500);
+    layOut(530);
     expect(tabs()).toEqual([]);
-    expect(host.querySelectorAll('[data-column]')).toHaveLength(4);
-    layOut(430);
-    expect(tabs()).toEqual(['Backlog 1', 'Doing 1', 'Review 1', 'Done 1']);
+    expect(host.querySelectorAll('[data-column]')).toHaveLength(5);
+    layOut(500);
+    expect(tabs()).toEqual(['Backlog 1', 'Doing 1', 'Review 1', 'Blocked 0', 'Done 1']);
   });
 
   it('keeps every column side by side until the board is laid out', () => {

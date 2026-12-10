@@ -48,7 +48,7 @@ const typeInto = (el: HTMLInputElement, value: string) => act(() => {
 describe('the Board on a phone', () => {
   it('shows one column at a time behind tabs with counts, the first with tasks chosen', () => {
     act(() => root.render(<BoardColumns board={board} />));
-    expect(tabs().map((tab) => tab.textContent)).toEqual(['Backlog 2', 'Doing 2', 'Done 1']);
+    expect(tabs().map((tab) => tab.textContent)).toEqual(['Backlog 2', 'Doing 2', 'Blocked 0', 'Done 1']);
     expect(chosen()?.textContent).toBe('Backlog 2');
     expect(cards()).toEqual(['p/1', 'p/5']);
     expect(host.querySelectorAll('[data-column]')).toHaveLength(1);
@@ -65,7 +65,7 @@ describe('the Board on a phone', () => {
 
   it('moves between columns with the arrow keys, Home and End, one tab stop', () => {
     act(() => root.render(<BoardColumns board={board} />));
-    expect(tabs().map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
+    expect(tabs().map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1]);
     act(() => { chosen()!.focus(); chosen()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); });
     expect(chosen()?.textContent).toBe('Doing 2');
     expect(document.activeElement).toBe(chosen());
@@ -79,9 +79,9 @@ describe('the Board on a phone', () => {
   it('opens on the first column that holds a task, and keeps the chosen one while a filter empties it', () => {
     act(() => root.render(<BoardColumns board={{ ...board, tasks: tasks.filter((t) => t.status !== 'open') }} />));
     expect(chosen()?.textContent).toBe('Doing 2');
-    act(() => tabs()[2]!.click());
+    act(() => tabs()[3]!.click());
     typeInto(host.querySelector('input[type=search]') as HTMLInputElement, 'parser');
-    expect(tabs().map((tab) => tab.textContent)).toEqual(['Backlog 0', 'Doing 1', 'Done 0']);
+    expect(tabs().map((tab) => tab.textContent)).toEqual(['Backlog 0', 'Doing 1', 'Blocked 0', 'Done 0']);
     expect(chosen()?.textContent).toBe('Done 0');
     expect(host.querySelector('[role=tabpanel]')?.textContent).toContain('Nothing finished yet.');
   });
@@ -90,7 +90,7 @@ describe('the Board on a phone', () => {
     narrow = false;
     act(() => root.render(<BoardColumns board={board} />));
     expect(tabs()).toHaveLength(0);
-    expect(host.querySelectorAll('[data-column]')).toHaveLength(3);
+    expect(host.querySelectorAll('[data-column]')).toHaveLength(4);
     act(() => root.unmount());
     narrow = true;
     root = createRoot(host);

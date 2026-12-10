@@ -40,8 +40,9 @@ const board = { projectId:'fixture', project:'Fixture', shared:true, reviewEnabl
   card('doing','claimed',{owner:'Fixture agent',ownerId:'n/a'}),
   card('review','review',{review:{state:'pending',revision:1}}),
   card('done','done'),
+  card('next','open',{fields:{stage:1}}), card('waiting','open',{fields:{waits:true}}),
 ] };
-const edit = { edit: async (_project, change) => { record.push(['edit',change]); },
+const edit = { stage: true, edit: async (_project, change) => { record.push(['edit',change]); },
   read: async () => ({detail:'Details',claimRevision:2}), takeBack: async (...args) => { record.push(['take-back',...args]); } };
 const review = { read: async () => ({summary:'Fixture review summary'}), decide: async data => { record.push(['review',data]); } };
 const give = { agents:[{id:'n/a',name:'Fixture agent',kind:'codex',machine:'Mac',machineId:'n',projectId:'fixture',workspace:'/fixture',state:'idle',preview:'',accent:'var(--agent-teal)'}],
@@ -90,9 +91,11 @@ try {
     assert.ok(box);
     return { x: box.x + box.width - 12, y: box.y + box.height * offset };
   };
-  const drag = async (id, from, to, { before, cancel, screenshot } = {}) => {
+  const drag = async (id, from, to, { before, cancel, screenshot, refused } = {}) => {
     const tabs = await tab(from).count() > 0;
     if (tabs) await tab(from).click();
+    // ADR-0163: six columns scroll sideways at these widths; the drag starts and ends where the person can see both columns.
+    if (!tabs) { await lane(to).scrollIntoViewIfNeeded(); await card(id).scrollIntoViewIfNeeded(); }
     const first = await point(card(id));
     const end = await point(before ? card(before) : tabs ? tab(to) : lane(to), before ? 0.25 : 0.5);
     await page.mouse.move(first.x, first.y);
@@ -102,7 +105,7 @@ try {
       await page.locator('[data-board-drag-ghost]').waitFor();
       await page.screenshot({ path: screenshot });
     }
-    if (tabs && to !== from && !cancel && !(id === 'one' && to === 'done')) {
+    if (tabs && to !== from && !cancel && !refused) {
       await page.waitForFunction(column => document.querySelector(`[data-lane-tab="${column}"]`)?.getAttribute('aria-selected') === 'true', to);
     }
     if (cancel) await page.keyboard.press('Escape');
@@ -131,9 +134,38 @@ try {
         await drag('three', 'backlog', 'backlog', { before: 'one', screenshot: shots && join(shots, `board-drag-active-${engine}-${size}-${colorScheme}.png`) });
         assert.deepEqual(await commands(), [['edit', { place: { taskId: 'three', beforeTaskId: 'one' } }]]);
         await reset();
-        await drag('one', 'backlog', 'done');
+        await drag('one', 'backlog', 'review', { refused: true });
         await page.getByRole('status').filter({ hasText: 'can’t move' }).waitFor();
         assert.deepEqual(await commands(), []);
+        // ADR-0163: Backlog ↔ To do changes the stage; a waiting task is not given; Doing → To do takes back, then the stage.
+        await reset();
+        await drag('one', 'backlog', 'todo');
+        assert.deepEqual(await commands(), [['edit', { change: { taskId: 'one', stage: 1 } }]]);
+        await reset();
+        await drag('next', 'todo', 'backlog');
+        assert.deepEqual(await commands(), [['edit', { change: { taskId: 'next', stage: 0 } }]]);
+        await reset();
+        await drag('waiting', 'blocked', 'doing', { refused: true });
+        await page.getByRole('status').filter({ hasText: 'can’t move' }).waitFor();
+        assert.deepEqual(await commands(), []);
+        await reset();
+        await drag('doing', 'doing', 'todo');
+        await page.getByText('Take this task back from its agent and put it in To do?', { exact: true }).waitFor();
+        assert.deepEqual(await commands(), []);
+        await page.getByRole('button', { name: 'Take back', exact: true }).click();
+        await page.waitForFunction(() => window.boardDragCommands.length === 2);
+        const [taken, staged] = await commands();
+        assert.deepEqual(taken.slice(0, 3), ['take-back', 'fixture', 'doing']);
+        assert.deepEqual(staged, ['edit', { change: { taskId: 'doing', stage: 1 } }]);
+        await page.keyboard.press('Escape');
+        // Reopen, from the keyboard's Move to.
+        await reset();
+        if (await tab('done').count()) await tab('done').click();
+        await card('done').locator('[data-task-select]').press('Shift+F10');
+        await page.getByText('Move to', { exact: true }).click();
+        await page.getByRole('menuitem').filter({ hasText: 'reopen' }).filter({ hasText: 'To do' }).click();
+        assert.deepEqual(await commands(), [['edit', { reopen: { taskId: 'done', stage: 1 } }]]);
+        await reset();
         await drag('one', 'backlog', 'doing', { cancel: true });
         assert.deepEqual(await commands(), []);
         await drag('one', 'backlog', 'doing');

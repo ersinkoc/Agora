@@ -26,7 +26,7 @@ export function reviewMayDecide(api: ReviewApi | undefined, writer: string | und
 
 /** A request from the card's "Move to" menu (t-3918): read the report if it is not read yet, then put focus on Accept (Done) or Return
  *  (Backlog). The person still decides with that button; `n` grows with each request. */
-export type ReviewAsk = { decision: 'accept' | 'return'; n: number };
+export type ReviewAsk = { decision: 'accept' | 'return'; n: number; /** ADR-0163: what follows a Return this ask led to (To do's stage). */ then?: () => Promise<void> };
 
 export function BoardReview({ projectId, taskId, review, writer, frozen, ask }: {
   projectId: string; taskId: string; review: TaskReviewModel; writer?: string; frozen?: boolean; ask?: ReviewAsk;
@@ -51,8 +51,10 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask }: 
     setFocusOn(undefined);
   }, [projectId, taskId, writer, (review.reportRevision ?? review.revision).toString()]);
   useEffect(() => () => { reqGen.current++; busyRef.current = false; }, []);
+  const afterReturn = useRef<ReviewAsk['then']>(undefined);
   useEffect(() => {
     if (!ask || !reviewMayDecide(api, writer, frozen)) return;
+    afterReturn.current = ask.then;
     setFocusOn(ask.decision);
     if (!report) void read();
   }, [ask?.n]); // eslint-disable-line react-hooks/exhaustive-deps -- one request per `n`
@@ -94,6 +96,9 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask }: 
       if (writer) await api.decideLocal?.(writer, { ...request, decision });
       else await api.decide?.({ ...request, decision });
       if (reqGen.current === gen) setSubmitted(true);
+      const then = afterReturn.current;
+      afterReturn.current = undefined;
+      if (then && decision === agora.v1.TaskReviewDecision.TASK_REVIEW_DECISION_RETURN) await then().catch(() => undefined);
     } catch (error) {
       if (reqGen.current === gen && (error as { code?: string })?.code !== 'approval.grant_required') setProblem('decision');
     }

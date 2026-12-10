@@ -121,12 +121,12 @@ export type Lane = { id: string; total: number; cards: BoardCard[] } & (
   { by: 'column'; column: ColumnId } | { by: 'agent'; agent: string } | { by: 'machine'; machine: BoardIdentity }
 );
 
-export function lanesOf(tasks: readonly BoardCard[], q: BoardQuery, shown: Readonly<Record<string, number>> = {}, review = false, revealId?: string): Lane[] {
+export function lanesOf(tasks: readonly BoardCard[], q: BoardQuery, shown: Readonly<Record<string, number>> = {}, review = false, revealId?: string, todo = false): Lane[] {
   const list = choreTasks(tasks, q);
   if (q.group === 'column') {
     const byColumn: Partial<Record<ColumnId, number>> = {};
     for (const [k, v] of Object.entries(shown)) if (k.startsWith('col:')) byColumn[k.slice(4) as ColumnId] = v;
-    return columnsOf(list, byColumn, review || tasks.some((t) => t.status === 'review'), revealId)
+    return columnsOf(list, byColumn, review || tasks.some((t) => t.status === 'review'), revealId, todo)
       .map((c) => ({ id: `col:${c.id}`, by: 'column', column: c.id, total: c.total, cards: c.cards }));
   }
   const by = new Map<string, { group: BoardIdentity; tasks: BoardCard[] }>();
