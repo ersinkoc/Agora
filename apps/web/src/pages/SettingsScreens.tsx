@@ -1,0 +1,77 @@
+// Settings without the shell (a phone, or the old frame): the same sections and groups as the desktop's Settings place
+// (docs/reviews/2026-12-09-settings-audit.md §A, t-5516 step 6). `#/device` lists the groups and their sections, full width, one 48 px
+// row each, under Find a setting; `#/device/<section>[/<row>]` opens that section as its own screen, with Back to the list. Old
+// anchors (`#/device/passkeys`, `#/device/sounds`, …) land on the section that holds them now; `machines` goes to the Machines page.
+import { useEffect, useRef } from 'react';
+import { t } from '../i18n';
+import { Icon } from '../components/Icon';
+import { ListRow } from '../components/kit';
+import type { SettingsHost } from '../shell/place';
+import { FindSettings, useSettingsReveal } from '../settings/FindSettings';
+import { settingsEntryPath, settingsSearchEntries, settingsSelection } from '../settings/search';
+import { SELF_SECTIONS } from '../shell/places/settings/SelfSections';
+import { SETTINGS_SECTIONS, shownGroups, shownSection } from '../shell/places/settings/sections';
+import '../shell/places/settings/settings.css';
+import { PageFrame } from './PageFrame';
+
+/** What a Settings address asks for: the list, a section (and a row in it), or the Machines page. */
+export function settingsScreen(path: string, host: Pick<SettingsHost, 'reach'>): { list: true } | { section: string; row?: string } | { place: 'machines' } {
+  const target = path ? settingsSelection(path) : undefined;
+  if (target && 'place' in target) return target;
+  if (!target || !shownSection(target.section, host.reach)) return { list: true };
+  return target;
+}
+
+export function SettingsScreens({ path, host, go, base = '#/device' }: {
+  /** The address after `#/device/`: '' for the list, `terminal`, `terminal/terminal-history`, or an old anchor. */
+  path: string;
+  host: SettingsHost;
+  go: (hash: string) => void;
+  base?: string;
+}) {
+  const screen = settingsScreen(path, host);
+  const machines = 'place' in screen;
+  useEffect(() => { if (machines) window.location.replace('#/machines'); }, [machines]);
+  if ('place' in screen) return null;
+  if ('list' in screen) return <SettingsList host={host} go={go} base={base} />;
+  return <SettingsSectionScreen key={screen.section} section={screen.section} row={screen.row} host={host} onBack={() => go(base)} />;
+}
+
+function SettingsList({ host, go, base }: { host: SettingsHost; go: (hash: string) => void; base: string }) {
+  return (
+    <PageFrame title={t('settings-title')} onBack={() => go('#/')}>
+      <div className="set-screens" data-settings-list="">
+        <FindSettings entries={settingsSearchEntries({ reach: host.reach })} onChoose={(entry) => go(`${base}/${settingsEntryPath(entry)}`)}>
+          <nav className="set-screens__list" aria-label={t('shell-settings-sections')}>
+            {shownGroups(host.reach).map((g, i) => (
+              <div key={g.labelKey ?? `gap-${i}`} role="group" aria-label={g.labelKey ? t(g.labelKey) : undefined} className="set-screens__group">
+                {g.labelKey ? <h2 className="set-screens__title">{t(g.labelKey)}</h2> : <div className="shell-settings__gap" aria-hidden />}
+                {g.sections.map((s) => (
+                  <ListRow key={s.id} href={`${base}/${s.id}`} label={t(s.labelKey)}
+                    meta={<>
+                      {s.id === 'devices' && host.waiting > 0 && <span className="shell-settings__waiting">{t('shell-settings-waiting', { count: host.waiting })}</span>}
+                      <Icon name="chevron" className="size-3.5 text-muted rtl:-scale-x-100" />
+                    </>} />
+                ))}
+              </div>
+            ))}
+          </nav>
+        </FindSettings>
+      </div>
+    </PageFrame>
+  );
+}
+
+function SettingsSectionScreen({ section, row, host, onBack }: { section: string; row?: string; host: SettingsHost; onBack: () => void }) {
+  const def = SETTINGS_SECTIONS.find((s) => s.id === section);
+  const region = useRef<HTMLDivElement>(null);
+  useSettingsReveal(region, row);
+  const self = def ? SELF_SECTIONS[def.id] : undefined;
+  return (
+    <PageFrame title={def ? t(def.labelKey) : t('settings-title')} onBack={onBack} backLabel={t('settings-title')}>
+      <div ref={region} tabIndex={-1} className="set-screens__section shell-settings__main" data-settings-section={section}>
+        {self ? self(row) : host.draw(section)}
+      </div>
+    </PageFrame>
+  );
+}
