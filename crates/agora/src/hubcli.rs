@@ -150,6 +150,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // t-3741 (the hub step): a person's Team chat post, handed to the agents of a node that agreed it as `MeshPost.from_person`
     // (`agora_hub::hub::team_chat`).
     agora_protocol::handshake::TEAM_CHAT_POST_V1,
+    // ADR-0164 (t-5567): the hub keeps the signed-in devices' encrypted clipboard; only windows use it (every window is offered it in
+    // `agora_hub::server::client::client_welcome`, which the server test checks), no node offers it.
+    agora_protocol::handshake::CLIPBOARD_V1,
     // ADR-0058
     "agent.set_mode",
     "agent.set_model",
