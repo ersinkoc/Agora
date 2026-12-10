@@ -17,6 +17,7 @@ pub mod reply;
 pub mod rules;
 pub mod rules_update;
 pub mod text;
+pub mod transcript;
 pub mod usage;
 
 pub use gate::{Gate, Timing};

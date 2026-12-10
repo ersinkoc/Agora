@@ -26,6 +26,7 @@ fn main() -> ExitCode {
         Some("history") => history(&args[1..]),
         Some("pipeline") => pipeline(&args[1..]),
         Some("transcript") => transcript(&args[1..]),
+        Some("session-file") => session_file(&args[1..]),
         Some("detection") => detection(&args[1..]),
         Some("bestof") => bestof(&args[1..]),
         Some("compare") => cmp(&args[1..]),
@@ -277,6 +278,63 @@ fn detection(args: &[String]) -> ExitCode {
                 eprintln!("agora-bench: {e}");
                 return ExitCode::from(1);
             }
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// ADR-0168 (t-5520): reading a terminal agent's Claude Code session file for its Chat view, 64 MiB made in memory.
+fn session_file(args: &[String]) -> ExitCode {
+    let (mut runs, mut commit, mut out) = (5usize, "unknown".to_string(), None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--runs" => match parse_value::<usize>(&mut it, "--runs") {
+                Ok(v) => runs = v.max(1),
+                Err(code) => return code,
+            },
+            "--commit" => match next_value(&mut it, "--commit") {
+                Ok(v) => commit = v.to_string(),
+                Err(code) => return code,
+            },
+            "--out" => match next_value(&mut it, "--out") {
+                Ok(v) => out = Some(v.to_string()),
+                Err(code) => return code,
+            },
+            _ => {
+                eprintln!("usage: agora-bench session-file [--runs N] [--commit SHA] [--out FILE]");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let r = match agora_bench::session_file::run(&commit, runs) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("agora-bench: session-file: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    println!(
+        "session file (Claude Code, {} MiB, {} lines, {} pieces): best {:.0} MiB/s, median {:.0} MiB/s over {} runs; one 1 MiB tick {:.2} ms",
+        r.file_bytes / (1024 * 1024),
+        r.lines,
+        r.pieces,
+        r.best_mib_s,
+        r.median_mib_s,
+        r.runs,
+        r.tick_ms
+    );
+    if let Some(path) = out {
+        let json = match serde_json::to_string_pretty(&r) {
+            Ok(j) => j,
+            Err(e) => {
+                eprintln!("agora-bench: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        if let Err(e) = std::fs::write(&path, json) {
+            eprintln!("agora-bench: {path}: {e}");
+            return ExitCode::from(1);
         }
     }
     ExitCode::SUCCESS

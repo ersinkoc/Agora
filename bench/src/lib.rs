@@ -8,6 +8,7 @@ pub mod detection;
 pub mod footprint;
 pub mod history;
 pub mod pipeline;
+pub mod session_file;
 pub mod threadcpu;
 pub mod transcript;
 

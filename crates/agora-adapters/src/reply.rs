@@ -80,6 +80,27 @@ fn person_turn(record: &Value, role: &str, content: &Value, spec: &ReplySpec) ->
             .any(|t| !t.trim().is_empty())
 }
 
+/// ADR-0168: the record `select` names in a parsed line, with its role and content (`None` for any other record), for the Chat view's
+/// readers ([`crate::transcript`]), which read every record of the file by the same rules as the reply.
+pub fn selected_record<'a>(record: &'a Value, spec: &ReplySpec) -> Option<(&'a str, &'a Value)> {
+    selected(record, spec)
+}
+
+/// ADR-0168: the person's text in a parsed record of the person's role when it starts a turn ([`starts_turn`]'s rules), its text
+/// parts joined by a line break, as the Chat view shows the person's message.
+pub fn person_message(
+    record: &Value,
+    role: &str,
+    content: &Value,
+    spec: &ReplySpec,
+) -> Option<String> {
+    if !person_turn(record, role, content, spec) {
+        return None;
+    }
+    let person_text_type = spec.person_text_type.as_deref().unwrap_or(&spec.text_type);
+    Some(text_parts(content, person_text_type, &spec.text).join("\n"))
+}
+
 /// Whether `line` holds a message that starts a turn, by the reader's own rules: the node looks for the last one further back than
 /// the tail it reads at once, so a long turn's reply is still read from its start.
 pub fn starts_turn(line: &str, spec: &ReplySpec) -> bool {
