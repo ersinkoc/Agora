@@ -325,6 +325,7 @@ start-runs-chat = Sohbet
 # Yeni ajanın Ana sayfada ve sekmelerde alacağı ad: türü, sonra başlarken seçilen bir renk ($name "codex · …" biçimindedir).
 start-preview = { $name } olarak görünecek; rengi başlarken seçilir.
 start-go = Başlat
+start-go-continue = Sürdür
 start-cancel = Vazgeç
 start-kind-unknown = Bu makine o ajanı tanımıyor.
 start-program-missing = O makine bu ajanın programını PATH içinde bulamıyor. Programı oraya kurun ya da Agora'yı o makinede programın çalıştığı bir terminalden başlatın.
@@ -4031,7 +4032,13 @@ start-account-confined = Bu makinede ajanlar kısıtlı çalışıyor ve bu hesa
 start-account-refused = Ajan o hesapla başlatılmadı. Onun yerine başka hiçbir şey kullanılmadı.
 # ADR-0154: needs a native read.
 start-session = Konuşma
+start-session-choice = Başlangıç
 start-session-new = Yeni konuşma
+start-session-continue-count = Birini sürdür ({ $count })
+start-session-continue-unknown = Birini sürdür (…)
+start-session-empty = Bu klasörde daha önce yapılmış konuşma yok
+start-session-choose-sheet = Bir konuşma seçin
+start-session-change = Değiştir
 start-session-loading = Bu klasördeki önceki konuşmalara bakılıyor…
 start-session-failed = Önceki konuşmalar listelenemedi. Yeni bir konuşma yine başlatılabilir.
 start-session-refresh = Yeniden bak

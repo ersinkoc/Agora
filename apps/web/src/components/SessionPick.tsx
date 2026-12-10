@@ -27,7 +27,11 @@ export function SessionPick({ rows, value, onChange, onRefresh, onOpen, now, dis
       <div className="flex items-center gap-2"><p role="note" className="m-0 flex-1 text-caption text-muted">{t('start-session-failed')}</p>{refresh}</div>
     </div>;
   }
-  if (rows.length === 0) return null;
+  if (rows.length === 0) {
+    return <div className="grid gap-1.5" data-start-session="empty">{heading}
+      <div className="flex items-center gap-2"><p role="note" className="m-0 flex-1 text-caption text-muted">{t('start-session-empty')}</p>{refresh}</div>
+    </div>;
+  }
   const picked = rows.find((r) => r.id === value);
   const badge = (r: SessionRow) => r.state === 'running' || r.state === 'still-running' ? t('start-session-open')
     : r.state === 'interrupted' ? t('start-session-interrupted') : r.state === 'recent' ? t('start-session-recent-tag') : '';
@@ -35,10 +39,6 @@ export function SessionPick({ rows, value, onChange, onRefresh, onOpen, now, dis
   return <div className={`grid grid-cols-[minmax(0,1fr)] gap-1.5${fill ? ' min-[56rem]:min-h-36 min-[56rem]:flex-1 min-[56rem]:grid-rows-[auto_minmax(0,1fr)_auto]' : ''}`} data-start-session="">
     <div className="flex items-center gap-2">{heading}<span className="flex-1" />{refresh}</div>
     <ul role="radiogroup" aria-label={t('start-session')} className={`m-0 grid max-h-56 list-none grid-cols-[minmax(0,1fr)] content-start gap-0.5 overflow-y-auto p-0${fill ? ' min-[56rem]:max-h-none' : ''}`}>
-      <li><button type="button" role="radio" aria-checked={value === ''} aria-current={value === '' ? 'true' : undefined} className="kit-row py-1.5" disabled={disabled} onClick={() => onChange('')}>
-        <Icon name="plus" className="size-4 text-muted" /><span className="kit-row__label">{t('start-session-new')}</span>
-        {value === '' && <Icon name="check" className="size-4 text-accent" />}
-      </button></li>
       {rows.map((r) => {
         const free = startable(r);
         const tag = badge(r);

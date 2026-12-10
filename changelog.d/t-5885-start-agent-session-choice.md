@@ -1,0 +1,1 @@
+- **Start an agent**: show a **New conversation** / **Continue one (N)** choice at the top of the agent column as soon as a session-capable kind is picked, reveal the conversation list in view (or as a sheet on narrow screens), and label the primary button **Continue** when resuming. (t-5885)

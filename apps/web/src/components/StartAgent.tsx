@@ -204,15 +204,21 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   // ADR-0154: the kind's earlier conversations in the chosen folder and account, and the one picked ('' a new conversation, as before).
   const [sessions, setSessions] = useState<SessionRow[] | 'loading' | 'failed'>([]);
   const [session, setSession] = useState('');
+  const [sessionMode, setSessionMode] = useState<'new' | 'continue'>('new');
+  const [sessionSheetOpen, setSessionSheetOpen] = useState(false);
   const sessionGen = useRef(0);
   const [listedAt, setListedAt] = useState(0);
   const kindTakesSessions = kinds !== 'loading' && kinds !== 'failed' && !!kinds.find((k) => k.kind === kind && k.installed)?.sessions;
   const sessionFolder = info?.path ?? '';
   // An earlier conversation continues in the folder it was held in, never in a separate worktree (whose folder has no such conversation).
   const resuming = !!session && kindTakesSessions;
-  const loadSessionRows = () => {
+  const loadSessionRows = (keepMode = false) => {
     const gen = ++sessionGen.current;
     setSession('');
+    if (!keepMode) {
+      setSessionMode('new');
+      setSessionSheetOpen(false);
+    }
     if (!loadSessions || !kindTakesSessions || !sessionFolder) { setSessions([]); return; }
     setSessions('loading');
     loadSessions(node, sessionFolder, kind, account).then((rows) => {
@@ -221,21 +227,41 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
       setSessions(rows);
       if (againHere() && again?.session && !againUsed.current.session) {
         const row = rows.find((r) => r.id === again.session);
-        if (row && sessionStartable(row)) { againUsed.current.session = true; setSession(again.session); }
+        if (row && sessionStartable(row)) { againUsed.current.session = true; setSessionMode('continue'); setSession(again.session); }
         // The machine may still name the stopped agent as its holder for a moment (agent-193): list once more a little later.
-        else if (row && !againUsed.current.relisted) { againUsed.current.relisted = true; relist.current = setTimeout(() => latestLoad.current(), AGAIN_RELIST_MS); }
+        else if (row && !againUsed.current.relisted) { againUsed.current.relisted = true; setSessionMode('continue'); relist.current = setTimeout(() => latestLoad.current(), AGAIN_RELIST_MS); }
+      } else if (keepMode) {
+        const firstFree = rows.find(sessionStartable)?.id ?? '';
+        if (firstFree) setSession(firstFree);
       }
     }, () => { if (sessionGen.current === gen) setSessions('failed'); });
   };
   // The delayed list once more reads what is chosen then, not when it was planned.
   const latestLoad = useRef(loadSessionRows);
   latestLoad.current = loadSessionRows;
-  useEffect(loadSessionRows, [node, kind, kindTakesSessions, sessionFolder, account]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { loadSessionRows(false); }, [node, kind, kindTakesSessions, sessionFolder, account]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickSessionMode = (next: 'new' | 'continue') => {
+    againUsed.current.session = true;
+    clearTimeout(relist.current);
+    setSessionMode(next);
+    if (next === 'new') {
+      setSession('');
+      setSessionSheetOpen(false);
+      return;
+    }
+    if (!session && Array.isArray(sessions)) {
+      const firstFree = sessions.find(sessionStartable)?.id ?? '';
+      if (firstFree) setSession(firstFree);
+    }
+    setSessionSheetOpen(true);
+  };
   const pickSession = (id: string) => {
     // An explicit choice, including New conversation, takes precedence over the restart preset.
     againUsed.current.session = true;
     clearTimeout(relist.current);
     setSession(id);
+    setSessionMode(id ? 'continue' : 'new');
+    if (id) setSessionSheetOpen(false);
   };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -483,6 +509,39 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
           </div>
           <div data-start-column="agent" className={`${COLUMN} min-[56rem]:flex min-[56rem]:flex-col ${info ? '' : 'max-[56rem]:hidden'}`}>
           {!info ? wait('ide-agent-pick') : <>
+            {startable && kindTakesSessions && loadSessions && <div className="grid gap-2" data-start-session-choice="">
+              <SegmentedControl label={t('start-session-choice')} value={sessionMode} disabled={busy}
+                onChange={(id) => pickSessionMode(id as 'new' | 'continue')}
+                items={[
+                  { value: 'new', label: t('start-session-new') },
+                  { value: 'continue', label: Array.isArray(sessions) ? t('start-session-continue-count', { count: sessions.length }) : t('start-session-continue-unknown') },
+                ]} />
+              {sessionMode === 'continue' && <>
+                <div className="flex items-center gap-2 text-caption text-muted min-[56rem]:hidden" data-start-session-summary="">
+                  <span className="min-w-0 flex-1 truncate">
+                    {sessions === 'loading' ? t('start-session-loading')
+                      : sessions === 'failed' ? t('start-session-failed')
+                        : sessions.length === 0 ? t('start-session-empty')
+                          : (sessions.find((r) => r.id === session)?.title || t('start-session-untitled'))}
+                  </span>
+                  <Button size="sm" disabled={busy} onClick={() => setSessionSheetOpen(true)}>{t('start-session-change')}</Button>
+                </div>
+                <div className={sessionSheetOpen
+                  ? 'max-[56rem]:fixed max-[56rem]:inset-0 max-[56rem]:z-50 max-[56rem]:flex max-[56rem]:items-end max-[56rem]:bg-surface-0/70'
+                  : 'max-[56rem]:hidden'}>
+                  <div className={sessionSheetOpen
+                    ? 'w-full max-[56rem]:max-h-[75dvh] max-[56rem]:overflow-y-auto max-[56rem]:rounded-t-l max-[56rem]:border-t max-[56rem]:border-line max-[56rem]:bg-surface-raised max-[56rem]:p-4 max-[56rem]:shadow-pop'
+                    : 'w-full'}>
+                    <div className="mb-2 flex items-center justify-between min-[56rem]:hidden">
+                      <span className="text-strong font-semibold text-ink">{t('start-session-choose-sheet')}</span>
+                      <button type="button" className="ide-iconbtn" aria-label={t('start-cancel')} onClick={() => setSessionSheetOpen(false)}><Icon name="close" /></button>
+                    </div>
+                    <SessionPick rows={sessions} value={session} onChange={pickSession} onRefresh={() => loadSessionRows(true)} now={listedAt}
+                      onOpen={onOpenAgent ? (agentId) => onOpenAgent(node, agentId) : undefined} disabled={busy} />
+                  </div>
+                </div>
+              </>}
+            </div>}
             <div className="grid gap-2">
               <h2 className={H}>{t('ide-agent-pick')}</h2>
               {kinds === 'loading' ? <p className="muted m-0">{t('start-loading')}</p> : kinds === 'failed' ? <p role="alert" className="m-0 text-danger">{t('start-kinds-failed')}</p> : kinds.length === 0 ? <p className="muted m-0">{t('start-no-kinds')}</p> :
@@ -495,8 +554,6 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
                   older machine that does not name it. */}
               {missing && <p role="note" data-start-missing="" className="m-0 rounded-m bg-surface-2 px-3 py-2 text-caption text-muted">{t(...missing)}</p>}
             </div>
-            {startable && kindTakesSessions && loadSessions && <SessionPick rows={sessions} value={session} onChange={pickSession} onRefresh={loadSessionRows} now={listedAt}
-              onOpen={onOpenAgent ? (agentId) => onOpenAgent(node, agentId) : undefined} disabled={busy} fill />}
           </>}
           </div>
           <div data-start-column="how" className={`${COLUMN} ${info || sending.length > 0 ? '' : 'max-[56rem]:hidden'}`}>
@@ -543,7 +600,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
         <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-2.5 border-t border-line px-5 py-3">
           {info && startable && <div className="me-auto min-w-0 flex-1 basis-full sm:basis-56"><AppearsAs kind={kind} /></div>}
           <Button disabled={busy} onClick={onClose}>{t('start-cancel')}</Button>
-          {info && <Button variant="primary" disabled={busy || !startable || otherProject || !!launch.pending || (!!info.previousProjectId && !acceptIdentityChange)} onClick={() => void go()}>{t('start-go')}</Button>}
+          {info && <Button variant="primary" disabled={busy || !startable || otherProject || !!launch.pending || (!!info.previousProjectId && !acceptIdentityChange) || (kindTakesSessions && !!loadSessions && sessionMode === 'continue' && !session)} onClick={() => void go()}>{kindTakesSessions && loadSessions && sessionMode === 'continue' ? t('start-go-continue') : t('start-go')}</Button>}
         </div>
       </Dialog.Content>
     </Dialog.Portal>

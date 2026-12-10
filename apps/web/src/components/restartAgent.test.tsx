@@ -142,7 +142,7 @@ describe('Restart…: the start window', () => {
       inspect={async (_n, path) => ({ path, projectId: 'p', gitRoot: path, branch: 'main', portable: false })} onStart={onStart} onClose={() => {}} />));
     for (let i = 0; i < 4; i++) await flush();
     if (byText('Use this folder', win())) { click(byText('Use this folder', win())); for (let i = 0; i < 4; i++) await flush(); }
-    click(byText('Start', win()));
+    click(byText('Continue', win()));
     await flush();
     const launch = onStart.mock.calls[0]?.[5];
     expect(onStart.mock.calls[0]?.[2]).toBe('codex');
@@ -196,7 +196,7 @@ describe('Restart…: review follow-ups (agent-193)', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     for (let i = 0; i < 4; i++) await flush();
     expect(loadSessions).toHaveBeenCalledTimes(2);
-    click(byText('Start', win()));
+    click(byText('Continue', win()));
     await flush();
     expect(onStart.mock.calls[0]?.[5]).toMatchObject({ session: 's-mine' });
   });
@@ -231,7 +231,7 @@ describe('Restart…: a conversation picked before the delayed reload', () => {
       expect(radio(pick)?.getAttribute('aria-checked')).toBe('true');
     }
     await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
-    click(byText('Start', win));
+    click(byText(expected ? 'Continue' : 'Start', win));
     await flush();
     expect(onStart).toHaveBeenCalledTimes(1);
     expect(onStart.mock.calls[0]?.[5].session).toBe(expected);
