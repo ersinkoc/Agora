@@ -38,6 +38,7 @@ palette-empty = Nothing matches.
 palette-open-agent = Open { $name }
 palette-next-attention = Next that needs me
 palette-go-home = Go to Home
+palette-reconnect = Reconnect
 palette-hint = Press Ctrl+K or ⌘K to search, N for the next agent that needs you.
 
 focus-back = Back to Home

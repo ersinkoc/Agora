@@ -226,9 +226,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `viewerDidAuthor` being true for entries the App installation wrote, on the review's `createdAt` against the node's clock, and on
   `body` holding the exact bytes sent. The fake GitHub assumes all three. Check them once with a real App installation: lose a
   comment's and a review's response, then Check on GitHub. A wrong assumption only leaves the action unknown.
-- **A Reconnect command in the command palette** (t-5390, 2026-12-09). While the link is down, Retry is offered only in the offline
-  banner (Home's, the Agents list's card); other places rely on the automatic retries. A palette command would give every place a way
-  to say "now". It moves the Settings place's visual baseline (the commands list), so it waits for a card of its own.
 - **A lost GitHub comment can be matched to an old one whose attempt was pruned** (t-5261 round 2, 2026-12-09, held: no proof).
   Check on GitHub takes a comment as the attempt's when it was written no earlier than the issue's `updatedAt` at preparation
   (inclusive, as ADR-0143's note says). It skips comments that another attempt in the journal holds. A delivered attempt leaves the

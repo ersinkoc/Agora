@@ -59,6 +59,7 @@ export const COMMANDS: readonly CommandDef[] = [
   { id: 'go.machines', label: 'palette-go-machines', group: 'go', icon: 'machine', context: 'anywhere', keys: [] },
   { id: 'machines.allow', label: 'pair-window-allow', group: 'actions', icon: 'plus', context: 'anywhere', keys: [] },
   { id: 'window.lock', label: 'lock-now', group: 'actions', icon: 'lock', context: 'anywhere', keys: [] },
+  { id: 'link.reconnect', label: 'palette-reconnect', group: 'actions', icon: 'restore', context: 'anywhere', keys: [] },
   { id: 'go.settings', label: 'palette-settings', group: 'go', icon: 'settings', context: 'anywhere', keys: [] },
   { id: 'go.keyboard', label: 'palette-keyboard', group: 'go', icon: 'keyboard', context: 'anywhere', keys: [] },
   { id: 'go.audit', label: 'audit-link', group: 'go', icon: 'history', context: 'anywhere', keys: [] },

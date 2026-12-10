@@ -38,6 +38,7 @@ palette-empty = Eşleşen yok.
 palette-open-agent = Ajanı aç: { $name }
 palette-next-attention = Beni bekleyen sıradaki
 palette-go-home = Ana sayfaya git
+palette-reconnect = Yeniden bağlan
 palette-hint = Aramak için Ctrl+K veya ⌘K, sizi bekleyen sıradaki ajan için N tuşuna basın.
 
 focus-back = Ana sayfaya dön

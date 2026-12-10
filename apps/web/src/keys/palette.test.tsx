@@ -172,4 +172,19 @@ describe('the command palette lists every command', () => {
     for (const word of [t('approval-allow'), t('approval-deny')]) expect(labels.some((l) => l === word)).toBe(false);
     for (const id of registeredCommands()) expect(commandById(id), id).toBeDefined();
   });
+
+  it('offers Reconnect in the palette only while disconnected and retries the link', async () => {
+    await window_();
+    press({ key: 'k', code: 'KeyK', ctrlKey: true });
+    expect(option('link.reconnect')).toBeNull();
+    press({ key: 'Escape', code: 'Escape' });
+
+    const firstSocket = HubSocket.last;
+    await act(async () => { firstSocket?.onclose?.(); });
+    press({ key: 'k', code: 'KeyK', ctrlKey: true });
+    const reconnect = option('link.reconnect');
+    expect(reconnect?.querySelector('.palette__label')?.textContent).toBe('Reconnect');
+    await act(async () => { reconnect?.click(); });
+    expect(HubSocket.last).not.toBe(firstSocket);
+  });
 });

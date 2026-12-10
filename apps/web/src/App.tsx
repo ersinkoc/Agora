@@ -1341,6 +1341,7 @@ export function App() {
     'go.machines': { run: () => go('#/machines') },
     'machines.allow': extra('pair'),
     'window.lock': extra('lock'),
+    'link.reconnect': { run: () => { api?.retry(); }, available: !!hub && !!api && link !== 'live' },
     // Under the shell, Settings is a place of the window (t-3703); This device's page stays for old links and the phone.
     'go.settings': shellDrawn ? { run: () => { toWindow(); requestPlace('settings'); } } : extra('settings'),
     'go.keyboard': { run: () => go('#/device/keyboard') },
@@ -1386,7 +1387,7 @@ export function App() {
         }));
       })() : []),
       ...TOOL_PANELS.flatMap((p) => cmd(`tool.${p}`)), ...GLOBAL_PANEL_COMMANDS.flatMap(({ id }) => cmd(`panel.${id}`)), ...cmd('terminal.new'), ...cmd('go.machines'),
-      ...objects, ...cmd('machines.allow'), ...cmd('window.lock'), ...cmd('go.settings'), ...cmd('go.audit'),
+      ...objects, ...cmd('machines.allow'), ...cmd('window.lock'), ...cmd('link.reconnect'), ...cmd('go.settings'), ...cmd('go.audit'),
       ...(['system', 'en', 'tr'] as const).flatMap((l) => cmd(`language.${l}`)), ...cmd('theme.editor'), ...cmd('plugins.open'), ...cmd('window.safe-mode'), ...ZOOM_COMMANDS.flatMap(({ id }) => cmd(id)),
       ...themeStore.themes().map((x) => ({ id: `theme-${x.id}`, label: t('palette-theme', { name: themeName(x) }), run: () => themeStore.choose(x.id), group: 'appearance' as const, icon: 'sun' as const })),
       ...agents.map((a) => ({ id: `agent-${a.id}`, label: t('palette-open-agent', { name: a.name }), run: () => open(a.id), group: 'agents' as const, agent: { accent: a.accent, kind: a.kind || a.name } })),
@@ -1399,7 +1400,7 @@ export function App() {
       ...(giveApi ? givableTasks(boardList, giveApi.agents, giveApi.online, undefined, (id, writer) => !!giveApi.start && canStartFor(giveApi.start.projects, giveApi.start.machines, id, writer)).map((task) => ({ id: `give-${task.key}`, label: t('palette-give-task', { title: plain(task.title, 80) || t('board-task-untitled') }), run: () => giveAsk.ask(task), group: 'tasks' as const, icon: 'board' as const })) : []),
       ...allCommands().filter((c) => !placed.has(c.id)).flatMap((c) => cmd(c.id)),
     ];
-  }, [api, agents, hub, changes, open, language, palette, live, info.passwordSet, pairing.ui, giveApi, boardList, giveSupport, keymap, commandsVersion, phone, presets, lastReplyAccess, projectStarting, projectStarter, projectList]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [api, agents, hub, link, changes, open, language, palette, live, info.passwordSet, pairing.ui, giveApi, boardList, giveSupport, keymap, commandsVersion, phone, presets, lastReplyAccess, projectStarting, projectStarter, projectList]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The one key listener of the window (docs/ux/keybindings.md): the keys in force, looked up on every key press.
   useEffect(() => listenForKeys({ map: () => keyStore.state().map, mac: IS_MAC }), []);

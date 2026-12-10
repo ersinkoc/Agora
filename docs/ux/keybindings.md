@@ -44,7 +44,7 @@ registers its rail. On Settings or on a phone, the window's commands are not on 
 | `helper.start` | Start Helper (ADR-0096; in the palette with the default ready agent's name, and one more entry per other ready agent; not offered to a viewer or without a usable preset) | none |
 | `tool.terminal`, `tool.changes`, `tool.files`, `tool.manager` | Open the tool beside | none |
 | `panel.approvals`, `panel.tasks`, `panel.messages`, `panel.usage`, `panel.preview`, `panel.map` | Open the panel beside or bring it forward | none |
-| `machines.allow`, `window.lock` | Allow a new machine to join, Lock | none |
+| `machines.allow`, `window.lock`, `link.reconnect` | Allow a new machine to join, Lock, Reconnect | none |
 | `language.system`, `language.en`, `language.tr` | Language | none |
 | `theme.editor`, `plugins.open` | Edit theme, Plugins | none |
 | `window.safe-mode` | Open in safe mode (**fixed**) | Ctrl+Alt+Shift+S, ⌘⌥⇧S |

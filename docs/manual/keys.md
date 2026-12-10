@@ -86,7 +86,7 @@ Keyboard.
 | `project.start-here` (on a focused project row in the left list: start its usual agent, as its + does) | A |
 | `tool.terminal`, `tool.changes`, `tool.files`, `tool.manager` | none |
 | `panel.approvals`, `panel.tasks`, `panel.messages`, `panel.usage`, `panel.preview`, `panel.map` | none |
-| `machines.allow`, `window.lock` | none |
+| `machines.allow`, `window.lock`, `link.reconnect` | none |
 | `language.system`, `language.en`, `language.tr` | none |
 | `theme.editor`, `plugins.open`, `gallery.open` | none |
 | `sounds.toggle`, `agent.mute-sounds` | none |
