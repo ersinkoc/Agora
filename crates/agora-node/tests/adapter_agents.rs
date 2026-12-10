@@ -1141,22 +1141,25 @@ fn a_structured_inbox_notice_can_open_a_turn_on_the_same_run() {
     else {
         panic!("idle adapter should start the person's turn");
     };
+    const REFUSED_NOTICE: &str = "Inbox notice while the person has the turn";
     const NOTICE: &str = "Read the Mesh Inbox";
     assert!(s
-        .adapter_submit_between_turns(&id, NOTICE)
+        .adapter_submit_between_turns(&id, REFUSED_NOTICE)
         .unwrap()
         .is_none());
     person.run().unwrap();
     let replied = |expected: &'static str| move |event: &SupervisorEvent| matches!(event, SupervisorEvent::Adapter { event: AdapterEvent::Chat { item: ChatItem::Text(text), .. }, .. } if text == expected);
-    until(&mut s, replied("person prompt"));
-    settle(&mut s, &id, AgentState::Idle);
+    let person_turn = until(&mut s, state_is(AgentState::Idle));
+    assert!(person_turn.iter().any(replied("person prompt")));
+    assert!(!person_turn.iter().any(replied(REFUSED_NOTICE)));
 
     let notice = s
         .adapter_submit_between_turns(&id, NOTICE)
         .unwrap()
         .unwrap();
     notice.run().unwrap();
-    until(&mut s, replied(NOTICE));
+    let notice_turn = until(&mut s, replied(NOTICE));
+    assert!(!notice_turn.iter().any(replied(REFUSED_NOTICE)));
     assert_eq!(
         s.list().iter().find(|view| view.id == id).unwrap().run_id,
         run
