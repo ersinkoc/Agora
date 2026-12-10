@@ -217,6 +217,9 @@ fn menu_word(tag: &str, id: &str, app: &str) -> String {
 
 /// t-4394: the app could not start, most often because its window's web view was refused (`busy`). The person is told in the system's
 /// own message box where there is one, rather than by a panic no one sees; the error itself goes to standard error.
+///
+/// The error's own text goes only to standard error, a diagnostic for whoever started the app from a terminal; the person reads the
+/// localized message (t-5869).
 fn cannot_start(app: &str, error: &str) -> ! {
     eprintln!("{error}");
     let id = if busy::in_use(error) {
@@ -1149,8 +1152,11 @@ fn log_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
 }
 
 fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|_| FAILED.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|_| FAILED.to_string())?;
     Ok(dir.join("hub.json"))
 }
 
@@ -1205,6 +1211,19 @@ async fn connect(
     result
 }
 
+/// `connect` answers with one of these stable codes, never an error's text (`ui/shell.js` words them; t-5869).
+const FAILED: &str = "failed";
+
+/// The stable code for a tunnel error: `unreachable`, `untrusted`, or the general `failed`.
+fn tunnel_code(e: &TunnelError) -> String {
+    match e {
+        TunnelError::Unreachable => "unreachable",
+        TunnelError::Untrusted => "untrusted",
+        _ => FAILED,
+    }
+    .to_string()
+}
+
 /// [`connect`] itself: check, open, remember.
 async fn connect_to(
     app: &tauri::AppHandle,
@@ -1214,19 +1233,12 @@ async fn connect_to(
     ca_pem: String,
     port: Option<u16>,
 ) -> Result<String, String> {
-    check(&hub, &ca_pem).await.map_err(|e| {
-        match e {
-            TunnelError::Unreachable => "unreachable",
-            TunnelError::Untrusted => "untrusted",
-            _ => "failed",
-        }
-        .to_string()
-    })?;
+    check(&hub, &ca_pem).await.map_err(|e| tunnel_code(&e))?;
     // The remembered port first; if something else holds it now, any free one for this run (the page then signs in again).
     let mut tunnel = match open(&hub, &ca_pem, port.unwrap_or(0)).await {
         Ok(t) => t,
-        Err(_) if port.is_some() => open(&hub, &ca_pem, 0).await.map_err(|e| format!("{e:?}"))?,
-        Err(e) => return Err(format!("{e:?}")),
+        Err(_) if port.is_some() => open(&hub, &ca_pem, 0).await.map_err(|e| tunnel_code(&e))?,
+        Err(e) => return Err(tunnel_code(&e)),
     };
     // ADR-0088: a node on this machine never forwards a preview to the tunnel (the page's requests are addressed to it).
     if let Some(dir) = agora_desktop_tunnel::record_dir() {
@@ -1237,13 +1249,14 @@ async fn connect_to(
     let saved = Saved::for_connection(hub, ca_pem, port, local.port());
     // The saved hub holds the CA this app trusts for it, so only its owner may write it: 0600, a protected ACL on Windows (it replaces
     // a file an older version wrote with the umask's mode).
+    // A file or lock error is the general `failed`: its text is the system's, never shown to the person (t-5869).
     agora_platform::write_private(
         &config_file(app)?,
-        &serde_json::to_vec(&saved).map_err(|e| e.to_string())?,
+        &serde_json::to_vec(&saved).map_err(|_| FAILED.to_string())?,
     )
-    .map_err(|e| e.to_string())?;
-    *tunnels.0.lock().map_err(|_| "lock".to_string())? = Some(tunnel);
-    let page = Url::parse(&format!("http://{local}/")).map_err(|e| e.to_string())?;
+    .map_err(|_| FAILED.to_string())?;
+    *tunnels.0.lock().map_err(|_| FAILED.to_string())? = Some(tunnel);
+    let page = Url::parse(&format!("http://{local}/")).map_err(|_| FAILED.to_string())?;
     Ok(if safe.0.load(Ordering::Relaxed) {
         safe_url(page)
     } else {
@@ -1489,6 +1502,21 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    /// t-5869: `connect` answers only codes `ui/shell.js` words, never an error's text.
+    #[test]
+    fn connect_answers_only_stable_codes() {
+        use agora_desktop_tunnel::TunnelError as E;
+        for (e, code) in [
+            (E::Unreachable, "unreachable"),
+            (E::Untrusted, "untrusted"),
+            (E::BadCa, "failed"),
+            (E::BadAddress, "failed"),
+            (E::Listen, "failed"),
+        ] {
+            assert_eq!(super::tunnel_code(&e), code);
+        }
+    }
+
     #[test]
     fn the_browser_is_opened_at_most_once_every_two_seconds() {
         use std::time::{Duration, Instant};

@@ -14,10 +14,11 @@ const COMMANDS: &[&str] = &[
     "window_frame",
 ];
 
-fn main() {
+// A failure is returned, so cargo reports it as the build script's error (t-5869: no `expect`).
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
-    )
-    .expect("the desktop shell's build script failed");
+    )?;
+    Ok(())
 }
