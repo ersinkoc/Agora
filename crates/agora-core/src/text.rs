@@ -236,7 +236,8 @@ pub fn in_emoji_sequence(chars: &[char], i: usize) -> bool {
                     && next == Some('\u{20e3}'))
         }
         Some('\u{200d}') => {
-            let skin = prev.is_some_and(|p| ('\u{1f3fb}'..='\u{1f3ff}').contains(&p));
+            let skin = prev.is_some_and(|p| ('\u{1f3fb}'..='\u{1f3ff}').contains(&p))
+                && emoji(at(i.checked_sub(2)));
             let selected = prev == Some('\u{fe0f}') && emoji(at(i.checked_sub(2)));
             emoji(next) && (emoji(prev) || skin || selected)
         }
@@ -369,6 +370,20 @@ mod tests {
                 && is_pictographic('\u{1ffd0}')
         );
         assert!(!is_pictographic('a') && !is_pictographic('1') && !is_pictographic('\u{1f3fb}'));
+    }
+
+    #[test]
+    fn a_joiner_needs_an_emoji_before_its_skin_tone() {
+        // A joiner sits between two emoji; a bare modifier is not the first emoji.
+        assert!(in_emoji_sequence(
+            &['\u{1f469}', '\u{1f3fd}', '\u{200d}', '\u{1f4bb}'],
+            2
+        ));
+        assert!(!in_emoji_sequence(
+            &['\u{1f3fd}', '\u{200d}', '\u{1f4bb}'],
+            1
+        ));
+        assert!(!in_emoji_sequence(&['a', '\u{200d}', '\u{1f4bb}'], 1));
     }
 
     #[test]
