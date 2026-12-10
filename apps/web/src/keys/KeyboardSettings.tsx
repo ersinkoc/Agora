@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Keyboa
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { SettingsBlock, SettingsCard } from '../components/SettingsCard';
+import { MoreRows } from '../settings/MoreRows';
 import { Button, ConfirmDialog, Pill } from '../components/kit';
 import { FIXED_KEYS, type CommandDef, type FixedReason, allCommands, commandById, fixedReason, isPluginCommandId } from './commands';
 import { keptFromPlugins, pluginMayNotHave } from './file';
@@ -141,7 +142,8 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
         {rows.map(row)}
         {rows.length === 0 && <li className="set-item text-muted">{t('keys-none-match')}</li>}
       </ul>
-      <SettingsBlock>
+      {/* Rare (audit §G): the keys that stay as they are wait under More. */}
+      <MoreRows><SettingsBlock>
         <p className="m-0 font-medium">{t('keys-fixed-title')}</p>
         <dl className="keys-fixed">
           {FIXED_REASONS.map((r) => (
@@ -152,7 +154,7 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
           ))}
         </dl>
         <p className="m-0 text-muted">{t('keys-terminal-note')}</p>
-      </SettingsBlock>
+      </SettingsBlock></MoreRows>
       {importing && <ImportKeys onImport={(file, unknown) => { store.set(file, unknown); setImporting(false); }} onClose={() => setImporting(false)} />}
       <ConfirmDialog open={resetting} icon="history" title={t('keys-reset-title')} body={t('keys-reset-body')} cancel={t('keys-reset-keep')} confirm={t('keys-reset-confirm')}
         onCancel={() => setResetting(false)} onConfirm={() => { setResetting(false); setRefused(undefined); store.reset(); }} />

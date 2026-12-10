@@ -12,6 +12,10 @@ button and the name of the default. On touch screens the button is visible on th
 changed settings for confirmation. In Appearance, turning theme sync back on reconnects this window to the themes and packs kept
 on the hub. In Sign-in and lock, Reset applies to the idle timer. Keyboard still offers **Reset all** for keybindings.
 
+Each section keeps its common rows open and folds its rare ones under **More** at its end: Terminal's lines of history and readable
+colours, Appearance's theme editor, gallery and theme sync, and Keyboard's keys that stay as they are. **More** opens by itself while
+a row inside differs from its default, and when **Find a setting** marks a row inside it.
+
 Use **Find a setting** above the section links to search names and descriptions in the window’s language. Choosing a result opens
 its section and briefly marks the matching row. Press **Ctrl+F** or **⌘F** in Settings to focus the field. The command palette uses
 the same entries when you search from elsewhere in the window.
@@ -24,7 +28,9 @@ the same entries when you search from elsewhere in the window.
   resource limits, agent accounts per kind.
 - **Agents:** installed kinds, integration level per kind, default mode (terminal or chat), registry sources. In the web window today:
   This device → Agents (`#/device/agents`) shows, for one machine at a time, the agents it can start as a grid of cards (installed first,
-  then not installed, dashed), how each runs (terminal, chat, chat through an adapter) and the settings and options each takes (opening a
+  under "On this machine" with their count; the public list's agents it can start but nobody tried in Agora, folded under "Not tried in
+  Agora yet" with their count; then not installed, dashed, folded under "Add an agent" with their count; **Find an agent** filters
+  every group by name and shows a folded group's matches open; one column at 1024 px and below), how each runs (terminal, chat, chat through an adapter) and the settings and options each takes (opening a
   card shows the values), read only: they are chosen when an agent starts, an option that skips permission questions is marked with the
   red bolt, labelled and never a default, and an offline machine shows what it reported last, marked older. The agents a machine cannot find are listed under "Add an
   agent" (ADR-0092), Helper's suggested ones first and marked "Suggested for Helper" (ADR-0096 decision 7). On a machine that installs

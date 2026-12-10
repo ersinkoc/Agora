@@ -13,6 +13,7 @@ import { LINE_HEIGHTS, SCROLLBACKS, terminalPrefs, type TerminalPrefs } from '..
 import type { SettingsSection } from './sections';
 import { NotificationsSection } from './NotificationsSection';
 import { PreferenceRow, ResetSection } from '../../../settings/PreferenceRow';
+import { MoreRows } from '../../../settings/MoreRows';
 import { bindSetting, SETTINGS } from '../../../settings/register';
 import { setShowCommandNames, useShowCommandNames } from '../../../keys/commandNames';
 
@@ -36,17 +37,20 @@ export function TerminalSection() {
           onChange={(v) => lineHeight.write(Number(v) as TerminalPrefs['lineHeight'])}
           items={LINE_HEIGHTS.map((h) => ({ value: String(h), label: decimal.format(h) }))} />}
       </PreferenceRow>
-      <PreferenceRow setting={scrollback}>
-        {(labelId, hintId) => <SegmentedControl labelledBy={labelId} describedBy={hintId} value={String(scrollback.value)}
-          onChange={(v) => scrollback.write(Number(v) as TerminalPrefs['scrollback'])}
-          items={SCROLLBACKS.map((n) => ({ value: String(n), label: whole.format(n) }))} />}
-      </PreferenceRow>
       <PreferenceRow setting={copyOnSelect}>
         {(labelId) => <Toggle labelledBy={labelId} checked={copyOnSelect.value} onChange={copyOnSelect.write} />}
       </PreferenceRow>
-      <PreferenceRow setting={readable}>
-        {(labelId, hintId) => <Toggle labelledBy={labelId} describedBy={hintId} checked={readable.value} onChange={readable.write} />}
-      </PreferenceRow>
+      {/* Rare rows (audit §G): lines of history and readable colours wait under More. */}
+      <MoreRows changed={scrollback.changed || readable.changed}>
+        <PreferenceRow setting={scrollback}>
+          {(labelId, hintId) => <SegmentedControl labelledBy={labelId} describedBy={hintId} value={String(scrollback.value)}
+            onChange={(v) => scrollback.write(Number(v) as TerminalPrefs['scrollback'])}
+            items={SCROLLBACKS.map((n) => ({ value: String(n), label: whole.format(n) }))} />}
+        </PreferenceRow>
+        <PreferenceRow setting={readable}>
+          {(labelId, hintId) => <Toggle labelledBy={labelId} describedBy={hintId} checked={readable.value} onChange={readable.write} />}
+        </PreferenceRow>
+      </MoreRows>
     </SettingsCard>
   );
 }

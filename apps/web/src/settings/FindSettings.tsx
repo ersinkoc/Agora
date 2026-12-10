@@ -86,6 +86,8 @@ function clearMark(target: HTMLElement) {
 export function revealSetting(root: ParentNode, row: string): boolean {
   const target = settingsRow(root, row);
   if (!target) return false;
+  // A row folded under More (MoreRows) or another closed fold is opened first, so it can be seen and focused.
+  for (let fold = target.closest('details'); fold; fold = fold.parentElement?.closest('details') ?? null) fold.open = true;
   clearMark(target);
   target.dataset.settingRevealed = '';
   target.scrollIntoView?.({ block: 'center' });

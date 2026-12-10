@@ -1,13 +1,14 @@
 import { useState, useSyncExternalStore } from 'react';
 import { Icon, type IconName } from '../components/Icon';
 import { LanguageControl } from '../components/LanguagePicker';
-import { Button, SegmentedControl } from '../components/kit';
+import { Button, SegmentedControl, SettingRow } from '../components/kit';
 import { SettingsCard } from '../components/SettingsCard';
 import { chooseLanguage, getLanguagePreference, subscribeLanguage, t } from '../i18n';
 import { themeName } from '../themes/messages';
 import { type Mode, themeStore } from '../themes/store';
 import { themeSync } from '../themes/sync';
 import { ThemeSyncRow, useThemeSyncSetting } from '../themes/SyncPanels';
+import { MoreRows } from './MoreRows';
 import { PreferenceRow, ResetSection } from './PreferenceRow';
 import { bindSetting, SETTINGS } from './register';
 
@@ -30,17 +31,22 @@ export function AppearanceSettings({ onTheme }: { onTheme?: () => void }) {
       description={t('device-appearance-intro', { name: themeName(themeStore.active()) })}
       end={<ResetSection settings={[colorScheme, languageSetting, sync.setting]} />}>
       <PreferenceRow setting={colorScheme}>
-        {(labelId) => <>
-          <SegmentedControl labelledBy={labelId} value={colorScheme.value} onChange={colorScheme.write}
-            items={THEME_MODES.map((c) => ({ value: c.id, label: t(c.label), title: t(c.title), icon: <Icon name={c.icon} className="size-3.5" /> }))} />
-          {onTheme && <Button variant="ghost" size="sm" onClick={onTheme}>{t('theme-edit')}</Button>}
-          {onTheme && <a className="kit-btn kit-btn--ghost kit-btn--sm" href="#/catalog" data-gallery-link="">{t('catalog-gallery-open')}</a>}
-        </>}
+        {(labelId) => <SegmentedControl labelledBy={labelId} value={colorScheme.value} onChange={colorScheme.write}
+          items={THEME_MODES.map((c) => ({ value: c.id, label: t(c.label), title: t(c.title), icon: <Icon name={c.icon} className="size-3.5" /> }))} />}
       </PreferenceRow>
       <PreferenceRow setting={languageSetting}>
         {() => <LanguageControl compact preference={languageSetting.value} unsaved={unsaved} onChoose={languageSetting.write} />}
       </PreferenceRow>
-      <ThemeSyncRow {...sync} />
+      {/* Rare rows (audit §G): editing the theme, the gallery and theme sync wait under More. */}
+      <MoreRows changed={sync.setting.changed}>
+        {onTheme && <SettingRow label={t('settings-theme-more')} hint={t('settings-theme-more-hint')}>
+          {() => <>
+            <Button variant="ghost" size="sm" onClick={onTheme}>{t('theme-edit')}</Button>
+            <a className="kit-btn kit-btn--ghost kit-btn--sm" href="#/catalog" data-gallery-link="">{t('catalog-gallery-open')}</a>
+          </>}
+        </SettingRow>}
+        <ThemeSyncRow {...sync} />
+      </MoreRows>
     </SettingsCard>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { MachineModel } from '../net/view';
 import { ago } from '../net/time';
@@ -69,8 +69,14 @@ function MachineAgents({ machine, known, failed, now, installs, installsFinished
   const presets = presetStore.state();
   const suggested = [...new Set([...(defaultPreset(presets)?.kinds ?? []), ...(bundledPreset()?.kinds ?? [])])];
   const rank = (k: KindInfo) => { const i = suggested.indexOf(k.kind); return i < 0 ? suggested.length : i; };
-  const installed = groups.installed;
-  const missing = [...groups.missing].sort((a, b) => rank(a) - rank(b));
+  // Audit §F: a field finds an agent by its name or kind among both groups; while it holds text the folded group shows its matches.
+  const [query, setQuery] = useState('');
+  const q = query.trim().toLocaleLowerCase();
+  const matches = (k: KindInfo) => !q || `${plainText(k.name || k.kind)} ${k.kind}`.toLocaleLowerCase().includes(q);
+  // Audit §F: the public list's agents a machine can start, but nobody tried in Agora, wait in their own folded group.
+  const installed = groups.installed.filter((k) => !isRegistryKind(k.kind) && matches(k));
+  const untried = groups.installed.filter((k) => isRegistryKind(k.kind) && matches(k));
+  const missing = [...groups.missing].filter(matches).sort((a, b) => rank(a) - rank(b));
   // M2.9: the machine's signed list as its InstallList loaded it; a card of a kind that is on it, and installable, offers Install, which
   // opens the same plan and signature as the list's own button.
   const [listed, setListed] = useState<Package[]>([]);
@@ -86,21 +92,44 @@ function MachineAgents({ machine, known, failed, now, installs, installsFinished
         onClose={() => { setOpening(undefined); setReload((n) => n + 1); }} />}
       {stale && known && <p className="m-0"><Pill tone="idle">{t('agents-stale', { when: ago(known.atMs, now) })}</Pill></p>}
       {!known ? <p className="muted m-0" role="status">{t(stale ? 'agents-none-known' : 'agents-loading')}</p>
-        : installed.length + missing.length === 0 ? <p className="muted m-0">{t('agents-empty')}</p>
+        : groups.installed.length + groups.missing.length === 0 ? <p className="muted m-0">{t('agents-empty')}</p>
         : <>
-          {installed.length > 0 && <ul className="set-kinds" aria-label={t('agents-group-here')}>{installed.map((k) => <KindCard key={k.kind} k={k} />)}</ul>}
-          {missing.length > 0 && <section className="set-kinds-add" aria-labelledby={`add-${machine.id}`}>
-            <div className="set-kinds-add__head">
-              <h4 id={`add-${machine.id}`} className="set-kinds-add__title">{t('agents-group-add')} <span className="set-kinds-add__count">{missing.length}</span></h4>
-              <p className="muted m-0">{t('agents-group-add-desc')}</p>
-            </div>
+          <label className="keys-search set-kinds-find">
+            <Icon name="search" className="size-3.5 flex-none text-muted" />
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('agents-find')} aria-label={t('agents-find')} />
+          </label>
+          {q && installed.length + untried.length + missing.length === 0 && <p className="muted m-0" role="status">{t('agents-find-none')}</p>}
+          {installed.length > 0 && <section className="set-kinds-group" aria-labelledby={`here-${machine.id}`}>
+            <h4 id={`here-${machine.id}`} className="set-kinds-add__title">{t('agents-group-here')} <span className="set-kinds-add__count">{installed.length}</span></h4>
+            <ul className="set-kinds">{installed.map((k) => <KindCard key={k.kind} k={k} />)}</ul>
+          </section>}
+          {untried.length > 0 && <FoldGroup id={`untried-${machine.id}`} title={t('agents-group-untested')} desc={t('agents-group-untested-desc')} count={untried.length} searching={!!q}>
+            <ul className="set-kinds">{untried.map((k) => <KindCard key={k.kind} k={k} />)}</ul>
+          </FoldGroup>}
+          {missing.length > 0 && <FoldGroup id={`add-${machine.id}`} title={t('agents-group-add')} desc={t('agents-group-add-desc')} count={missing.length} searching={!!q}>
             <ul className="set-kinds">{missing.map((k) => {
               const entry = entryOf(k.kind);
               return <KindCard key={k.kind} k={k} os={machine.os} suggested={suggested.includes(k.kind)} onInstall={entry ? () => setOpening(entry) : undefined} />;
             })}</ul>
-          </section>}
+          </FoldGroup>}
         </>}
     </div>
+  );
+}
+
+/** A group of agents a person rarely needs (audit §F): the ones not tried in Agora yet, and the ones a machine cannot find. Folded with
+ *  their count, so the agents in use come first; while a search holds text the group is shown open with its matches. */
+function FoldGroup({ id, title, desc, count, searching, children }: { id: string; title: string; desc: string; count: number; searching: boolean; children: ReactNode }) {
+  const head = <>
+    <h4 id={id} className="set-kinds-add__title">{title} <span className="set-kinds-add__count">{count}</span></h4>
+    <p className="muted m-0">{desc}</p>
+  </>;
+  if (searching) return <section className="set-kinds-add" aria-labelledby={id}><div className="set-kinds-add__head">{head}</div>{children}</section>;
+  return (
+    <details className="set-kinds-add set-kinds-fold" aria-labelledby={id}>
+      <summary className="set-kinds-add__head set-kinds-fold__head"><Icon name="chevron" className="set-kinds-fold__chev size-3.5" /><span className="grid gap-0.5">{head}</span></summary>
+      {children}
+    </details>
   );
 }
 

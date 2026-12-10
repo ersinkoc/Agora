@@ -393,8 +393,10 @@ describe('Add an agent (ADR-0092)', () => {
     localStorage.clear();
     render(<AgentsSettings machines={machines.slice(0, 1)} loadKinds={load} />);
     await flush();
-    const add = host.querySelector('.set-kinds-add')!;
+    // Audit §F: the agents a machine cannot find are their own folded group, apart from the untried ones it can start.
+    const add = host.querySelector('[id^="add-"]')!.closest('.set-kinds-add')!;
     expect(add.querySelector('h4')?.textContent).toBe('Add an agent 3');
+    expect(host.querySelector('[id^="untried-"]')?.textContent).toBe('Not tried in Agora yet 1');
     const titles = [...add.querySelectorAll('.set-kind__title')].map((e) => e.textContent);
     expect(titles).toEqual(['opencode', 'goose', 'Kiro CLI']);
     const card = (name: string) => [...host.querySelectorAll('.set-kind')].find((c) => c.querySelector('.set-kind__title')?.textContent === name)!;
@@ -435,7 +437,8 @@ describe('Add an agent (ADR-0092)', () => {
     localStorage.clear();
     render(<AgentsSettings machines={machines.slice(0, 1)} loadKinds={load} />);
     await flush();
-    expect(host.querySelector('.set-kinds-add h4')?.textContent).toBe('Ajan ekle 3');
+    expect(host.querySelector('[id^="add-"]')?.textContent).toBe('Ajan ekle 3');
+    expect(host.querySelector('[id^="untried-"]')?.textContent).toBe("Agora'da henüz denenmedi 1");
     expect(host.textContent).toContain('Henüz denenmedi');
   });
 });
