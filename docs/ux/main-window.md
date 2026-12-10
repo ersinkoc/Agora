@@ -112,7 +112,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
 - **Offline** (t-4151, t-5390): while the link is down the top bar says **Offline** (its sentence as the tooltip, so the bar never
   wraps), the status bar says **Offline · last seen** and the time, and no machine's dot is green. One calm card over the Agents list
   says the agents keep running on their machines and the time this view is from (when the link went down), with **Retry**; Home's
-  banner has its own. Retry is offered there only, never again in the top bar. The list and the panes are dimmed.
+  banner has its own. Retry is offered there only, never again in the top bar. The list's rows and the panes are dimmed; the list's
+  filter, project and grouping tabs are not, as they still work on the last-known list (t-5500). A chat agent's pane keeps the last
+  conversation the window had when it is drawn again (another place and back), and takes what the agent says once the link is back.
   An agent's helper permissions, and those a machine keeps on the Machines page, stay as they were last read, with **Revoke** disabled
   under the same tooltip; nothing says they could not be read, since the window cannot ask. Back live they are read again (t-5476).
   An agent's state reads as last known while the link is not live (offline or connecting, so a retry never makes it blink): the Agents

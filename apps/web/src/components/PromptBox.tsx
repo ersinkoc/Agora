@@ -60,6 +60,10 @@ const ROUND = 'grid size-8 flex-none place-items-center rounded-full transition-
 // `approvals`: what this agent waits on, pinned above the composer (the caller draws them). `onReview`: the way into the review screen.
 // Without `send` (a viewer's window, ADR-0106: the hub would refuse a request) the composer is read-only: the conversation and the agent's
 // settings (their menus off without `choose`), and a line that says why there is nothing to type in.
+/** t-5500: the last conversation each source gave the window, so a pane drawn again offline shows it. Sources are one per agent and
+ *  live as long as the window's connection (App.tsx `chats`), so this holds nothing past them. */
+const keptLines = new WeakMap<ChatSource, { lines: ChatLine[]; trimmed: number }>();
+
 export function PromptBox({ agent, send, source, choose, approvals, onReview, stale }: { agent: AgentTileModel; send?: PromptSend; source?: ChatSource; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; approvals?: ReactNode; onReview?: () => void;
   /** t-5483: the window's link is not live, so the agent's state is as last known: its pill says no "· N min". */
   stale?: boolean }) {
@@ -270,11 +274,15 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
 
   useEffect(() => {
     if (!source) return;
-    setHeld({ lines: [], trimmed: 0 }); setShown(PAGE); setFollow(start); seen.current = 0; setPast(source.older ? 'more' : 'none');
+    // t-5500: a pane drawn again (another place and back) starts from what this source last gave the window. Offline the source gives
+    // nothing until the link is back, and an empty pane would say "Nothing said yet" under a list that keeps the last view.
+    setHeld(keptLines.get(source) ?? { lines: [], trimmed: 0 }); setShown(PAGE); setFollow(start); seen.current = 0; setPast(source.older ? 'more' : 'none');
     const sub = source.connect((incoming, replace) => setHeld((h) => {
       const t = trimLines(replace ? [...incoming] : mergeLines(h.lines, incoming));
       if (t.lines === h.lines) return h; // nothing new: nothing redraws
-      return { lines: t.lines, trimmed: (replace ? 0 : h.trimmed) + t.dropped };
+      const next = { lines: t.lines, trimmed: (replace ? 0 : h.trimmed) + t.dropped };
+      keptLines.set(source, next);
+      return next;
     }));
     return () => sub.close();
   }, [source]);
