@@ -7,6 +7,8 @@
 mod fake_agent_bin;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agora_core::AgentId;
@@ -239,6 +241,27 @@ impl Env {
             .input_handle()
             .unwrap()
             .then(0, move |_| std::thread::sleep(hold))
+            .unwrap();
+    }
+
+    /// Holds the agent's terminal input line until `release` is set (60 s at most), so what is queued behind the hold cannot start
+    /// before the test says, however slow the machine.
+    fn hold_line_until(&self, agent: &str, release: &Arc<AtomicBool>) {
+        let release = Arc::clone(release);
+        self.node()
+            .supervisor
+            .lock()
+            .unwrap()
+            .terminal(&AgentId::new(agent))
+            .unwrap()
+            .input_handle()
+            .unwrap()
+            .then(0, move |_| {
+                let end = Instant::now() + Duration::from_secs(60);
+                while !release.load(Ordering::Acquire) && Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            })
             .unwrap();
     }
 
@@ -631,13 +654,17 @@ fn a_first_prompt_given_up_before_its_write_is_not_ready_and_never_typed() {
     env.wait("the ready box", || {
         env.screen(&id).ends_with("BOOT-FOOTER>")
     });
-    env.hold_line(&id, Duration::from_secs(4));
+    // Held until the rule answered (not for a fixed time: a loaded machine reaches the rule's give-up later than any guess), so the
+    // text was still queued when it gave up.
+    let release = Arc::new(AtomicBool::new(false));
+    env.hold_line_until(&id, &release);
     let r = env.try_prompt(&id, "first");
+    release.store(true, Ordering::Release);
     assert!(
         matches!(&r, Err((code, reason)) if code == "agent.blocked" && reason.contains("not_ready")),
         "{r:?}"
     );
-    std::thread::sleep(Duration::from_secs(5));
+    std::thread::sleep(Duration::from_secs(2));
     let s = env.screen(&id);
     assert!(s.ends_with("BOOT-FOOTER>") && !s.contains("first"), "{s}");
 
