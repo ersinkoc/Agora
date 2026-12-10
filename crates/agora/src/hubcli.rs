@@ -488,6 +488,10 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             say.out(key!("cli-hub-prices-auto-running"), &[("url", url.into())]);
         }
         crate::pricefeed::spawn(dir.clone(), Arc::clone(&hub));
+        // ADR-0086 Amendment E (t-3558 S1): the hub watches the lease it would keep were automatic takeover on, and acts on nothing.
+        agora_hub::lease_watch::spawn(dir.clone(), Arc::clone(&hub), |path, bytes| {
+            agora_platform::write_private(path, bytes)
+        });
         // ADR-0067 rung 4: a reverse proxy is trusted only while `<hub dir>/remote-proxy` says so (read again every few seconds).
         let sessions = Arc::new(HubSessions::new(Arc::clone(&hub)).with_proxy(Arc::new(
             agora_hub::proxy::ProxyHandle::watch(

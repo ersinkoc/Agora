@@ -35,6 +35,7 @@ pub mod hub;
 pub mod hub_record;
 pub mod late_decisions;
 pub mod leaf;
+pub mod lease_watch;
 pub mod metrics;
 pub mod metrics_token;
 pub mod names;

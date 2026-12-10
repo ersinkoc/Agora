@@ -152,6 +152,9 @@ pub(crate) struct Replication {
     /// t-3446: by machine, whether a snapshot is owed to its next start (a fed table held a row no frame can carry) and when the last
     /// one so owed was given ([`Replication::owe_snapshot`]).
     resnapshots: std::sync::Mutex<HashMap<String, Resnapshot>>,
+    /// ADR-0086 Amendment E (t-3558 S1): by machine, when its replication connection last sent a frame (an acknowledgement or a ping),
+    /// for the lease the hub watches ([`crate::lease_watch`]). One entry per machine that ever replicated, so a handful.
+    heard: std::sync::Mutex<HashMap<String, Instant>>,
 }
 
 /// A machine's snapshot owed for a row no frame can carry (t-3446).
@@ -170,6 +173,7 @@ impl Default for Replication {
             recorded: std::sync::Mutex::new((HashMap::new(), None)),
             snapshot_turn: std::sync::Mutex::new(()),
             resnapshots: std::sync::Mutex::new(HashMap::new()),
+            heard: std::sync::Mutex::new(HashMap::new()),
         }
     }
 }
@@ -178,6 +182,22 @@ impl Replication {
     /// What the attached standbys hold, as it changes.
     pub fn watch(&self) -> tokio::sync::watch::Receiver<BTreeMap<String, Held>> {
         self.held.subscribe()
+    }
+
+    /// ADR-0086 Amendment E (t-3558 S1): a frame came from `node`'s replication connection at `at`.
+    pub(crate) fn heard_from(&self, node: &str, at: Instant) {
+        let mut heard = self.heard.lock().unwrap_or_else(|p| p.into_inner());
+        match heard.get_mut(node) {
+            Some(last) => *last = (*last).max(at),
+            None => {
+                heard.insert(node.to_string(), at);
+            }
+        }
+    }
+
+    /// When each machine's replication connection last sent a frame.
+    pub(crate) fn last_heard(&self) -> HashMap<String, Instant> {
+        self.heard.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     /// Whether a standby is attached now.
@@ -883,6 +903,8 @@ where
             },
             f = conn.recv() => {
                 let Some(f) = f? else { return Ok(()) };
+                // ADR-0086 Amendment E (t-3558 S1): every frame of the conversation counts toward the lease the hub watches.
+                replication.heard_from(node_id, Instant::now());
                 match (f.stream_id, f.kind) {
                     (STREAM_EVENTS, kinds::REPLICA_ACK) => {
                         let ack = v1::ReplicaAck::decode(f.payload.as_slice()).map_err(|_| invalid("replica_ack"))?;

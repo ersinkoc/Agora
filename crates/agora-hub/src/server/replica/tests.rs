@@ -2045,3 +2045,58 @@ async fn a_row_no_frame_carries_sends_the_standby_a_snapshot() {
     assert!(s.holds(b"board.big"));
     s.end().await;
 }
+
+/// ADR-0086 Amendment E (t-3558 S1): the frames of a standby's conversation reach the lease the hub only watches. With two machines
+/// allowed, the hub alone is no majority of three; once one standby acknowledges, the hub and it are; and with its frames older than the
+/// 60 s window it would lapse again. Nothing of it changes what the hub serves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_watched_lease_counts_the_machines_whose_standby_sends_frames() {
+    use crate::lease_watch::{look, Observer};
+    let dir = Scratch::new("lease-watch");
+    let (hub, owner) = hub_with_standby(&dir.0);
+    enrol(hub.store(), "desk", "s-2", 1);
+    grant(&hub, &owner, "desk", true, 20);
+    let hub = Arc::new(hub);
+    let base = std::time::Instant::now();
+    let mut observer = Observer::new(now_ms());
+    assert!(look(&hub, &mut observer, base, now_ms()));
+    let seen = observer.observed().clone();
+    assert!(seen.applies && !seen.would_serve);
+    assert_eq!((seen.machines, seen.heard, seen.lapses), (3, 1, 1));
+
+    let mut s = connect(&hub, quick()).await;
+    s.ask(cold()).await;
+    welcome_of(&s.next().await.unwrap());
+    let copy = s.snapshot(&dir.0).await;
+    s.ack(holding(max_of(&copy, "SELECT MAX(pos) FROM events")))
+        .await;
+    eventually("the standby heard", || {
+        hub.replication().last_heard().contains_key("laptop")
+    })
+    .await;
+    assert!(look(&hub, &mut observer, base, now_ms()));
+    let seen = observer.observed().clone();
+    assert!(seen.would_serve);
+    assert_eq!((seen.machines, seen.heard, seen.lapses), (3, 2, 1));
+    assert!(seen.last_regain_ms > 0);
+
+    // 61 s on, with no frame since: the same frames, an older look. The hub alone would lapse again.
+    let heard: std::collections::HashMap<String, u64> = hub
+        .replication()
+        .last_heard()
+        .into_iter()
+        .map(|(n, at)| {
+            (
+                n,
+                u64::try_from(at.duration_since(base).as_millis()).unwrap(),
+            )
+        })
+        .collect();
+    let later = u64::try_from(base.elapsed().as_millis()).unwrap() + 61_000;
+    let members = vec!["desk".to_string(), "laptop".to_string()];
+    assert!(observer.look(&members, &heard, later, now_ms() + 61_000));
+    assert!(!observer.observed().would_serve);
+    assert_eq!(observer.observed().lapses, 2);
+    s.end().await;
+    std::fs::remove_file(copy).unwrap();
+}

@@ -156,6 +156,13 @@ Each gap below needs new protocol messages (schema, the maintainer's OK), and G1
 - **S1, observe only (after question 1).** The hub records when it would have held or lost the 60 s lease, and the standbys record how
   often 90 s of silence happened. `agora hub status` shows both. Nothing is enforced. It is local files and locale lines, no schema. It
   measures flapping on the real machines (Wi-Fi, sleep) before anything acts on it.
+
+  **The hub's half is built** (2026-12-10, `crates/agora-hub/src/lease_watch.rs`). Until a record carries a takeover part in force,
+  the machines counted are those holding a standby grant in force, the widest list the owner could sign. Every frame of a
+  standby's replication connection is stamped (`Replication::heard_from`). Every 5 s the hub feeds `HubLease` with those stamps and
+  counts again after a suspend (the wall clock running 10 s or more ahead of the monotonic one). It writes `<hub dir>/lease-observed`
+  on each change and at least each minute: counters and the last lapse only, never a list. It refuses nothing and records no event
+  or audit row.
 - **S2, schema (one step, maintainer's OK).** The grant (G1 a), the record's candidate list (G2 a), the vote request and answer (G3 ii),
   `hub.lease_lapsed`, and the capability `hub.auto_takeover.v1`. Golden fixtures, `scripts/check-schema.sh`, and the web suite.
 - **S3, the grant end to end.** The owner's card and `agora hub standby allow --auto`. The hub keeps it as an event. The candidate keeps
