@@ -136,9 +136,10 @@ pub fn find_request(nonce: &[u8; NONCE_LEN], tag: &[u8; TAG_LEN]) -> Vec<u8> {
     out
 }
 
-/// The nonce and tag of an `AGORA-FIND1` request, or `None` when it is not one: another prefix, or shorter than [`FIND_REQUEST_LEN`].
+/// The nonce and tag of an `AGORA-FIND1` request, or `None` when it is not one: another prefix, or a length other than
+/// [`FIND_REQUEST_LEN`].
 pub fn parse_find_request(b: &[u8]) -> Option<([u8; NONCE_LEN], [u8; TAG_LEN])> {
-    if b.len() < FIND_REQUEST_LEN || !b.starts_with(FIND_PREFIX) {
+    if b.len() != FIND_REQUEST_LEN || !b.starts_with(FIND_PREFIX) {
         return None;
     }
     let rest = &b[FIND_PREFIX.len()..];

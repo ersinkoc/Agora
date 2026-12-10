@@ -46,6 +46,10 @@ fn the_request_and_the_path_are_laid_out_as_the_vectors_say() {
         assert_eq!(&record_tag_message(&nonce)[..12], b"agora-record");
         // Shorter, or another prefix, is not a find request.
         assert_eq!(parse_find_request(&req[..FIND_REQUEST_LEN - 1]), None);
+        // Longer is not one either: the reply budget is the datagram's own length.
+        let mut long = req.clone();
+        long.push(0);
+        assert_eq!(parse_find_request(&long), None);
         let mut other = req.clone();
         other[10] = b'2';
         assert_eq!(parse_find_request(&other), None);

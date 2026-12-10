@@ -1,0 +1,1 @@
+- Oversized local-network hub discovery requests are no longer answered (t-5863).

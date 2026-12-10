@@ -82,6 +82,47 @@ impl QuotaRaw {
     }
 }
 
+/// Proleptic Gregorian day number (1970-01-01 is 0), after Howard Hinnant's `days_from_civil`.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let (yy, mm) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let doy = (153 * mm + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// UTC dates on which a leap second was inserted, 1972..=2016. RFC 3339 allows `:60` only for one of these.
+const LEAP_SECOND_DAYS: [(i64, i64, i64); 27] = [
+    (1972, 6, 30),
+    (1972, 12, 31),
+    (1973, 12, 31),
+    (1974, 12, 31),
+    (1975, 12, 31),
+    (1976, 12, 31),
+    (1977, 12, 31),
+    (1978, 12, 31),
+    (1979, 12, 31),
+    (1981, 6, 30),
+    (1982, 6, 30),
+    (1983, 6, 30),
+    (1985, 6, 30),
+    (1987, 12, 31),
+    (1989, 12, 31),
+    (1990, 12, 31),
+    (1992, 6, 30),
+    (1993, 6, 30),
+    (1994, 6, 30),
+    (1995, 12, 31),
+    (1997, 6, 30),
+    (1998, 12, 31),
+    (2005, 12, 31),
+    (2008, 12, 31),
+    (2012, 6, 30),
+    (2015, 6, 30),
+    (2016, 12, 31),
+];
+
 /// An RFC 3339 time (`2026-11-20T09:00:05.123Z`, or with a `+hh:mm` offset) as milliseconds since the Unix epoch. Anything else, or a
 /// year outside 1970..=2200, is `None`.
 pub fn parse_rfc3339_ms(s: &str) -> Option<u64> {
@@ -162,18 +203,20 @@ pub fn parse_rfc3339_ms(s: &str) -> Option<u64> {
         }
         _ => return None,
     };
-    // Days since 1970-01-01 (proleptic Gregorian, after Howard Hinnant's `days_from_civil`).
-    let (yy, mm) = if mo <= 2 {
-        (y - 1, mo + 9)
-    } else {
-        (y, mo - 3)
-    };
-    let era = yy.div_euclid(400);
-    let yoe = yy - era * 400;
-    let doy = (153 * mm + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
+    let days = days_from_civil(y, mo, d);
     let secs = days * 86_400 + h * 3600 + mi * 60 + sec - offset_s;
+    if sec == 60 {
+        // A `:60` is the last second of a UTC day: with the offset applied it lands on the next midnight,
+        // and that day must be one on which a leap second was actually inserted.
+        let leap = secs >= 0
+            && secs % 86_400 == 0
+            && LEAP_SECOND_DAYS
+                .iter()
+                .any(|&(ly, lm, ld)| days_from_civil(ly, lm, ld) == secs / 86_400 - 1);
+        if !leap {
+            return None;
+        }
+    }
     u64::try_from(secs)
         .ok()?
         .checked_mul(1000)?
@@ -712,6 +755,15 @@ mod tests {
             parse_rfc3339_ms("2026-11-20T04:00:05-05:00"),
             Some(1_795_165_205_000)
         );
+        // `:60` is only an RFC 3339 leap second, at the end of a day a leap second was inserted.
+        assert_eq!(
+            parse_rfc3339_ms("2016-12-31T23:59:60Z"),
+            Some(1_483_228_800_000)
+        );
+        assert_eq!(
+            parse_rfc3339_ms("2017-01-01T00:59:60+01:00"),
+            Some(1_483_228_800_000)
+        );
         for bad in [
             "",
             "yesterday",
@@ -725,6 +777,9 @@ mod tests {
             "9999-01-01T00:00:00Z",
             "2026-11-20T09:00:05Zjunk",
             "２０２６-11-20T09:00:05Z",
+            "2026-11-20T09:00:60Z",
+            "2016-12-31T09:00:60Z",
+            "2026-12-31T23:59:60Z",
         ] {
             assert_eq!(parse_rfc3339_ms(bad), None, "{bad}");
         }
