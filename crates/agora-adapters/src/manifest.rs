@@ -1188,9 +1188,11 @@ impl Manifest {
         let Some(rows) = word_wrap(&text.replace(['\n', '\t'], " "), width) else {
             return false;
         };
+        // `above` is the screen's own digits (a marker such as `↑ 12 more`), so a huge one must be refused, not added to
+        // `shown.len()` unchecked (that panics on overflow in debug, and can wrap onto a bad slice in release).
         above > 0
             && !shown.is_empty()
-            && above + shown.len() == rows.len()
+            && above.checked_add(shown.len()) == Some(rows.len())
             && rows[above..].iter().zip(shown).all(|(row, got)| row == got)
     }
 
@@ -4534,5 +4536,26 @@ mod paste_fold_tests {
             assert_eq!(parse(&bad).unwrap_err(), invalid("paste_fold"), "{bad}");
         }
         assert!(parse(&format!("{BOX}{FOLD}extra = 1\n")).is_err());
+    }
+
+    /// t-3275: the `↑ N more` count of a scrolled box is the screen's own text, so a huge one is refused, never added to the
+    /// shown rows unchecked (it overflowed, panicking in debug and wrapping onto a bad slice in release).
+    #[test]
+    fn a_scrolled_boxs_huge_above_count_is_refused_not_overflowed() {
+        let scroll =
+            "\n[box_scroll]\nmarker = '─+ ↑ ([0-9]+) more ─{10,}'\nindent = 2\ninset = 4\n";
+        let m = parse(&format!("{BOX}{scroll}")).unwrap();
+        let side = "─".repeat(20);
+        let top = |n: &str| format!("{side} ↑ {n} more {side}");
+        let control = format!("{}\n  aa\n  bb\n{side}\n", top("5"));
+        let (_, above5, shown5) = m.scrolled_box(&control).expect("the control box is read");
+        assert!(
+            !m.scrolled_box_holds(above5, &shown5, "aa bb", 80),
+            "control"
+        );
+        let huge = format!("{}\n  aa\n  bb\n{side}\n", top(&usize::MAX.to_string()));
+        let (_, above, shown) = m.scrolled_box(&huge).expect("the box is read");
+        assert_eq!(above, usize::MAX);
+        assert!(!m.scrolled_box_holds(above, &shown, "aa bb", 80));
     }
 }

@@ -1,0 +1,1 @@
+- A screen whose scrolled box shows a huge `↑ N more` count no longer crashes the node's check of a sent first message (`t-3275`): the count is refused instead of overflowing.
