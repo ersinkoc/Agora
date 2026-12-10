@@ -37,12 +37,14 @@
 //!   options again with ID as the current mode.
 //! - `config:auto_approve=VALUE` (with `--modes`): sets its option `auto_approve` to VALUE on its own and reports its config options again.
 //! - `env`: appends a chat item saying whether the variable `AGORA_TEST_SECRET` is visible to the adapter.
+//! - `say-source`: works, says `source:` and the prompt's `source` (`INPUT_SOURCE_USER`, `INPUT_SOURCE_MESH`), and goes idle (ADR-0167).
 //! - `mcp-servers`: appends a chat item with the `mcpServers` of `session/start`, as JSON (`[]` when there were none).
 //! - `noise`: prints a line that is not JSON and a notification with an unknown method, then finishes normally.
 //! - `cut:TEXT` (ADR-0111): works, then sends a finished tool call (`callId` `cut1`, tool `sh`) whose output is TEXT with 6 bytes
 //!   taken out of its middle (on character boundaries), and reports that cut (`cuts`: `/toolCall/output` at the place), then goes
 //!   idle. `cut-unreported:TEXT` does the same without reporting the cut.
-//! - anything else: works, appends the text back as a chat item, reports usage, goes idle.
+//! - anything else: works, appends the text back as a chat item (followed by a second one, `source:INPUT_SOURCE_MESH`, when the
+//!   prompt's `source` is `INPUT_SOURCE_MESH`, ADR-0167), reports usage, goes idle.
 //!
 //! With `--relay-session` it carries a test's connections to the mesh socket its `session/start` names (`relay::start_for_session`).
 //!
@@ -566,6 +568,17 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                         json!({"sessionId": session, "modes": all_modes(), "models": [],
                                "currentMode": &switch["mode:".len()..], "currentModel": ""}),
                     )?,
+                    // ADR-0167: says the prompt's `source` (`source:INPUT_SOURCE_MESH`, ...), in a turn of its own.
+                    "say-source" => {
+                        let source = params.get("source").and_then(Value::as_str).unwrap_or("");
+                        state(out, &session, "WORKING")?;
+                        note(
+                            out,
+                            "chat/append",
+                            json!({"sessionId": session, "text": {"text": format!("source:{source}")}}),
+                        )?;
+                        state(out, &session, "IDLE")?;
+                    }
                     other => {
                         state(out, &session, "WORKING")?;
                         note(
@@ -573,6 +586,15 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                             "chat/append",
                             json!({"sessionId": session, "text": {"text": other}}),
                         )?;
+                        // ADR-0167: a prompt from the mesh is echoed with a second item naming its source.
+                        if params.get("source").and_then(Value::as_str) == Some("INPUT_SOURCE_MESH")
+                        {
+                            note(
+                                out,
+                                "chat/append",
+                                json!({"sessionId": session, "text": {"text": "source:INPUT_SOURCE_MESH"}}),
+                            )?;
+                        }
                         note(
                             out,
                             "usage/report",

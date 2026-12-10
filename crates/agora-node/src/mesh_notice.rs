@@ -563,14 +563,15 @@ fn terminal(sup: &Mutex<Supervisor>, attempt: &Attempt, notices: &Notices) -> Ou
     }
 }
 
-/// The structured path: the prompt and its conversation entry as `AgentPrompt` makes them, sent only between turns.
+/// The structured path: the prompt and its conversation entry as `AgentPrompt` makes them, sent only between turns. The adapter
+/// is told it comes from the mesh (`INPUT_SOURCE_MESH`, ADR-0167), not from the person.
 fn structured(
     sup: &Mutex<Supervisor>,
     chat: &crate::chat::ChatBoard,
     attempt: &Attempt,
 ) -> Outcome {
     let lock = || sup.lock().unwrap_or_else(|e| e.into_inner());
-    let call = lock().adapter_submit_between_turns(&attempt.agent, &attempt.text);
+    let call = lock().adapter_submit_between_turns(&attempt.agent, &attempt.text, true);
     let call = match call {
         Ok(Some(call)) => call,
         Ok(None) => return Outcome::Skipped(Skip::InTurn),

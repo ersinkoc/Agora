@@ -813,7 +813,7 @@ fn the_policy_off_stops_all_notices() {
 }
 
 /// A structured agent between turns gets the notice as an ordinary prompt (its conversation shows it as the person's entry), once,
-/// with nothing of the messages.
+/// with nothing of the messages. The adapter is told it comes from the mesh (ADR-0167); the person's own prompt is not.
 #[test]
 fn an_idle_structured_agent_gets_the_notice_as_a_prompt() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
@@ -830,7 +830,14 @@ fn an_idle_structured_agent_gets_the_notice_as_a_prompt() {
     });
     env.send(&id, &[HOSTILE, "second note"]);
     let text = NOTICE;
+    assert!(
+        !chat(env.node()).contains("source:INPUT_SOURCE_MESH"),
+        "the person's prompt is not mesh input"
+    );
     env.wait("the notice", || chat(env.node()).contains(text));
+    env.wait("the notice's source", || {
+        chat(env.node()).contains("source:INPUT_SOURCE_MESH")
+    });
     env.wait("the audit line", || {
         env.audit()
             .contains(&format!("mesh_notice {id} count=2 sent"))

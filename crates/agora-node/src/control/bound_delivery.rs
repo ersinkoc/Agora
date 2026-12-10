@@ -131,14 +131,16 @@ fn deliver(
                     match sup.bound_adapter_ready(&id, adapter) {
                         Err(_) => return Outcome::Cancelled(run_changed()),
                         Ok(false) => None,
-                        Ok(true) => match sup.adapter_submit_between_turns(&id, &request.text) {
-                            Ok(call) => call,
-                            Err(_) => {
-                                return Outcome::Cancelled(Error::new(
-                                    ErrorCode::AgentPromptUnsupported,
-                                ))
+                        Ok(true) => {
+                            match sup.adapter_submit_between_turns(&id, &request.text, false) {
+                                Ok(call) => call,
+                                Err(_) => {
+                                    return Outcome::Cancelled(Error::new(
+                                        ErrorCode::AgentPromptUnsupported,
+                                    ))
+                                }
                             }
-                        },
+                        }
                     }
                 };
                 if let Some(call) = call {

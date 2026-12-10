@@ -663,11 +663,14 @@ impl Supervisor {
     }
 
     /// ADR-0147: a notice of waiting mesh messages for an adapter agent, only between turns: the call to make outside the lock, or
-    /// `None` when a turn runs or prompts wait behind one (nothing is queued: the notice is for an agent at rest).
+    /// `None` when a turn runs or prompts wait behind one (nothing is queued: the notice is for an agent at rest). `from_mesh`
+    /// marks text the node sends for the mesh (ADR-0167: the Inbox notice goes as `INPUT_SOURCE_MESH`, never as the person's
+    /// prompt); a person's signed prompt (ADR-0153) passes `false`.
     pub fn adapter_submit_between_turns(
         &mut self,
         id: &AgentId,
         text: &str,
+        from_mesh: bool,
     ) -> Result<Option<AdapterCall>, SupervisorError> {
         let Some(e) = self.adapters.get(id) else {
             return Err(SupervisorError::NotFound(id.clone()));
@@ -677,7 +680,7 @@ impl Supervisor {
         }
         // Prepare the call directly. This path can reserve a turn but never puts text in the ordinary prompt queue.
         let turns = e.capabilities.iter().any(|c| c == "turns");
-        let mut call = self.prepare_prompt(id, text, false)?;
+        let mut call = self.prepare_prompt(id, text, from_mesh)?;
         if turns {
             let e = self
                 .adapters

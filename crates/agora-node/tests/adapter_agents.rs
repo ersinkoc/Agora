@@ -1144,7 +1144,7 @@ fn a_structured_inbox_notice_can_open_a_turn_on_the_same_run() {
     const REFUSED_NOTICE: &str = "Inbox notice while the person has the turn";
     const NOTICE: &str = "Read the Mesh Inbox";
     assert!(s
-        .adapter_submit_between_turns(&id, REFUSED_NOTICE)
+        .adapter_submit_between_turns(&id, REFUSED_NOTICE, true)
         .unwrap()
         .is_none());
     person.run().unwrap();
@@ -1154,7 +1154,7 @@ fn a_structured_inbox_notice_can_open_a_turn_on_the_same_run() {
     assert!(!person_turn.iter().any(replied(REFUSED_NOTICE)));
 
     let notice = s
-        .adapter_submit_between_turns(&id, NOTICE)
+        .adapter_submit_between_turns(&id, NOTICE, true)
         .unwrap()
         .unwrap();
     notice.run().unwrap();
@@ -1164,6 +1164,68 @@ fn a_structured_inbox_notice_can_open_a_turn_on_the_same_run() {
         s.list().iter().find(|view| view.id == id).unwrap().run_id,
         run
     );
+    s.stop(&id).unwrap();
+}
+
+/// ADR-0167 provenance: the node's Inbox notice reaches the adapter as `INPUT_SOURCE_MESH`, a person's prompt (queued or signed and
+/// sent between turns, ADR-0153) as `INPUT_SOURCE_USER`. The text is the same; only the source tells them apart.
+#[test]
+fn an_inbox_notice_reaches_the_adapter_as_mesh_input() {
+    use agora_node::supervisor::Submit;
+
+    let e = env("standby-source");
+    let mut s = supervisor();
+    s.register(
+        Manifest::parse(&format!(
+            "kind = \"fake-turns\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\", \"--turns\"]\n",
+            fake_agent()
+        ))
+        .unwrap(),
+    );
+    let id = s
+        .start(
+            &StartRequest {
+                kind: "fake-turns".into(),
+                checkout: e.repo.clone(),
+                worktree_root: e.dir.join("worktrees"),
+                name: "standby-source".into(),
+                base: None,
+            },
+            Instant::now(),
+        )
+        .unwrap();
+    settle(&mut s, &id, AgentState::Idle);
+    let said = |expected: &'static str| move |event: &SupervisorEvent| matches!(event, SupervisorEvent::Adapter { event: AdapterEvent::Chat { item: ChatItem::Text(text), .. }, .. } if text == expected);
+    const USER: &str = "source:INPUT_SOURCE_USER";
+    const MESH: &str = "source:INPUT_SOURCE_MESH";
+
+    let Submit::Send(person) = s
+        .adapter_submit(&id, "say-source", |_| panic!("queued"))
+        .unwrap()
+    else {
+        panic!("idle adapter should start the person's turn");
+    };
+    person.run().unwrap();
+    let turn = until(&mut s, said(USER));
+    assert!(!turn.iter().any(said(MESH)));
+    settle(&mut s, &id, AgentState::Idle);
+
+    let notice = s
+        .adapter_submit_between_turns(&id, "say-source", true)
+        .unwrap()
+        .expect("an idle adapter takes the notice");
+    notice.run().unwrap();
+    let turn = until(&mut s, said(MESH));
+    assert!(!turn.iter().any(said(USER)));
+    settle(&mut s, &id, AgentState::Idle);
+
+    let signed = s
+        .adapter_submit_between_turns(&id, "say-source", false)
+        .unwrap()
+        .expect("an idle adapter takes the person's prompt");
+    signed.run().unwrap();
+    let turn = until(&mut s, said(USER));
+    assert!(!turn.iter().any(said(MESH)));
     s.stop(&id).unwrap();
 }
 
