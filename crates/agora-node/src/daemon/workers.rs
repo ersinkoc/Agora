@@ -181,9 +181,22 @@ pub(super) fn resume_round(
         let Some(_running) = ctx.admit() else {
             return;
         };
-        if crate::control::resume_agent(ctx, &id, false, carry).is_ok() {
-            ledger.mark_auto_resumed(&id, now_ms());
-            brought += 1;
+        match crate::control::resume_agent(ctx, &id, false, carry) {
+            Ok(_) => {
+                ledger.mark_auto_resumed(&id, now_ms());
+                brought += 1;
+                crate::log_line!("resume: {id}: brought back");
+            }
+            // Operational log: the code and the names of its parameters, never their values (a folder or a session id stays out).
+            Err(e) => crate::log_line!(
+                "resume: {id}: refused {} ({})",
+                e.code.as_str(),
+                e.params
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
         }
     }
 }

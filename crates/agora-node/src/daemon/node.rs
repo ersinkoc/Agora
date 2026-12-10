@@ -1009,22 +1009,37 @@ impl Node {
         let resume = read_policy(&cfg.data_dir.join(POLICY_FILE)).resume;
         let carry_on = !resume.no_carry_on;
         let started_ms = now_ms();
-        let mut waiting: std::collections::VecDeque<String> = ledger
-            .interrupted()
-            .into_iter()
-            .filter(|e| {
-                let wanted = if resume.set {
-                    resume.covers(&e.kind, Path::new(&e.folder))
-                } else {
-                    cfg.resume_all
-                };
-                wanted
-                    && !e.session_id.is_empty()
-                    && started_ms.saturating_sub(e.auto_resumed_at_ms) >= AUTO_RESUME_COOLDOWN_MS
-            })
-            .map(|e| e.agent_id)
-            .take(AUTO_RESUME_TOTAL)
-            .collect();
+        let interrupted = ledger.interrupted();
+        // Why each interrupted agent is or is not brought back, counted for one operational line (a reboot that brought nothing back
+        // left no trace of why, 2026-12-10).
+        let (mut not_covered, mut no_session, mut cooling, mut over) =
+            (0usize, 0usize, 0usize, 0usize);
+        let mut waiting: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+        for e in &interrupted {
+            let wanted = if resume.set {
+                resume.covers(&e.kind, Path::new(&e.folder))
+            } else {
+                cfg.resume_all
+            };
+            if !wanted {
+                not_covered += 1;
+            } else if e.session_id.is_empty() {
+                no_session += 1;
+            } else if started_ms.saturating_sub(e.auto_resumed_at_ms) < AUTO_RESUME_COOLDOWN_MS {
+                cooling += 1;
+            } else if waiting.len() >= AUTO_RESUME_TOTAL {
+                over += 1;
+            } else {
+                waiting.push_back(e.agent_id.clone());
+            }
+        }
+        // Operational log: counts only.
+        crate::log_line!(
+            "resume: {} interrupted at start, {} to bring back (not covered {not_covered}, no session {no_session}, in cooldown \
+             {cooling}, over the limit {over})",
+            interrupted.len(),
+            waiting.len()
+        );
         resume_round(&ctx, &ledger, &mut waiting, carry_on);
         let resume_ctx = Arc::clone(&ctx);
         let commands = Arc::clone(&ctx);
