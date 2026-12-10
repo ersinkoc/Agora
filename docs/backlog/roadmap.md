@@ -173,6 +173,9 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
 
   Checkpoint-fetch hardening is tracked separately in [follow-ups](follow-ups.md) and t-4618.
 
+- [ ] **M8.12 Project flows** ([ADR-0169](../adr/0169-flows-how-a-projects-work-moves.md), Accepted, in progress, t-5521).
+  Phase (a) starts with the schema and validator, then runs a flow on a one-machine board before adding shared boards and the window.
+
 ---
 
 ## M0. Land what is open (2026-11-26)
@@ -372,7 +375,9 @@ checkpoint and retention decision.
   - [x] the event and the snapshot field (`AgentRunsInside`, `AgentSnapshot.runs_inside`; schema approved 2026-11-26)
   - [x] the "Claude Code in Shell" chip in the windows and the TUI line
   - [x] the **win** lookup (step 3, measured on WHITE first; ADR-0094 Amendment A)
-- [x] **M3.5 The diff names every changed file** (ADR-0071, **schema**): `GitDiffResult.paths`, the review screen says what is not shown (t-625; the terminal client lists them too, without reading one on its own yet)
+- [x] **M3.5 Changed file names survive a cut diff** (ADR-0071, **schema**). `GitDiffResult.paths` carries a separately bounded
+  list. The review screen says what is not shown (t-625). The terminal client lists the paths too. Reading one on its own in the
+  terminal client remains open.
 - [x] **M3.6 A reply keeps its link across machines** (ADR-0074, schema approved 2026-11-28): `MeshPost.message_id` / `reply_to`, the broker and hub checks
 - [x] **M3.7 Workspace clean-up and disk limits** (ADR-0064): the node cleans what it created, "Clean up workspaces", build output apart, disk watch, the cap
   - [x] the node records its worktrees and removes them after the grace period when nothing would be lost; `agora workspaces [clean]`;
@@ -382,7 +387,7 @@ checkpoint and retention decision.
   - [x] the clean-up buttons in the windows (**schema**, approved 2026-11-30): the commands, node and hub done; the web window's
     **Clean up workspaces** and a closed agent's **Remove workspace…** (t-325); the terminal client's "Clean up workspaces on a
     machine…" and "Remove the selected agent's workspace…" in its palette (t-617)
-- [x] **M3.8 Direct client ↔ node terminal path** (ADR-0023): measured against the relay first; built only if the budget needs it.
+- [x] **M3.8 Measure whether terminals need a direct path** (ADR-0023): measured the existing relay against the performance budgets.
   Closed 2026-12-03 as not needed for now: the relay meets the budgets on one machine (echo 1.1 ms p95) and over a LAN (3.7 ms);
   a hub across a WAN is the case to measure and build for (follow-ups; `docs/design/performance.md`, "Through the hub relay")
 - [ ] **M3.9 Any machine can be the hub** (ADR-0086, staged)
@@ -393,7 +398,7 @@ checkpoint and retention decision.
   - [x] continuous replication with a drill (design: `docs/design/hub-replication.md`; Amendment B accepted, K7, ce366ce23; built
     in t-947, the audit hash chain first; its last step 19936886e, 2026-12-04): a standby copy follows the hub, and
     `agora hub takeover --from-standby` makes it the hub.
-  - [ ] automatic takeover (3+ machines).
+  - [ ] automatic takeover (3+ machines, t-3558, in progress).
     - Done:
       - ADR-0086 Amendment E is Accepted (1b3fde209), with [the plan](../reviews/2026-12-06-automatic-hub-takeover-plan.md);
       - its pure rules are in agora-core (37e6b550b, 8b6e3cd18, 14abfb4f0);
@@ -504,15 +509,16 @@ Items already in M2 and M3 are not repeated here.
   - [x] ADR-0119 Amendment A (K11): the asking node's recorded depth still counts after the hub loses its chain record.
 - [x] **M7.2 Leases across a node restart** (ADR-0039): #1243, in 0.3.40
 - [x] **M7.3 A node with a clock behind** (ADR-0085 Amendment A): keeps its request, accepts a certificate up to 24 h ahead, and
-  `agora doctor` says the clock may be wrong. Left: the "needs to join again" card in the window (**schema** for the card)
+  `agora doctor` says the clock may be wrong.
+  - [ ] **Rejoin card** (**schema**): show in the window when the machine needs to join again.
 - [x] **M7.4 Where am I signed in** (ADR-0067 rung 5): the session list with revoke; the rung-4 banner (2026-12-01, `scripts/e2e-sessions.mjs`)
 - [x] **M7.5 Pairing leftovers** (ADR-0065): the owner's devices trusted in the same step, the push notice, discovery over IPv6
   (**schema**): all three built 2026-12-02, Windows' IPv6 socket and index included (9586a7ba6). The typed number (decision 3b) waits
   on the PAKE decision.
 - [x] **M7.6 Prices and the panel** (ADR-0021, ADR-0056): periodic price-catalog fetch (off until `agora hub prices auto on`), owner
   overrides (`agora hub prices set|unset|show`), manifest `model_map`, `agora panel` and `agora web` opening the browser, an exclusive
-  bind of the panel port. Left: the desktop app's stored port, ADR-0033's declared-provider lookup (plain `agora` opens the panel on a node-only machine:
-  done 2026-11-30)
+  bind of the panel port. Plain `agora` opens the panel on a node-only machine when the browser is its chosen interface (done
+  2026-11-30). The desktop app saves and retries its preferred tunnel port. ADR-0033's declared-provider lookup remains open.
 - [ ] **M7.7 ACP authenticate** (ADR-0092 steps 2 and 3, **human** to verify): the states in the window; the registry update job.
   Done 2026-12-01 (t-591): the update job as a reviewed script (step 3) and `agent.sign_in_required` with the methods (step 2's slice);
   choosing a method in the window: decided 2026-12-01 (option A of [the plan](../design/acp-authenticate.md)) and built in t-606 (schema
@@ -532,4 +538,7 @@ Items already in M2 and M3 are not repeated here.
   is used across a WAN with window and node together and that hairpin's measured echo passes 16 ms (follow-ups; the estimate
   `2 × RTT + ~1 ms` does beyond about 7 ms of round trip; `docs/design/performance.md`, "Through the hub relay")
 - [ ] **M7.12 A documentation site** (G14, Q15, **decision**)
+- [ ] **M7.13 Update installed coding agents from the window**
+  ([ADR-0166](../adr/0166-self-update-installed-coding-agents.md), Accepted, in progress, t-5518). The node plans and runs its
+  manifest-declared updater with the owner's signed approval, then reports the installed version.
 

@@ -17,10 +17,10 @@ Status: living document. Decisions referenced here are recorded in `adr/`.
 
 - **Hub-and-spoke.** Nodes connect to the hub; clients connect to the hub. Clients do not connect to nodes
   directly today (ADR-0002); a direct client ↔ node path for terminals is accepted but not built (ADR-0023). One hub is
-  authoritative; the owner can move it to another machine with a signed manual takeover (ADR-0086). A standby kept current by
-  continuous replication, and automatic takeover, are accepted but not built yet.
-- **Outbound by default.** Nodes dial the hub (WSS or QUIC with mTLS), so nodes behind NAT/firewalls work
-  without opening ports.
+  authoritative. The owner can move it to another machine with a signed manual takeover, including from a standby kept current
+  by continuous replication (ADR-0086). Automatic takeover is in progress (t-3558).
+- **Outbound by default.** Nodes dial the hub over WebSocket with mutual TLS for remote links, so nodes behind NAT/firewalls work
+  without opening ports. QUIC is deferred (M7.11 in the [roadmap](backlog/roadmap.md)).
 - **SSH bootstrap.** For machines where the user cannot or will not install a service, the hub connects
   over SSH: the owner installs the node there once (`agora hub ssh install NAME`, ADR-0034, or by hand), and the node dials
   back through a reverse tunnel the hub holds (`ssh -N -R`, ADR-0032; the tunnel installs nothing). `agora node stdio` remains for
