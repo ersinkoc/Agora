@@ -435,20 +435,21 @@ pub(super) fn subscribe(
     let id = agent_of_terminal(&sub.terminal_id).ok_or_else(|| {
         Error::new(ErrorCode::AgentNotFound).with("agent_id", sub.terminal_id.as_str())
     })?;
-    let guard = ctx.sup();
-    // t-606 step B: also a terminal sign-in's terminal (its stream only, never a prompt).
-    let handle = guard
-        .terminal(&id)
-        .or_else(|| guard.sign_in_terminal(&id))
+    use crate::terminal::TerminalKey;
+    // t-5903: from the node's list of terminals, as input is (t-5867), never under the supervisor's lock, which an agent's start holds
+    // across its worktree and spawn. t-606 step B: also a terminal sign-in's terminal (its stream only, never a prompt).
+    let key = |k: fn(String) -> TerminalKey| k(id.as_str().to_string());
+    let link = ctx
+        .terminals
+        .get(&key(TerminalKey::Agent))
+        .or_else(|| ctx.terminals.get(&key(TerminalKey::SignIn)))
         .ok_or_else(|| {
             Error::new(ErrorCode::AgentNotFound).with("agent_id", sub.terminal_id.as_str())
         })?;
-    // ADR-0100: the window's count, capped by what the terminal keeps (and by the replay's byte cap).
-    // Subscribed after the supervisor's lock is let go: copying and formatting a history must not hold up other commands.
+    // ADR-0100: the window's count, capped by what the terminal keeps (and by the replay's byte cap). Copying and formatting a history
+    // holds no lock but the terminal's own.
     let lines = usize::try_from(sub.history_lines).unwrap_or(usize::MAX);
-    let watch = handle.watch();
-    drop(guard);
-    let (history, snap, subscription) = watch.subscribe_with_history(lines);
+    let (history, snap, subscription) = link.watch().subscribe_with_history(lines);
     Ok(Subscribed {
         history,
         snap,

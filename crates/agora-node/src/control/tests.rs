@@ -1467,9 +1467,10 @@ mod listed_terminal_tests {
     use super::*;
 
     /// t-5867: a person's keys and size reach a terminal while the supervisor's lock is held (an agent's start or stop holds it for
-    /// 80–160 ms), and once the agent is stopped they are refused as before: `agent.not_found`.
+    /// 80–160 ms), and so does a new window's subscription (t-5903); once the agent is stopped they are refused as before:
+    /// `agent.not_found`.
     #[test]
-    fn input_and_size_reach_a_terminal_while_the_supervisor_is_busy() {
+    fn input_size_and_a_subscription_reach_a_terminal_while_the_supervisor_is_busy() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
             return;
         }
@@ -1541,17 +1542,26 @@ mod listed_terminal_tests {
                 data: b"echo listed-$((6*7))\n".to_vec(),
             }));
             let sized = k.call(Cmd::TerminalResize(v1::TerminalResize {
-                terminal_id: tid2,
+                terminal_id: tid2.clone(),
                 cols: 91,
                 rows: 29,
             }));
-            let _ = tx.send((typed, sized));
+            let watched = k.call_on(
+                5,
+                Cmd::TerminalSubscribe(v1::TerminalSubscribe {
+                    terminal_id: tid2,
+                    format: "terminal.raw".into(),
+                    history_lines: 100,
+                }),
+            );
+            let _ = tx.send((typed, sized, watched));
         });
-        let (typed, sized) = rx
+        let (typed, sized, watched) = rx
             .recv_timeout(Duration::from_secs(10))
-            .expect("input and size waited for the supervisor's lock");
+            .expect("input, size or a subscription waited for the supervisor's lock");
         assert!(matches!(typed, Ok(Ok(_))), "{typed:?}");
         assert!(matches!(sized, Ok(Ok(_))), "{sized:?}");
+        assert!(matches!(watched, Ok(Ok(_))), "{watched:?}");
         drop(held);
         let (mut seen, mut size) = (Vec::new(), None);
         let end = Instant::now() + Duration::from_secs(10);
@@ -1593,12 +1603,24 @@ mod listed_terminal_tests {
             .is_none());
         let refused = c
             .call(Cmd::TerminalInput(v1::TerminalInput {
-                terminal_id: tid,
+                terminal_id: tid.clone(),
                 data: b"x".to_vec(),
             }))
             .unwrap()
             .unwrap_err();
         assert_eq!(refused.code, "agent.not_found");
+        let unwatched = c
+            .call_on(
+                7,
+                Cmd::TerminalSubscribe(v1::TerminalSubscribe {
+                    terminal_id: tid,
+                    format: "terminal.raw".into(),
+                    history_lines: 0,
+                }),
+            )
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(unwatched.code, "agent.not_found");
         drop(c);
         drop(server);
         std::fs::remove_dir_all(dir).unwrap();

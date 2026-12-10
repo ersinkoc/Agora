@@ -1132,7 +1132,8 @@ pub enum TerminalKey {
     SignIn(String),
 }
 
-/// t-5867: what input and a size change need of a listed terminal, without its handle: its screen and a way to write to it.
+/// t-5867: what input, a size change and a subscription (t-5903) need of a listed terminal, without its handle: its screen and a way to
+/// write to it.
 #[derive(Clone)]
 pub struct TerminalLink {
     inner: Arc<Inner>,
@@ -1148,6 +1149,13 @@ impl TerminalLink {
     /// [`TerminalHandle::resize`].
     pub fn resize(&self, size: Size) -> io::Result<()> {
         resize_in(&self.inner, &self.input.control, size)
+    }
+
+    /// [`TerminalHandle::watch`] (t-5903: a subscription found through the list).
+    pub fn watch(&self) -> TerminalWatch {
+        TerminalWatch {
+            inner: Arc::clone(&self.inner),
+        }
     }
 }
 
