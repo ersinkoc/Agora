@@ -43,7 +43,7 @@ pub(crate) fn standby(say: &Say, o: &Opts) -> ExitCode {
         ["show"] => show(say, &data),
         [id, word @ ("on" | "off")] if file_name_ok(id) => ask(say, &data, id, *word == "on"),
         _ => {
-            say.err(key!("cli-standby-usage"), &[]);
+            say.err(key!("cli-agent-standby-usage"), &[]);
             ExitCode::from(2)
         }
     }
@@ -64,7 +64,7 @@ fn ask(say: &Say, data: &Path, id: &str, on: bool) -> ExitCode {
         .is_err()
     {
         say.err(
-            key!("cli-standby-unwritable"),
+            key!("cli-agent-standby-unwritable"),
             &[("dir", data.display().to_string().into())],
         );
         return ExitCode::from(1);
@@ -90,7 +90,7 @@ fn ask(say: &Say, data: &Path, id: &str, on: bool) -> ExitCode {
                 Some(outcome) => say_outcome(say, id, outcome),
                 None => {
                     say.err(
-                        key!("cli-standby-no-answer"),
+                        key!("cli-agent-standby-no-answer"),
                         &[("agent_id", id.to_string().into())],
                     );
                     ExitCode::from(1)
@@ -105,20 +105,20 @@ fn say_outcome(say: &Say, id: &str, outcome: Outcome) -> ExitCode {
     let agent = [("agent_id", id.to_string().into())];
     match outcome {
         Outcome::Bound(_) => {
-            say.out(key!("cli-standby-on"), &agent);
+            say.out(key!("cli-agent-standby-on"), &agent);
             ExitCode::SUCCESS
         }
         Outcome::Off => {
-            say.out(key!("cli-standby-off"), &agent);
+            say.out(key!("cli-agent-standby-off"), &agent);
             ExitCode::SUCCESS
         }
         Outcome::Refused(why) => {
             let k = match why {
-                Refusal::Policy => key!("cli-standby-refused-policy"),
-                Refusal::NotRunning => key!("cli-standby-refused-not_running"),
-                Refusal::Unsupported => key!("cli-standby-refused-unsupported"),
-                Refusal::Stale => key!("cli-standby-refused-stale"),
-                Refusal::Unreadable => key!("cli-standby-refused-unreadable"),
+                Refusal::Policy => key!("cli-agent-standby-refused-policy"),
+                Refusal::NotRunning => key!("cli-agent-standby-refused-not_running"),
+                Refusal::Unsupported => key!("cli-agent-standby-refused-unsupported"),
+                Refusal::Stale => key!("cli-agent-standby-refused-stale"),
+                Refusal::Unreadable => key!("cli-agent-standby-refused-unreadable"),
             };
             say.err(k, &agent);
             ExitCode::from(1)
@@ -139,7 +139,7 @@ fn answer_since(data: &Path, id: &str, at: u64) -> Option<Outcome> {
 fn show(say: &Say, data: &Path) -> ExitCode {
     let ids = agora_node::mesh_standby::read_bound(data);
     if ids.is_empty() {
-        say.out(key!("cli-standby-none"), &[]);
+        say.out(key!("cli-agent-standby-none"), &[]);
     }
     for id in ids {
         println!("{id}");
