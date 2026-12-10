@@ -1,1 +1,0 @@
-- Drag an agent tab to any edge of its own tab group to split the pane in that direction. The drop preview shows where the tab will go (t-5496).

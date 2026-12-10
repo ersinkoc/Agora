@@ -1,1 +1,0 @@
-- The holder cleans up a crashing adapter's process group on Unix even when the adapter exits between checks (t-5409).

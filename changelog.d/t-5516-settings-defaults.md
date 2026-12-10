@@ -1,1 +1,0 @@
-- Settings marks changed preferences and names their defaults. Reset an individual preference or confirm the changes for a whole section.

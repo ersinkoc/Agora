@@ -1,1 +1,0 @@
-- Polish phone labels, navigation, touch hints, and 44 px tap targets across Settings, Machines, Office, and Start an agent (t-5502).

@@ -1,1 +1,0 @@
-- `agora status` now shows, on a hub with three or more machines, how often your Agora would have paused had automatic takeover been on, and, on a standby, how often the hub went silent for 90 s or more. Automatic takeover stays off; nothing pauses (ADR-0086 Amendment E, t-3558).

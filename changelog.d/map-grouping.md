@@ -1,1 +1,0 @@
-- The Map in Office groups agents by machine or project, labels agents with room for their names, and explains the links and state rings (t-5505).

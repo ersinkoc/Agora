@@ -1,1 +1,0 @@
-- Settings and Usage say things plainly: agents from the public list are "Not tried yet" (no more "ACP registry"), Usage gives a project's tokens their unit and says "no tokens yet" instead of a bare 0, and Helpers' card is titled Helpers (t-5503).

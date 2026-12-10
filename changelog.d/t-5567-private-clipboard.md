@@ -1,1 +1,0 @@
-- Share copied text with your approved devices from the private Clipboard and paste it into the agent draft or terminal you chose.

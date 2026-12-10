@@ -1,1 +1,0 @@
-- Keep the Windows desktop title bar and window buttons consistent across Machines, Activity, Settings, focused agents, and narrow layouts.

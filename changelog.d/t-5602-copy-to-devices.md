@@ -1,1 +1,0 @@
-- Share a reviewed Last Reply or terminal Copy offer with your approved devices using **Copy to your devices** (t-5602).

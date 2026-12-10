@@ -1,1 +1,0 @@
-- On the Needs you place, the right sidebar no longer repeats it as a tab, and with nothing waiting the place has no empty list column.

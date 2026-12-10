@@ -1,5 +1,0 @@
-- Phone and Lock (t-5395):
-  - on a phone, the "not trusted yet" card's Settings is a full-width button;
-  - More calls the place Office, as the rail does;
-  - Agents' Machine / Project / Agent / State tabs and Board's column tabs each take a finger (44 px);
-  - after Lock (or the idle lock), the sign-in page says "Locked. Agents keep running."

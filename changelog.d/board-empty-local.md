@@ -1,1 +1,0 @@
-- An empty Board on a project held on one machine says that machine's agents add its tasks, and how a person gets one there.

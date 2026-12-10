@@ -1,1 +1,0 @@
-- Board and Home now follow your project list: a project you removed no longer crowds them, pinned projects come first, and every project row has the same ⋯ menu (Pin, Colour, Plan limits, Remove from list). A removed project comes back with Undo, from Board's folded "Removed" group, or from its board while that board is still open (t-5494).

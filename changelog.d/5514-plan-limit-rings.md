@@ -1,1 +1,0 @@
-- See five-hour and weekly plan usage in rings alongside the existing bars. Usage groups machines by the plan group you named, and a running agent’s Plan limits button shows its machine’s shared readings and reset times (t-5514).

@@ -1,1 +1,0 @@
-- Search Settings by name or description from its section list or the command palette. Choosing a result brings the matching setting into view.

@@ -1,7 +1,0 @@
-- Finish details (t-5394):
-  - on a phone, the chat's Mode shows its whole name before it is cut;
-  - Needs you's list names the machine first;
-  - Usage's fullest context keeps the agent's name and shortens the bar instead;
-  - every close row in a tab's menu has its icon;
-  - the place counts and a plan's "1 of 2 done" use the 12 px size;
-  - the command palette lists "Close agent" under Actions, with the Stop sign, apart from the rows that open the agent.

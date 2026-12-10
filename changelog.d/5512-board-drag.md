@@ -1,1 +1,0 @@
-- Move Board cards with a mouse or pen using the same permissions and confirmations as the card menu. Reorder Backlog cards with drag or Move up and Move down (t-5512).

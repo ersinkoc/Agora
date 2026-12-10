@@ -1,1 +1,0 @@
-- Checkpoint fetches use a private Git directory. They refuse checkout-local includes and require a full clone when the checkpoint is missing. Global HTTP settings scoped to the checkout with `includeIf.gitdir` do not apply to the private fetch directory (t-4618).

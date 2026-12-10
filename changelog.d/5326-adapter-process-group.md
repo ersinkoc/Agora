@@ -1,1 +1,0 @@
-- What an agent's adapter started no longer runs on after the adapter crashed or was given up on (macOS, Linux and Windows; t-5326).

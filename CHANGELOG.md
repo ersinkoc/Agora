@@ -6,6 +6,125 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.65
+
+- Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.64 keeps working with it.
+- The hub's database moves to store version 28 on its first start (the private clipboard across devices). A hub of 0.3.64 or
+  older refuses the migrated file. To be able to go back, make a backup before updating (`agora hub backup`), and restore it to
+  go back (`agora hub restore`).
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with
+  `install.sh --desktop` / `install.ps1 -Desktop`.
+- The Board has six columns: Backlog, To do, Doing, Review, Blocked and Done. Drag a card from Backlog to To do to mark it as next;
+  agents are told to take To do first. Blocked shows the tasks that wait on a task that is not done yet. Drag a done task back to
+  Backlog or To do to reopen it. The columns are one row that scrolls sideways when they do not all fit (ADR-0163).
+- An agent's team role is shown after its name wherever the window names it: the agent list, pane heads, task cards, Team chat, the map, the Machines page, the phone's Home and agent pickers. The leader stands out, and a role whose agent is not running is shown dimmed (t-5806).
+- **Start an agent**: show a **New conversation** / **Continue one (N)** choice at the top of the agent column as soon as a session-capable kind is picked, reveal the conversation list in view (or as a sheet on narrow screens), and label the primary button **Continue** when resuming. (t-5885)
+- Show model, effort, and a compact context bar on the second line of each row in the left agent list (t-5849).
+- Offline, an agent's conversation no longer goes blank when you move between places: the window keeps the last one it had. The
+  Agents list's grouping tabs and filter also stay at full strength, so they remain readable.
+- Typing into a terminal no longer stalls for up to a tenth of a second while another agent on the same machine starts or stops.
+  (t-5867)
+- Polish phone labels, navigation, touch hints, and 44 px tap targets across Settings, Machines, Office, and Start an agent (t-5502).
+- `agents_list` and `workspace_status` say for each agent on the same machine whether a message reaches it now (`reach`: waiting,
+  in standby, or only counted until it reads its inbox), and `agora agent standby show` says it for every agent there while one is
+  in standby (ADR-0167).
+- `agora status` now shows, on a hub with three or more machines, how often your Agora would have paused had automatic takeover been on, and, on a standby, how often the hub went silent for 90 s or more. Automatic takeover stays off; nothing pauses (ADR-0086 Amendment E, t-3558).
+- Settings → Advanced has a **Settings file**: export this browser's choices in Settings to a file and import them in another browser.
+  Nothing kept in your Agora is in it (t-5516).
+- A request that stays unanswered is told about again: the needs you sound, a notification while the window is in the background, and
+  its card again after Later, at 10, 30, 70 and 150 minutes by default, one reminder for all that wait. Settings → Notifications →
+  **Remind me about waiting requests** chooses Off, 5, 10, 15 or 30 minutes; the tab title says how long the oldest has waited (t-5810).
+- `agora agent standby AGENT_ID on|off` puts a running chat agent in standby for messages from other agents until it stops, from
+  the machine itself: a message, question or handoff sent to it by name then starts one turn for it with Agora's fixed notice, at
+  most 20 an hour. `agora agent standby show` and `agora doctor` list who is in standby. `mesh.standby = off` in the node's policy
+  turns it off (ADR-0167).
+- Settings has a new **About and updates** section, before Advanced: Agora's version in this window, on the hub and on each machine;
+  a machine's row opens it in Machines to update it (t-5516).
+- Agents are named by their program: "Antigravity", "OpenCode" and "WrongStack" instead of "… (structured)". Where two agents
+  share a name, the Helpers settings and the terminal client's agent list add how each runs, in your language
+  ("Antigravity · Chat") (t-5516).
+- A file write from the window, and the node's own local ignore list, never land in a project's `.git` folder or follow a link or hard link there: a write to `.git/hooks` or `.git/config` is refused, and `info/exclude` is written only as a plain file in git's common folder.
+- A screen whose scrolled box shows a huge `↑ N more` count no longer crashes the node's check of a sent first message (`t-3275`): the count is refused instead of overflowing.
+- A version with build metadata (`0.3.63+abc`, `0.3.50+local`) is now ordered by its numbers, as the release it names: before, `0.3.63+abc` read as older than `0.3.50`, so an update or a hub's release list could offer the wrong version.
+- When Agora tells an idle chat agent that messages from other agents wait for it, its conversation now says so as Agora's own
+  note instead of showing the reminder as a prompt you sent (ADR-0167).
+- Polish desktop targets to at least 24 px, hide the search shortcut chip at 1024 px so the placeholder fits, keep the time left visible on side-panel request lines, and keep the Board's selected project second line unbolded (t-5504).
+- Settings on a phone has the same sections and groups as on the desktop: a list of sections under Find a setting, and each section
+  on its own screen with a way back to the list, instead of the old long page with its strip of tabs (t-5516).
+- Settings keeps the common choices in front: Terminal's lines of history and readable colours, Appearance's theme editor, gallery
+  and theme sync, and Keyboard's keys that stay as they are wait under **More** at the section's end, which opens by itself when a
+  row inside is changed or found. Settings → Agents finds an agent by name and folds the agents not tried in Agora yet and the ones a
+  machine does not have behind their counts; at 1024 px and below the cards stand in one column, so names are not cut (t-5516).
+- Search Settings by name or description from its section list or the command palette. Choosing a result brings the matching setting into view.
+- Right-click menus now offer actions for the item under the pointer, including editing text, opening and copying links, and finding text in a terminal. The desktop app uses its own menus. While a terminal program uses the mouse, Shift+right-click opens the terminal's menu (t-5511).
+- Give the agent name more room in narrower panes and show the conversation state once.
+- Settings marks changed preferences and names their defaults. Reset an individual preference or confirm the changes for a whole section.
+- On the Needs you place, the right sidebar no longer repeats it as a tab, and with nothing waiting the place has no empty list column.
+- Settings starts with the right sidebar folded, gives switches and selects a larger target, and keeps password fields and keyboard command names out of the way until needed (t-5516).
+- Settings and Usage say things plainly: agents from the public list are "Not tried yet" (no more "ACP registry"), Usage gives a project's tokens their unit and says "no tokens yet" instead of a bare 0, and Helpers' card is titled Helpers (t-5503).
+- Share a reviewed Last Reply or terminal Copy offer with your approved devices using **Copy to your devices** (t-5602).
+- The Copy agent name command works in windows opened over plain HTTP.
+- Share copied text with your approved devices from the private Clipboard and paste it into the agent draft or terminal you chose.
+- Keep the Windows desktop title bar and window buttons consistent across Machines, Activity, Settings, focused agents, and narrow layouts.
+- Move Board cards with a mouse or pen using the same permissions and confirmations as the card menu. Reorder Backlog cards with drag or Move up and Move down (t-5512).
+- See five-hour and weekly plan usage in rings alongside the existing bars. Usage groups machines by the plan group you named, and a running agent’s Plan limits button shows its machine’s shared readings and reset times (t-5514).
+- Copy from terminals, conversations and file views when the window is open over a local network address. Failed copies from terminal offers leave the text available to select (t-5567).
+- The Map in Office groups agents by machine or project, labels agents with room for their names, and explains the links and state rings (t-5505).
+- Add the `antigravity` L1 terminal agent manifest (`agy`) beside `antigravity-acp`, with launch options, model/effort settings, resume command, and fixture screens (t-5515).
+- Drag an agent tab to any edge of its own tab group to split the pane in that direction. The drop preview shows where the tab will go (t-5496).
+- The top bar says "Catching up" while the window is a few seconds behind what your Agora sends it, on a slow link or a busy device,
+  and the mark goes once it has caught up. Phones and hidden tabs do not measure it (t-5406).
+- The Board never scrolls as a page: its title, filter and column heads stay, and Backlog, Doing and Done each scroll their own cards,
+  50 at a time with Show more. Where the board is too narrow for its columns side by side (1024 px with both sidebars), they are tabs, as
+  on a phone. (t-5499)
+- `agora update` on the machine that runs your Agora also keeps the release for your other machines, so they can be updated to it from the window; Machines says when your Agora keeps no release, and what to enter to keep one (t-5509).
+- Board and Home now follow your project list: a project you removed no longer crowds them, pinned projects come first, and every project row has the same ⋯ menu (Pin, Colour, Plan limits, Remove from list). A removed project comes back with Undo, from Board's folded "Removed" group, or from its board while that board is still open (t-5494).
+- Home's first run has no empty Projects heading, the phone shows a chat agent's state once, and Settings names this device by its browser and system instead of its id.
+- While the window cannot reach Agora it says so everywhere: the status bar reads "Offline" with the time it last heard from Agora,
+  no machine's dot stays green, and "Retry now" is offered once, in the offline banner, rather than again in the top bar (t-5390).
+- Office: a building's label no longer covers its building: it sits above it, or beside it from the top view. A **Labels** choice on the campus and in a building shows compact labels (the default), full ones, or only who needs you. The panel beside the scene lists one line per row and can be hidden; it starts hidden where it would squeeze a narrow scene (t-5495, t-5498).
+- A checkpoint fetch writes its private refs itself, so a link an agent plants at their Git logs is never written through; a checkout whose refs are in reftable is refused (t-5325).
+- Team chat, Needs you and Home show each empty state once (t-5392).
+- While the window is offline, agents' states read as last known: the Agents list says "Idle", not a ticking "Idle · 7 sec", panes
+  drop their running time, and Home's agent cards are dimmed like the list. Everything returns as soon as the window is back
+  (t-5483).
+- While the window is offline, an agent's helper permissions no longer say "Could not read or change the helper permissions.". They
+  stay as last read, with Revoke disabled until the window is back, and are read again then (t-5476).
+- Extend on "You can type", and the "Typing ended on …" card after a machine comes back, now offer only typing this browser allowed
+  itself, exactly as the machine lists it. Typing that another of your devices allowed, or that the hub lists under your device when this
+  browser never allowed it, shows End and runs out. Typing you allowed before this update shows End only, until you allow it again
+  (t-5452).
+- A window left open while Agora was updated no longer fails or goes blank when it opens a terminal or the Office: the part says
+  "Agora was updated. Reload to continue." with Reload, and one quiet notice says it for the window; nothing reloads by itself, so an
+  unsent draft survives (t-5444).
+- Checkpoint fetches use a private Git directory. They refuse checkout-local includes and require a full clone when the checkpoint is missing. Global HTTP settings scoped to the checkout with `includeIf.gitdir` do not apply to the private fetch directory (t-4618).
+- Phone and Lock (t-5395):
+  - on a phone, the "not trusted yet" card's Settings is a full-width button;
+  - More calls the place Office, as the rail does;
+  - Agents' Machine / Project / Agent / State tabs and Board's column tabs each take a finger (44 px);
+  - after Lock (or the idle lock), the sign-in page says "Locked. Agents keep running."
+- A request is said once: on Home the agent's card under the request card shows only its state, and the side panel's request card
+  reads in two lines, the agent and then what it wants, with the command still whole under them (t-5391).
+- An empty Board on a project held on one machine says that machine's agents add its tasks, and how a person gets one there.
+- An agent that puts a link in its repository's branch logs can no longer make the node write through it when another agent
+  starts there: the node refuses the start, and its own git records the node's name instead of the repository's (t-5315).
+- The holder cleans up a crashing adapter's process group on Unix even when the adapter exits between checks (t-5409).
+- GitHub actions from a machine keep working after many sends. The record of sent actions now makes room by size, where it used to
+  fill up after about 850 actions and refuse every later one, and an action that was sent is no longer recorded as unknown when
+  the record was nearly full (t-5261).
+- Finish details (t-5394):
+  - on a phone, the chat's Mode shows its whole name before it is cut;
+  - Needs you's list names the machine first;
+  - Usage's fullest context keeps the agent's name and shortens the bar instead;
+  - every close row in a tab's menu has its icon;
+  - the place counts and a plan's "1 of 2 done" use the 12 px size;
+  - the command palette lists "Close agent" under Actions, with the Stop sign, apart from the rows that open the agent.
+- Changes names each change by its project and branch (or its agent) instead of the folder's full path, which moves to the second line.
+- What an agent's adapter started no longer runs on after the adapter crashed or was given up on (macOS, Linux and Windows; t-5326).
+- An agent start whose worktree could not be made no longer leaves its new branch behind, so starting again on that branch works
+  (t-5359).
+- Shorter private temp paths let a confined WrongStack agent reach its kanban helper on macOS with the default temporary directory.
+
 ## 0.3.64
 
 - Update the hub first, then the machines: the hub serves the window, and a machine left on 0.3.63 keeps working with it.
