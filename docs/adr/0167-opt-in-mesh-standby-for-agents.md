@@ -1,7 +1,5 @@
 # ADR-0167: Opt-in Mesh standby for agents
-Status: Proposed
-
-Not accepted. Nothing here may be built until the maintainer accepts it.
+Status: Accepted (the maintainer explicitly approved ADR-0167)
 
 ## Context
 
@@ -13,7 +11,7 @@ On Blackview an agent received a leader's test message inside `inbox_wait` and r
 machine first needs an ordinary Mesh message and a reply, because `ask` is local. A delivered message and an agent's confirmed
 receipt are distinct observations.
 
-## Proposed decision
+## Decision
 
 1. The owner can enroll a specific running agent in standby, subject to the node's local policy. Enrollment is off by default and
    bound to the current run. A stopped agent stays stopped. The hub and the project leader have no authority to enroll agents on
