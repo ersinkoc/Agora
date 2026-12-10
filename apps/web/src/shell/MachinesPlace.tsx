@@ -15,6 +15,7 @@ import type { MachineModel } from '../net/view';
 import type { AgentTileModel } from '../model';
 import type { Place, PlaceProps } from './place';
 import { SideHead } from './sideHead';
+import { machineRowMenu } from '../components/NetworkView';
 import { MainHead } from './mainHead';
 
 export type MachineRole = 'hub' | 'standby' | 'machine';
@@ -64,7 +65,7 @@ const agentsOn = (m: MachineModel, fleet: readonly AgentTileModel[]) => fleet.fi
 
 // t-4271 (the t-4232 gap audit, item 12): the second area, as every other place has one: All machines (how many are online), then each
 // machine in the main area's order with its state; a row shows that machine alone, and the crumb names it.
-function MachinesSecond({ state, nav }: PlaceProps) {
+function MachinesSecond({ state, nav, actions }: PlaceProps) {
   const list = machineOrder(state.machines);
   const chosen = list.some((m) => m.id === nav.item);
   const online = list.filter((m) => m.online).length;
@@ -73,7 +74,7 @@ function MachinesSecond({ state, nav }: PlaceProps) {
     <div className="shell-list">
       <ListRow current={!chosen} onClick={() => nav.go('machines')} leading={<Icon name="machine" className="size-4 text-muted" />} label={t('shell-all-machines')}
         meta={<span className="shell-meta">{`${online}/${list.length}`}</span>} />
-      {list.map((m) => <ListRow key={m.id} current={nav.item === m.id} onClick={() => nav.go('machines', m.id)} leading={<span aria-hidden className={`shell-dot ${m.online ? 'shell-dot--on' : ''}`} />}
+      {list.map((m) => <ListRow key={m.id} current={nav.item === m.id} onClick={() => nav.go('machines', m.id)} menu={machineRowMenu(m, actions.start)} leading={<span aria-hidden className={`shell-dot ${m.online ? 'shell-dot--on' : ''}`} />}
         label={<span className="shell-two"><b>{visible(m.name)}</b><span>{m.online ? t('ide-status-agents', { count: agentsOn(m, state.fleet).length }) : t('shell-machine-offline')}</span></span>} />)}
     </div>
   </>;

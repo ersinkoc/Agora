@@ -77,25 +77,33 @@ describe('the right-click menu', () => {
     act(() => { row().dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', bubbles: true, cancelable: true })); });
     expect(menu()).toBeNull();
   });
-  it('the innermost element with a menu answers, and a text field keeps the browser\'s own menu', () => {
+  it('the innermost element with a menu answers, and a text field gets the window\'s field menu, never the browser\'s (t-5511)', () => {
     act(() => root.render(<Row items={[{ label: 'Outer' }]} inner={[{ label: 'Inner item' }]} />));
     fire(host.querySelector('[data-testid=inner]') as Element, 'contextmenu', { button: 2, clientX: 5, clientY: 5 });
     expect(openContextMenuNow()?.label).toBe('Inner menu');
     act(() => closeContextMenu());
     const e = fire(host.querySelector('[data-testid=field]') as Element, 'contextmenu', { button: 2, clientX: 5, clientY: 5 });
-    expect(e.defaultPrevented).toBe(false);
-    expect(menu()).toBeNull();
+    expect(e.defaultPrevented).toBe(true);
+    expect(openContextMenuNow()?.label).toBe('Edit');
   });
-  it('text the person selected keeps the browser\'s own menu; the word a Mac selects on the right press itself does not', () => {
+  it('text the person selected puts Copy first (t-5511); the word a Mac selects on the right press itself does not', () => {
     act(() => root.render(<Row items={[{ label: 'Open' }]} />));
     const word = row().firstChild as Text;
     const select = () => { const r = document.createRange(); r.setStart(word, 0); r.setEnd(word, 3); getSelection()?.removeAllRanges(); getSelection()?.addRange(r); };
-    // Selected before the press: the browser's menu, to copy it.
+    // Selected before the press: Copy first, then the row's own items, and never the browser's menu.
     select();
     fire(row(), 'mousedown', { button: 2 });
     let e = fire(row(), 'contextmenu', { button: 2, clientX: 5, clientY: 5 });
-    expect(e.defaultPrevented).toBe(false);
-    expect(menu()).toBeNull();
+    expect(e.defaultPrevented).toBe(true);
+    expect(labels()).toEqual(['Copy', 'Open']);
+    act(() => closeContextMenu());
+    // WebKit can also clear a real selection before contextmenu. Copy uses the text from the right press.
+    select();
+    fire(row(), 'pointerdown', { button: 2, pointerType: 'mouse' });
+    getSelection()?.removeAllRanges();
+    fire(row(), 'contextmenu', { button: 2 });
+    expect(labels()).toEqual(['Copy', 'Open']);
+    act(() => closeContextMenu());
     // Nothing selected at the press, the word selected by WebKit before the menu event: the window's menu, and the highlight goes.
     getSelection()?.removeAllRanges();
     for (const press of [{ button: 2 }, { button: 0, ctrlKey: true }]) {
@@ -107,6 +115,10 @@ describe('the right-click menu', () => {
       expect(getSelection()?.isCollapsed).toBe(true);
       act(() => closeContextMenu());
     }
+    fire(row(), 'mousedown', { button: 2 });
+    select();
+    fire(row(), 'keydown', { key: 'F10', shiftKey: true });
+    expect(labels()).toEqual(['Copy', 'Open']);
   });
   it('a long press on a touch screen opens it, and that press is not also a click', () => {
     vi.useFakeTimers();
@@ -137,10 +149,10 @@ describe('the right-click menu', () => {
     act(() => { vi.advanceTimersByTime(LONG_PRESS_MS * 2); });
     expect(menu()).toBeNull();
   });
-  it('an empty list opens nothing', () => {
+  it('an empty list keeps the web browser menu', () => {
     act(() => root.render(<Row items={[]} />));
     const e = fire(row(), 'contextmenu', { button: 2, clientX: 1, clientY: 1 });
-    expect(e.defaultPrevented).toBe(true);
+    expect(e.defaultPrevented).toBe(false);
     expect(menu()).toBeNull();
   });
 });

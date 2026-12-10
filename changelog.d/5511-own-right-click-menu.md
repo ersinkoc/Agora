@@ -1,0 +1,1 @@
+- Right-click menus now offer actions for the item under the pointer, including editing text, opening and copying links, and finding text in a terminal. The desktop app uses its own menus. While a terminal program uses the mouse, Shift+right-click opens the terminal's menu (t-5511).

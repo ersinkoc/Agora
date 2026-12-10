@@ -15,6 +15,7 @@ const T = {
     useother: 'Use {hub} instead',
     askedca2: '“agora desktop” asked for this hub with another certificate. The certificate above is the one this app trusted before.',
     useca: 'Use this certificate instead',
+    edit: 'Edit', cut: 'Cut', copy: 'Copy', paste: 'Paste', selectAll: 'Select all',
   },
   tr: {
     title: 'Bir hub’a bağlan',
@@ -30,6 +31,7 @@ const T = {
     useother: 'Bunun yerine {hub} hub’ını kullan',
     askedca2: '“agora desktop” bu hub’ı başka bir sertifikayla istedi. Yukarıdaki sertifika, bu uygulamanın daha önce güvendiği sertifika.',
     useca: 'Bunun yerine bu sertifikayı kullan',
+    edit: 'Düzenle', cut: 'Kes', copy: 'Kopyala', paste: 'Yapıştır', selectAll: 'Tümünü seç',
   },
 };
 const t = T[(navigator.language || 'en').toLowerCase().startsWith('tr') ? 'tr' : 'en'];
@@ -106,4 +108,100 @@ invoke('saved').then(async (s) => {
     }, { once: true });
   });
   if (a) await fillAsked(a);
+});
+
+// The connection screen is shipped by itself, before there is a hub to provide the window's menu.
+let fieldMenu;
+let menuField;
+function closeFieldMenu(refocus = false) {
+  if (!fieldMenu) return;
+  fieldMenu.remove();
+  fieldMenu = undefined;
+  if (refocus) menuField.focus({ preventScroll: true });
+  menuField = undefined;
+}
+function editField(field, x, y) {
+  closeFieldMenu();
+  menuField = field;
+  const start = field.selectionStart;
+  const end = field.selectionEnd;
+  const original = field.value;
+  const restore = () => field.setSelectionRange(start, end);
+  const replaceSelection = (value) => {
+    field.setRangeText(value, start, end, 'end');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const exec = (command, value) => {
+    try { return document.execCommand(command, false, value); } catch { return false; }
+  };
+  const sameField = () => document.activeElement === field && field.value === original;
+  const copy = async (cut) => {
+    restore();
+    if (exec(cut ? 'cut' : 'copy')) return;
+    if (typeof navigator.clipboard?.writeText !== 'function') return;
+    try {
+      await navigator.clipboard.writeText(original.slice(start, end));
+      if (cut && sameField()) replaceSelection('');
+    } catch { /* the system declined the clipboard write */ }
+  };
+  const items = [
+    [t.cut, start === end, () => copy(true)],
+    [t.copy, start === end, () => copy(false)],
+  ];
+  if (typeof navigator.clipboard?.readText === 'function') {
+    items.push([t.paste, false, async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (!text || !sameField()) return;
+        restore();
+        if (!exec('insertText', text)) replaceSelection(text);
+      } catch { /* the system declined the clipboard read */ }
+    }]);
+  }
+  items.push([t.selectAll, false, () => field.select()]);
+
+  const menu = document.createElement('div');
+  menu.className = 'field-menu';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', t.edit);
+  for (const [label, disabled, run] of items) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.setAttribute('role', 'menuitem');
+    item.textContent = label;
+    item.disabled = disabled;
+    item.tabIndex = -1;
+    item.addEventListener('click', () => { closeFieldMenu(true); run(); });
+    menu.append(item);
+  }
+  fieldMenu = menu;
+  document.body.append(menu);
+  menu.style.left = `${Math.max(0, Math.min(x, innerWidth - menu.offsetWidth))}px`;
+  menu.style.top = `${Math.max(0, Math.min(y, innerHeight - menu.offsetHeight))}px`;
+  menu.querySelector('button:not(:disabled)').focus();
+  menu.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { event.preventDefault(); closeFieldMenu(true); return; }
+    if (event.key === 'Tab') { closeFieldMenu(true); return; }
+    const items = [...menu.querySelectorAll('button:not(:disabled)')];
+    const current = items.indexOf(document.activeElement);
+    const last = items.length - 1;
+    const next = event.key === 'ArrowDown' ? (current + 1) % items.length
+      : event.key === 'ArrowUp' ? (current + last) % items.length
+      : event.key === 'Home' ? 0 : event.key === 'End' ? last : undefined;
+    if (next !== undefined) { event.preventDefault(); items[next].focus(); }
+  });
+}
+const connectionField = (target) => target === $('hub') || target === $('ca');
+document.addEventListener('pointerdown', (event) => { if (!fieldMenu?.contains(event.target)) closeFieldMenu(); });
+document.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+  if (connectionField(event.target)) editField(event.target, event.clientX, event.clientY);
+  else closeFieldMenu();
+});
+document.addEventListener('keydown', (event) => {
+  if (!connectionField(event.target) || event.altKey || event.ctrlKey || event.metaKey ||
+      !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
+  event.preventDefault();
+  const bounds = event.target.getBoundingClientRect();
+  editField(event.target, bounds.left, bounds.bottom);
 });

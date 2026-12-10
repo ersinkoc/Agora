@@ -1354,7 +1354,12 @@ fn main() {
                 let navigating = app.handle().clone();
                 let opening = app.handle().clone();
                 let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
-                    .initialization_script(nav::NEW_WINDOW_LINKS);
+                    .devtools(cfg!(debug_assertions))
+                    .initialization_script(nav::NEW_WINDOW_LINKS)
+                    // The window's menu handlers run on the page first. Cancel the WebView menu even while a page is loading.
+                    .initialization_script(
+                        "window.addEventListener('contextmenu', event => event.preventDefault());",
+                    );
                 if mac {
                     builder = builder
                         .initialization_script(titlebar::init())

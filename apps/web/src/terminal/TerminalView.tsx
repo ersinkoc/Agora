@@ -18,6 +18,7 @@ import { TypingBar } from './TypingBar';
 import type { TypingPlaces } from './typingChoice';
 import { t } from '../i18n';
 import { registerClipboardTarget } from '../net/clipboardTarget';
+import { openContextMenu } from '../layout/ContextMenu';
 import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote } from '../net/desktopDrop';
 
 interface PendingPaste {
@@ -117,6 +118,20 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
     });
     r.onLinkHover(setLink);
     r.onFindRequest(() => setFinding(true));
+    // t-5511: the terminal's own right-click menu. Paste goes through the same cleaning and line-break question as any paste, and reads
+    // the clipboard only on its press (the browser may ask first); where it cannot be read, Paste is not offered.
+    r.onMenuRequest((x, y, selected, opener) => {
+      if (renderer.current !== r) return;
+      const mine = () => renderer.current === r && sourceNow.current === source && touchNow.current === touch;
+      openContextMenu(t('terminal-menu'), [
+        { label: t('ctx-copy'), disabled: !selected, run: () => { r.copySelection(); r.focus(); } },
+        ...(typeof navigator.clipboard?.readText === 'function' ? [{ label: t('ctx-paste'), run: () => {
+          void navigator.clipboard.readText().then((text) => { if (text && mine()) { r.paste(text); r.focus(); } }, () => undefined);
+        } }] : []),
+        { label: t('ctx-select-all'), run: () => { r.selectAll(); r.focus(); } },
+        { label: t('ctx-find'), divider: true, run: () => setFinding(true) },
+      ], x, y, opener);
+    });
     // The bell is a brief ring round the terminal (and nothing else: no sound, no title change).
     r.onBell(() => {
       el.dataset.bell = '';

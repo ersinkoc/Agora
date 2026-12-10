@@ -2213,6 +2213,19 @@ key-down = Down
 key-left = Left
 key-right = Right
 key-paste = Paste
+# t-5511: the window's own right-click menu, where the browser's used to open (a text field, a link, selected text, a terminal).
+ctx-cut = Cut
+ctx-copy = Copy
+ctx-paste = Paste
+ctx-select-all = Select all
+ctx-open-link = Open link
+ctx-copy-link = Copy link
+ctx-find = Find…
+# The menus' names, for screen readers.
+ctx-field-menu = Edit
+ctx-link-menu = Link
+ctx-text-menu = Selected text
+terminal-menu = Terminal
 
 # ADR-0073: old machines, forgetting machines
 old-machines-title = { $count ->

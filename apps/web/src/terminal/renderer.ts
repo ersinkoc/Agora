@@ -1,5 +1,6 @@
 // The renderer behind an interface (ADR-0017): xterm.js today, swappable for a WebAssembly emulator once the
 // choice is measured against the budgets in ADR-0022. Nothing outside this folder imports xterm.
+import { isContextMenuKey } from '../keys/strokes';
 import { writeClipboardText } from '../net/clipboard';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
@@ -55,6 +56,11 @@ export interface TerminalRenderer {
   onBell(cb: () => void): void;
   /** The find shortcut was pressed in the terminal. */
   onFindRequest(cb: () => void): void;
+  /** A right click or the Menu key asked for the terminal's menu at (`x`, `y`), with or without a selection (t-5511). Not asked while the
+   *  program takes the mouse and Shift is up: then the right button is the program's. The browser's own menu never opens here. */
+  onMenuRequest(cb: (x: number, y: number, selected: boolean, opener: HTMLElement | undefined) => void): void;
+  /** Selects the whole history and screen. */
+  selectAll(): void;
   /** Finds the next (or previous) match of the text in the history and screen; false when there is none. */
   find(text: string, backwards: boolean): boolean;
   clearFind(): void;
@@ -118,6 +124,7 @@ export class XtermRenderer implements TerminalRenderer {
   private pasteGate = new PasteGate();
   private pasteCb: PasteConfirm | undefined;
   private findCb: (() => void) | undefined;
+  private menuCb: ((x: number, y: number, selected: boolean, opener: HTMLElement | undefined) => void) | undefined;
   private findText: string | undefined;
   private scrollCb: ((atBottom: boolean) => void) | undefined;
   private lastAtBottom = true;
@@ -396,6 +403,23 @@ export class XtermRenderer implements TerminalRenderer {
       if (text !== undefined) this.paste(text);
     }, { capture: true, signal });
     el.addEventListener('wheel', (e) => this.onWheel(e), { capture: true, passive: false, signal });
+    // t-5511 (terminal-fidelity.md): a right click never opens the browser's menu over a terminal. While the program takes the mouse, a
+    // plain right click is its button 2 (reported on the press) and opens nothing; Shift+right click, or any right click otherwise, opens
+    // the terminal's own menu. A pane's menu around it sees the event handled and stays shut.
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const pointer = e.button === 2 && (e.clientX !== 0 || e.clientY !== 0);
+      if (pointer && !e.shiftKey && this.term.modes.mouseTrackingMode !== 'none') return;
+      const r = el.getBoundingClientRect();
+      this.menuCb?.(pointer ? e.clientX : r.left, pointer ? e.clientY : r.top, this.term.hasSelection(), this.term.textarea);
+    }, { signal });
+    el.addEventListener('keydown', (e) => {
+      if (e.target !== this.term.textarea || !this.menuCb || !isContextMenuKey(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const bounds = el.getBoundingClientRect();
+      this.menuCb(bounds.left, bounds.top, this.term.hasSelection(), this.term.textarea);
+    }, { capture: true, signal });
     // A finger drags the history (the terminal's own handling does not on a touch screen).
     el.addEventListener('touchstart', (e) => { if (e.touches.length === 1) this.touch.start(e.touches[0]?.clientY ?? 0); else this.touch.end(); }, { passive: true, signal });
     el.addEventListener('touchmove', (e) => {
@@ -502,6 +526,8 @@ export class XtermRenderer implements TerminalRenderer {
   onBell(cb: () => void): void { this.term.onBell(cb); }
   onLinkHover(cb: (url: string | undefined) => void): void { this.hoverCb = cb; }
   onFindRequest(cb: () => void): void { this.findCb = cb; }
+  onMenuRequest(cb: (x: number, y: number, selected: boolean, opener: HTMLElement | undefined) => void): void { this.menuCb = cb; }
+  selectAll(): void { this.term.selectAll(); }
 
   find(text: string, backwards: boolean): boolean {
     this.findText = text || undefined;

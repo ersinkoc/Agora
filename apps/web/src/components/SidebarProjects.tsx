@@ -39,6 +39,18 @@ export const keepable = (key: string) => projectIdOk(key) && !key.startsWith('lo
  * then Pin or Unpin, Colour, Plan limits… (ADR-0156: the owner of the whole hub changes its settings and sees what the project sees;
  * anyone else whose hub answers sees what the project sees) and Remove from list. */
 export function ProjectMenu({ row, colour, onRemove, start, className }: { row: Pick<SidebarProject, 'key' | 'name' | 'pinned'>; colour?: MachineColour; onRemove: () => void; start?: () => MenuItem[]; className?: string }) {
+  const { own, dialog } = useProjectMenu(row, colour, onRemove);
+  if (own.length === 0 && !start) return null;
+  const items = start ? () => [...start(), ...own.map((item, i) => (i === 0 ? { ...item, divider: true } : item))] : own;
+  return <>
+    <Menu label={t('project-actions', { name: visible(row.name) })} items={items} className={className}><Icon name="more" className="size-3.5" /></Menu>
+    {dialog}
+  </>;
+}
+
+/** A project's own menu items (Pin or Unpin, Colour, Plan limits…, Remove from list) and the Plan limits dialog they open: shared by its ⋯
+ *  and its right click (t-5511), so the two never differ. */
+export function useProjectMenu(row: Pick<SidebarProject, 'key' | 'name' | 'pinned'>, colour: MachineColour | undefined, onRemove: () => void) {
   const quota = useProjectQuotaAccess();
   const quotaView = useQuotaViewAccess();
   const [quotaOpen, setQuotaOpen] = useState(false);
@@ -48,13 +60,11 @@ export function ProjectMenu({ row, colour, onRemove, start, className }: { row: 
     ...((quota || quotaView) && keepable(row.key) ? [{ label: t('project-quota-menu'), run: () => setQuotaOpen(true) }] : []),
     ...(keepable(row.key) ? [{ label: t('project-remove'), divider: true, run: onRemove }] : []),
   ];
-  if (own.length === 0 && !start) return null;
-  const items = start ? () => [...start(), ...own.map((item, i) => (i === 0 ? { ...item, divider: true } : item))] : own;
-  return <>
-    <Menu label={t('project-actions', { name: visible(row.name) })} items={items} className={className}><Icon name="more" className="size-3.5" /></Menu>
+  const dialog = <>
     {quotaOpen && quota && <ProjectQuotaDialog access={quota} view={quotaView} projectId={row.key} name={row.name} onClose={() => setQuotaOpen(false)} />}
     {quotaOpen && !quota && quotaView && <ProjectQuotaViewDialog access={quotaView} projectId={row.key} name={row.name} onClose={() => setQuotaOpen(false)} />}
   </>;
+  return { own, dialog };
 }
 
 /** Where a row's ⋯ (and +) sit: at the row's end, shown on hover or focus, always where there is no hover. */

@@ -29,7 +29,11 @@ import { BoardAddTask, BoardProjectPage, BoardProjectRows, BoardShowRows, Two, o
 import { boardKey } from '../net/view';
 import { putBackProject, useProjectList } from '../net/projectList';
 import { useProjectColourOf } from '../net/projectColour';
-import { ProjectMenu, pinnedFirst, projectRowActions, useProjectRemoval } from '../components/SidebarProjects';
+import { pinnedFirst, projectRowActions, useProjectMenu, useProjectRemoval } from '../components/SidebarProjects';
+import { Menu } from '../layout/Menu';
+import { contextMenu } from '../layout/ContextMenu';
+import { useAgentMenu } from '../components/agentMenu';
+import { machineRowMenu } from '../components/NetworkView';
 
 // What needs you: every request, and every agent that waits without one (the same count as the window's status line).
 export function needsCount(s: Pick<PanelState, 'approvals' | 'fleet'>): number {
@@ -57,11 +61,15 @@ function Group({ label, count }: { label: string; count?: React.ReactNode }) {
 function ProjectRow({ id, name, colourOf, onRemove, children }: { id: string; name: string; colourOf: (id: string) => ReturnType<ReturnType<typeof useProjectColourOf>>; onRemove: (row: { key: string; name: string }) => void; children: ReactNode }) {
   const list = useProjectList();
   const pinned = !!list.get(id)?.pinned;
-  return <div className="group relative" data-shell-project={id}>
+  const label = t('project-actions', { name: visible(name) });
+  const { own, dialog } = useProjectMenu({ key: id, name, pinned }, colourOf(id), () => onRemove({ key: id, name }));
+  // t-5511: a right click on the row (or the Menu key on it) opens the same items as its ⋯.
+  return <div className="group relative" data-shell-project={id} {...contextMenu(label, () => own)}>
     {children}
-    <span className={projectRowActions} data-group-actions>
-      <ProjectMenu row={{ key: id, name, pinned }} colour={colourOf(id)} onRemove={() => onRemove({ key: id, name })} className="ide-iconbtn size-6" />
-    </span>
+    {own.length > 0 && <span className={projectRowActions} data-group-actions>
+      <Menu label={label} items={own} className="ide-iconbtn size-6"><Icon name="more" className="size-3.5" /></Menu>
+    </span>}
+    {dialog}
   </div>;
 }
 /** How many agents run in a project, for Remove from list's question. */
@@ -97,7 +105,7 @@ function useProjects(state: PanelState) {
   }, [state.fleet]);
 }
 
-function HomeSecond({ state, nav }: PlaceProps) {
+function HomeSecond({ state, nav, actions }: PlaceProps) {
   // t-5494: a project the person removed from their list is not listed (its agents still are, on Home and in Agents); pinned ones first.
   const list = useProjectList();
   const all = useProjects(state);
@@ -119,7 +127,7 @@ function HomeSecond({ state, nav }: PlaceProps) {
           meta={p.needs > 0 ? <span className="shell-count shell-count--needs">{p.needs}</span> : undefined} />
       </ProjectRow>)}
       <Group label={t('shell-machines')} count={`${online}/${state.machines.length}`} />
-      {state.machines.map((m) => <ListRow key={m.id} href={`#/machines/${encodeURIComponent(m.id)}`} leading={<span aria-hidden className={`shell-dot ${live && m.online ? 'shell-dot--on' : ''}`} />}
+      {state.machines.map((m) => <ListRow key={m.id} href={`#/machines/${encodeURIComponent(m.id)}`} menu={machineRowMenu(m, actions.start)} leading={<span aria-hidden className={`shell-dot ${live && m.online ? 'shell-dot--on' : ''}`} />}
         label={<span className="shell-two"><b>{m.name}</b><span>{m.online ? t('ide-status-agents', { count: state.fleet.filter((a) => !a.closed && a.machineId === m.id).length }) : t('shell-machine-offline')}</span></span>} />)}
     </div>
     {removal.dialog}
@@ -152,6 +160,8 @@ const needsNothing = (state: PanelState) => state.approvals.length === 0 && stat
 
 function NeedsSecond({ state, nav, actions }: PlaceProps) {
   const list = needsOrder(state);
+  // t-5511: a row's right click is its agent's menu (never Allow or Deny: those stay on the signed request).
+  const menuFor = useAgentMenu('row');
   const waiting = state.attention.filter((a) => !state.approvals.some((x) => x.agentId === a.id));
   return <>
     <SideTitle labelKey="attention-title" />
@@ -160,12 +170,12 @@ function NeedsSecond({ state, nav, actions }: PlaceProps) {
         // t-4362 (a): the asking agent's avatar (the bell when the window does not know the agent) and the needs dot after how long it waited.
         // The second line names the machine first, so a narrow list cuts the request's words, not where it runs (t-5394).
         const a = state.fleet.find((f) => f.id === x.agentId);
-        return <ListRow key={x.id} current={nav.item === x.id} onClick={() => nav.go('needs', x.id)}
+        return <ListRow key={x.id} current={nav.item === x.id} onClick={() => nav.go('needs', x.id)} menu={a ? menuFor(a) : undefined}
           leading={a ? <AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" /> : <Icon name="bell" className="size-4 text-needs-you" />}
           label={<span className="shell-two"><b>{x.agentName || x.machineName || x.action}</b><span>{x.machineName ? `${x.machineName} · ` : ''}{t(`office-asks-${askKind(x)}`)}</span></span>}
           meta={<><AskTimes approval={x} className="shell-meta" /><span aria-hidden className="shell-dot shell-dot--needs" /></>} />;
       })}
-      {waiting.map((a) => <ListRow key={a.id} onClick={() => actions.openAgent(a.id)} leading={<span aria-hidden className="shell-dot shell-dot--needs" />}
+      {waiting.map((a) => <ListRow key={a.id} onClick={() => actions.openAgent(a.id)} menu={menuFor(a)} leading={<span aria-hidden className="shell-dot shell-dot--needs" />}
         label={<span className="shell-two"><b>{a.name}</b><span>{a.machine}{a.project ? ` · ${a.project}` : ''}</span></span>} />)}
     </div>
   </>;

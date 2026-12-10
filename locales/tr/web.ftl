@@ -2141,6 +2141,19 @@ key-down = Aşağı
 key-left = Sol
 key-right = Sağ
 key-paste = Yapıştır
+# t-5511: tarayıcının menüsü yerine pencerenin kendi sağ tık menüsü (metin alanı, bağlantı, seçili metin, terminal).
+ctx-cut = Kes
+ctx-copy = Kopyala
+ctx-paste = Yapıştır
+ctx-select-all = Tümünü seç
+ctx-open-link = Bağlantıyı aç
+ctx-copy-link = Bağlantıyı kopyala
+ctx-find = Bul…
+# Menülerin adları, ekran okuyucular için.
+ctx-field-menu = Düzenle
+ctx-link-menu = Bağlantı
+ctx-text-menu = Seçili metin
+terminal-menu = Terminal
 
 # ADR-0073: eski makineler, makineleri unutmak
 old-machines-title = { $count ->

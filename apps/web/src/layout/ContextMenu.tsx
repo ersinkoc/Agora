@@ -1,8 +1,14 @@
 // Right-click menus (t-3729): the window's own menu on a tab, a pane, an agent, a card or a row, opened by a right click, by Shift+F10 or
 // the Menu key on the focused element, and by a long press on a touch screen. Every item is also somewhere else (a ⋯ menu, the
 // palette), so this menu is a shortcut, never the only route. One menu is open at a time, drawn by the one host the window mounts.
+// A right click without an element menu can open a text field, link or selection menu (editMenus.ts). Otherwise the web engine
+// handles the event and the desktop window suppresses the engine's menu.
+import { t } from '../i18n';
+import { isContextMenuKey } from '../keys/strokes';
 import { useCallback, useEffect, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { type MenuItem, MenuList } from './Menu';
+import { inDesktopApp } from '../net/desktopNotify';
+import { copyItem, fieldItems, linkItems, textFieldOf } from './editMenus';
 
 interface Open { id: number; label: string; items: MenuItem[]; x: number; y: number; opener: HTMLElement | null; at: number }
 
@@ -35,7 +41,29 @@ export function ContextMenuHost() {
   const anchor = useCallback(() => ({ left: x, right: x, top: y, bottom: y, width: 0, height: 0, x, y, toJSON() {} }) as DOMRect, [x, y]);
   useEffect(() => {
     document.addEventListener('mousedown', notePress, true);
-    return () => document.removeEventListener('mousedown', notePress, true);
+    document.addEventListener('pointerdown', notePointer, true);
+    document.addEventListener('contextmenu', takePress, true);
+    document.addEventListener('contextmenu', answerRest);
+    document.addEventListener('keydown', answerKey);
+    document.addEventListener('pointerdown', beginRestPress);
+    document.addEventListener('pointermove', movePress);
+    document.addEventListener('pointerup', releasePress);
+    document.addEventListener('pointercancel', releasePress);
+    document.addEventListener('click', suppressPressClick, true);
+    return () => {
+      document.removeEventListener('mousedown', notePress, true);
+      document.removeEventListener('pointerdown', notePointer, true);
+      document.removeEventListener('contextmenu', takePress, true);
+      document.removeEventListener('contextmenu', answerRest);
+      document.removeEventListener('keydown', answerKey);
+      document.removeEventListener('pointerdown', beginRestPress);
+      document.removeEventListener('pointermove', movePress);
+      document.removeEventListener('pointerup', releasePress);
+      document.removeEventListener('pointercancel', releasePress);
+      document.removeEventListener('click', suppressPressClick, true);
+      endPress();
+      pressed = undefined;
+    };
   }, []);
   if (!open) return null;
   return (
@@ -44,80 +72,181 @@ export function ContextMenuHost() {
   );
 }
 
-// A right click inside these keeps the browser's own menu: a text field's copy and paste, a terminal's own selection, a link's "open in
-// new tab", and text the person selected to copy.
-const NATIVE = 'input, textarea, select, [contenteditable=""], [contenteditable=true], .xterm, a[href]';
+// A right click inside these is not the element's: a text field's, a link's and a list box's go to the window-wide menu (answerRest), a
+// terminal answers its own (renderer.ts).
+const NATIVE = 'input, textarea, select, [contenteditable=""], [contenteditable=true], [contenteditable="plaintext-only"], .xterm, a[href]';
 // On macOS, WebKit selects the word under the pointer on a right press, before the menu event comes. That word is not text the person
 // selected, so what counts is the selection as it was when the button went down (a Control-click is the same press on a Mac).
 const PRESS_FRESH_MS = 2000;
-let rightPress: { at: number; selected: boolean } | undefined;
+type PressSelection = { anchor: Node; text: string };
+let rightPress: { at: number; target: EventTarget | null; selection?: PressSelection } | undefined;
+const selectedOnPress = new WeakMap<MouseEvent, PressSelection | undefined>();
 const pageSelection = () => (typeof window !== 'undefined' ? window.getSelection() : null);
 function notePress(e: MouseEvent) {
-  if (e.button !== 2 && !(e.button === 0 && e.ctrlKey)) return;
+  if (e.button !== 2 && !(e.button === 0 && e.ctrlKey)) { rightPress = undefined; return; }
+  // Prefer pointerdown when present: the engine may change the selection before its compatibility mousedown.
+  if (e.type === 'mousedown' && rightPress?.target === e.target) return;
   const sel = pageSelection();
-  rightPress = { at: Date.now(), selected: !!sel && !sel.isCollapsed };
+  const selection = sel?.anchorNode && !sel.isCollapsed ? { anchor: sel.anchorNode, text: sel.toString() } : undefined;
+  rightPress = { at: Date.now(), target: e.target, selection };
 }
-function wantsNative(e: ReactMouseEvent<HTMLElement>): boolean {
+function takePress(e: MouseEvent) {
+  const press = rightPress;
+  rightPress = undefined;
+  if (press?.target === e.target && Date.now() - press.at < PRESS_FRESH_MS) selectedOnPress.set(e, press.selection);
+}
+function leftToWindow(e: { target: EventTarget | null; currentTarget: HTMLElement }): boolean {
   const target = e.target as Element | null;
   const native = target?.closest?.(NATIVE);
-  if (native && native !== e.currentTarget && e.currentTarget.contains(native)) return true;
+  return !!native && native !== e.currentTarget && e.currentTarget.contains(native);
+}
+/** The text the person selected inside `within` (or anywhere, without it), as it was when the button went down; '' for none. */
+function selectedText(within?: Node, event?: MouseEvent): string {
   const sel = pageSelection();
-  if (!sel || sel.isCollapsed || !sel.anchorNode || !e.currentTarget.contains(sel.anchorNode)) return false;
-  if (rightPress && Date.now() - rightPress.at < PRESS_FRESH_MS && !rightPress.selected) {
-    sel.collapseToStart(); // the word WebKit selected goes, so the menu is not drawn over a highlight the person did not make
-    return false;
+  if (event && selectedOnPress.has(event)) {
+    const selection = selectedOnPress.get(event);
+    if (!selection && sel && !sel.isCollapsed) sel.collapseToStart();
+    return selection && (!within || within.contains(selection.anchor)) ? selection.text : '';
   }
-  return true;
+  if (!sel || sel.isCollapsed || !sel.anchorNode || (within && !within.contains(sel.anchorNode))) return '';
+  return sel.toString();
+}
+/** Where a menu opens: at the pointer for a right click, below the element for one from the keyboard (no button 2). */
+function pointOf(e: MouseEvent, el: Element): { x: number; y: number } {
+  if (e.button === 2 && (e.clientX || e.clientY)) return { x: e.clientX, y: e.clientY };
+  const r = el.getBoundingClientRect();
+  return { x: r.left, y: r.bottom };
+}
+/** Copy first when text is selected, then the element's own items under a line. */
+const withCopy = (text: string, items: MenuItem[]): MenuItem[] =>
+  (text ? [copyItem(text), ...items.map((item, i) => (i === 0 ? { ...item, divider: true } : item))] : items);
+
+// A long press on a touch screen (or a pen's) is the system's: its text selection and its Paste stay, so answerRest leaves that event alone.
+// The menu event says what made it where the engine sends a PointerEvent; elsewhere the last pointer that went down does.
+let lastPointer: { at: number; type: string } | undefined;
+function notePointer(e: PointerEvent) {
+  notePress(e);
+  pressed = undefined;
+  endPress();
+  lastPointer = { at: Date.now(), type: e.pointerType };
+}
+function byTouch(e: MouseEvent): boolean {
+  const type = (e as Partial<PointerEvent>).pointerType || (lastPointer && Date.now() - lastPointer.at < PRESS_FRESH_MS ? lastPointer.type : '');
+  return type === 'touch' || type === 'pen';
+}
+
+function targetMenu(target: Element | null, event?: MouseEvent): { element: Element; label: string; items: MenuItem[] } | undefined {
+  const field = textFieldOf(target);
+  if (field) return { element: field, label: t('ctx-field-menu'), items: fieldItems(field) };
+  const link = target?.closest('a[href]');
+  if (link instanceof HTMLAnchorElement) return {
+    element: link, label: t('ctx-link-menu'), items: withCopy(selectedText(link, event), linkItems(link)),
+  };
+  const text = selectedText(undefined, event);
+  if (text && target) return { element: target, label: t('ctx-text-menu'), items: [copyItem(text)] };
+}
+
+/** Keep the web engine's own menu where the page has no matching actions. */
+function answerRest(e: MouseEvent): void {
+  if (e.defaultPrevented) return;
+  const target = e.target instanceof Element ? e.target : null;
+  if (byTouch(e)) {
+    if (target && (press?.element.contains(target) || pressed?.contains(target))) e.preventDefault();
+    return;
+  }
+  const answer = targetMenu(target, e);
+  if (!answer) { if (inDesktopApp()) e.preventDefault(); return; }
+  e.preventDefault();
+  const { element, label, items } = answer;
+  const at = pointOf(e, element);
+  openContextMenu(label, items, at.x, at.y, element instanceof HTMLElement ? element : null);
+}
+function answerKey(e: KeyboardEvent): void {
+  if (e.defaultPrevented || !isContextMenuKey(e)) return;
+  const target = e.target instanceof Element ? e.target : null;
+  if (!target || target.closest('.xterm')) return;
+  const answer = targetMenu(target);
+  if (!answer) return;
+  e.preventDefault();
+  const { element, label, items } = answer;
+  const bounds = element.getBoundingClientRect();
+  openContextMenu(label, items, bounds.left, bounds.bottom, element instanceof HTMLElement ? element : null);
 }
 
 // A long press: a finger held still this long opens the menu where it is. A move past a few pixels is a scroll or a drag and cancels it.
 export const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP = 10;
-let press: { pointer: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | undefined;
-let pressed: HTMLElement | undefined; // the element whose long press opened a menu: its next click is not a click
+type PressPointer = Pick<PointerEvent, 'pointerId' | 'clientX' | 'clientY' | 'pointerType' | 'isPrimary'>;
+let press: { element: HTMLElement; pointer: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | undefined;
+let pressed: HTMLElement | undefined;
 const endPress = () => { if (press) clearTimeout(press.timer); press = undefined; };
-
-const isMenuKey = (e: ReactKeyboardEvent) => e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey);
+const isLongPress = (e: PressPointer) => e.isPrimary && (e.pointerType === 'touch' || e.pointerType === 'pen');
+function beginPress(e: PressPointer, element: HTMLElement, open: (x: number, y: number) => void) {
+  const { clientX: x, clientY: y, pointerId: pointer } = e;
+  press = { element, pointer, x, y, timer: setTimeout(() => {
+    press = undefined;
+    if (!element.isConnected) return;
+    const before = current;
+    open(x, y);
+    if (current !== before) pressed = element;
+  }, LONG_PRESS_MS) };
+}
+function beginRestPress(e: PointerEvent) {
+  if (!isLongPress(e) || press || !(e.target instanceof HTMLElement) || e.target.closest('.xterm')) return;
+  const target = e.target;
+  const field = textFieldOf(target);
+  // A field without a clipboard reader keeps the system editing menu so the person can still paste.
+  if (field && typeof navigator.clipboard?.readText !== 'function') return;
+  const opener = field ?? target.closest('a[href]') ?? target;
+  if (!field && opener === target && !target.matches('a[href]') && !selectedText()) return;
+  beginPress(e, opener, (x, y) => {
+    const answer = targetMenu(target);
+    if (answer) openContextMenu(answer.label, answer.items, x, y, opener);
+  });
+}
+function movePress(e: PointerEvent) {
+  if (press?.pointer === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > LONG_PRESS_SLOP) endPress();
+}
+function releasePress(e: PointerEvent) { if (press?.pointer === e.pointerId) endPress(); }
+function suppressPressClick(e: MouseEvent) {
+  if (!pressed || !(e.target instanceof Node) || !pressed.contains(e.target)) return;
+  pressed = undefined;
+  e.preventDefault();
+  e.stopPropagation();
+}
 
 /** The handlers that give an element a right-click menu. `items` is read when the menu opens. Spread them on the element, merged with its
  *  own handlers by [`mergeHandlers`]. The innermost element with a menu answers; the ones around it do not. */
 export function contextMenu(label: string, items: () => MenuItem[]) {
-  const openFor = (el: HTMLElement, x: number, y: number) => openContextMenu(label, items(), x, y, el);
+  const optionsFor = (el: HTMLElement, event?: MouseEvent) => withCopy(selectedText(el, event), items());
+  const openFor = (el: HTMLElement, x: number, y: number) => openContextMenu(label, optionsFor(el), x, y, el);
   return {
     onContextMenu: (e: ReactMouseEvent<HTMLElement>) => {
-      if (e.defaultPrevented || wantsNative(e)) return;
+      if (e.defaultPrevented || leftToWindow(e)) return;
+      const options = optionsFor(e.currentTarget, e.nativeEvent);
+      if (!options.length && !inDesktopApp()) return;
       e.preventDefault();
       e.stopPropagation();
       // A touch screen's own long-press menu event right after ours opened one is the same press.
       if (current && current.opener === e.currentTarget && Date.now() - current.at < 800) return;
       // A right click opens at the pointer; one from the keyboard (no button 2, as browsers send for the Menu key) below the element.
-      if (e.button === 2 && (e.clientX || e.clientY)) openFor(e.currentTarget, e.clientX, e.clientY);
-      else { const r = e.currentTarget.getBoundingClientRect(); openFor(e.currentTarget, r.left, r.bottom); }
+      // Text selected in the element puts Copy first (t-5511).
+      const at = pointOf(e.nativeEvent, e.currentTarget);
+      openContextMenu(label, options, at.x, at.y, e.currentTarget);
     },
     onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => {
-      if (e.defaultPrevented || !isMenuKey(e)) return;
+      if (e.defaultPrevented || !isContextMenuKey(e) || leftToWindow(e)) return;
+      const options = optionsFor(e.currentTarget);
+      if (!options.length) return;
       e.preventDefault();
       e.stopPropagation();
-      const r = e.currentTarget.getBoundingClientRect();
-      openFor(e.currentTarget, r.left, r.bottom);
+      const bounds = e.currentTarget.getBoundingClientRect();
+      openContextMenu(label, options, bounds.left, bounds.bottom, e.currentTarget);
     },
     onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
-      if (e.pointerType !== 'touch' || !e.isPrimary) return;
-      endPress();
-      const el = e.currentTarget;
-      const { clientX: x, clientY: y, pointerId } = e;
-      press = { pointer: pointerId, x, y, timer: setTimeout(() => { press = undefined; pressed = el; openFor(el, x, y); }, LONG_PRESS_MS) };
-    },
-    onPointerMove: (e: ReactPointerEvent<HTMLElement>) => {
-      if (press && press.pointer === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > LONG_PRESS_SLOP) endPress();
-    },
-    onPointerUp: (e: ReactPointerEvent<HTMLElement>) => { if (press?.pointer === e.pointerId) endPress(); },
-    onPointerCancel: (e: ReactPointerEvent<HTMLElement>) => { if (press?.pointer === e.pointerId) endPress(); },
-    onClickCapture: (e: ReactMouseEvent<HTMLElement>) => {
-      if (pressed !== e.currentTarget) return;
-      pressed = undefined;
-      e.preventDefault();
-      e.stopPropagation();
+      if (!isLongPress(e) || leftToWindow(e) || press) return;
+      const element = e.currentTarget;
+      beginPress(e, element, (x, y) => openFor(element, x, y));
     },
   };
 }

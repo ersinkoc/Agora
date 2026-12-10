@@ -192,6 +192,37 @@ function Stat({ value, label, needs }: { value: ReactNode; label: string; needs?
   return <div className="hub-stat"><dt className={needs ? 'text-needs-you' : undefined}>{label}</dt><dd>{value}</dd></div>;
 }
 
+/** What a machine's menus can do; each is offered only where the window has it. */
+export interface MachineActs {
+  onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: () => void;
+  updateTo?: string; onUpdate?: () => void; takeOver?: MenuItem[];
+}
+/** A machine card's ⋯: Copy machine ID, Agent settings, then what the window can do there (clean up, update, take over). */
+export function machineMoreItems(m: MachineModel, a: MachineActs): MenuItem[] {
+  return [
+    { label: t('machine-copy-id'), run: () => { void writeClipboardText(m.id).catch(() => {}); } },
+    { label: t('machine-agent-settings'), run: () => { window.location.hash = '#/device/agents'; } },
+    ...(a.onCleanUp ? [{ label: t('machine-clean-up'), run: a.onCleanUp }] : []),
+    ...(a.onUpdate && a.updateTo ? [{ label: t('machine-update-menu', { version: a.updateTo }), run: a.onUpdate }] : []),
+    ...(a.takeOver ?? []),
+  ];
+}
+/** A machine's right-click menu (t-3729; t-5511 for the shell's machine rows): start an agent or a terminal there while it is online,
+ *  then its ⋯; an offline machine offers only Copy machine ID. */
+export function machineMenuItems(m: MachineModel, a: MachineActs): MenuItem[] {
+  const own: MenuItem[] = m.online ? [
+    ...(a.onStart ? [{ label: t('machine-start-here'), run: () => a.onStart?.(m.id) }] : []),
+    ...(a.onNewTerminal ? [{ label: t('machine-new-terminal'), run: () => a.onNewTerminal?.(m.id) }] : []),
+  ] : [];
+  const more = machineMoreItems(m, a);
+  const rest = m.online ? more : more.slice(0, 1);
+  return [...own, ...rest.map((x, i) => (i === 0 && own.length > 0 ? { ...x, divider: true } : x))];
+}
+
+/** A machine row's right click in the window shell (t-5511): the machine card's menu, with what this window can do there. */
+export const machineRowMenu = (m: MachineModel, start?: (machine?: string) => void) =>
+  contextMenu(t('machine-more', { name: visible(m.name) }), () => machineMenuItems(m, { onStart: start ? (id) => start(id) : undefined }));
+
 function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [] }: {
   m: MachineModel; now: number; focused: boolean; agents: readonly AgentTileModel[]; share?: number;
   onForget?: () => void; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: () => void;
@@ -206,22 +237,10 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
   const nameId = `machine-${m.id}-name`;
   // The meter is this machine's share of the memory Agora uses on all the machines listed: the one total the window knows.
   const percent = share === undefined ? 0 : Math.max(1, Math.round(share * 100));
+  const acts = { onStart, onNewTerminal, onCleanUp, updateTo, onUpdate, takeOver: takeOverMenu };
   // The card's ⋯ menu; its right-click menu (t-3729) adds the card's own buttons before it.
-  const more: MenuItem[] = [
-    { label: t('machine-copy-id'), run: () => { void writeClipboardText(m.id).catch(() => {}); } },
-    { label: t('machine-agent-settings'), run: () => { window.location.hash = '#/device/agents'; } },
-    ...(onCleanUp ? [{ label: t('machine-clean-up'), run: onCleanUp }] : []),
-    ...(onUpdate && updateTo ? [{ label: t('machine-update-menu', { version: updateTo }), run: onUpdate }] : []),
-    ...takeOverMenu,
-  ];
-  const menu = contextMenu(t('machine-more', { name: visible(m.name) }), () => {
-    const own: MenuItem[] = m.online ? [
-      ...(onStart ? [{ label: t('machine-start-here'), run: () => onStart(m.id) }] : []),
-      ...(onNewTerminal ? [{ label: t('machine-new-terminal'), run: () => onNewTerminal(m.id) }] : []),
-    ] : [];
-    const rest = m.online ? more : more.slice(0, 1);
-    return [...own, ...rest.map((x, i) => (i === 0 && own.length > 0 ? { ...x, divider: true } : x))];
-  });
+  const more = machineMoreItems(m, acts);
+  const menu = contextMenu(t('machine-more', { name: visible(m.name) }), () => machineMenuItems(m, acts));
   return <article id={`machine-${m.id}`} tabIndex={-1} aria-labelledby={nameId} aria-current={focused ? 'true' : undefined} {...menu}
     className={`kit-card machine-card${m.online ? '' : ' machine-card--away'}${focused ? ' ring-2 ring-accent' : ''}`}>
     <div className="machine-card__head">

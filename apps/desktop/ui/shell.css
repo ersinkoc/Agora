@@ -13,3 +13,8 @@ button { font:inherit; padding:.5rem 1rem; border-radius:8px; border:0; backgrou
 button.secondary { justify-self: start; background: transparent; color: var(--accent); border: 1px solid var(--line); }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 [role=alert] { color: #c0392b; }
+
+.field-menu { position: fixed; z-index: 1; display: grid; min-width: 9rem; padding: .25rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.field-menu button { text-align: start; color: var(--fg); background: transparent; padding: .25rem .625rem; }
+.field-menu button:hover:not(:disabled), .field-menu button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.field-menu button:disabled { color: var(--muted); cursor: default; }

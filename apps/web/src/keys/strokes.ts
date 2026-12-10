@@ -77,6 +77,10 @@ export const startsWith = (b: Binding, a: Binding): boolean => a.length <= b.len
 
 export interface KeyEventLike { key: string; code?: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean; isComposing?: boolean; keyCode?: number }
 
+export function isContextMenuKey(e: KeyEventLike): boolean {
+  return !e.isComposing && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey));
+}
+
 const KEY_NAMES: Record<string, string> = {
   Enter: 'enter', Escape: 'escape', Esc: 'escape', Tab: 'tab', ' ': 'space', Spacebar: 'space', Backspace: 'backspace', Delete: 'delete', Insert: 'insert',
   Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',

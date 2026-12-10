@@ -237,6 +237,21 @@ Focus + strip:
   touch screen): Close (tab or pane), Close other tabs, Close tabs to the right, Close all tabs here, Close all (these two say that
   the agents keep running), Reopen closed tab, Split right, Split down, Take out of the tabs, Maximize/Restore, Copy agent name. Each is
   also a command in the palette (`keybindings.md`); Ctrl+W closes the pane in focus and Ctrl+Shift+T reopens the last closed one.
+- **Context menus** (t-5511): the web window takes a right click when it can offer actions. The desktop window also prevents a WebView menu on blank space. Where no element has a menu
+  of its own, the window's answers by what is under the pointer: a text field gets **Cut**, **Copy**, **Paste** and **Select all** (as
+  the field allows: nothing to cut in a read-only one, nothing copied from a password field; Paste reads the clipboard only when it is
+  pressed, the browser may ask first, and where it cannot be read Paste is not offered), a link **Open link** and **Copy link**,
+  and selected text **Copy**. An element with its own menu puts **Copy** first when text is selected in
+  it. A terminal has its own: **Copy**, **Paste** (through the same line-break question as any paste), **Select all**, **Find…**; while
+  its program takes the mouse, a right click is the program's and Shift+right click opens the menu (`terminal-fidelity.md`). Shift+F10
+  and the Menu key open the same menus on a focused field, link or terminal. A plugin's frame keeps its own right clicks. A long press
+  on a row, link, field or selection opens its menu. Fields keep the system's editing menu where the browser cannot read the clipboard.
+  In the window shell the rows with a ⋯ or a card menu answer a right click with the same items: a project row on Home and Board its
+  project menu, a machine row on Home and Machines the machine card's (Start an agent here while it is online, Copy machine ID, …),
+  and a row in Needs you its agent's menu, never Allow or Deny, which stay on the signed request.
+  The desktop shell disables developer tools in release builds and prevents the WebView menu at the window boundary, including while the page is
+  loading. Its connection screen provides its own edit menu for the address and certificate. Keyboard paste remains available
+  when the engine does not expose a clipboard reader to that screen.
 - **Tools** in the window bar, the command palette and a tab group's **+** open panels beside the focused pane or bring an
   existing panel forward. The **Preview** shortcut opens the app chooser for the owner. It offers previews opened on this device,
   reports from agents with an explicit **Open**, and manual port entry. On a phone, **Tools** opens the same Preview as a full screen

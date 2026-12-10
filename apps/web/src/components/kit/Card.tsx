@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useId, type DOMAttributes, type ReactNode } from 'react';
 
 // A surface for one thing (a machine, a setting group, a tile): flat, one hairline, no shadow. `onClick` makes the whole card one button;
 // `selected` is an accent ring on an accent tint (aria-pressed says it to assistive tech).
@@ -12,15 +12,16 @@ export function Card({ children, density = 'normal', selected, onClick, label, c
 }
 
 // A row in a list: a leading avatar or icon, the label, trailing facts. The current row is an accent tint and a bolder label (no edge bar).
-// A link when it has `href`, a button when it has `onClick`, plain text otherwise.
-export function ListRow({ leading, label, meta, current, href, onClick }: {
-  leading?: ReactNode; label: ReactNode; meta?: ReactNode; current?: boolean; href?: string; onClick?: () => void;
+// A link when it has `href`, a button when it has `onClick`, plain text otherwise. `menu`: the row's right-click handlers (t-5511,
+// layout/ContextMenu.tsx `contextMenu()`), on the row itself.
+export function ListRow({ leading, label, meta, current, href, onClick, menu }: {
+  leading?: ReactNode; label: ReactNode; meta?: ReactNode; current?: boolean; href?: string; onClick?: () => void; menu?: DOMAttributes<HTMLElement>;
 }) {
   const inner = <>{leading}<span className="kit-row__label">{label}</span>{meta ? <span className="kit-row__meta">{meta}</span> : null}</>;
   const cur = current ? { 'aria-current': (href ? 'page' : 'true') as 'page' | 'true' } : {};
-  if (href) return <a className="kit-row" href={href} {...cur}>{inner}</a>;
-  if (onClick) return <button type="button" className="kit-row" onClick={onClick} {...cur}>{inner}</button>;
-  return <div className="kit-row" {...cur}>{inner}</div>;
+  if (href) return <a className="kit-row" href={href} {...menu} {...cur}>{inner}</a>;
+  if (onClick) return <button type="button" className="kit-row" {...menu} onClick={onClick} {...cur}>{inner}</button>;
+  return <div className="kit-row" {...menu} {...cur}>{inner}</div>;
 }
 
 // One setting: its name and an optional one-line hint at the start, its control at the end. The control is given the ids it needs:

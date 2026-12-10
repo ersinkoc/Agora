@@ -39,7 +39,7 @@ done in a web page). "Now" is the state after this change.
 | Shift+drag forces local selection while the program has the mouse | yes | works: no bytes reach the program, selection made (check 1 with the real program) | ok | unchanged; Shift+wheel scrolls the history 3 lines and sends nothing (check 2) |
 | Touch scrolling (phone, tablet) | a drag scrolls | **did not scroll**: the browser took the drag as a page pan (`pointercancel`), xterm.js 6 does nothing with it (lab, 390 px touch: no movement) | **wrong** | a drag scrolls the history one line per row height, or sends arrows on the alternate screen (`TouchScroll`); `touch-action: none` on the screen; check 5 |
 | Focus events (1004) | `ESC [ I` / `ESC [ O` | works (lab) | ok | unchanged; the real program receives them |
-| Right click | a menu or paste | the browser's menu (copy, paste); with mouse mode on, button 2 is reported | ok | unchanged |
+| Right click | a menu or paste | the window's own menu (Copy, Paste, Select all, Find…; t-5511), never the browser's; with mouse mode on, button 2 is reported to the program and Shift+right click opens the menu | ok | the window's menu in place of the browser's (t-5511) |
 | Middle click | pastes the selection (X11) | the browser does it on Linux; none elsewhere, which matches the native terminals of those systems | ok | unchanged |
 
 ### History, selection, clipboard
@@ -319,7 +319,8 @@ Items 1, 3 and 6 change the protocol or a recorded decision, so each needs an AD
   not driven by a real trackpad or wheel (the browsers' synthetic wheel is always a notch); check it on real devices, the macOS app
   (WKWebView) first.
 - Momentum after a touch drag stops at once (a real fling keeps going).
-- Right click does not paste (the browser's menu opens); a "paste on right click" setting would match the terminals that do it.
+- Right click does not paste (the window's menu opens, with Paste in it; t-5511); a "paste on right click" setting would match the
+  terminals that do it.
 - Find does not search a program's alternate screen differently from the main one, and has no case or regex switches.
 - The graphics-card renderer on a scaled screen (see Rendering) needs a person to look at it on real hardware; if it misbehaves
   there, flip the default.
