@@ -97,6 +97,11 @@ impl Installs {
         self
     }
 
+    /// ADR-0166: the one slot an install holds while it runs, shared with the self-updates so they never overlap with an install.
+    pub fn busy_slot(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.busy)
+    }
+
     fn is_off(&self) -> bool {
         self.policy
             .as_deref()

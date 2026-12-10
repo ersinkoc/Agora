@@ -12,6 +12,10 @@ fn main() -> ExitCode {
     agora_fake_agent::relay::start(&std::env::args().collect::<Vec<_>>());
     // ADR-0122 Amendment B decision 5: `--version` and `... app-server`, as the node's Codex probe asks them.
     let rest: Vec<String> = std::env::args().skip(1).collect();
+    // ADR-0166 (t-5518): a stand-in for a tool's own updater.
+    if let Some(code) = agora_fake_agent::self_update::run(&rest) {
+        return code;
+    }
     if agora_fake_agent::codex_app_server::asked(&rest) {
         let program = std::env::args().next().unwrap_or_default();
         return match agora_fake_agent::codex_app_server::run(&program, &rest) {

@@ -90,6 +90,10 @@ pub struct Policy {
     /// default on; it is offered only once the owner added a signed list with `agora agent source add`). A value other than `on` or
     /// `off` switches it off, and so does an unreadable policy file.
     pub install_off: bool,
+    /// ADR-0166: whether the owner may run an agent's own updater (`claude update`, ...) on this machine from the window
+    /// (`agents.self_update = on | off`, default on; `agents.install = off` switches it off too). A value other than `on` or `off`
+    /// switches it off, and so does an unreadable policy file.
+    pub self_update_off: bool,
     /// ADR-0118: whether a terminal agent with hooks may report its own state (`agents.self_report = on | off`, default on). A value
     /// other than `on` or `off` switches it off, and so does an unreadable policy file.
     pub self_report: bool,
@@ -203,6 +207,7 @@ impl Default for Policy {
             signed_unread: None,
             registry: crate::manifests::RegistryPolicy::default(),
             install_off: false,
+            self_update_off: false,
             self_report: true,
             update_preview: false,
             update_auto: UpdateAuto::Off,
@@ -326,6 +331,7 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             // ...and may switch the registry's kinds off (#1133), and the agents' own state reports (ADR-0118).
             p.registry.off = true;
             p.install_off = true;
+            p.self_update_off = true;
             // ...and may require single decisions to name what was read (ADR-0028 Amendment A).
             p.signed_detail_required = true;
             p.self_report = false;
@@ -663,6 +669,14 @@ pub fn policy_of(text: &str) -> Policy {
                     "off" => p.install_off = true,
                     _ => {
                         p.install_off = true;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                "agents.self_update" => match unquote(v) {
+                    "on" => p.self_update_off = false,
+                    "off" => p.self_update_off = true,
+                    _ => {
+                        p.self_update_off = true;
                         p.problems.push(line.chars().take(80).collect());
                     }
                 },

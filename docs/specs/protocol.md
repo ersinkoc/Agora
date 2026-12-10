@@ -2514,7 +2514,13 @@ encoded `AgentSelfUpdateOutput` on the events stream, frame kind 8 `AGENT_SELF_U
 only, never an event in the store (ADR-0022); `seq` counts from 1 per run, so a gap shows dropped lines. The outcome is the event
 `AgentSelfUpdateFinished` (130, the owner's only), recorded by the node: `from_version`, `to_version` read by the probe after a
 successful run, or an `agent.update.*` code with a stable `detail` and the updater's `exit_code`. Agents already running keep their
-program. No mesh tool runs an updater, and an agent's message never fills a field of these commands.
+program. No mesh tool runs an updater, and an agent's message never fills a field of these commands. Built so far: the schema step,
+the manifest's `[update]` (`docs/specs/agent-manifest.md`) and the node (t-5518 step 2b, `crates/agora-node/src/self_updates.rs`): it
+offers `agent.self_update.v1` under `agents.self_update` (`on` by default; `off`, a typo, an unreadable policy file or
+`agents.install = off` switch it off), verifies the signature where the hub's command enters, plans and runs as above (10 minutes,
+then its process tree is ended; the version probe 5 seconds), and records a run its own stop cut off as `agent.update.failed`
+(`interrupted`) at its next start. The hub agrees on the capability, relays kind 8 to the owner's windows and keeps the outcome in
+its own step, so until then a window reaches none of this.
 
 ### Signing an ACP agent in from the window (ADR-0092 decision 4, option A; t-606)
 

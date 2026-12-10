@@ -911,6 +911,56 @@ impl Grants {
         Ok(())
     }
 
+    /// ADR-0166 item 3: checks an `AgentSelfUpdate` the hub routed here: a device this node trusts signed exactly it
+    /// (`agent-self-update-v1`: this node, the kind, whether it only checks, the plan's hash, the nonce and the expiry; never an
+    /// `agent-install-v1` signature), at most 10 minutes ahead, with a nonce never used. Running a program on the machine concerns the
+    /// whole machine, so a device the owner limited to some projects is refused (`auth.forbidden`, `action: agent_self_update`). A
+    /// grant never stands in for the signature. Whether the plan is what the node would run is the run's own check, under its lock.
+    pub fn agent_self_update_action(&self, c: &v1::AgentSelfUpdate, now: u64) -> Result<(), Error> {
+        let kind: String = c.kind.chars().take(64).collect();
+        let bad = |detail: &str| {
+            Error::new(ErrorCode::AgentUpdateNotApproved)
+                .with("kind", kind.as_str())
+                .with("detail", detail)
+        };
+        let a = c.authorization.as_ref().ok_or_else(|| bad("signature"))?;
+        if a.device_id.is_empty()
+            || a.device_id.len() > 4096
+            || a.device_id.contains('\0')
+            || a.nonce.len() != 32
+            || !a.nonce.bytes().all(|b| b.is_ascii_hexdigit())
+            || c.action_hash.len() != 32
+            || c.kind.is_empty()
+            || c.kind.len() > 64
+        {
+            return Err(bad("signature"));
+        }
+        if a.expires_at_ms <= now || a.expires_at_ms > now.saturating_add(10 * 60 * 1000) {
+            return Err(bad("expired"));
+        }
+        let msg = agora_protocol::agent_self_update::signed_message(
+            &self.node_id,
+            &c.kind,
+            c.check,
+            &c.action_hash,
+            &a.nonce,
+            a.expires_at_ms,
+        );
+        if !self
+            .approvals
+            .check_device(&a.device_id, &msg, &a.signature)
+        {
+            return Err(bad("signature"));
+        }
+        if self.limits.is_limited(&a.device_id) {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "agent_self_update"));
+        }
+        self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
+            .map_err(|_| bad("nonce"))?;
+        self.approvals.renew_use(&a.device_id);
+        Ok(())
+    }
+
     /// ADR-0019 Amendment A decision 4 (t-601): checks a `NodeUpdate` the hub routed here: a device this node trusts signed exactly it
     /// (`agora-node-update-v1`: this node, the version, its channel, the target, the manifest's and the binary's SHA-256, the expiry,
     /// the nonce), unexpired and at most 15 minutes ahead, with a nonce never used before (kept until it expires, across a restart).

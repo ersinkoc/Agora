@@ -113,6 +113,8 @@ pub struct ControlContext {
     github_actions: Option<crate::github::actions::Preparer>,
     /// ADR-0142: installing agent programs from the node's own signed list. `None`: the three commands are a missing capability.
     installs: Option<Arc<crate::agent_installs::Installs>>,
+    /// ADR-0166: running an agent's own updater. `None`: the two commands are a missing capability.
+    self_updates: Option<Arc<crate::self_updates::SelfUpdates>>,
     /// Transcripts of agents without a terminal (ADR-0038).
     pub chat: Arc<crate::chat::ChatBoard>,
     directories: Mutex<crate::directory::Bindings>,
@@ -233,6 +235,7 @@ impl ControlContext {
             previews: Arc::new(crate::preview::Previews::new(Vec::new())),
             github_actions: None,
             installs: None,
+            self_updates: None,
             seen: Mutex::new(IdempotencyCache::default()),
             settled: Condvar::new(),
             sign_ins: None,
@@ -359,6 +362,13 @@ impl ControlContext {
     #[must_use]
     pub fn with_installs(mut self, installs: Arc<crate::agent_installs::Installs>) -> Self {
         self.installs = Some(installs);
+        self
+    }
+
+    /// ADR-0166: the node's runs of an agent's own updater.
+    #[must_use]
+    pub fn with_self_updates(mut self, updates: Arc<crate::self_updates::SelfUpdates>) -> Self {
+        self.self_updates = Some(updates);
         self
     }
 
@@ -610,7 +620,7 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::AgentPackageList(_) => "agent.package_list",
         Cmd::AgentInstallPlan(_) => "agent.install_plan",
         Cmd::AgentInstall(_) => "agent.install",
-        // ADR-0166: answered once the node runs a kind's own updater (t-5518 step 2).
+        // ADR-0166.
         Cmd::AgentSelfUpdatePlan(_) => "agent.self_update_plan",
         Cmd::AgentSelfUpdate(_) => "agent.self_update",
         // t-606: answered once the node keeps pending sign-ins (the node step).

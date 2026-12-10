@@ -1188,7 +1188,10 @@ async fn talk_at(
                 link.devices.clone(),
                 accepted,
                 link.certs.as_ref(),
-                crate::agent_installs::offered_for(link.state_dir.as_deref()),
+                PolicyOffers {
+                    installs: crate::agent_installs::offered_for(link.state_dir.as_deref()),
+                    self_updates: crate::self_updates::offered_for(link.state_dir.as_deref()),
+                },
                 link.state_dir.as_ref().map(|dir| crate::hub_record::Place {
                     dir: dir.clone(),
                     ca_pem: link.ca_pem.clone(),
@@ -1364,6 +1367,23 @@ where
     }
 }
 
+/// What this machine's policy lets a link offer, read at each dial: installs from the owner's list (ADR-0142) and an agent's own
+/// updater (ADR-0166). A plain `bool` is installs alone.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PolicyOffers {
+    pub installs: bool,
+    pub self_updates: bool,
+}
+
+impl From<bool> for PolicyOffers {
+    fn from(installs: bool) -> Self {
+        Self {
+            installs,
+            self_updates: false,
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn converse<S>(
     mut conn: Conn<S>,
@@ -1379,7 +1399,7 @@ async fn converse<S>(
     devices: Option<Arc<crate::device_trust::DeviceTrust>>,
     accepted: &AtomicBool,
     certs: Option<&Arc<dyn CertSource>>,
-    installs: bool,
+    offers: impl Into<PolicyOffers>,
     record: Option<crate::hub_record::Place>,
     promotion_ca: Option<ring::digest::Digest>,
 ) -> Result<(), LinkError>
@@ -1456,9 +1476,14 @@ where
     if shared.as_ref().is_some_and(|s| s.on()) {
         capabilities.push(agora_protocol::handshake::SHARE_ITEMS);
     }
+    let offers = offers.into();
     // ADR-0142 item 1: offered only while this machine's policy allows installs and the owner added a signed list.
-    if installs {
+    if offers.installs {
         capabilities.push(crate::agent_installs::CAPABILITY);
+    }
+    // ADR-0166: offered only while this machine's policy allows installs and self-updates. The hub agrees on it in its own step.
+    if offers.self_updates {
+        capabilities.push(crate::self_updates::CAPABILITY);
     }
     if mesh.as_ref().is_some_and(|mesh| mesh.remote_allowed()) {
         capabilities.push(agora_protocol::handshake::BOARD_SUBTASKS_V1);
@@ -3227,6 +3252,19 @@ fn run_local_on(
                 .with("node_id", ""),
         );
     }
+    // ADR-0166: nor runs an agent's own updater for the hub.
+    if grants.is_none()
+        && matches!(
+            req.command,
+            Some(command_request::Command::AgentSelfUpdate(_))
+        )
+    {
+        return fail(
+            Error::new(ErrorCode::NodePolicyDenied)
+                .with("rule", "self_update.authorization")
+                .with("node_id", ""),
+        );
+    }
     // t-606: nor signs an agent in for the hub.
     if grants.is_none() && matches!(req.command, Some(command_request::Command::AgentSignIn(_))) {
         return fail(
@@ -3298,6 +3336,12 @@ fn run_local_on(
             // ADR-0142 item 4: an install only at a person's signature over the node's own plan, never a grant.
             Some(command_request::Command::AgentInstall(i)) => {
                 if let Err(e) = g.agent_install_action(i, now) {
+                    return fail(e);
+                }
+            }
+            // ADR-0166 item 3: an agent's own updater only at the owner's signature over the node's own plan, never a grant.
+            Some(command_request::Command::AgentSelfUpdate(u)) => {
+                if let Err(e) = g.agent_self_update_action(u, now) {
                     return fail(e);
                 }
             }
@@ -3382,6 +3426,7 @@ fn run_local_on(
         Some(
             command_request::Command::GithubActionExecute(_)
                 | command_request::Command::AgentInstall(_)
+                | command_request::Command::AgentSelfUpdate(_)
                 | command_request::Command::AgentSignIn(_)
                 | command_request::Command::AgentDefaultLogin(_)
                 | command_request::Command::AgentPromptBound(_)

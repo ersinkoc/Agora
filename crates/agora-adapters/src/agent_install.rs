@@ -2006,6 +2006,21 @@ pub fn install(
     install_locked(plan, home, tools, &root, &agents)
 }
 
+/// ADR-0166: the machine's install lock held by something other than an install (an agent's own updater), so an install and a
+/// self-update never run at once, in this process or another. Let go when dropped.
+pub struct InstallLock {
+    _lock: Lock,
+}
+
+/// Takes the machine's install lock ([`Lock`], `<agents>/.lock`) for as long as the returned value lives; `in_progress` when an
+/// install or another self-update holds it.
+pub fn hold_install_lock(home: &Path) -> Result<InstallLock, InstallError> {
+    let (root, agents) = open_agents(home)?;
+    Ok(InstallLock {
+        _lock: Lock::acquire(&root, &agents)?,
+    })
+}
+
 /// ADR-0142 item 4: an install approved by a person's signed word on a plan the node showed earlier. The machine's install lock is
 /// taken first; only then does `replan` plan again from the node's own list and check it against what was signed
 /// ([`Approval::signed`]), so the list, the installed version or another install cannot change between that check and the install.

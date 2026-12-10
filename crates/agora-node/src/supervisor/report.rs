@@ -594,6 +594,39 @@ impl Supervisor {
             .collect()
     }
 
+    /// ADR-0166: what a self-update of `kind` needs from this node's kinds as they are now: its `[update]`, its program (`[process]
+    /// launch`'s first word, the one `[update]` names), the folders its installer uses, every agent of the kind this node has (the
+    /// mid-turn guard counts each, whatever its state) and every kind's declared credential names (kept out of the updater's
+    /// environment). `None` for a registry kind, which is never updated this way, and for a kind without `[update]`.
+    pub fn self_update_view(&self, kind: &str) -> Option<crate::self_updates::KindView> {
+        if self.registry_kinds.contains(kind) {
+            return None;
+        }
+        let k = self.kinds.get(kind)?;
+        let spec = k.manifest.update.clone()?;
+        let program = k.manifest.process.launch.first()?.clone();
+        let install_dirs = crate::manifests::install_dirs(&k.manifest, &self.sandbox.node_paths());
+        let running = self
+            .list()
+            .into_iter()
+            .filter(|a| a.kind == kind)
+            .map(|a| a.id.as_str().to_string())
+            .collect();
+        let credential_env = self
+            .kinds
+            .values()
+            .filter_map(|k| k.manifest.accounts.as_ref())
+            .flat_map(|a| a.credential_env.iter().cloned())
+            .collect();
+        Some(crate::self_updates::KindView {
+            spec,
+            program,
+            install_dirs,
+            running,
+            credential_env,
+        })
+    }
+
     /// ADR-0150: how to read the replies of an agent of `kind` (its manifest's `[reply]`), if it says.
     pub fn reply_spec(&self, kind: &str) -> Option<agora_adapters::manifest::ReplySpec> {
         self.kinds.get(kind).and_then(|k| k.manifest.reply.clone())

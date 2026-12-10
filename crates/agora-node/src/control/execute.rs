@@ -122,6 +122,23 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 }),
             })
         }
+        // ADR-0166: a plan is the node's own (it reads the program's version); a run arrives here only after its signature was verified
+        // where the hub's command entered (`grants::agent_self_update_action`), or from the local socket, which is the owner.
+        Cmd::AgentSelfUpdatePlan(_) | Cmd::AgentSelfUpdate(_) => {
+            let updates = ctx
+                .self_updates
+                .as_ref()
+                .ok_or_else(|| capability_missing(crate::self_updates::CAPABILITY))?;
+            Ok(v1::CommandOk {
+                result: Some(match cmd {
+                    Cmd::AgentSelfUpdatePlan(p) => {
+                        Ok_::AgentSelfUpdatePlan(updates.plan_result(p)?)
+                    }
+                    Cmd::AgentSelfUpdate(u) => Ok_::AgentSelfUpdateStarted(updates.start(u)?),
+                    _ => return Err(capability_missing(crate::self_updates::CAPABILITY)),
+                }),
+            })
+        }
         // ADR-0019 Amendment A (t-601): checked here, whoever sent it (the hub or the local socket): a person's signature over this node
         // and this release, never the socket's own word.
         Cmd::NodeUpdate(u) => {

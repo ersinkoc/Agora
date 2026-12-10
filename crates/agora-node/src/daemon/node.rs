@@ -698,6 +698,41 @@ impl Node {
         }
         // ADR-0150: each live agent's own session files, kept by the supervision thread for `AgentLastReply`.
         let reply_files = Arc::new(crate::last_reply::ReplyFiles::default());
+        // ADR-0142: installs from the owner's signed list in `<AGORA_HOME>`, as `agora agent install` keeps them.
+        let installs = Arc::new(
+            crate::agent_installs::Installs::new(
+                agora_adapters::package::agora_home(),
+                cfg.node_id.clone(),
+                policy.install_off,
+                Some(Arc::clone(&events)),
+            )
+            .with_policy_file(cfg.data_dir.join(POLICY_FILE)),
+        );
+        // ADR-0166: an agent's own updater, sharing the installs' one slot and the machine's install lock. Its output lines go nowhere
+        // until the hub agrees on the capability (its own step).
+        let self_updates = {
+            let sup = Arc::clone(&supervisor);
+            let board = Arc::clone(&chat);
+            let store = crate::credentials::SecretStore::in_data(&cfg.data_dir);
+            Arc::new(
+                crate::self_updates::SelfUpdates::new(
+                    cfg.node_id.clone(),
+                    agora_adapters::package::agora_home(),
+                    cfg.data_dir.clone(),
+                    installs.busy_slot(),
+                    Some(Arc::clone(&events)),
+                    Arc::new(move |kind: &str| {
+                        sup.lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .self_update_view(kind)
+                    }),
+                    Arc::new(move |text: &str| board.redact_text(text)),
+                    Arc::new(move || store.list()),
+                )
+                .with_policy_file(cfg.data_dir.join(POLICY_FILE)),
+            )
+        };
+        self_updates.finish_interrupted();
         let mut ctx = ControlContext::new(
             Arc::clone(&supervisor),
             projects,
@@ -725,16 +760,8 @@ impl Node {
         .with_checkpoint_fetch(policy.checkpoint_fetch, cfg.data_dir.clone())
         .with_previews(Arc::clone(&previews))
         .with_github_actions(cfg.data_dir.clone(), Arc::clone(&stop))
-        // ADR-0142: installs from the owner's signed list in `<AGORA_HOME>`, as `agora agent install` keeps them.
-        .with_installs(Arc::new(
-            crate::agent_installs::Installs::new(
-                agora_adapters::package::agora_home(),
-                cfg.node_id.clone(),
-                policy.install_off,
-                Some(Arc::clone(&events)),
-            )
-            .with_policy_file(cfg.data_dir.join(POLICY_FILE)),
-        ))
+        .with_installs(installs)
+        .with_self_updates(self_updates)
         .with_stopping(Arc::clone(&stop))
         // ADR-0019 Amendment A (t-601): updates from the hub, at a person's signature, from the channel the policy follows.
         .with_updates(Arc::clone(&updates))
