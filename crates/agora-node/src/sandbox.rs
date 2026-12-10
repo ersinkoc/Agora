@@ -548,11 +548,11 @@ pub fn private_folder(
     node_home: &Path,
     worktree_root: &Path,
 ) -> bool {
-    home.is_some_and(|h| {
-        SECRET_HOME_FOLDERS
-            .iter()
-            .any(|f| dir.starts_with(h.join(f)))
-    }) || (dir.starts_with(node_home) && !dir.starts_with(worktree_root))
+    // Compared as the machine compares names (`agora_platform::path_within`): a verbatim and a plain spelling of the same folder, or
+    // another case on Windows, never let a folder of the node's own through (0.3.66, ci.yml Windows).
+    let within = agora_platform::path_within;
+    home.is_some_and(|h| SECRET_HOME_FOLDERS.iter().any(|f| within(dir, &h.join(f))))
+        || (within(dir, node_home) && !within(dir, worktree_root))
 }
 
 impl SandboxPolicy {

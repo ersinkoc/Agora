@@ -1403,6 +1403,53 @@ pub fn same_path_text(a: &std::path::Path, b: &std::path::Path) -> bool {
     folded(a) == folded(b)
 }
 
+/// Whether `path` is `root` or lies inside it, compared as this system compares names, with no file system lookup: on Windows without
+/// case, with `/` as `\`, and a verbatim `\\?\C:\…` (or `\\?\UNC\…`) the same as its plain `C:\…` spelling, since `std::fs::canonicalize`
+/// gives one and [`canonicalize_plain`] the other. Elsewhere [`std::path::Path::starts_with`]. For a check that keeps paths out of a
+/// folder (ADR-0052's refusals): a spelling difference must never let one in.
+pub fn path_within(path: &std::path::Path, root: &std::path::Path) -> bool {
+    if !cfg!(windows) {
+        return path.starts_with(root);
+    }
+    match (path.to_str(), root.to_str()) {
+        (Some(p), Some(r)) => windows_text_within(p, r),
+        // A name that is not Unicode: compared as the paths are, never refused or let in by a lossy spelling.
+        _ => path.starts_with(root),
+    }
+}
+
+/// [`path_within`]'s Windows comparison, on text so every system's tests check it: both spellings brought to one form (no verbatim
+/// prefix, `\` separators, lower case, no trailing separator except a root's own), then compared on whole parts.
+fn windows_text_within(path: &str, root: &str) -> bool {
+    fn one_form(text: &str) -> String {
+        let text = text.replace('/', "\\");
+        let text = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{rest}")
+        } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+            let b = rest.as_bytes();
+            if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+                rest.to_owned()
+            } else {
+                text
+            }
+        } else {
+            text
+        };
+        let mut text: String = text.chars().flat_map(char::to_lowercase).collect();
+        while text.len() > 3 && text.ends_with('\\') {
+            text.pop();
+        }
+        text
+    }
+    let (p, r) = (one_form(path), one_form(root));
+    if r.is_empty() {
+        return false;
+    }
+    p == r
+        || (r.ends_with('\\') && p.starts_with(&r))
+        || (p.starts_with(&r) && p[r.len()..].starts_with('\\'))
+}
+
 /// Filesystem identity used to compare two observations of a directory.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct DirectoryIdentity(u64, u128);
@@ -5013,6 +5060,64 @@ mod open_url_tests {
     fn a_refused_address_is_never_handed_to_a_program() {
         let e = open_url("https://a.test/?x=%TOKEN%").unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
+    }
+}
+
+#[cfg(test)]
+mod path_within_tests {
+    use super::windows_text_within as within;
+
+    #[test]
+    fn a_verbatim_and_a_plain_spelling_of_one_folder_are_the_same_folder() {
+        // Either side verbatim (std::fs::canonicalize) and the other plain (canonicalize_plain): agent-224, 0.3.66.
+        assert!(within(r"D:\a\node\x", r"\\?\D:\a\node"));
+        assert!(within(r"\\?\D:\a\node\x", r"D:\a\node"));
+        assert!(within(r"\\?\D:\a\node", r"D:\a\node"));
+        assert!(within(
+            r"\\server\share\node\x",
+            r"\\?\UNC\server\share\node"
+        ));
+        assert!(within(
+            r"\\?\UNC\server\share\node",
+            r"\\server\share\node\"
+        ));
+    }
+
+    #[test]
+    fn names_compare_without_case_and_with_either_separator() {
+        assert!(within(r"d:\A\Node\x", r"D:\a\node"));
+        assert!(within("D:/a/node/x", r"D:\a\node"));
+        assert!(within(r"D:\a\node\", r"d:\A\NODE"));
+        assert!(within(r"D:\x", r"D:\"));
+    }
+
+    #[test]
+    fn only_whole_parts_count_and_other_folders_stay_outside() {
+        assert!(!within(r"D:\a\nodes", r"D:\a\node"));
+        assert!(!within(r"D:\a", r"D:\a\node"));
+        assert!(!within(r"E:\a\node", r"D:\a\node"));
+        assert!(!within(r"\\?\GLOBALROOT\a\node", r"D:\a\node"));
+        assert!(!within(r"D:\a\node", ""));
+    }
+
+    #[test]
+    fn elsewhere_it_is_paths_own_starts_with() {
+        if cfg!(windows) {
+            return;
+        }
+        use std::path::Path;
+        assert!(super::path_within(
+            Path::new("/a/node/x"),
+            Path::new("/a/node")
+        ));
+        assert!(!super::path_within(
+            Path::new("/a/nodes"),
+            Path::new("/a/node")
+        ));
+        assert!(!super::path_within(
+            Path::new("/A/node"),
+            Path::new("/a/node")
+        ));
     }
 }
 
