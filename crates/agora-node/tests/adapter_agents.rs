@@ -1103,6 +1103,67 @@ fn an_adapter_without_the_capability_or_without_the_report_is_read_as_before() {
     assert!(leak.is_some(), "a piece beside an unreported cut");
 }
 
+/// ADR-0167 transport proof. It exercises turn reservation through the existing adapter call. Enrollment, wake policy and
+/// prompt provenance belong to the standby path above this transport.
+#[test]
+fn a_structured_inbox_notice_can_open_a_turn_on_the_same_run() {
+    use agora_node::supervisor::Submit;
+
+    let e = env("standby-route");
+    let mut s = supervisor();
+    s.register(
+        Manifest::parse(&format!(
+            "kind = \"fake-turns\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\", \"--turns\"]\n",
+            fake_agent()
+        ))
+        .unwrap(),
+    );
+    let id = s
+        .start(
+            &StartRequest {
+                kind: "fake-turns".into(),
+                checkout: e.repo.clone(),
+                worktree_root: e.dir.join("worktrees"),
+                name: "standby-route".into(),
+                base: None,
+            },
+            Instant::now(),
+        )
+        .unwrap();
+    settle(&mut s, &id, AgentState::Idle);
+    let run = s.list().iter().find(|view| view.id == id).unwrap().run_id;
+    assert!(run.is_some());
+
+    // Reserve the person's turn before the adapter has received it. A notice cannot overtake the reserved turn or queue behind it.
+    let Submit::Send(person) = s
+        .adapter_submit(&id, "person prompt", |_| panic!("queued"))
+        .unwrap()
+    else {
+        panic!("idle adapter should start the person's turn");
+    };
+    const NOTICE: &str = "Read the Mesh Inbox";
+    assert!(s
+        .adapter_submit_between_turns(&id, NOTICE)
+        .unwrap()
+        .is_none());
+    person.run().unwrap();
+    let replied = |expected: &'static str| move |event: &SupervisorEvent| matches!(event, SupervisorEvent::Adapter { event: AdapterEvent::Chat { item: ChatItem::Text(text), .. }, .. } if text == expected);
+    until(&mut s, replied("person prompt"));
+    settle(&mut s, &id, AgentState::Idle);
+
+    let notice = s
+        .adapter_submit_between_turns(&id, NOTICE)
+        .unwrap()
+        .unwrap();
+    notice.run().unwrap();
+    until(&mut s, replied(NOTICE));
+    assert_eq!(
+        s.list().iter().find(|view| view.id == id).unwrap().run_id,
+        run
+    );
+    s.stop(&id).unwrap();
+}
+
 /// ADR-0090 (audit F2020): a prompt sent at once whose call fails ends the turn it never began, and a prompt queued behind it while
 /// that call was made (another client's, while the lock was let go) goes next: the next tick sends it, it is never lost and the agent
 /// is not left busy with a turn nothing began. The first call is held un-run until the second prompt is queued.
