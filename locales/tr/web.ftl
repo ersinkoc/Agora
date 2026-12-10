@@ -4300,6 +4300,13 @@ shell-settings-row-height-hint = 1.0 = standart
 shell-settings-history-hint = Fazlası bölme başına daha çok bellek kullanır
 shell-settings-readable-hint = Programın arka plana çok yakın çizdiği yazıyı belirginleştirir
 shell-settings-advanced-line = Çoğu kişinin hiç gerekmeyeceği seçenekler. Bu tarayıcıda saklanır.
+shell-settings-about = Hakkında ve güncellemeler
+shell-settings-about-line = Bu penceredeki, Agora'nızdaki ve her makinedeki Agora sürümü.
+about-window = Bu pencere
+about-hub = Agora'nız
+about-hub-on = { $machine } üzerinde çalışır
+about-machines-desc = Her makine kendi sürümünü çalıştırır. Güncellemek için birini açın.
+about-version-unknown = Sürüm bilinmiyor
 shell-settings-command-names = Komut adlarını göster
 shell-settings-command-names-hint = Tuş atama dosyasındaki komut adlarını gösterir.
 shell-settings-gpu = Daha keskin blok ve çizgi çizimi

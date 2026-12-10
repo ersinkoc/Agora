@@ -136,6 +136,8 @@ describe('the Settings page', () => {
     for (const id of ['appearance', 'notifications', 'passkeys', 'lock', 'terminal', 'keyboard', 'plugins', 'advanced']) expect(html).toContain(`id="settings-${id}"`);
     for (const id of ['appearance', 'notifications', 'terminal', 'keyboard', 'helpers', 'plugins', 'sign-in', 'devices', 'advanced']) expect(html).toContain(`data-settings-section="${id}"`);
     expect(html).not.toContain('id="settings-machines"');
-    expect(html).not.toContain('href="#/machines/laptop"');
+    // The machines' list is not drawn again: only About and updates names each machine, a link to it in Machines (t-5516 step 8).
+    expect(html.match(/href="#\/machines\/laptop"/g)).toHaveLength(1);
+    expect(html).toContain('data-about-machine="laptop"');
   });
 });

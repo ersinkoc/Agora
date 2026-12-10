@@ -4509,6 +4509,14 @@ shell-settings-row-height-hint = 1.0 = standard
 shell-settings-history-hint = More uses more memory per pane
 shell-settings-readable-hint = Lifts text the program drew too close to its background
 shell-settings-advanced-line = Choices most people never need. Kept in this browser.
+# t-5516 step 8: About and updates, versions only until ADR-0019 Amendment C (checking for updates) is built.
+shell-settings-about = About and updates
+shell-settings-about-line = Agora's version in this window, in your Agora and on each machine.
+about-window = This window
+about-hub = Your Agora
+about-hub-on = runs on { $machine }
+about-machines-desc = Each machine runs its own version. Open one to update it.
+about-version-unknown = Version not known
 shell-settings-command-names = Show command names
 shell-settings-command-names-hint = Show the names used in the keybindings file.
 shell-settings-gpu = Sharper block and line drawing

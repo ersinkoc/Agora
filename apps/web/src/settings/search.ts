@@ -35,6 +35,7 @@ const SECTION_DESCRIPTIONS: Partial<Record<SettingsSection, string>> = {
   plugins: 'plugins-intro',
   'sign-in': 'device-passkey-intro',
   devices: 'device-others-desc',
+  about: 'shell-settings-about-line',
   advanced: 'shell-settings-advanced-line',
 };
 const LEGACY_ROWS = new Set(['color-scheme', 'language', 'theme-sync', 'idle-lock']);

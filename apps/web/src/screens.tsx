@@ -483,7 +483,7 @@ export function SettingsDemo({ path, onBack }: { path: string; onBack: () => voi
   const installs = useDemoInstalls();
   const loadKinds = useCallback(async (node: string) => (node === 'mac' ? demoSettingsKinds.slice(0, 3) : demoSettingsKinds), []);
   const draw = (only: SettingsSection) => (
-    <DevicePage only={only} shared={{ source: shared, projects: demoSharedProjects, canSign: true }} now={demoSettingsNow} device={demoSettingsDevice} fingerprint="91c2-9a46-6de1-76e1-6bcf-2d47"
+    <DevicePage only={only} version="0.3.35" shared={{ source: shared, projects: demoSharedProjects, canSign: true }} now={demoSettingsNow} device={demoSettingsDevice} fingerprint="91c2-9a46-6de1-76e1-6bcf-2d47"
       machines={demoSettingsMachines} trustedOn={demoRemoved() ? [] : demoSettingsTrustedOn} others={demoSettingsDevices} onAsk={async () => true} onRemove={async () => true}
       removed={demoRemoved()} onStartAgain={async () => true}
       onAddPasskey={async () => ({ ok: true })} loadKinds={loadKinds} installs={installs.actions} installsFinished={installs.finished}

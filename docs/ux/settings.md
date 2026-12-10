@@ -81,6 +81,10 @@ the same entries when you search from elsewhere in the window.
   the web window today: the title bar's scheme buttons, This device → Appearance, and **Edit theme** in the command palette.
 - **Keyboard:** every command and its keys (`keybindings.md`): change, clear, reset, import and export the keybindings file. In the
   web window today: Settings → Keyboard (`#/device/keyboard`), and **Keyboard settings** in the command palette.
+- **About and updates** (`#/device/about`, last before Advanced; t-5516 step 8): Agora's version in this window, in your Agora (the
+  build of the machine Machines marks **Hub**; left out when no machine of this window runs it) and on each machine, by name, with
+  "Offline" or "Version not known". A machine's row opens it in Machines, which offers its update (ADR-0019 Amendment A). "Up to date" /
+  "An update is ready" waits for ADR-0019 Amendment C (t-5509).
 - **Advanced:** diagnostics (`agora doctor` download), backups, telemetry opt-in.
 
 ## Interface language

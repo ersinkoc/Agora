@@ -6,7 +6,7 @@ export type SettingsSection =
   | 'appearance' | 'notifications' | 'terminal' | 'keyboard'
   | 'agents' | 'helpers' | 'shared' | 'plugins'
   | 'sign-in' | 'devices'
-  | 'advanced';
+  | 'about' | 'advanced';
 
 export interface SectionDef {
   readonly id: SettingsSection;
@@ -38,7 +38,9 @@ export const SETTINGS_GROUPS: readonly SectionGroup[] = [
     { id: 'sign-in', labelKey: 'shell-settings-sign-in', icon: 'lock' },
     { id: 'devices', labelKey: 'shell-settings-devices', icon: 'globe' },
   ] },
+  // Audit 2026-12-09: after a gap, About and updates, then Advanced.
   { sections: [
+    { id: 'about', labelKey: 'shell-settings-about', icon: 'download' },
     { id: 'advanced', labelKey: 'shell-settings-advanced', icon: 'settings' },
   ] },
 ];

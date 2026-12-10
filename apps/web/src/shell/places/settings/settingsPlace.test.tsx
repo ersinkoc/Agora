@@ -32,7 +32,7 @@ describe('the Settings place', () => {
 
   it('lists the sections a window offers, the chosen one current, and marks a waiting device', () => {
     const html = renderToStaticMarkup(<Second {...props('passkeys', host({ waiting: 2 }))} />);
-    expect(html.match(/class="kit-row"/g)).toHaveLength(11);
+    expect(html.match(/class="kit-row"/g)).toHaveLength(12);
     expect(html).toMatch(/aria-current="true"[^>]*>(<[^>]+>)*Sign-in and lock/);
     expect(html).toContain('2 waiting');
     const alone = renderToStaticMarkup(<Second {...props(undefined)} />);

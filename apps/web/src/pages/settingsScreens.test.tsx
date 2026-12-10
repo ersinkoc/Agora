@@ -62,6 +62,7 @@ describe('Settings without the shell', () => {
       [t('shell-settings-plugins'), '#/device/plugins'],
       [t('shell-settings-sign-in'), '#/device/sign-in'],
       [t('shell-settings-devices'), '#/device/devices'],
+      [t('shell-settings-about'), '#/device/about'],
       [t('shell-settings-advanced'), '#/device/advanced'],
     ]);
     // The waiting devices are counted on their row.
