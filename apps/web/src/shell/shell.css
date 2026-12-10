@@ -280,6 +280,74 @@
 .chat-place__compose:empty { display: none; }
 .chat-place__compose .team-composer { margin: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); }
 
+/* t-5993: 3-pane mailbox inside Team chat (folders in Second, message list + reading pane in Main, never a modal). */
+.shell-group-label { padding: var(--space-3) var(--space-3) var(--space-1); font-size: var(--text-11); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+.chat-mailbox { flex: 1; height: 100%; min-height: 0; display: grid; grid-template-columns: minmax(360px, 40%) minmax(0, 1fr); outline: none; }
+.chat-mailbox__list-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--border); background: var(--surface-0); }
+.chat-mailbox__head { flex: none; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
+.chat-mailbox__title { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.chat-mailbox__title h2 { margin: 0; font-size: var(--text-16); font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-mailbox__facts { font-size: var(--text-12); color: var(--text-muted); white-space: nowrap; }
+.chat-mailbox__controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.chat-mailbox__search { flex: 1; min-width: 140px; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2); height: 28px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1); }
+.chat-mailbox__search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font-size: var(--text-12); outline: none; }
+.chat-mailbox__list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.chat-mailbox__row { display: grid; grid-template-columns: 8px auto minmax(0, 1fr); align-items: start; gap: var(--space-2); width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-bottom: 1px solid var(--border); background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.chat-mailbox__row:hover { background: var(--surface-1); }
+.chat-mailbox__row.is-selected { background: var(--tint-accent); }
+.chat-mailbox__dot { width: 7px; height: 7px; border-radius: 999px; margin-top: 7px; background: transparent; }
+.chat-mailbox__row.is-unread .chat-mailbox__dot { background: var(--accent); }
+.chat-mailbox__row-avatar { margin-top: 1px; }
+.chat-mailbox__person-mark { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; background: var(--surface-2); color: var(--text-muted); }
+.chat-mailbox__row-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.chat-mailbox__row-top { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-12); }
+.chat-mailbox__from { font-weight: 600; color: var(--text); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-mailbox__row-sub { display: flex; align-items: center; gap: var(--space-1); min-width: 0; font-size: var(--text-12); color: var(--text-muted); }
+.chat-mailbox__to { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-mailbox__machine { flex: none; white-space: nowrap; font-size: var(--text-11); color: var(--text-muted); }
+.chat-mailbox__time { margin-left: auto; flex: none; white-space: nowrap; font-size: var(--text-11); color: var(--text-muted); }
+.chat-mailbox__subject { font-size: var(--text-13); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-mailbox__row.is-unread .chat-mailbox__subject { font-weight: 600; }
+.chat-mailbox__preview { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-12); color: var(--text-muted); min-width: 0; }
+.chat-mailbox__preview > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.chat-mailbox__reader-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--surface-0); outline: none; }
+.chat-mailbox__reader-head { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-3); padding: var(--space-4) var(--space-4) var(--space-3); border-bottom: 1px solid var(--border); }
+.chat-mailbox__reader-who { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: var(--space-2); }
+.chat-mailbox__reader-meta { flex: 1; min-width: 0; }
+.chat-mailbox__reader-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--text-12); }
+.chat-mailbox__reader-subject { margin: var(--space-1) 0 0; font-size: var(--text-18); font-weight: 600; line-height: 1.3; color: var(--text); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.chat-mailbox__reader-toolbar { flex: none; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border); background: var(--surface-1); }
+.chat-mailbox__back { display: none; }
+.chat-mailbox__reader-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
+.chat-mailbox__reader-empty { flex: 1; display: grid; place-items: center; padding: var(--space-6); }
+.chat-mailbox__body { display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-14); line-height: 1.55; color: var(--text); }
+.chat-mailbox__body p { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.chat-mailbox__ul { margin: 0; padding-left: var(--space-4); display: flex; flex-direction: column; gap: var(--space-1); }
+.chat-mailbox__code-inline { font-family: var(--font-mono); font-size: 0.9em; padding: 1px 5px; border-radius: var(--radius-s); background: var(--surface-2); }
+.chat-mailbox__pre { margin: 0; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); font-family: var(--font-mono); font-size: var(--text-12); white-space: pre-wrap; word-break: break-word; }
+.chat-mailbox__chip { display: inline-flex; vertical-align: baseline; padding: 0; border: 0; background: transparent; cursor: pointer; margin: 0 2px; }
+.chat-mailbox__chip--hash { font-family: var(--font-mono); }
+.chat-mailbox__att { border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); padding: var(--space-2) var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
+.chat-mailbox__att-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.chat-mailbox__att-name { font-weight: 600; font-size: var(--text-13); color: var(--text); }
+.chat-mailbox__att-meta { font-size: var(--text-12); color: var(--text-muted); margin-right: auto; }
+.chat-mailbox__att-raw { max-height: 220px; overflow-y: auto; }
+.chat-mailbox__thread { margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: var(--space-2); }
+.chat-mailbox__thread-title { font-size: var(--text-12); font-weight: 600; color: var(--text-muted); }
+.chat-mailbox__thread-row { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1); color: inherit; font-size: var(--text-12); text-align: left; cursor: pointer; }
+.chat-mailbox__thread-subj { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.chat-mailbox__compose { flex: none; padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); background: var(--surface-0); }
+.chat-mailbox__compose .team-composer { margin: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); }
+
+@media (max-width: 860px) {
+  .chat-mailbox { grid-template-columns: minmax(0, 1fr); }
+  .chat-mailbox:not(.chat-mailbox--reading) .chat-mailbox__reader-pane { display: none; }
+  .chat-mailbox--reading .chat-mailbox__list-pane { display: none; }
+  .chat-mailbox__back { display: inline-flex; margin-right: auto; }
+  .chat-mailbox__reader-who { flex: 1 0 100%; order: 3; }
+}
+
 /* t-4418 (R5-1): Needs you's chosen request is the page: the ask as the title with where and when beside it, then one card across the
    width with the change, the input as it came and the answers at its foot. */
 /* t-4478: the main area's scroll gives the page its margin (`.shell-scroll`); a second one here held the card to about 660 px in 756. */

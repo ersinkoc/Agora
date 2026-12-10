@@ -262,9 +262,9 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const [overFloor, setOverFloor] = useState(false);
   useEffect(() => { if (endRoom) setOverFloor(false); }, [endRoom]);
   // t-4267 (UI round 3, R3-6): in the shell whether the right sidebar is open is remembered per place once the person opens or folds it
-  // there. Settings starts folded, and other places with no choice follow the window's sidebar default (t-3974).
+  // there. Settings and Team chat start folded, and other places with no choice follow the window's sidebar default (t-3974).
   const [placeSidebar, setPlaceSidebar] = useState<SidebarChoices>(() => loadSidebarChoices());
-  const showHere = shellOn ? (placeSidebar[shellAt.place] ?? (shellAt.place !== 'settings' && showDetails)) : showDetails;
+  const showHere = shellOn ? (placeSidebar[shellAt.place] ?? (shellAt.place !== 'settings' && shellAt.place !== 'chat' && showDetails)) : showDetails;
   const detailsShown = showHere && (!shellOn || endRoom || overFloor);
   const foldedForRoom = showHere && !detailsShown;
   const setDetailsOpen = useCallback((open: boolean) => {

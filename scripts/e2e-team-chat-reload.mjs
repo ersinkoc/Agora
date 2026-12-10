@@ -70,7 +70,7 @@ try {
     // Team chat may be open already (remembered on this device): only click when the message is not on screen.
     const shown = (await page.getByText(body).count()) > 0 || (await teamChat());
     check(shown, `Team chat shows the message after reload ${round}`);
-    check((await page.getByText(body).count()) === 1, `the message is shown once after reload ${round}`);
+    check((await page.locator('.chat-mailbox__row', { hasText: body }).count()) === 1, `the message is shown once after reload ${round}`);
   }
   check(stack.errors.length === 0, `no page errors: ${stack.errors.join(' | ')}`);
 } catch (e) {

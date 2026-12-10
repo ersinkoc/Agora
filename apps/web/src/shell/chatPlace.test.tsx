@@ -45,8 +45,8 @@ const draw = (item: string | undefined, go = vi.fn(), heldMessages: readonly Mes
   act(() => root.render(<Shell places={PLACES} props={props} start={null} end={null} onSide={() => {}} />));
   return go;
 };
-const rows = () => [...host.querySelectorAll<HTMLElement>('aside.shell-side .shell-list > *')];
-const bodies = () => [...host.querySelectorAll('main li')].map((li) => li.textContent ?? '');
+const rows = () => [...host.querySelectorAll<HTMLElement>('aside.shell-side .shell-list > button, aside.shell-side .shell-list > [role="button"], aside.shell-side .shell-list > div:not(.shell-group-label)')];
+const bodies = () => [...host.querySelectorAll('main .chat-mailbox__row')].map((r) => r.textContent ?? '');
 const crumb = () => host.querySelector('.shell-crumb')?.textContent ?? '';
 
 describe('Team chat’s second area', () => {
@@ -103,21 +103,22 @@ describe('Team chat’s second area', () => {
     expect(bodies()).toHaveLength(2);
   });
 
-  it('heads the main area with what it shows and who is in it, and lists the messages oldest first', () => {
+  it('heads the main area with what it shows and who is in it, and opens the selected message in the reading pane', () => {
     draw(roomKey('demo-login'));
-    expect(host.querySelector('main .chat-place__head')?.textContent).toBe('Everyone in login-fix3 agents on 2 machines');
-    const times = [...host.querySelectorAll('main li')].map((li) => li.textContent ?? '');
-    expect(times[0]).toContain('I am taking src/auth.rs');
-    expect(times.at(-1)).toContain('The login form is merged');
+    expect(host.querySelector('main .chat-mailbox__title')?.textContent).toBe('Everyone in login-fix3 agents on 2 machines');
+    const items = bodies();
+    expect(items[0]).toContain('The login form is merged');
+    expect(items.at(-1)).toContain('I am taking src/auth.rs');
+    expect(host.querySelector('main .chat-mailbox__reader-pane')?.textContent).toContain('The login form is merged');
     draw(talkKey('a1', 'a2'));
-    expect(host.querySelector('main .chat-place__head')?.textContent).toBe('claude · amber and codex · tealLaptop · Build server');
+    expect(host.querySelector('main .chat-mailbox__title')?.textContent).toBe('claude · amber and codex · tealLaptop · Build server');
   });
 
   // t-4360 slice b: a room's composer writes to its Everyone; a conversation is two agents', so it has none.
-  it('pins the composer under the list: the room’s Everyone in a room, none in a conversation', () => {
+  it('pins the composer under the reading pane: the room’s Everyone in a room, none in a conversation', () => {
     setTeamChatPostAccess({ post: async () => ({ messageId: 'p-1', delivered: 1 }) } as unknown as Parameters<typeof setTeamChatPostAccess>[0]);
     try {
-      const composer = () => host.querySelector('main .chat-place__compose form.team-composer');
+      const composer = () => host.querySelector('main .chat-mailbox__compose form.team-composer');
       draw(undefined);
       expect(composer()).not.toBeNull();
       draw(roomKey('demo-api-tests'));
@@ -131,8 +132,8 @@ describe('Team chat’s second area', () => {
     }
   });
 
-  it('goes back to All messages when the chosen room or conversation is gone', () => {
-    const go = draw(talkKey('a1', 'gone'));
-    expect(go).toHaveBeenCalledWith('chat');
+  it('falls back to All messages when the chosen room or conversation is gone', () => {
+    draw(talkKey('a1', 'gone'));
+    expect(host.querySelector('main .chat-mailbox__title')?.textContent).toBe('All messages');
   });
 });

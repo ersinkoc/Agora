@@ -45,7 +45,7 @@ const draw = (item: string | undefined, go = vi.fn(), fleet: readonly AgentTileM
   return go;
 };
 const row = (text: string) => [...host.querySelectorAll<HTMLElement>('aside.shell-side .shell-list > *')].find((r) => r.textContent?.includes(text));
-const tags = () => [...host.querySelectorAll('main .team-msg__tag .kit-tag')].map((x) => x.textContent ?? '');
+const tags = () => [...host.querySelectorAll('main .chat-mailbox__machine')].map((x) => x.textContent ?? '');
 
 describe('Team chat opens', () => {
   it('on the conversation that holds the unread messages when no room has any and none was chosen before', () => {
@@ -98,7 +98,7 @@ describe('Team chat’s machine tags', () => {
   it('are left out in a room whose agents all work on one machine', () => {
     // api-tests: codex · teal on the build server only (its other agent is closed).
     draw(roomKey('demo-api-tests'));
-    expect(host.querySelectorAll('main li').length).toBeGreaterThan(0);
+    expect(host.querySelectorAll('main .chat-mailbox__row').length).toBeGreaterThan(0);
     expect(tags()).toEqual([]);
   });
 

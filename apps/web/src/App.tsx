@@ -17,7 +17,7 @@ import { CommandPalette, type PaletteItem } from './components/CommandPalette';
 import { settingsPaletteEntries, settingsSelection } from './settings/search';
 import { ContextMenuHost } from './layout/ContextMenu';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
-import { demoAccounts, demoAgents, demoApprovals, demoBoards, demoMessages, demoLastReply, demoList, demoMachines, demoPreviewActions, demoPreviewState, demoProjects, demoQuota, demoSessions, demoTeamChatPost, demoTeamPost } from './fixtures';
+import { demoAccounts, demoAgents, demoApprovals, demoBoards, demoLastReply, demoList, demoMachines, demoMailbox, demoMessages, demoPreviewActions, demoPreviewState, demoProjects, demoQuota, demoSessions, demoTeamChatPost, demoTeamPost } from './fixtures';
 import { QuotaProvider } from './components/Quota';
 import { DefaultLoginAccess, type LoginMachine } from './components/DefaultLogins';
 import { demoDiff, demoFiles } from './demoWorkspace';
@@ -715,9 +715,9 @@ export function App() {
   useRegisterQuotaView(api?.command, link === 'live' && hubCapabilities.includes(QUOTA_VIEW_CAPABILITY), role === 'owner');
   // t-3741: Team chat's composer, while the hub offers it to this window (the owner's and members', never a viewer's).
   useRegisterTeamChatPost(api?.command, link === 'live' && role !== 'viewer' && hubCapabilities.includes(TEAM_CHAT_POST_CAPABILITY));
-  // The demo window's composer under `?demo-team-post` (screenshots): nothing is sent.
+  // The demo window's composer under `?demo-team-post` or `?demo-mailbox` (screenshots): nothing is sent.
   useEffect(() => {
-    if (hub || !demoTeamPost()) return undefined;
+    if (hub || (!demoTeamPost() && !demoMailbox())) return undefined;
     setTeamChatPostAccess(demoTeamChatPost);
     return () => setTeamChatPostAccess(undefined);
   }, [hub]);

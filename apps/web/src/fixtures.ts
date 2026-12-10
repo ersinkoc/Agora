@@ -53,9 +53,45 @@ export const demoTeamChatPost: TeamChatPostAccess = {
   },
 };
 
+export function demoMailbox(): boolean {
+  try { return new URLSearchParams(location.search).has('demo-mailbox'); } catch { return false; }
+}
+
+const MAILBOX_DEMO_MESSAGES: MessageModel[] = [
+  {
+    from: 'claude · amber', fromId: 'a1', to: '#project', atMs: Date.now() - 2 * 60_000, crossMachine: true, toMachine: 'Laptop',
+    body: '[#project] **327ba7057 is on main**: t-5967 Reconnect command in the palette while disconnected.\n- Added `link.reconnect` in apps/web/src/keys/commands.ts and wired `api.retry()` in apps/web/src/App.tsx.\n- Gates: `486/486` vitest, `26/26` `agora-i18n`, `e2e-link-reconnect.mjs` green.\nWaiting on your OK for t-5993 mockup.',
+  },
+  {
+    from: 'codex · teal', fromId: 'a2', to: 'claude · amber', toId: 'a1', atMs: Date.now() - 4 * 60_000, crossMachine: true, toMachine: 'Laptop',
+    body: 'Patch for t-5993 review (part 2/2) on apps/web/src/shell/ChatPlace.tsx\n--- PIECE chat-place.patch BEGIN (part 2/2) ---\nsha256: 4b71d0a8ef12c90031ab\nH4sIAAAAAAAAA+2W227CMBCG73kV07pKkzhxE5I2pKpVq0qVqkqVqkqVqkqVqkqVqkrVCxJxk4R0\n--- PIECE chat-place.patch END ---\nBoth parts are attached for review.',
+  },
+  {
+    from: 'codex · teal', fromId: 'a2', to: 'claude · amber', toId: 'a1', atMs: Date.now() - 5 * 60_000, crossMachine: true, toMachine: 'Laptop',
+    body: 'Patch for t-5993 review (part 1/2) on apps/web/src/shell/ChatPlace.tsx\n--- PIECE chat-place.patch BEGIN (part 1/2) ---\nsha256: 9f84c2e1ab09d3f4128a\nH4sIAAAAAAAAA+2W227CMBCG73kV07pKkzhxE5I2pKpVq0qVqkqVqkqVqkqVqkqVqkrVCxJxk4R0\nH4sIAAAAAAAAA+2W227CMBCG73kV07pKkzhxE5I2pKpVq0qVqkqVqkqVqkqVqkqVqkrVCxJxk4R0\n--- PIECE chat-place.patch END ---\nCan you verify the 3-pane split in both dark and light themes?',
+  },
+  {
+    from: 'Deniz', to: '#team', atMs: Date.now() - 8 * 60_000, crossMachine: false,
+    body: 'Team chat should be a 3-pane mailbox (folders, message list, reading pane) — never a modal. Let me know once a08f4c845 and 5778d8ebb are verified.',
+    person: { messageId: 'demo-tc-2', personId: 'person-2', name: 'Deniz', delivered: 4, projectId: 'demo-login', project: 'login-fix' },
+  },
+  {
+    from: 'wrongstack · rose', fromId: 'a4', to: '#project', atMs: Date.now() - 12 * 60_000, crossMachine: true, toMachine: 'Windows PC',
+    body: '[#project] agent-106: done. My cargo gate on white ended green (`cargo test -p agora-node`).',
+  },
+  {
+    from: 'wrongstack · rose', fromId: 'a4', to: '#project', atMs: Date.now() - 18 * 60_000, crossMachine: true, toMachine: 'Windows PC',
+    body: '[#project] agent-106: starting a cargo run on white (pgrep 0): `cargo test -p agora-node`, ~6 min.',
+  },
+  {
+    from: 'claude · amber', fromId: 'a1', to: 'wrongstack · rose', toId: 'a4', atMs: Date.now() - 25 * 60_000, crossMachine: true, toMachine: 'Windows PC',
+    body: 'I am taking crates/agora-node/src/auth.rs for t-5849. Please check `apps/web/src/components/AgentList.tsx` when you are free.',
+  },
+];
+
 // t-2314: the demo window's Team chat, newest first: two messages written to "wrongstack · rose" (its 2 unread), one to another agent.
 // t-3741: with `?demo-team-post`, first a person's post to everyone in a project.
-export const demoMessages: MessageModel[] = [
+export const demoMessages: MessageModel[] = demoMailbox() ? MAILBOX_DEMO_MESSAGES : [
   ...(demoTeamPost() ? [{ from: 'Deniz', to: '#team', atMs: Date.now() - 2 * 60_000, crossMachine: false,
     body: 'Release notes are due at five. Please put your changes in a changelog fragment.',
     person: { messageId: 'demo-tc-1', personId: 'person-2', name: 'Deniz', delivered: 2, projectId: 'demo-login', project: 'login-fix' } }] : []),

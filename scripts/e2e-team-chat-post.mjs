@@ -78,9 +78,9 @@ try {
   await composer.locator('button[type="submit"]').click();
   const said = composer.locator('[role="status"]', { hasText: 'Sent to 2 agents.' });
   check(await said.waitFor({ timeout: 15000 }).then(() => true, () => false), `the composer says both agents got it (${await composer.locator('[role="status"]').textContent()})`);
-  const row = page.locator('.team-msg', { hasText: body });
+  const row = page.locator('.chat-mailbox__row', { hasText: body });
   check(await row.first().waitFor({ timeout: 15000 }).then(() => true, () => false), 'Team chat shows the post');
-  check((await row.first().locator('.team-msg__from').textContent()) === 'You', 'the row says it is this window\'s own');
+  check((await row.first().locator('.chat-mailbox__from').textContent()) === 'You', 'the row says it is this window\'s own');
   check((await row.first().getByText('Person', { exact: true }).count()) === 1, 'the row carries the Person tag');
   for (const agent of [a, b]) {
     const c = mesh(bin, env, await relaySocket(home, agent));
@@ -97,8 +97,8 @@ try {
     await page.reload();
     await live();
     if ((await page.getByText(body).count()) === 0) await teamChat();
-    check(await page.getByText(body).first().waitFor({ timeout: 15000 }).then(() => true, () => false), `Team chat shows the post after reload ${round}`);
-    check((await page.getByText(body).count()) === 1, `the post is shown once after reload ${round}`);
+    check(await page.locator('.chat-mailbox__row', { hasText: body }).first().waitFor({ timeout: 15000 }).then(() => true, () => false), `Team chat shows the post after reload ${round}`);
+    check((await page.locator('.chat-mailbox__row', { hasText: body }).count()) === 1, `the post is shown once after reload ${round}`);
   }
   check(stack.errors.length === 0, `no page errors: ${stack.errors.join(' | ')}`);
 } catch (e) {

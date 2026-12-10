@@ -49,7 +49,7 @@ const newKey = (): string => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()
 /** `room` (the Team chat place's chosen room, t-4360): its Everyone is the target until the person picks another or starts typing, which
  *  pins the target, so a draft is never sent where it was not written (another room chosen meanwhile, an agent gone). A room no running
  *  agent offers a target for gets no composer: it never falls back to another project. */
-export function TeamChatComposer({ fleet, room, place = 'sidebar' }: { fleet: readonly AgentTileModel[]; room?: { projectId: string }; place?: 'sidebar' | 'chat' }) {
+export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentId, replyNonce }: { fleet: readonly AgentTileModel[]; room?: { projectId: string }; place?: 'sidebar' | 'chat'; replyToAgentId?: string; replyNonce?: number }) {
   const access = useTeamChatPostAccess();
   const groups = useMemo(() => recipients(fleet), [fleet]);
   const roles = useAgentRoles();
@@ -60,8 +60,16 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar' }: { fleet: re
   const draftKey = useRef(newKey());
   // The target the first keystroke pinned (not the person's own pick): free again once the draft is sent.
   const pinnedByTyping = useRef(false);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
   const id = useId();
   const everyone = room ? all.find((r) => r.agentId === '' && foldProjectId(r.projectId) === foldProjectId(room.projectId)) : undefined;
+  const replyTarget = replyToAgentId ? all.find((r) => r.agentId === replyToAgentId) : undefined;
+  useEffect(() => {
+    if (!replyNonce) return;
+    pinnedByTyping.current = false;
+    setTo(replyTarget ? keyOf(replyTarget) : '');
+    bodyRef.current?.focus();
+  }, [replyNonce, replyTarget]);
   const reloadKey = `team-chat:${place}:${room ? foldProjectId(room.projectId) : ''}`;
   const latest = useRef({ body, to, busy: state.busy });
   latest.current = { body, to, busy: state.busy };
@@ -84,7 +92,7 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar' }: { fleet: re
   if (!access || all.length === 0 || (room && !everyone)) return null;
   // A picked or pinned target that is no longer offered sends nowhere until the person picks again (never the first project's instead).
   const picked = to === '' ? undefined : all.find((r) => keyOf(r) === to);
-  const chosen = to === '' ? everyone ?? all[0]! : picked;
+  const chosen = to === '' ? everyone ?? replyTarget ?? all[0]! : picked;
   const bytes = postBytes(body);
   const tooLong = bytes > TEAM_CHAT_MAX_BYTES;
   const canSend = !state.busy && bytes > 0 && !tooLong && chosen !== undefined;
@@ -117,7 +125,7 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar' }: { fleet: re
         <span className="min-w-0 truncate" data-team-to>{chosen?.label ?? t('team-chat-post-pick')}</span><Icon name="chevronDown" className="size-3.5 flex-none" />
       </Menu>
     </div>
-    <textarea id={`${id}-body`} className="team-composer__body" rows={2} dir="auto" value={body} disabled={state.busy}
+    <textarea ref={bodyRef} id={`${id}-body`} className="team-composer__body" rows={2} dir="auto" value={body} disabled={state.busy}
       aria-label={t('team-chat-post-body')} placeholder={t('team-chat-post-placeholder')} aria-invalid={tooLong || undefined}
       onChange={(e) => { const text = e.target.value; edit(() => { if (to === '' && chosen && text.trim()) { pinnedByTyping.current = true; setTo(keyOf(chosen)); } setBody(text); }); }}
       onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} />

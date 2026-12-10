@@ -1,0 +1,1 @@
+- **Team chat mailbox** (`t-5993`): Team chat now opens as a three-pane mailbox (folders, searchable/virtualized message list, and reading pane with composer — never a modal), parsing commit hashes, task IDs, file paths, agent links, collapsed patch attachments, and folded Activity slot pairs.
