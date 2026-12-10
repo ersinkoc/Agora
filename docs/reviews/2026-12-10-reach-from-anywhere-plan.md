@@ -43,20 +43,20 @@ test here covers.
 | Service worker | Not involved | There is none (`web.rs:193`); the manifest is relative (`web.rs:198-202`). |
 | Host and Origin check | Works with one trap | With only `tailscale serve` on there is no check at all (it runs only while `remote-proxy` exists, `web.rs:603-605`). With serve and a proxy both on, the `.ts.net` name must also be given as `--host`, or tailnet visitors get `421` (`proxy.rs:256-258`; the guide says so). The port is ignored, so `x.ts.net:8443` matches `x.ts.net` (`proxy.rs:140-143`). |
 | Three name lists | Breaks the "one list" request | `remote-names` feeds only the certificate (`crates/agora/src/hubcli.rs:550,844`); the proxy's names only the Host check; `<hub dir>/public-url`, written by hand, is the only source of notice links (`hubcli.rs:466`, `notifier.rs:72-84`). |
-| Proxied visitor is not "local" | Works | Any `tailscale-*` or `x-forwarded-*` header from loopback makes the address unknown, so the password applies (`web.rs:426-447,665-669`, T36). Unconfirmed: which headers `tailscale serve` adds, and that it keeps `Host` as `x.ts.net:8443`. |
+| Proxied visitor is not "local" | Works (step 0) | Any `tailscale-*` or `x-forwarded-*` header from loopback makes the address unknown, so the password applies (`web.rs:426-447,665-669`, T36). Step 0 saw `tailscale serve` keep `Host` as `x.ts.net:8443` and add both kinds of header, and the sign-in page asked for the password. |
 | Previews | Breaks, by design | The entry check needs the hub's own port in `Host` (`crates/agora-hub/src/preview_net.rs:319-322`); 8443 or a tunnel's 443 is refused with `preview.unavailable`, and the preview ports are not forwarded. |
 | Passkeys | Works per name only | `rpId` is the `Host` without its port (`passkey.rs:159-164`), and the origin must equal `Host` exactly (`passkey.rs:190-194`): a passkey made on one name is not offered on another. Browsers never accept an IP address as `rpId`, so the LAN IP never had passkeys. |
 | Device key, session | Per name | The device key (IndexedDB `agora-device`, not extractable, `apps/web/src/net/approval.ts:202,279`) and the session belong to one origin: a phone that opens the `.ts.net` name is a new device and must be trusted again. |
 | New-machine steps | Breaks | The empty Machines page offers `agora node enroll --hub wss://${host}` with the page's host (`apps/web/src/components/FleetConsole.tsx:311`), which behind serve is `x.ts.net:8443`. Nodes pin the hub's CA and use client certificates (`crates/agora-node/src/hub_notify.rs:51,63`), which cannot pass a proxy that ends TLS. |
 | Desktop app | Breaks through serve or a tunnel | It trusts only the hub's CA (`crates/agora-desktop-tunnel/src/lib.rs:276-279`). It works on the tailnet name at the hub's own port, which needs the hub to listen beyond loopback. |
-| Both on: rate-limit bucket | Unconfirmed | With a proxy on, a loopback peer's trusted header is believed (`proxy.rs:322-324`); a tailnet visitor through serve could send that header and choose their sign-in bucket. Never local (`proxy.rs:344-352`), so only the lockout bucket is at stake. |
+| Both on: rate-limit bucket | Confirmed (step 0) | With a proxy on, a loopback peer's trusted header is believed (`proxy.rs:322-324`). `tailscale serve` passes a visitor's own `Cf-Connecting-Ip` or `X-Real-Ip` through unchanged, so a tailnet visitor can choose their sign-in bucket. Never local (`proxy.rs:344-352`), so only the lockout bucket is at stake. |
 | `agora web` link | Works on the machine only | `https://localhost:PORT/#code=…` (`crates/agora/src/frontdoor.rs:1158-1181`); the code itself works on any name. |
 | Push links | Partly | Notices put a page link in the text when `public-url` is set; there is no `Click` header (`crates/agora-hub/src/deliver.rs:176-190`). |
 
 **In short:** nothing like CORS breaks; the window works under any name. What surprises a person: two lists to keep in step, a
 notice link that does not follow the way in, previews and the new-machine hint that assume the hub's own port, and every name
 being a new device. This Mac has Tailscale running with MagicDNS and HTTPS certificates (version 1.104.7), so the unconfirmed rows can
-be settled with a real `tailscale serve` on a scratch hub, once the maintainer allows that.
+be settled with a real `tailscale serve` on a scratch hub, once the maintainer allows that. Step 0 did that on 2026-12-10 (below).
 
 ## The plan
 
@@ -84,7 +84,30 @@ are risky), each with its gates (Rust checks, web typecheck/tests/build, screens
 
 Each step adds its threat-model row when built (Amendment A lists them), and its changelog fragment when the person sees it.
 
+## Step 0: what a real `tailscale serve` does (2026-12-10)
+
+The person allowed it on this Mac, 2026-12-10. Tailscale 1.104.7. A header-echo server and then a scratch hub (Agora 0.3.64, its
+own folder, loopback only, a screen password) were put behind `tailscale serve --https=8443`, tailnet only, never Funnel. The
+visitor was this Mac itself on its tailnet name (curl, Node's WebSocket, headless Chrome), not a phone. Afterwards
+`tailscale serve status` said "No serve config", the port refused connections, and the scratch hub and its folder were deleted.
+
+- **What arrives.** The hub's peer is loopback. `Host` and `X-Forwarded-Host` are `x.ts.net:8443`, `X-Forwarded-Proto` is
+  `https`, and `X-Forwarded-For` holds one value, the visitor's tailnet address. `Tailscale-User-Login`, `-Name`, `-Profile-Pic` and
+  `Tailscale-Headers-Info` name the visitor's tailnet account. A visitor's own `X-Forwarded-*` and `Tailscale-User-*` are replaced and
+  `Forwarded` is dropped, but `Origin`, `Cf-Connecting-Ip` and `X-Real-Ip` pass through unchanged (the rate-limit row above).
+- **The window.** The page is served over HTTP/2 with a Let's Encrypt certificate. `connect-src` names `wss://x.ts.net:8443`. The
+  WebSocket upgrade, with its subprotocol, opens on `wss://x.ts.net:8443/`. The sign-in page asks for the screen password ("You are
+  signing in from another machine"). A wrong one is refused, and code plus password sign in.
+- **The new-machine steps** on the empty Home page say `agora node enroll --hub wss://x.ts.net:8443 …`, as the table predicted.
+- **`agora remote`.** `agora remote tailscale --serve` refuses without a password (`remote.password_required`). With one, it adds
+  the rule, writes `remote-serve` and `remote-names`, and the running hub takes the names. `agora remote status` then says
+  "Tailscale: reachable". `agora remote off` removed only its rule and its names.
+- **First open is slow.** The very first request to the name after serve came on waited over 30 s (curl gave up), presumably while
+  Tailscale fetched the certificate; every later request answered at once. A guide line for step 5 or 6: the first open can take
+  half a minute.
+- Not covered: a second device, previews through serve, and serve and a proxy together.
+
 ## Questions for the maintainer
 
-The four open questions at the end of Amendment A, and one more: may step 0 turn on `tailscale serve` (port 8443, tailnet only,
-never Funnel) on this Mac's tailnet for a scratch hub, and turn it off again afterwards?
+The four open questions at the end of Amendment A. (The fifth, whether step 0 may turn on `tailscale serve` on this Mac's tailnet
+for a scratch hub, was answered yes by the person on 2026-12-10; the results are above.)
