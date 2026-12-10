@@ -1,0 +1,23 @@
+{
+  "devices": {
+    "devices": [
+      {
+        "deviceId": "x",
+        "encryptionPublicKey": "AQID",
+        "enrolled": true,
+        "approval": {
+          "deviceId": "x",
+          "encryptionPublicKey": "AQID"
+        },
+        "approvalProof": {
+          "deviceId": "x",
+          "issuedAtMs": "1",
+          "nonce": "AQID",
+          "signature": "AQID",
+          "audience": "AQID"
+        }
+      }
+    ],
+    "membershipRevision": "1"
+  }
+}

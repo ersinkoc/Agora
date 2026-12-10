@@ -1,4 +1,5 @@
 //! ADR-0164 wire and canonical signing fixtures.
+#![allow(clippy::unwrap_used)] // unwrap is allowed in tests
 
 use agora_protocol::clipboard::signed_bytes;
 use agora_protocol::v1::{

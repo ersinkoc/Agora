@@ -1,0 +1,13 @@
+{
+  "itemId": "AQID",
+  "expectedMembershipRevision": "1",
+  "expectedClearGeneration": "1",
+  "sealedPreview": "AQID",
+  "sealedBody": "AQID",
+  "recipients": [
+    {
+      "deviceId": "x",
+      "sealedKey": "AQID"
+    }
+  ]
+}

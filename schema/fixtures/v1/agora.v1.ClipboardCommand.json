@@ -1,0 +1,12 @@
+{
+  "proof": {
+    "deviceId": "x",
+    "issuedAtMs": "1",
+    "nonce": "AQID",
+    "signature": "AQID",
+    "audience": "AQID"
+  },
+  "enroll": {
+    "encryptionPublicKey": "AQID"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "items": [
+    {
+      "itemId": "AQID",
+      "createdAtMs": "1",
+      "expiresAtMs": "1",
+      "sealedPreview": "AQID",
+      "sealedKey": "AQID",
+      "sealedBody": "AQID"
+    }
+  ],
+  "clearGeneration": "1"
+}
