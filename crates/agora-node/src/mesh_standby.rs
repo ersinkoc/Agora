@@ -380,11 +380,15 @@ impl Standby {
         let mut done = Vec::with_capacity(requests.len());
         for (id, request) in requests {
             let outcome = self.decide(allowed, live, &id, request, now_ms);
-            self.answer(&id, outcome, now_ms);
             done.push((id, outcome));
         }
+        // The bindings are written before any answer says them: a command that has read its answer finds `show` (the bound file)
+        // saying the same, never the state before it.
         if self.dirty {
             self.write_bound();
+        }
+        for (id, outcome) in &done {
+            self.answer(id, *outcome, now_ms);
         }
         done
     }
