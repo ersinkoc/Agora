@@ -86,20 +86,26 @@ export function SelfUpdateDialog({ machine, kind, check, actions, log, finished,
     first.current = false;
     setPlan(undefined);
     setFailure(undefined);
+    // Only the answer to the latest question counts: an earlier one that arrives late (the agent, check or allow changed meanwhile)
+    // is dropped, so the plan shown, and signed, is always the one for what is on screen.
+    let stale = false;
     actions.plan(machine.id, kind.kind, check, allow).then(async (p) => {
-      if (!mounted.current) return;
+      if (stale || !mounted.current) return;
       // A window signs only a hash it computed itself from the fields it shows, for the kind and choices it asked about.
       if (p.action.kind !== kind.kind || p.action.check !== check || p.action.allowWhileRunning !== allow || !(await planHolds(machine.id, p))) {
-        setFailure('self-update-err-plan');
+        if (!stale && mounted.current) setFailure('self-update-err-plan');
         return;
       }
-      if (mounted.current) setPlan(p);
-    }, (e: { code?: string }) => { if (mounted.current) setFailure(selfUpdateErrorKey(e?.code)); });
+      if (!stale && mounted.current) setPlan(p);
+    }, (e: { code?: string }) => { if (!stale && mounted.current) setFailure(selfUpdateErrorKey(e?.code)); });
+    return () => { stale = true; };
   }, [actions, machine.id, kind.kind, check, allow, initial]);
   const done = updateId ? finished.find((f) => f.node === machine.id && f.updateId === updateId) : undefined;
   const lines = updateId ? log?.get(updateId) ?? [] : [];
   const run = async () => {
     if (!plan || busyRef.current) return;
+    // Signs only the plan for what is on screen now.
+    if (plan.action.kind !== kind.kind || plan.action.check !== check || plan.action.allowWhileRunning !== allow) return;
     busyRef.current = true;
     setBusy(true);
     setFailure(undefined);

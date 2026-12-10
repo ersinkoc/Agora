@@ -91,6 +91,26 @@ describe('updating an agent from the window', () => {
     expect(start).toHaveBeenCalledWith('laptop', allowedPlan);
   });
 
+  it('drops a plan that answers an earlier question and arrives late, so it signs only what is on screen', async () => {
+    const checkAction = { ...PLAN.action, check: true };
+    const checkPlan: SelfUpdatePlan = { action: checkAction, running: [], hash: await hashOf(checkAction) };
+    // The first answer (a real update) is held back until after the second (a check) arrived.
+    let releaseFirst: (p: SelfUpdatePlan) => void = () => {};
+    const plan = vi.fn((_n: string, _k: string, check: boolean) => (check
+      ? Promise.resolve(checkPlan)
+      : new Promise<SelfUpdatePlan>((r) => { releaseFirst = r; })));
+    const start = vi.fn(async () => 'su-4-0');
+    const actions = { plan, start };
+    const draw = (check: boolean) => root.render(<SelfUpdateDialog machine={MACHINE} kind={KIND} check={check} actions={actions} log={undefined} finished={[]} onClose={() => {}} />);
+    act(() => draw(false));
+    act(() => draw(true));
+    await until('/home/a/.local/bin/claude');
+    await act(async () => { releaseFirst(PLAN); await new Promise((r) => setTimeout(r, 20)); });
+    await act(async () => { button(/^Check$/)!.click(); });
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledWith('laptop', checkPlan);
+  });
+
   it('says why an update ended badly, an interrupted one too', async () => {
     const draw = (done: SelfUpdateFinished) => root.render(
       <SelfUpdateDialog machine={MACHINE} kind={KIND} check={false} actions={{ plan: async () => PLAN, start: async () => 'su-3-0' }} log={undefined}
