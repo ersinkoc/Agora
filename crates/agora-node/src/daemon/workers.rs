@@ -661,6 +661,20 @@ pub(super) fn look_for_notices(
     for (id, outcome) in notices.standby_look(&live, now_ms()) {
         crate::log_line!("mesh standby: {} {}", id.as_str(), outcome.words());
     }
+    // ADR-0167 point 4: the broker says how each agent is reached (`agents_list`, `workspace_status`), and while any run is enrolled
+    // the owner's reach file and the log say it too.
+    if let Some(enrolled) = notices.standby_changed() {
+        mesh.set_standby(enrolled);
+    }
+    let reach = if notices.standby_any() {
+        let ids: Vec<AgentId> = running.iter().map(|v| v.id.clone()).collect();
+        mesh.reach_of(&ids)
+    } else {
+        std::collections::BTreeMap::new()
+    };
+    for (id, word) in notices.standby_reach(reach) {
+        crate::log_line!("mesh standby: {} reach {word}", id.as_str());
+    }
     // ADR-0167: a run enrolled in standby is looked at whatever `mesh.tell_idle` says.
     if !(tell || notices.standby_any()) || running.is_empty() {
         return;

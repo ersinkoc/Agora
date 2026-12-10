@@ -951,6 +951,21 @@ fn the_owner_enrolls_a_running_structured_agent_for_its_run_only() {
     assert!(std::fs::read_to_string(data.join("mesh-standby/bound"))
         .unwrap()
         .starts_with(&format!("{adapted} ")));
+    // ADR-0167 point 4: the broker's rows and the owner's reach file say a message to it starts a turn.
+    let reach = |id: &str| {
+        env.node()
+            .mesh
+            .mesh()
+            .lock()
+            .unwrap()
+            .reach(&AgentId::new(id))
+    };
+    env.wait("the reach", || {
+        reach(&adapted) == "wake"
+            && agora_node::mesh_standby::read_reach(&data)
+                .contains(&(adapted.clone(), "wake".to_string()))
+    });
+    assert_eq!(reach(&terminal), "unread");
 
     ask(&terminal, Request::On(now()));
     env.wait("the terminal agent's refusal", || {
@@ -974,6 +989,9 @@ fn the_owner_enrolls_a_running_structured_agent_for_its_run_only() {
     env.wait("the binding to end", || {
         !notices().standby_enrolled(&AgentId::new(adapted.as_str()), Some(run))
             && std::fs::read_to_string(data.join("mesh-standby/bound")).is_ok_and(|t| t.is_empty())
+    });
+    env.wait("the reach file to go", || {
+        agora_node::mesh_standby::read_reach(&data).is_empty() && reach(&adapted) != "wake"
     });
 }
 

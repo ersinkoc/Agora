@@ -104,7 +104,7 @@ pub fn doing(task: Option<&str>, state: &str, latest: Option<&str>) -> String {
 }
 
 /// The fields `agents_list` adds to each row (and `workspace_status` uses): `workspace`, `since` (seconds it has run, `null` when
-/// unknown), `doing`, `files_changed` (`null` when unknown), `holds` and `parent`.
+/// unknown), `doing`, `files_changed` (`null` when unknown), `holds`, `parent` and `reach` ([`Mesh::reach`]).
 pub fn extra_fields(mesh: &Mesh, a: &AgentInfo, now_ms: u64) -> Map<String, Value> {
     let act = mesh.activity(&a.id);
     let since = act
@@ -131,6 +131,8 @@ pub fn extra_fields(mesh: &Mesh, a: &AgentInfo, now_ms: u64) -> Map<String, Valu
         "parent".into(),
         json!(act.and_then(|x| x.parent.as_ref()).map(AgentId::as_str)),
     );
+    // ADR-0167 point 4: how a message reaches it now (`waiting`, `wake` or `unread`); rows of other machines' agents carry none.
+    m.insert("reach".into(), json!(mesh.reach(&a.id)));
     m
 }
 
@@ -295,7 +297,7 @@ pub fn local_status(mesh: &Mesh, caller: &AgentId, now_ms: u64) -> Result<Value,
             json!({
                 "id": a.id.as_str(), "kind": clean(&a.kind, 64), "machine": a.node, "state": a.state,
                 "doing": x["doing"], "since": x["since"], "files_changed": x["files_changed"],
-                "holds": x["holds"], "parent": x["parent"], "workspace": a.worktree,
+                "holds": x["holds"], "parent": x["parent"], "reach": x["reach"], "workspace": a.worktree,
                 "you": a.id == me.id,
             })
         })
@@ -511,6 +513,51 @@ mod tests {
         assert_eq!(tool_word("mystery"), "using a tool");
     }
 
+    /// ADR-0167 point 4: each row of this node's agents says how a message reaches it now; an open `inbox_wait` comes before
+    /// standby, and the node's word replaces what it said before.
+    #[test]
+    fn rows_say_how_a_message_reaches_each_agent() {
+        let mut m = Mesh::new(Limits::default());
+        for id in ["agent-1", "agent-2", "agent-3"] {
+            m.join(info(id, "/w", "mac", "idle"), 1_000);
+        }
+        let reach = |m: &Mesh| -> Vec<(String, String)> {
+            m.agents_list(None)
+                .iter()
+                .map(|a| {
+                    let row = list_row(m, a, 2_000);
+                    (
+                        row["agent_id"].as_str().unwrap().to_string(),
+                        row["reach"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect()
+        };
+        let all = |w: [&str; 3]| -> Vec<(String, String)> {
+            ["agent-1", "agent-2", "agent-3"]
+                .iter()
+                .zip(w)
+                .map(|(a, w)| (a.to_string(), w.to_string()))
+                .collect()
+        };
+        assert_eq!(reach(&m), all(["unread", "unread", "unread"]));
+        m.inbox_wait_changed(&AgentId::new("agent-1"), true);
+        m.set_standby([AgentId::new("agent-1"), AgentId::new("agent-2")].into());
+        assert_eq!(reach(&m), all(["waiting", "wake", "unread"]));
+        m.inbox_wait_changed(&AgentId::new("agent-1"), false);
+        assert_eq!(reach(&m), all(["wake", "wake", "unread"]));
+        m.set_standby([AgentId::new("agent-2")].into());
+        assert_eq!(reach(&m), all(["unread", "wake", "unread"]));
+        let status = local_status(&m, &AgentId::new("agent-3"), 2_000).unwrap();
+        let words: Vec<&str> = status["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["reach"].as_str().unwrap())
+            .collect();
+        assert_eq!(words, ["unread", "wake", "unread"]);
+    }
+
     #[test]
     fn two_agents_in_one_workspace_see_each_other_with_counts_and_doing() {
         let mut m = Mesh::new(Limits::default());
@@ -594,6 +641,9 @@ mod tests {
         assert_eq!(agents[1]["id"], "pc/agent-9");
         assert_eq!(agents[1]["doing"], "working on task: ship it");
         assert_eq!(agents[1]["parent"], "pc/agent-8");
+        // ADR-0167: only this node's rows say how a message reaches the agent.
+        assert_eq!(agents[0]["reach"], "unread");
+        assert!(agents[1].get("reach").is_none(), "{}", agents[1]);
         assert_eq!(s["same_workspace"], 1);
         assert_eq!(s["blocked"], 1);
         let summary = s["summary"].as_str().unwrap();
@@ -639,6 +689,8 @@ mod tests {
         assert_eq!(theirs["doing"], "waiting for approval");
         assert_eq!(theirs["since"], Value::Null);
         assert_eq!(theirs["partial"], false);
+        assert_eq!(mine["reach"], "unread");
+        assert!(theirs.get("reach").is_none(), "{theirs}");
         // The other project was not part of the hub's answer: still partial.
         let q = rows.iter().find(|r| r["agent_id"] == "agent-2").unwrap();
         assert_eq!(q["partial"], true);
@@ -675,6 +727,8 @@ mod tests {
             .map(|r| r["agent_id"].as_str().unwrap())
             .collect();
         assert_eq!(ids, ["a1", "beta/b", "gamma/c"]);
+        assert_eq!(all[0]["reach"], "unread");
+        assert!(all[1..].iter().all(|r| r.get("reach").is_none()));
         assert_eq!(
             all[1],
             json!({"agent_id": "beta/b", "kind": "claude", "node": "beta", "doing": "working", "state": "working",

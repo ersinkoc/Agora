@@ -138,11 +138,23 @@ fn answer_since(data: &Path, id: &str, at: u64) -> Option<Outcome> {
 /// The agents enrolled now, one id a line, as the node wrote them.
 fn show(say: &Say, data: &Path) -> ExitCode {
     let ids = agora_node::mesh_standby::read_bound(data);
-    if ids.is_empty() {
+    // ADR-0167 point 4: while a run is enrolled the node writes how each of its agents is reached; otherwise only the ids.
+    let reach = agora_node::mesh_standby::read_reach(data);
+    if ids.is_empty() && reach.is_empty() {
         say.out(key!("cli-agent-standby-none"), &[]);
     }
-    for id in ids {
-        println!("{id}");
+    if reach.is_empty() {
+        for id in ids {
+            println!("{id}");
+        }
+    }
+    for (id, word) in reach {
+        let k = match word.as_str() {
+            "waiting" => key!("cli-agent-standby-reach-waiting"),
+            "wake" => key!("cli-agent-standby-reach-wake"),
+            _ => key!("cli-agent-standby-reach-unread"),
+        };
+        say.out(k, &[("agent_id", id.into())]);
     }
     ExitCode::SUCCESS
 }

@@ -26,6 +26,8 @@ pub const DIR: &str = "mesh-standby";
 const REQUESTS: &str = "requests";
 const RESULTS: &str = "results";
 const BOUND: &str = "bound";
+/// ADR-0167 point 4: `<ID> waiting|wake|unread` for each agent of this node the broker knows, while any run is enrolled.
+const REACH: &str = "reach";
 const REQUEST_SUFFIX: &str = ".request";
 /// A request older than this when the node reads it is refused (`stale`): it never binds whatever runs much later.
 pub const STALE_MS: u64 = 60_000;
@@ -190,6 +192,22 @@ pub fn read_bound(data: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// ADR-0167 point 4: the reach file as the node last wrote it: `(agent id, waiting|wake|unread)`, sorted; empty when no run is
+/// enrolled (or no node runs).
+pub fn read_reach(data: &Path) -> Vec<(String, String)> {
+    std::fs::read_to_string(data.join(DIR).join(REACH))
+        .map(|text| {
+            text.lines()
+                .filter_map(|line| {
+                    let (id, word) = line.split_once(' ')?;
+                    (file_name_ok(id) && matches!(word, "waiting" | "wake" | "unread"))
+                        .then(|| (id.to_string(), word.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The node's standby enrollments, bound to runs.
 #[derive(Debug, Default)]
 pub struct Standby {
@@ -207,6 +225,8 @@ pub struct Standby {
     loaded_until: Option<u64>,
     /// The bindings read from the file and not yet seen running.
     loaded: std::collections::BTreeSet<AgentId>,
+    /// What the reach file says now (empty: there is none).
+    reach: BTreeMap<AgentId, &'static str>,
 }
 
 impl Standby {
@@ -219,12 +239,51 @@ impl Standby {
             .and_then(|d| std::fs::read_to_string(d.join(BOUND)).ok())
             .map(|text| parse_bound(&text))
             .unwrap_or_default();
+        // The reach file of an earlier run says nothing of this one.
+        if let Some(d) = &dir {
+            let _ = std::fs::remove_file(d.join(REACH));
+        }
         Self {
             dir,
             loaded: bound.keys().cloned().collect(),
             bound,
             ..Self::default()
         }
+    }
+
+    /// ADR-0167 point 4: how each agent of this node is reached now (`reach`: empty while no run is enrolled). Writes the reach file
+    /// when it changed (removes it once empty) and returns the enrolled agents whose reach changed, for the log.
+    pub fn note_reach(
+        &mut self,
+        reach: BTreeMap<AgentId, &'static str>,
+    ) -> Vec<(AgentId, &'static str)> {
+        if reach == self.reach {
+            return Vec::new();
+        }
+        let changed = reach
+            .iter()
+            .filter(|(id, word)| self.bound.contains_key(*id) && self.reach.get(*id) != Some(*word))
+            .map(|(id, word)| (id.clone(), *word))
+            .collect();
+        if let Some(dir) = &self.dir {
+            let path = dir.join(REACH);
+            let written = if reach.is_empty() {
+                std::fs::remove_file(&path).is_ok() || !path.exists()
+            } else {
+                let text: String = reach
+                    .iter()
+                    .map(|(id, word)| format!("{} {word}\n", id.as_str()))
+                    .collect();
+                agora_platform::ensure_private_dir(dir).is_ok()
+                    && agora_platform::write_private(&path, text.as_bytes()).is_ok()
+            };
+            if !written {
+                // Tried again at the next look.
+                return changed;
+            }
+        }
+        self.reach = reach;
+        changed
     }
 
     /// Notes when the node first saw each live run (at every look, also one with nothing else to do: a request is checked against
@@ -459,6 +518,61 @@ mod tests {
 
     fn id(s: &str) -> AgentId {
         AgentId::new(s)
+    }
+
+    /// ADR-0167 point 4: the reach file holds what the node last said, is written only when that changes, names only the enrolled
+    /// agents whose reach changed, and is gone once no run is enrolled (or at the node's next start).
+    #[test]
+    fn the_reach_file_follows_what_the_node_says() {
+        let tmp = std::env::temp_dir().join(format!("agora-standby-reach-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let mut s = Standby::open(Some(&tmp));
+        let id = |n: &str| AgentId::new(n);
+        s.bound.insert(id("agent-1"), [1; 16]);
+        let said = |pairs: &[(&str, &'static str)]| -> BTreeMap<AgentId, &'static str> {
+            pairs.iter().map(|(a, w)| (AgentId::new(*a), *w)).collect()
+        };
+        assert_eq!(
+            s.note_reach(said(&[("agent-1", "wake"), ("agent-2", "unread")])),
+            [(id("agent-1"), "wake")]
+        );
+        assert_eq!(
+            read_reach(&tmp),
+            [
+                ("agent-1".to_string(), "wake".to_string()),
+                ("agent-2".to_string(), "unread".to_string())
+            ]
+        );
+        assert!(s
+            .note_reach(said(&[("agent-1", "wake"), ("agent-2", "unread")]))
+            .is_empty());
+        // Only an enrolled agent's change is for the log; the file says every agent's.
+        assert!(s
+            .note_reach(said(&[("agent-1", "wake"), ("agent-2", "waiting")]))
+            .is_empty());
+        assert_eq!(read_reach(&tmp)[1].1, "waiting");
+        assert_eq!(
+            s.note_reach(said(&[("agent-1", "waiting"), ("agent-2", "waiting")])),
+            [(id("agent-1"), "waiting")]
+        );
+        assert!(s.note_reach(BTreeMap::new()).is_empty());
+        assert!(read_reach(&tmp).is_empty());
+        assert!(!tmp.join(DIR).join(REACH).exists());
+        // A file left by an earlier node is removed at the start, and lines that are not the node's are not read.
+        prepare(&tmp).unwrap();
+        std::fs::write(
+            tmp.join(DIR).join(REACH),
+            "agent-1 wake\nbad id\nagent-2 maybe\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_reach(&tmp),
+            [("agent-1".to_string(), "wake".to_string())]
+        );
+        let _ = Standby::open(Some(&tmp));
+        assert!(read_reach(&tmp).is_empty());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

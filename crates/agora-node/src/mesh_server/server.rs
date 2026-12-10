@@ -1399,6 +1399,27 @@ impl MeshServer {
             .collect()
     }
 
+    /// ADR-0167 point 4: tells the broker which agents' runs are enrolled in standby.
+    pub fn set_standby(&self, agents: std::collections::BTreeSet<AgentId>) {
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_standby(agents);
+    }
+
+    /// ADR-0167 point 4: how each of `agents` the broker knows is reached now ([`agora_mesh::broker::Mesh::reach`]).
+    pub fn reach_of(
+        &self,
+        agents: &[AgentId],
+    ) -> std::collections::BTreeMap<AgentId, &'static str> {
+        let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        agents
+            .iter()
+            .filter(|a| m.agent_info(a).is_some())
+            .map(|a| (a.clone(), m.reach(a)))
+            .collect()
+    }
+
     /// ADR-0147 Amendment B: the keys of what [`Self::unread_of`] gave for one agent, newest first.
     pub fn unread_keys(&self, unread: &agora_mesh::broker::Unread) -> Vec<u64> {
         crate::unread_keys::keys(self.unread_salt.get(), &unread.items)

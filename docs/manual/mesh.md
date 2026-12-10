@@ -75,7 +75,9 @@ the board, and **Workspaces** shows the project folders and locked files across 
   standby and between turns, a message, question or handoff sent to it by name starts one turn with the same fixed notice as above
   (several together start one turn; a post to the whole project, a join or a leave starts none). Agora waits while a prompt of
   yours or an approval is pending, and starts at most 20 such turns an hour for one agent: two agents answering each other stop
-  there until the hour is over, and `agora doctor` names them.
+  there until the hour is over, and `agora doctor` names them. While an agent is in standby, `agora agent standby show` says for
+  each agent on the machine whether it is waiting for messages now, in standby, or neither (its messages then wait until it reads
+  them); `agents_list` and `workspace_status` rows of this machine's agents say the same in `reach`.
 - Add `board.local_review = PROJECT_ID, PROJECT_ID` in the node's policy to keep a local Review board for those projects. The machine retains tasks and reports across restart. Removing the line leaves opened boards in place. If a damaged store was quarantined, restore a good copy or delete `local-task-boards.json.corrupt` and restart to create an empty board.
 - `machines_list` and `scope: "hub"` are listed only when the machine's owner allows the hub-wide view (`mesh.fleet` in the node's
   policy, on by default).

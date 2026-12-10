@@ -193,6 +193,12 @@ mark is never moved by the node: the agent reads its inbox itself, so a failed t
 wake leaves the window, and `agora doctor` names the run (`mesh-standby-budget`, read from the audit file). Not covered: the node
 has no signal that a person is composing in a window's prompt box (only a sent prompt); that would be a schema step.
 
+**Reach (ADR-0167 point 4).** The node tells its broker which agents are enrolled whenever that changes; `agents_list` and
+`workspace_status` rows of this node's agents then carry `reach` (`waiting`, `wake` or `unread`), so a leader can match it with a
+direct acknowledgement. While any run is enrolled the node also writes `<data>/mesh-standby/reach` (`<ID> <reach>` for each agent
+its broker knows, only when it changed; removed once none is enrolled, and at the node's start), which `agora agent standby show`
+prints, and logs `mesh standby: <ID> reach <word>` when an enrolled agent's reach changes.
+
 ## Safety rules
 
 **A big board (t-568).** A `task_list` answer carries at most 512 KiB of rows (`agora_mesh::mcp::TASK_LIST_BUDGET`, half the hub's
@@ -571,7 +577,10 @@ instructions. The words are data for agents, in English like the MCP `instructio
 
 **`agents_list`** rows keep their fields and add: `workspace` (the agent's folder or worktree on its machine), `project`, `since`
 (seconds it has run, `null` when unknown), `doing`, `files_changed` (changed files in its workspace from the node's own git status,
-`null` until the node looked), `holds` (paths it holds a lease on) and `parent` (the agent that started it, ADR-0057, or `null`).
+`null` until the node looked), `holds` (paths it holds a lease on), `parent` (the agent that started it, ADR-0057, or `null`) and,
+for an agent of this node only, `reach` (ADR-0167 point 4): `waiting` (an `inbox_wait` of its own is open now), `wake` (the owner
+enrolled its run in standby: a direct item starts a turn) or `unread` (neither: what is sent to it waits, counted, until it reads its
+inbox). Rows of other machines' agents carry no `reach` (the hub is not told it).
 A caller the node has not registered as an agent gets `agent.not_found` and no rows.
 The list spans machines like `workspace_status`: for each project in it (the one asked for, or every project of the agents this
 node lists, at most 16) the node asks the hub the same `BoardCall{tool: "workspace_status"}` (no new message), and when the project
@@ -590,7 +599,7 @@ asked for); else the state in words (`working`, `waiting for approval`, `idle`, 
 
 **`workspace_status {}`** (no arguments) answers for the caller's project:
 `{ workspace, project, machine, machines_online, partial, agents: [{ id, kind, machine, state, doing, since, files_changed, holds,
-parent, workspace, you }], same_workspace, working, blocked, idle, open_tasks: [{ id, title, owner }], leases: [{ path, owner, ttl }],
+parent, reach, workspace, you }]` (`reach` as in `agents_list`, for this node's agents only), same_workspace, working, blocked, idle, open_tasks: [{ id, title, owner }], leases: [{ path, owner, ttl }],
 summary }`. `same_workspace` counts the agents (the caller included) in the caller's folder on its machine; `working`, `blocked`
 and `idle` (idle or finished) count the listed agents; `ttl` is seconds left; at most 100 agents, 20 tasks and 20 leases. The caller's own claimed tasks are listed before the other unfinished tasks, ahead of the task cap.
 `machines_online` counts the online machines of the caller's project (those with a checkout, a selected folder or a running agent of

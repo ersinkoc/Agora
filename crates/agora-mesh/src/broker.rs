@@ -401,6 +401,11 @@ const READ_ALSO_MAX: usize = 64;
 
 /// ADR-0147: the inbox items that count as unread messages: direct messages, `#project` posts, asks and their replies, handoffs and
 /// the task notice. A `presence` notice (an agent joined or left) or a `delivery_failed` notice about the agent's own message does not.
+/// ADR-0167 point 4: the words of [`Mesh::reach`].
+pub const REACH_WAITING: &str = "waiting";
+pub const REACH_WAKE: &str = "wake";
+pub const REACH_UNREAD: &str = "unread";
+
 const UNREAD_KINDS: [&str; 5] = ["message", "ask", "reply", "handoff", "task_accepted"];
 
 /// ADR-0147: the messages waiting unread for an agent ([`Mesh::unread`]).
@@ -602,6 +607,9 @@ pub struct Mesh {
     read_marks: BTreeMap<AgentId, ReadMark>,
     /// ADR-0147: how many `inbox_wait` calls each agent has waiting now (its connections say so).
     inbox_waits: BTreeMap<AgentId, u32>,
+    /// ADR-0167: the agents whose current run the machine's owner enrolled in standby, as the node last said
+    /// ([`Mesh::set_standby`]).
+    standby: BTreeSet<AgentId>,
     /// ADR-0155: each project's team, written where its board is.
     teams: team::Teams,
 }
@@ -638,6 +646,7 @@ impl Mesh {
             sent_remote: VecDeque::new(),
             read_marks: BTreeMap::new(),
             inbox_waits: BTreeMap::new(),
+            standby: BTreeSet::new(),
             teams: team::Teams::new(),
         }
     }
@@ -1985,6 +1994,23 @@ impl Mesh {
     /// ADR-0147: whether `agent` waits in an `inbox_wait` now (that call receives its messages itself).
     pub fn in_inbox_wait(&self, agent: &AgentId) -> bool {
         self.inbox_waits.contains_key(agent)
+    }
+
+    /// ADR-0167: the node says which agents' runs are enrolled in standby now (all of them, replacing what it said before).
+    pub fn set_standby(&mut self, agents: BTreeSet<AgentId>) {
+        self.standby = agents;
+    }
+
+    /// ADR-0167 point 4: how a message reaches `agent` now: `waiting` (an `inbox_wait` of its own is open), `wake` (its run is
+    /// enrolled in standby: a direct item starts a turn) or `unread` (neither: it is only counted until the agent reads its inbox).
+    pub fn reach(&self, agent: &AgentId) -> &'static str {
+        if self.in_inbox_wait(agent) {
+            REACH_WAITING
+        } else if self.standby.contains(agent) {
+            REACH_WAKE
+        } else {
+            REACH_UNREAD
+        }
     }
 
     /// ADR-0155 decision 6: the id of a team notice in `agent`'s inbox above its read mark and not handed to it one at a time, if any.

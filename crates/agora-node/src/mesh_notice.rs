@@ -302,6 +302,8 @@ pub struct Notices {
     /// ADR-0167: the owner's standby enrollments, and whether the node's policy `mesh.standby` allows them (off until
     /// [`Self::set_standby`]).
     standby: Mutex<(bool, crate::mesh_standby::Standby)>,
+    /// ADR-0167 point 4: the enrolled agents as the broker was last told ([`Self::standby_changed`]).
+    standby_told: Mutex<std::collections::BTreeSet<AgentId>>,
 }
 
 impl Notices {
@@ -359,6 +361,25 @@ impl Notices {
     /// ADR-0167: the standby budget, for tests that cannot wait an hour.
     pub fn set_standby_budget(&self, wakes: usize, window: Duration) {
         self.s().budget = Some((wakes, window));
+    }
+
+    /// ADR-0167 point 4: the enrolled agents, when they differ from what this last returned (the node then tells its broker).
+    pub fn standby_changed(&self) -> Option<std::collections::BTreeSet<AgentId>> {
+        let now: std::collections::BTreeSet<AgentId> =
+            self.standby().1.bound().map(|(id, _)| id.clone()).collect();
+        let mut told = self.standby_told.lock().unwrap_or_else(|e| e.into_inner());
+        (*told != now).then(|| {
+            told.clone_from(&now);
+            now
+        })
+    }
+
+    /// ADR-0167 point 4: how each agent of this node is reached now ([`crate::mesh_standby::Standby::note_reach`]).
+    pub fn standby_reach(
+        &self,
+        reach: std::collections::BTreeMap<AgentId, &'static str>,
+    ) -> Vec<(AgentId, &'static str)> {
+        self.standby().1.note_reach(reach)
     }
 
     /// ADR-0167: whether any run is enrolled in standby (the notice look then goes on with `mesh.tell_idle` off).
