@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The Map's Team tab shrinks the Leader chip to "L" on a phone** (t-5807, agent-227's visual review, 2026-12-10). On a narrow card
+  the chip shows only its first letter, which may not read as Leader. Show "Leader" when it fits, otherwise the letter with an
+  `aria-label` and a `title` saying Leader (agent-224).
 - **Claude Code's todo tool and edit hunks are not yet in its Chat view** (t-5520, ADR-0168, 2026-12-10). The `claude-code.jsonl.v1`
   parser shows them as plain tool calls. No session file on gmktec (Claude Code 2.1.341) uses a todo tool or holds a non-empty
   `structuredPatch` hunk, so their keys are unknown. Capture one session that uses each (keys only, as ADR-0150 did). Then add the

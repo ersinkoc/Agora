@@ -15,6 +15,21 @@ moving cards. With reduced motion, the destination briefly lights up.
 
 See [ADR-0129](../adr/0129-a-live-map-of-the-fleet.md) for the radial layout and animation budget.
 
+## Team
+
+Where a project has a board, the Map's tools row starts with **Fleet** and **Team**, and the window remembers the choice on this device
+(t-5807). **Team** draws one project's team from the top down: the owner (**You · owner** in the owner's window, **Owner** elsewhere), the
+leader, then one column per role in the team's order, and the project's agents without a role under **No role**. Without a leader, a
+dashed box in its place says so; the roles are given in the board's **Team** tab. Each card has the agent's name, its state, its kind and
+machine, its model and effort, the board task it holds (which opens the board), and how many files it holds (their paths are the
+tooltip). **This run** marks a role bound to the run you see now. A card for an agent that is not running is dimmed, never hidden. The
+lines are drawn under the cards from where the cards are, so a narrow window wraps the columns, and the lines to a wrapped row go round
+through the gaps, never behind a card. Below about 36rem the columns stack, and the model, machine and work lines drop first.
+
+**Project**, **Machine** and **Running only** narrow what is drawn; the leader always stays, so a narrowed team keeps its head. One card
+takes Tab; the arrow keys move to the nearest card in that direction, and Enter opens the agent. The same team always draws the same
+picture.
+
 ## Screens
 
 Both layouts show the same three machines, four projects, and 20 agents.

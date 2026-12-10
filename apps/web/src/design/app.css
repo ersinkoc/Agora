@@ -416,6 +416,43 @@
   @media (max-width: 699px) {
     .fleet-map__tools .kit-seg__item, .fleet-map__labels select, .phone-office .kit-seg__item { @apply min-h-11; }
   }
+  /* t-5807: the Map's Team tab. The owner and the leader on top, then a column per role (at least 15rem, wrapping), the lines drawn under
+     the cards from their measured boxes. A stopped agent's card is dimmed, never hidden; below a narrow width the details drop first. */
+  .team-map-frame { @apply flex min-h-0 min-w-0 flex-1 flex-col; }
+  .team-map__tools { @apply flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-3 py-2; }
+  .team-map__field { @apply flex items-center gap-2 text-sm text-muted; }
+  .team-map__field select { @apply rounded-m border border-line bg-surface-1 px-2 py-1 text-ink; }
+  .team-map__empty { @apply m-0 p-6 text-center; }
+  .team-map { @apply relative min-h-0 flex-1 overflow-auto bg-surface-0 p-4; container-type: inline-size; }
+  .team-map__edges { @apply pointer-events-none absolute left-0 top-0; fill: none; stroke: var(--color-line-strong); stroke-width: 1.5; }
+  .team-map__top { @apply relative flex flex-col items-center gap-6 pb-8; }
+  .team-map__owner { @apply inline-flex items-center gap-2 rounded-full border border-line bg-surface-1 px-3 py-1 text-sm font-medium text-ink; }
+  .team-map__top [data-team-leader] { @apply w-[min(22rem,100%)]; }
+  .team-map__vacant { @apply m-0 rounded-m border border-dashed border-line-strong bg-surface-0 px-3 py-2 text-center text-sm text-muted; }
+  .team-map__columns { @apply relative grid gap-x-4 gap-y-8; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
+  .team-map__column { @apply grid min-w-0 content-start gap-2; }
+  .team-map__head { @apply m-0 flex items-center gap-2 ps-4 text-sm font-semibold text-ink; }
+  .team-map__count { @apply rounded-full bg-surface-2 px-1.5 text-muted; font-size: var(--text-caption); }
+  .team-map__cards { @apply grid gap-2 ps-4; }
+  .team-card { @apply grid min-w-0 gap-1.5 rounded-m border border-line bg-surface-1 p-2.5 shadow-card; }
+  .team-card--stopped { opacity: 0.6; }
+  .team-card__open { @apply -m-1 flex min-w-0 items-center gap-2 rounded-s p-1 text-start text-ink; }
+  .team-card__open:hover:not(:disabled) .team-card__name { @apply text-accent; }
+  .team-card__open:focus-visible { @apply outline-2 outline-offset-1 outline-accent; }
+  .team-card__name { @apply truncate text-sm font-semibold; }
+  .team-card__line { @apply flex flex-wrap items-center gap-1.5; }
+  .team-card__bound { @apply inline-flex items-center gap-1 text-muted; font-size: var(--text-caption); }
+  .team-card__where, .team-card__model { @apply flex min-w-0 items-center gap-2 truncate text-muted; font-size: var(--text-caption); }
+  .team-card__work { @apply flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1; font-size: var(--text-caption); }
+  .team-card__task { @apply inline-flex min-w-0 max-w-full items-center gap-1 rounded-s border border-line bg-surface-0 px-1.5 py-0.5 text-ink; }
+  .team-card__task:hover:not(:disabled) { @apply border-accent; }
+  .team-card__task-id { @apply shrink-0 font-mono text-muted; }
+  .team-card__leases { @apply inline-flex items-center gap-1 text-muted; }
+  @container (max-width: 36rem) {
+    .team-card [data-team-detail], .team-card__where { display: none; }
+    .team-map__columns { grid-template-columns: 1fr; }
+  }
+
   /* ADR-0088: the Preview pane: a bar (which preview, its address, reload, new tab, size, until, close), the frame on its own origin. */
   .preview-pane { @apply flex min-h-0 flex-1 flex-col; }
   .preview-chooser { @apply min-h-0 flex-1; grid-template-columns: minmax(0, 1fr); }

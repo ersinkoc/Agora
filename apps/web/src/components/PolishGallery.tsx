@@ -24,6 +24,7 @@ import { TeamChat } from './TeamChat';
 import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
 import { GuideSection, ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { TeamMap } from './TeamMap';
 import { guideItem } from '../net/guide';
 import type { SharedItem, SharedSource } from '../net/share';
 import { runHex, teamKey, type TeamV } from '../net/team';
@@ -209,6 +210,14 @@ const teamTasksBoard: BoardModel = { ...teamBoard, tasks: [
   teamCard('t5', 'Check the rate limiter change', 'done', teamHolder('laptop/a2')),
 ] };
 
+// t-5807: the Team map's sample: the same agents with model and effort, the same board with the files they hold.
+const teamMapFleet = teamSource.agents.map((agent, i) => ({ ...agent, model: ['opus 5.5', 'gpt-5.5', 'sonnet 5.5', 'gpt-5.5'][i], effort: ['high', 'medium', 'high', 'low'][i] }));
+const teamMapBoard: BoardModel = { ...teamTasksBoard, leases: [
+  { path: 'src/session/store.rs', holder: 'claude · violet', holderId: 'build/a3', expiresAtMs: Date.now() + 600_000 },
+  { path: 'src/session/mod.rs', holder: 'claude · violet', holderId: 'build/a3', expiresAtMs: Date.now() + 600_000 },
+  { path: 'docs/sessions.md', holder: 'claude · amber', holderId: 'laptop/a1', expiresAtMs: Date.now() + 600_000 },
+] };
+
 // t-2126 (ADR-0155 point 10): the Team tab in a window that can start agents: Start an agent with a role, and three agents started from a
 // role preset: one still starting, one waiting to connect, one there for the owner to give it the role.
 const startBoard: BoardModel = { projectId: 'auth-start', project: 'auth-service', folders: [], tasks: [], leases: [] };
@@ -271,6 +280,11 @@ export function PolishGallery() {
       </div>
       <div data-polish-team-start className="max-w-3xl rounded-l border border-line bg-surface-raised">
         <GiveContext.Provider value={startGive}><TeamContext.Provider value={startSource}><ProjectTeam board={startBoard} machines={[{ id: 'laptop', name: 'laptop' }]} /></TeamContext.Provider></GiveContext.Provider>
+      </div>
+      {/* t-5807: the Map's Team tab for the same team: the owner, the leader, a column per role and the agent with no role. */}
+      <div data-polish-team-map className="flex h-[46rem] max-w-5xl flex-col overflow-hidden rounded-l border border-line">
+        <TeamContext.Provider value={teamSource}><TeamMap fleet={teamMapFleet} boards={[teamMapBoard]} onOpen={() => {}}
+          machines={[glanceMachine('laptop', 'laptop', true), glanceMachine('build', 'build', false)]} /></TeamContext.Provider>
       </div>
       <div data-polish-team-board className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line">
         <TeamContext.Provider value={teamSource}><BoardColumns board={teamTasksBoard} /></TeamContext.Provider>

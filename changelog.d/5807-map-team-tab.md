@@ -1,0 +1,1 @@
+- The Map has a Team tab: a project's owner, leader and role columns, each agent with its state, model, the task it holds and the files it holds, filtered by machine or to the agents that run (t-5807).

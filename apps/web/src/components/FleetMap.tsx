@@ -10,6 +10,7 @@ import type { AgentRoleV } from '../net/team';
 import { BoardView } from './BoardView';
 import { StateBadge } from './StateBadge';
 import { Icon } from './Icon';
+import { TeamMap } from './TeamMap';
 import type { BoardModel, MachineModel, MessageModel, ProjectLocation } from '../net/view';
 import { boardKey, visible } from '../net/view';
 
@@ -24,6 +25,9 @@ const messageKey = (m: MessageModel) => `${m.atMs}\u0000${m.fromId ?? m.from}\u0
 
 const GROUPING_KEY = 'agora.map.grouping';
 const LABELS_KEY = 'agora.map.labels';
+/** t-5807: what the map shows, the Fleet (the map below) or a project's Team. */
+const TAB_KEY = 'agora.map.tab';
+type MapTab = 'fleet' | 'team';
 const NO_BOARDS: readonly BoardModel[] = [];
 const NO_LOCATIONS: readonly ProjectLocation[] = [];
 
@@ -65,9 +69,16 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
     ...locations.map((location) => ({ id: location.projectId, name: location.name })),
   ], fleet), [boards, fleet, locations]);
   const [chosen, setChosen] = useState(() => preference<MapGrouping>(GROUPING_KEY, ['machines', 'projects']));
+  const [tab, setTab] = useState<MapTab>(() => preference<MapTab>(TAB_KEY, ['fleet', 'team']) ?? 'fleet');
   const grouping = chosen ?? (projects.length > 1 ? 'projects' : 'machines');
   const [labelMode, setLabelMode] = useState(() => preference<MapLabelMode>(LABELS_KEY, ['all', 'busiest', 'none']) ?? 'all');
   const [opened, setOpened] = useState<{ project: string; trigger: SVGElement }>();
+  // t-5807: the Fleet (the map below) or a project's Team; offered where there is a board to have a team.
+  const shown: MapTab = boards.length > 0 ? tab : 'fleet';
+  const tabs = boards.length > 0 && <SegmentedControl<MapTab> label={t('map-tabs')} value={shown}
+    items={[{ value: 'fleet', label: t('map-tab-fleet') }, { value: 'team', label: t('map-tab-team') }]}
+    onChange={(next) => { setTab(next); remember(TAB_KEY, next); }} />;
+  const [teamBoardOpen, setTeamBoard] = useState<{ board: BoardModel; trigger: HTMLElement }>();
   const board = opened?.project ? boards.find((board) => board.projectId === opened.project && !board.writer)
     ?? boards.find((board) => board.projectId === opened.project) : undefined;
   const map = useMemo(() => fleetMap(machines, fleet, grouping, projects), [machines, fleet, grouping, projects]);
@@ -245,7 +256,9 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
   const empty = machines.length === 0;
   return (
     <div className="fleet-map-frame">
-      {!empty && <div className="fleet-map__tools">
+      {shown === 'fleet' && (!empty || boards.length > 0) && <div className="fleet-map__tools">
+        {tabs}
+        {!empty && <>
         <SegmentedControl<MapGrouping> label={t('fleet-group-by')} value={grouping}
           items={[{ value: 'machines', label: t('shell-group-machines') }, { value: 'projects', label: t('shell-group-projects') }]}
           onChange={(next) => {
@@ -264,7 +277,10 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
             <option value="none">{t('office-labels-none')}</option>
           </select>
         </label>
+        </>}
       </div>}
+      {shown === 'team' ? <TeamMap fleet={fleet} machines={machines} boards={boards} onOpen={onOpen} lead={tabs}
+        onBoard={(b, trigger) => setTeamBoard({ board: b, trigger })} /> : <>
       <div className={`fleet-map${empty ? ' fleet-map--empty' : ''}`} ref={box}>
         {empty ? <p className="muted m-0">{t('machines-empty')}</p> :
           <svg aria-label={grouping === 'machines' ? namesCount : t('map-panel')} viewBox={`0 0 ${size.w} ${size.h}`} role="group">
@@ -287,6 +303,9 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
         })}
       </div>}
       {!empty && <MapLegend />}
+      </>}
+      {teamBoardOpen && <BoardView key={boardKey(teamBoardOpen.board)} board={teamBoardOpen.board} onClose={() => setTeamBoard(undefined)}
+        returnFocus={teamBoardOpen.trigger} onNavigate={onNavigate} />}
       {opened && (board
         ? <BoardView key={boardKey(board)} board={board} onClose={() => setOpened(undefined)} returnFocus={opened.trigger} onNavigate={onNavigate} />
         : <ProjectAgents name={names.get(opened.project) ?? otherName} trigger={opened.trigger}
