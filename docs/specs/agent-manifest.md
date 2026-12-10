@@ -605,6 +605,26 @@ readable file. If it contains a person turn whose reply is pending,
 there is no reply to copy. If it has neither a reply nor a person turn, the node can look in an older file bound to that run.
 Paths and part types are at most 128 bytes, and `person` differs from `agent`. `AgentKind.last_reply` says a kind has it.
 
+## The tool's own updater (`[update]`, ADR-0166)
+
+For a program the owner installed outside Agora's folder (`yours = true`), the node may run the tool's own updater at the owner's signed
+word (Machines → Agents → Update). Older engines ignore the section, and a kind without it offers no self-update.
+
+```toml
+[update]
+command = ["wstack", "update"]                 # the updater
+check = ["wstack", "update", "--check-only"]   # optional: a run that changes nothing
+version = ["wstack", "--version"]              # optional; default: the program and `--version`
+version_regex = '(\d+\.\d+\.\d+)'           # optional: the version is its first group (or the whole match); default: the first non-empty line
+```
+
+Each argv starts with the kind's own program, `[process] launch`'s first word, which must be a bare name (no path). Every other word is
+1 to 64 bytes of `A-Z a-z 0-9 . _ = : / @ + -`, not starting with `@` or `+`: no space, quote or shell character, so a Windows `.cmd`
+shim is given nothing it could read as a command. At most 8 words per argv; `version_regex` at most 256 bytes and a valid regex. A
+manifest that breaks any of these is refused. The node runs the program it resolved itself (never one named by the hub, the window or
+a message), only from its own manifests; see `docs/specs/protocol.md`, "Running an agent's own updater from the window". Shipped for
+`claude-code`, `codex`, `wrongstack` (with `check`) and `antigravity`, from the subcommands checked on 2026-12-10.
+
 ## `[mcp]` injection
 
 Placeholders in `path`, `flag` and `env` values: `{worktree}`, `{socket}` (this agent's mesh socket), `{mcp_command}` (the

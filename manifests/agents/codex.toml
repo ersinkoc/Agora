@@ -328,3 +328,9 @@ region = "bottom_non_empty_lines(12)"
 # never entered. Two `›` rows in a row are not one box.
 regex = '^›[^\S\n]+\S[^\n]*\n {2}\S[^\n]* · [^\n]+(?:\n[^\S\n]*⚠ [0-9]+ warnings? · f2 to view)?\z'
 not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { contains = "enter continue" }, { contains = "Press enter to confirm" }, { contains = "Ask Codex to do anything" }, { contains = "t trust all" }, { regex = '^›[^\S\n]+[0-9]+\. ' }, { regex = '^›[^\n]*\n›' }]
+
+# ADR-0166: the tool's own updater, run by the node only for a codex the owner installed outside Agora's folder, at the owner's signed
+# word. Checked on blackview (2026-12-10): `codex update`; `codex --version` prints `codex-cli 0.175.0`.
+[update]
+command = ["codex", "update"]
+version_regex = '(\d+\.\d+\.\d+)'

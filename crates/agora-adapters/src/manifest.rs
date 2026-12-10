@@ -417,6 +417,85 @@ pub struct UsageSpec {
 
 /// ADR-0150 `[reply]`: how to read the agent's last reply from the session file its `[usage.file]` names (the same file the node's usage
 /// reader binds to the run, so a kind with `[reply]` must have `[usage.file]`). A record `select` names holds one message: its role at
+/// ADR-0166: the kind's own updater, which the node may run for a program the owner installed outside `<AGORA_HOME>/agents/`. Older
+/// engines ignore it (they offer no self-update). Each argv's first word is the kind's own program (`[process] launch`'s first, a bare
+/// name), and every other word is [`update_arg_ok`]: no space, quote or shell character, so even a Windows `.cmd` shim gets nothing it
+/// could read as a command. `check` is a run that changes nothing (`wstack update --check-only`); `version` (default: the program and
+/// `--version`) prints the version, read whole or by `version_regex`'s first group. A manifest that breaks these is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateSpec {
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub check: Vec<String>,
+    #[serde(default)]
+    pub version: Vec<String>,
+    #[serde(default)]
+    pub version_regex: String,
+}
+
+/// Most words in one `[update]` argv, and the longest word.
+pub const MAX_UPDATE_ARGS: usize = 8;
+pub const MAX_UPDATE_ARG: usize = 64;
+/// The longest `[update] version_regex`.
+pub const MAX_UPDATE_REGEX: usize = 256;
+
+/// An `[update]` word after the program: 1 to [`MAX_UPDATE_ARG`] bytes of `A-Z a-z 0-9 . _ = : / @ + -`, not starting with `@` or `+`
+/// (no response file, no `+` sigil a shell or `cmd.exe` could read).
+pub fn update_arg_ok(a: &str) -> bool {
+    !a.is_empty()
+        && a.len() <= MAX_UPDATE_ARG
+        && !a.starts_with(['@', '+'])
+        && a.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._=:/@+-".contains(&b))
+}
+
+impl UpdateSpec {
+    /// The version probe's argv: `version`, or the program and `--version`.
+    pub fn version_argv(&self, program: &str) -> Vec<String> {
+        if self.version.is_empty() {
+            vec![program.to_string(), "--version".to_string()]
+        } else {
+            self.version.clone()
+        }
+    }
+
+    /// The version in a probe's output: `version_regex`'s first group (or whole match) in it, else its first non-empty line, trimmed
+    /// and at most 64 bytes; `None` when there is none.
+    pub fn read_version(&self, output: &str) -> Option<String> {
+        let found = if self.version_regex.is_empty() {
+            output
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())?
+                .to_string()
+        } else {
+            let re = regex::Regex::new(&self.version_regex).ok()?;
+            let c = re.captures(output)?;
+            c.get(1).or_else(|| c.get(0))?.as_str().trim().to_string()
+        };
+        let cut: String = found.chars().filter(|c| !c.is_control()).take(64).collect();
+        (!cut.is_empty()).then_some(cut)
+    }
+
+    fn valid(&self, program: &str) -> bool {
+        let argv_ok = |argv: &[String]| {
+            argv.first().is_some_and(|p| p == program)
+                && argv.len() <= MAX_UPDATE_ARGS
+                && argv[1..].iter().all(|a| update_arg_ok(a))
+        };
+        !program.is_empty()
+            && program.len() <= MAX_UPDATE_ARG
+            && !program.contains(['/', '\\'])
+            && update_arg_ok(program)
+            && argv_ok(&self.command)
+            && (self.check.is_empty() || argv_ok(&self.check))
+            && (self.version.is_empty() || argv_ok(&self.version))
+            && self.version_regex.len() <= MAX_UPDATE_REGEX
+            && (self.version_regex.is_empty() || regex::Regex::new(&self.version_regex).is_ok())
+    }
+}
+
 /// `role` (`person` for the person's, `agent` for the agent's) and its content at `parts` (a string, or parts whose `type` is
 /// `text_type` and whose text is at `text`). The person's text can have its own `person_text_type` (engine 15), defaulting to
 /// `text_type`. `time`, when set, is the path of the record's RFC 3339 time. A tool that writes its own notices in the person's role
@@ -697,6 +776,8 @@ pub struct Manifest {
     /// ADR-0154: where the tool keeps its earlier sessions, so the start window can offer one. Older engines ignore it, and a kind
     /// without it offers only a new session.
     pub sessions: Option<SessionsSpec>,
+    /// ADR-0166: the kind's own updater (`[update]`). Older engines ignore it, and a kind without it offers no self-update.
+    pub update: Option<UpdateSpec>,
 }
 
 /// The largest `[paste_fold] over` a manifest may set.
@@ -1379,6 +1460,17 @@ impl Manifest {
                 || r.person == r.agent
             {
                 return Err(invalid("reply"));
+            }
+        }
+        if let Some(u) = &self.update {
+            let program = self
+                .process
+                .launch
+                .first()
+                .map(String::as_str)
+                .unwrap_or("");
+            if !u.valid(program) {
+                return Err(invalid("update"));
             }
         }
         if let Some(d) = &self.detection {
@@ -4557,5 +4649,124 @@ mod paste_fold_tests {
         let (_, above, shown) = m.scrolled_box(&huge).expect("the box is read");
         assert_eq!(above, usize::MAX);
         assert!(!m.scrolled_box_holds(above, &shown, "aa bb", 80));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod update_tests {
+    use super::*;
+
+    const BASE: &str = "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"kk\", \"--tui\"]\n";
+
+    fn parse(tail: &str) -> Result<Manifest, ManifestError> {
+        Manifest::parse(&format!("{BASE}{tail}"))
+    }
+
+    /// ADR-0166: `[update]` is read with its defaults, and a kind without it has none.
+    #[test]
+    fn the_update_section_is_read_with_its_defaults() {
+        assert!(parse("").unwrap().update.is_none());
+        let u = parse("[update]\ncommand = [\"kk\", \"update\"]\ncheck = [\"kk\", \"update\", \"--check-only\"]\n")
+            .unwrap()
+            .update
+            .unwrap();
+        assert_eq!(u.command, ["kk", "update"]);
+        assert_eq!(u.version_argv("kk"), ["kk", "--version"]);
+        let pinned = parse("[update]\ncommand = [\"kk\", \"install\", \"kk@1.2.3+build\"]\nversion = [\"kk\", \"-V\"]\n")
+            .unwrap()
+            .update
+            .unwrap();
+        assert_eq!(pinned.version_argv("kk"), ["kk", "-V"]);
+    }
+
+    /// ADR-0166 (agent-224's rule): every argv starts with the kind's own bare program, and no word can carry a shell character, a space,
+    /// a quote, a response file or a path to another program; such a manifest is refused, with no fallback.
+    #[test]
+    fn an_update_that_runs_anything_but_the_kinds_own_program_plainly_is_refused() {
+        for bad in [
+            "command = [\"sh\", \"-c\", \"kk update\"]",
+            "command = [\"/usr/bin/kk\", \"update\"]",
+            "command = [\"kk\"]\ncheck = [\"other\", \"update\"]",
+            "command = [\"kk\", \"update\"]\nversion = [\"kk\", \"--version\", \"&&\", \"calc\"]",
+            "command = [\"kk\", \"up date\"]",
+            "command = [\"kk\", \"update;rm\"]",
+            "command = [\"kk\", \"update|x\"]",
+            "command = [\"kk\", \"%PATH%\"]",
+            "command = [\"kk\", \"\\\"q\\\"\"]",
+            "command = [\"kk\", \"@args.txt\"]",
+            "command = [\"kk\", \"+x\"]",
+            "command = [\"kk\", \"\"]",
+            "command = []",
+            "command = [\"kk\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\"]",
+            "command = [\"kk\", \"update\"]\nversion_regex = \"(\"",
+            "command = [\"kk\", \"update\"]\nunknown = 1",
+        ] {
+            assert!(parse(&format!("[update]\n{bad}\n")).is_err(), "{bad}");
+        }
+        // A launch whose program is a path, or none at all, offers no updater.
+        let path = BASE.replace("launch = [\"kk\", \"--tui\"]", "launch = [\"./kk\"]");
+        assert!(Manifest::parse(&format!(
+            "{path}[update]\ncommand = [\"./kk\", \"update\"]\n"
+        ))
+        .is_err());
+        let none = BASE.replace("launch = [\"kk\", \"--tui\"]", "launch = []");
+        assert!(
+            Manifest::parse(&format!("{none}[update]\ncommand = [\"kk\", \"update\"]\n")).is_err()
+        );
+    }
+
+    #[test]
+    fn the_version_is_read_from_the_probes_output() {
+        let plain = UpdateSpec {
+            command: vec!["kk".into()],
+            check: vec![],
+            version: vec![],
+            version_regex: String::new(),
+        };
+        assert_eq!(
+            plain
+                .read_version("\n  2.1.341 (Claude Code)\r\n")
+                .as_deref(),
+            Some("2.1.341 (Claude Code)")
+        );
+        assert_eq!(plain.read_version(" \n\t\n"), None);
+        let re = UpdateSpec {
+            version_regex: r"(\d+\.\d+\.\d+)".into(),
+            ..plain.clone()
+        };
+        assert_eq!(
+            re.read_version("codex-cli 0.175.0\n").as_deref(),
+            Some("0.175.0")
+        );
+        assert_eq!(re.read_version("no version here"), None);
+        assert_eq!(
+            plain.read_version(&"9".repeat(200)).map(|v| v.len()),
+            Some(64)
+        );
+    }
+
+    /// The shipped manifests that name an updater pass these rules.
+    #[test]
+    fn the_shipped_updaters_follow_the_rules() {
+        for (file, program) in [
+            ("claude-code.toml", "claude"),
+            ("codex.toml", "codex"),
+            ("wrongstack.toml", "wstack"),
+            ("antigravity.toml", "agy"),
+        ] {
+            let src = std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../manifests/agents")
+                    .join(file),
+            )
+            .unwrap();
+            let m = Manifest::parse(&src).unwrap();
+            let u = m
+                .update
+                .as_ref()
+                .unwrap_or_else(|| panic!("{file} has no [update]"));
+            assert_eq!(u.command[0], program, "{file}");
+        }
     }
 }

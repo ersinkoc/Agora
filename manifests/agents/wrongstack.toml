@@ -154,3 +154,10 @@ region = "bottom_non_empty_lines(12)"
 regex = 'WRONGSTACK(?: v[0-9.]+)? .*idle ─╮[^\n]*\n│[^\S\n]+❯[^\S\n]+[^\s│][^\n]*\n(?:│[^\n]*\n)*╰─[^╯\n]*Enter send[^╯\n]*╯'
 all = [{ contains = "Enter send" }]
 not = [{ contains = "APPROVAL REQUIRED" }]
+
+# ADR-0166: the tool's own updater, run by the node only for a wstack the owner installed outside Agora's folder, at the owner's signed
+# word. Checked on blackview (2026-12-10): `wstack update` and `wstack update --check-only`; `wstack --version` prints `WrongStack 1.8.5`.
+[update]
+command = ["wstack", "update"]
+check = ["wstack", "update", "--check-only"]
+version_regex = '(\d+\.\d+\.\d+)'

@@ -95,3 +95,9 @@ priority = 100
 region = "bottom_non_empty_lines(12)"
 regex = '^─{20,}\n>[^\S\n]+\S(?s:.*?)\n─{20,}$'
 not = [{ contains = "esc to cancel" }, { contains = "enter Confirm" }, { contains = "Resume with -c" }]
+
+# ADR-0166: the tool's own updater, run by the node only for a agy the owner installed outside Agora's folder, at the owner's signed
+# word. Checked on blackview (2026-12-10): `agy update`; `agy --version` prints `1.5.27`.
+[update]
+command = ["agy", "update"]
+version_regex = '(\d+\.\d+\.\d+)'

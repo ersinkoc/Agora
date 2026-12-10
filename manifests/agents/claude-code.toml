@@ -361,3 +361,9 @@ region = "bottom_non_empty_lines(12)"
 # footer right under it. The node reads it from the marked rule down, over the screen's whole height.
 regex = '^─+ ↑ [0-9]+ more ─{10,}\n(?:  [^\n]*\n)+─{20,}\n(?:[^\n]*\n)?[^\n]*(?:shift\+tab to cycle|⏸ manual mode on|[0-9]+ shells?)'
 not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { contains = "Esc to cancel" }, { contains = "Do you want" }, { regex = '^❯[^\S\n]*Try "' }]
+
+# ADR-0166: the tool's own updater, run by the node only for a claude the owner installed outside Agora's folder, at the owner's signed
+# word. Checked on blackview (2026-12-10): `claude update`; `claude --version` prints `2.1.341 (Claude Code)`.
+[update]
+command = ["claude", "update"]
+version_regex = '(\d+\.\d+\.\d+)'
