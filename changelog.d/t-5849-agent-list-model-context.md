@@ -1,0 +1,1 @@
+- Show model, effort, and a compact context bar on the second line of each row in the left agent list (t-5849).

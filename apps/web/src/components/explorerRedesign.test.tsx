@@ -84,7 +84,8 @@ describe('an Agents-list row', () => {
     const facts = one.querySelector('[data-agent-facts]') as HTMLElement;
     expect(facts.querySelector('[data-agent-state-words]')?.nextElementSibling?.textContent).toBe('wants to run a command');
     const two = host.querySelector<HTMLElement>('[data-agent-row="laptop/a2"]') as HTMLElement;
-    expect(two.querySelector('[data-agent-doing]')?.textContent).toBe('Fix the lo\\u{202e}gin');
+    expect(two.getAttribute('title')).toContain('Fix the lo\\u{202e}gin');
+    expect(two.querySelector('[data-agent-doing]')).toBeNull();
     // No doingOf (a window without boards or approvals): no empty element.
     render();
     expect(host.querySelector('[data-agent-doing]')).toBeNull();
@@ -311,5 +312,28 @@ describe('no bar on one side (the stylesheet and the components)', () => {
     expect(css).toMatch(/@container pane-head \(max-width: 44rem\) \{\s*\[data-pane-restart\] \.pane-head__word, \[data-pane-stop\] \.pane-head__word \{ max-width: 0; overflow: hidden; \}\s*\[data-pane-restart\], \[data-pane-stop\] \{ gap: 0; padding: 0 var\(--space-1\); \}/);
     expect(css).toMatch(/@container tab-strip \(max-width: 11rem\) \{[^}]*\{ min-width: auto; \}\s*\.ide-tab \[data-pane-name\] \{ @apply sr-only; \}/);
     expect(css).not.toMatch(/\[data-pane-name\] \{ display: none/); // hidden from sight only: it stays the tab's accessible name
+  });
+
+  it('shows model, effort (or kind) and a compact context bar on line two when not doing', () => {
+    const customFleet: AgentTileModel[] = [
+      { ...fleet[0]!, id: 'laptop/known', model: 'Opus 5.5', effort: 'high', session: { modes: [], currentMode: '', models: [], currentModel: '', contextTokens: 84_000, contextWindow: 200_000 } },
+      { ...fleet[1]!, id: 'laptop/partial', model: 'Sonnet 4', effort: '', session: undefined },
+      { ...fleet[1]!, id: 'laptop/unknown', kind: 'claude-code', model: '', effort: '', session: undefined },
+    ];
+    act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()} fleet={customFleet} machines={machines} open={[]}
+      projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} />));
+    const known = host.querySelector('[data-agent-row="laptop/known"]')!;
+    expect(known.querySelector('[data-agent-model-line]')?.textContent).toContain('Opus 5.5');
+    expect(known.querySelector('[data-agent-effort]')?.textContent).toBe('· high');
+    const meter = known.querySelector('[role="meter"]');
+    expect(meter?.getAttribute('aria-valuenow')).toBe('42');
+    expect(meter?.getAttribute('title')).toBe('Context 84K of 200K (42%)');
+    const partial = host.querySelector('[data-agent-row="laptop/partial"]')!;
+    expect(partial.querySelector('[data-agent-model-line]')?.textContent).toBe('Sonnet 4');
+    expect(partial.querySelector('[data-agent-effort]')).toBeNull();
+    expect(partial.querySelector('[role="meter"]')).toBeNull();
+    const unknown = host.querySelector('[data-agent-row="laptop/unknown"]')!;
+    expect(unknown.querySelector('[data-agent-model-line]')?.textContent).toBe('Claude Code');
+    expect(unknown.querySelector('[role="meter"]')).toBeNull();
   });
 });

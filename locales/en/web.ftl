@@ -848,6 +848,7 @@ session-mode-unasked = { $name } (does not ask)
 session-context = Context { $percent }%
 session-context-under-one = Context <1%
 session-context-detail = { $used } of { $size } tokens in the agent's context
+session-context-compact = Context { $used } of { $size } ({ $percent }%)
 session-change-failed = The agent did not switch.
 session-waiting-approval = Needs your OK
 session-waiting-approval-note = Answer the request to switch. Nothing has changed yet.

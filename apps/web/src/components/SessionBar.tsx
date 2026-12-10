@@ -35,6 +35,25 @@ const waitWord = (w: Wait): string => t(w.state === 'confirming' ? 'session-wait
 const NOBODY_MS = 30_000; // how long a switch is held when the window has no view of the cards at all
 const refusedKey = (control: string, value: string) => `${control}|${value}`;
 
+export function ContextBar({ session, compact }: { session?: SessionModel; compact?: boolean }) {
+  const pct = contextPercent(session);
+  const label = contextLabel(session);
+  if (pct === undefined || !session || !label) return null;
+  const said = t(label.key, { percent: label.percent });
+  const tip = compact
+    ? t('session-context-compact', { used: shortCount(session.contextTokens), size: shortCount(session.contextWindow), percent: pct })
+    : said;
+  return (
+    /* Drawn with design tokens, not a native <meter>: Chromium paints its empty track light grey, which reads as full in dark mode. */
+    <span role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={tip}
+      title={compact ? tip : undefined} tabIndex={compact ? 0 : undefined}
+      className={`relative h-1.5 ${compact ? 'w-12 flex-none' : 'w-16'} overflow-hidden rounded-full border border-line bg-surface-2`}>
+      <span className={`absolute inset-y-0 start-0 rounded-full transition-[width] duration-150 motion-reduce:transition-none ${contextFill(pct)}`}
+        style={{ width: `${session.contextTokens > 0 ? Math.max(pct, 2) : 0}%` }} />
+    </span>
+  );
+}
+
 export function SessionBar({ agentKey, session, choose, setConfig, disabled, startedMs, state, tokens, approvals, launchedFree, part = 'all' }: { part?: 'all' | 'controls' | 'status'; agentKey: string; session: SessionModel; startedMs?: number; state?: UiState; tokens?: number; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; setConfig?: (agentKey: string, configId: string, value: string) => Promise<ActionResult>; disabled?: boolean; approvals?: ReadonlySet<string>; launchedFree?: boolean }) {
   const [waits, setWaits] = useState<Wait[]>([]);
   // Choices this machine's own settings refuse (`agent.option_forbidden`): kept marked unavailable, with the reason, for this agent.
@@ -217,6 +236,12 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     {failed && <span role="status" className="text-xs text-danger">{t(failed)}</span>}
   </>;
   const word = state ? t(`state-${state}`) : '';
+  const contextMeter = pct !== undefined && (
+    <span className="flex items-center gap-2 text-xs text-muted" title={t('session-context-detail', { used: shortCount(session.contextTokens), size: shortCount(session.contextWindow) })}>
+      <span>{said}</span>
+      <ContextBar session={session} />
+    </span>
+  );
   const status = <>
     {state && (
       <span className="inline-flex" title={elapsed !== undefined ? t('session-elapsed-hint') : undefined} data-state-pill={state}>
@@ -227,16 +252,7 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     )}
     {!state && elapsed !== undefined && <span className="ide-chip" title={t('session-elapsed-hint')}><Icon name="clock" className="size-3" />{duration(elapsed)}</span>}
     {state && <span className="flex-1" />}
-    {pct !== undefined && (
-      <span className="flex items-center gap-2 text-xs text-muted" title={t('session-context-detail', { used: shortCount(session.contextTokens), size: shortCount(session.contextWindow) })}>
-        <span>{said}</span>
-        {/* Drawn with design tokens, not a native <meter>: Chromium paints its empty track light grey, which reads as full in dark mode. */}
-        <span role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={said}
-          className="relative h-1.5 w-16 overflow-hidden rounded-full border border-line bg-surface-2">
-          <span className={`absolute inset-y-0 start-0 rounded-full ${contextFill(pct)}`} style={{ width: `${session.contextTokens > 0 ? Math.max(pct, 2) : 0}%` }} />
-        </span>
-      </span>
-    )}
+    {contextMeter}
     {tokens ? <span className="text-xs text-muted tabular-nums">{t('usage-total-tokens', { count: tokens, short: shortCount(tokens) })}</span> : null}
   </>;
   // The controls (mode, model) belong with the composer and the status (context, time) with the header; `all` keeps them in one row.

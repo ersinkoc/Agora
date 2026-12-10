@@ -7,7 +7,7 @@ import { LimitChip } from './Quota';
 import { forgetReasonKey } from '../net/forget';
 import { resumeReasonKey } from '../net/directory';
 import { agentKind, endedWithError, helperTree, machineKey, sharesName, type AgentTileModel, type ResumeAction } from '../model';
-import { visible, type MachineModel } from '../net/view';
+import { kindWords, visible, type MachineModel } from '../net/view';
 import { ago, agoShort } from '../net/time';
 import { Icon } from './Icon';
 import { CloseAgentMenu, CloseConfirm } from './CloseAgent';
@@ -18,6 +18,8 @@ import { ExplorerRows } from './ExplorerRows';
 import { ProjectChip, ProjectColourMenu, ProjectFolder } from './ProjectMark';
 import { useProjectColourOf } from '../net/projectColour';
 import { modelWords } from './ModelChip';
+import { ContextBar } from './SessionBar';
+import { plain } from './boardColumns';
 import { cleanAgentName, MAX_AGENT_NAME, setAgentName } from '../net/agentNames';
 import { groupFleet, projectKeyOf, sharedAcross, sortByUrgency, type GroupBy, type ProjectSpread } from '../net/fleet';
 import { useProjectList } from '../net/projectList';
@@ -260,7 +262,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         }}
         onBlur={(e) => endNaming(a, place, e.currentTarget.value)} />
     </div>
-    : <button type="button" data-agent-row={a.id} data-state={a.state} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${a.skipsPermissions ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
+    : <button type="button" data-agent-row={a.id} data-state={a.state} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''}${doing ? ` · ${visible(doing)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${a.skipsPermissions ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
         <span className="flex min-w-0 items-baseline overflow-hidden" data-agent-name-cell>
@@ -272,11 +274,24 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
             <span className="ms-1.5 hidden min-w-12 truncate text-xs font-normal text-muted @min-[3.375rem]:block">{t('helper-started-by', { name: visible(a.parentName) })}</span>
           </span>}
         </span>
-        {/* Line two: one plain fact. What it asks or does has the line (its state is in the avatar's dot, the state's shape and these words
-            for a screen reader); else its state and for how long. A plan-limit warning may follow. */}
-        <span className="flex min-w-0 items-center gap-2 overflow-hidden text-xs font-normal text-muted" data-agent-facts>
-          <span className={doing ? 'sr-only' : 'flex-none'} data-agent-state-words>{t(`state-${a.state}`)}{a.since && !stale ? ` · ${agoShort(a.since, now)}` : ''}</span>
-          {doing && <span className="min-w-0 shrink truncate text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>}
+        {/* Line two (t-5849): model · effort (or kind when unknown) and compact context bar; Needs-you keeps its request words so it is never hidden. */}
+        <span className="flex h-4 min-w-0 items-center gap-2 overflow-hidden text-xs leading-4 font-normal text-muted" data-agent-facts>
+          <span className="sr-only" data-agent-state-words>{t(`state-${a.state}`)}{a.since && !stale ? ` · ${agoShort(a.since, now)}` : ''}</span>
+          {doing && a.state === 'needs-you' ? (
+            <span className="min-w-0 shrink truncate text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>
+          ) : (
+            <>
+              <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden" data-agent-model-line>
+                <span className="max-w-[70%] shrink-0 truncate">{visible(plain(a.model ?? '', 48)) || kindWords(agentKind(a))}</span>
+                {visible(plain(a.model ?? '', 48)) && visible(plain(a.effort ?? '', 24)) && (
+                  <span className="hidden min-w-0 shrink truncate text-muted @[11rem]:inline" data-agent-effort>· {visible(plain(a.effort ?? '', 24))}</span>
+                )}
+              </span>
+              <span className="hidden flex-none items-center @[13rem]:inline-flex">
+                <ContextBar session={a.session} compact />
+              </span>
+            </>
+          )}
           <LimitChip agent={a} compact fit />
         </span>
       </span>

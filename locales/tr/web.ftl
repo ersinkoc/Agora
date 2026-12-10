@@ -790,6 +790,7 @@ session-mode-unasked = { $name } (sormadan)
 session-context = Bağlam %{ $percent }
 session-context-under-one = Bağlam %1'in altında
 session-context-detail = Ajanın bağlamında { $size } jetondan { $used } jeton
+session-context-compact = Bağlam { $used } / { $size } (%{ $percent })
 session-change-failed = Ajan geçiş yapmadı.
 session-waiting-approval = Onayınız bekleniyor
 session-waiting-approval-note = Geçiş isteğini yanıtlayın. Henüz hiçbir şey değişmedi.
