@@ -1253,6 +1253,14 @@
   .set-card__h { @apply m-0 font-semibold normal-case tracking-normal text-ink; font-size: var(--text-strong); }
   .set-card__desc { @apply m-0 text-muted; font-size: var(--text-caption); }
   .set-card__end { @apply ms-auto flex max-w-full min-w-0 flex-wrap items-center gap-2; }
+  .set-card__end:empty { display: none; }
+  .settings-changed-dot { @apply ms-1.5 inline-block size-1.5 rounded-full bg-accent align-middle; }
+  .settings-reset-dialog { grid-template-columns: minmax(0, 1fr); }
+  .settings-reset-dialog > :is(.kit-dialog__body, .kit-dialog__actions) { grid-column: 1 / -1; }
+  .settings-reset-list { @apply my-2 list-disc ps-5 text-ink; font-size: var(--text-body); }
+  @media (hover: hover) and (pointer: fine) {
+    .kit-setting:not(:hover):not(:focus-within) .settings-row-reset { opacity: 0; pointer-events: none; }
+  }
   .set-card__block { @apply grid gap-2 px-4 py-3; }
   .set-card .codebox { @apply font-mono; font-size: var(--text-caption); }
   .set-value { @apply rounded-s border border-line bg-surface-0 px-2.5 py-1; font-size: var(--text-body); }

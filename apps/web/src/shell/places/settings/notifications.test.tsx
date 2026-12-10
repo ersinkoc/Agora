@@ -15,7 +15,11 @@ import { browserNotifyHint, NotificationsSection, tellsWhen } from './Notificati
 let host: HTMLElement;
 let root: Root;
 beforeEach(() => {
-  setLanguage('en'); localStorage.clear();
+  setLanguage('en');
+  localStorage.clear();
+  attentionPrefs.reset();
+  desktopNotifyPrefs.set(DESKTOP_NOTIFY_DEFAULTS);
+  soundPrefs.set({ on: false, finished: true, needsYou: true });
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
@@ -64,6 +68,29 @@ describe('Settings › Notifications', () => {
     expect(soundPrefs.get().finished).toBe(false);
     expect(desktopNotifyPrefs.get().finished).toBe(false);
     expect(check('An agent needs you')?.checked).toBe(true);
+  });
+
+  it('resets the saved browser notification choice to Off without asking permission', () => {
+    const ask = notification('granted');
+    attentionPrefs.setNotify('generic');
+    draw({ inApp: false });
+    const reset = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Reset to Off');
+    expect(reset).toBeDefined();
+    act(() => reset?.click());
+    expect(attentionPrefs.notify()).toBe('off');
+    expect(segment('Off')?.getAttribute('aria-checked')).toBe('true');
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('excludes disabled notification and sound choices in safe mode', () => {
+    desktopNotifyPrefs.set({ on: true });
+    soundPrefs.set({ on: true });
+    draw({ inApp: true, safe: true });
+    expect([...host.querySelectorAll<HTMLButtonElement>('[role="switch"]')].every((button) => button.disabled)).toBe(true);
+    expect(host.querySelector('.settings-row-reset')).toBeNull();
+    expect(text()).not.toContain('Reset this section');
+    expect(desktopNotifyPrefs.get().on).toBe(true);
+    expect(soundPrefs.get().on).toBe(true);
   });
 
   it('says why under each choice, and reads one "Tell me when" from either store', () => {

@@ -1,0 +1,138 @@
+import { getLanguage, t, type LanguagePreference } from '../i18n';
+import { DESKTOP_NOTIFY_DEFAULTS } from '../net/desktopNotify';
+import type { IdleMinutes } from '../net/idle';
+import type { NotifyMode } from '../net/attention';
+import { SOUND_DEFAULTS } from '../net/sounds';
+import { SETTINGS_SECTIONS, type SettingsSection } from '../shell/places/settings/sections';
+import { DEFAULT_PREFS, setTerminalPrefs, type TerminalPrefs } from '../terminal/prefs';
+import { type Mode, themeStore } from '../themes/store';
+import type { ThemeSync } from '../themes/sync';
+
+interface SettingDefinition<Value, Source> {
+  readonly id: string;
+  readonly section: SettingsSection;
+  readonly labelKey: string;
+  readonly descKey?: string;
+  readonly keywords?: readonly string[];
+  readonly advanced?: boolean;
+  readonly usesHub?: boolean;
+  readonly default: Value;
+  readonly defaultName: () => string;
+  read: (source: Source) => Value;
+  write: (source: Source, value: Value) => void;
+  isDefault?: (value: Value) => boolean;
+}
+
+export interface SettingReset {
+  readonly id: string;
+  readonly labelKey: string;
+  readonly descKey?: string;
+  readonly usesHub?: boolean;
+  readonly changed: boolean;
+  readonly canReset: boolean;
+  readonly defaultName: () => string;
+  reset: () => void;
+}
+
+type Setting<Value> = SettingReset & { readonly value: Value; write: (value: Value) => void };
+
+export function bindSetting<Value, Source>(definition: SettingDefinition<Value, Source>, source: NoInfer<Source>, available = true): Setting<Value> {
+  const value = definition.read(source);
+  const isDefault = definition.isDefault ?? ((current) => Object.is(current, definition.default));
+  const changed = !isDefault(value);
+  const canReset = available && changed;
+  return {
+    id: definition.id,
+    labelKey: definition.labelKey,
+    descKey: definition.descKey,
+    usesHub: definition.usesHub,
+    defaultName: definition.defaultName,
+    value,
+    changed,
+    canReset,
+    write: (next) => definition.write(source, next),
+    reset: () => { if (canReset) definition.write(source, definition.default); },
+  };
+}
+
+const setting = <Value, Source>(definition: SettingDefinition<Value, Source>) => definition;
+const word = (key: string) => () => t(key);
+const onOff = (value: boolean) => word(value ? 'settings-value-on' : 'settings-value-off');
+
+interface Control<Value> { value: Value; write: (value: Value) => void }
+function control<Value>(definition: Omit<SettingDefinition<Value, Control<Value>>, 'read' | 'write'>) {
+  return setting<Value, Control<Value>>({ ...definition, read: (source) => source.value, write: (source, value) => source.write(value) });
+}
+
+function terminal<Key extends keyof TerminalPrefs>(key: Key, definition: Omit<SettingDefinition<TerminalPrefs[Key], TerminalPrefs>, 'read' | 'write' | 'default'>) {
+  return setting<TerminalPrefs[Key], TerminalPrefs>({
+    ...definition,
+    default: DEFAULT_PREFS[key],
+    read: (source) => source[key],
+    write: (_source, value) => setTerminalPrefs({ [key]: value }),
+  });
+}
+
+export type BackgroundNotification = NotifyMode | 'on';
+export interface NotificationTriggers { needsYou: boolean; finished: boolean }
+const defaultTriggers: NotificationTriggers = { needsYou: SOUND_DEFAULTS.needsYou, finished: SOUND_DEFAULTS.finished };
+
+// The register indexes the existing preference owners. Binding a row supplies its live value and any local capability checks.
+export const SETTINGS = {
+  colorScheme: setting<Mode, Mode>({
+    id: 'color-scheme', section: 'appearance', labelKey: 'theme-label',
+    default: 'system', defaultName: word('theme-system-short'),
+    read: (mode) => mode, write: (_mode, next) => themeStore.setMode(next),
+  }),
+  language: control<LanguagePreference>({
+    id: 'language', section: 'appearance', labelKey: 'language-label',
+    default: 'system', defaultName: word('language-system'),
+  }),
+  themeSync: setting<boolean, ThemeSync>({
+    id: 'theme-sync', section: 'appearance', labelKey: 'theme-sync-label', usesHub: true,
+    default: true, defaultName: onOff(true), read: (sync) => sync.enabled(), write: (sync, value) => sync.setEnabled(value),
+  }),
+  backgroundNotifications: control<BackgroundNotification>({
+    id: 'background-notifications', section: 'notifications', labelKey: 'attention-notify-title',
+    default: DESKTOP_NOTIFY_DEFAULTS.on ? 'on' : 'off', defaultName: onOff(DESKTOP_NOTIFY_DEFAULTS.on),
+  }),
+  sounds: control<boolean>({
+    id: 'sounds', section: 'notifications', labelKey: 'sounds-label',
+    default: SOUND_DEFAULTS.on, defaultName: onOff(SOUND_DEFAULTS.on),
+  }),
+  tellWhen: control<NotificationTriggers>({
+    id: 'tell-when', section: 'notifications', labelKey: 'shell-settings-tell-when', descKey: 'shell-settings-tell-when-hint',
+    default: defaultTriggers, defaultName: word('settings-value-both'),
+    isDefault: (value) => value.needsYou === defaultTriggers.needsYou && value.finished === defaultTriggers.finished,
+  }),
+  lineHeight: terminal('lineHeight', {
+    id: 'line-spacing', section: 'terminal', labelKey: 'terminal-line-height', descKey: 'shell-settings-row-height-hint',
+    defaultName: () => new Intl.NumberFormat(getLanguage(), { minimumFractionDigits: 1 }).format(DEFAULT_PREFS.lineHeight),
+  }),
+  scrollback: terminal('scrollback', {
+    id: 'terminal-history', section: 'terminal', labelKey: 'terminal-history', descKey: 'shell-settings-history-hint', advanced: true,
+    defaultName: () => new Intl.NumberFormat(getLanguage()).format(DEFAULT_PREFS.scrollback),
+  }),
+  copyOnSelect: terminal('copyOnSelect', {
+    id: 'copy-on-select', section: 'terminal', labelKey: 'terminal-copy-on-select', defaultName: onOff(DEFAULT_PREFS.copyOnSelect),
+  }),
+  readable: terminal('readable', {
+    id: 'readable-colors', section: 'terminal', labelKey: 'terminal-readable', descKey: 'shell-settings-readable-hint', advanced: true,
+    defaultName: onOff(DEFAULT_PREFS.readable),
+  }),
+  idleLock: control<IdleMinutes>({
+    id: 'idle-lock', section: 'sign-in', labelKey: 'idle-lock', descKey: 'idle-lock-hint',
+    default: 0, defaultName: word('idle-lock-off'),
+  }),
+  gpu: terminal('gpu', {
+    id: 'terminal-gpu', section: 'advanced', labelKey: 'shell-settings-gpu', descKey: 'shell-settings-gpu-hint',
+    defaultName: onOff(DEFAULT_PREFS.gpu), advanced: true,
+  }),
+  commandNames: control<boolean>({
+    id: 'show-command-names', section: 'advanced', labelKey: 'shell-settings-command-names', descKey: 'shell-settings-command-names-hint',
+    default: false, defaultName: onOff(false), advanced: true,
+  }),
+} as const;
+
+// Collections and actions are discoverable by section and have no value or reset adapter.
+export const SETTINGS_REGISTER = { rows: Object.values(SETTINGS), sections: SETTINGS_SECTIONS } as const;

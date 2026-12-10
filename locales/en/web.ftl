@@ -4590,3 +4590,17 @@ clipboard-window-too-large = This text is larger than 64 KiB. Share a shorter se
 clipboard-window-local-only = The shared clipboard is unavailable in this window. You can still copy and paste on this device.
 clipboard-window-no-text = There is no copied text to share.
 clipboard-window-native-paste = Use your device’s Paste command in the field, then add the text.
+
+# Settings defaults. $name is a row label and $value is the localized default.
+settings-value-on = On
+settings-value-off = Off
+settings-value-both = Both
+settings-reset-row = Reset to { $value }
+settings-reset-row-label = Reset { $name } to { $value }
+settings-reset-section = Reset this section
+settings-reset-title = Reset this section?
+settings-reset-body = These settings will return to their defaults.
+settings-reset-item = { $name } — { $value }
+settings-reset-theme-sync = Turning on theme sync reconnects this window to the themes and packs kept in your Agora.
+settings-reset-cancel = Keep my settings
+settings-reset-confirm = Reset settings

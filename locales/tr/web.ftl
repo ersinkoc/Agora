@@ -4378,3 +4378,17 @@ clipboard-window-too-large = Bu metin 64 KiB sınırını aşıyor. Daha kısa b
 clipboard-window-local-only = Paylaşılan pano bu pencerede kullanılamıyor. Bu cihazda kopyalayıp yapıştırmaya devam edebilirsin.
 clipboard-window-no-text = Paylaşılacak kopyalanmış metin yok.
 clipboard-window-native-paste = Cihazının Yapıştır komutuyla metni alana yapıştır, ardından panoya ekle.
+
+# Ayar varsayılanları. $name satır etiketi, $value yerelleştirilmiş varsayılandır.
+settings-value-on = Açık
+settings-value-off = Kapalı
+settings-value-both = İkisi de
+settings-reset-row = { $value } olarak sıfırla
+settings-reset-row-label = { $name } ayarını { $value } olarak sıfırla
+settings-reset-section = Bu bölümü sıfırla
+settings-reset-title = Bu bölüm sıfırlansın mı?
+settings-reset-body = Bu ayarlar varsayılan değerlerine dönecek.
+settings-reset-item = { $name } — { $value }
+settings-reset-theme-sync = Tema eşitlemesini açtığınızda bu pencere, Agora’nızda tutulan temalara ve paketlere yeniden bağlanır.
+settings-reset-cancel = Ayarlarımı koru
+settings-reset-confirm = Ayarları sıfırla

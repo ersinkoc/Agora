@@ -7,6 +7,11 @@ In **Sign-in and lock**, use **Set password…** or **Change password…** to op
 In **Keyboard**, the command's tooltip contains its identifier for the keybindings file. Turn on **Show command names** in
 **Advanced** to show these identifiers in the rows too. The choice is kept on this device.
 
+A dot beside a setting means its value differs from the default. Hover over the row or move keyboard focus to it to find the Reset
+button and the name of the default. On touch screens the button is visible on the row. **Reset this section** lists the available
+changed settings for confirmation. In Appearance, turning theme sync back on reconnects this window to the themes and packs kept
+on the hub. In Sign-in and lock, Reset applies to the idle timer. Keyboard still offers **Reset all** for keybindings.
+
 - **This device, removed.** The hub refuses to register the removed browser with its old key. The owner can still trust that key
   by hand on an individual machine. **Start again with a new key** lets the browser ask for approval again. Other open tabs of the
   same browser keep the old key until they are reloaded. Screens are in `screens/settings-device-removed-{dark,light}.png`.

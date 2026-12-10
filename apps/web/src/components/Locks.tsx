@@ -5,7 +5,9 @@ import { t } from '../i18n';
 import { IDLE_CHOICES, type IdleMinutes } from '../net/idle';
 import { MIN_PASSWORD, type PasswordResult } from '../net/session';
 import { Icon } from './Icon';
-import { Button, Pill, SettingRow } from './kit';
+import { Button, Pill } from './kit';
+import { PreferenceRow, ResetSection } from '../settings/PreferenceRow';
+import { bindSetting, SETTINGS } from '../settings/register';
 import { SettingsBlock, SettingsCard } from './SettingsCard';
 
 const notice = (r: PasswordResult) => (r.ok ? undefined : `password-${r.reason}`);
@@ -61,9 +63,13 @@ export function ScreenPasswordSettings({ passwordSet, onSet, idle, onIdle }: {
         autoFocus={name === (passwordSet ? 'current' : 'new')} minLength={name === 'new' ? MIN_PASSWORD : undefined} />
     </div>
   );
+  const idleLock = bindSetting(SETTINGS.idleLock, { value: idle, write: onIdle });
   return (
     <SettingsCard icon="lock" title={t('password-title')} description={t(passwordSet ? 'password-desc-set' : 'password-desc')}
-      end={<Pill tone={passwordSet ? 'finished' : 'plain'} icon={passwordSet ? <Icon name="check" className="size-3" /> : undefined}>{t(passwordSet ? 'password-state-set' : 'password-state-unset')}</Pill>}>
+      end={<>
+        <Pill tone={passwordSet ? 'finished' : 'plain'} icon={passwordSet ? <Icon name="check" className="size-3" /> : undefined}>{t(passwordSet ? 'password-state-set' : 'password-state-unset')}</Pill>
+        <ResetSection settings={[idleLock]} />
+      </>}>
       {!editing && <SettingsBlock>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className="kit-btn" data-variant="secondary" ref={opener} onClick={() => { setResult(undefined); setEditing(true); }}>
@@ -85,13 +91,13 @@ export function ScreenPasswordSettings({ passwordSet, onSet, idle, onIdle }: {
           </div>
         </div>
       </form>}
-      <SettingRow label={t('idle-lock')} hint={t(passwordSet ? 'idle-lock-hint' : 'idle-lock-hint-no-password')}>
+      <PreferenceRow setting={idleLock} hint={t(passwordSet ? 'idle-lock-hint' : 'idle-lock-hint-no-password')}>
         {(labelId, hintId) => (
-          <select aria-labelledby={labelId} aria-describedby={hintId} value={idle} onChange={(e) => onIdle(Number(e.target.value) as IdleMinutes)}>
+          <select aria-labelledby={labelId} aria-describedby={hintId} value={idleLock.value} onChange={(e) => idleLock.write(Number(e.target.value) as IdleMinutes)}>
             {IDLE_CHOICES.map((m) => <option key={m} value={m}>{m === 0 ? t('idle-lock-off') : t('idle-lock-minutes', { minutes: m })}</option>)}
           </select>
         )}
-      </SettingRow>
+      </PreferenceRow>
     </SettingsCard>
   );
 }

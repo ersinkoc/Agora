@@ -5,16 +5,13 @@ import { SoundSettings } from '../components/SoundSettings';
 import { AppNotifySettings } from '../components/AppNotifySettings';
 import { useAppNotify } from '../components/useAppNotify';
 import { KeyboardSettings } from '../keys/KeyboardSettings';
-import { LanguagePicker } from '../components/LanguagePicker';
-import { type Mode, themeStore } from '../themes/store';
-import { themeName } from '../themes/messages';
-import { ThemeSyncSetting } from '../themes/SyncPanels';
+import { AppearanceSettings } from '../settings/AppearanceSettings';
 import type { PasskeyResult } from '../net/passkey';
 import { type KindChoice } from '../components/StartAgent';
 import { Icon, type IconName } from '../components/Icon';
 import { ago, when } from '../net/time';
 import { Mark } from '../components/StateBadge';
-import { Button, ConfirmDialog, Pill, SegmentedControl, SettingRow, Tag } from '../components/kit';
+import { Button, ConfirmDialog, Pill, SettingRow, Tag } from '../components/kit';
 import { SettingsBlock, SettingsCard, SystemTile } from '../components/SettingsCard';
 import { isolated, peerText, systemName } from '../components/pairChoice';
 import type { MachineModel } from '../net/view';
@@ -24,7 +21,7 @@ import { AgentsSettings } from '../components/AgentsSettings';
 import { ReadyAgentSettings } from '../components/ReadyAgentSettings';
 import { SharedSettings, type SharedProject } from '../components/SharedSettings';
 import type { SharedSource } from '../net/share';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { visible } from '../net/hidden';
 import { t } from '../i18n';
 import { PageFrame } from './PageFrame';
@@ -78,7 +75,6 @@ export function DevicePage({ device, onBack, onTheme, section, only, onAddPasske
   // Where the section links point: #/device, or the demo page's own address.
   base?: string;
 }) {
-  const theme = useSyncExternalStore(themeStore.subscribe, themeStore.state, themeStore.state); // the theme's name below follows a change
   const [passkeyNotice, setPasskeyNotice] = useState<string | undefined>();
   const [password, setPassword] = useState('');
   const [ask, setAsk] = useState<'asked' | 'failed' | undefined>();
@@ -243,18 +239,7 @@ export function DevicePage({ device, onBack, onTheme, section, only, onAddPasske
                 )}
               </SettingsCard>
             )}
-            {on('appearance') && <SettingsCard id="appearance" icon="palette" title={t('device-appearance')} description={t('device-appearance-intro', { name: themeName(themeStore.active()) })}>
-              <SettingRow label={t('theme-label')}>
-                {(labelId) => <>
-                  <SegmentedControl labelledBy={labelId} value={theme.mode} onChange={(m) => themeStore.setMode(m)}
-                    items={THEME_MODES.map((c) => ({ value: c.id, label: t(c.label), title: t(c.title), icon: <Icon name={c.icon} className="size-3.5" /> }))} />
-                  {onTheme && <Button variant="ghost" size="sm" onClick={onTheme}>{t('theme-edit')}</Button>}
-                  {onTheme && <a className="kit-btn kit-btn--ghost kit-btn--sm" href="#/catalog" data-gallery-link="">{t('catalog-gallery-open')}</a>}
-                </>}
-              </SettingRow>
-              <SettingRow label={t('language-label')}>{() => <LanguagePicker compact />}</SettingRow>
-              <ThemeSyncSetting />
-            </SettingsCard>}
+            {on('appearance') && <AppearanceSettings onTheme={onTheme} />}
             {on('keyboard') && <KeyboardSettings />}
             {on('notifications') && <>
               <div {...anchor('notifications')}><AttentionSettings /></div>
@@ -350,10 +335,3 @@ export function DevicePage({ device, onBack, onTheme, section, only, onAddPasske
     </>,
   );
 }
-
-// The title bar's three scheme buttons, as a labelled choice in Settings (short words; the whole name is the tooltip).
-const THEME_MODES: { id: Mode; icon: IconName; label: string; title: string }[] = [
-  { id: 'system', icon: 'monitor', label: 'theme-system-short', title: 'theme-system' },
-  { id: 'dark', icon: 'moon', label: 'theme-dark', title: 'theme-dark' },
-  { id: 'light', icon: 'sun', label: 'theme-light', title: 'theme-light' },
-];

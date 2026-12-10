@@ -3,15 +3,17 @@
 // this section always agree.
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { getLanguage, t } from '../../../i18n';
-import { Button, SegmentedControl, SettingRow, Toggle } from '../../../components/kit';
+import { Button, SegmentedControl, Toggle } from '../../../components/kit';
 import { SettingsBlock, SettingsCard } from '../../../components/SettingsCard';
 import { PluginsDialog } from '../../../plugins/PluginsDialog';
 import { SyncedItems } from '../../../themes/SyncPanels';
 import { usePlugins } from '../../../plugins/usePlugins';
 import { isReadCapability } from '../../../plugins/capabilities';
-import { LINE_HEIGHTS, SCROLLBACKS, setTerminalPrefs, terminalPrefs, type TerminalPrefs } from '../../../terminal/prefs';
+import { LINE_HEIGHTS, SCROLLBACKS, terminalPrefs, type TerminalPrefs } from '../../../terminal/prefs';
 import type { SettingsSection } from './sections';
 import { NotificationsSection } from './NotificationsSection';
+import { PreferenceRow, ResetSection } from '../../../settings/PreferenceRow';
+import { bindSetting, SETTINGS } from '../../../settings/register';
 import { setShowCommandNames, useShowCommandNames } from '../../../keys/commandNames';
 
 const subscribe = (cb: () => void) => { window.addEventListener('agora-terminal-prefs', cb); return () => window.removeEventListener('agora-terminal-prefs', cb); };
@@ -22,24 +24,29 @@ export function TerminalSection() {
   const p = usePrefs();
   const decimal = new Intl.NumberFormat(lang(), { minimumFractionDigits: 1 });
   const whole = new Intl.NumberFormat(lang());
+  const lineHeight = bindSetting(SETTINGS.lineHeight, p);
+  const scrollback = bindSetting(SETTINGS.scrollback, p);
+  const copyOnSelect = bindSetting(SETTINGS.copyOnSelect, p);
+  const readable = bindSetting(SETTINGS.readable, p);
   return (
-    <SettingsCard id="terminal" icon="terminal" title={t('shell-settings-terminal')} description={t('shell-settings-terminal-line')}>
-      <SettingRow label={t('terminal-line-height')} hint={t('shell-settings-row-height-hint')}>
-        {(labelId, hintId) => <SegmentedControl labelledBy={labelId} describedBy={hintId} value={String(p.lineHeight)}
-          onChange={(v) => setTerminalPrefs({ lineHeight: Number(v) as TerminalPrefs['lineHeight'] })}
+    <SettingsCard id="terminal" icon="terminal" title={t('shell-settings-terminal')} description={t('shell-settings-terminal-line')}
+      end={<ResetSection settings={[lineHeight, scrollback, copyOnSelect, readable]} />}>
+      <PreferenceRow setting={lineHeight}>
+        {(labelId, hintId) => <SegmentedControl labelledBy={labelId} describedBy={hintId} value={String(lineHeight.value)}
+          onChange={(v) => lineHeight.write(Number(v) as TerminalPrefs['lineHeight'])}
           items={LINE_HEIGHTS.map((h) => ({ value: String(h), label: decimal.format(h) }))} />}
-      </SettingRow>
-      <SettingRow label={t('terminal-history')} hint={t('shell-settings-history-hint')}>
-        {(labelId, hintId) => <SegmentedControl labelledBy={labelId} describedBy={hintId} value={String(p.scrollback)}
-          onChange={(v) => setTerminalPrefs({ scrollback: Number(v) as TerminalPrefs['scrollback'] })}
+      </PreferenceRow>
+      <PreferenceRow setting={scrollback}>
+        {(labelId, hintId) => <SegmentedControl labelledBy={labelId} describedBy={hintId} value={String(scrollback.value)}
+          onChange={(v) => scrollback.write(Number(v) as TerminalPrefs['scrollback'])}
           items={SCROLLBACKS.map((n) => ({ value: String(n), label: whole.format(n) }))} />}
-      </SettingRow>
-      <SettingRow label={t('terminal-copy-on-select')}>
-        {(labelId) => <Toggle labelledBy={labelId} checked={p.copyOnSelect} onChange={(v) => setTerminalPrefs({ copyOnSelect: v })} />}
-      </SettingRow>
-      <SettingRow label={t('terminal-readable')} hint={t('shell-settings-readable-hint')}>
-        {(labelId, hintId) => <Toggle labelledBy={labelId} describedBy={hintId} checked={p.readable} onChange={(v) => setTerminalPrefs({ readable: v })} />}
-      </SettingRow>
+      </PreferenceRow>
+      <PreferenceRow setting={copyOnSelect}>
+        {(labelId) => <Toggle labelledBy={labelId} checked={copyOnSelect.value} onChange={copyOnSelect.write} />}
+      </PreferenceRow>
+      <PreferenceRow setting={readable}>
+        {(labelId, hintId) => <Toggle labelledBy={labelId} describedBy={hintId} checked={readable.value} onChange={readable.write} />}
+      </PreferenceRow>
     </SettingsCard>
   );
 }
@@ -47,14 +54,17 @@ export function TerminalSection() {
 export function AdvancedSection() {
   const p = usePrefs();
   const showCommandNames = useShowCommandNames();
+  const gpu = bindSetting(SETTINGS.gpu, p);
+  const names = bindSetting(SETTINGS.commandNames, { value: showCommandNames, write: setShowCommandNames });
   return (
-    <SettingsCard id="advanced" icon="settings" title={t('shell-settings-advanced')} description={t('shell-settings-advanced-line')}>
-      <SettingRow label={t('shell-settings-gpu')} hint={t('shell-settings-gpu-hint')}>
-        {(labelId, hintId) => <Toggle labelledBy={labelId} describedBy={hintId} checked={p.gpu} onChange={(v) => setTerminalPrefs({ gpu: v })} />}
-      </SettingRow>
-      <SettingRow label={t('shell-settings-command-names')} hint={t('shell-settings-command-names-hint')}>
-        {(labelId, hintId) => <Toggle labelledBy={labelId} describedBy={hintId} checked={showCommandNames} onChange={setShowCommandNames} />}
-      </SettingRow>
+    <SettingsCard id="advanced" icon="settings" title={t('shell-settings-advanced')} description={t('shell-settings-advanced-line')}
+      end={<ResetSection settings={[gpu, names]} />}>
+      <PreferenceRow setting={gpu}>
+        {(labelId, hintId) => <Toggle labelledBy={labelId} describedBy={hintId} checked={gpu.value} onChange={gpu.write} />}
+      </PreferenceRow>
+      <PreferenceRow setting={names}>
+        {(labelId, hintId) => <Toggle labelledBy={labelId} describedBy={hintId} checked={names.value} onChange={names.write} />}
+      </PreferenceRow>
       {/* Your packs (regroup §2): the imported theme packs, here and on your devices; nothing is drawn while there are none. */}
       <div className="set-card__block shell-settings__packs"><SyncedItems /></div>
     </SettingsCard>

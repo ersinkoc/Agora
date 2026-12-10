@@ -5,25 +5,35 @@
 // Every name from a theme or a pack is shown as text.
 import { useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
-import { Button, SettingRow, Toggle } from '../components/kit';
+import { Button, Toggle } from '../components/kit';
 import { type KeptPack, type PackStore, MAX_KEPT_PACKS, packStore } from './kept';
 import { issueText } from './messages';
 import { ImportPack, packIssueText } from './PackDialogs';
 import { MAX_USER_THEMES, type ThemeStore, themeStore } from './store';
+import { PreferenceRow } from '../settings/PreferenceRow';
+import { bindSetting, SETTINGS } from '../settings/register';
 import { type SyncStatus, type ThemeSync, MAX_SYNC_BYTES, themeSync } from './sync';
 
 /** The sentence under the switch for each state. */
 export const syncHint = (s: SyncStatus): string => t(`theme-sync-${s}`, { max: MAX_SYNC_BYTES / 1024 });
 
-export function ThemeSyncSetting({ sync = themeSync }: { sync?: ThemeSync }) {
+export function useThemeSyncSetting(sync: ThemeSync) {
   const view = useSyncExternalStore(sync.subscribe, sync.view, sync.view);
-  const s = view.status;
-  // Off and disabled where it cannot sync at all: safe mode, no hub, an older hub.
-  const cannot = s === 'safe' || s === 'local' || s === 'older' || s === 'paused';
+  const status = view.status;
+  const disabled = status === 'safe' || status === 'local' || status === 'older' || status === 'paused';
+  return { setting: bindSetting(SETTINGS.themeSync, sync, !disabled), status, disabled };
+}
+
+export function ThemeSyncSetting({ sync = themeSync }: { sync?: ThemeSync }) {
+  return <ThemeSyncRow {...useThemeSyncSetting(sync)} />;
+}
+
+export function ThemeSyncRow({ setting, status, disabled }: ReturnType<typeof useThemeSyncSetting>) {
   return (
-    <SettingRow label={t('theme-sync-label')} hint={syncHint(s)}>
-      {(labelId, hintId) => <Toggle checked={!cannot && sync.enabled()} disabled={cannot} labelledBy={labelId} describedBy={hintId} onChange={(on) => sync.setEnabled(on)} />}
-    </SettingRow>
+    <PreferenceRow setting={setting} hint={syncHint(status)}>
+      {(labelId, hintId) => <Toggle checked={!disabled && setting.value} disabled={disabled} labelledBy={labelId}
+        describedBy={hintId} onChange={setting.write} />}
+    </PreferenceRow>
   );
 }
 

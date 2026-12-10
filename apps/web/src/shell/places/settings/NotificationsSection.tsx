@@ -12,10 +12,12 @@ import { soundPrefs, type SoundKind } from '../../../net/sounds';
 import { SAFE } from '../../../plugins/safe';
 import { canPlaySounds, playSound, unlockSounds } from '../../../components/chime';
 import { Icon } from '../../../components/Icon';
-import { Button, SegmentedControl, SettingRow, Toggle } from '../../../components/kit';
+import { Button, SegmentedControl, Toggle } from '../../../components/kit';
 import { SettingsCard } from '../../../components/SettingsCard';
 import { useSoundPrefs } from '../../../components/SoundSettings';
 import { useAppNotify } from '../../../components/useAppNotify';
+import { PreferenceRow, ResetSection } from '../../../settings/PreferenceRow';
+import { bindSetting, SETTINGS } from '../../../settings/register';
 
 type Perm = NotificationPermission | 'unsupported';
 const NOTIFY_CHOICES: readonly NotifyMode[] = ['off', 'generic', 'named'];
@@ -35,7 +37,7 @@ export const tellsWhen = (sound: { finished: boolean; needsYou: boolean }, app: 
   sound[key] || (app?.[key] ?? false);
 export const setTellsWhen = (key: 'finished' | 'needsYou', on: boolean): void => { soundPrefs.set({ [key]: on }); desktopNotifyPrefs.set({ [key]: on }); };
 
-function BrowserNotify() {
+function useBrowserNotify() {
   const notify = useSyncExternalStore(attentionPrefs.subscribe, () => attentionPrefs.notify(), () => 'off' as NotifyMode);
   const [perm, setPerm] = useState<Perm>(readPerm);
   const mounted = useRef(true);
@@ -50,22 +52,14 @@ function BrowserNotify() {
     } catch { setPerm('unsupported'); }
   };
   const cannot = perm === 'unsupported' || perm === 'denied';
-  return (
-    <SettingRow label={t('attention-notify-title')} hint={t(browserNotifyHint(perm, shown))}>
-      {(labelId, hintId) => <SegmentedControl labelledBy={labelId} describedBy={hintId} value={shown} disabled={cannot} onChange={choose}
-        items={NOTIFY_CHOICES.map((m) => ({ value: m, label: t(`shell-settings-notify-${m}`) }))} />}
-    </SettingRow>
-  );
-}
-
-function AppNotify({ safe }: { safe: boolean }) {
-  const p = useAppPrefs();
-  const on = p.on && !safe;
-  return (
-    <SettingRow label={t('attention-notify-title')} hint={t(safe ? 'app-notify-safe-mode' : on ? 'app-notify-on-hint' : 'app-notify-hint')}>
-      {(labelId, hintId) => <Toggle checked={on} disabled={safe} labelledBy={labelId} describedBy={hintId} onChange={(next) => desktopNotifyPrefs.set({ on: next })} />}
-    </SettingRow>
-  );
+  return {
+    disabled: cannot,
+    hint: browserNotifyHint(perm, shown),
+    setting: bindSetting(SETTINGS.backgroundNotifications, {
+      value: shown,
+      write: (want) => { if (want !== 'on') choose(want); },
+    }, !cannot),
+  };
 }
 
 export function NotificationsSection({ inApp, safe = SAFE }: { inApp?: boolean; safe?: boolean }) {
@@ -74,29 +68,55 @@ export function NotificationsSection({ inApp, safe = SAFE }: { inApp?: boolean; 
   const sound = useSoundPrefs();
   const appPrefs = useAppPrefs();
   const can = !safe && canPlaySounds();
+  const browser = useBrowserNotify();
   const soundsOn = sound.on && can;
   const appOn = app && appPrefs.on && !safe;
+  const appSetting = bindSetting(SETTINGS.backgroundNotifications, {
+    value: appPrefs.on ? 'on' : 'off',
+    write: (value) => desktopNotifyPrefs.set({ on: value === 'on' }),
+  }, !safe);
+  const background = app ? appSetting : browser.setting;
+  const sounds = bindSetting(SETTINGS.sounds, {
+    value: sound.on,
+    write: (next) => { if (next) unlockSounds(); soundPrefs.set({ on: next }); },
+  }, can);
+  const triggers = bindSetting(SETTINGS.tellWhen, {
+    value: {
+      needsYou: tellsWhen(sound, app ? appPrefs : undefined, 'needsYou'),
+      finished: tellsWhen(sound, app ? appPrefs : undefined, 'finished'),
+    },
+    write: (value) => { soundPrefs.set(value); desktopNotifyPrefs.set(value); },
+  });
   const tryIt = (kind: SoundKind) => { unlockSounds(); playSound(kind, sound.volume); };
   const item = (kind: SoundKind, key: 'finished' | 'needsYou') => {
     const label = t(`shell-settings-tell-${kind}`);
     return (
       <span className="shell-settings__check" key={key}>
-        <label><input type="checkbox" checked={tellsWhen(sound, app ? appPrefs : undefined, key)} onChange={(e) => setTellsWhen(key, e.target.checked)} />{label}</label>
+        <label><input type="checkbox" checked={triggers.value[key]} onChange={(e) => setTellsWhen(key, e.target.checked)} />{label}</label>
         {soundsOn && <Button variant="ghost" size="sm" aria-label={t('sounds-try-named', { name: label })} onClick={() => tryIt(kind)}><Icon name="play" className="size-3.5" />{t('sounds-try')}</Button>}
       </span>
     );
   };
   return (
-    <SettingsCard id="notifications" icon="bell" title={t('shell-settings-notifications')} description={t(app ? 'shell-settings-notifications-line-app' : 'shell-settings-notifications-line')}>
-      {app ? <AppNotify safe={safe} /> : <BrowserNotify />}
-      <SettingRow label={t('sounds-label')} hint={t(safe ? 'sounds-safe-mode' : !can ? 'sounds-unsupported' : soundsOn ? 'sounds-on-hint' : 'sounds-hint')}>
-        {(labelId, hintId) => <Toggle checked={soundsOn} disabled={!can} labelledBy={labelId} describedBy={hintId}
-          onChange={(next) => { if (next) unlockSounds(); soundPrefs.set({ on: next }); }} />}
-      </SettingRow>
+    <SettingsCard id="notifications" icon="bell" title={t('shell-settings-notifications')} description={t(app ? 'shell-settings-notifications-line-app' : 'shell-settings-notifications-line')}
+      end={<ResetSection settings={soundsOn || appOn ? [background, sounds, triggers] : [background, sounds]} />}>
+      {app
+        ? <PreferenceRow setting={background} hint={t(safe ? 'app-notify-safe-mode' : appOn ? 'app-notify-on-hint' : 'app-notify-hint')}>
+            {(labelId, hintId) => <Toggle checked={appOn} disabled={safe} labelledBy={labelId}
+              describedBy={hintId} onChange={(next) => background.write(next ? 'on' : 'off')} />}
+          </PreferenceRow>
+        : <PreferenceRow setting={background} hint={t(browser.hint)}>
+            {(labelId, hintId) => <SegmentedControl labelledBy={labelId} describedBy={hintId} value={background.value}
+              disabled={browser.disabled} onChange={background.write}
+              items={NOTIFY_CHOICES.map((m) => ({ value: m, label: t(`shell-settings-notify-${m}`) }))} />}
+          </PreferenceRow>}
+      <PreferenceRow setting={sounds} hint={t(safe ? 'sounds-safe-mode' : !can ? 'sounds-unsupported' : soundsOn ? 'sounds-on-hint' : 'sounds-hint')}>
+        {(labelId, hintId) => <Toggle checked={soundsOn} disabled={!can} labelledBy={labelId} describedBy={hintId} onChange={sounds.write} />}
+      </PreferenceRow>
       {(soundsOn || appOn) && (
-        <SettingRow label={t('shell-settings-tell-when')} hint={t(app ? 'shell-settings-tell-when-hint' : 'shell-settings-tell-when-hint-browser')}>
+        <PreferenceRow setting={triggers} hint={t(app ? 'shell-settings-tell-when-hint' : 'shell-settings-tell-when-hint-browser')}>
           {() => <span className="shell-settings__checks">{item('needs-you', 'needsYou')}{item('finished', 'finished')}</span>}
-        </SettingRow>
+        </PreferenceRow>
       )}
     </SettingsCard>
   );
