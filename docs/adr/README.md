@@ -185,4 +185,4 @@ Date: YYYY-MM-DD
 | 0167 | Opt-in Mesh standby for agents | Accepted |
 | 0168 | A terminal agent's conversation in a Chat view, read from its own session file | Accepted |
 | 0169 | Flows: the person draws how a project's work moves, and the board's writer runs it | Accepted |
-| 0170 | A leader starts agents on any machine and every agent starts helpers, without asking, inside the start grant and plan limits | Proposed |
+| 0170 | A leader starts agents on any machine and every agent starts helpers, without asking, inside the start grant and plan limits | Accepted |

@@ -1,7 +1,10 @@
 # 0170. A leader starts agents on any machine and every agent starts helpers, without asking, inside the owner's start grant and the plan limits
 
-Status: Proposed
+Status: Accepted 2026-12-10, with its schema (the maintainer's explicit answer to agent-224 in chat, 2026-12-10: "Evet")
 Date: 2026-12-10
+
+Accepted with the schema of the Consequences; the open questions' proposed answers stand (6 running agents per machine, the owner
+may change it; `leader` and `any` both on; 80 % of the window).
 
 Proposed by blackview/agent-224 (project leader) from the maintainer's request in chat, 2026-12-10: "an agent that starts an agent
 through the mesh sends its text as given; the agent always starts in yolo mode; a start by a person needs the approval, but a start the
