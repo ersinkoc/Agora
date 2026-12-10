@@ -1631,6 +1631,27 @@ fn hub_record_stranded_line(say: &Say, data: &std::path::Path) -> Option<String>
     ))
 }
 
+/// ADR-0086 Amendment E (t-3558 S4b): the last request to turn automatic takeover off from this machine, when the hub refused it
+/// (from `<hub dir>/record-offer-result`); nothing once one was taken, or without the file.
+fn record_offer_line(say: &Say, hub_dir: &std::path::Path, now_ms: u64) -> Option<String> {
+    let text = std::fs::read_to_string(hub_dir.join(agora_hub::record_offer::RESULT_FILE)).ok()?;
+    let r = agora_hub::record_offer::Outcome::parse(&text).filter(|r| !r.taken)?;
+    Some(
+        say.text(
+            key!("status-hub-record-offer-refused"),
+            &[
+                (
+                    "ago",
+                    i64::try_from(now_ms.saturating_sub(r.at_ms) / 60_000)
+                        .unwrap_or(i64::MAX)
+                        .into(),
+                ),
+                ("reason", crate::hubcli::record_offer_reason(say, &r).into()),
+            ],
+        ),
+    )
+}
+
 /// `agora status`'s line about the hub record this machine keeps (ADR-0086 step 2), or nothing without one.
 /// ADR-0086 Amendment E (t-3558 S1): the hub's watch of the lease it would keep, from `<hub dir>/lease-observed`; `None` with fewer
 /// than three machines, or without the file.
@@ -1654,6 +1675,29 @@ fn takeover_watch_text(
     let n = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
     let minutes = n(now_ms.saturating_sub(o.since_ms) / 60_000);
     let (machines, heard) = (n(o.machines), n(o.heard));
+    // S4: automatic takeover is on, so the hub serves only while it hears most of its machines; paused, it says so in plain words
+    // (a hub restarted alone starts paused until most of them are back).
+    if o.enforced {
+        return Some(if o.would_serve {
+            say.text(
+                key!("status-hub-takeover-on"),
+                &[("machines", machines.into()), ("heard", heard.into())],
+            )
+        } else {
+            say.text(
+                key!("status-hub-takeover-paused"),
+                &[
+                    ("machines", machines.into()),
+                    ("heard", heard.into()),
+                    ("need", n(o.machines / 2 + 1).into()),
+                    (
+                        "ago",
+                        n(now_ms.saturating_sub(o.last_lapse_ms) / 60_000).into(),
+                    ),
+                ],
+            )
+        });
+    }
     Some(if o.lapses == 0 {
         say.text(
             key!("status-hub-takeover-watch-none"),
@@ -1806,6 +1850,11 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                 if let Some(line) = held.as_ref().and_then(|_| {
                     takeover_watch_line(say, &m.hub_dir, agora_node::grants::now_ms())
                 }) {
+                    detail_text(&line);
+                }
+                // ADR-0086 Amendment E (t-3558 S4b): the last `agora hub record --takeover-off` the hub refused, and why.
+                if let Some(line) = record_offer_line(say, &m.hub_dir, agora_node::grants::now_ms())
+                {
                     detail_text(&line);
                 }
             }
@@ -2146,6 +2195,28 @@ mod tests {
             ..once
         };
         assert_eq!(takeover_watch_text(&say(), &two, NOW), None);
+        // S4: on, the line says so; paused (a hub restarted alone, say), it says why and what brings it back.
+        let on = Observed {
+            enforced: true,
+            ..calm.clone()
+        };
+        let line = takeover_watch_text(&say(), &on, NOW).unwrap();
+        assert!(line.contains("Automatic takeover is on"), "{line}");
+        assert!(line.contains("hears 3 of its 3 machines"), "{line}");
+        let paused = Observed {
+            enforced: true,
+            would_serve: false,
+            heard: 1,
+            last_lapse_ms: NOW - 2 * 60_000,
+            ..calm.clone()
+        };
+        let line = takeover_watch_text(&say(), &paused, NOW).unwrap();
+        assert!(line.contains("Your Agora is paused"), "{line}");
+        assert!(line.contains("hears 1 of its 3 machines"), "{line}");
+        assert!(line.contains("once it hears 2"), "{line}");
+        assert!(line.contains("Your agents keep running"), "{line}");
+        let tr = takeover_watch_text(&Say(Catalog::for_locale("tr")), &paused, NOW).unwrap();
+        assert!(tr.contains("duraklatıldı"), "{tr}");
         // From the file, which a hub not running never shows (the caller asks only while it holds its lock).
         let dir = std::env::temp_dir().join(format!("agora-takeover-watch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2155,6 +2226,37 @@ mod tests {
             .contains("2 times"));
         std::fs::write(dir.join(agora_hub::lease_watch::FILE), "garbage").unwrap();
         assert_eq!(takeover_watch_line(&say(), &dir, NOW), None);
+        // S4b: the last `agora hub record --takeover-off` the hub refused, and why; nothing once one was taken.
+        let result = |o: agora_hub::record_offer::Outcome| {
+            std::fs::write(dir.join(agora_hub::record_offer::RESULT_FILE), o.render()).unwrap();
+        };
+        assert_eq!(record_offer_line(&say(), &dir, NOW), None);
+        let refused = agora_hub::record_offer::Outcome {
+            at_ms: NOW - 3 * 60_000,
+            taken: false,
+            serial: 5,
+            code: "hub.record_untrusted".into(),
+            field: String::new(),
+        };
+        result(refused.clone());
+        let line = record_offer_line(&say(), &dir, NOW).unwrap();
+        assert!(line.contains("refused 3 min ago"), "{line}");
+        assert!(
+            line.contains("not signed by one of the owner's devices"),
+            "{line}"
+        );
+        result(agora_hub::record_offer::Outcome {
+            field: agora_hub::record_offer::FILE_FIELD.into(),
+            code: "hub.record_invalid".into(),
+            ..refused.clone()
+        });
+        let line = record_offer_line(&say(), &dir, NOW).unwrap();
+        assert!(line.contains("another user could write it"), "{line}");
+        result(agora_hub::record_offer::Outcome {
+            taken: true,
+            ..refused
+        });
+        assert_eq!(record_offer_line(&say(), &dir, NOW), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

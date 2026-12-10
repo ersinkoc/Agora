@@ -170,6 +170,12 @@ where
                         .with("epoch", hello.known_hub_epoch.to_string().as_str()),
                 ));
             }
+            // ADR-0086 Amendment E (t-3558 S4): a hub whose enforced lease lapsed serves no machine until a majority is back. Checked
+            // after the proof above, so a lapsed hub still learns that it was replaced. The machine dials again with its backoff, and
+            // its agents go on as with the hub off.
+            if hub.lease_lapsed() {
+                return Err(ServeError::Protocol(Error::new(ErrorCode::HubLeaseLapsed)));
+            }
             let mut welcome = session.hello(&hello, now_ms())?;
             welcome.hub_epoch = own_epoch;
             conn.send(&frame(
@@ -263,10 +269,14 @@ where
     let result = tokio::select! {
         r = stream_events(conn, &mut events, hub, node_id, (commands, &load, subtasks_agreed, previews, activity), silence, &mut last_heard) => r,
         () = still(valid) => Err(revoked()),
-        // ADR-0086 step 3: a hub that stepped down ends every machine's connection once the record had time to reach it.
-        () = still(|| !stepped_down_for(hub, STEP_DOWN_GRACE)) => Err(ServeError::Protocol(
-            Error::new(ErrorCode::HubSuperseded)
-                .with("epoch", hub.superseded().map_or(0, |r| r.epoch).to_string().as_str()),
+        // ADR-0086 step 3: a hub that stepped down ends every machine's connection once the record had time to reach it. Amendment
+        // E (S4): so does one whose enforced lease lapsed (one recheck for both), unless it stepped down meanwhile: then the step
+        // down's grace lets its record reach the machine first.
+        () = still(|| lease_or_step_down_holds(hub)) => Err(ServeError::Protocol(
+            match hub.superseded() {
+                Some(r) => Error::new(ErrorCode::HubSuperseded).with("epoch", r.epoch.to_string().as_str()),
+                None => Error::new(ErrorCode::HubLeaseLapsed),
+            },
         )),
     };
     // The certificate check can cancel the stream while a write is running. Wait for that event before recording the link closed.
@@ -825,6 +835,12 @@ where
 
 /// ADR-0086 step 3: how long a hub that stepped down keeps a machine's connection open, so the record it offered reaches it.
 const STEP_DOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// Whether a machine's open connection is still served: the hub has not stepped down [`STEP_DOWN_GRACE`] ago, and its enforced lease
+/// holds (ADR-0086 Amendment E, S4) or it stepped down within the grace (the record goes out first).
+pub(super) fn lease_or_step_down_holds(hub: &Hub) -> bool {
+    !stepped_down_for(hub, STEP_DOWN_GRACE) && (hub.superseded().is_some() || !hub.lease_lapsed())
+}
 
 /// Whether this hub stepped down at least `grace` ago.
 fn stepped_down_for(hub: &Hub, grace: Duration) -> bool {

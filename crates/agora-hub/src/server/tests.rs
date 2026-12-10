@@ -4499,6 +4499,81 @@ mod takeover_tests {
             .flatten()
     }
 
+    async fn subscribe_window(hub: &Arc<Hub>) -> Result<(), ServeError> {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let serving = Arc::clone(hub);
+        let window = tokio::spawn(async move {
+            let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+            let first = conn.recv().await.unwrap().unwrap();
+            serve_client(conn, &serving, first).await
+        });
+        let mut c = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        c.send(&frame(
+            STREAM_EVENTS,
+            kinds::SUBSCRIBE,
+            v1::Subscribe::default().encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+        let ended = tokio::time::timeout(Duration::from_millis(500), window).await;
+        match ended {
+            Ok(r) => r.unwrap(),
+            // Still serving: it was not refused.
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// ADR-0086 Amendment E (S4): while its enforced lease has lapsed, the hub refuses a machine's `Hello` and a window's subscribe
+    /// with `hub.lease_lapsed`, and serves both again once the lease holds; a machine that shows the takeover still makes it step
+    /// down (the proof is read before the lease). An open machine connection ends on the same recheck as a step down's.
+    #[tokio::test]
+    async fn a_hub_whose_lease_lapsed_refuses_machines_and_windows_until_it_holds_again() {
+        let (hub, _, _, takeover) = setup();
+        hub.lease_gate().set(true, false);
+        assert!(hub.lease_lapsed());
+        assert!(!crate::server::node::lease_or_step_down_holds(&hub));
+        let (mut n1, t1) = node_link(&hub, "n1").await;
+        n1.send(&hello(1, None)).await.unwrap();
+        assert!(recv(&mut n1).await.is_none(), "no Welcome");
+        assert!(matches!(t1.await.unwrap(),
+            Err(ServeError::Protocol(e)) if e.code == ErrorCode::HubLeaseLapsed));
+        assert!(matches!(subscribe_window(&hub).await,
+            Err(ServeError::Protocol(e)) if e.code == ErrorCode::HubLeaseLapsed));
+        // A look that is too old counts as lapsed too (fail closed).
+        hub.lease_gate().set(true, true);
+        assert!(hub.lease_gate().lapsed_at(
+            std::time::Instant::now()
+                + std::time::Duration::from_millis(crate::lease_watch::STALE_MS + 1_000)
+        ));
+        // The lease holds: welcomed, and the window is served.
+        hub.lease_gate().set(true, true);
+        assert!(!hub.lease_lapsed());
+        assert!(crate::server::node::lease_or_step_down_holds(&hub));
+        let (mut n2, t2) = node_link(&hub, "n2").await;
+        n2.send(&hello(1, None)).await.unwrap();
+        assert_eq!(recv(&mut n2).await.unwrap().kind, kinds::WELCOME);
+        drop(n2);
+        let _ = t2.await;
+        assert!(subscribe_window(&hub).await.is_ok());
+        // Lapsed again, and a machine shows the takeover: the hub steps down all the same, and the step down's grace lets its record
+        // reach the machines first.
+        hub.lease_gate().set(true, false);
+        let (mut n3, t3) = node_link(&hub, "n3").await;
+        n3.send(&hello(2, Some(takeover.clone()))).await.unwrap();
+        assert!(recv(&mut n3).await.is_none());
+        assert!(matches!(t3.await.unwrap(),
+            Err(ServeError::Protocol(e)) if e.code == ErrorCode::HubSuperseded));
+        assert_eq!(hub.superseded(), Some(takeover));
+        // Within the step down's grace a lapsed hub keeps a machine's open connection, so the record reaches it; after it, not.
+        let (other, _, _, takeover) = setup();
+        other.lease_gate().set(true, false);
+        assert!(!crate::server::node::lease_or_step_down_holds(&other));
+        other.step_down(&takeover, "n1", now_ms()).unwrap();
+        assert!(crate::server::node::lease_or_step_down_holds(&other));
+    }
+
     /// Over machines' connections: one that shows the takeover makes the hub step down and is refused; one still on epoch 1 gets a
     /// handshake that takes none of its events, the record offered, then the end; a window is refused.
     #[tokio::test]

@@ -591,6 +591,15 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                 }));
             }
             let _ = state.hub.group_id();
+            // ADR-0086 Amendment E (t-3558 S4b): the owner's record that turns automatic takeover off, written to the hub folder by
+            // `agora hub record --takeover-off` on this machine, is taken from there, also while the hub is paused.
+            tokio::spawn(agora_hub::record_offer::watch(
+                dir.clone(),
+                Arc::clone(&state.hub),
+                read_record_offer,
+                |path| std::fs::remove_file(path),
+                agora_platform::write_private,
+            ));
             // Where this hub really listens (a port of its own, or `:0`), for a client on this machine that only has the folder
             // (`agora tui --hub-dir`). Best effort: a client without it falls back to the default address, as before.
             let _ =
@@ -3258,6 +3267,167 @@ pub fn hub_restore(say: &Say, o: &Opts) -> ExitCode {
     }
 }
 
+/// How long `agora hub record --takeover-off` waits for the hub's answer.
+const OFFER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `agora hub record --takeover-off [--hub-dir DIR]` (ADR-0086 Amendment E, t-3558 S4b): turns automatic takeover off from the hub's
+/// own machine, also while the hub is paused (it then serves no window, so the owner's window cannot). Signs the next record, the
+/// one in force without its takeover part, with this machine's terminal key, which must be one of the owner's devices on this hub;
+/// writes it to the hub folder, where the hub takes it within a second (`agora_hub::record_offer`); and waits for its answer.
+fn hub_record_takeover_off(say: &Say, o: &Opts) -> ExitCode {
+    use agora_hub::record_offer::{Outcome, FILE, RESULT_FILE};
+    let dir = hub_dir(o);
+    let db = dir.join("hub.db");
+    if !db.is_file() {
+        return not_here(say, o);
+    }
+    let read = SqliteStore::open(&db)
+        .and_then(|store| Ok((agora_hub::projection::View::rebuild(&store)?.0, store)))
+        .map_err(|e| e.to_string())
+        .and_then(|(view, store)| {
+            let owners = agora_hub::devices::Devices::new(&store)
+                .list_for("owner")
+                .map_err(|e| e.to_string())?;
+            Ok((view.hub_record, owners))
+        });
+    let (record, owners) = match read {
+        Ok(read) => read,
+        Err(e) => {
+            say.err(
+                key!("cli-hub-not-here"),
+                &[("dir", format!("{} ({e})", dir.display()).into())],
+            );
+            return ExitCode::from(1);
+        }
+    };
+    let Some(current) = record.filter(agora_hub::hub_record::has_takeover_part) else {
+        say.out(key!("cli-hub-record-takeover-off-none"), &[]);
+        return ExitCode::SUCCESS;
+    };
+    // This machine's terminal key, never made here: it must already be one of the owner's devices on this hub, not removed.
+    let device = std::fs::read(crate::home().join("tui-device.p8"))
+        .ok()
+        .and_then(|b| agora_tui::device::Device::from_pkcs8(&b))
+        .filter(|d| {
+            owners
+                .iter()
+                .any(|k| k.device_id == d.id && k.revoked_ms == 0 && k.public_key == d.public_key())
+        });
+    let Some(device) = device else {
+        say.err(key!("cli-hub-record-takeover-off-not-owner"), &[]);
+        return ExitCode::from(1);
+    };
+    let mut offer =
+        agora_hub::record_offer::takeover_off(&current, &device.id, agora_node::grants::now_ms());
+    let Some(signature) = device.sign(&agora_protocol::hub_record::signed_message(&offer)) else {
+        say.err(key!("cli-follow-failed"), &[]);
+        return ExitCode::from(1);
+    };
+    offer.signature = signature;
+    let serial = i64::try_from(offer.serial).unwrap_or(i64::MAX);
+    let (path, result) = (dir.join(FILE), dir.join(RESULT_FILE));
+    let answered = |after: u64| {
+        std::fs::read_to_string(&result)
+            .ok()
+            .and_then(|t| Outcome::parse(&t))
+            .filter(|r| r.at_ms > after && r.serial == offer.serial)
+    };
+    let before = agora_node::grants::now_ms().saturating_sub(1);
+    if let Err(e) = agora_platform::write_private(&path, &agora_hub::record_offer::encode(&offer)) {
+        say.err(key!("cli-hub-failed"), &[("reason", e.to_string().into())]);
+        return ExitCode::from(1);
+    }
+    say.out(
+        key!("cli-hub-record-takeover-off-written"),
+        &[
+            ("serial", serial.into()),
+            ("path", path.display().to_string().into()),
+        ],
+    );
+    let until = std::time::Instant::now() + OFFER_WAIT;
+    let outcome = loop {
+        if let Some(r) = answered(before) {
+            break Some(r);
+        }
+        if std::time::Instant::now() >= until {
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    match outcome {
+        Some(r) if r.taken => {
+            say.out(
+                key!("cli-hub-record-takeover-off-taken"),
+                &[("serial", serial.into())],
+            );
+            ExitCode::SUCCESS
+        }
+        Some(r) => {
+            say.err(
+                key!("cli-hub-record-takeover-off-refused"),
+                &[
+                    ("serial", serial.into()),
+                    ("reason", record_offer_reason(say, &r).into()),
+                ],
+            );
+            ExitCode::from(1)
+        }
+        None => {
+            say.out(
+                key!("cli-hub-record-takeover-off-no-answer"),
+                &[("seconds", (OFFER_WAIT.as_secs() as i64).into())],
+            );
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// Why the hub refused an offer, in words (`agora hub record --takeover-off` and `agora status`).
+pub(crate) fn record_offer_reason(say: &Say, r: &agora_hub::record_offer::Outcome) -> String {
+    match (r.code.as_str(), r.field.as_str()) {
+        (_, agora_hub::record_offer::FILE_FIELD) => {
+            say.text(key!("cli-hub-offer-reason-file"), &[])
+        }
+        (_, agora_hub::record_offer::PART_FIELD) => {
+            say.text(key!("cli-hub-offer-reason-part"), &[])
+        }
+        ("hub.record_untrusted", _) => say.text(key!("cli-hub-offer-reason-signer"), &[]),
+        ("hub.record_stale" | "hub.record_conflict", _) => {
+            say.text(key!("cli-hub-offer-reason-stale"), &[])
+        }
+        (code, field) => say.text(
+            key!("cli-hub-offer-reason-other"),
+            &[("code", code.into()), ("field", field.into())],
+        ),
+    }
+}
+
+/// ADR-0086 Amendment E (t-3558 S4b): the offer in the hub folder, opened without following a link: none (`Ok(None)`), or refused
+/// (`Err`) when it is not a regular file, another user can write it, or it is longer than `record_offer::MAX_BYTES`. On Windows no
+/// other user can write in the hub folder at all: [`private_hub_dir`] gives it a protected owner-only ACL that everything below it
+/// takes (`others_can_write` is then `false`), and a link (a reparse point) is opened as itself and refused as not a regular file.
+fn read_record_offer(path: &std::path::Path) -> Result<Option<Vec<u8>>, ()> {
+    use std::io::Read;
+    let file = match agora_platform::open_read_no_follow(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    let meta = file.metadata().map_err(|_| ())?;
+    let max = agora_hub::record_offer::MAX_BYTES;
+    if !meta.is_file() || agora_platform::others_can_write(&meta) || meta.len() > max {
+        return Err(());
+    }
+    let mut out = Vec::new();
+    file.take(max.saturating_add(1))
+        .read_to_end(&mut out)
+        .map_err(|_| ())?;
+    if out.len() as u64 > max {
+        return Err(());
+    }
+    Ok(Some(out))
+}
+
 /// ADR-0086 step 1: the largest file `agora hub import` takes (the event log is the only large part of a hub's database).
 const MAX_IMPORT_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
@@ -3267,6 +3437,9 @@ const MAX_IMPORT_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 /// control and hidden characters, the CA fingerprint as `agora hub fingerprint` prints it.
 pub fn hub_record(say: &Say, o: &Opts) -> ExitCode {
     use agora_hub::store::EventStore;
+    if o.takeover_off {
+        return hub_record_takeover_off(say, o);
+    }
     let db = hub_dir(o).join("hub.db");
     if !db.is_file() {
         return not_here(say, o);
@@ -4736,6 +4909,35 @@ fn link_files(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// ADR-0086 Amendment E (t-3558 S4b): the hub reads an offer only from a regular file of its own user that no other can write, at
+    /// most `MAX_BYTES`, never through a link; no file is no offer.
+    #[cfg(unix)]
+    #[test]
+    fn the_hub_reads_an_offer_only_from_its_own_regular_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("agora-offer-read-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(agora_hub::record_offer::FILE);
+        assert_eq!(read_record_offer(&path), Ok(None));
+        agora_platform::write_private(&path, b"offer").unwrap();
+        assert_eq!(read_record_offer(&path), Ok(Some(b"offer".to_vec())));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o620)).unwrap();
+        assert_eq!(read_record_offer(&path), Err(()), "group-writable");
+        std::fs::remove_file(&path).unwrap();
+        let elsewhere = dir.join("elsewhere");
+        agora_platform::write_private(&elsewhere, b"offer").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        assert_eq!(read_record_offer(&path), Err(()), "a link");
+        std::fs::remove_file(&path).unwrap();
+        let max = usize::try_from(agora_hub::record_offer::MAX_BYTES).unwrap();
+        agora_platform::write_private(&path, &vec![0u8; max + 1]).unwrap();
+        assert_eq!(read_record_offer(&path), Err(()), "too long");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(read_record_offer(&path), Err(()), "a folder");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_hub_agrees_on_the_install_capability_a_node_offers_only_sometimes() {

@@ -302,6 +302,8 @@ pub struct Hub {
     /// ADR-0086 step 3: where a hub that steps down keeps its database as `superseded-<epoch>.db` (its folder; set by the program
     /// that runs it). Unset: nothing is written there.
     hub_dir: std::sync::OnceLock<std::path::PathBuf>,
+    /// ADR-0086 Amendment E (t-3558 S4): the hub lease, set by the lease watch, read by the serve paths with no lock.
+    lease: crate::lease_watch::LeaseGate,
     /// ADR-0086 step 3: the gated record fetch's limits and nonces.
     record_gate: crate::hub_record::RecordGate,
     /// K14: the open minutes of terminal input rolled up for the audit trail ([`crate::audit::Rollup`]).
@@ -637,6 +639,7 @@ impl Hub {
             record_facts: std::sync::OnceLock::new(),
             superseded: Mutex::new(None),
             hub_dir: std::sync::OnceLock::new(),
+            lease: crate::lease_watch::LeaseGate::default(),
             record_gate: crate::hub_record::RecordGate::default(),
             rollup: Mutex::new(crate::audit::Rollup::default()),
             state_seen: Mutex::new(std::collections::HashMap::new()),
@@ -1043,6 +1046,39 @@ impl Hub {
     /// ADR-0086 step 2: the hub record in force (from the log: the last `HubRecordPublished`).
     pub fn hub_record(&self) -> Option<agora_protocol::v1::HubRecord> {
         self.lock().view.hub_record.clone()
+    }
+
+    /// ADR-0086 Amendment E (t-3558 S4): the hub lease's gate, which the lease watch sets after each look.
+    pub fn lease_gate(&self) -> &crate::lease_watch::LeaseGate {
+        &self.lease
+    }
+
+    /// ADR-0086 Amendment E (t-3558 S4): the hub serves no window and no machine now (`hub.lease_lapsed`): its record's takeover
+    /// part is in force and it hears less than a majority of the machines, or has not counted since it started or resumed. A standby's
+    /// replication connection is never refused for it. No lock, no store read.
+    pub fn lease_lapsed(&self) -> bool {
+        self.lease.lapsed()
+    }
+
+    /// ADR-0086 Amendment E (t-3558 S4): a change of the enforced lease, `hub.lease_lapsed[heard=K,of=N]` or `hub.lease_regained`,
+    /// in the audit trail and the log. Called by the lease watch, off the runtime.
+    pub fn record_lease_change(&self, change: agora_core::auto_takeover::LeaseChange, now_ms: u64) {
+        use agora_core::auto_takeover::LeaseChange;
+        let (action, outcome) = match change {
+            LeaseChange::Lapsed { heard, of } => {
+                crate::log_line!(
+                    "hub: paused: automatic takeover is on and this hub hears {heard} of its {of} machines; it serves windows and \
+                     machines again once it hears {} (agents keep running)",
+                    of / 2 + 1
+                );
+                (format!("hub.lease_lapsed[heard={heard},of={of}]"), "lapsed")
+            }
+            LeaseChange::Regained => {
+                crate::log_line!("hub: serving again: it hears most of its machines, or automatic takeover is off");
+                ("hub.lease_regained".to_string(), "regained")
+            }
+        };
+        let _ = crate::audit::Audit::new(&self.store).record(now_ms, "hub", &action, "", outcome);
     }
 
     /// ADR-0086 step 3: the hub's folder, where stepping down keeps the database as `superseded-<epoch>.db`. Set once.

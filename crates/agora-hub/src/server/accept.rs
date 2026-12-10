@@ -176,9 +176,12 @@ where
             // The token was good when the connection opened; an expired or revoked session must not keep a live one.
             let token = token.unwrap_or_default();
             let role = || state.auth.access(token);
-            // ADR-0086 step 3: a hub that stepped down serves no window either (the subscribe is refused, an open one ends).
+            // ADR-0086 step 3: a hub that stepped down serves no window either (the subscribe is refused, an open one ends). Nor
+            // does one whose enforced lease lapsed (Amendment E, S4), until a majority is back.
             serve_client_while(conn, &state.hub, first, &role, &|| {
-                state.auth.check(token) && state.hub.superseded().is_none()
+                state.auth.check(token)
+                    && state.hub.superseded().is_none()
+                    && !state.hub.lease_lapsed()
             })
             .await
         }

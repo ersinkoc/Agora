@@ -66,7 +66,7 @@ pub use replica::{serve_replica, ReplicaTiming, STANDBY_STALL};
 pub use settings::HUB_RECORD_CAPABILITY;
 use settings::*;
 pub(crate) use settings::{
-    error_response, personal_notices_command, plugin_command, settings_command,
+    error_response, personal_notices_command, plugin_command, settings_command, take_record_offer,
 };
 
 /// HTTP keeps its own response while the command completion path checks the committed change.

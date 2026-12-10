@@ -2107,9 +2107,35 @@ async fn the_watched_lease_counts_the_machines_whose_standby_sends_frames() {
         .collect();
     let later = u64::try_from(base.elapsed().as_millis()).unwrap() + 61_000;
     let members = vec!["desk".to_string(), "laptop".to_string()];
-    assert!(observer.look(&members, &heard, later, now_ms() + 61_000));
+    assert!(observer.look(&members, None, &heard, later, now_ms() + 61_000));
     assert!(!observer.observed().would_serve);
     assert_eq!(observer.observed().lapses, 2);
+    // Only watched (no takeover part in force): the hub serves all along.
+    assert!(!observer.observed().enforced);
+    assert!(!hub.lease_lapsed());
+    s.end().await;
+    std::fs::remove_file(copy).unwrap();
+}
+
+/// ADR-0086 Amendment E (t-3558 S4, n1): a hub whose enforced lease lapsed still serves a standby's replication, which is how it hears
+/// its members again and regains the lease.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hub_whose_lease_lapsed_still_serves_its_standbys() {
+    let dir = Scratch::new("lease-lapsed");
+    let (hub, _owner) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    hub.lease_gate().set(true, false);
+    assert!(hub.lease_lapsed());
+    let mut s = connect(&hub, quick()).await;
+    s.ask(cold()).await;
+    assert!(welcome_of(&s.next().await.unwrap()).snapshot);
+    let copy = s.snapshot(&dir.0).await;
+    s.ack(holding(max_of(&copy, "SELECT MAX(pos) FROM events")))
+        .await;
+    eventually("the standby heard", || {
+        hub.replication().last_heard().contains_key("laptop")
+    })
+    .await;
     s.end().await;
     std::fs::remove_file(copy).unwrap();
 }

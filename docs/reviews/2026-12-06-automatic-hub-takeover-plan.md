@@ -185,6 +185,21 @@ Each gap below needs new protocol messages (schema, the maintainer's OK), and G1
   7 or 30 days), docs/ux/main-window.md "Automatic take-over".
 - **S4, the lease.** The hub counts itself plus the attached candidates of the record's list, on its monotonic clock, re-checks after a
   suspend, and stops and resumes serving with `hub.lease_lapsed`. Reviewed (hot path: the serve loop).
+  **Built** (S4, after the 0.3.65 tag): S1's watch counts the members of the record's part when that part is in force and names this
+  hub's machine (`hub_record::lease_part`), every second, and acts through `lease_watch::LeaseGate`, atomics the serve paths read
+  (a window's subscribe and open connection, a machine's `Hello` after the proof check and its open connection; never a standby's
+  replication). It fails closed: a look older than 5 s counts as lapsed, measured on the monotonic clock, never the wall clock
+  (agent-224's review); the first look comes before the listener, and a suspend makes it count again. The monotonic clock stops
+  during a system suspend, so right after a resume the gate holds the state from before it until the watch's next tick (at most 1 s),
+  which sees the wall clock ahead and counts again from zero: a resumed hub may serve for about a second before it pauses. Accepted
+  (agent-224, 2026-12-10): other machines need 90 s of silence to act, so that second cannot meet a takeover, and the serve paths stay
+  on atomics only. Audit rows and log lines on each
+  change, `agora status` lines "on" and "paused". Inert until the capability is stated, since no part can be in force before a standby
+  states `hub.auto_takeover.v1`; the hub and the standby state it together (agent-224, 2026-12-10).
+  Before S5: `agora hub record` turns a part off from the hub's own machine, also while the hub is paused. **Built** (S4b): agent-224
+  chose a file in the hub folder over the local socket (2026-12-10), so the paused hub's serve paths stay closed:
+  `agora hub record --takeover-off` writes the owner-signed record to `<hub dir>/record-offer`, the hub takes it within a second only
+  when it removes the part and nothing else, from a file no other user can write (docs/specs/protocol.md).
 - **S5, votes.** The standby answers vote requests on 7446 (the HMAC tag, the nonce window, rate limits shared with FIND, one vote per
   epoch kept on disk). Reviewed (networking).
 - **S6, the candidate.** After 90 s of silence, in the record's order with the tie-break of section 2, it asks for votes. With a

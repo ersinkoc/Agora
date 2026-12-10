@@ -59,6 +59,7 @@ pub mod proxy;
 mod quota_notices;
 mod quota_view;
 mod quota_words;
+pub mod record_offer;
 pub mod releases;
 pub mod replica;
 mod route_advice;

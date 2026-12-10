@@ -1460,6 +1460,10 @@ where
             Error::new(ErrorCode::HubSuperseded).with("epoch", r.epoch.to_string().as_str()),
         ));
     }
+    // ADR-0086 Amendment E (t-3558 S4): nor does a hub whose enforced lease lapsed, until a majority of its machines is back.
+    if hub.lease_lapsed() {
+        return Err(ServeError::Protocol(Error::new(ErrorCode::HubLeaseLapsed)));
+    }
     // ADR-0106: the first frame a window gets says the role of the person it signed in as, for this connection (a change of role or
     // grants ends it, below). A window sends no `Hello`, so this `Welcome` comes unasked, before the snapshot; an older window ignores
     // a control frame it does not use.

@@ -351,6 +351,22 @@ fn hub_record_publish(
     Ok(command_ok::Result::Empty(v1::Empty {}))
 }
 
+/// ADR-0086 Amendment E (t-3558 S4b): an offer from the hub's own folder (`agora hub record --takeover-off`, read by
+/// [`crate::record_offer::look`]): taken only when it removes the takeover part of the record in force and changes nothing else, and
+/// then through the same checks and publish as a window's record (signed by one of the owner's devices, not revoked; the next serial).
+/// Called off the runtime; the machines connected are offered the record on it.
+pub(crate) fn take_record_offer(hub: &Hub, record: &v1::HubRecord) -> Result<(), Error> {
+    let part_only = hub
+        .hub_record()
+        .is_some_and(|current| crate::record_offer::removes_only_the_part(record, &current));
+    if !part_only {
+        return Err(
+            Error::new(ErrorCode::HubRecordInvalid).with("field", crate::record_offer::PART_FIELD)
+        );
+    }
+    hub_record_publish(hub, Some(record)).map(|_| ())
+}
+
 /// ADR-0086 Amendment E (t-3558 S3): what this hub knows of the machines a record's takeover part lists (none read without a part): its
 /// own machine, each one's standby grant, whether its standby stated `hub.auto_takeover.v1` since this hub started, and whether it runs
 /// Windows (a machine whose system this hub never heard is taken as Windows: only a voter).

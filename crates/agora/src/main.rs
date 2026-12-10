@@ -346,6 +346,8 @@ pub(crate) struct Opts {
     webhook: Option<String>,
     test: bool,
     yes: bool,
+    /// ADR-0086 Amendment E (t-3558 S4b): `agora hub record --takeover-off`.
+    takeover_off: bool,
     unsigned: bool,
     /// `agora hub audit verify --allow-unlinked`: rows an older Agora wrote without links do not fail the check (during an update).
     allow_unlinked: bool,
@@ -499,6 +501,7 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--webhook" => o.webhook = Some(it.next()?.clone()),
             "--test" => o.test = true,
             "--yes" => o.yes = true,
+            "--takeover-off" => o.takeover_off = true,
             "--metrics" => o.metrics = true,
             "--preview-ports" => {
                 let (a, b) = it.next()?.split_once('-')?;

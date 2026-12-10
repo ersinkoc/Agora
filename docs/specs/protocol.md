@@ -1359,10 +1359,30 @@ node with no record, a refused record or no hub keeps its agents running.
     ADR-0077 signing is live), `auto_takeover_until_ms` (not ahead, or more than 90 days ahead), `takeover_signature` (it does not
     verify). The same serial with another takeover part is `hub.record_conflict`. The hub's draft carries a part that has not ended
     into the next serial (without its signature), so the owner signs it again with any change; an ended part is not carried.
-  - **The capability `hub.auto_takeover.v1`** is named; nobody states it yet. The hub states it once it keeps the lease (S4), a standby
-    once its machine answers votes (S5), and the window offers the list only to a hub that states it. Until then no hub takes a part.
-  - The votes travel over UDP (`AGORA-VOTE1`, docs/specs/pairing.md), and a hub whose part is in force and that has not heard from a
-    majority within 60 s refuses windows and machines with `hub.lease_lapsed` (S4).
+  - **The capability `hub.auto_takeover.v1`** is named; nobody states it yet. The hub and a standby state it together once the standby's
+    machine answers votes (S5), and the window offers the list only to a hub that states it. Until then no hub takes a part.
+  - **The hub lease** (S4). While the record in force has a part in force that names this hub's own machine (signed by one of the
+    owner's devices that is not revoked, before its end), the hub counts itself and each listed member whose standby's replication
+    connection sent it a frame within the last 60 s, on its monotonic clock, every second. Below a majority (`N / 2 + 1` of the members
+    and the hub) it refuses a window's `Subscribe` and a machine's `Hello` with `hub.lease_lapsed`, and ends their open connections at
+    the next recheck (10 s), until a majority is back. A machine's `Hello` that shows a newer epoch's record is read first, so a paused
+    hub still steps down. A standby's replication connection is never refused: it is how the hub hears its members again. A hub that
+    starts, or notices it was suspended (its wall clock ran 10 s or more ahead of its monotonic one), counts again before it serves: one
+    started alone is paused until a majority of its members connects. Each change is an audit row (`hub.lease_lapsed[heard=K,of=N]`,
+    `hub.lease_regained`) and a log line, and `agora status` says the hub is paused and what brings it back. At worst a hub that lost
+    its majority has stopped serving after about 71 s (the 60 s window, one look, one recheck), before a candidate's 90 s of silence end.
+  - **Turning it off on the hub's own machine** (S4b). A paused hub serves no window, so the owner can turn automatic takeover off there:
+    `agora hub record --takeover-off` signs the next record, the one in force without its part, with that machine's terminal key (one of
+    the owner's devices on this hub, not removed), writes it to `<hub dir>/record-offer` and waits up to 10 s for the answer. The hub
+    looks for that file every second, paused or not; no socket is opened for it. It takes the record only when the file is a regular
+    file that no other user can write (never through a link), at most 64 KiB, the record removes the part and changes nothing else
+    (group, epoch, name, addresses, CA), and it passes the checks of a window's record (signed by one of the owner's devices, the next
+    serial of the chain); it is then offered to the machines as one from a window is. Taken or refused, the file is removed (one that
+    cannot be, such as a folder by that name, is refused once and then left alone until it is gone), the outcome
+    is written to `<hub dir>/record-offer-result` and is an audit row (`hub.record_offer_taken[serial=N]`, `hub.record_offer_refused`
+    with the error code and field), and `agora status` shows the last refusal and why. With the part gone the hub serves again at its
+    next look.
+  - The votes travel over UDP (`AGORA-VOTE1`, docs/specs/pairing.md).
 - **Who signs: one of the owner's own devices**, never the hub (its CA key is on the hub; a record the hub could sign would let a
   stolen hub machine or a copied database claim to be the hub). At the node the signer must, at the moment the record arrives:
   be in the node's trusted-devices file **as the owner's**: marked in `trusted-devices.owners` beside it (`<id> <key>`, counted only while

@@ -53,7 +53,7 @@ cli-usage =
       agora hub backup [FILE] [--keep N] [--hub-dir DIR]
       agora hub restore FILE [--hub-dir DIR]
       agora hub export FILE [--hub-dir DIR]
-      agora hub record [--hub-dir DIR]
+      agora hub record [--takeover-off] [--hub-dir DIR]
       agora hub takeover --from FILE [--listen ADDR] [--name N]... [--replace] [--yes --old-hub NAME] [--hub-dir DIR]
       agora hub takeover --from-standby [--listen ADDR] [--name N]... [--yes --old-hub NAME [--max-behind-positions N] [--accept-unknown-lag]] [--hub-dir DIR]
       agora node follow FILE [--yes --fingerprint FP]
@@ -601,6 +601,18 @@ cli-hub-record-takeover-off = Automatic takeover: off ({ $reason ->
     [ended] the owner's permission ended { $until }
    *[unconfirmed] its list is not confirmed by one of the owner's devices that is still allowed
     }).
+# ADR-0086 Amendment E (t-3558 S4b): `agora hub record --takeover-off` on the hub's own machine.
+cli-hub-record-takeover-off-none = Automatic takeover is already off in your Agora's record: there is nothing to turn off.
+cli-hub-record-takeover-off-not-owner = This machine's terminal key is not one of the owner's devices on this Agora, so it cannot sign the record. Sign in as the owner with `agora tui` on this machine first, or turn automatic takeover off in the owner's window.
+cli-hub-record-takeover-off-written = Wrote record { $serial } without automatic takeover to { $path }. Waiting for your Agora to take it…
+cli-hub-record-takeover-off-taken = Your Agora took record { $serial }: automatic takeover is off. If it was paused, it serves windows and machines again within a few seconds.
+cli-hub-record-takeover-off-refused = Your Agora refused record { $serial }: { $reason }
+cli-hub-record-takeover-off-no-answer = Your Agora did not answer within { $seconds } s. If it is not running, it takes the request when it starts; `agora status` says if it was refused.
+cli-hub-offer-reason-file = the file was a link, or another user could write it.
+cli-hub-offer-reason-part = it changes more than turning automatic takeover off, or automatic takeover was already off.
+cli-hub-offer-reason-signer = it is not signed by one of the owner's devices on this Agora.
+cli-hub-offer-reason-stale = a newer record came first. Run the command again.
+cli-hub-offer-reason-other = { $code } { $field }.
 cli-hub-record-none = No saved address yet. The owner's window asks to confirm one when it is open; until then machines find this Agora only at the address they joined.
 cli-hub-record-newer-claim = Machine { $node } reports a newer address for your Agora (epoch { $epoch }). Check that machine before acting.
 cli-hub-record-stepped-down = This machine stopped running your Agora after it received the owner’s record for "{ $name }" (epoch { $epoch }). The previous state is kept in { $path }.
@@ -963,6 +975,9 @@ status-hub-takeover-watch = Automatic takeover is off. Had it been on with these
     [one] once
    *[other] { $lapses } times
     } in the last { $minutes } min (the longest for { $longest } s, the last { $ago } min ago); it hears { $heard } of { $machines } now.
+status-hub-takeover-on = Automatic takeover is on: your Agora serves while it hears most of its machines, and it hears { $heard } of its { $machines } machines now.
+status-hub-takeover-paused = Your Agora is paused: automatic takeover is on, and it hears { $heard } of its { $machines } machines. It serves windows and machines again once it hears { $need }, so that only one machine ever serves it. Paused for { $ago } min. Your agents keep running.
+status-hub-record-offer-refused = Your last request to turn automatic takeover off from this machine was refused { $ago } min ago: { $reason }
 status-standby-silences-none = Silences of 90 s or more from your Agora: none in the last { $minutes } min.
 status-standby-silences = Silences of 90 s or more from your Agora: { $count } in the last { $minutes } min (the longest { $longest } s, the last ended { $ago } min ago).
 status-standby-silences-ongoing = Silences of 90 s or more from your Agora: { $count } in the last { $minutes } min (the longest { $longest } s); one has gone on for { $seconds } s now.

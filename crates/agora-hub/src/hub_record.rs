@@ -168,6 +168,21 @@ pub fn takeover_in_force(
         .filter(|p| p.in_force(&NodeId::new(r.takeover_hub_node_id.as_str()), now_ms))
 }
 
+/// ADR-0086 Amendment E (t-3558 S4): the part the hub's lease counts, when `r`'s takeover part is in force and names this hub's own
+/// machine (`local_node`). A part that names another machine, or a hub with no machine of its own, enforces nothing here.
+pub fn lease_part(
+    r: &HubRecord,
+    local_node: Option<&str>,
+    signer_key: Option<&[u8]>,
+    now_ms: u64,
+) -> Option<TakeoverPart> {
+    let local = local_node.filter(|n| !n.is_empty())?;
+    if r.takeover_hub_node_id != local {
+        return None;
+    }
+    takeover_in_force(r, signer_key, now_ms)
+}
+
 /// What the hub knows of a machine a takeover part lists.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MemberFacts {
@@ -1042,6 +1057,27 @@ mod tests {
         let plain = sign(&k, base, "browser-1");
         assert!(!has_takeover_part(&plain));
         assert!(takeover_part(&plain, Some(&pk)).is_none());
+    }
+
+    /// ADR-0086 Amendment E (S4): the lease counts a part only while it is in force and names this hub's own machine.
+    #[test]
+    fn the_lease_counts_a_part_in_force_that_names_this_hubs_machine() {
+        let (f, group, k) = (facts(), new_group_id().unwrap(), key());
+        let pk = k.public_key().as_ref().to_vec();
+        let base = draft(&group, &f, None, NOW).unwrap();
+        let r = with_part(&k, base.clone(), "node-blackview", three(), NOW + DAY);
+        let part = lease_part(&r, Some("node-blackview"), Some(&pk), NOW).unwrap();
+        assert_eq!(part.machines(), 4);
+        // Another machine's part, a hub with no machine of its own (or an empty name): nothing to enforce.
+        assert!(lease_part(&r, Some("node-mac"), Some(&pk), NOW).is_none());
+        assert!(lease_part(&r, None, Some(&pk), NOW).is_none());
+        assert!(lease_part(&r, Some(""), Some(&pk), NOW).is_none());
+        // Ended, or its signer revoked (no key): off, so the hub serves again.
+        assert!(lease_part(&r, Some("node-blackview"), Some(&pk), NOW + DAY).is_none());
+        assert!(lease_part(&r, Some("node-blackview"), None, NOW).is_none());
+        // No part.
+        let plain = sign(&k, base, "browser-1");
+        assert!(lease_part(&plain, Some("node-blackview"), Some(&pk), NOW).is_none());
     }
 
     /// ADR-0086 Amendment E: the hub takes a part only for its own machine, listing machines that may be listed (a standby grant in

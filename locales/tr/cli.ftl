@@ -53,7 +53,7 @@ cli-usage =
       agora hub backup [DOSYA] [--keep N] [--hub-dir DİZİN]
       agora hub restore DOSYA [--hub-dir DİZİN]
       agora hub export DOSYA [--hub-dir DİZİN]
-      agora hub record [--hub-dir DİZİN]
+      agora hub record [--takeover-off] [--hub-dir DİZİN]
       agora hub takeover --from DOSYA [--listen ADRES] [--name AD]... [--replace] [--yes --old-hub AD] [--hub-dir DİZİN]
       agora hub takeover --from-standby [--listen ADRES] [--name AD]... [--yes --old-hub AD [--max-behind-positions N] [--accept-unknown-lag]] [--hub-dir DİZİN]
       agora node follow DOSYA [--yes --fingerprint FP]
@@ -567,6 +567,18 @@ cli-hub-record-takeover-off = Otomatik devir: kapalı ({ $reason ->
     [ended] sahibinin izni { $until } tarihinde bitti
    *[unconfirmed] listesi, sahibinin hâlâ izinli bir cihazınca onaylanmamış
     }).
+# ADR-0086 Ek E (t-3558 S4b): hub'ın kendi makinesinde `agora hub record --takeover-off`.
+cli-hub-record-takeover-off-none = Agora'nızın kaydında otomatik devir zaten kapalı: kapatılacak bir şey yok.
+cli-hub-record-takeover-off-not-owner = Bu makinenin terminal anahtarı bu Agora'da sahibin cihazlarından biri değil, bu yüzden kaydı imzalayamaz. Önce bu makinede `agora tui` ile sahip olarak giriş yapın ya da otomatik devri sahibin penceresinden kapatın.
+cli-hub-record-takeover-off-written = Otomatik devir olmadan { $serial } numaralı kayıt { $path } dosyasına yazıldı. Agora'nızın almasını bekliyor…
+cli-hub-record-takeover-off-taken = Agora'nız { $serial } numaralı kaydı aldı: otomatik devir kapalı. Duraklatılmışsa birkaç saniye içinde pencerelere ve makinelere yeniden hizmet verir.
+cli-hub-record-takeover-off-refused = Agora'nız { $serial } numaralı kaydı reddetti: { $reason }
+cli-hub-record-takeover-off-no-answer = Agora'nız { $seconds } sn içinde yanıt vermedi. Çalışmıyorsa isteği başlayınca alır; reddedildiyse `agora status` söyler.
+cli-hub-offer-reason-file = dosya bir bağlantıydı ya da başka bir kullanıcı ona yazabiliyordu.
+cli-hub-offer-reason-part = otomatik devri kapatmaktan fazlasını değiştiriyor ya da otomatik devir zaten kapalıydı.
+cli-hub-offer-reason-signer = bu Agora'da sahibin cihazlarından biriyle imzalanmamış.
+cli-hub-offer-reason-stale = önce daha yeni bir kayıt geldi. Komutu yeniden çalıştırın.
+cli-hub-offer-reason-other = { $code } { $field }.
 cli-hub-record-none = Henüz kayıtlı Agora adresi yok. Sahibin penceresi açıkken birini onaylamasını ister; o zamana kadar makineler bu Agora'yı yalnızca katıldıkları adreste bulur.
 cli-hub-record-newer-claim = { $node } makinesi Agora'nız için daha yeni bir adres bildiriyor (dönem { $epoch }). İşlem yapmadan önce o makineyi kontrol edin.
 cli-hub-record-stepped-down = Bu makine, sahibinin "{ $name }" kaydını (dönem { $epoch }) alınca Agora'nızı çalıştırmayı bıraktı. Önceki durum { $path } konumunda saklanıyor.
@@ -929,6 +941,9 @@ status-hub-takeover-watch = Otomatik devir kapalı. Bu { $machines } makineyle a
     [one] bir kez
    *[other] { $lapses } kez
     } duraklardı (en uzunu { $longest } sn, sonuncusu { $ago } dakika önce); şu an { $machines } makineden { $heard } tanesini duyuyor.
+status-hub-takeover-on = Otomatik devir açık: Agora'nız makinelerinin çoğunu duyduğu sürece hizmet verir; şu an { $machines } makinesinden { $heard } tanesini duyuyor.
+status-hub-takeover-paused = Agora'nız duraklatıldı: otomatik devir açık ve { $machines } makinesinden { $heard } tanesini duyuyor. Hep yalnızca tek bir makine hizmet versin diye, { $need } makineyi duyunca pencerelere ve makinelere yeniden hizmet verir. { $ago } dakikadır duraklatılmış. Ajanlarınız çalışmaya devam eder.
+status-hub-record-offer-refused = Bu makineden otomatik devri kapatma isteğiniz { $ago } dakika önce reddedildi: { $reason }
 status-standby-silences-none = Agora'nızdan 90 sn ya da daha uzun sessizlik: son { $minutes } dakikada hiç yok.
 status-standby-silences = Agora'nızdan 90 sn ya da daha uzun sessizlik: son { $minutes } dakikada { $count } (en uzunu { $longest } sn, sonuncusu { $ago } dakika önce bitti).
 status-standby-silences-ongoing = Agora'nızdan 90 sn ya da daha uzun sessizlik: son { $minutes } dakikada { $count } (en uzunu { $longest } sn); biri { $seconds } sn'dir sürüyor.
