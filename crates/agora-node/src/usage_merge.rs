@@ -26,10 +26,19 @@ fn same(a: &AgentUsageReported, b: &AgentUsageReported) -> bool {
 }
 
 impl UsageMerge {
-    /// Gathers a report. Returns it back when it cannot be held (too many gatherings): the caller logs it at once.
+    /// Gathers a report. Returns one back when it cannot be held (too many gatherings, or a matching gathering whose window has
+    /// passed): the caller logs it at once.
     pub fn add(&mut self, now_ms: u64, u: AgentUsageReported) -> Option<AgentUsageReported> {
-        if let Some(p) = self.pending.iter_mut().find(|p| same(&p.usage, &u)) {
-            let s = &mut p.usage;
+        if let Some(i) = self.pending.iter().position(|p| same(&p.usage, &u)) {
+            if now_ms >= self.pending[i].since_ms.saturating_add(WINDOW_MS) {
+                let expired = self.pending.remove(i);
+                self.pending.push(Pending {
+                    since_ms: now_ms,
+                    usage: u,
+                });
+                return Some(expired.usage);
+            }
+            let s = &mut self.pending[i].usage;
             s.input_tokens = s.input_tokens.saturating_add(u.input_tokens);
             s.output_tokens = s.output_tokens.saturating_add(u.output_tokens);
             s.cost_micros = match (s.cost_micros, u.cost_micros) {
@@ -112,6 +121,27 @@ mod tests {
         assert_eq!(r.cost_micros, Some(700));
         assert_eq!((r.context_tokens, r.context_window), (900, 200_000));
         assert!(m.due(100_000).is_empty());
+    }
+
+    #[test]
+    fn a_report_past_the_window_closes_that_gathering_and_starts_another() {
+        let mut m = UsageMerge::default();
+        assert!(m.add(0, u("a1", "m", 10, 0)).is_none());
+        assert!(m.add(WINDOW_MS - 1, u("a1", "m", 20, 0)).is_none());
+        let closed = m
+            .add(WINDOW_MS, u("a1", "m", 30, 0))
+            .expect("the expired gathering comes back to be logged");
+        assert_eq!(closed.input_tokens, 30);
+        assert!(m.due(WINDOW_MS).is_empty());
+        let next = m.due(2 * WINDOW_MS);
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].input_tokens, 30);
+        // Another agent's gathering is still closed by its own window.
+        let mut other = UsageMerge::default();
+        assert!(other.add(0, u("a2", "m", 5, 0)).is_none());
+        let due = other.due(WINDOW_MS);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].input_tokens, 5);
     }
 
     #[test]
