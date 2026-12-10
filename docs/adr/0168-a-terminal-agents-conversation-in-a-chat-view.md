@@ -1,0 +1,151 @@
+# 0168. A terminal agent's conversation in a Chat view, read from its own session file
+
+Status: Proposed
+Date: 2026-12-10
+
+Not accepted. Nothing here may be built before the maintainer accepts it. Decisions 3 and 4 below change the schema, so they also
+need the maintainer's explicit OK.
+
+Proposed by white/agent-106 for board task t-5520 (the maintainer's request, 2026-12-09). Builds on
+[ADR-0038](0038-chat-transcript-stream.md) (`chat.subscribe`, `ChatEntry`, the bounded ring),
+[ADR-0090](0090-a-structured-agents-conversation-is-complete.md) (rich entries: thinking, tool calls with status, plans),
+[ADR-0089](0089-the-chat-history-survives-the-node-and-is-read-in-pages.md) (paging, live redaction),
+[ADR-0042](0042-usage-from-agent-files.md) and [ADR-0060](0060-agent-session-ledger-and-resume.md) (which session file is the
+agent's), [ADR-0150](0150-copy-a-terminal-agents-last-reply.md) (`[reply]`: reading the conversation from that file),
+[ADR-0049](0049-team-mode-users-roles-and-audit-first.md) (who may watch an agent), [ADR-0041](0041-signed-routed-commands.md)
+(typing into a terminal agent) and [ADR-0022](0022-performance-budgets.md) (budgets). It changes no published message.
+
+## Context
+
+The maintainer wants a terminal agent (Claude Code, Codex, WrongStack and the like) to keep running in its terminal while the same pane
+also shows its conversation in our own chat UI, beside Terminal, Files and Changes.
+
+What exists:
+
+- A structured (ACP) agent already has all of it: the node keeps a ring of `ChatEntry` items, `chat.subscribe` streams it, entries carry
+  thinking, tool calls with status and output, plans and diffs (ADR-0090), and older entries are paged (ADR-0089).
+- A terminal agent has none of it. Its conversation exists only as a screen. The node already reads the agent's own session file,
+  bound to this run by ADR-0042 point 2 and ADR-0060, for usage, and since ADR-0150 for **Copy last reply**, with `[reply]` rules that
+  tell the person's turns from the tool's own notices (engines 14 to 16).
+- `agent.prompt` already types text and Enter into a terminal agent, behind the typing grants of ADR-0041.
+- A terminal agent's approvals already show as request cards (screen detection, `blocked`).
+- `chat.subscribe` for a terminal agent today answers with an empty ring that never fills: the node only checks that the agent exists.
+
+The session file holds the whole conversation in a stable, structured form. The screen does not: a full-screen program redraws on the
+alternate screen, which keeps no history, and detection rules forbid reading the viewport for anything but state.
+
+## Decision
+
+1. **The node builds `ChatEntry` items for an L1 agent from the session file its run is bound to.** A new manifest section
+   `[transcript]` (engine 27) names the file's format: `format = "claude-code.jsonl.v1" | "codex.rollout.v1" | "wrongstack.jsonl.v1"`.
+   Each format is one parser in `agora-node`, chosen by name; no code is written per agent, only per file format, and a new agent that
+   writes a known format needs only its manifest. The section needs `[usage.file]` (the file and its binding) and `[reply]` (the
+   person's turns, including `person_origin` and `person_skip_flags`), so the Chat view and **Copy last reply** agree on what the person
+   said. An unknown format name refuses the manifest, as an unknown key does today.
+
+   What a parser makes, using only `ChatEntry` fields that exist (ADR-0038, ADR-0090):
+
+   | In the session file | `ChatEntry` |
+   |---|---|
+   | The person's message (by `[reply]` rules) | `CHAT_ROLE_USER`, `CHAT_KIND_TEXT` |
+   | The agent's text parts | `CHAT_ROLE_AGENT`, `CHAT_KIND_TEXT`, parts of one message joined |
+   | Thinking, when the file holds its text | `CHAT_KIND_THOUGHT` (8 KiB cap; collapsed in the window) |
+   | A tool call and its result | one `CHAT_KIND_TOOL_CALL` entry, updated in place by `entry_id`: `call_id`, `text` = name and input as JSON, `status`, `output` (16 KiB, head and tail) |
+   | A todo or plan tool's list | `CHAT_KIND_PLAN` with `plan_steps` |
+   | An edit tool's change, where the file carries it | `CHAT_KIND_DIFF` with `path` |
+   | The tool's own notices, records the format does not know, lines that do not parse | nothing (skipped, never guessed) |
+
+   Tool output, plans and diffs are collapsed by default in the window, as for ACP agents. Real field names per format are written
+   down from the agents' current versions (keys only, no real text) in the build step, as ADR-0150 did; fixture files are synthetic.
+
+2. **The same `chat.subscribe` serves it, unchanged.** The entries go into the agent's existing ring (500 entries or 256 KiB,
+   ADR-0038), with ADR-0090's caps, and reach followers on the existing stream. Bulk text stays out of the event store and the hub
+   keeps nothing (ADR-0038, ADR-0022). The node replaces its own known secret values before an entry is sent, as ADR-0089 Amendment A
+   does for every entry, with the same residuals.
+   - **Entry ids are positions.** An entry's id is derived from where its record sits: the bound file's ordinal for this run (from 1)
+     in the high bits and the record's byte offset in the low 40 bits. Reading the file again gives the same ids, so a follower that
+     reconnects, or a page read later, never shows a record twice, and ids increase as ADR-0038 needs. A tool result updates the entry of
+     its call (its id), as ADR-0090 allows.
+   - **First look.** When the first follower subscribes, the node fills the ring from the end of the bound file, reading back the way
+     ADR-0150 does (8 MiB at a time, at most 64 MiB, at most 16 MiB held), and then follows appended bytes.
+   - **History is the agent's own file.** The node does not copy a terminal agent's transcript to its own disk (ADR-0089 decision 8
+     stays: it keeps out terminal agents). `chat.history` (ADR-0089 decision 4, unchanged messages) is answered for such an agent by
+     reading further back in the same file, with the same page bounds (200 entries, 256 KiB). When the agent's tool deletes or rotates
+     its file, the earlier part is gone: the page answers with `more = false` and the window shows that the history starts there.
+   - The terminal agent's own **Start again** and resume (ADR-0060) bind a new file or keep the old one by the existing rules; entry ids
+     follow the file ordinal, so the Chat view of a resumed run continues.
+
+3. **The window shows a Chat view for a kind that has a transcript.** The pane head gets **Chat** beside Terminal, Files and Changes
+   for an agent whose kind says so. The node says it with a new field `bool transcript = 13;` on `AgentKind` (schema, additive; an old
+   node sends false and the window shows no Chat view). The node also offers the capability `chat.transcript.v1` so a hub and a window
+   can tell a node that serves terminal transcripts from one that answers the empty ring of today.
+   - The **composer** sends through `agent.prompt`, which types the text and Enter into the terminal, with the same typing grants and
+     approvals (ADR-0041). The person's message then appears in the Chat view when the agent's tool writes it to its file, not before:
+     the view shows what the agent received, never an echo of what was typed. While it waits, the composer shows the text as sent.
+   - **Approvals** the terminal asks for show as the request cards they already are. The Chat view shows no approval of its own and
+     cannot answer one.
+   - **The terminal stays the source of truth.** The Chat view is a view: it never holds the terminal back, never reads its screen,
+     and an empty or broken file only leaves the view empty, with the reason (`agent.transcript_unavailable`, a new error code and a
+     locale string). Switching between Chat and Terminal does not restart or resize anything.
+   - Text from the file is untrusted (a model and its tools wrote it): shown as plain text or sanitized Markdown, never as HTML, never a
+     link the window follows by itself (ADR-0038).
+
+4. **Detection is unchanged.** The agent's state still comes from the live bottom of the terminal buffer. The transcript never feeds
+   detection, approvals, the mesh, or `agent.prompt`.
+
+5. **Who may watch.** `chat.subscribe` and `chat.history` keep their scope: the projects granted to a member or viewer
+   (ADR-0049, `crates/agora-hub/src/scope.rs`), the same check as `TerminalSubscribe` and `AgentLastReply`. The text is what the person
+   could already read in the terminal, but a session file can hold more than the screen showed (earlier turns, full tool output, thinking),
+   so the hub's audit records that a transcript was opened (who, which agent), never its text, as ADR-0150 does.
+
+6. **Cost (ADR-0022).** Parsing happens on file change, never per terminal frame, and never in the PTY, VT or fan-out paths.
+   - The node reads a transcript only while at least one follower watches that agent's chat. With none, only the usage reader runs, as
+     today.
+   - While watched, a worker checks the bound file's size and modification time every 250 ms (one metadata call) and parses only the
+     bytes appended since its saved offset, at most 4 MiB per second per agent; a burst beyond that is read on later ticks. A tool call's
+     updates are coalesced to one entry update per 150 ms (ADR-0090). Lines over 16 MiB are skipped, as in ADR-0150.
+   - The build step adds a benchmark of the parser over a synthetic 64 MiB session file, and a check that a busy terminal's frame rate
+     and input latency are unchanged while its Chat view is open, with the result in the commit message.
+
+## Security
+
+The new threat-model row, added to `docs/security/threat-model.md` when this is built (T129):
+
+| Threat | Mitigation |
+|---|---|
+| A terminal agent's session file read for the Chat view (ADR-0168): someone outside the agent's scope reads its conversation; the file shows secrets the agent printed or read; the agent (or anything that can write the file) writes records that mislead the window or make the node read another file; a huge or malformed file costs the node | **Scope:** the same check as watching the terminal (ADR-0049); the hub relays and audits the opening, and stores no text. **Secrets:** the node's own known secret values are replaced before any entry is sent (ADR-0089 Amendment A, same residuals: secrets the node does not hold cannot be found, and the view can show tool output and thinking the screen had scrolled past). **Which file:** only the file bound to this run by `[usage.file]` and ADR-0042 point 2 / ADR-0060; the glob is the node's manifest, which a hub cannot change; no path is ever taken from file content; links are not followed past the manifest's folder. **Untrusted text:** rendered as text, never HTML or a followed link; never typed into a terminal, never routed to the mesh or detection; a record can only mislead the Chat view of its own agent. **Cost:** read only while watched, 4 MiB/s per agent, lines over 16 MiB skipped, ADR-0090 caps per entry and the ring bound. |
+
+A confined agent (ADR-0050 and later) can write its own session file; that only changes its own Chat view. The node reads the file with
+its own permissions and never writes it.
+
+## Alternatives considered
+
+- **Read the screen and rebuild the conversation.** Rejected: the alternate screen has no history, redraws rearrange it, and detection
+  rules forbid reading the viewport for anything but state.
+- **Fully declarative record paths in the manifest** (as `[reply]` does) instead of named formats. It keeps "no code per format", but
+  the three formats differ in shape (Claude Code puts tool calls and results as parts of messages, Codex as records of their own,
+  matched by id), so the rules would grow into a small language. Named formats keep the manifest short and the parsers testable;
+  `[reply]`'s person rules are reused, so only the record shapes are code.
+- **Run the agent in ACP mode instead.** Not all of these agents offer it, and the maintainer wants the terminal to keep running.
+- **Copy the transcript to the node's disk (ADR-0089) for terminal agents too.** It would survive the agent's tool deleting its file,
+  but doubles the disk and the secret surface for text the agent already keeps. Can be a later decision.
+
+## Open questions for the maintainer
+
+1. Accept the new `AgentKind.transcript` field (13), the capability `chat.transcript.v1`, the manifest section `[transcript]` with named
+   formats (engine 27) and the error code `agent.transcript_unavailable`? These are the only schema and contract changes.
+2. Show thinking (collapsed) when the file holds its text, or leave it out of the terminal agents' Chat view? (Proposed: collapsed, as
+   ADR-0090 does for ACP agents.)
+3. History from the agent's own file only (proposed), or copy it to the node's disk as ADR-0089 does for structured agents?
+4. Build order Claude Code first, then Codex, then WrongStack, then the rest (agy has no known session file yet)?
+
+## Build order (when accepted)
+
+1. Schema: `AgentKind.transcript`, the capability, the error code, golden fixtures; `docs/specs/protocol.md`,
+   `docs/specs/error-codes.md`, `docs/specs/agent-manifest.md` (`[transcript]`, engine 27).
+2. Node: the transcript reader beside the usage and reply readers, position ids, first look, follow while watched, paging from the
+   file, redaction; the `claude-code.jsonl.v1` parser with synthetic fixtures; `agora-fake-agent` writes a session file in that format
+   for e2e; the benchmark above. Threat model T129.
+3. Window: the Chat view in the pane head, the composer through `agent.prompt`, the empty and unavailable states, screenshots in both
+   themes, locale strings.
+4. Codex, then WrongStack, each with its parser, fixtures and manifest.
